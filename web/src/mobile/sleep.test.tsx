@@ -5,7 +5,7 @@
 // leaves the reply bar and the quick keys off.
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
+import { layOutConversation, scrollConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { DrawnSleep } from "../sleep";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
@@ -215,5 +215,35 @@ it("says where the agent stands on the head's second line, from the row, and a t
   }
 });
 
-// A reader at the bottom of the conversation sees the thinking line when it appears with no new word: the agents frame that
-// turns the agent to work usually comes before any message, and the line would otherwise sit below the visible part.
+// The phone's keyboard shrinks the conversation while the cards over the reply fold and grow it (mission-186): the scroll the browser
+// made for the one is told once the other has happened, and is no reader leaving the end.
+it("keeps a conversation at its end through its box growing and shrinking before the scroll of either is told, and leaves a reader further up in place", async () => {
+  const view = { height: 400 };
+  const frame = watchResizes();
+  layOutConversation({ viewport: () => view.height, row: 40 });
+  const now = Date.now();
+  const { container, serve, unmount } = await openDetail(agent({ mark: "quiet", status_code: "idle" }));
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, messages: Array.from({ length: 30 }, (_, at) => ({ id: at + 1, who: at % 2 ? "agent" : "you", text: `Message ${at + 1}`, truncated: false, at_ms: now - (40 - at) * 60_000 })) });
+    await frame.laidOut();
+    const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
+    const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+    /** The cards fold by `by`, so the browser moves the end down with them; then the keyboard takes its part, and only then is the scroll told. */
+    const keyboard = async (by: number, to: number) => {
+      const top = box.scrollTop;
+      view.height += by;
+      box.scrollTop = Math.min(top, box.scrollHeight - view.height);
+      view.height = to;
+      await act(async () => { box.dispatchEvent(new Event("scroll")); });
+      await frame.laidOut();
+    };
+    expect(left()).toBe(0);
+    await keyboard(30, 200);
+    expect(left()).toBe(0);
+    await scrollConversation(container, 100);
+    await keyboard(30, 150);
+    expect(box.scrollTop).toBe(100);
+  } finally {
+    await unmount();
+  }
+});
