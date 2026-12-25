@@ -26,6 +26,7 @@ import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
 import { scrollToTop } from "./keptTop";
+import { queueShown, sessionShown, type SentMessage } from "./sentWords";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -91,15 +92,16 @@ export type BotPage = {
   olderFailed: boolean;
 };
 
-/** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`). */
-export type ReplyDraft = { text: string; question?: { id: string; text: string } };
+/** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`), and why its words came back when they were sent and not taken (`giveBack`). */
+export type ReplyDraft = { text: string; question?: { id: string; text: string }; unsent?: string };
 
 /** How many agents' unsent replies the phone holds; past it the one written longest ago goes. */
 export const REPLY_DRAFTS = 32;
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
 /** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
-export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[] };
+/** `unsent` why its words came back when they were sent and not taken (`giveBack`), until they change. */
+export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[]; unsent?: string };
 
 /**
  * The open bot's threads past the frame's rows: read by `list`, from the bot's newest back, or carried by the conversation's pages
@@ -242,7 +244,8 @@ export type StartSheet = {
 
 export const CLOSED_SHEET: StartSheet = { open: false, text: "", choice: NO_CHOICE, pending: null, error: null };
 
-export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" | "leftover" };
+/** `text` is a reply typed over the terminal; `message` one that stands in its conversation meanwhile (`sentWords.ts`). */
+export type PendingInput = { requestId: string; kind: "text" | "message" | "key" | "choice" | "interrupt" | "leftover" };
 
 /** The most keys that wait behind one on its way: past it the keys are drawn off until one is taken. */
 export const MAX_WAITING_KEYS = 8;
@@ -487,8 +490,8 @@ export type PhoneState = {
   botDrafts: Record<string, BotDraft>;
   /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere.ts`). */
   answeredHere: readonly AnsweredHere[];
-  /** The box whose words are on their way, and why the last send from a box was not taken. */
-  botSending: { requestId: string; box: string } | null;
+  /** The box whose words are on their way, with the message they are (`sent`), and why the last send from a box was not taken. */
+  botSending: { requestId: string; box: string; sent?: number } | null;
   botRefusal: { box: string; code: string } | null;
   /** The thread whose ■ this phone pressed and hided has not answered; its button is drawn taken. */
   botStopping: number | null;
@@ -516,6 +519,8 @@ export type PhoneState = {
   pendingInput: PendingInput | null;
   /** The reply being written to each agent (`keyTag`), kept under another screen and after its detail closes until it is sent. */
   replyDrafts: Record<string, ReplyDraft>;
+  /** The words sent from here that the computer does not show yet, in the order pressed (`sentWords.ts`). */
+  sent: readonly SentMessage[];
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
   waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
@@ -637,6 +642,7 @@ const initial: PhoneState = {
   pendingOpen: null,
   pendingInput: null,
   replyDrafts: {},
+  sent: [],
   ...NOTHING_WAITS,
   inputError: null,
   answers: {},
@@ -746,11 +752,13 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
-      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, queue: frame.queue } });
+      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, queue: frame.queue }, sent: queueShown(state.sent, state.detail.key, frame.queue) });
       return;
     case "leftover":
       // The strip says what the line said until it came.
-      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, leftover: frame.leftover }, ...(frame.leftover && state.inputError?.key === "desk.leftover.refused" ? { inputError: null } : {}) });
+      if (!state.detail || !sameKey(state.detail.key, frame)) return;
+      patch({ detail: { ...state.detail, leftover: frame.leftover }, ...(frame.leftover && state.inputError?.key === "desk.leftover.refused" ? { inputError: null } : {}) });
+      if (frame.leftover && state.replyDrafts[keyTag(state.detail.key)]?.unsent === "terminal_holds") setReplyDraft(state.detail.key, { unsent: undefined });
       return;
     case "meta":
       patch({ otherMachines: frame.machines ?? [] });
@@ -867,7 +875,9 @@ export function applyFrame(frame: ServerFrame): void {
       const conversation = frame.state !== "ok" ? "none" : (joined?.conversation ?? mergeConversation(current, renumbered(frame, shift)));
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
-      patch({ detail: { ...detail, conversation, shift, running, find } });
+      // In the one change: the words a record brings take the place of the ones this phone drew.
+      const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
+      patch({ detail: { ...detail, conversation, shift, running, find }, sent });
       return;
     }
     case "found": {
@@ -1350,15 +1360,16 @@ export function setReplyDraft(key: AgentKey, change: Partial<ReplyDraft>): void 
   usePhone.setState((state) => {
     const tag = keyTag(key);
     const { [tag]: was, ...rest } = state.replyDrafts;
-    const { text, question } = { text: "", ...was, ...change };
-    return { replyDrafts: text || question ? Object.fromEntries([...Object.entries(rest), [tag, { text, ...(question ? { question } : {}) }]].slice(-REPLY_DRAFTS)) : rest };
+    // Emptied, the box holds none of the words that came back.
+    const { text, question, unsent } = { text: "", ...was, ...(change.text === "" ? { unsent: undefined } : {}), ...change };
+    return { replyDrafts: text || question || unsent ? Object.fromEntries([...Object.entries(rest), [tag, { text, ...(question ? { question } : {}), ...(unsent ? { unsent } : {}) }]].slice(-REPLY_DRAFTS)) : rest };
   });
 }
 
 /** The reply `words` to `key` was taken: they leave its field, what was written after them stays. */
 export function replyTaken(key: AgentKey, words: string): void {
   const draft = usePhone.getState().replyDrafts[keyTag(key)];
-  if (draft) setReplyDraft(key, { text: draft.text.startsWith(words) ? draft.text.slice(words.length) : draft.text, question: undefined });
+  if (draft) setReplyDraft(key, { text: draft.text.startsWith(words) ? draft.text.slice(words.length) : draft.text, question: undefined, unsent: undefined });
 }
 
 /** What two boxes hold as one, `first`'s words before `then`'s. */
@@ -1369,11 +1380,12 @@ export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefi
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
-    const { text, quote, next, bots } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
+    const was = state.botDrafts[box] ?? NO_DRAFT;
+    const { text, quote, next, bots, unsent } = { ...was, ...(change.text === undefined || change.text === was.text ? {} : { unsent: undefined }), ...change };
     const drafts = { ...state.botDrafts };
     // The bots picked with `@` stay while there are words to hold their names; the send reads which still do (`pickedBots`).
     const picked = text && bots?.length ? { bots } : {};
-    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked };
+    if (text || quote || next || unsent) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked, ...(unsent ? { unsent } : {}) };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });

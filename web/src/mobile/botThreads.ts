@@ -21,8 +21,11 @@ import type { DeskAgentId } from "../snapshot";
 import type { FoundItems, BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { keepWords } from "./keptBoxes";
+import { newerRow } from "./botDesk";
+import { giveBack } from "./giveBack";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
-import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles } from "./uploads";
+import { botPlace, botShown, changed, newSentId, sentBox, sentFull, taken, withSent, type SentMessage } from "./sentWords";
+import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
 
 type Send = (message: PhoneMessage) => boolean;
 
@@ -79,8 +82,8 @@ type Waiting =
   /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
   | { kind: "receipt"; from: StartBox; box: string; sent: Unanswered; unanswered: string; then: Pressed | null };
 
-/** One press of a box, every part of it as it was then: what is written or picked after it is the next message's. */
-type Pressed = { text: string; draft: BotDraft | undefined; agent: DeskAgentId | null; files: readonly string[] };
+/** One press of a box as it was then: what is written after it is the next message's. */
+type Pressed = { text: string; draft: BotDraft | undefined; agent: DeskAgentId | null };
 
 /** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
 type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: number };
@@ -130,6 +133,11 @@ function heldPage(thread: number): { slot: Slot; page: BotPage } | null {
     if (page?.thread === thread) return { slot, page };
   }
   return null;
+}
+
+/** Holds `page`, and in the one change lets go of the messages this phone drew that it shows (`sentWords.ts`). */
+function putPage(slot: Slot, page: BotPage): void {
+  patch({ [slot]: page, sent: botShown(usePhone.getState().sent, threadBoxKey(page.thread), page) });
 }
 
 /** The bot whose conversation thread `thread` is, with its rows' revision now; null for an ordinary thread. */
@@ -264,22 +272,128 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
 
 /**
  * Sends a box's words and the files picked in it (`uploads.ts`), once the computer has every one: to its bot's conversation, into a
- * new thread, as a reply to its thread, or as a card's answer (B36, B46). One send at a time; the words and files stay in their box
- * until the core took them, and a refusal stays under the box until the words change. `agent` goes on with another agent where the
- * box's own is blocked (contract, Q-5), which may carry no words of its own: what waits goes with it.
- *
- * A new thread whose last press got no answer and was edited since is asked about first (`receipt`): the core may have taken that
- * press, and the edited words would make a second thread. `only` are the files of the press that waited for that answer.
- * `spoken`: talk mode's turn (`talkBot`), marked 🎤 to a computer whose hello says it keeps the mark.
+ * new thread, or as a reply to its thread (B36, B46). They leave the box at the press and stand in the conversation, or in its waiting
+ * line while it answers, until the computer's page shows them (`sentWords.ts`, mission-186); the next message can be written and sent
+ * meanwhile, and goes once this one is answered. One not taken comes back to the box with why under it, which stays until the words
+ * change. `agent` goes on with another agent where the box's own is blocked (contract, Q-5), which may carry no words of its own: what
+ * waits goes with it, and there is nothing to draw, as there is none on a computer whose bots keep a list of posts.
+ * `spoken`: talk mode's turn (`talkBot`), its words alone, marked 🎤 to a computer whose hello says it keeps the mark.
  */
-export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: DeskAgentId | null = null, only: readonly string[] | null = null, spoken = false): boolean {
+export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: DeskAgentId | null = null, spoken = false): boolean {
+  // The core keeps no blank at the end either, so what is drawn is what its page will hold.
+  const text = written.trimEnd();
   const state = usePhone.getState();
-  const key = boxKey(box);
-  const attached = box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(key, only);
-  if (state.botSending || !attached || (!text.trim() && attached.ids.length === 0 && agent === null)) return false;
-  const kept = unansweredKey(key);
+  const place = boxKey(box);
+  const attached = spoken || box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(place);
+  const says = text.trim() !== "" || (attached?.ids.length ?? 0) > 0;
+  if (!attached || (!says && agent === null)) return false;
   // A computer whose bots keep a list of posts takes no other agent for one, and refuses a call that names it (contract B25).
   if (agent !== null && !state.bots?.bots.some((bot) => bot.conversation !== undefined)) return false;
+  if (!says || box.kind === "answer" || box.kind === "post") return !state.botSending && press(box, place, place, text, { draft, agent, spoken });
+  if (sentFull(state.sent, place)) return false;
+  if (!state.connected) {
+    patch({ botRefusal: { box: place, code: "offline" } });
+    return false;
+  }
+  const id = newSentId();
+  const { thread, row, page } = conversationOf(box);
+  const line = row?.state === "working" || row?.state === "thinking" || Boolean(row?.blocked) || (page?.page?.queued.length ?? 0) > 0 || state.sent.some((one) => one.place === place && !one.shown);
+  const message: SentMessage = {
+    id, place, state: "waiting", line, shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id)), at: Date.now(), ...(spoken ? { spoken: true as const } : {}),
+    after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, begins: thread === undefined, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
+  };
+  if (!spoken) setBotDraft(place, EMPTIED);
+  patch({ sent: withSent(usePhone.getState().sent, message), botRefusal: state.botRefusal?.box === place ? null : state.botRefusal });
+  sendNextToBot();
+  return true;
+}
+
+/** The conversation box `box` writes in, its row as the last frame or its page carried it; none for a new thread's. */
+function conversationOf(box: BotBox): { thread: number | undefined; row: PhoneThreadRow | null; page: BotPage | null } {
+  const state = usePhone.getState();
+  const talk = box.kind === "talk" ? state.bots?.bots.find((one) => one.id === box.bot)?.conversation : null;
+  const thread = box.kind === "reply" ? box.thread : talk?.number;
+  const page = thread === undefined ? null : (heldPage(thread)?.page ?? null);
+  return { thread, page, row: newerRow(talk?.row ?? (thread === undefined ? null : heldRow(state, thread)), page?.page?.row) };
+}
+
+/** Sends the oldest message that waits to a bot, once no other send of this phone is on its way. */
+function sendNextToBot(): void {
+  const { botSending, sent } = usePhone.getState();
+  const next = sent.find((one) => one.to.kind === "bot" && one.state === "waiting");
+  if (botSending || next?.to.kind !== "bot") return;
+  const { box, draft, agent } = next.to;
+  patch({ sent: changed(sent, next.id, { state: "going" }) });
+  // What stopped it is said under the box already (`botRefusal`).
+  if (!press(box, next.place, sentBox(next.id), next.text, { draft, agent, spoken: next.spoken === true, sent: next.id })) sendEnded(next.id, next.place, usePhone.getState().botRefusal?.code ?? "failed");
+}
+
+/**
+ * A send that ended without the core taking it, for `code`: message `id` and those that waited behind it go back to their box
+ * (`giveBack`). One the page shows already was taken, whatever its answer said; a send that carried no message, and spoken words,
+ * which leave nothing in the box, are said under it alone (`botRefusal`).
+ */
+function sendEnded(id: number | undefined, box: string, code: string): void {
+  const { sent } = usePhone.getState();
+  const message = sent.find((one) => one.id === id);
+  if (message?.shown) {
+    sentFilesTaken(sentBox(message.id));
+    patch({ botSending: null, sent: sent.filter((one) => one !== message) });
+  } else {
+    if (message) wordsBack(message.place, code);
+    // In the one change that ends the send, which who waits for it (`talkBot`, `answerBot`) reads how it ended from.
+    patch({ botSending: null, ...(!message || message.spoken ? { botRefusal: { box, code } } : {}) });
+  }
+  sendNextToBot();
+}
+
+/**
+ * Gives the messages of box `box` back to it (`giveBack`). The words of a press that got no answer, back
+ * as they were, are that press's still: sent again they go under its id and intent.
+ */
+function wordsBack(box: string, code: string | null): void {
+  const since = usePhone.getState().botDrafts[box];
+  const back = giveBack(box, code);
+  const kept = unansweredKey(box);
+  const last = unanswered.get(kept);
+  const own = back[0]?.to;
+  if (last && back.length === 1 && !since && own?.kind === "bot" && last.draft === own.draft) unanswered.set(kept, { ...last, draft: usePhone.getState().botDrafts[box] });
+}
+
+/** The core took message `id`, whose record thread `thread` holds where its send made one. */
+function messageTaken(id: number, from: BotBox, thread: number | null): void {
+  sentFilesTaken(sentBox(id));
+  const { sent } = usePhone.getState();
+  const message = sent.find((one) => one.id === id);
+  if (message?.to.kind !== "bot") return;
+  if (from.kind !== "start") {
+    const { page } = conversationOf(from);
+    const now = message.to.elsewhere ? sent.filter((one) => one.id !== id) : taken(sent, id, message.line);
+    // The page may show it already, which only the answer tells for one pressed before anything of it was read.
+    return patch({ sent: page ? botShown(now, message.place, page) : now });
+  }
+  if (thread === null) {
+    // The new thread is not known yet: what was written since goes back to its box, which asks for it.
+    patch({ sent: sent.filter((one) => one.id !== id) });
+    wordsBack(message.place, null);
+    return;
+  }
+  // The thread it made is where it stands from now on, and where those that waited behind it reply.
+  const box: BotBox = { kind: "reply", thread };
+  const after = { id: -1, line: -1, at: null };
+  patch({ sent: taken(sent.map((one) => (one.place !== message.place || one.to.kind !== "bot" ? one : { ...one, place: boxKey(box), after, to: { ...one.to, box, ...(one.id === id ? { start: from.start } : {}) } })), id, false) });
+}
+
+/**
+ * One press on its way to the core, its files those `filesBox` holds. One send at a time; `sent` is the message it carries
+ * (`sentWords.ts`). A new thread whose last press got no answer and was edited since is asked about first (`receipt`): the core may
+ * have taken that press, and the edited words would make a second thread.
+ */
+function press(box: BotBox, key: string, filesBox: string, text: string, { draft, agent, spoken, sent }: { draft: BotDraft | undefined; agent: DeskAgentId | null; spoken: boolean; sent?: number }): boolean {
+  const state = usePhone.getState();
+  const attached = box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(filesBox);
+  if (!attached) return false;
+  const kept = unansweredKey(key);
   const last = unanswered.get(kept);
   // The box's own unanswered send is replaced by its new words; another box's never is.
   if (!last && unanswered.size >= UNANSWERED_MAX) {
@@ -288,22 +402,22 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is the same send's.
   const again = last?.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, attached.ids) ? last : null;
-  if (last && !again && box.kind === "start") return askReceipt(box, key, kept, last, { text, draft, agent, files: attached.ids });
+  if (last && !again && box.kind === "start") return askReceipt(box, key, kept, last, { text, draft, agent }, sent);
   const id = again?.requestId ?? requestId();
   // What the core could take twice carries a key of its own: a message with no thread yet, and one that changes the agent.
   const keyed = box.kind === "talk" || box.kind === "start" || box.kind === "post" || agent !== null;
   const intent = keyed ? (again?.intent ?? requestId()) : null;
-  const press = again ?? { text, agent, draft, files: attached.ids, requestId: id, intent, ...(spoken ? { spoken } : {}) };
-  unanswered.set(kept, press);
+  const pressed = again ?? { text, agent, draft, files: attached.ids, requestId: id, intent, ...(spoken ? { spoken } : {}) };
+  unanswered.set(kept, pressed);
   // Talk mode's mark goes only to a computer that keeps it: an older one refuses a send field it does not know.
   // The bots picked with `@` whose name the words still hold go by id, to a computer that takes them (PRD bot-to-bot-talk 3).
-  const to = state.botTalks ? pickedBots(press.draft?.bots, press.text) : [];
+  const to = state.botTalks ? pickedBots(pressed.draft?.bots, pressed.text) : [];
   // An answer to another thread's question goes to that thread, from whichever box it was written in.
   const answers = spoken ? null : answeredThread(draft?.quote);
   const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote);
-  const sent = call(id, send, { kind: "send", from: box, box: key, sent: press, unanswered: kept });
-  patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
-  return sent;
+  const went = call(id, send, { kind: "send", from: box, box: key, sent: pressed, unanswered: kept });
+  patch(went ? { botSending: { requestId: id, box: key, sent }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
+  return went;
 }
 
 /** The ids of the bots picked into a box whose `@<name>` its words still hold, each once, in the order the words hold them. */
@@ -320,8 +434,9 @@ export function pickedBots(picks: readonly BotPick[] | undefined, text: string):
 export function talkBot(box: BotBox) {
   return (text: string): Promise<"taken" | "refused" | "later"> => {
     if (usePhone.getState().botSending) return Promise.resolve("later");
-    if (!sendBot(box, text, undefined, null, [], true)) return Promise.resolve("refused");
+    if (!sendBot(box, text, undefined, null, true)) return Promise.resolve("refused");
     const id = usePhone.getState().botSending?.requestId;
+    if (id === undefined) return Promise.resolve("refused");
     const key = boxKey(box);
     return new Promise((resolve) => {
       const settle = () => {
@@ -342,31 +457,38 @@ export function talkBot(box: BotBox) {
  * Asks whether the core took press `sent` of a new thread: its intent with no words, which the core answers with the thread it made
  * for that intent before it looks at the words, and refuses `message_size` when it made none.
  */
-function askReceipt(from: StartBox, box: string, kept: string, sent: Unanswered, then: Pressed | null): boolean {
+function askReceipt(from: StartBox, box: string, kept: string, sent: Unanswered, then: Pressed | null, message: number | undefined): boolean {
   unanswered.set(kept, sent);
   const id = requestId();
   const asked = call(id, sendCall(from, "", sent.intent, []), { kind: "receipt", from, box, sent, unanswered: kept, then });
-  patch(asked ? { botSending: { requestId: id, box }, botRefusal: null } : { botSending: null, botRefusal: { box, code: "offline" } });
+  patch(asked ? { botSending: { requestId: id, box, sent: message }, botRefusal: null } : { botSending: null, botRefusal: { box, code: "offline" } });
   return asked;
 }
 
 /**
- * The core took press `sent` of `box`: what it named leaves the box, and what was written or picked since stays. A new thread's goes
- * on as a reply to the thread it made, whose page takes the place of the new one's.
+ * The core took press `sent` of `box`, which carried `message`; one that carried none (`sendBot`) leaves the box now, and what was
+ * written or picked since stays.
  */
-function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | null): void {
+function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | null, message: number | undefined): void {
   const { files, botDrafts, answeredHere, botTalk } = usePhone.getState();
-  const now = botDrafts[box];
   const quote = sent.draft?.quote;
   const answered = sent.spoken ? null : answeredThread(quote);
   if (quote && answered !== null) {
     patch({ answeredHere: keepAnswered(answeredHere, { box, thread: answered, text: answeredElsewhere(quote, translate, sent.draft?.text ?? ""), mentions: [], after: botTalk?.page?.items.at(-1)?.id ?? null }) });
   }
-  const taken = takenParts(sent, now, files);
   patch({ botSending: null });
-  setBotDraft(box, { text: taken.draft ? "" : (now?.text ?? ""), quote: taken.draft || now?.quote === sent.draft?.quote ? undefined : now?.quote, next: taken.draft || now?.next === sent.agent ? undefined : now?.next });
-  if (taken.files.length) filesTaken(taken.files);
-  if (from.kind !== "start") return;
+  if (message === undefined) {
+    const now = botDrafts[box];
+    const parts = takenParts(sent, now, files);
+    setBotDraft(box, { text: parts.draft ? "" : (now?.text ?? ""), quote: parts.draft || now?.quote === sent.draft?.quote ? undefined : now?.quote, next: parts.draft || now?.next === sent.agent ? undefined : now?.next });
+    if (parts.files.length) filesTaken(parts.files);
+  } else messageTaken(message, from, thread);
+  if (from.kind === "start") threadMade(from, box, thread);
+  sendNextToBot();
+}
+
+/** The new thread of box `box` is `thread`, whose page takes the place of the new one's: what the box holds goes on as a reply to it. */
+function threadMade(from: StartBox, box: string, thread: number | null): void {
   if (thread !== null) {
     const to = boxKey({ kind: "reply", thread });
     const left = usePhone.getState().botDrafts[box];
@@ -379,7 +501,7 @@ function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | 
   startSent(from.bot, from.start.item, thread);
 }
 
-const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined };
+const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined, unsent: undefined };
 
 /**
  * A new thread not sent yet is cleared (contract B6): its words and files go. A press of it that got no answer stays known, since an
@@ -491,6 +613,8 @@ async function takeBack(thread: number, row: PhoneThreadRow | null, { back, item
     moveFiles(own, box);
   }
   setBotDraft(box, draft);
+  // What it gave back stands in the box now, not in the conversation.
+  patch({ sent: usePhone.getState().sent.filter((one) => one.place !== own || one.state !== "taken" || !`\n${back}\n`.includes(`\n${one.text.trim()}\n`)) });
   call(requestId(), { stop_taken: { thread, item } }, { kind: "stop_taken", thread, left: leaves ? { bot: row!.bot, start } : null });
 }
 
@@ -554,7 +678,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       const next = frame.value as PhoneThreadPage;
       const joined = [...shown, ...next.items];
       const items = keepThreadWindow(joined, true);
-      patch({ [held.slot]: { ...page, page: { ...next, items }, older: [], olderMore: items.length < joined.length || page.olderMore } });
+      putPage(held.slot, { ...page, page: { ...next, items }, older: [], olderMore: items.length < joined.length || page.olderMore });
       keepStarted(pending.thread, next, null);
       return;
     }
@@ -562,7 +686,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       const held = heldPage(pending.thread);
       if (frame.ok) keepStarted(pending.thread, frame.value as PhoneThreadPage, pending.rowsRev);
       else if (frame.code === "thread_not_found") dropRow(pending.thread);
-      if (held) patch({ [held.slot]: pending.before !== null ? olderPage(held.page, frame) : newestPage(pending.anew && frame.ok && held.page.page ? { ...held.page, page: { ...held.page.page, newer: false } } : held.page, frame) });
+      if (held) putPage(held.slot, pending.before !== null ? olderPage(held.page, frame) : newestPage(pending.anew && frame.ok && held.page.page ? { ...held.page, page: { ...held.page.page, newer: false } } : held.page, frame));
       if (pending.before === null && pending.refresh && (state.threadOpen === pending.thread || held?.slot === "botTalk")) readThread(pending.thread);
       return;
     }
@@ -626,37 +750,42 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.
       if (frame.ok || (frame.code !== "in_flight" && frame.code !== "uncertain")) unanswered.delete(pending.unanswered);
+      const { sent } = state.botSending;
       if (!frame.ok) {
-        patch({ botSending: null, botRefusal: { box: pending.box, code: frame.code ?? "failed" } });
         // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.
-        if (frame.code === "attachment_lost") reuploadFiles(pending.box);
+        if (sent === undefined && frame.code === "attachment_lost") reuploadFiles(pending.box);
+        sendEnded(sent, pending.box, frame.code ?? "failed");
         return;
       }
       const thread = (frame.value as { thread?: number | null } | undefined)?.thread ?? null;
       // A press sent twice under one request is answered without its thread, which its intent names.
-      if (pending.from.kind === "start" && thread === null && askReceipt(pending.from, pending.box, pending.unanswered, pending.sent, null)) return;
-      return accepted(pending.from, pending.box, pending.sent, thread);
+      if (pending.from.kind === "start" && thread === null && askReceipt(pending.from, pending.box, pending.unanswered, pending.sent, null, sent)) return;
+      return accepted(pending.from, pending.box, pending.sent, thread, sent);
     }
     case "receipt": {
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       const thread = frame.ok ? ((frame.value as { thread?: number | null } | undefined)?.thread ?? null) : null;
+      const { sent } = state.botSending;
       if (thread !== null) {
         unanswered.delete(pending.unanswered);
-        return accepted(pending.from, pending.box, pending.sent, thread);
+        if (pending.then === null) return accepted(pending.from, pending.box, pending.sent, thread, sent);
+        // The press before made the thread: the words pressed since were written for a new one, so they wait in its box.
+        patch({ botSending: null });
+        wordsBack(pending.box, null);
+        threadMade(pending.from, pending.box, thread);
+        return sendNextToBot();
       }
       if (pending.then === null) {
         // The press was taken and its thread is not known yet: what was written since still asks for it.
-        accepted(pending.from, pending.box, pending.sent, null);
+        accepted(pending.from, pending.box, pending.sent, null, sent);
         if (!usePhone.getState().botDrafts[pending.box] && !usePhone.getState().files.some((file) => file.box === pending.box)) unanswered.delete(pending.unanswered);
         return;
       }
-      patch({ botSending: null });
       // Only this refusal says the press was never taken; after any other answer the key and the words wait for the next press.
-      if (frame.ok || frame.code !== "message_size") return patch({ botRefusal: { box: pending.box, code: frame.code ?? "uncertain" } });
+      if (frame.ok || frame.code !== "message_size") return sendEnded(sent, pending.box, frame.code ?? "uncertain");
       unanswered.delete(pending.unanswered);
-      // The press goes whole or not at all: with a file of it gone from the box since, the box says so and waits for another press.
-      if (replyFiles(pending.box, pending.then.files)?.ids.length !== pending.then.files.length) return patch({ botRefusal: { box: pending.box, code: "files_changed" } });
-      sendBot(pending.from, pending.then.text, pending.then.draft, pending.then.agent, pending.then.files);
+      patch({ botSending: null });
+      if (sent === undefined || !press(pending.from, pending.box, sentBox(sent), pending.then.text, { ...pending.then, spoken: false, sent })) sendEnded(sent, pending.box, usePhone.getState().botRefusal?.code ?? "failed");
       return;
     }
   }
@@ -731,6 +860,11 @@ export function refuseWaitingBotCalls(): void {
   }
   const card = [...waiting.values()].find((one) => one.kind === "approval");
   waiting.clear();
+  const { sent, botSending } = usePhone.getState();
+  const places = new Set(sent.flatMap((one) => (one.to.kind === "bot" && one.state !== "taken" ? [one.place] : [])));
+  for (const place of places) wordsBack(place, "offline");
+  // A message says why it came back with its words, and one the page shows did not.
+  const said = sent.some((one) => one.id === botSending?.sent && (one.shown || !one.spoken));
   const state = usePhone.getState();
   const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);
   patch({
@@ -738,7 +872,7 @@ export function refuseWaitingBotCalls(): void {
     // A search its answer never came for is asked again by the next press.
     ...(state.botFind?.section.searching ? { botFind: null } : {}),
     botStopping: null,
-    botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : card ? { box: cardBox(card.thread, card.id), code: "offline" } : state.botRefusal,
+    botRefusal: state.botSending && !said ? { box: state.botSending.box, code: "offline" } : card ? { box: cardBox(card.thread, card.id), code: "offline" } : state.botRefusal,
     botPage: still(state.botPage),
     botTalk: still(state.botTalk),
     botRoomOlder: state.botRoomOlder ? { ...state.botRoomOlder, reading: false, rowsRev: null, refreshFailed: false } : null,

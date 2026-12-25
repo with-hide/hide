@@ -418,11 +418,12 @@ it("dictates into an agent's reply and the start sheet after what is written, se
     await speak(inSheet("[data-phone-sheet-side]")!, "the login");
     expect(inSheet<HTMLTextAreaElement>("[data-phone-start-text]")!.value).toBe("Look at the login");
     expect([...of("input"), ...of("start_agent")]).toEqual([]);
-    // On their way, the words take what the box holds with them: nothing is spoken into it until they are answered.
+    // The words leave the box as they are sent, so the next ones can be spoken meanwhile; refused, they come back.
     await submit();
-    expect(container.querySelector<HTMLButtonElement>("[data-voice-button]")!.disabled).toBe(true);
-    await serve({ type: "input_result", request_id: (of("input")[0] as { request_id: string }).request_id, ok: false, reason: "asleep" });
     expect(container.querySelector<HTMLButtonElement>("[data-voice-button]")!.disabled).toBe(false);
+    expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("");
+    await serve({ type: "input_result", request_id: (of("input")[0] as { request_id: string }).request_id, ok: false, reason: "asleep" });
+    expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("Fine. Check the copy too");
     await pressIn("[data-phone-start-submit]");
     expect(inSheet<HTMLButtonElement>("[data-voice-button]")!.disabled).toBe(true);
     // Cancelled, the words stay as they were.
