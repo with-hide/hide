@@ -5,7 +5,8 @@
 - A message you send shows in the conversation the moment you press send, even on a slow link.
 - Words you send with no link are kept and go by themselves once it is back.
 - A conversation opens at once on its last words, with a line over the new ones.
-- While you type, the cards over the box fold to one line, so you see about twice as much of the talk.
+- The cards over the box stay one line until you press them, so you see about twice as much of the talk.
+- Pick a bot's agent, model and effort from one chip under its box.
 - On iPhone, the page stays put while the keyboard comes.
 - Screens slide over one another and keep the ones under, so a half-written reply stays.
 - Adding an agent sits under your thumb, and an agent that waits for a sign-in is handled right from the list.

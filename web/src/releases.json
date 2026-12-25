@@ -246,10 +246,19 @@
         {
           "kind": "change",
           "text": {
-            "en": "On the phone, a conversation's head is two short lines and the cards over the box fold to one line while you type, so you see about twice as much of the talk.",
-            "ko": "폰 대화의 머리가 두 줄로 줄고, 입력하는 동안 입력창 위 카드가 한 줄로 접혀서 대화가 두 배쯤 더 보여요.",
-            "zh-CN": "手机上对话的顶部缩成两行，输入时输入框上方的卡片会折叠成一行，能看到的对话多了约一倍。",
-            "ja": "スマホの会話の見出しが 2 行に縮み、入力中は入力欄の上のカードが 1 行にたたまれるので、会話が倍ほど見えます。"
+            "en": "On the phone, a conversation's head is two short lines and what stands over the box is one line until you press it, so you see about twice as much of the talk.",
+            "ko": "폰 대화의 머리가 두 줄로 줄고, 입력창 위 카드는 누를 때까지 한 줄로 접혀 있어서 대화가 두 배쯤 더 보여요.",
+            "zh-CN": "在手机上，对话的标题缩为两行短行，输入框上方的卡片在你点开之前折叠成一行，因此能多看到大约一倍的对话。",
+            "ja": "スマホでは会話の見出しが短い2行になり、入力欄の上のカードは押すまで1行にたたまれるので、会話が2倍ほど多く見えます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "On the phone, a bot's box picks its agent, model and effort from one chip, which opens one sheet to change them.",
+            "ko": "폰에서 봇 입력창 아래 에이전트, 모델, 생각 깊이를 칩 하나로 보고, 누르면 한 창에서 바꿔요.",
+            "zh-CN": "在手机上，机器人输入框下方用一个标签显示智能体、模型和思考深度，点开后可在一个面板里修改。",
+            "ja": "スマホでは、ボットの入力欄の下に一つのチップでエージェント、モデル、思考の深さが表示され、押すと一つのシートで変えられます。"
           }
         },
         {

@@ -5,6 +5,7 @@
 - A sent message shows at once, even on a slow link.
 - Words sent with no link go once it is back.
 - A conversation opens on its last words, a line over the new.
-- See twice as much of the talk while you type.
+- Folded cards show twice the talk.
+- One chip picks a bot's agent.
 - A half-written reply stays between screens.
 - Adding an agent sits under your thumb.
