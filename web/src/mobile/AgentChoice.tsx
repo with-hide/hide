@@ -6,12 +6,12 @@
 // hand-over draw it.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { ArrowUpIcon, CheckIcon, ChevronDownIcon, Loader2Icon } from "lucide-react";
+import { ArrowUpIcon, Loader2Icon } from "lucide-react";
 import { AgentMark } from "../AgentMark";
+import { AgentChip as ChipFace, ChoiceHead, ChoiceRow, EffortStrip } from "../components/agent-chip";
 import { DefaultWords, agentItemName, itemLeftWord } from "../components/agent-picker";
 import { useMinuteClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
-import { RowButton } from "../components/ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { defaultEffort, defaultModel, modelLabel, type ProviderKind } from "../agentPicker";
 import { itemName } from "../agentProfiles";
@@ -23,15 +23,7 @@ import { usePhone } from "./store";
 /** A word of the sheet's where line that opens a list: a quiet press as tall as a finger, its name cut to one line. */
 export const WORD = "h-(--size-touch-target) min-w-0 max-w-full shrink gap-xs px-sm text-title font-normal text-foreground";
 
-/** The mark at a word's end that says it opens. */
-export function WordMark() {
-  return <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />;
-}
-
-/** The mark of the row a list has chosen. */
-export function Chosen() {
-  return <CheckIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-primary" data-phone-start-chosen="true" />;
-}
+export { Chosen, WordMark } from "../components/agent-chip";
 
 /** The sheet a row stands in, as the tests name its parts. */
 type SheetName = "start" | "pr-delegate";
@@ -76,28 +68,8 @@ function AgentChip({ selection, disabled, onOpen, name }: { selection: StartSele
   // Neither known, one `기본` stands for both.
   const says = effortWord ?? (efforts.length > 0 && modelWord !== null ? byDefault : null);
   const spoken = [called, ...(catalog ? [`${t("common.model")}: ${modelWord ?? byDefault}`] : []), ...(efforts.length > 0 ? [`${t("desk.bar.effort")}: ${effortWord ?? byDefault}`] : [])].join(", ");
-  return (
-    // Lower than a finger's height, which its `after` reaches above and below it.
-    <Button variant="secondary" disabled={disabled} aria-label={spoken} onClick={onOpen} className="relative h-(--size-control-lg) min-w-0 shrink gap-xs rounded-full border-none px-sm text-subhead font-normal text-foreground after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']" {...{ [`data-phone-${name}-agent`]: kind, "data-model": model ?? "", "data-effort": effort ?? "" }}>
-      <AgentMark kind={kind} profile={agent?.profile ?? null} className="size-(--size-icon)" />
-      <span className="min-w-0 truncate">{modelWord ?? byDefault}</span>
-      {says ? <span className="shrink-0 text-muted-foreground">{`· ${says}`}</span> : null}
-      <WordMark />
-    </Button>
-  );
+  return <ChipFace kind={kind} profile={agent?.profile ?? null} model={modelWord ?? byDefault} effort={says} label={spoken} disabled={disabled} onOpen={onOpen} {...{ [`data-phone-${name}-agent`]: kind, "data-model": model ?? "", "data-effort": effort ?? "" }} />;
 }
-
-/** A choice of the page, chosen or not; a press applies it and stays. */
-function ChoiceRow({ chosen, onPick, children, ...marks }: { chosen: boolean; onPick: () => void; children: ReactNode } & Record<`data-${string}`, string>) {
-  return (
-    <RowButton role="radio" aria-checked={chosen} className="min-h-(--size-touch-target) justify-between px-none text-title hover:bg-transparent" onClick={onPick} {...marks}>
-      <span className="min-w-0 truncate">{children}</span>
-      {chosen ? <Chosen /> : null}
-    </RowButton>
-  );
-}
-
-const HEAD = "text-body text-muted-foreground";
 
 /**
  * The page a sheet turns to for who starts: the agents in a row that scrolls sideways, with whose account a start here runs in and how
@@ -136,20 +108,18 @@ export function AgentPage({ selection, choice, onChange, onBack, name }: { selec
         </ToggleGroup>
         {catalog ? (
           <div className="shrink-0" role="radiogroup" aria-label={t("common.model")}>
-            <h3 className={HEAD}>{t("common.model")}</h3>
+            <ChoiceHead>{t("common.model")}</ChoiceHead>
             <ChoiceRow chosen={model === null} onPick={() => onChange({ ...choice, model: "" })} {...mark("model", "")}><DefaultWords value={defaultModel(catalog)} /></ChoiceRow>
             {models.map((id) => <ChoiceRow key={id} chosen={id === model} onPick={() => onChange({ ...choice, model: id })} {...mark("model", id)}>{modelLabel(catalog, id)}</ChoiceRow>)}
           </div>
         ) : null}
         {efforts.length > 0 ? (
           <div className="flex shrink-0 flex-col gap-xs">
-            <h3 className={HEAD}>
+            <ChoiceHead>
               {t("desk.bar.effort")}
               {` · ${effortDefault === null ? t("desk.bar.default") : t("mobile.start.effortDefault", { value: effortDefault })}`}
-            </h3>
-            <ToggleGroup type="single" value={effort ?? effortDefault ?? ""} aria-label={t("desk.bar.effort")} onValueChange={(id) => onChange({ ...choice, effort: id === effortDefault ? "" : id })} className="w-full overflow-x-auto rounded-lg">
-              {efforts.map((id) => <ToggleGroupItem key={id} value={id} size="touch" className="flex-1 px-xs text-body" {...mark("effort", id)}>{id}</ToggleGroupItem>)}
-            </ToggleGroup>
+            </ChoiceHead>
+            <EffortStrip efforts={efforts.map((id) => ({ id, label: id }))} value={effort ?? effortDefault ?? ""} label={t("desk.bar.effort")} onPick={(id) => onChange({ ...choice, effort: id === effortDefault ? "" : id })} mark={(id) => mark("effort", id)} />
           </div>
         ) : null}
       </div>

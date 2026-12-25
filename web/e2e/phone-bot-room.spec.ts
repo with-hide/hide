@@ -1,6 +1,6 @@
 // A Hide Bot room and thread on the built phone app against a fake computer behind the relay (mission-135): both are the
 // desktop's parts at the phone's size (`DeskChat`, and `ThreadLines` under the message each thread started from), each box
-// carries the desktop's `DeskAgentBar` whose pick reaches the computer as `bot_select` and comes back on the next frame
+// carries the desktop's `DeskAgentBar`, one chip at this size whose sheet's pick reaches the computer as `bot_select` and comes back on the next frame
 // (c1); a bot with no pick shows the first agent switched on, and with none on asks for one before a send (c2); the open
 // thread is kept in the address, so a reload opens it again (c3). A box takes files with the session reply bar's parts, a sent
 // picture shows in the thread and the session as the desktop draws it and opens large, read back by the name Hide kept it under,
@@ -15,9 +15,17 @@ import { openHead, pressHeadRow } from "./phone-head";
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
 
-const pick = async (page: Page, box: string, bar: "agent" | "model", item: string) => {
-  await page.locator(`[data-phone-bot-box="${box}"] [data-desk-bar="${bar}"]`).click();
-  await page.getByRole("menuitemradio", { name: item }).click();
+/** Opens a box's chip and gives back its sheet. */
+const openSheet = async (page: Page, box: string) => {
+  await page.locator(`[data-phone-bot-box="${box}"] [data-desk-bar="agent"]`).tap();
+  return page.locator("[data-desk-agent-sheet]");
+};
+/** Picks a line in a box's chip sheet, which stays open for the next, and closes it. */
+const pick = async (page: Page, box: string, part: "agent" | "model", item: string) => {
+  const sheet = await openSheet(page, box);
+  await sheet.locator(`[data-desk-agent-sheet-part="${part}"]`).getByRole("radio", { name: item }).tap();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
 };
 
 test("a bot's room and thread are the desktop's parts, and the box's agent bar picks on the computer (c1)", async ({ page, relay }) => {
@@ -30,26 +38,31 @@ test("a bot's room and thread are the desktop's parts, and the box's agent bar p
   const room = page.locator('[data-phone-bot-room="hide"]');
   await expect(room.locator("[data-desk-line]")).toHaveCount(5);
   await expect(room.locator('[data-desk-line="48"]')).toBeInViewport();
-  const roomBar = page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar="true"]');
-  await expect(roomBar.locator('[data-desk-bar="agent"]')).toContainText("Claude Code");
-  await expect(roomBar.locator('[data-desk-bar="model"]')).toContainText("Opus 5.5");
+  const roomChip = page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar="true"] [data-desk-bar="agent"]');
+  await expect(roomChip).toHaveAttribute("aria-label", /^Claude Code, /);
+  await expect(roomChip).toContainText("Opus 5.5");
   await screenshot(page, "phone-bot-room");
 
-  // A pick in the room's bar is the bot's own: the computer keeps it and the next frame draws it.
+  // A pick in the room's chip is the bot's own: the computer keeps it and the next frame draws it.
   await pick(page, "bot:hide", "agent", "Codex");
-  await expect(roomBar.locator('[data-desk-bar="agent"]')).toContainText("Codex");
+  await expect(roomChip).toHaveAttribute("aria-label", /^Codex/);
 
   // The thread: the desktop's head and messages, its agent fixed, and its model a pick of the thread's own.
   await room.locator('[data-desk-line="42"] [data-desk-line-open]').tap();
   const thread = page.locator('[data-phone-bot-thread="42"]');
   await expect(thread.locator("[data-desk-thread-first]")).toContainText("mention 버튼 정리하고 PR까지 올려 줘");
   await expect(thread.locator('[data-desk-item="reply"]').last()).toContainText("테스트는 mention 세션에 이어서 맡겼어요.");
-  const threadBar = page.locator('[data-phone-bot-box="thread:42"]');
-  await expect(threadBar.locator('[data-desk-bar="agent"]')).toHaveAttribute("data-desk-bar-fixed", "true");
-  await expect(threadBar.locator('[data-desk-bar="model"]')).toContainText("Opus 5.5");
+  const threadChip = page.locator('[data-phone-bot-box="thread:42"] [data-desk-bar="agent"]');
+  await expect(threadChip).toContainText("Opus 5.5");
   await screenshot(page, "phone-bot-thread");
+  // Its sheet lists no agent, and says why in their place.
+  const sheet = await openSheet(page, "thread:42");
+  await expect(sheet.locator('[data-desk-agent-sheet-part="agent"]')).toHaveCount(0);
+  await expect(sheet.locator("[data-slot=sheet-description]")).toHaveText("A thread keeps the agent it started with");
+  await screenshot(page, "phone-bot-thread-sheet");
+  await page.keyboard.press("Escape");
   await pick(page, "thread:42", "model", "Sonnet 5.5");
-  await expect(threadBar.locator('[data-desk-bar="model"]')).toContainText("Sonnet 5.5");
+  await expect(threadChip).toContainText("Sonnet 5.5");
 });
 
 test("a bot with no pick shows the first agent switched on, and with none on asks for one before a send (c2)", async ({ page, relay }) => {
@@ -59,7 +72,7 @@ test("a bot with no pick shows the first agent switched on, and with none on ask
   await page.locator('[data-phone-bot="notes"] button').tap();
   const box = page.locator('[data-phone-bot-box="bot:notes"]');
   // The computer's core shows 메모 on its first agent switched on: no line, and the post goes.
-  await expect(box.locator('[data-desk-bar="agent"]')).toContainText("Claude Code");
+  await expect(box.locator('[data-desk-bar="agent"]')).toHaveAttribute("aria-label", /^Claude Code/);
   await expect(box.locator("[data-phone-bot-pick]")).toHaveCount(0);
   // The desktop's empty room: what to hand the bot over four examples.
   await expect(page.locator("[data-desk-empty] [data-desk-example]")).toHaveCount(4);
@@ -451,9 +464,8 @@ test("a computer that takes a switch starts a new topic from the room's name and
   await page.locator("[data-desk-head-now]").tap();
   await page.locator('[data-phone-bot-item="42"] [data-desk-thread-row-open]').tap();
   const bar = page.locator('[data-phone-bot-box="thread:42"]');
-  await expect(bar.locator('[data-desk-bar="agent"]')).not.toHaveAttribute("data-desk-bar-fixed", "true");
   await pick(page, "thread:42", "agent", "Codex");
   await expect(bar.locator("[data-desk-switch-next]")).toHaveText("다음 메시지부터");
-  await expect(bar.locator('[data-desk-bar="agent"]')).toContainText("Codex");
+  await expect(bar.locator('[data-desk-bar="agent"]')).toHaveAttribute("aria-label", /^Codex/);
   await screenshot(page, "phone-bot-switch-waits");
 });

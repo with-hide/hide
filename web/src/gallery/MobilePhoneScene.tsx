@@ -52,7 +52,7 @@ type PhoneSentScene = (typeof PHONE_SENT_SCENES)[number];
 const PHONE_START_SCENES = ["phone-start", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
 type PhoneStartScene = (typeof PHONE_START_SCENES)[number];
 
-export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-room" | "phone-room-asks" | "phone-room-running" | PhoneSentScene | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-conversation-new" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene | DevicePhoneScene;
+export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-room" | "phone-room-asks" | "phone-room-asks-open" | "phone-room-running" | PhoneSentScene | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-conversation-new" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | "phone-bot-model-sheet" | BotToBotPhoneScene | DevicePhoneScene;
 
 /** A bot's lasting conversation (drawings 14-1 to 14-5): the conversation, a new thread written from a message, a thread that asks, its threads, and its box while its agent is signed out. */
 const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-new", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked", "phone-bot-auto", "phone-bot-auto-list", ...PHONE_VOICE_SCENES.map((one) => one.state)] as const;
@@ -118,7 +118,7 @@ const BOT_PAGE: PhoneThreadPage = {
  * A thread on a computer that takes picks from the phone, whose session ran with the agent's default (`phone-bot-model`):
  * its bar says `기본 · Opus 5.5` by the desktop's rule, the records' `claude-opus-5-5` read as the entry that runs as it;
  * `phone-bot-model-long` a model no entry runs as, which reads as written and is cut on one line; `phone-bot-model-older`
- * a computer that sends no choice, whose bar says the pick or `기본` alone.
+ * a computer that sends no choice, whose bar says the pick or `기본` alone; `phone-bot-model-sheet` its chip pressed open.
  */
 const BOT_AGENTS: DeskAgent[] = [{
   id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login",
@@ -132,7 +132,7 @@ function modelPage(state: PhoneSceneState): PhoneThreadPage {
   const model = state === "phone-bot-model-long" ? "claude-opus-5-5-20261201-long-context-preview" : "claude-opus-5-5";
   return { ...BOT_PAGE, selection, choice: { model: { value: model, from: "replied" }, effort: { value: "xhigh", from: "replied" } } };
 }
-const MODEL_SCENES: readonly PhoneSceneState[] = ["phone-bot-model", "phone-bot-model-long", "phone-bot-model-older"];
+const MODEL_SCENES: readonly PhoneSceneState[] = ["phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", "phone-bot-model-sheet"];
 
 /**
  * Bots talking to bots on the phone (PRD bot-to-bot-talk 3, 4), drawn by the desktop's rules: Hide called 마케팅 in thread 147
@@ -224,7 +224,7 @@ function reviewAsk(): PhoneBotAsk {
 }
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-gathered-devices", "phone-add-hint", "phone-list-cut", "phone-devices", ...PHONE_START_SCENES, "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...Object.keys(FLOW_MISSIONS), ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-room", "phone-room-asks", "phone-room-running", ...PHONE_SENT_SCENES, "phone-conversation", "phone-conversation-rail", "phone-conversation-voice", "phone-conversation-notices", "phone-conversation-new", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
+export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-gathered-devices", "phone-add-hint", "phone-list-cut", "phone-devices", ...PHONE_START_SCENES, "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...Object.keys(FLOW_MISSIONS), ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-room", "phone-room-asks", "phone-room-asks-open", "phone-room-running", ...PHONE_SENT_SCENES, "phone-conversation", "phone-conversation-rail", "phone-conversation-voice", "phone-conversation-notices", "phone-conversation-new", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", "phone-bot-model-sheet", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -246,7 +246,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   // What the session asked over its reply bar: one question, or three of which one is long and one the conversation no longer holds.
   const asks = state === "phone-ask" ? 1 : state === "phone-asks" ? 3 : 0;
   // Something of every kind over the box: a question, three, or none.
-  const roomAsks = state === "phone-room" ? 1 : state === "phone-room-asks" ? 3 : state === "phone-room-running" ? 0 : null;
+  const roomAsks = state === "phone-room" ? 1 : state === "phone-room-asks" || state === "phone-room-asks-open" ? 3 : state === "phone-room-running" ? 0 : null;
   const conversation = roomAsks !== null || state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-conversation-new" || state === "phone-find" || state === "phone-keys" || state === "phone-sent" || state === "phone-sent-waits" || state === "phone-kept" || state === "phone-kept-asks" || asks > 0;
   const starting = (PHONE_START_SCENES as readonly string[]).includes(state);
   const talkScene = (PHONE_TALK_SCENES as readonly string[]).includes(state);
@@ -375,6 +375,11 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
     const frame = requestAnimationFrame(() => setDrawn(true));
     return () => cancelAnimationFrame(frame);
   }, []);
+  // What stands over the box opened by its press (`phone-room-asks-open`), and a bot's chip pressed open (`phone-bot-model-sheet`).
+  const pressed = state === "phone-room-asks-open" ? "[data-tray-unfold]" : state === "phone-bot-model-sheet" ? '[data-desk-bar="agent"]' : null;
+  useEffect(() => {
+    if (drawn && pressed) document.querySelector<HTMLElement>(pressed)?.click();
+  }, [drawn, pressed]);
   usePhoneVoiceScene(drawn && (state === "phone-start-voice" || state === "phone-conversation-voice") ? "phone-bot-voice-listening" : null, state === "phone-start-voice" ? "phone:start" : `phone:reply:${replied?.device_id}|${replied?.pane_id}`, now);
   return (
     <TooltipProvider>

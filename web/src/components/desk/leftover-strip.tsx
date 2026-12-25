@@ -20,7 +20,7 @@ export function LeftoverStrip({ leftover, disabled = false, dimmed = false, touc
   dimmed?: boolean;
   /** The phone's: each press is a touch target tall. */
   touch?: boolean;
-  /** Under the phone's keyboard the strip is one line, whose press opens it again. */
+  /** On the phone the strip is one line, whose press opens it. */
   fold?: BoxFold;
   onSend: () => void;
   onTerminal?: () => void;

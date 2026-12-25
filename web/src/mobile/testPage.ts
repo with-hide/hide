@@ -92,6 +92,13 @@ export async function phoneScreen(): Promise<() => void> {
   return followVisualViewport({ visualViewport, scrollTo: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as Parameters<typeof followVisualViewport>[0]);
 }
 
+/** Opens what stands folded over a conversation's box, as a press on its line does (`useOverBoxFold`). */
+export async function openOverBox(container: ParentNode): Promise<void> {
+  const line = container.querySelector<HTMLElement>("[data-tray-unfold], [data-phone-queue-fold]");
+  if (!line) throw new Error("nothing stands folded over the box");
+  await act(async () => line.click());
+}
+
 /** What a person reads of `element`: its words but those of a part that is folded away. */
 export function readable(element: Element): string {
   const shown = element.cloneNode(true) as Element;
