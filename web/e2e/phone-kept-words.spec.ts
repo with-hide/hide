@@ -1,0 +1,121 @@
+// Words said with no link (docs/ui-behavior/phone-app/reply.md; mission-186), on the built phone page over its real storage: the app is
+// loaded again with the link still gone, as a phone does on its own, and what was said stands there and goes once. `later.test.ts` holds
+// every way the link can be cut.
+import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import fs from "node:fs";
+import { startFixture } from "./engine-fixture";
+import { startHided, type Daemon } from "./hided-fixture";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone, phoneRow } from "./phone-pair";
+import { atRest, keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { screenshot } from "./wire";
+
+test.use({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, locale: "ko-KR", hasTouch: true, isMobile: true });
+
+const ROW = '[data-phone-agent="test-device|pane-one"]';
+const FIRST = "좋아요, 간단한 쪽으로요";
+const SECOND = "끝나면 PR도 올려 줘";
+const said = (page: Page, words: string) => page.locator('[data-desk-thread-line="user"]').filter({ hasText: words });
+const say = async (page: Page, words: string) => {
+  await page.locator("[data-phone-reply]").fill(words);
+  await page.locator("[data-phone-send]").tap();
+  await expect(page.locator("[data-phone-reply]")).toHaveValue("");
+};
+const open = async (page: Page) => { await page.locator(ROW).tap(); await atRest(page); };
+
+test("words said with no link stand through the app closed and opened, go once in their order, and ask once the agent moved on", async ({ page, relay }) => {
+  Object.assign(relay.state, { answer: true, session: "one", changedAt: 1_000, inputs: "run-1", spoken: [{ id: 1, who: "agent", text: "고친 방법이 두 가지예요. 간단한 쪽으로 할까요?", truncated: false, at_ms: 1_000 }] });
+  await pairRelay(page, relay);
+  await open(page);
+  await expect(page.getByText("간단한 쪽으로 할까요?")).toBeVisible();
+  relay.state.offline = true;
+  relay.disconnect();
+  await expect(page.locator("[data-phone-detail] [data-phone-link-dot]")).toBeVisible();
+  await say(page, FIRST);
+  await say(page, SECOND);
+  for (const words of [FIRST, SECOND]) await expect(said(page, words).locator('[data-sending="true"]')).toBeVisible();
+  await screenshot(page, "phone-kept-words");
+  await expect.poll(async () => (await keptOnDisk(page)).lists).toBeGreaterThan(1);
+  expect((await keptOnDisk(page)).words).not.toContain(SECOND);
+
+  // The app is opened again with the link still gone.
+  await page.reload();
+  await open(page);
+  for (const words of [FIRST, SECOND]) await expect(said(page, words).locator('[data-sending="true"]')).toBeVisible();
+  relay.state.offline = false;
+  await expect.poll(() => relay.appliedInputs, { timeout: 15_000 }).toEqual([FIRST, SECOND]);
+  await expect(page.locator('[data-sending="true"]')).toHaveCount(0);
+
+  // The computer wrote it, and the link was lost with its answer.
+  relay.state.dropInputReply = true;
+  await say(page, "하나 더");
+  await expect.poll(() => relay.appliedInputs.at(-1)).toBe("하나 더");
+  relay.state.dropInputReply = false;
+  relay.state.offline = false;
+  await expect(said(page, "하나 더").locator('[data-sending="false"]')).toBeVisible({ timeout: 15_000 });
+  expect(relay.appliedInputs).toHaveLength(3);
+
+  // While the next one waits the agent says something else.
+  relay.state.offline = true;
+  relay.disconnect();
+  await expect(page.locator("[data-phone-detail] [data-phone-link-dot]")).toBeVisible();
+  await say(page, "그걸로 해 주세요");
+  relay.state.changedAt = 2_000;
+  relay.state.offline = false;
+  const asks = said(page, "그걸로 해 주세요").locator("[data-sent-asks]");
+  await expect(asks).toBeVisible({ timeout: 15_000 });
+  expect(relay.appliedInputs).toHaveLength(3);
+  await screenshot(page, "phone-kept-words-asks");
+  await asks.getByRole("button", { name: "보내기" }).tap();
+  await expect.poll(() => relay.appliedInputs.at(-1)).toBe("그걸로 해 주세요");
+  await expect(asks).toHaveCount(0);
+});
+
+/** What the pane's agent was given to read, each of `words` as often as it was typed. */
+const typed = (log: string, words: readonly string[]) => { const given = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : ""; return words.map((one) => given.split(one).length - 1); };
+
+// What the rule rests on is the computer's: that an agent nobody spoke to stands where it stood after Hide restarted, and that Hide
+// then no longer knows the request it had typed.
+test("a real computer whose Hide restarted meanwhile types words said with no link once, and one it may have typed before is asked about", async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(150_000); // wait-ok: the stand-ins, two starts of the daemon and a paired phone precede the checks.
+  const fixture = await startFixture();
+  const relay = await startLoopbackRelay();
+  let daemon: Daemon | null = null;
+  let context: BrowserContext | null = null;
+  try {
+    daemon = await startHided(fixture, "phone-kept-words", undefined, relay.env);
+    const paired = await pairPhone(browser, daemon, relay, { locale: "ko-KR", viewport: { width: 393, height: 852 } });
+    context = paired.context;
+    const phone = paired.phone;
+    await (await phoneRow(phone, fixture.panes[0])).tap();
+    await atRest(phone);
+    await expect(phone.locator("[data-phone-conversation]")).toBeVisible();
+    const away = phone.locator("[data-phone-detail] [data-phone-link-dot]");
+    let back = relay.cutPhones();
+    await expect(away).toBeVisible();
+    await say(phone, "first words");
+    await say(phone, "second words");
+    daemon = await daemon.restart();
+    expect(typed(fixture.inputLogs[0], ["first words", "second words"])).toEqual([0, 0]);
+    back();
+    await expect.poll(() => typed(fixture.inputLogs[0], ["first words", "second words"]), { timeout: 40_000 }).toEqual([1, 1]);
+    await expect(phone.locator('[data-sending="true"], [data-sent-asks]')).toHaveCount(0);
+
+    // Typed, and neither the answer nor the memory of it is left.
+    const release = relay.holdAnswers();
+    await say(phone, "third words");
+    await expect.poll(() => typed(fixture.inputLogs[0], ["third words"])).toEqual([1]);
+    back = relay.cutPhones();
+    release();
+    daemon = await daemon.restart();
+    back();
+    await expect(phone.locator("[data-phone-link-dot]")).toHaveCount(0, { timeout: 40_000 });
+    await expect(phone.locator('[data-sending="true"]')).toHaveCount(0);
+    expect(typed(fixture.inputLogs[0], ["third words"])).toEqual([1]);
+  } finally {
+    await context?.close();
+    daemon?.stop();
+    fixture.stop();
+    await relay.stop();
+  }
+});

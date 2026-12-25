@@ -31,8 +31,10 @@ export function SentChoiceRow({ choice }: { choice: SentChoice }) {
   return (
     <div className="flex max-w-full flex-wrap items-center justify-end gap-x-md text-body text-muted-foreground" data-sent-asks={choice.unsure ? "unsure" : "true"}>
       {choice.unsure ? <span className="min-w-0 break-keep">{t("mobile.kept.unsure")}</span> : null}
-      <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body text-foreground" disabled={choice.onSend === null} onClick={choice.onSend ?? undefined} data-sent-send="true">{t("mobile.send")}</Button>
-      <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body" onClick={choice.onBack} data-sent-back="true">{t("mobile.kept.back")}</Button>
+      <span className="flex gap-md">
+        <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body text-foreground" disabled={choice.onSend === null} onClick={choice.onSend ?? undefined} data-sent-send="true">{t("mobile.send")}</Button>
+        <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body" onClick={choice.onBack} data-sent-back="true">{t("mobile.kept.back")}</Button>
+      </span>
     </div>
   );
 }

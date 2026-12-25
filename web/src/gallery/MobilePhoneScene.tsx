@@ -387,7 +387,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
           <div className="flex h-screen flex-col">
             {state === "phone-device-call" ? <BotRoom bot={devicePhoneState(state).bots.bots[0]!} /> : <BotThread bot={TALK_BOTS[0]!} thread={devicePhoneState(state).threadOpen!} />}
           </div>
-        ) : state === "phone-bot-thread" || state === "phone-bot-queued" || state === "phone-bot-sent" || MODEL_SCENES.includes(state) ? (
+        ) : state === "phone-bot-thread" || state === "phone-bot-queued" || state === "phone-bot-sent" || state === "phone-bot-kept-asks" || MODEL_SCENES.includes(state) ? (
           <div className="flex h-screen flex-col">
             <BotThread bot={PHONE_BOT} thread={BOT_THREAD} />
           </div>

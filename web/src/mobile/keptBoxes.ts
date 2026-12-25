@@ -47,8 +47,8 @@ function followSent(sent: readonly SentMessage[]): void {
     keptSent.delete(requestId);
     void keepList(by, [{ type: `sent\n${requestId}`, text: null }]);
   }
-  for (const { id: _, shown: __, ...message } of left) {
-    const text = JSON.stringify({ type: "sent", message } satisfies KeptSent);
+  for (const message of left) {
+    const text = JSON.stringify({ type: "sent", message: { ...message, id: undefined, shown: undefined } });
     if (keptSent.get(message.requestId) === text) continue;
     keptSent.set(message.requestId, text);
     void keepList(by, [{ type: `sent\n${message.requestId}`, text }], message.at);
@@ -77,7 +77,7 @@ export async function restoreWords(): Promise<void> {
   const { sent } = usePhone.getState();
   const messages = records.flatMap((one) => ("message" in one && !sent.some((held) => held.requestId === one.message.requestId) ? [one.message] : [])).sort((a, b) => a.at - b.at);
   if (messages.length === 0) return;
-  for (const message of messages) keptSent.set(message.requestId, JSON.stringify({ type: "sent", message } satisfies KeptSent));
+  for (const { requestId } of messages) keptSent.set(requestId, "");
   // A record read anew numbers its lines anew; a bot's keep theirs.
   patch({ sent: [...messages.map((one): SentMessage => ({ ...one, id: newSentId(), shown: false, state: one.state === "asks" ? "asks" : "later", after: one.to.kind === "agent" ? { ...one.after, id: null } : one.after })), ...sent] });
 }
