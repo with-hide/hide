@@ -1,7 +1,8 @@
 // The phone app's screen height follows what the keyboard leaves of it. The iOS app's web view shrinks by itself when the
 // keyboard shows; a browser or a Home Screen app keeps its page as tall and shrinks only the visual viewport, so the page
 // takes that height here (`--phone-viewport-height`, read by mobile.css) and a detail's reply bar and last line stay above
-// the keyboard on both.
+// the keyboard on both. The Android app's web view is made shorter by its app as well, and Chromium takes the keyboard off its visual
+// viewport once more until the two agree, which drew the box under the head for a frame, so there the page is as tall as its window.
 //
 // The visual viewport also changes while a list scrolls: Safari and Chrome fold their toolbar away as the page moves and
 // bring it back as it returns. That scroll is the reader's, and only the keyboard's own move of the page is taken back.
@@ -14,6 +15,7 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import type { BoxFold } from "../components/desk/thread-asks";
+import { appPlatform } from "./appHost";
 
 export const VIEWPORT_HEIGHT = "--phone-viewport-height";
 
@@ -55,12 +57,15 @@ export function useOverBoxFold(): BoxFold {
 /** Whether the field that has the keyboard is a conversation's box (`BoxFoot`); the find's, over the conversation, moves nothing under it. */
 const inBox = (field: EventTarget | null): boolean => field instanceof Element && field.matches(WRITING) && field.closest("[data-phone-box]") !== null;
 
-type View = Pick<Window, "visualViewport" | "scrollTo" | "addEventListener" | "removeEventListener">;
+type View = Pick<Window, "visualViewport" | "innerHeight" | "scrollTo" | "addEventListener" | "removeEventListener">;
 
-/** Follows the visual viewport's height until the returned stop is called; nothing where the browser has none. */
+/** Follows the height the keyboard leaves until the returned stop is called; nothing where the browser has none. */
 export function followVisualViewport(view: View = window, root: HTMLElement = document.documentElement): () => void {
   const viewport = view.visualViewport;
   if (!viewport) return () => {};
+  const inAndroid = appPlatform() === "android";
+  const resizes: Pick<EventTarget, "addEventListener" | "removeEventListener"> = inAndroid ? view : viewport;
+  const height = () => (inAndroid ? view.innerHeight : viewport.height);
   // With no field being written in, the page's scroll is the reader's and stays.
   const holdTop = () => {
     if (writing(root.ownerDocument)) view.scrollTo(0, 0);
@@ -68,13 +73,13 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
   // The screen with no keyboard over it, and whether the keyboard took its part of it since the box was entered. The box is under the
   // keyboard from the moment it is entered, so what gives it room moves with it; Android's back key takes the keyboard away and leaves
   // the field entered, so once it has come only the height says that it went.
-  const rest = { width: viewport.width, height: viewport.height };
+  const rest = { width: viewport.width, height: height() };
   let came = false;
-  const covered = () => viewport.height < rest.height * (1 - KEYBOARD_SHARE);
+  const covered = () => height() < rest.height * (1 - KEYBOARD_SHARE);
   const measure = () => {
     if (!writing(root.ownerDocument)) {
       rest.width = viewport.width;
-      rest.height = viewport.height;
+      rest.height = height();
     }
     if (!inBox(root.ownerDocument.activeElement)) {
       came = false;
@@ -102,14 +107,14 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
     setKeyboard({ up: false, opened: false });
   };
   const follow = () => {
-    root.style.setProperty(VIEWPORT_HEIGHT, `${viewport.height}px`);
+    root.style.setProperty(VIEWPORT_HEIGHT, `${height()}px`);
     holdTop();
     measure();
   };
   follow();
   root.ownerDocument.addEventListener("focusin", enter);
   root.ownerDocument.addEventListener("focusout", leave);
-  viewport.addEventListener("resize", follow);
+  resizes.addEventListener("resize", follow);
   // Safari pans the visual viewport without scrolling the page, and Chrome scrolls the page: each says so on its own target.
   viewport.addEventListener("scroll", holdTop);
   view.addEventListener("scroll", holdTop);
@@ -117,7 +122,7 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
     root.ownerDocument.removeEventListener("focusin", enter);
     root.ownerDocument.removeEventListener("focusout", leave);
     setKeyboard({ up: false, opened: false });
-    viewport.removeEventListener("resize", follow);
+    resizes.removeEventListener("resize", follow);
     viewport.removeEventListener("scroll", holdTop);
     view.removeEventListener("scroll", holdTop);
     root.style.removeProperty(VIEWPORT_HEIGHT);

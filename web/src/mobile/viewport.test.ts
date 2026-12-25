@@ -40,7 +40,11 @@ function pageScrolls(view: Window & { scrolled: number }, to: number) {
   view.dispatchEvent(new Event("scroll"));
 }
 
+const app = vi.hoisted(() => ({ on: null as "ios" | "android" | null }));
+vi.mock("./appHost", () => ({ appPlatform: () => app.on }));
+
 afterEach(() => {
+  app.on = null;
   document.body.replaceChildren();
 });
 
@@ -56,6 +60,25 @@ describe("the phone page's height", () => {
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
     resize(viewport, 300);
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
+  });
+
+  it("is the web view's own in the Android app, though the visual viewport loses the keyboard twice for a moment", () => {
+    app.on = "android";
+    const viewport = fakeViewport(844);
+    const view = Object.assign(fakeView(viewport), { innerHeight: 844 });
+    const root = document.createElement("html");
+    const stop = followVisualViewport(view, root);
+    const heights: string[] = [];
+    const now = () => heights.push(root.style.getPropertyValue(VIEWPORT_HEIGHT));
+    view.innerHeight = 508;
+    view.dispatchEvent(new Event("resize"));
+    now();
+    resize(viewport, 172);
+    now();
+    resize(viewport, 508);
+    now();
+    stop();
+    expect(heights).toEqual(["508px", "508px", "508px"]);
   });
 
   it("keeps the page at its top when the browser moved it before the keyboard's resize", () => {
