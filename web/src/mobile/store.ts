@@ -14,7 +14,7 @@ import type { DeskAgentId, InputQueue, SessionThreadFindSection, ThreadLeftover 
 import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PrFileChange, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PrFileChange, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneThreadUpdate, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, rejoined, renumbered, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
@@ -22,6 +22,7 @@ import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 import type { KeptFrame, KeptFrameType } from "./keptList";
+import { looked, sinceSeen, type NewWords } from "./newWords";
 import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
@@ -92,6 +93,11 @@ export type BotPage = {
   olderMore: boolean | null;
   olderReading: boolean;
   olderFailed: boolean;
+  /** It is the copy this phone kept (`keptTalk.ts`), which the computer has not answered yet. */
+  copy?: true;
+  /** The last item there was when the person last had it in sight, until the computer has said what came since; and the items that did (`newWords.ts`). */
+  seen?: number;
+  fresh?: NewWords;
 };
 
 /** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`), and why its words came back when they were sent and not taken (`giveBack`). */
@@ -212,6 +218,18 @@ export type Detail = {
   olderAskedAt: number | null;
   /** How far the conversation's numbers stand from the computer's own of this reading (`rejoined`); a page before one is asked for by the computer's. */
   shift?: number;
+  /** Which conversation it is, as the computer names it (`PhoneAgent.session`). */
+  session?: string;
+  /**
+   * The computer has not answered yet: what stands is what the page `held` as it was opened again, the `copy` this phone kept
+   * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
+   */
+  awaits?: "held" | "copy" | "view";
+  /** The agent worked as the copy that stands was left, so its last turn is drawn as it stood then. */
+  unfinished?: true;
+  /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
+  seen?: readonly PhoneThreadUpdate[];
+  fresh?: NewWords;
   /** Opened from another agent's conversation, to which its back returns (`backTrail`); absent, it closes to the page under it. */
   over?: true;
   looks: Looks | null;
@@ -886,14 +904,20 @@ export function applyFrame(frame: ServerFrame): void {
       const current = detail.conversation === "none" ? null : detail.conversation;
       // Read anew, it goes on from what the phone held of it, so the place being read stays where it is.
       const anew = frame.state === "ok" && (frame.mode === "reset" || !frame.mode);
-      const joined = anew ? rejoined(current, frame) : null;
+      const other = detail.session !== undefined && !!frame.session && frame.session !== detail.session;
+      const joined = anew && !other ? rejoined(current, frame) : null;
       const shift = anew ? (joined?.shift ?? 0) : (detail.shift ?? 0);
       const conversation = frame.state !== "ok" ? "none" : (joined?.conversation ?? mergeConversation(current, renumbered(frame, shift)));
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
+      // Numbered anew, the line over the new words has lost its place; what was last seen of another conversation is none of this one's.
+      const answers = anew || detail.awaits === "view";
+      const told: Partial<Detail> = conversation === "none" || other ? { seen: undefined, fresh: undefined }
+        : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && (answers || frame.mode === "older") && !conversation.apart && looked() ? sinceSeen(detail.seen, conversation) : {}) };
+      const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, unfinished: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       // In the one change: the words a record brings take the place of the ones this phone drew.
       const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
-      patch({ detail: { ...detail, conversation, shift, running, find }, sent });
+      patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told }, sent });
       return;
     }
     case "found": {

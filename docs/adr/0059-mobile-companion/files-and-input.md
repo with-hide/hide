@@ -121,26 +121,7 @@ A name is judged as it is written and never looked up, so a name that resolves t
 
 ### What the phone keeps
 
-A View the phone drew is kept on it, so it opens at once and with no connection (mission-177; `web/src/mobile/keptStore.ts`).
-It is sealed with AES-256-GCM in the page's IndexedDB, under a key derived by HKDF-SHA-256 from the credential the computer let this phone in with, the room as its salt; the key is derived when it is needed, cannot be exported and is written nowhere, so it lives and ends where the pairing does: in the app the credential is a Keychain or Keystore item, in a browser it stands in the site's storage.
-A View's id and its agent's or thread's address stand under an HMAC of a second derived key, and its name inside the seal, so what reads without the credential is a computer's room, a size and a time; the seal binds each record to its room, name and time.
-At most 50 MiB over every computer and seven days since the computer sent it, the oldest going first, checked on every write and as the page opens; one View larger than all of it is not kept, takes no other's room and leaves the copy before it.
-A change list read again keeps the lines read before of a file whose row says the same change, until they are read anew.
-The copy goes when the computer answers that the View is gone, was replaced, is refused or is now nothing the phone draws, or lists that agent's or thread's Views whole without it, or a Hide Bot thread's row says its sessions have none open.
-Everything of a computer goes when its pairing does, in the one place every end of a pairing passes (`hosts.ts`, `telling`): removed on this phone, refused by the computer, paired anew, and a refusal takes what stands on the screen too; a record whose computer is no longer saved goes as the page opens, and a read still landing is not kept.
-
-What it answers: someone who has the phone's files and not its credential, such as a backup, a copy of the app's data or another app, reads no name, no word and no picture of a result; and a phone a person unpaired, or a computer let go, keeps none.
-What it does not: an unlocked phone in another's hand opens what its owner could, as it opens the conversation; a revoke reaches a phone when it next connects, so one kept offline keeps its copies until they are seven days old; in a browser the credential stands beside the copies, so the seal there holds against no one who can read the site's whole storage; and a page the agent wrote runs in a frame of another origin, which reaches none of it.
-A phone that cannot store or has no `crypto.subtle` keeps nothing, and reads each View from its computer.
-
-The last list a computer sent is kept the same way, so the app opens on it (`web/src/mobile/keptList.ts`): the newest `meta` (the machines the computer opens, which the hint under the list names), `agents`, `missions`, `prs`, `automations`, `bots`, `notices` and `usage` frame as it came, one sealed record each, its type under the HMAC, so what reads without the credential is a room and a time.
-The frames are drawn again by the reader that draws live ones, so a later bundle reads a kept frame as it reads an older computer's, and no second shape of the list exists.
-What stands from before the open connection, kept or from before a loss, is the last word only until the computer has said its own: right after `hello` the phone sends `ping` 0 while anything of that kind stands, and since a computer queues all its first lists before it reads what a phone says, its `pong` comes behind them, and every kind that did not come again by then leaves the screen and the store; the open computer and the others on 모든 기기 follow the one rule.
-`usage` is the exception: a computer sends it at first only once its core was read, and a limit it has not polled yet as `loading`, so neither says the last reading is gone; the phone keeps it on the screen and on disk (`overReadings`, `readWhole`), and lets it go only for a computer whose `hello` has no `look_code`, one from before both.
-Each is at most one relay message, replaced as the next comes and written at most once a second and as the page is left; it is not drawn once seven days old, takes no room of the Views', and goes wherever a computer's Views go.
-
-The words of a Hide Bot box that ■ took out of a conversation are kept as one more such record a box (`web/src/mobile/keptBoxes.ts`), because after `stop_taken` they stand nowhere else and a phone's page is loaded again without its person asking.
-They are written before `stop_taken` is sent, which a write that fails holds back, and again at each change of a box that holds such words; the record goes once the box is sent or cleared.
+Moved to [What the phone keeps](kept-on-the-phone.md#what-the-phone-keeps).
 
 ## Questions, terminal rows and input
 

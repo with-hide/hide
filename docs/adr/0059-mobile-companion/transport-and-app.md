@@ -104,7 +104,7 @@ A changed version returns through the loader: a bundle whose join names another 
 An unsupported number stays on the update screen with the phone and device protocol versions.
 
 `hosts.ts` owns one bounded browser storage record: at most sixteen paired devices, each with its room, plain-text display name, QR-authenticated Noise public key, credential, last protocol and last successful contact.
-Corrupt records and storage refusal are visible failures; QR codes and conversation content are never persisted; the Views a person looked at are, sealed ([What the phone keeps](files-and-input.md#what-the-phone-keeps)).
+Corrupt records and storage refusal are visible failures; QR codes are never persisted; the Views a person looked at and the newest words of the conversations they opened are, sealed ([What the phone keeps](kept-on-the-phone.md#what-the-phone-keeps)).
 The QR fragment is cleared synchronously before WASM initialization and relay access; its name is escaped React text that wraps on the landing screen.
 `relaySocket.ts` is the socket boundary used by the existing connection and command code: the shared WASM crate performs Noise NK, then the first encrypted message carries `{client_kind:"phone", pair}` or `{client_kind:"phone", token}`.
 This boundary compares the relay's phone protocol with its own bundle before starting Noise, for both the main connection and every presence observer.

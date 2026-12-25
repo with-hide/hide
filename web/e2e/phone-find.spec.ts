@@ -1,7 +1,7 @@
 // The find over a session's conversation on the phone (docs/ui-behavior/phone-app.md) against a real computer: it searches the
 // agent's whole record, a hit far behind the page the phone holds brings the conversation around it, older pages go on from there,
 // and 최신으로 comes back to where the session is. A picture pasted into the agent's own input, which only that record holds, is
-// drawn in the same conversation. What each press shows is held by the unit tests (`find.test.tsx`, `sessionFind.test.ts`).
+// drawn in the same conversation, and what it says while the phone shows the terminal is told new on the way back. What each press shows is held by the unit tests (`find.test.tsx`, `sessionFind.test.ts`).
 import { expect, test, type BrowserContext } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -69,6 +69,15 @@ test("the phone finds words anywhere in a session's record and draws a picture p
     await phone.locator("[data-thread-latest]").tap();
     await expect(conversation).toContainText(LAST);
     await expect(phone.locator("[data-thread-latest]")).toHaveCount(0);
+
+    // What was said while the terminal's tab stood, which the computer reads only once the conversation is back, stands under the line
+    // over the new words (mission-186).
+    await phone.locator('[data-phone-view="terminal"]').tap();
+    await expect(phone.locator("[data-phone-scrollback]")).toBeVisible();
+    fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", "fixture-one.jsonl"), `${JSON.stringify({ sessionId: "fixture-one", timestamp: "2026-12-05T10:00:00Z", type: "assistant", message: { role: "assistant", id: "msg_501", content: [{ type: "text", text: "터미널을 보는 동안 한 말" }] } })}\n`);
+    await phone.locator('[data-phone-view="conversation"]').tap();
+    await expect(conversation).toContainText("터미널을 보는 동안 한 말");
+    await expect(conversation.locator("[data-conversation-new-words]")).toHaveCount(1);
   } finally {
     await context?.close();
     daemon?.stop();

@@ -365,6 +365,38 @@ pub mod phone {
             .collect()
     }
 
+    /// How a phone is told which conversation a pane runs, by the session
+    /// value the engine reports: the first 16 characters of its digest, enough
+    /// to tell two apart and neither the session's id nor its file's path. A
+    /// row says it (`PhoneAgent::session`) and so does the conversation read
+    /// from that session; `None` for a value that names no session.
+    pub fn conversation_name(session: &str) -> Option<String> {
+        crate::engine::tokens::session_digest(session).map(short)
+    }
+
+    /// The agent rows as `project` reads them: what a window is sent of each,
+    /// and which conversation its pane runs (`conversation`), which a window
+    /// is not sent.
+    pub fn agent_rows(
+        agents: &[crate::model::SidebarAgentSnapshot],
+    ) -> Result<Value, serde_json::Error> {
+        agents
+            .iter()
+            .map(|agent| {
+                let mut row = serde_json::to_value(agent)?;
+                if let Some(digest) = agent.session_digest() {
+                    row["conversation"] = Value::String(short(digest.to_owned()));
+                }
+                Ok(row)
+            })
+            .collect()
+    }
+
+    fn short(mut digest: String) -> String {
+        digest.truncate(16);
+        digest
+    }
+
     /// Whether a project of a snapshot's `workspaces` is one the phone lists:
     /// the core keeps an automation's own folder off every list (PRD
     /// automations D-08, B30), the phone's start sheet and PR tab included.
@@ -514,6 +546,12 @@ pub mod phone {
         /// is undone also once none waits. This machine's alone, never sent.
         #[serde(skip)]
         pub asking_session: Option<Value>,
+        /// Which conversation the agent runs, as `conversation_name` names
+        /// it: a phone draws the copy it kept of a pane's conversation only
+        /// while the pane still runs that one. Absent until the engine
+        /// reports a session, so a phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub session: Option<String>,
         /// How many of its direct children have a turn that has not
         /// finished (`direct_child_counts.working`), which the tray's 도는 중
         /// counts as sessions and names from `children`; 0 otherwise, so a
@@ -1317,6 +1355,10 @@ pub mod phone {
                         "session_id": session,
                     }))
                 }),
+                session: agent
+                    .get("conversation")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 children_working: agent
                     .pointer("/direct_child_counts/working")
                     .and_then(Value::as_u64)
@@ -1667,6 +1709,36 @@ pub mod phone {
             );
             assert_eq!(line(&row(7)).unwrap().pull_reference, None);
             assert_eq!(line(&row(40)).unwrap().pull_reference, None);
+        }
+
+        /// A phone keeps the copy of a conversation under the name it was sent
+        /// with and draws it where a row says the same name, so the row's and
+        /// the read session's are one function; neither says the session's id
+        /// or its file's path, and a pane with no session yet says none.
+        #[test]
+        fn a_row_names_its_conversation_as_the_read_of_that_session_does() {
+            let path = "/pi/sessions/2026-12-25.jsonl";
+            let payload = serde_json::from_value(json!({"agents": [
+                {"pane_id": "w1:p1", "agent": "pi", "agent_status": "idle", "state_change_seq": 1,
+                 "lineage_session": crate::engine::tokens::session_digest(path)},
+                {"pane_id": "w1:p2", "agent": "pi", "agent_status": "idle", "state_change_seq": 1},
+            ]}))
+            .unwrap();
+            let agents = crate::sidebar::project_agents(payload).agents;
+            let rows = agent_rows(&agents).unwrap();
+            let projection = project(&json!({"navigator": {"agents": rows}}), "local");
+            let named = |pane: &str| {
+                let key = AgentKey::for_pane("local", pane);
+                serde_json::to_value(projection.find(&key).unwrap()).unwrap()["session"].clone()
+            };
+            let name = conversation_name(path).unwrap();
+            assert_eq!(named("w1:p1"), json!(name));
+            assert_eq!(name.len(), 16);
+            assert_ne!(
+                conversation_name("/pi/sessions/2026-12-26.jsonl"),
+                Some(name)
+            );
+            assert_eq!(named("w1:p2"), Value::Null);
         }
 
         /// 40 asking roots, a root with 60 delegated children, 140 more

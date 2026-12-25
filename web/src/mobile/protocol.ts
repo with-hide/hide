@@ -101,6 +101,8 @@ export type PhoneAgent = {
   more_children?: PhoneAgent[];
   /** The core opens its children until this phone chooses otherwise: a descendant waits for the operator. */
   children_open?: true;
+  /** Which conversation its pane runs, a short digest that names neither its id nor its file: the phone draws the copy it kept of one (`keptTalk.ts`) only where the row names the same. Absent until the agent reports one, on a device's row, and from a computer before it. */
+  session?: string;
 };
 
 /** Whether the agent works, as the desktop's conversation decides it: its turn's phase; a Mac that predates the turn says it by its row's value, an older one by its status. */
@@ -656,6 +658,8 @@ export type ServerFrame =
       sessions?: Record<string, ThreadSession>;
       /** The cursor for the page before the oldest message; null at the start. */
       before?: number | null;
+      /** On a reset, which conversation it is, as the row of the pane that runs it names it (`PhoneAgent.session`); absent from a computer before it. */
+      session?: string | null;
       /** On a reset a find asked for: which hit of the record it stands around, and that hit's update among `updates`. */
       found?: { index: number; id: number };
       /** What the agent runs now, on a reset or an append from a computer that answers (its hello says `answer`); null while nothing does. */
@@ -1570,6 +1574,34 @@ export function renumbered<F extends ConversationFrame>(frame: F, shift: number)
 }
 
 /**
+ * Where `page`, a conversation's updates as the computer numbers them now, stands among `held` ones numbered before: how far its
+ * numbers are from theirs; null when they share nothing. The two are matched by what they say.
+ */
+function shiftOf(held: readonly PhoneThreadUpdate[], page: readonly PhoneThreadUpdate[]): number | null {
+  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
+  const places = new Map(held.map((item, at) => [said(item), at]));
+  for (const [at, item] of page.entries()) {
+    const place = places.get(said(item));
+    if (place === undefined) continue;
+    // Two in a row are the same place; one alone may be a word said twice.
+    const [heldNext, pageNext] = [said(held[place + 1]), said(page[at + 1])];
+    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
+    return held[place]!.id - item.id;
+  }
+  return null;
+}
+
+/** The number in `conversation` of the last of `seen`, updates it held once; null while it holds none of them. */
+export function endOf(seen: readonly PhoneThreadUpdate[], conversation: Pick<Conversation, "updates">): number | null {
+  const last = seen.at(-1);
+  const shift = last ? shiftOf(seen, conversation.updates) : null;
+  return last && shift !== null ? last.id - shift : null;
+}
+
+/** The newest `messages` messages of a conversation with the work between them, as a page of it the computer sends. */
+export const newestMessages = (conversation: Conversation, messages: number): Conversation => withinCaps(conversation, false, messages);
+
+/**
  * The newest page of a conversation read anew, joined to what the phone held of it: the computer numbers a conversation from the page
  * it opens, so the same words come under other numbers, and the place read in them would be lost. The two are matched by what they
  * say; `shift` is how far the computer's numbers now stand from the phone's. Null when they share nothing (more was said meanwhile
@@ -1577,40 +1609,32 @@ export function renumbered<F extends ConversationFrame>(frame: F, shift: number)
  */
 export function rejoined(held: Conversation | null, frame: ConversationFrame): { conversation: Conversation; shift: number } | null {
   const page = frame.updates ?? [];
-  if (!held || held.apart || frame.found || held.updates.length === 0 || page.length === 0) return null;
-  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
-  const places = new Map(held.updates.map((item, at) => [said(item), at]));
-  for (const [at, item] of page.entries()) {
-    const place = places.get(said(item));
-    if (place === undefined) continue;
-    // Two in a row are the same place; one alone may be a word said twice.
-    const [heldNext, pageNext] = [said(held.updates[place + 1]), said(page[at + 1])];
-    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
-    const shift = held.updates[place]!.id - item.id;
-    const next = renumbered(frame, shift);
-    const first = next.updates![0]!.id;
-    const over = held.updates.filter((one) => one.id < first);
-    return {
-      shift,
-      conversation: withinCaps({
-        messages: [],
-        updates: [...over, ...next.updates!],
-        parts: { ...held.parts, ...frame.parts },
-        sessions: { ...held.sessions, ...frame.sessions },
-        // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
-        before: over.length > 0 && held.before === null ? null : (next.before ?? null),
-      }, false),
-    };
-  }
-  return null;
+  if (!held || held.apart || frame.found || page.length === 0) return null;
+  const shift = shiftOf(held.updates, page);
+  if (shift === null) return null;
+  const next = renumbered(frame, shift);
+  const first = next.updates![0]!.id;
+  const over = held.updates.filter((one) => one.id < first);
+  return {
+    shift,
+    conversation: withinCaps({
+      messages: [],
+      updates: [...over, ...next.updates!],
+      parts: { ...held.parts, ...frame.parts },
+      sessions: { ...held.sessions, ...frame.sessions },
+      // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
+      before: over.length > 0 && held.before === null ? null : (next.before ?? null),
+    }, false),
+  };
 }
 
 /**
  * A conversation within `MAX_MESSAGES` and `MAX_UPDATES`: past either the oldest go, with the parts and sessions only they
- * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is.
+ * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is. `most`
+ * messages stand for `MAX_MESSAGES` where fewer are kept (`newestMessages`).
  */
-function withinCaps(next: Conversation, older: boolean): Conversation {
-  let over = messageCount(next) - MAX_MESSAGES;
+function withinCaps(next: Conversation, older: boolean, most = MAX_MESSAGES): Conversation {
+  let over = messageCount(next) - most;
   if (over <= 0 && next.updates.length <= MAX_UPDATES) return next;
   const keptMessages = next.messages.slice(Math.max(0, Math.min(over, next.messages.length)));
   over -= next.messages.length - keptMessages.length;

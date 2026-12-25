@@ -321,7 +321,7 @@ const TURN_ROWS: LookRow[] = [
  * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
  * gray line and a background failure, so each leading mark's place on its first line can be looked at and measured.
  */
-export function phoneConversationDetail(language: string, rail: boolean | "notices" = false): Detail {
+export function phoneConversationDetail(language: string, rail: boolean | "notices" | "new" = false): Detail {
   const at = Date.now() - 4 * MINUTE;
   const ko = language === "ko";
   const meta = (offset: number) => ({ hide: { at_ms: at + offset } });
@@ -337,6 +337,17 @@ export function phoneConversationDetail(language: string, rail: boolean | "notic
   ] as PhoneThreadUpdate[];
   const base = phoneLookDetail("phone-looks");
   if (rail === "notices") return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: noticeConversation(Date.now()) };
+  // What came since it was last in sight, under `여기부터 새 말` (mission-186): the approved drawing's own words.
+  if (rail === "new") {
+    const said = [
+      words(1, ko ? "결제 재시도가 끝없이 돌아요. 고쳐 주세요." : "The payment retry never stops. Fix it.", -60 * MINUTE, "user_message_chunk"),
+      words(2, ko ? "두 번까지만 다시 시도하게 할까요, 아니면 시간으로 끊을까요?" : "Should I stop it after two tries, or by time?", -58 * MINUTE),
+      words(3, ko ? "좋아요, 간단한 쪽으로요" : "The simpler one", -57 * MINUTE, "user_message_chunk"),
+      words(4, ko ? "두 번까지 다시 시도하게 고쳤어요." : "It now tries again twice at most.", -50 * MINUTE),
+      words(5, ko ? "테스트도 모두 통과했어요. PR도 올릴까요?" : "All the tests pass too. Shall I open the PR?", 0),
+    ] as PhoneThreadUpdate[];
+    return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates: said, parts: {}, sessions: {}, before: null }, fresh: { after: 4, upTo: 5 } };
+  }
   if (rail) return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: railConversation(Date.now()) };
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
 }

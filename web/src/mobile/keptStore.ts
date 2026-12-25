@@ -1,12 +1,13 @@
-// What this phone keeps of a computer (mission-177, docs/adr/0059-mobile-companion/files-and-input.md, What the phone keeps): the Views
-// after a look, so one opens at once and still opens while its computer is out of reach, and the last list it sent (`keptList.ts`), so the
-// app opens on it.
+// What this phone keeps of a computer (mission-177, docs/adr/0059-mobile-companion/kept-on-the-phone.md): the Views
+// after a look, so one opens at once and still opens while its computer is out of reach, the last list it sent (`keptList.ts`), so the
+// app opens on it, and the newest words of the conversations opened (`keptTalk.ts`), so one opens on them.
 //
 // Each is encrypted with AES-256-GCM under keys derived from the pairing's own credential, which stands where the pairing does (the
 // app's Keychain or Keystore, a browser's storage), so no key is written here and the copies cannot be read once the pairing is gone.
 // Their records say only a computer's room, a size and a time; names, scopes and View ids stand under a keyed hash.
-// At most `KEPT_BYTES` of Views over every computer and `KEPT_MS` old, the oldest going first; a computer's list is one record per kind of
-// frame, each at most one relay message, replaced as the next comes, and as old at most.
+// At most `KEPT_BYTES` of Views and conversations over every computer, `KEPT_TALKS` of them conversations, and `KEPT_MS` old, the oldest
+// going first; a computer's list is one record per kind of frame, each at most one relay message, replaced as the next comes, and as old
+// at most.
 
 import type { LookContent } from "./lookContent";
 import type { LookRow } from "./protocol";
@@ -14,6 +15,8 @@ import type { LookScope } from "./store";
 
 export const KEPT_BYTES = 50 * 1024 * 1024;
 export const KEPT_MS = 7 * 24 * 60 * 60_000;
+/** How many conversations: more than a person goes back to in a day, and a few megabytes of the room the Views have. */
+export const KEPT_TALKS = 50;
 
 const DATABASE = "hide-phone-looks";
 const HEADS = "heads";
@@ -29,7 +32,10 @@ export type KeptRow = Omit<KeptLook, "content">;
 
 type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 /** `id` and `scope` are keyed hashes; `head` is the sealed `KeptRow`, `bytes` what the record and its body take together. */
-type Head = { id: string; room: string; scope: string; at: number; bytes: number; head: Sealed };
+type LookHead = { id: string; room: string; scope: string; at: number; bytes: number; head: Sealed };
+/** A conversation's record, whose body says all of it; it is no row of the kept Views. */
+type TalkHead = Omit<LookHead, "head" | "scope"> & { talk: true };
+type Head = LookHead | TalkHead;
 type Body = { id: string; body: Sealed };
 /** One frame of a computer's last list, or a box's words (`keptBoxes.ts`); `id` is the keyed hash of its type. */
 type List = { id: string; room: string; at: number; list: Sealed };
@@ -69,7 +75,7 @@ async function named(keys: Keys, words: string): Promise<string> {
 const scopeWords = (scope: LookScope) => ("thread" in scope ? `thread\n${scope.thread}` : `pane\n${scope.device_id}\n${scope.pane_id}`);
 
 /** What a sealed piece is bound to, so a record moved under another name or time does not open. */
-const boundTo = (part: "head" | "body" | "list", record: Pick<Head, "id" | "room" | "at">) => encoder.encode(JSON.stringify([part, record.room, record.id, record.at]));
+const boundTo = (part: "head" | "body" | "list" | "talk", record: Pick<Head, "id" | "room" | "at">) => encoder.encode(JSON.stringify([part, record.room, record.id, record.at]));
 
 async function seal(keys: Keys, bound: Uint8Array, plain: Uint8Array): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -184,13 +190,17 @@ function remove(heads: IDBObjectStore, bodies: IDBObjectStore, id: string): void
   bodies.delete(id);
 }
 
-/** The records past the age, and then the oldest while the rest are past the size, `incoming` bytes with them. */
-export function overLimit(heads: readonly Pick<Head, "id" | "at" | "bytes">[], now: number, incoming = 0): string[] {
+/** The records past the age, then the oldest conversations past their number, and then the oldest of all while the rest are past the size, `incoming` among them. */
+export function overLimit(heads: readonly { id: string; at: number; bytes: number; talk?: true }[], now: number, incoming: { bytes: number; talk?: true } = { bytes: 0 }): string[] {
   const kept = heads.filter((head) => now - head.at < KEPT_MS).sort((a, b) => a.at - b.at);
   const fresh = new Set(kept);
   const gone = heads.filter((head) => !fresh.has(head)).map((head) => head.id);
-  let total = kept.reduce((sum, head) => sum + head.bytes, incoming);
-  for (const head of kept) {
+  const talks = kept.filter((head) => head.talk);
+  const spare = new Set(talks.slice(0, Math.max(0, talks.length + (incoming.talk ? 1 : 0) - KEPT_TALKS)));
+  for (const head of spare) gone.push(head.id);
+  const left = kept.filter((head) => !spare.has(head));
+  let total = left.reduce((sum, head) => sum + head.bytes, incoming.bytes);
+  for (const head of left) {
     if (total <= KEPT_BYTES) break;
     gone.push(head.id);
     total -= head.bytes;
@@ -215,27 +225,76 @@ export function keepLook(by: KeptBy, look: KeptLook): Promise<void> {
     const before = content.state === "changes" && content.files.some((_, at) => !content.code[at]) ? await opened(keys, record.id).catch(() => null) : null;
     const body = await seal(keys, boundTo("body", record), packed(before ? withLinesBefore(content, before.content) : content));
     const bytes = head.data.byteLength + body.data.byteLength;
-    if (bytes > KEPT_BYTES) return;
-    await within<void>("readwrite", (heads, bodies) => {
-      heads.getAll().onsuccess = (event) => {
-        const others = (event.target as IDBRequest<Head[]>).result.filter((one) => one.id !== record.id);
-        for (const id of overLimit(others, Date.now(), bytes)) remove(heads, bodies, id);
-        heads.put({ ...record, bytes, head } satisfies Head);
-        bodies.put({ id: record.id, body } satisfies Body);
-      };
-    });
+    await put({ ...record, bytes, head }, body);
   }, undefined);
 }
 
-/** The record under `id`, opened; null when there is none. Throws for one these keys do not open. */
-async function opened(keys: Keys, id: string): Promise<KeptLook | null> {
+/** Writes one record in place of the one before it, and drops what no longer fits beside it; one larger than all this phone keeps is not written. */
+async function put(head: Head, body: Sealed): Promise<void> {
+  if (head.bytes > KEPT_BYTES) return;
+  await within<void>("readwrite", (heads, bodies) => {
+    heads.getAll().onsuccess = (event) => {
+      const others = (event.target as IDBRequest<Head[]>).result.filter((one) => one.id !== head.id);
+      for (const id of overLimit(others, Date.now(), head)) remove(heads, bodies, id);
+      heads.put(head);
+      bodies.put({ id: head.id, body } satisfies Body);
+    };
+  });
+}
+
+const talkName = (keys: Keys, scope: LookScope) => named(keys, `talk\n${scopeWords(scope)}`);
+
+/** Keeps the words of a conversation (`keptTalk.ts`), a pane's or a Hide Bot thread's, as the computer had said them `at`, in place of the copy before it. */
+export function keepTalk(by: KeptBy, scope: LookScope, text: string, at = Date.now()): Promise<void> {
+  return inTurn(async () => {
+    if (ended.has(by.room)) return;
+    const keys = await keysOf(by);
+    const record = { id: await talkName(keys, scope), room: by.room, at };
+    const body = await seal(keys, boundTo("talk", record), encoder.encode(text));
+    await put({ ...record, bytes: body.data.byteLength, talk: true }, body);
+  }, undefined);
+}
+
+/** The words kept of a conversation, or null: none, past their age, or sealed under a pairing that is gone, which are then dropped. */
+export function readTalk(by: KeptBy, scope: LookScope): Promise<string | null> {
+  return inTurn<string | null>(async () => {
+    const keys = await keysOf(by);
+    const id = await talkName(keys, scope);
+    const found = await recordOf(id);
+    if (!found) return null;
+    try {
+      if (Date.now() - found.head.at < KEPT_MS) return decoder.decode(await unseal(keys, boundTo("talk", found.head), found.body.body));
+    } catch (error) {
+      await removeKept(id);
+      throw error;
+    }
+    await removeKept(id);
+    return null;
+  }, null);
+}
+
+/** The computer has no such conversation any more: its copy goes too. */
+export function dropTalk(by: KeptBy, scope: LookScope): Promise<void> {
+  return inTurn(async () => { await removeKept(await talkName(await keysOf(by), scope)); }, undefined);
+}
+
+const removeKept = (id: string) => within<void>("readwrite", (heads, bodies) => remove(heads, bodies, id));
+
+/** The record under `id` with its body, as written; null when there is none. */
+async function recordOf(id: string): Promise<{ head: Head; body: Body } | null> {
   const found = await within<{ head?: Head; body?: Body }>("readonly", (heads, bodies, answer) => {
     const record: { head?: Head; body?: Body } = {};
     answer(record);
     heads.get(id).onsuccess = (event) => { record.head = (event.target as IDBRequest<Head | undefined>).result; };
     bodies.get(id).onsuccess = (event) => { record.body = (event.target as IDBRequest<Body | undefined>).result; };
   });
-  if (!found?.head || !found.body) return null;
+  return found?.head && found.body ? { head: found.head, body: found.body } : null;
+}
+
+/** The record under `id`, opened; null when there is none. Throws for one these keys do not open. */
+async function opened(keys: Keys, id: string): Promise<KeptLook | null> {
+  const found = await recordOf(id);
+  if (!found || "talk" in found.head) return null;
   const row = JSON.parse(decoder.decode(await unseal(keys, boundTo("head", found.head), found.head.head))) as KeptRow;
   return { ...row, content: unpacked(await unseal(keys, boundTo("body", found.head), found.body.body)) };
 }
@@ -245,14 +304,13 @@ export function readKept(by: KeptBy, scope: LookScope, viewId: string): Promise<
   return inTurn<KeptLook | null>(async () => {
     const keys = await keysOf(by);
     const id = await named(keys, `${scopeWords(scope)}\n${viewId}`);
-    const drop = () => within<void>("readwrite", (heads, bodies) => remove(heads, bodies, id));
     try {
       const kept = await opened(keys, id);
       if (!kept || Date.now() - kept.at < KEPT_MS) return kept;
-      await drop();
+      await removeKept(id);
       return null;
     } catch (error) {
-      await drop();
+      await removeKept(id);
       throw error;
     }
   }, null);
@@ -263,7 +321,7 @@ export function listKept(by: KeptBy): Promise<KeptRow[]> {
   return inTurn<KeptRow[]>(async () => {
     const keys = await keysOf(by);
     const now = Date.now();
-    const found = (await readHeads()).filter((head) => head.room === by.room && now - head.at < KEPT_MS).sort((a, b) => b.at - a.at);
+    const found = (await readHeads()).filter((head): head is LookHead => !("talk" in head) && head.room === by.room && now - head.at < KEPT_MS).sort((a, b) => b.at - a.at);
     const rows: KeptRow[] = [];
     for (const head of found) {
       // One sealed under an earlier pairing of this computer does not open; the next sweep or its age takes it.
@@ -326,7 +384,7 @@ function removeWhere(gone: (head: Head) => boolean, goneList?: (list: List) => b
 export function dropKept(by: KeptBy, scope: LookScope, viewId: string): Promise<void> {
   return inTurn(async () => {
     const id = await named(await keysOf(by), `${scopeWords(scope)}\n${viewId}`);
-    await within<void>("readwrite", (heads, bodies) => remove(heads, bodies, id));
+    await removeKept(id);
   }, undefined);
 }
 
@@ -335,9 +393,9 @@ export function dropUnlisted(by: KeptBy, scope: LookScope, listed: readonly stri
   return inTurn(async () => {
     const keys = await keysOf(by);
     const under = await named(keys, scopeWords(scope));
-    if (!(await readHeads()).some((head) => head.scope === under)) return;
+    if (!(await readHeads()).some((head) => "scope" in head && head.scope === under)) return;
     const still = new Set(await Promise.all(listed.map((id) => named(keys, `${scopeWords(scope)}\n${id}`))));
-    await removeWhere((head) => head.scope === under && !still.has(head.id));
+    await removeWhere((head) => "scope" in head && head.scope === under && !still.has(head.id));
   }, undefined);
 }
 

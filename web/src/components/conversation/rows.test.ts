@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { threadLines, type AcpSessionUpdate, type DeskSessionRef, type ThreadHidePart, type ThreadLine } from "../../desk";
-import { conversationPhase, conversationRows, conversationTurns, runCounts, type ConversationRow } from "./rows";
+import { conversationPhase, conversationRows, conversationTurns, runCounts, withNewWords, type ConversationRow } from "./rows";
 
 const say = (kind: "user_message_chunk" | "agent_message_chunk", words: string, id = words): AcpSessionUpdate => ({ sessionUpdate: kind, messageId: id, content: { type: "text", text: words } });
 const run = (id: string, command: string, status: "completed" | "failed" | "in_progress" = "completed"): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status, rawInput: { command } });
@@ -416,5 +416,35 @@ describe("a turn's steps on one rail", () => {
   it("leaves a finished turn's one run standing as its one line, off the rail", () => {
     const one = conversationRows(conversationTurns(threadLines([say("user_message_chunk", "봐 줘", "u"), run("c1", "ls"), say("agent_message_chunk", "끝.", "t")])), { working: false, open: new Set(), handed: false, foot: false });
     expect(steps(one)).toEqual(["user", "run:1:bare", "text"]);
+  });
+});
+
+describe("a copy whose last turn had not ended (the phone)", () => {
+  it("keeps that turn's words unfolded with no step running, and folds the turns before it", () => {
+    const talk = [say("user_message_chunk", "하나"), say("agent_message_chunk", "볼게요"), run("c1", "ls"), say("agent_message_chunk", "됐어요"), say("user_message_chunk", "둘"), say("agent_message_chunk", "고칠게요"), run("c2", "ls"), say("agent_message_chunk", "돌립니다"), run("c3", "ls")];
+    const rows = rowsOf(talk, {}, { fold: true, unfinished: true });
+    expect(shape(rows)).toEqual(["user:하나", "trail", "text:됐어요", "user:둘", "progress:고칠게요", "run:c2", "progress:돌립니다", "run:c3"]);
+    expect(rows.some((row) => (row.kind === "run" || row.kind === "progress") && row.now)).toBe(false);
+  });
+  it("keeps them so under words said here since, which are on their way", () => {
+    const lines: ThreadLine[] = [...threadLines([say("user_message_chunk", "둘"), say("agent_message_chunk", "고칠게요"), run("c2", "ls"), say("agent_message_chunk", "돌립니다")]), { kind: "user", id: "sent:1", message: null, text: "하나 더", images: [], origin: "operator", peer: null, letterKind: null, summary: null, end: null, atMs: 1, sending: true }];
+    expect(shape(conversationRows(conversationTurns(lines), { working: false, unfinished: true, open: new Set(), handed: false, foot: false }))).toEqual(["user:둘", "progress:고칠게요", "run:c2", "text:돌립니다", "user:하나 더"]);
+  });
+});
+
+describe("the line over the new words (the phone)", () => {
+  const talk = [say("user_message_chunk", "고쳐 줘"), say("agent_message_chunk", "볼게요"), run("c1", "ls"), say("agent_message_chunk", "고쳤어요")];
+  const marked = (id: string | null, fold: boolean, working = false) => {
+    const turns = conversationTurns(threadLines(talk, {}, undefined, talk.map((_, at) => String(at))));
+    return shape(withNewWords(conversationRows(turns, { working, open: new Set(), handed: false, foot: false, fold }), turns, id));
+  };
+  it("stands over the words' own row, and over the one line a finished turn folds them into", () => {
+    expect(marked("u3", true)).toEqual(["user:고쳐 줘", "trail", "new_words", "text:고쳤어요"]);
+    expect(marked("u1", true)).toEqual(["user:고쳐 줘", "new_words", "trail", "text:고쳤어요"]);
+    expect(marked("u1", true, true)).toEqual(["user:고쳐 줘", "new_words", "progress:볼게요", "run:c1", "text:고쳤어요"]);
+  });
+  it("stands nowhere without new words", () => {
+    expect(marked(null, true)).toEqual(["user:고쳐 줘", "trail", "text:고쳤어요"]);
+    expect(marked("u9", true)).toEqual(["user:고쳐 줘", "trail", "text:고쳤어요"]);
   });
 });

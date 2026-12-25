@@ -192,11 +192,17 @@ export function queueShown(sent: readonly SentMessage[], key: AgentKey, queue: I
   return settled(sent, place, { line }).map((one) => (one.place === place && one.line && one.state === "taken" ? { ...one, line: false } : one));
 }
 
+/** The later of two times, where either may be unknown. */
+const latest = (a: number | null, b: number | null): number | null => (a === null || b === null ? (a ?? b) : Math.max(a, b));
+
 /** Where an agent's conversation and waiting line stand, for a message pressed now; `changedAt` is when the agent last changed, for one not read yet. */
-export function sessionPlace({ conversation, queue }: Pick<Detail, "conversation" | "queue">, changedAt: number | null): SentMessage["after"] {
+export function sessionPlace({ conversation, queue, awaits }: Pick<Detail, "conversation" | "queue" | "awaits">, changedAt: number | null): SentMessage["after"] {
   const line = Math.max(0, ...(queue?.lines ?? []).map((one) => one.id));
   if (!conversation || conversation === "none" || conversation.apart) return { id: null, line, at: changedAt };
-  const at = phoneLines(conversation, []).lines.map(lineAt).findLast((one) => one !== null) ?? changedAt;
+  const last = phoneLines(conversation, []).lines.map(lineAt).findLast((one) => one !== null) ?? null;
+  // What stands from before the computer's answer, a kept copy or what the page held, ends before what was said since: a message is
+  // past both the lines held, which keep their numbers as the answer joins them, and the agent's last change.
+  const at = awaits ? latest(last, changedAt) : (last ?? changedAt);
   return { id: conversation.updates.at(-1)?.id ?? conversation.messages.at(-1)?.id ?? null, line, at };
 }
 
@@ -228,5 +234,6 @@ export function botPlace(held: BotPage | null, lastAt: number | null): SentMessa
   const { said, line } = botSaid(held.page, held.older);
   const newest = Math.max(...said.map((one) => one.id), ...held.page.items.map((item) => item.id), ...line.map((one) => one.id));
   // A message keeps its number when its turn takes it out of the line.
-  return { id: newest, line: newest, at: null };
+  // A kept copy ends before what was said since, which the row's last move tells.
+  return { id: newest, line: newest, at: held.copy ? lastAt : null };
 }

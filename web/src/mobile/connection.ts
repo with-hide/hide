@@ -49,6 +49,7 @@ import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, age
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
+import { bindTalks, keepTalkInSight, settleInSight } from "./keptTalk";
 import { awayClock } from "./link";
 import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
@@ -62,7 +63,7 @@ import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
-import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
+import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { giveBack, openBar } from "./giveBack";
@@ -146,6 +147,8 @@ type Watch = {
 };
 let watch: Watch | null = null;
 let pingCounter = 0;
+/** When the open computer last said anything, kept past the connection it said it on. */
+let heardAt = 0;
 
 function hidden(): boolean {
   return document.visibilityState === "hidden";
@@ -287,6 +290,7 @@ function felt(message: PhoneMessage): boolean {
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
 bindBoxes(keptBy);
+bindTalks(keptBy, threadReads, () => heardAt);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -351,7 +355,7 @@ function connect(): void {
   };
   const read = (event: MessageEvent) => {
     if (watch) {
-      watch.heardAt = Date.now();
+      heardAt = watch.heardAt = Date.now();
       // A frame from hided after a send means the link carried it.
       watch.reachedAt = watch.sentAt;
     }
@@ -379,6 +383,7 @@ function connect(): void {
         const gone = dropUnheard();
         if (by) dropFrames(by, gone);
       }
+      settleInSight();
       return;
     }
     if (by) keepFrame(by, frame);
@@ -616,7 +621,7 @@ function reopenDetail(): void {
   const detail = usePhone.getState().detail;
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
-  patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null } });
+  patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null, awaits: detail.awaits === "copy" ? "copy" : "held" } });
   send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true, turn_end: true });
 }
 
@@ -664,7 +669,9 @@ export function setTab(tab: DetailTab): void {
   }
   // Leaving 볼 것 ends a View that is open.
   dropTransfer();
-  patch({ detail: { ...detail, tab, view: tab, look: null } });
+  // A computer that names its sessions answers a return from the terminal even when nothing was said; an older one says nothing then.
+  const back = tab === "conversation" && detail.view === "terminal" && detail.session !== undefined && !detail.awaits;
+  patch({ detail: { ...detail, tab, view: tab, look: null, ...(back ? { awaits: "view" as const } : {}) } });
   if (detail.view !== tab) send({ type: "view", view: tab });
 }
 
@@ -1031,7 +1038,8 @@ function heldUpdates(): number {
 export function loadOlder(): void {
   const detail = usePhone.getState().detail;
   const conversation = detail?.conversation;
-  if (!detail || !conversation || conversation === "none") return;
+  // A copy's cursor is of an earlier reading, so its page before waits for the computer's own.
+  if (!detail || !conversation || conversation === "none" || detail.awaits === "copy") return;
   const before = conversation.before;
   if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
@@ -2012,6 +2020,7 @@ function listenToPage(): void {
       // The way back starts a count of its own: how long nobody looked is not how long the person has waited.
       if (!usePhone.getState().connected && usePhone.getState().refusal !== "mobile_off") { clock.rest(); patch({ away: "retrying" }); }
       writeKept();
+      keepTalkInSight();
       return;
     }
     directMayRetry();
@@ -2161,6 +2170,7 @@ export function stop(): void {
   stopped = true;
   clock.rest();
   writeKept();
+  keepTalkInSight();
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   clearSleepTimer();
