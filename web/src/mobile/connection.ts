@@ -377,7 +377,8 @@ function connect(): void {
       if (frame.id === FIRST_LISTS_PING) {
         const gone = dropUnheard();
         if (by) dropFrames(by, gone);
-      } else settleInSight();
+      }
+      settleInSight();
       return;
     }
     if (by) keepFrame(by, frame);

@@ -33,7 +33,7 @@ export function bindTalks(by: () => KeptBy | null, threadReads: (thread: number)
 
 /** Whose conversation's page is on screen, whichever tab of it (`placeOf`); none before the computer is entered. */
 function talkOf(state: PhoneState): LookScope | null {
-  if (state.room === null) return null;
+  if (state.room === null || (state.settingsOpen && !state.detail)) return null;
   const place = placeOf(state);
   switch (place.kind) {
     case "agent": return place.key;
@@ -113,7 +113,6 @@ function follow(state: PhoneState, before: PhoneState): void {
     // The computer has no such thread any more. That a session cannot be read now says nothing of the next time, so its copy stays.
     const by = pairing();
     if (by && state[slotOf(state)]?.state === "gone" && before[slotOf(before)]?.state !== "gone") void dropTalk(by, now);
-    if (state.bots !== before.bots) settleIfCurrent(state, now.thread);
     return;
   }
   // The computer's list came while a copy stands: the pane runs another conversation than the one it is of.
@@ -192,20 +191,25 @@ export function settleThread(thread: number): void {
 
 /**
  * The same with no page sent, since none will be: the thread's row, said on this connection, has the revision of the page on screen and
- * no read of it is on its way. A row from before a lost connection says nothing of what came meanwhile.
+ * no read of it is on its way. A row from before a lost connection says nothing of what came meanwhile. `all` the computer had sent is
+ * here, so a thread outside its rows, whose page is read whenever its bot's move, has nothing more to come either.
  */
-export function settleIfCurrent(state: PhoneState, thread: number): void {
+export function settleIfCurrent(state: PhoneState, thread: number, all = false): void {
   if (!state.connected || state.unheard.includes("bots") || reads(thread)) return;
   const rev = state.bots?.bots.find((bot) => bot.conversation?.number === thread)?.conversation?.rev ?? state.bots?.rows.find((row) => row.number === thread)?.rev;
-  if (rev !== undefined && rev === state[slotOf(state)]?.page?.row.rev) settleThread(thread);
+  if (rev === undefined ? all : rev === state[slotOf(state)]?.page?.row.rev) settleThread(thread);
 }
 
-/** All the computer had sent is here: it answered after the app came back to a link that held, or the person came back from another tab of the page. */
+/**
+ * All the computer had sent is here: it answered a `ping`, the first of a connection behind its first lists and the one of the app's way
+ * back behind what waited on the link that held; or the person came back from another tab of the page. A frame on its own says no such
+ * thing, since the next may be right behind it.
+ */
 export function settleInSight(): void {
   const state = usePhone.getState();
   const talk = talkOf(state);
   if (!talk || !looked()) return;
-  if ("thread" in talk) return settleIfCurrent(state, talk.thread);
+  if ("thread" in talk) return settleIfCurrent(state, talk.thread, true);
   const { detail } = state;
   if (detail?.seen && !detail.awaits && detail.tab === "conversation" && detail.conversation && detail.conversation !== "none") patch({ detail: { ...detail, ...sinceSeen(detail.seen, detail.conversation) } });
 }

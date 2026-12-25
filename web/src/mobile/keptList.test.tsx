@@ -527,11 +527,33 @@ describe("a conversation opens on what this phone kept of it", () => {
     await back.serve(HELLO);
     await back.serve(agents(agent("결제 수정")), bots(rev), NOTICES);
     const came = [mine(5, "말 셋"), reply(6, "말 넷")];
+    // Its first lists are here once it answers the ping sent behind its hello.
+    await back.serve(PONG);
     if (rev === 1) await back.serve(bots(2));
     await answer(back, { ...room(2, [...said, ...came]), queued: [] });
     await settled("말 넷");
     // With no move the computer had nothing new as the person came back: what it says from then on is said before their eyes.
     expect(talk()).toEqual(rev === 1 ? ["말 하나", "말 둘", "말 셋", "말 넷"] : ["말 하나", "말 둘", "말 셋", "—", "말 넷"]);
+  });
+
+  it("waits for all that queued on a link that held before it says a bot said nothing new", async () => {
+    const said = [mine(2, "말 하나"), reply(3, "말 둘")];
+    const page = await load();
+    await page.greet();
+    await page.serve(agents(agent("결제 수정")), bots(1), NOTICES);
+    await press('[data-phone-bot="hide"] button');
+    await answer(page, { ...room(1, said), queued: [] });
+    await settled("말 둘");
+    const seen = vi.spyOn(document, "visibilityState", "get");
+    const go = (state: DocumentVisibilityState) => act(async () => { seen.mockReturnValue(state); document.dispatchEvent(new Event("visibilitychange")); });
+    await go("hidden");
+    await go("visible");
+    // Two frames of its list waited: the first says nothing moved, the second that something did.
+    await page.serve({ ...bots(1) }, bots(2));
+    await page.serve({ type: "pong", id: 1 });
+    await answer(page, { ...room(2, [...said, reply(4, "말 셋")]), queued: [] });
+    await settled("말 셋");
+    expect(talk()).toEqual(["말 하나", "말 둘", "—", "말 셋"]);
   });
 
   it("does so for a thread a reload opens by its address, and never for a thread that began at another time", async () => {

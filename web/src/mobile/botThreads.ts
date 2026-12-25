@@ -710,7 +710,7 @@ function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thre
   const joined = [...prefix, ...next.items];
   const held = keepThreadWindow(joined, true);
   const older = held.slice(0, Math.max(0, held.length - next.items.length));
-  return { ...page, page: next, copy: undefined, ...(another ? { seen: undefined } : {}), state: "ok", stale: false, older, olderMore: held.length < joined.length || prefix.length < over.length || (older.length ? page.olderMore : next.more) };
+  return { ...page, page: next, copy: undefined, ...(another ? { seen: undefined, fresh: undefined } : {}), state: "ok", stale: false, older, olderMore: held.length < joined.length || prefix.length < over.length || (older.length ? page.olderMore : next.more) };
 }
 
 function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {
