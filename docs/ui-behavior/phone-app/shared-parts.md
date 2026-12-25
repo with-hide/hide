@@ -6,7 +6,7 @@
 ## The phone app
 
 The app follows the phone's light or dark choice, draws text a quarter larger than the desktop, and keeps every control at least 44 points tall.
-The app's own background, seen for a moment behind the keyboard and before the first screen, is the page's in its default color theme, and the page's foot rises and falls with the iPhone's keyboard on the keyboard's own curve.
+The app's own background, seen for a moment behind the keyboard and before the first screen, is the page's in its default color theme, and the page's foot rises with the iPhone's keyboard on the keyboard's own curve and takes all the room at once as the keyboard leaves, its box coming out from behind it, while its head stays in place (`placeWebView` in `mobile/ios/App/HideShell/Sources/HideShell/ShellViewController.swift`).
 In the iOS app every screen keeps clear of the notch, the home indicator and the keyboard, and the page itself does not rubber-band or zoom.
 In a browser and a Home Screen app the page is as tall as what the keyboard leaves of the screen, so the reply bar stays above it there too, and a detail read at its bottom keeps its newest line in view above the reply bar when the keyboard comes up; one scrolled up to older lines stays where it was.
 While a field being written in has the keyboard, the page stays at its top whenever the browser moves it, before, with or after the keyboard's resize (Safari often pans a few hundred milliseconds after it), so every raise of the keyboard, the first or a later one, after a list scroll or on another agent, shows the header, the newest line and the reply bar above the keyboard, and the page is back in place when it goes down.
