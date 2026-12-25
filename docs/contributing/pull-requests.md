@@ -59,6 +59,7 @@ For the next change, run `git fetch upstream` and add another worktree from `ups
   Fix it by editing the description; the label goes away on its own, and a pull request still missing it after 3 days is closed.
 - The label `needs-triage` marks a pull request from an account younger than 30 days. It closes nothing.
 - A person whose pull requests were closed by a maintainer three times without merging has their next pull request closed on opening.
+  One its author closed does not count.
 - A pull request the gate closed carries the label `closed-by-gate`, which does not count against its author.
 - A maintainer who reopens a closed pull request keeps it open.
 - Being listed in the approved-contributor list grants no maintainer authority, approves no feature scope, and does not promise a merge.

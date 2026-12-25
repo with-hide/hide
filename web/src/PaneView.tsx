@@ -29,7 +29,7 @@ import { FindBar } from "./Overlays";
 import { useUiStore } from "./ui";
 import { PaneThreadChip } from "./PaneThreadChip";
 import { asksOperator } from "./paneAsk";
-import { PaneAskMark, type AskRowPlace } from "./PaneAskRow";
+import { PaneAskMark, type AskRowGround } from "./PaneAskRow";
 import { usePaneTurnRowMode } from "./drawnDisplay";
 import { PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
@@ -215,7 +215,7 @@ export const PaneView = memo(function PaneView({
   // The keyboard pane among others on screen marks its head with a lighter ground, so it is found
   // without reading brightness alone; one pane on screen, zoomed or alone, needs no mark.
   const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
-  const askPlace: AskRowPlace = { ground: canvas && !marked ? "bg-background" : "bg-card", grip: beside === null };
+  const askGround: AskRowGround = canvas && !marked ? "bg-background" : "bg-card";
   // Arrived at from the sidebar, Ctrl+Tab, a list or a link, the marked pane draws its ring once (`PaneArriveRing`);
   // a press inside the canvas is no arrival, and a pane alone on screen needs none.
   const ring = useArrivalRing(paneId, marked);
@@ -620,7 +620,7 @@ export const PaneView = memo(function PaneView({
             </Hint>
           </div>
         ) : null}
-        {conversation ? null : <PaneHeaderBand paneId={paneId} header={header} actions={actions} place={askPlace} />}
+        {conversation ? null : <PaneHeaderBand paneId={paneId} header={header} actions={actions} ground={askGround} />}
         {pane.failed_terminal_id ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-sm overflow-auto bg-card px-lg text-center" data-pane-restore-failed={paneId}>
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
@@ -651,7 +651,7 @@ export const PaneView = memo(function PaneView({
         ) : null}
         {/* The conversation starts under the same turn row the terminal shows, so both modes say the turn alike. */}
         {conversation ? <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background">
-          <PaneHeaderBand paneId={paneId} header={header} actions={actions} place={askPlace} flow />
+          <PaneHeaderBand paneId={paneId} header={header} actions={actions} ground={askGround} flow />
           {finds ? <FindBar actions={actions} paneId={paneId} /> : null}
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}

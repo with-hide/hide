@@ -7,7 +7,7 @@
 
 While a pane asks the operator, its second row says what it asks and nothing else (operator decision 2026-12-24): the word of the ask in the question colour (`--open-ask`), the ask in the text colour, and how long it waits.
 The asks are the pane's own question, approval or block, and a raised descendant's; work left (`일 남음`) is no ask and stays a turn ([agent-panes.md](agent-panes.md#agent-panes-and-the-agents-explorer)).
-The row and the head read as one: the row stands on the head's own ground with no line between them, its words start under the head's title, and the title steps back to the muted colour so the ask stands out.
+The row and the head read as one: the row stands on the head's own ground with no line between them, its words start at the row's left edge as a turn's do (operator decision 2026-12-25), and the title steps back to the muted colour so the ask stands out.
 There is no fill, rail, dot or chevron on the row: the status mark at the front of the head already says whose turn it is.
 The row is one line high, the same as a turn's, and overlays the terminal without changing its grid.
 
@@ -15,7 +15,7 @@ The row is one line high, the same as a turn's, and overlays the terminal withou
 - A raised descendant's ask names the agent between the word and the ask; its hint adds `자식` or `하위 세션`, its product, its path, its checkout and the wait, and the row's accessible name says the relation too.
   `열기` at the row's end goes to that descendant, or for a draft to the parent whose input holds it, and is disabled with the connection reason beside it while that pane's device is not connected; a parent that has not received the letter is said beside the time.
 - A person's turn (`hide agent ask-human`) keeps its place selectable, its copy and `다 했어요` on the row.
-- The children button and the way back to a Hide Bot thread stand in the room before the title's column, and push the words only when they need more; below the tight pane breakpoint the words start at the row's edge.
+- The children button and the way back to a Hide Bot thread lead the row, and the words follow them.
 - `외 N건` opens the tree of the other raised asks only where the pane has no children button.
 
 ### How long it stays
@@ -40,7 +40,7 @@ It holds no field and no choice, because the pane under it takes the answer.
 
 ### In the View menu's other modes
 
-- Two lines ([Pane turn row mode](agent-rows.md#pane-turn-row-mode)) put the request on a line of its own over the ask, both under the title.
+- Two lines ([Pane turn row mode](agent-rows.md#pane-turn-row-mode)) put the request on a line of its own over the ask.
 - Off draws no row: the ask's word rides the head after the title, in the question colour with no border, fill or wait, and opens the same sheet at the turn card's width; a raised descendant's ask stays on the children button's warning border, whose tree opens on it.
 
 Regression owners: `web/src/PaneHeaderBand.test.tsx`, and `a_question_put_away_leaves_the_row_its_own_turn_ended_on` in `hide-core/src/runtime/tests/open_asks.rs`.
