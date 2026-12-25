@@ -1,5 +1,5 @@
 // The conversations opened on this phone, kept so one opens on its newest words at once and with no link (mission-186,
-// docs/adr/0059-mobile-companion/files-and-input.md, What the phone keeps): an agent's and a Hide Bot thread's alike, sealed and
+// docs/adr/0059-mobile-companion/kept-on-the-phone.md): an agent's and a Hide Bot thread's alike, sealed and
 // forgotten as a kept View is (`keptStore.ts`).
 //
 // One is written as it leaves the person's sight (its page left, another tab of it, the app put away), so the copy is what they last
@@ -59,8 +59,8 @@ const lastItem = (page: BotPage & { page: PhoneThreadPage }): number => itemsOf(
 function keptPage(page: BotPage & { page: PhoneThreadPage }): PhoneThreadPage {
   const items = itemsOf(page);
   const from = items.map((item, at) => (item.kind === "user" || item.kind === "reply" ? at : -1)).filter((at) => at >= 0).at(-KEPT_MESSAGES) ?? 0;
-  const { question: _asks, held_question: _held, question_folds: _folds, queued_cut: _cut, threads: _threads, threads_more: _more, ...said } = page.page;
-  return { ...said, items: items.slice(from), more: from > 0 || (page.olderMore ?? page.page.more), queued: [] };
+  const now = { queued: [], queued_cut: undefined, question: undefined, held_question: undefined, question_folds: undefined, threads: undefined, threads_more: undefined } satisfies Partial<PhoneThreadPage>;
+  return { ...page.page, ...now, items: items.slice(from), more: from > 0 || (page.olderMore ?? page.page.more) };
 }
 
 /** Keeps what the person sees of the talk on screen, and remembers in the page itself how far that was. */

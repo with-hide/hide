@@ -1,4 +1,4 @@
-// What this phone keeps of a computer (mission-177, docs/adr/0059-mobile-companion/files-and-input.md, What the phone keeps): the Views
+// What this phone keeps of a computer (mission-177, docs/adr/0059-mobile-companion/kept-on-the-phone.md): the Views
 // after a look, so one opens at once and still opens while its computer is out of reach, the last list it sent (`keptList.ts`), so the
 // app opens on it, and the newest words of the conversations opened (`keptTalk.ts`), so one opens on them.
 //

@@ -10,6 +10,7 @@ test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: tru
 const LINE = "[data-conversation-new-words]";
 /** Presses `row` and says whether `words` are drawn before the page it opens has come to rest. */
 const opensOn = async (page: Page, row: string, words: string): Promise<void> => {
+  await expect(page.locator(row)).toBeVisible();
   await page.evaluate((text) => {
     const seen = window as unknown as { cameIn?: boolean };
     seen.cameIn = undefined;
@@ -50,7 +51,7 @@ test("a session opens on its last words over a slow link and with none, and what
   await expect(page.locator(LINE)).toHaveCount(1);
   expect(Math.abs((await read.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
   await page.locator("[data-conversation-latest], [data-thread-latest]").first().tap();
-  await expect(page.getByText("Message 63")).toBeVisible();
+  await expect(page.getByText("Message 63")).toBeInViewport({ ratio: 1 });
   const [line, last, first] = await Promise.all([page.locator(LINE), page.getByText("Message 60"), page.getByText("Message 61")].map(async (one) => (await one.boundingBox())!.y));
   expect(last! < line! && line! < first!, "the line stands between what was seen and what came").toBe(true);
   await screenshot(page, "phone-new-words");
@@ -61,6 +62,7 @@ test("a session opens on its last words over a slow link and with none, and what
   relay.state.offline = true;
   relay.disconnect();
   await opensOn(page, row, "Message 63");
+  await expect(page.getByText("Message 63")).toBeInViewport({ ratio: 1 });
   await expect(page.locator(LINE)).toHaveCount(0);
   await screenshot(page, "phone-kept-talk-offline");
 
@@ -89,7 +91,7 @@ test("a bot's conversation opens on its last words the same way", async ({ page,
   await pairRelay(page, relay);
   const row = '[data-phone-bot="hide"] button';
   await page.locator(row).tap();
-  await expect(page.getByText("29번째 답이에요")).toBeVisible();
+  await expect(page.getByText("29번째 답이에요", { exact: false }).last()).toBeVisible();
   await back(page);
   await relay.say({ kind: "user", id: 30, text: "내가 데스크톱에서 한 말", at_ms: Date.now(), mentions: [], files: [] });
   await relay.say({ kind: "reply", id: 31, agent: "claude", text: "자리를 비운 사이에 한 답", at_ms: Date.now(), state: "done", sessions: [], missions: [] });

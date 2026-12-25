@@ -6,7 +6,7 @@ export function NewWordsLine() {
   const { t } = useInterfaceTranslation();
   return (
     <div className="px-lg py-md" data-conversation-new-words="true">
-      <RuleLine align="center" tone="count">{t("conversation.newWords")}</RuleLine>
+      <RuleLine align="center" className="text-body font-normal">{t("conversation.newWords")}</RuleLine>
     </div>
   );
 }

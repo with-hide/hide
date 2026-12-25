@@ -12,7 +12,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [Shared parts, motion and the connection](phone-app/shared-parts.md) | `web/src/mobile/layout.tsx`, `web/src/mobile/mobile.css`, `web/src/mobile/App.tsx`, `web/src/mobile/PageStack.tsx`, `web/src/mobile/stack.ts`, `web/src/mobile/slide.ts`, `web/src/mobile/edge.ts`, `web/src/mobile/appBack.ts`, `web/src/mobile/viewport.ts`, `web/src/mobile/keptTop.ts`, `web/src/mobile/link.ts`, `web/src/mobile/OfflineText.tsx`, `web/src/components/ui/sheet.tsx`, `web/src/components/ui/sheet-pull.ts`, `web/src/components/ui/press.ts`, `mobile/` |
 | [The agent list and its head](phone-app/list.md) | `web/src/mobile/ListScreen.tsx`, `web/src/mobile/ListRows.tsx`, `web/src/mobile/Gathered.tsx`, `web/src/mobile/gather.ts`, `web/src/mobile/HostPicker.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/UsageRings.tsx`, `web/src/mobile/usageModel.ts`, `web/src/mobile/TabBar.tsx`, `web/src/components/list-motion.tsx` |
 | [The first screen, the start sheet, Settings and notifications](phone-app/start-and-settings.md) | `web/src/mobile/StartScreens.tsx`, `web/src/mobile/loader.tsx`, `web/src/mobile/ScanQr.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/StartWords.tsx`, `web/src/mobile/AgentChoice.tsx`, `web/src/mobile/start.ts`, `web/src/mobile/SettingsScreen.tsx`, `web/src/mobile/SettingsParts.tsx`, `web/src/mobile/push.ts`, `web/src/mobile/appPush.ts`, `web/src/mobile/appNotices.ts`, `hided/src/mobile/push.rs` |
-| [An agent's page and its conversation](phone-app/conversation.md) | `web/src/mobile/Detail.tsx`, `web/src/mobile/messages.ts`, `web/src/mobile/parts.tsx`, `web/src/mobile/FindBar.tsx`, `web/src/mobile/sessionFind.ts`, `web/src/mobile/markdown.tsx`, `hided/src/mobile/conversation.rs` |
+| [An agent's page and its conversation](phone-app/conversation.md) | `web/src/mobile/Detail.tsx`, `web/src/mobile/messages.ts`, `web/src/mobile/keptTalk.ts`, `web/src/mobile/newWords.ts`, `web/src/mobile/parts.tsx`, `web/src/mobile/FindBar.tsx`, `web/src/mobile/sessionFind.ts`, `web/src/mobile/markdown.tsx`, `hided/src/mobile/conversation.rs` |
 | [An agent's results on the phone](phone-app/results.md) | `web/src/mobile/Looks.tsx`, `web/src/mobile/LookChanges.tsx`, `web/src/mobile/LookPdf.tsx`, `web/src/mobile/lookPages.ts`, `web/src/mobile/lookContent.ts`, `web/src/mobile/KeptLooks.tsx`, `web/src/mobile/webPage.ts` |
 | [Replying and answering](phone-app/reply.md) | `web/src/mobile/Detail.tsx`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`, `web/src/mobile/AskChoices.tsx` |
 | [Missions and pull requests](phone-app/missions-and-prs.md) | `web/src/mobile/MissionsScreen.tsx`, `web/src/mobile/MissionDetail.tsx`, `web/src/mobile/MissionSteps.tsx`, `web/src/mobile/missionFlow.ts`, `web/src/mobile/missionModel.ts`, `web/src/mobile/PrsScreen.tsx`, `web/src/mobile/PrDetail.tsx`, `web/src/mobile/PrDelegateSheet.tsx`, `web/src/mobile/prModel.ts` |
@@ -77,6 +77,10 @@ Moved to [An agent's page and its conversation](phone-app/conversation.md#an-age
 ## The conversation
 
 Moved to [An agent's page and its conversation](phone-app/conversation.md#the-conversation).
+
+## Opening on the last words
+
+Moved to [An agent's page and its conversation](phone-app/conversation.md#opening-on-the-last-words).
 
 ## The terminal tab
 

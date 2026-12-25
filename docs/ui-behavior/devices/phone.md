@@ -52,11 +52,11 @@ Another computer's rows on 모든 기기 follow the same steps: they stand, then
 
 The app opens on the last list the phone kept of the device, drawn at once at the first step: its agents, missions, pull requests, automations, bots, counts and usage, in the language and colour theme it last sent.
 Its own frames then change the values in place, and nothing but a list that itself changed moves a row; only a device with nothing kept shows `연결 중…` over an empty list.
-A row of it opens on the look it will have, its conversation being read or, for a connected device's agent, its terminal, and the answer fills that in under a reply already being written, whose field stays the one it was begun in, with its keyboard and caret.
+A row of it opens on the look it will have, its conversation on its last words ([Opening on the last words](../phone-app/conversation.md#opening-on-the-last-words)) or being read, or, for a connected device's agent, its terminal, and the answer fills that in under a reply already being written, whose field stays the one it was begun in, with its keyboard and caret.
 Until the device answers, that field takes several lines, as every Hide from 1.2.12 on does; only an older one's answer makes it one line.
 What the device does not send again once it has sent its first lists goes; its usage alone stays until a reading, or why there is none, comes, since a Hide that has just started does not know it yet.
 A page the address or a notification asked for waits for the device's own list, since the kept one may be from before it, and a kept list closes no notification.
-The list is kept encrypted for seven days and goes with the pairing ([What the phone keeps](../../adr/0059-mobile-companion/files-and-input.md#what-the-phone-keeps)).
+The list is kept encrypted for seven days and goes with the pairing ([What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)).
 
 ### Hosted devices and notifications
 

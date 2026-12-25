@@ -185,7 +185,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // (B40) but a mission's session it started, whose own ask the thread's line is, opens to be answered (mission-147), and a
   // mission's question opens its mission page, which has no card over the phone's box.
   const trayHead = useMemo(() => (held ? { item: held.head.item, at_ms: held.head.at_unix_ms } : null), [held]);
-  const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
+  const work = useMemo(() => threadRunningWork(copy ? null : row, NO_SESSIONS), [row, copy]);
   const question = useMemo(() => {
     const asked = held?.question ?? null;
     if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };

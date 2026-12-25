@@ -1630,7 +1630,7 @@ mod tests {
         };
         let listed = |title: &str, seq: u64, session: &str| {
             serde_json::json!([{"id": "w1:p2", "pane_id": "w1:p2", "agent": "pi",
-                "agent_status": "idle", "state_change_seq": seq, "label": title,
+                "agent_status": "idle", "state_change_seq": seq, "label": {"task": title},
                 "lineage_session": crate::engine::tokens::session_digest(session)}])
         };
         let mut store = AgentSleepStore::default();
