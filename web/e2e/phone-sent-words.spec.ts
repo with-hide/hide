@@ -92,6 +92,44 @@ test("words to a bot stand in its conversation at the press and its page takes t
   });
 });
 
+test("a new thread's first words stay where they stood as the thread is made and its page is read (c1)", async ({ page, relay }) => {
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').first().tap();
+  await atRest(page);
+  await page.evaluate(() => {
+    for (const type of ["pointerdown", "contextmenu", "touchend"]) document.querySelector('[data-desk-message-hold="29"]')!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+  });
+  await page.locator('[data-phone-message-action="start"]').tap();
+  await atRest(page);
+  await expect(page.locator("[data-phone-bot-start]")).toBeVisible();
+  relay.state.linkMs = ONE_WAY_MS;
+  // The box goes with its words from the new thread's page to the one made.
+  await followed(page, '[data-phone-bot-input="start:40:29"], [data-phone-bot-input="thread:50"]', LONG, () => expect(page.locator('[data-sending="true"]')).toBeVisible());
+  await expect(page.locator('[data-phone-bot-thread="50"]')).toBeVisible();
+});
+
+for (const [who, row, field] of [["an agent's", '[data-phone-agent$="|pane-one"]', "[data-phone-reply]"], ["a bot's", '[data-phone-bot="hide"] button', '[data-phone-bot-input="bot:hide"]']] as const) {
+  test(`words said while ${who} conversation is still read stand where its end will be (c1)`, async ({ page, relay }) => {
+    relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.answer = true;
+    relay.state.spoken = Array.from({ length: 24 }, (_, at) => ({ id: at + 1, who: at % 2 === 0 ? ("you" as const) : ("agent" as const), text: `${at + 1}번째 말이에요.`, truncated: false, at_ms: Date.now() - (60 - at) * 60_000 }));
+    // The words are never shown by the record here: what moves is only the page coming in over them.
+    relay.state.onReply = (reply, say) => say({ type: "input_result", request_id: reply.request_id, ok: true, reason: null });
+    await pairRelay(page, relay);
+    relay.state.linkMs = ONE_WAY_MS;
+    await page.locator(row).first().tap();
+    await atRest(page);
+    await page.locator(field).fill(LONG);
+    await watch(page, field, LONG);
+    await page.locator(field).evaluate((element) => (element as HTMLTextAreaElement).form!.requestSubmit());
+    await expect(page.locator('[data-sending="true"]')).toBeVisible();
+    await expect(page.getByText(who === "a bot's" ? "29번째 답이에요." : "24번째 말이에요.")).toBeInViewport();
+    const seen = (await frames(page)).filter((one) => one.field === "" && one.words.length === 1);
+    expect(seen.length).toBeGreaterThan(5);
+    expect(new Set(seen.map((one) => Math.round(one.words[0]!.top)))).toEqual(new Set([Math.round(seen.at(-1)!.words[0]!.top)]));
+  });
+}
+
 test("three messages sent quickly reach the computer in their order, and one it refuses comes back before what was written since (c2)", async ({ page, relay }) => {
   relay.state.answer = true;
   await pairRelay(page, relay);

@@ -66,7 +66,7 @@ import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botT
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { giveBack, openBar } from "./giveBack";
-import { agentPlace, changed, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
+import { agentPlace, changed, isCommand, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -1329,7 +1329,9 @@ export function sendReply(text: string): boolean {
  * end, or in the waiting line where the computer will put them, until its own record shows them (`sentWords.ts`). One pressed while
  * another input is on its way goes once that is answered, in the order pressed (`sendNext`); one not taken comes back (`wordsBack`).
  */
-export function sendMessage(text: string): boolean {
+export function sendMessage(written: string): boolean {
+  // Blank lines at the end go nowhere: some records keep them and some do not, and what is drawn is what the record will hold.
+  const text = written.trimEnd();
   const state = usePhone.getState();
   const place = state.detail && agentPlace(state.detail.key);
   if (!place || sentFull(state.sent, place)) return false;
@@ -1345,7 +1347,7 @@ export function sendMessage(text: string): boolean {
   if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const agent = agentOf(state.groups, key, state.folded);
   // The core's own rule (`Queues::route`): words wait while the agent works or others wait before them. One said a moment ago has it at work.
-  const line = state.queues && ((agent !== null && agentWorking(agent)) || (detail.queue?.state === "waiting" && detail.queue.lines.length > 0) || state.sent.some((one) => one.place === place && !one.shown && startsTurn(one)));
+  const line = state.queues && ((agent !== null && agentWorking(agent)) || (detail.queue?.state === "waiting" && detail.queue.lines.length > 0) || state.sent.some((one) => one.place === place && !one.shown && !(one.state === "taken" && isCommand(one))));
   const id = newSentId();
   const message: SentMessage = { id, place, state: "waiting", line, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: Date.now(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, requestId, draft } };
   patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
@@ -1358,9 +1360,6 @@ export function sendMessage(text: string): boolean {
 function refusalRead(key: AgentKey): void {
   if (usePhone.getState().replyDrafts[keyTag(key)]?.unsent) setReplyDraft(key, { unsent: undefined });
 }
-
-/** Whether a message has its agent at work from here on: a command that was taken often opens no turn. */
-const startsTurn = ({ state, text }: SentMessage): boolean => state !== "taken" || !text.trimStart().startsWith("/");
 
 /** Sends the oldest message that waits, once nothing else is on its way: the computer types one input at a time. `pressed` is the one pressed just now, which the phone answers with a tap. */
 function sendNext(pressed: number | null = null): void {

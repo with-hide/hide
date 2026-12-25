@@ -715,7 +715,11 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const [lit, setLit] = useState<Lit | null>(null);
   // The working line Desk's conversation draws too (feedback 1 c3), until the turn ends or waits on the operator, and the agent's own question.
   const working = running && !reading && !failure;
-  const listed = settled && lines.length > 0;
+  // Words said here while the record is read stand alone at the foot, where its last message will be.
+  const last = lines.at(-1);
+  const said = last?.kind === "user" && last.sending !== undefined ? last.id : null;
+  const early = reading && said !== null;
+  const listed = (settled || early) && lines.length > 0;
   // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), so the list keeps its
   // measured height and the place being read when a run grows at its start; only the last drawing's keys are kept.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
@@ -737,8 +741,6 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
   const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null, size === "phone");
   // Words said here bring the conversation to its end, where they stand, wherever the reader was.
-  const last = lines.at(-1);
-  const said = last?.kind === "user" && last.sending !== undefined ? last.id : null;
   useLayoutEffect(() => {
     if (said !== null) scroller.toEnd();
   }, [said]);
@@ -828,7 +830,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
         {listed ? (
           // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
           // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
-          <ol ref={scroller.list} className="relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0" style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
+          <ol ref={scroller.list} className={cn("relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0", early && "mt-auto")} style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
             {scroller.virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]!;
               const { writer, grouped, ends, at, head, timed, link } = placed[item.index]!;

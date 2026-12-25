@@ -10,6 +10,7 @@ import { sentWords } from "../deskComposer";
 import type { DeskItem, ThreadLine } from "../desk";
 import type { DeskAgentId, InputQueue } from "../snapshot";
 import { UNSENT_BYTES } from "./botDesk";
+import type { ThreadStart } from "../deskBoxes";
 import type { BotBox } from "./botThreads";
 import { phoneLines } from "./messages";
 import { keyTag, type AgentKey, type Conversation, type PhoneThreadPage } from "./protocol";
@@ -36,7 +37,7 @@ export type SentMessage = {
   /** Who it goes to, and what its box held. */
   to:
     | { kind: "agent"; key: AgentKey; requestId: string; draft: ReplyDraft }
-    | { kind: "bot"; box: BotBox; draft: BotDraft | undefined; agent: DeskAgentId | null; /** It answers another thread's question: its record is that thread's. */ elsewhere: boolean };
+    | { kind: "bot"; box: BotBox; draft: BotDraft | undefined; agent: DeskAgentId | null; /** The conversation begins with it: there was none at the press. */ begins: boolean; /** The message its thread was started from, once it made one: quoted over it until the thread's page is read. */ start?: ThreadStart; /** It answers another thread's question: its record is that thread's. */ elsewhere: boolean };
 };
 
 /** The most messages of one conversation the computer has not taken; past it send is off until one is. */
@@ -56,6 +57,9 @@ const untaken = (message: SentMessage): boolean => message.state !== "taken";
 
 /** Whether `place` has as many messages on their way as may be. */
 export const sentFull = (sent: readonly SentMessage[], place: string): boolean => sent.filter((one) => one.place === place && untaken(one)).length >= SENT_MAX;
+
+/** Whether a message is a command to its agent, which often opens no turn and may leave no record. */
+export const isCommand = ({ text }: SentMessage): boolean => text.trimStart().startsWith("/");
 
 /** `sent` with `message` last. */
 export function withSent(sent: readonly SentMessage[], message: SentMessage): SentMessage[] {
@@ -176,7 +180,9 @@ export function sessionShown(sent: readonly SentMessage[], key: AgentKey, conver
   if (conversation.apart) return placed;
   const { lines } = phoneLines(conversation, []);
   const from = conversation.before === null ? null : (lines.map(lineAt).find((at) => at !== null) ?? null);
-  return settled(placed, place, { said: sessionSaid(lines), past: ({ after }) => from !== null && after.at !== null && from > after.at });
+  // A command some agents never record is past once its agent wrote after it.
+  const wrote = lines.flatMap((line): Said[] => (line.kind === "agent" ? [{ id: Number(line.id.slice(1)), at: line.atMs, text: null, files: false, answered: false }] : []));
+  return settled(placed, place, { said: sessionSaid(lines), past: (message) => (from !== null && message.after.at !== null && from > message.after.at) || (isCommand(message) && wrote.some((one) => later(one, message.after))) });
 }
 
 /** `sent` once agent `key`'s waiting line reads `queue`. One taken into the line that no longer holds it went on to the agent. */

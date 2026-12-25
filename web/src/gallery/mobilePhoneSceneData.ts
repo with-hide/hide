@@ -345,7 +345,7 @@ export function phoneConversationDetail(language: string, rail: boolean | "notic
 export function phoneSent(place: string, language: string, waits: boolean): Pick<PhoneState, "sent"> {
   const ko = language === "ko";
   const words = waits ? [ko ? "테스트도 같이 돌려 줘" : "Run the tests too"] : [ko ? "좋아요, 간단한 쪽으로요" : "Good, the simple one", ko ? "끝나면 PR도 올려 줘" : "Open a PR when it is done"];
-  return { sent: words.map((text, at): SentMessage => ({ id: at + 1, place, state: at === words.length - 1 ? "going" : "taken", line: waits, shown: false, text, files: [], at: Date.now(), after: { id: null, line: 0, at: null }, to: { kind: "bot", box: { kind: "reply", thread: 0 }, draft: undefined, agent: null, elsewhere: false } })) };
+  return { sent: words.map((text, at): SentMessage => ({ id: at + 1, place, state: at === words.length - 1 ? "going" : "taken", line: waits, shown: false, text, files: [], at: Date.now(), after: { id: null, line: 0, at: null }, to: { kind: "bot", box: { kind: "reply", thread: 0 }, draft: undefined, agent: null, begins: false, elsewhere: false } })) };
 }
 
 /** `groups` with every agent at work, or at rest. */

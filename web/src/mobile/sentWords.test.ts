@@ -57,9 +57,11 @@ it("reads a message's files off the paths before its words, and one of files alo
 
 it("keeps a taken message under a turn that ended late, and lets one the record never holds go once a later turn was answered", () => {
   const command = pressed("/model opus", undefined, { state: "taken" });
-  expect(words(reads([command], [...BEFORE, [3, "agent", "앞 답의 끝"]]))).toEqual(["/model opus"]);
+  expect(words(reads([pressed("이어서", undefined, { state: "taken" })], [...BEFORE, [3, "agent", "앞 답의 끝"]]))).toEqual(["이어서"]);
   expect(words(reads([command], [...BEFORE, [3, "letter", "worker: done"]]))).toEqual(["/model opus"]);
   expect(reads([command], [...BEFORE, [3, "letter", "worker: done"], [4, "agent", "확인했어요"]])).toEqual([]);
+  // One the agent answered with no record of it, as some do a command.
+  expect(reads([{ ...command, after: { ...command.after, at: T0 + 2000 } }], [...BEFORE, [3, "agent", "모델을 바꿨어요"]])).toEqual([]);
   // A later message of this phone's shown is past it too; one still on its way is not judged.
   const after = pressed("다음", undefined, { state: "taken" });
   expect(reads([command, after], [...BEFORE, [3, "you", "다음"]])).toEqual([]);

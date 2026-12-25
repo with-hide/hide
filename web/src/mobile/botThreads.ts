@@ -279,7 +279,9 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
  * waits goes with it, and there is nothing to draw, as there is none on a computer whose bots keep a list of posts.
  * `spoken`: talk mode's turn (`talkBot`), its words alone, marked 🎤 to a computer whose hello says it keeps the mark.
  */
-export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: DeskAgentId | null = null, spoken = false): boolean {
+export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: DeskAgentId | null = null, spoken = false): boolean {
+  // The core keeps no blank at the end either, so what is drawn is what its page will hold.
+  const text = written.trimEnd();
   const state = usePhone.getState();
   const place = boxKey(box);
   const attached = spoken || box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(place);
@@ -294,11 +296,11 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
     return false;
   }
   const id = newSentId();
-  const { row, page } = conversationOf(box);
+  const { thread, row, page } = conversationOf(box);
   const line = row?.state === "working" || row?.state === "thinking" || Boolean(row?.blocked) || (page?.page?.queued.length ?? 0) > 0 || state.sent.some((one) => one.place === place && !one.shown);
   const message: SentMessage = {
     id, place, state: "waiting", line, shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id)), at: Date.now(), ...(spoken ? { spoken: true as const } : {}),
-    after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
+    after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, begins: thread === undefined, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
   };
   if (!spoken) setBotDraft(place, EMPTIED);
   patch({ sent: withSent(usePhone.getState().sent, message), botRefusal: state.botRefusal?.box === place ? null : state.botRefusal });
@@ -307,12 +309,12 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
 }
 
 /** The conversation box `box` writes in, its row as the last frame or its page carried it; none for a new thread's. */
-function conversationOf(box: BotBox): { row: PhoneThreadRow | null; page: BotPage | null } {
+function conversationOf(box: BotBox): { thread: number | undefined; row: PhoneThreadRow | null; page: BotPage | null } {
   const state = usePhone.getState();
   const talk = box.kind === "talk" ? state.bots?.bots.find((one) => one.id === box.bot)?.conversation : null;
   const thread = box.kind === "reply" ? box.thread : talk?.number;
   const page = thread === undefined ? null : (heldPage(thread)?.page ?? null);
-  return { page, row: newerRow(talk?.row ?? (thread === undefined ? null : heldRow(state, thread)), page?.page?.row) };
+  return { thread, page, row: newerRow(talk?.row ?? (thread === undefined ? null : heldRow(state, thread)), page?.page?.row) };
 }
 
 /** Sends the oldest message that waits to a bot, once no other send of this phone is on its way. */
@@ -379,7 +381,7 @@ function messageTaken(id: number, from: BotBox, thread: number | null): void {
   // The thread it made is where it stands from now on, and where those that waited behind it reply.
   const box: BotBox = { kind: "reply", thread };
   const after = { id: -1, line: -1, at: null };
-  patch({ sent: taken(sent.map((one) => (one.place !== message.place || one.to.kind !== "bot" ? one : { ...one, place: boxKey(box), after, to: { ...one.to, box } })), id, false) });
+  patch({ sent: taken(sent.map((one) => (one.place !== message.place || one.to.kind !== "bot" ? one : { ...one, place: boxKey(box), after, to: { ...one.to, box, ...(one.id === id ? { start: from.start } : {}) } })), id, false) });
 }
 
 /**

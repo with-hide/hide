@@ -571,7 +571,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         childRows={childRows}
         face={PHONE_FACE}
         lines={lines}
-        reading={read === null && said.length === 0}
+        reading={read === null}
         bots={bots}
         composer={null}
         inputBox={(over) => (tray ? createPortal(over, tray) : null)}

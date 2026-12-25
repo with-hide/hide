@@ -2840,5 +2840,9 @@ it("draws the first words said to a bot where its first tasks stood, and brings 
     await answer({ ok: false, code: "busy" });
     expect([q("[data-desk-empty]") !== null, mineOf(all), (q("[data-phone-bot-input]") as HTMLTextAreaElement).value]).toEqual([true, [], "Hello"]);
     expect(q("[data-phone-bot-refusal]")?.dataset.phoneBotRefusal).toBe("busy");
+    // Taken this time: the conversation they begin is there and still read, and they stay at its top, where they stood.
+    await submit("[data-phone-bot-input]");
+    await serve(talking({ rows: [] }));
+    expect([mineOf(all), q("[data-phone-bot-said]")?.dataset.phoneBotSaid]).toEqual([[["Hello", "true", false]], "top"]);
   } finally { await unmount(); }
 });

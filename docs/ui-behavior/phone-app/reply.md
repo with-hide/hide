@@ -22,13 +22,14 @@ When hide cannot tell whether a reply reached the pane, the line says so and ask
 
 A press on send empties the field at once and puts the words at the conversation's end as the operator's bubble, with a small ring beside it until the computer has taken them (mission-186, `web/src/mobile/sentWords.ts`); the conversation goes to its end, wherever the reader was.
 The computer's record then shows the same words, and they take the bubble's place in the one change that brings them: the words are never there twice, never missing, and nothing moves, so the ring stands beside the bubble, where it takes no room.
-Files sent with the words stand in the bubble as they do in a sent message.
+Files sent with the words stand in the bubble as they do in a sent message; blank lines at the end of the words are not sent.
+Words said while the conversation is still being read stand at its foot, where its last message will be.
 Where the computer will put the words in the waiting line (the agent works, others wait, or a message just sent will have it at work, which one that starts with `/` need not), they stand at that line's end from the press, with the ring where a line has its `✕`; when the computer decides otherwise they follow its answer.
 The next message can be written and sent while one is on its way: they leave in the order pressed, each once the one before was answered, at most eight of one conversation, past which send is off until one goes; ■ goes before those that wait.
 Words the computer did not take leave the conversation and come back to the field in front of what was written since, with those that waited behind them, in their order and with their files, and the reason stands under the field; the reason and the files wait there when another screen is open by then, until that agent is opened again and the words are sent or cleared (a bot's, until they change), and a computer of one-line replies gets several back on one line (`web/src/mobile/giveBack.ts`); the same words sent again as they were go under the same request, so a computer that did type them types nothing twice.
 A lost connection gives them back the same way.
 A message is known in the record by its words, its order and where the record stood at the press: the first line after that place that says the same, one line for one message, so the same words sent twice are two bubbles and then two messages.
-Nothing is hidden by a timer: a taken message whose words the record holds otherwise, or never, such as a command, stays until the record goes on past it (a later message of this phone's, or a turn after it that was answered).
+Nothing is hidden by a timer: a taken message whose words the record holds otherwise, or never, such as a command, stays until the record goes on past it (a later message of this phone's, a turn after it that was answered, or, for a command, anything its agent writes after it).
 A bot's conversation and its threads do the same from their box ([Bots](bots.md#bots)).
 
 ## The quick keys

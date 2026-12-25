@@ -178,6 +178,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const sent = usePhone((s) => s.sent);
   const said = useMemo(() => drawnSent(sent, key, false), [sent, key]);
   const waits = useMemo(() => drawnSent(sent, key, true), [sent, key]);
+  const atFoot = thread !== null && page?.state !== "failed" && said.length > 0 && !said.some((one) => one.to.kind === "bot" && one.to.begins);
   const newest = Math.max(0, ...[...said, ...waits].map((one) => one.id));
   const beyond = held?.newer === true;
   useLayoutEffect(() => {
@@ -294,7 +295,9 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
       <div ref={scroller} className={cn(TALK_SHARE, "overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null || !page || page.state === "reading" || page.state === "failed" || !held ? (
-          <>
+          // Words said while a conversation is read stand at the foot, where its last message will be, and those it begins with at its top.
+          <div key="reading" className={cn("flex flex-col", atFoot && "min-h-full justify-end")} data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>
+            {lead}
             {/* The first words said to a bot stand where its first tasks did; a new thread's keep the message they start from. */}
             {thread === null ? (said.length > 0 && box.kind !== "start" ? null : empty) : page?.state === "failed" ? (
               <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
@@ -302,9 +305,9 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
               <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
             )}
             {said.length > 0 ? <DeskChat size="phone" items={said.map(sentItem)} sending={onItsWay(said)} jobs={NO_JOBS} agents={NO_AGENTS} days={lasting} {...NO_ACTIONS} /> : null}
-          </>
+          </div>
         ) : (
-          <div data-phone-bot-page="ok">
+          <div key="page" data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
             <Messages said={said} waits={waits} bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} asked={asked} hold={hold} onWrite={writeAnswer} goTo={tray.goTo} onGoEnd={tray.onGoEnd} found={found} />
