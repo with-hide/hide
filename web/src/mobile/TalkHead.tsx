@@ -108,7 +108,7 @@ export function HeadRow({ label, value, half = false, name, onPress, ...data }: 
   const look = "-mx-xl flex min-h-(--size-touch-target) w-auto items-center justify-between gap-md px-xl py-lg text-title";
   const words = (
     <>
-      <span className="min-w-0 break-keep wrap-break-word text-foreground">{label}</span>
+      <span className="min-w-0 break-keep text-foreground">{label}</span>
       {value === undefined || value === null ? null : <span className={cn("flex shrink-0 items-center gap-xs text-right break-keep text-muted-foreground", half ? "max-w-1/2" : "max-w-2/3")}>{value}</span>}
     </>
   );
