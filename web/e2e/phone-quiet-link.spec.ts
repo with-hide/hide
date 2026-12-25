@@ -3,6 +3,7 @@
 import { expect, type Page } from "@playwright/test";
 import { keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
+import { openLooks } from "./phone-head";
 
 test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
 
@@ -66,7 +67,7 @@ test("a computer that answers late moves no row of the last list", async ({ page
   relay.state.look = { id: "v-report", kind: "doc", name: "report.md", mode: "markdown", bytes: Buffer.from("# Kept report\n") };
   await pairRelay(page, relay);
   await page.locator('[data-phone-agent$="|pane-one"]').tap();
-  await page.locator('[data-phone-view="looks"]').tap();
+  await openLooks(page);
   await page.locator('[data-phone-look="v-report"]').tap();
   await expect.poll(async () => { const { looks, lists } = await keptOnDisk(page); return looks === 2 && lists >= 3; }).toBe(true);
   relay.state.offline = true;
@@ -121,7 +122,7 @@ test("a kept row pressed before the computer answers opens on its conversation, 
   seen.length = 0;
   await page.goto(relay.origin + "/");
   await page.locator('[data-phone-agent="test-device|pane-one"]').tap();
-  await expect(page.locator('[data-phone-view="conversation"]')).toHaveAttribute("data-state", "active");
+  await expect(page.locator('[data-phone-view="terminal"]')).toBeVisible();
   await expect(page.locator("[data-desk-thread-reading]")).toBeVisible();
   const reply = page.locator("[data-phone-reply]");
   await reply.fill("half a reply");

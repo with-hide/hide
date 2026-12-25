@@ -25,7 +25,7 @@ import { foundMark, MarkedText, MarkedWords, useMentionChips, type MentionPress 
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
-import { ROW_FACE, ThreadAsks, type SessionFace } from "./thread-asks";
+import { ROW_FACE, ThreadAsks, type BoxFold, type SessionFace } from "./thread-asks";
 import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
 import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
@@ -389,6 +389,8 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const anchor = useRef<ScrollPlace | null>(kept);
   const atEnd = useRef(kept === null);
   const lastTop = useRef(0);
+  /** How tall the box was as its end was last put in view: the phone's keyboard, and what folds over the reply under it, change that. */
+  const viewed = useRef(0);
   // On a phone, programmatic `scrollTop` writes during an active touch drag or momentum scroll cancel iOS WebKit momentum
   // and cause visible stutter, so a row's new height moves the scroll only once the gesture settles.
   const touching = useRef(false);
@@ -457,9 +459,11 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     // the rows growing as they are measured or as words stream in are followed, never fighting an active touch drag.
     const observer = new ResizeObserver(() => {
       if (touching.current) return;
+      viewed.current = box.clientHeight;
       if (anchor.current) placeAt(box, anchor.current);
       else if (atEnd.current) follow();
     });
+    viewed.current = box.clientHeight;
     observer.observe(element);
     // The phone's keyboard takes the lower part of the conversation, whose end stays in view above it.
     if (phone) observer.observe(box);
@@ -491,6 +495,8 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const onScroll = () => {
     const box = ref.current;
     if (!box) return;
+    // A box that grew and shrank since is no reader leaving its end: the observer, told after this, puts the end in view again.
+    if (phone && atEnd.current && !touching.current && box.clientHeight !== viewed.current) return;
     // The held place goes with the reader's own scroll only. The list's own (its lines read again and the box emptied
     // for a moment, rows measured, a page joining) can reach here a frame after the layout that made it, when the
     // held row stands anywhere, so the place stays held and the next layout places it again.
@@ -610,7 +616,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, unfinished = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, unfinished = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, trayFold, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -657,6 +663,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   answering?: string | null;
   /** The Views not looked at yet that the tray over the box lists as 볼 것 (`ThreadAsks`' `views`). */
   views: TrayViews | null;
+  /** How that tray folds under the phone's keyboard (`ThreadAsks`' `fold`). */
+  trayFold?: BoxFold;
   /** Drawn in the input box's place, as an ended session's `이어서 하기` is. */
   foot?: ReactNode;
   /** The session's terminal, which a record it cannot read points to; none for a session whose pane is gone. */
@@ -830,7 +838,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   // The phone's message form (`ThreadMessage` and `MessageAside`, option B, operator 2026-12-07): its face on the head row.
   const phoneForm = size === "phone" ? ("phone" as const) : undefined;
   // The one tray over the box (Doop B4, N 2): the questions, the Views to look at and what the session still runs.
-  const tray = <ThreadAsks tucked={size === "desktop"} asks={asks} onGo={goTo} onSet={onAsk} onAnswer={onAnswer} answering={answering} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
+  const tray = <ThreadAsks tucked={size === "desktop"} fold={trayFold} asks={asks} onGo={goTo} onSet={onAsk} onAnswer={onAnswer} answering={answering} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
   return (
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""} data-thread-size={size}>

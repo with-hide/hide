@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn, phoneScreen, readable } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -203,10 +203,35 @@ it("shows the words left in the terminal over the reply, keeps a reply held back
   await serve({ type: "leftover", device_id: "local", pane_id: "w1:p1", leftover: { text: "로그인 버그 고쳐줘", refused: false } });
   expect(strip()?.textContent).toContain("Left in the terminal input · 로그인 버그 고쳐줘");
   await act(async () => container.querySelector<HTMLElement>("[data-leftover-terminal]")!.click());
-  expect(container.querySelector('[data-phone-view="terminal"]')?.getAttribute("data-state")).toBe("active");
+  expect(container.querySelector("[data-phone-scrollback]")).not.toBeNull();
   // On the terminal its words stand beside the strip, which offers no way to the screen already shown.
   expect(container.querySelector("[data-leftover-terminal]")).toBeNull();
   await unmount();
+});
+
+it("folds the waiting words and the words left in the terminal to a line each while the reply has the keyboard, and opens them at a press", async () => {
+  const { container, serve, type, send, field, unmount } = await openDetail({ answer: true, queue: true }, working);
+  document.body.append(container);
+  const stop = await phoneScreen();
+  try {
+    await serve({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: { state: "waiting", lines: [line(1, "테스트도 같이 돌려 줘")], max: 8, full: false } });
+    await serve({ type: "leftover", device_id: "local", pane_id: "w1:p1", leftover: { text: "로그인 버그 고쳐줘", refused: false } });
+    const says = () => ["[data-phone-queue]", "[data-leftover-strip]"].map((place) => readable(container.querySelector(place)!));
+    const whole = says();
+    expect(whole).toEqual([expect.stringContaining("테스트도 같이 돌려 줘"), expect.stringContaining("Fix in terminal")]);
+    await act(async () => field().focus());
+    expect(says()).toEqual(["Waiting · 1 · 테스트도 같이 돌려 줘", "Left in the terminal input · 로그인 버그 고쳐줘Send as is"]);
+    await act(async () => container.querySelector<HTMLElement>("[data-phone-queue-fold]")!.click());
+    expect([says(), document.activeElement === field()]).toEqual([whole, true]);
+    // Words sent with the keyboard up are in sight in the folded line too, with their ring.
+    await act(async () => { field().blur(); field().focus(); });
+    await type("PR도");
+    await act(async () => send().click());
+    expect([says()[0], container.querySelector<HTMLElement>("[data-phone-queue-fold] ~ [data-sending]")?.dataset.sending]).toEqual(["Waiting · 2 · PR도", "true"]);
+  } finally {
+    await unmount();
+    stop();
+  }
 });
 
 const said = (id: number, who: "you" | "agent", text: string) => ({ id, who, text, truncated: false, at_ms: id * 1000 });
@@ -367,13 +392,13 @@ it("puts a reply to an agent at work in the waiting line from the press, and fol
 it("keeps a reply typed over the terminal in its field until it is taken, and draws no message for it", async () => {
   const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, queue: true });
   await serve(talks(ASKED));
-  await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
   await type("ls");
   await act(async () => send().click());
   expect([field().value, send().disabled]).toEqual(["ls", true]);
   await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
   expect(field().value).toBe("");
-  await act(async () => container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.click());
   expect(bubbles(container)).toEqual([["좋아요", null]]);
   await unmount();
 });

@@ -36,7 +36,6 @@ test("a session's conversation draws the desktop's tray over its reply bar, and 
   relay.state.look = { id: "v-notes", kind: "doc", name: "release-notes.md", mode: "markdown", bytes: Buffer.from(NOTE_TEXT) };
   await pairRelay(page, relay);
   await page.locator('[data-phone-agent$="|pane-one"]').tap();
-  await page.locator('[data-phone-view="conversation"]').tap();
   const tray = page.locator("[data-phone-over-box] [data-desk-thread-asks]");
   // The question its session asks, the Views not looked at yet folded under one head, and what still runs under another.
   await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText("릴리즈 노트에 새 단축키도 넣을까요?");

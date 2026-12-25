@@ -6,6 +6,7 @@ import { keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture"
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { unchangedForFrames } from "./wait";
 import { screenshot } from "./wire";
+import { openLooks } from "./phone-head";
 
 test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
 
@@ -83,7 +84,7 @@ test("a change opens with the agent's own file unfolded and in view at the end o
   relay.state.look = { id: "v-diff", kind: "changes", name: "discount.ts", changes: { files, opened: 21, count: 22, added: 60, removed: 0 }, hunks };
   await pairRelay(page, relay);
   await page.locator('[data-phone-agent$="|pane-one"]').tap();
-  await page.locator('[data-phone-view="looks"]').tap();
+  await openLooks(page);
   await page.locator('[data-phone-look="v-diff"]').tap();
   const file = (path: string) => page.locator(`[data-phone-look-file="${path}"]`);
   await expect(file("src/checkout/discount.ts").locator('[data-phone-look-line="added"]')).toHaveCount(30);
@@ -113,7 +114,7 @@ test("a View looked at opens again in a page that cannot reach the computer, is 
   relay.state.look = { id: "v-report", kind: "doc", name: "report-name.md", mode: "markdown", bytes: Buffer.from("# Kept report\n\nprivate-words-of-the-report\n") };
   await pairRelay(page, relay);
   await page.locator('[data-phone-agent$="|pane-one"]').tap();
-  await page.locator('[data-phone-view="looks"]').tap();
+  await openLooks(page);
   await page.locator('[data-phone-look="v-report"]').tap();
   await expect(page.locator('[data-phone-look-state="markdown"]')).toContainText("private-words-of-the-report");
   await expect.poll(async () => (await keptOnDisk(page)).looks).toBe(2);

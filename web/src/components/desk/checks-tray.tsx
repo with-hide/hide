@@ -21,7 +21,7 @@ import { RowOverlayButton } from "../ui/row-button";
 import { AutoLineMark } from "./auto-card";
 import { AskAct, AskSaid, CardWaits, DismissAsk, TOUCH } from "./bot-ask-card";
 import { ContinueWith, readyAgents } from "./continue-with";
-import { PHONE_LIST_HEIGHT, TrayHead } from "./thread-asks";
+import { FoldedAsk, Folding, PHONE_LIST_HEIGHT, TrayHead, type BoxFold } from "./thread-asks";
 
 /** Whether a press was taken, else why not in the screen's own words. */
 export type CheckAnswer = { ok: true } | { ok: false; why: string };
@@ -58,7 +58,7 @@ const BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),20dvh)]";
 const PHONE_BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),calc(var(--phone-viewport-height,100vh)*0.2))]";
 
 /** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
-export function useChecksTray({ checks, more = 0, conversation, folded, onToggle, answering, agents, missionCard, presses, size = "desk" }: {
+export function useChecksTray({ checks, more = 0, conversation, folded, onToggle, answering, agents, missionCard, presses, size = "desk", fold }: {
   checks: readonly Check[];
   /** How many more wait, newer than these, that the computer did not send this phone. */
   more?: number;
@@ -74,6 +74,8 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode;
   presses: CheckPresses;
   size?: "desk" | "phone";
+  /** On the phone, how the part folds under its keyboard, as the tray it stands in does. */
+  fold?: BoxFold;
 }): ReactNode {
   const { t, i18n } = useInterfaceTranslation();
   const now = useMinuteClock();
@@ -88,13 +90,19 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const folds = presses.onFold ? open.filter((line) => checkOf.get(line.id)?.folds) : [];
   const shown = open.find((line) => line.id === (answering ?? picked)) ?? open[0];
   const list = useOpenInSight(shown?.id, folded);
-  if (lines.length === 0 && more === 0) return null;
+  // Folded, the line is the first question's but the one the box answers, which stands over its words already.
+  const waiting = open.filter((line) => line.id !== answering);
+  const first = fold?.folded ? waiting[0] : undefined;
+  const asks = first ? checkOf.get(first.id) : undefined;
+  if (more === 0 && (lines.length === 0 || (fold?.folded && open.length > 0 && !first))) return null;
   const phone = size === "phone";
   const count = open.length + more;
   const lead = t("desk.asks.count", { count });
   return (
     <section {...keyboard} className={cn("flex min-h-0 min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
-      {count > 0 ? (
+      {first && asks && fold ? (
+        <FoldedAsk said={first.text} more={waiting.length - 1 + more} onUnfold={() => { fold.onUnfold(); if (folded) onToggle(); }} onAnswer={asks.what.kind === "question" && asks.what.writes && !asks.what.cut ? () => presses.onWrite(asks) : null} data-desk-check-act="write" />
+      ) : count > 0 ? (
         <TrayHead
           open={!folded}
           onPress={onToggle}
@@ -110,6 +118,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
         />
       ) : null}
       {folded && count > 0 ? null : (
+        <Folding fold={fold}>
         <ol ref={list} className={cn("min-w-0 overflow-y-auto overscroll-contain", phone ? cn(PHONE_LIST_HEIGHT, "motion-safe:animate-checks-unfold") : MOST)} data-desk-checks-list="true">
           {open.map((line) => {
             const check = checkOf.get(line.id);
@@ -126,6 +135,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
           {more > 0 ? <li className="min-w-0 border-t border-hairline px-md py-xs text-caption text-muted-foreground" data-desk-checks-more={more}>{t("desk.checks.more", { count: more })}</li> : null}
           {away.length > 0 ? <li className="min-w-0 not-first:border-t not-first:border-hairline"><AwayChecks away={away.map((line) => line.text)} phone={phone} onBack={() => bringBack(...away.map((line) => line.id))} /></li> : null}
         </ol>
+        </Folding>
       )}
     </section>
   );

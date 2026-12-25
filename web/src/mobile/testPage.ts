@@ -77,6 +77,28 @@ export function importPhoneApp(load?: () => Promise<unknown>): void {
   importAppFirst(load);
 }
 
+/** Presses the title of the conversation's page in `page`, and gives the sheet it opens, whose rows a test presses (`TalkHead`). */
+export async function openHead(page: ParentNode = document): Promise<HTMLElement> {
+  // jsdom has none, and the sheet measures the side it shows.
+  if (!("ResizeObserver" in globalThis)) vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  await act(async () => page.querySelector<HTMLElement>("[data-phone-head-press]")!.click());
+  return document.querySelector<HTMLElement>('[data-phone-head-sheet][data-state="open"]')!;
+}
+
+/** Follows a stand-in for the phone's screen, as the app does (`main.tsx`), so a box entered in the page is under the keyboard until it is left; the stop is returned. The page has to stand in the document. */
+export async function phoneScreen(): Promise<() => void> {
+  const { followVisualViewport } = await import("./viewport");
+  const visualViewport = Object.assign(new EventTarget(), { width: 393, height: 852 }) as unknown as VisualViewport;
+  return followVisualViewport({ visualViewport, scrollTo: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as Parameters<typeof followVisualViewport>[0]);
+}
+
+/** What a person reads of `element`: its words but those of a part that is folded away. */
+export function readable(element: Element): string {
+  const shown = element.cloneNode(true) as Element;
+  for (const folded of shown.querySelectorAll("[inert]")) folded.remove();
+  return shown.textContent ?? "";
+}
+
 /** The screen on view: the ones kept under it stay in the page, hidden (`PageStack.tsx`). */
 export const ON_VIEW = '[data-phone-page="top"]';
 /** Whether a person sees `element`, as far as the stack of screens goes: it is no kept screen's. */
