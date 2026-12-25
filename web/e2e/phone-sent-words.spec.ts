@@ -123,10 +123,12 @@ for (const [who, row, field] of [["an agent's", '[data-phone-agent$="|pane-one"]
     await watch(page, field, LONG);
     await page.locator(field).evaluate((element) => (element as HTMLTextAreaElement).form!.requestSubmit());
     await expect(page.locator('[data-sending="true"]')).toBeVisible();
-    await expect(page.getByText(who === "a bot's" ? "29번째 답이에요." : "24번째 말이에요.")).toBeInViewport();
+    await expect(page.getByText(who === "a bot's" ? /^29번째 답이에요\./ : /^24번째 말이에요\./)).toBeInViewport();
     const seen = (await frames(page)).filter((one) => one.field === "" && one.words.length === 1);
     expect(seen.length).toBeGreaterThan(5);
-    expect(new Set(seen.map((one) => Math.round(one.words[0]!.top)))).toEqual(new Set([Math.round(seen.at(-1)!.words[0]!.top)]));
+    // The heights over it may end on half a pixel, which a list scrolls by whole ones.
+    const tops = seen.map((one) => one.words[0]!.top);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
   });
 }
 
