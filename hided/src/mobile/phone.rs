@@ -954,7 +954,7 @@ async fn show_hit(
     let (open, page, sessions, found) = opened;
     let mut frame = conversation_frame(key, "reset", &page, form, sessions);
     frame["before"] = json!(page.before);
-    frame["session"] = json!(session_name(&open));
+    frame["session"] = json!(open.source().name());
     frame["found"] = json!({"id": found});
     Some((open, frame))
 }
@@ -1326,18 +1326,11 @@ async fn conversation_step(
         let mut frame = conversation_frame(key, mode, &page, form, sessions);
         if mode == "reset" {
             frame["before"] = json!(page.before);
-            frame["session"] = json!(transcript.as_ref().and_then(session_name));
+            frame["session"] = json!(transcript.as_ref().and_then(|open| open.source().name()));
         }
         frame
     });
     (transcript, calls, frame)
-}
-
-/// Which conversation `open` reads, as a pane's row names the one it runs
-/// (`PhoneAgent::session`): a phone keeps what it was sent under this name
-/// and draws it again only where the row says the same.
-fn session_name(open: &Transcript) -> Option<String> {
-    super::projection::conversation_name(&open.source().read_session())
 }
 
 /// The session pane `pane_id`'s conversation is read from and the account its

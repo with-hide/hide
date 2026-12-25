@@ -257,10 +257,11 @@ impl Source {
         }
     }
 
-    /// The session whose words are read: the background one while the
-    /// conversation goes on there, else the agent's own.
-    pub fn read_session(&self) -> String {
-        self.continued_in.clone().unwrap_or_else(|| self.session())
+    /// The conversation as its pane's row names it (`PhoneAgent::session`):
+    /// the agent's own session's, also while it goes on in the background
+    /// one, since it is one conversation and the row says so too.
+    pub fn name(&self) -> Option<String> {
+        super::projection::conversation_name(&self.session())
     }
 
     /// The thread of this session, read in `account`.
@@ -3908,8 +3909,11 @@ mod tests {
                 ("id", read)
             );
             assert_eq!(source.session(), "own");
-            // A phone's copy is named by the words it holds.
-            assert_eq!(source.read_session(), read);
+            // The pane's row names the conversation by its own session, and
+            // a phone draws a copy only where the two names are one.
+            let row = super::super::projection::conversation_name("own");
+            assert!(row.is_some());
+            assert_eq!(source.name(), row);
         }
     }
 
