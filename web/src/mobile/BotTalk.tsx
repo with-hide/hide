@@ -169,7 +169,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const olderMore = page?.olderMore ?? held?.more ?? false;
   const first = useMemo(() => (held ? firstPostOf(held, olderMore, lasting) : null), [held, olderMore, lasting]);
   const scroller = useRef<HTMLDivElement>(null);
-  const stick = useConversationFoot(scroller, scrollKey, drawn);
+  const stick = useConversationFoot(scroller, scrollKey, drawn, true);
   const firstItem = items[0]?.id ?? null;
   // A copy goes on from the computer's own page once that is here.
   const copy = page?.copy === true;

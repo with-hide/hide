@@ -12,9 +12,9 @@ let height: number, client: number, top: number, elastic: boolean;
 let root: Root, host: HTMLDivElement, box: HTMLDivElement;
 let resize: (target: Element) => void;
 let held: { current: boolean };
-function Conversation({ queue = false, lines = ["one"], drawn = true }: { queue?: boolean; lines?: string[]; drawn?: boolean }) {
+function Conversation({ queue = false, lines = ["one"], drawn = true, phone = false }: { queue?: boolean; lines?: string[]; drawn?: boolean; phone?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  held = useConversationFoot(ref, "test:conversation", drawn);
+  held = useConversationFoot(ref, "test:conversation", drawn, phone);
   if (!drawn) return null;
   return <div ref={(node) => {
     ref.current = node;
@@ -139,6 +139,18 @@ it("holds a remembered item through automatic movement until the operator scroll
   box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(500);
   box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
   box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(300);
+});
+
+// A bot's room on the phone left a little above its end under the keyboard and opened again with all the room (mission-186).
+it.each([[true, 900], [false, 780]])("a place come back to that shows the end as well: the box made shorter, on the phone %s, stands at %i", async (phone, stands) => {
+  keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await act(async () => root.render(<Conversation phone={phone} />));
+  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: 780 - top, bottom: 1000 - top } as DOMRect);
+  resize(box.firstElementChild!); expect(top).toBe(780);
+  // Words that join under the place are not what was seen there: it is held.
+  height += 200; resize(box.firstElementChild!); expect(top).toBe(780);
+  height -= 200; resize(box.firstElementChild!);
+  client = 100; resize(box); expect(top).toBe(stands);
 });
 
 it("does not take editing or composition keys as conversation scrolling", async () => {

@@ -240,6 +240,12 @@ it("keeps a conversation at its end through its box growing and shrinking before
     expect(left()).toBe(0);
     await keyboard(30, 200);
     expect(left()).toBe(0);
+    // The iPhone's first step takes the home bar's room and as much of the page, so the box is as tall as before and no resize tells of it.
+    const top = box.scrollTop;
+    box.scrollTop = top - 26;
+    await act(async () => { box.dispatchEvent(new Event("scroll")); });
+    await keyboard(0, 180);
+    expect(left()).toBe(0);
     await scrollConversation(container, 100);
     await keyboard(30, 150);
     expect(box.scrollTop).toBe(100);

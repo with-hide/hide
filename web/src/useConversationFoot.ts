@@ -13,9 +13,10 @@ const STICK_PX = 48;
  * conversation `scrollKey` names stands in `scroller` and `drawn` says that box is in the page (a screen that draws
  * nothing until its data comes, or that another page covers, says so): lines read again, replaced or added while it
  * stays are followed by their size and never taken for leaving it and coming back, which would hold the place the
- * reader scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it.
+ * reader scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it. On the `phone` a place come back to
+ * that shows the end as well is the end once the box alone changes: its keyboard takes the lower part of the box.
  */
-export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: boolean): RefObject<boolean> {
+export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: boolean, phone = false): RefObject<boolean> {
   const stick = useRef(true);
   // A conversation replaced while its room stays open never comes back to its old place.
   const followed = useRef<string | null>(null);
@@ -30,12 +31,14 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     let last = box.scrollTop;
     const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
     let lastLeft = left();
+    let [lastBox, lastWords] = [box.clientHeight, box.scrollHeight];
     let pressed = false;
     let pointer: { x: number; y: number } | null = null;
     let touchY: number | null = null;
     // The end is moved to only while it is out of sight: a box at its end, or past it in iOS's elastic bounce, which
     // reports a scrollTop beyond the end while the finger pulls and as it springs back, is left to the reader and the platform.
     const pin = () => {
+      if (phone && anchor && lastLeft < STICK_PX && box.clientHeight !== lastBox && box.scrollHeight === lastWords) stick.current = true;
       if (stick.current) {
         anchor = null;
         if (left() > 0) box.scrollTop = box.scrollHeight;
@@ -43,6 +46,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
       lastLeft = left();
+      [lastBox, lastWords] = [box.clientHeight, box.scrollHeight];
     };
     // One quick gesture can reach the top before its event is told, so what stood above is read from where the box last
     // stood too, not only from where the gesture left it.
@@ -142,6 +146,6 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       changed.disconnect();
       resized.disconnect();
     };
-  }, [scroller, scrollKey, drawn]);
+  }, [scroller, scrollKey, drawn, phone]);
   return stick;
 }
