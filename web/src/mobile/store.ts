@@ -22,7 +22,7 @@ import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 import type { KeptFrame, KeptFrameType } from "./keptList";
-import { sinceSeen, type NewWords } from "./newWords";
+import { looked, sinceSeen, type NewWords } from "./newWords";
 import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
@@ -883,7 +883,7 @@ export function applyFrame(frame: ServerFrame): void {
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
       // Numbered anew, the line over the new words has lost its place; what was last seen of another conversation is none of this one's.
       const told: Partial<Detail> = conversation === "none" || other ? { seen: undefined, fresh: undefined }
-        : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && frame.mode !== "append" && !conversation.apart ? sinceSeen(detail.seen, conversation) : {}) };
+        : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && frame.mode !== "append" && !conversation.apart && looked() ? sinceSeen(detail.seen, conversation) : {}) };
       const heard: Partial<Detail> = anew || conversation === "none" ? { awaits: undefined, session: frame.session ?? undefined } : {};
       patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told } });
       return;

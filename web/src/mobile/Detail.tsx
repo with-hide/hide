@@ -46,6 +46,7 @@ import type { DeskSessionRef } from "../desk";
 import { AskCardView } from "./AskCard";
 import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
+import { drawnTalk } from "./keptTalk";
 import { firstNewLine } from "./newWords";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
@@ -494,7 +495,9 @@ const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions:
  */
 function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, tray }: { /** Null while it is being read. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; /** The place over the reply bar where its tray stands (`OverBox`). */ tray: HTMLElement | null }) {
   const { t } = useInterfaceTranslation();
-  const conversation = read ?? NOT_READ;
+  // Under a copy this phone kept, nothing runs or waits that the computer has not said.
+  const copy = usePhone((s) => s.detail?.awaits === "copy");
+  const conversation = useMemo(() => (!read ? NOT_READ : copy ? drawnTalk(read) : read), [read, copy]);
   const { before } = conversation;
   // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
   // read before them, so a question or running work asked further up reads as not in it, and the line says the cap.
@@ -513,8 +516,6 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const apart = conversation.apart === true;
   // Around a message a find brought nothing runs: what the agent does now stands at the session's end.
-  // Under a copy this phone kept, nothing runs that the computer has not said.
-  const copy = usePhone((s) => s.detail?.awaits === "copy");
   const working = agent && !apart && !copy ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
   // While it works, the owl's line is timed as the desktop's is: from the turn's one start. A Mac that predates the turn times

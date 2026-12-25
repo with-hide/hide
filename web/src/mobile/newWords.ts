@@ -7,6 +7,9 @@ import { endOf, type Conversation, type PhoneItem, type PhoneThreadUpdate } from
 
 /** The updates of a session, or the items of a thread, that came since, by number: past `after`, `upTo` the last of them. */
 export type NewWords = { after: number; upTo: number };
+/** Whether the person can see the page now: what comes while the app is put away waits to be told new when they are back. */
+export const looked = (): boolean => typeof document === "undefined" || document.visibilityState !== "hidden";
+
 type Told = { seen?: readonly PhoneThreadUpdate[]; fresh?: NewWords };
 
 /** What came between two numbers; nothing leaves the line where it stood. */

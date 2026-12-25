@@ -285,7 +285,7 @@ function felt(message: PhoneMessage): boolean {
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
 bindBoxes(keptBy);
-bindTalks(keptBy);
+bindTalks(keptBy, threadReads);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -377,7 +377,7 @@ function connect(): void {
       if (frame.id === FIRST_LISTS_PING) {
         const gone = dropUnheard();
         if (by) dropFrames(by, gone);
-      } else settleInSight(threadReads);
+      } else settleInSight();
       return;
     }
     if (by) keepFrame(by, frame);

@@ -21,7 +21,7 @@ import type { DeskAgentId } from "../snapshot";
 import type { FoundItems, BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { keepWords } from "./keptBoxes";
-import { settledPrefix, settleThread } from "./keptTalk";
+import { settledPrefix, settleIfCurrent, settleThread } from "./keptTalk";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
 import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles } from "./uploads";
 
@@ -176,7 +176,7 @@ export function openThreadPage(thread: number, rev: number | null, refresh = fal
   const slot: Slot = talk ? "botTalk" : "botPage";
   const page = usePhone.getState()[slot];
   if (page?.thread !== thread) patch({ [slot]: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
-  else if (!refresh && page.page && page.state === "ok" && !page.stale && !page.copy && page.page.row.rev === rev) return settleThread(thread);
+  else if (!refresh && page.page && page.state === "ok" && !page.stale && !page.copy && page.page.row.rev === rev) return settleIfCurrent(usePhone.getState(), thread);
   readThread(thread, null, true);
 }
 
@@ -704,11 +704,13 @@ function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thre
   const shown = pageItems(page);
   const at = shown.findIndex((item) => item.id === next.items[0]?.id);
   const over = at > 0 && next.more ? shown.slice(0, at) : [];
-  const prefix = !page.copy ? over : page.page?.row.at_unix_ms === next.row.at_unix_ms ? settledPrefix(over) : [];
+  // A copy of a thread that had this number before is none of this one's, nor is what was seen of it.
+  const another = page.copy === true && page.page?.row.at_unix_ms !== next.row.at_unix_ms;
+  const prefix = another ? [] : page.copy ? settledPrefix(over) : over;
   const joined = [...prefix, ...next.items];
   const held = keepThreadWindow(joined, true);
   const older = held.slice(0, Math.max(0, held.length - next.items.length));
-  return { ...page, page: next, copy: undefined, state: "ok", stale: false, older, olderMore: held.length < joined.length || prefix.length < over.length || (older.length ? page.olderMore : next.more) };
+  return { ...page, page: next, copy: undefined, ...(another ? { seen: undefined } : {}), state: "ok", stale: false, older, olderMore: held.length < joined.length || prefix.length < over.length || (older.length ? page.olderMore : next.more) };
 }
 
 function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {

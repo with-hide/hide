@@ -399,18 +399,40 @@ describe("a conversation opens on what this phone kept of it", () => {
     expect(container.textContent).not.toContain("말 다른 것");
   });
 
-  it("keeps none of a computer that does not name its sessions, nor of one it says is gone", async () => {
-    const { readTalk } = await import("./keptStore");
+  it("draws no question and no call of a copy that had not ended when it was left", async () => {
+    const call = (id: number, toolCallId: string, title: string, status: string, over: object = {}) => ({ id, update: { sessionUpdate: "tool_call", toolCallId, title, kind: "execute", status, ...over } });
+    const ask = call(5, "c3", "AskUserQuestion", "pending", { _meta: { hide: { question: [{ text: "물어본 것?", choices: ["네"] }] } } });
+    const said = spoken(1, FIRST);
+    const first = await load();
+    await first.greet();
+    await first.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await first.serve({ ...said, updates: [...said.updates, call(3, "c1", "ls", "pending"), { id: 4, update: { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" } }, ask, call(6, "c2", "sleep 9", "in_progress")] });
+    await settled("물어본 것?");
+    await leave();
+    await load();
+    await press('[data-phone-agent="local|w1:p1"]');
+    await settled("말 하나");
+    expect(container.textContent).not.toContain("물어본 것?");
+    const { drawnTalk } = await import("./keptTalk");
+    const { conversation } = (await import("./store")).usePhone.getState().detail!;
+    if (!conversation || conversation === "none") throw new Error("no copy");
+    expect(conversation.updates).toHaveLength(6);
+    expect(drawnTalk(conversation).updates.map((one) => one.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("keeps none of a computer that does not name its sessions, and one it could not read this time", async () => {
+    const { readTalk, dropTalk } = await import("./keptStore");
     const by = { room: A, credential: "credential-a" };
     await opened();
-    expect(await readTalk(by, PANE)).toContain("말 둘");
     const again = await load();
     await again.greet();
     await again.serve(working(), NOTICES);
     await press('[data-phone-agent="local|w1:p1"]');
     await again.serve({ type: "conversation", ...PANE, state: "none" });
-    await vi.waitFor(async () => expect(await readTalk(by, PANE)).toBeNull());
     await leave();
+    expect(await readTalk(by, PANE)).toContain("말 둘");
+    await dropTalk(by, PANE);
     const older = await load();
     await older.greet();
     await older.serve(working({ session: undefined }), NOTICES);
@@ -454,6 +476,63 @@ describe("a conversation opens on what this phone kept of it", () => {
     const reads = page.socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; call?: { read?: object } }).filter((one) => one.type === "bot_thread" && one.call?.read);
     return page.serve({ type: "bot_thread_result", request_id: reads.at(-1)!.request_id, ok: true, value });
   };
+
+  it("counts a copy's age from when the computer was last there, and reads one of another shape as none", async () => {
+    const { keepTalk, readTalk, KEPT_MS } = await import("./keptStore");
+    const by = { room: A, credential: "credential-a" };
+    const page = await load();
+    await page.greet();
+    await page.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await page.serve(spoken(1, FIRST));
+    const now = Date.now();
+    await act(async () => { page.socket.readyState = 3; page.socket.onclose?.(); });
+    // The page stays open for six days with no link, and is left then.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + KEPT_MS - 86_400_000);
+    await leave();
+    expect(await readTalk(by, PANE)).toContain("말 둘");
+    clock.mockReturnValue(now + KEPT_MS + 60_000);
+    expect(await readTalk(by, PANE)).toBeNull();
+    clock.mockRestore();
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const text of ['{"shape":2,"talk":[]}', "not json"]) {
+      await keepTalk(by, PANE, text);
+      await load();
+      await press('[data-phone-agent="local|w1:p1"]');
+      await act(async () => { await (await import("./keptStore")).sweepKept([A]); });
+      expect(q("[data-desk-thread-reading]")).not.toBeNull();
+      await leave();
+    }
+    expect(warned.mock.calls).toEqual([["phone.kept_failed", { reason: "SyntaxError" }]]);
+  });
+
+  it.each([["moved", 2], ["did not move", 1]])("knows a bot's new words by what the computer says after a lost link, when its conversation %s", async (_, rev) => {
+    const said = [mine(2, "말 하나"), reply(3, "말 둘")];
+    const page = await load();
+    await page.greet();
+    await page.serve(agents(agent("결제 수정")), bots(1), NOTICES);
+    await press('[data-phone-bot="hide"] button');
+    await answer(page, { ...room(1, said), queued: [] });
+    await settled("말 둘");
+    const seen = vi.spyOn(document, "visibilityState", "get");
+    const go = (state: DocumentVisibilityState) => act(async () => { seen.mockReturnValue(state); document.dispatchEvent(new Event("visibilitychange")); });
+    await go("hidden");
+    await act(async () => { page.socket.readyState = 3; page.socket.onclose?.(); });
+    await go("visible");
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+    const socket = FakeSocket.all[1]!;
+    const back = { ...page, socket, serve: (...frames: object[]) => act(async () => { for (const frame of frames) socket.onmessage?.({ data: JSON.stringify(frame) }); }) };
+    socket.readyState = 1;
+    await act(async () => socket.onopen?.());
+    await back.serve(HELLO);
+    await back.serve(agents(agent("결제 수정")), bots(rev), NOTICES);
+    const came = [mine(5, "말 셋"), reply(6, "말 넷")];
+    if (rev === 1) await back.serve(bots(2));
+    await answer(back, { ...room(2, [...said, ...came]), queued: [] });
+    await settled("말 넷");
+    // With no move the computer had nothing new as the person came back: what it says from then on is said before their eyes.
+    expect(talk()).toEqual(rev === 1 ? ["말 하나", "말 둘", "말 셋", "말 넷"] : ["말 하나", "말 둘", "말 셋", "—", "말 넷"]);
+  });
 
   it("does so for a thread a reload opens by its address, and never for a thread that began at another time", async () => {
     const thread = (began: number): PhoneThreadRow => ({ ...row(1), number: 7, title: "서명 확인", state: "done", mark: "done", at_unix_ms: began });

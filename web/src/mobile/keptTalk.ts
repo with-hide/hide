@@ -6,32 +6,44 @@
 // saw of it, and what the computer sends past it are the new words (`newWords.ts`). It holds what was said and nothing the computer
 // decides now: no question waiting for an answer, no words waiting to be sent, no work that runs, and nothing on its way from this phone.
 
-import { cameBetween, sinceSeen } from "./newWords";
+import { cameBetween, looked, sinceSeen } from "./newWords";
 import { dropTalk, keepTalk, readTalk, type KeptBy } from "./keptStore";
 import { newestMessages, sameKey, type Conversation, type PhoneItem, type PhoneThreadPage } from "./protocol";
-import { agentOf, heldRow, patch, usePhone, type BotPage, type Detail, type LookScope, type PhoneState } from "./store";
+import { agentOf, heldRow, patch, placeOf, usePhone, type BotPage, type Detail, type LookScope, type PhoneState } from "./store";
 
 /** How many messages of each, as many as the computer's first page of a session carries (`PAGE_MESSAGES`). */
 export const KEPT_MESSAGES = 30;
 
+/** The shape of a copy: one of another shape, a later or an earlier app's, is read as none. */
+const SHAPE = 1;
 /** A copy: a session's by the name the computer gives it, a thread's by when it began, so neither is drawn for another in its place. */
 type KeptTalk = { session: string; conversation: Conversation } | { began: number; page: PhoneThreadPage };
 
 let pairing: () => KeptBy | null = () => null;
+let reads: (thread: number) => boolean = () => false;
+/** When the link was last there: what is on screen without one was said by then, and a copy's age counts from it. */
+let linkedAt = 0;
 
-/** The pairing conversations are kept under, set once by the connection; from then on the one on screen is followed. */
-export function bindTalks(by: () => KeptBy | null): void {
+/** The pairing conversations are kept under, and whether a thread's newest page is on its way, set once by the connection; from then on the one on screen is followed. */
+export function bindTalks(by: () => KeptBy | null, threadReads: (thread: number) => boolean): void {
   pairing = by;
+  reads = threadReads;
   usePhone.subscribe(follow);
 }
 
-/** Whose conversation's page is on screen, whichever tab of it: an agent's detail stands over any other page. None before the computer is entered. */
+/** Whose conversation's page is on screen, whichever tab of it (`placeOf`); none before the computer is entered. */
 function talkOf(state: PhoneState): LookScope | null {
   if (state.room === null) return null;
-  if (state.detail) return state.detail.key;
-  if (state.tab !== "agents" || state.settingsOpen || state.botOpen === null || state.startOpen !== null || state.threadsOpen) return null;
-  const thread = state.threadOpen ?? state.bots?.bots.find((bot) => bot.id === state.botOpen)?.conversation?.number;
-  return thread === undefined ? null : { thread };
+  const place = placeOf(state);
+  switch (place.kind) {
+    case "agent": return place.key;
+    case "thread": return { thread: place.thread };
+    case "bot": {
+      const thread = state.bots?.bots.find((bot) => bot.id === place.id)?.conversation?.number;
+      return thread === undefined ? null : { thread };
+    }
+    default: return null;
+  }
 }
 
 const sameTalk = (a: LookScope | null, b: LookScope | null): boolean => (a && b ? ("thread" in a ? "thread" in b && a.thread === b.thread : !("thread" in b) && sameKey(a, b)) : a === b);
@@ -81,12 +93,13 @@ function leaveSight(state: PhoneState): void {
   if (held?.thread === words.page.thread) patch({ [words.slot]: { ...held, seen: lastItem(words.page) } });
 }
 
-const write = (by: KeptBy, talk: LookScope, kept: KeptTalk): void => void keepTalk(by, talk, JSON.stringify(kept));
+const write = (by: KeptBy, talk: LookScope, kept: KeptTalk): void => void keepTalk(by, talk, JSON.stringify({ shape: SHAPE, ...kept }), usePhone.getState().connected ? Date.now() : linkedAt);
 
 /** The page is put away or left with the app: what is on screen now is what was last seen. */
 export const keepTalkInSight = (): void => leaveSight(usePhone.getState());
 
 function follow(state: PhoneState, before: PhoneState): void {
+  if (before.connected && !state.connected) linkedAt = Date.now();
   const [was, now] = [talkOf(before), talkOf(state)];
   // The same agent opened again, by a notice, is a page of its own too.
   const same = sameTalk(was, now) && !(before.detail?.conversation && state.detail?.conversation === null);
@@ -94,11 +107,15 @@ function follow(state: PhoneState, before: PhoneState): void {
   if (was && (!same || (wasTab === "conversation" && tab !== wasTab))) leaveSight(before);
   if (now && !same) enterSight(state, now);
   // Back from another tab of the page: what came meanwhile is here.
-  if (now && same && tab === "conversation" && wasTab !== tab) settleInSight(() => false);
-  const by = pairing();
-  if (!by || !now || !same) return;
-  // The computer has no such conversation (any more).
-  if ("thread" in now ? state[slotOf(state)]?.state === "gone" && before[slotOf(before)]?.state !== "gone" : state.detail?.conversation === "none" && before.detail?.conversation !== "none") void dropTalk(by, now);
+  if (now && same && tab === "conversation" && wasTab !== tab) settleInSight();
+  if (!now || !same) return;
+  if ("thread" in now) {
+    // The computer has no such thread any more. That a session cannot be read now says nothing of the next time, so its copy stays.
+    const by = pairing();
+    if (by && state[slotOf(state)]?.state === "gone" && before[slotOf(before)]?.state !== "gone") void dropTalk(by, now);
+    if (state.bots !== before.bots) settleIfCurrent(state, now.thread);
+    return;
+  }
   // The computer's list came while a copy stands: the pane runs another conversation than the one it is of.
   const { detail } = state;
   if (detail?.awaits === "copy" && (state.groups !== before.groups || state.folded !== before.folded) && !runs(state, detail, detail.session)) patch({ detail: { ...detail, conversation: null, session: undefined, seen: undefined, awaits: "held" } });
@@ -114,7 +131,7 @@ function enterSight(state: PhoneState, talk: LookScope): void {
     const page = state[slot];
     if (page?.thread === talk.thread && page.page) {
       patch({ [slot]: { ...page, seen: page.seen ?? lastItem({ ...page, page: page.page }) } });
-      if (state.connected && current(state, talk.thread, page.page)) settleThread(talk.thread);
+      settleIfCurrent(usePhone.getState(), talk.thread);
       return;
     }
   } else if (state.detail!.conversation) {
@@ -122,14 +139,15 @@ function enterSight(state: PhoneState, talk: LookScope): void {
     return;
   }
   const by = pairing();
-  if (by) void readTalk(by, talk).then((text) => { if (text !== null && pairing()?.credential === by.credential) land(talk, JSON.parse(text) as KeptTalk); });
+  if (!by) return;
+  readTalk(by, talk).then((text) => {
+    const kept = text === null ? null : (JSON.parse(text) as KeptTalk & { shape: number });
+    if (kept?.shape === SHAPE && pairing()?.credential === by.credential) land(talk, kept);
+  }).catch((error: unknown) => {
+    // The conversation is read from its computer as if none were kept. No name or word of it is logged.
+    console.warn("phone.kept_failed", { reason: error instanceof Error ? error.name : "unknown" });
+  });
 }
-
-/** Nothing moved on the thread since the page was read, as its row says, so no read of it follows. */
-const current = (state: PhoneState, thread: number, page: PhoneThreadPage): boolean => {
-  const rev = state.bots?.bots.find((bot) => bot.conversation?.number === thread)?.conversation?.rev ?? state.bots?.rows.find((row) => row.number === thread)?.rev;
-  return rev === undefined || rev === page.row.rev;
-};
 
 /** A copy was read for the talk still on screen: drawn while the computer has not said its own, and either way what was last seen. */
 function land(talk: LookScope, kept: KeptTalk): void {
@@ -162,25 +180,32 @@ function land(talk: LookScope, kept: KeptTalk): void {
 
 const BLANK = { page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } as const satisfies Omit<BotPage, "thread">;
 
-/** The computer's page of thread `thread` stands, on screen or not: on screen, what came since it was last seen is known now. */
+/** The computer sent the newest page of thread `thread`: if it is on screen, what came since it was last seen is known now. */
 export function settleThread(thread: number): void {
   const state = usePhone.getState();
   const talk = talkOf(state);
-  if (!talk || !("thread" in talk) || talk.thread !== thread) return;
+  if (!looked() || !talk || !("thread" in talk) || talk.thread !== thread) return;
   const slot = slotOf(state);
   const page = state[slot];
   if (page?.thread === thread && page.page && !page.copy && page.seen !== undefined) patch({ [slot]: { ...page, seen: undefined, ...cameBetween(page.seen, itemsOf(page).at(-1)?.id) } });
 }
 
-/** The computer answered after the app came back to a link that held: all it had sent meanwhile is here. `reads` says a thread is being read anew. */
-export function settleInSight(reads: (thread: number) => boolean): void {
+/**
+ * The same with no page sent, since none will be: the thread's row, said on this connection, has the revision of the page on screen and
+ * no read of it is on its way. A row from before a lost connection says nothing of what came meanwhile.
+ */
+export function settleIfCurrent(state: PhoneState, thread: number): void {
+  if (!state.connected || state.unheard.includes("bots") || reads(thread)) return;
+  const rev = state.bots?.bots.find((bot) => bot.conversation?.number === thread)?.conversation?.rev ?? state.bots?.rows.find((row) => row.number === thread)?.rev;
+  if (rev !== undefined && rev === state[slotOf(state)]?.page?.row.rev) settleThread(thread);
+}
+
+/** All the computer had sent is here: it answered after the app came back to a link that held, or the person came back from another tab of the page. */
+export function settleInSight(): void {
   const state = usePhone.getState();
   const talk = talkOf(state);
-  if (!talk || document.visibilityState === "hidden") return;
-  if ("thread" in talk) {
-    if (!reads(talk.thread)) settleThread(talk.thread);
-    return;
-  }
+  if (!talk || !looked()) return;
+  if ("thread" in talk) return settleIfCurrent(state, talk.thread);
   const { detail } = state;
   if (detail?.seen && !detail.awaits && detail.tab === "conversation" && detail.conversation && detail.conversation !== "none") patch({ detail: { ...detail, ...sinceSeen(detail.seen, detail.conversation) } });
 }
@@ -199,3 +224,13 @@ export const drawnItems = (page: BotPage): PhoneItem[] => (page.copy ? itemsOf(p
 
 /** What stays of a copy before the page the computer sent: from its last card that waited on, read from the computer again when it is pulled to. */
 export const settledPrefix = (items: readonly PhoneItem[]): PhoneItem[] => items.slice(items.findLastIndex(waits) + 1);
+
+/** A session's words as its copy is drawn: a call that had not ended as it was written, a question that waited among them, has ended since for all the phone knows. */
+export function drawnTalk(conversation: Conversation): Conversation {
+  const open = new Map<string, boolean>();
+  for (const { update } of conversation.updates) {
+    if (update.sessionUpdate === "tool_call") open.set(update.toolCallId, update.status !== "completed" && update.status !== "failed");
+    else if (update.sessionUpdate === "tool_call_update" && update.status && open.has(update.toolCallId)) open.set(update.toolCallId, update.status !== "completed" && update.status !== "failed");
+  }
+  return { ...conversation, updates: conversation.updates.filter(({ update }) => !("toolCallId" in update) || !open.get(update.toolCallId)) };
+}

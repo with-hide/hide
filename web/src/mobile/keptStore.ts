@@ -244,9 +244,8 @@ async function put(head: Head, body: Sealed): Promise<void> {
 
 const talkName = (keys: Keys, scope: LookScope) => named(keys, `talk\n${scopeWords(scope)}`);
 
-/** Keeps the words of a conversation (`keptTalk.ts`), a pane's or a Hide Bot thread's, in place of the copy before it. */
-export function keepTalk(by: KeptBy, scope: LookScope, text: string): Promise<void> {
-  const at = Date.now();
+/** Keeps the words of a conversation (`keptTalk.ts`), a pane's or a Hide Bot thread's, as the computer had said them `at`, in place of the copy before it. */
+export function keepTalk(by: KeptBy, scope: LookScope, text: string, at = Date.now()): Promise<void> {
   return inTurn(async () => {
     if (ended.has(by.room)) return;
     const keys = await keysOf(by);
