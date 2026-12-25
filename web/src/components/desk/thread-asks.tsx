@@ -18,6 +18,7 @@ import { SubagentLine, SubagentMoreLine, subagentWords } from "../subagent-row";
 import { Button } from "../ui/button";
 import { useEscapeLayer } from "../ui/layer";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
+import { Unfold } from "../ui/unfold";
 import { Hint } from "../ui/tooltip";
 import { ViewRow, viewColumns, type TrayViews } from "./output-shelf";
 import type { RunningChild, RunningItem, RunningWork } from "./running-work";
@@ -61,6 +62,9 @@ const TOUCH = "min-h-(--size-touch-target) min-w-(--size-touch-target)";
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
 const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
 
+/** While the phone's keyboard is up (`folded`) the tray gives its room to the conversation: one line of it stays, and a press on that opens it again (`useOverBoxFold`). */
+export type BoxFold = { folded: boolean; onUnfold: () => void };
+
 /**
  * The questions Hide found for the session, a tray behind the input box's top
  * edge (Doop N3 가): as wide as the box, rounded at the top only, its bottom
@@ -90,7 +94,7 @@ const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
  * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, asks, onGo, onSet, onAnswer, answering = null, lit = null, gone = NO_GONE, views, running, tucked = true }: {
+export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, asks, onGo, onSet, onAnswer, answering = null, lit = null, gone = NO_GONE, views, running, tucked = true, fold }: {
   /** What stands first in the tray in place of its own questions: a bot's main box's `확인할 것` (`useChecksTray`). */
   over?: ReactNode;
   asks: readonly AskLine[];
@@ -100,6 +104,8 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
    * scrolls inside when its place is shorter than it.
    */
   tucked?: boolean;
+  /** Over the phone's field, how the tray folds under its keyboard: a question to its words and `답하기`, with none the first line of what there is. */
+  fold?: BoxFold;
   onGo: (ask: AskLine) => void;
   /** 무시하기 and 되돌리기, as 내 차례 does it; without it (a computer that keeps no fold from a phone) a question has no `×`. */
   onSet?: (id: string, status: "open" | "dismissed") => void;
@@ -131,14 +137,23 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   if (over === null && !first && !toLook && !running) return null;
   const open = lines.filter((ask) => !isAway(ask.id));
   const several = lines.length > 1;
+  const folded = fold?.folded ?? false;
+  // The first kind there is keeps the tray's one line, which opens all of it; the others fold away whole.
+  const kinds = [over !== null, first !== undefined, toLook !== null, running !== null].filter(Boolean).length;
+  const lead = over !== null ? "over" : first ? "asks" : toLook ? "views" : "running";
+  const line = (kind: typeof lead, node: ReactNode) => (fold && kind !== lead ? <Unfold open={!folded}>{node}</Unfold> : node);
+  const kept = (kind: typeof lead) => (folded && kind === lead && fold ? { onUnfold: fold.onUnfold, alone: kinds === 1 } : null);
+  const answerOf = (ask: AskLine) => (onAnswer && !ask.answeredThere && !ask.untilAnswered ? () => onAnswer(ask) : null);
+  const next = open[0] ?? first;
   const row = (ask: AskLine, inList: boolean) => (
     <AskRow
+      fold={inList ? null : (kept("asks")?.onUnfold ?? null)}
       ask={ask}
       inList={inList}
       away={isAway(ask.id)}
       lit={lit === ask.id || answering === ask.id}
       touch={!tucked}
-      onAnswer={onAnswer && !ask.answeredThere && !ask.untilAnswered ? () => onAnswer(ask) : null}
+      onAnswer={answerOf(ask)}
       gone={gone.has(ask.id)}
       onGo={() => onGo(ask)}
       onAway={onSet && !ask.untilAnswered ? () => putAway(ask) : null}
@@ -151,34 +166,63 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
         className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : cn("min-h-0 overflow-y-auto overscroll-contain rounded-lg", TOUCH_PRESS_ROWS))}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
+        data-tray-folded={folded ? "true" : undefined}
+        // A press on it leaves the cursor in the words, so the phone's keyboard stays while what was pressed opens.
+        onMouseDown={tucked ? undefined : (event) => event.preventDefault()}
       >
         {over}
-        {over !== null && (toLook || running) ? <TrayRule /> : null}
-        {!first ? null : !several ? (
+        {over !== null && (toLook || running) ? line("asks", <TrayRule />) : null}
+        {!first ? null : line("asks", !several ? (
           row(first, false)
         ) : (
           <>
-            <TrayHead
-              open={listOpen}
-              onPress={toggleList}
-              mark={<StatusMark mark="turn" read={open.length === 0} />}
-              lead={<span className={open.length > 0 ? "text-open-ask" : "text-muted-foreground"} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>}
-              // On the phone the questions under it say themselves, each across the box.
-              words={listOpen && !tucked ? null : <span className={cn((isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>}
-              data-desk-thread-asks-head={lines.length}
-            />
+            {folded && next ? (
+              <FoldedAsk said={next.text} more={open.length - 1} away={isAway(next.id)} onUnfold={() => { fold?.onUnfold(); if (!listOpen) toggleList(); }} onAnswer={answering === next.id || isAway(next.id) ? null : answerOf(next)} data-desk-thread-ask-answer={next.id} />
+            ) : (
+              <TrayHead
+                open={listOpen}
+                onPress={toggleList}
+                mark={<StatusMark mark="turn" read={open.length === 0} />}
+                lead={<span className={open.length > 0 ? "text-open-ask" : "text-muted-foreground"} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>}
+                // On the phone the questions under it say themselves, each across the box.
+                words={listOpen && !tucked ? null : <span className={cn((isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>}
+                data-desk-thread-asks-head={lines.length}
+              />
+            )}
             {listOpen ? (
-              <ol className={cn("min-w-0 overflow-y-auto", tucked ? LIST_HEIGHT : cn(PHONE_LIST_HEIGHT, "overscroll-contain"))} data-desk-thread-asks-list={lines.length}>
-                {lines.map((ask) => <li key={ask.id} className={cn("min-w-0", !tucked && "border-t border-hairline")}>{row(ask, true)}</li>)}
-              </ol>
+              <Folding fold={fold}>
+                <ol className={cn("min-w-0 overflow-y-auto", tucked ? LIST_HEIGHT : cn(PHONE_LIST_HEIGHT, "overscroll-contain"))} data-desk-thread-asks-list={lines.length}>
+                  {lines.map((ask) => <li key={ask.id} className={cn("min-w-0", !tucked && "border-t border-hairline")}>{row(ask, true)}</li>)}
+                </ol>
+              </Folding>
             ) : null}
           </>
-        )}
-        {first && toLook ? <TrayRule /> : null}
-        {toLook ? <ViewsTray {...toLook} /> : null}
-        {(first || toLook) && running ? <TrayRule /> : null}
-        {running ? <RunningTray {...running} /> : null}
+        ))}
+        {toLook ? line("views", <>{first ? <TrayRule /> : null}<ViewsTray {...toLook} fold={fold} kept={kept("views")} /></>) : null}
+        {running ? line("running", <>{first || toLook ? <TrayRule /> : null}<RunningTray {...running} fold={fold} kept={kept("running")} /></>) : null}
       </div>
+    </div>
+  );
+}
+
+/** The one line of the tray a kind keeps while the tray is folded: the press that opens the tray, and whether the tray holds nothing else (`BoxFold`). */
+type KeptLine = { onUnfold: () => void; alone: boolean };
+
+/** A list under a head that folds away with the tray, its height moving; over a box that never folds it is the list alone. */
+export function Folding({ fold, children }: { fold: BoxFold | undefined; children: ReactNode }) {
+  return fold ? <Unfold open={!fold.folded}>{children}</Unfold> : children;
+}
+
+/** A question of a folded tray: its words on one line, how many more wait, and `답하기`; a press anywhere else on it opens the tray. */
+export function FoldedAsk({ said, more, away = false, onUnfold, onAnswer, ...answer }: { said: string; more: number; away?: boolean; onUnfold: () => void; onAnswer: (() => void) | null } & Record<`data-${string}`, string | number | undefined>) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className={cn("relative flex min-w-0 shrink-0 items-center gap-sm pl-md", TOUCH, onAnswer ? TRAY_END_ROW : "pr-md")} data-tray-folded-ask="true">
+      <RowOverlayButton className="rounded-none" aria-label={said} aria-expanded={false} onClick={onUnfold} data-tray-unfold="true" />
+      <span aria-hidden="true" className="pointer-events-none relative flex shrink-0 items-center"><StatusMark mark="turn" read={away} /></span>
+      <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate text-subhead", away ? "text-muted-foreground line-through" : "text-foreground")}>{said}</span>
+      {more > 0 ? <span className="pointer-events-none relative shrink-0 text-caption text-muted-foreground">{t("agents.line.lookOthers", { count: more })}</span> : null}
+      {onAnswer ? <Button variant="text" size="inline" className={cn("relative shrink-0 px-xs text-body", TOUCH)} onClick={onAnswer} {...answer}>{t("desk.asks.answer")}</Button> : null}
     </div>
   );
 }
@@ -206,7 +250,7 @@ function asked(ask: AskLine): string | undefined {
  * (operator, 2026-12-24): what it is, when it was asked and its presses over the question, which has the box's whole width and
  * up to three lines, since beside them it had a third of a phone's.
  */
-function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, onBack }: {
+function AskRow({ ask, inList, away, lit, gone, touch, fold, onGo, onAnswer, onAway, onBack }: {
   ask: AskLine;
   inList: boolean;
   away: boolean;
@@ -214,6 +258,8 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
   gone: boolean;
   /** The phone's row: two floors, its presses a finger's height. */
   touch: boolean;
+  /** Opens the tray it keeps the one line of while that is folded (`FoldedAsk`); null while it stands whole. */
+  fold: (() => void) | null;
   onGo: () => void;
   onAnswer: (() => void) | null;
   /** 무시하기; null where a question cannot be put away here, its end column held empty. */
@@ -225,19 +271,27 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
   const dim = away || gone;
   if (touch) {
     return (
-      <div className={cn("relative flex min-w-0 flex-col pb-md pl-md", TRAY_END_ROW, lit && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
-        {dim ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
-        <span className="pointer-events-none relative flex min-h-(--size-touch-target) min-w-0 items-center gap-xs">
-          {inList ? <AskDot away={away} gone={gone} /> : <AskLead away={away} />}
-          {away ? <span className="text-caption text-muted-foreground">{t("desk.asks.dismissed")}</span> : <AskedAgo at={ask.at_unix_ms} />}
-          {gone && !away ? <span className="text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
-          <span className="pointer-events-auto ml-auto flex shrink-0 items-center">
-            {away ? <Button variant="text" size="inline" className={cn("px-xs text-body", TOUCH)} onClick={onBack} data-desk-thread-ask-undo={ask.id}>{t("backlog.panel.undo")}</Button> : null}
-            {!away && onAnswer ? <Button variant="text" size="inline" className={cn("px-xs text-body", TOUCH)} onClick={onAnswer} data-desk-thread-ask-answer={ask.id}>{t("desk.asks.answer")}</Button> : null}
-            {!away && onAway ? <DismissLine ask={ask} touch onAway={onAway} /> : null}
-          </span>
-        </span>
-        <span className={cn("pointer-events-none relative min-w-0 break-keep pr-sm text-subhead", gone ? "whitespace-pre-wrap" : "line-clamp-3", away && "line-through", dim ? "text-muted-foreground" : "text-foreground")} data-desk-thread-ask-words={ask.id}>{said}</span>
+      <div className={cn("relative flex min-w-0 flex-col", lit && !fold && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
+        {fold ? <FoldedAsk said={said} more={0} away={away} onUnfold={fold} onAnswer={away || lit ? null : onAnswer} data-desk-thread-ask-answer={ask.id} /> : (
+          <>
+            {dim ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
+            <span className={cn("pointer-events-none relative flex min-h-(--size-touch-target) min-w-0 items-center gap-xs pl-md", TRAY_END_ROW)}>
+              {inList ? <AskDot away={away} gone={gone} /> : <AskLead away={away} />}
+              {away ? <span className="text-caption text-muted-foreground">{t("desk.asks.dismissed")}</span> : <AskedAgo at={ask.at_unix_ms} />}
+              {gone && !away ? <span className="text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
+              <span className="pointer-events-auto ml-auto flex shrink-0 items-center">
+                {away ? <Button variant="text" size="inline" className={cn("px-xs text-body", TOUCH)} onClick={onBack} data-desk-thread-ask-undo={ask.id}>{t("backlog.panel.undo")}</Button> : null}
+                {!away && onAnswer ? <Button variant="text" size="inline" className={cn("px-xs text-body", TOUCH)} onClick={onAnswer} data-desk-thread-ask-answer={ask.id}>{t("desk.asks.answer")}</Button> : null}
+                {!away && onAway ? <DismissLine ask={ask} touch onAway={onAway} /> : null}
+              </span>
+            </span>
+          </>
+        )}
+        <div className="pointer-events-none relative">
+          <Unfold open={!fold}>
+            <span className={cn("mb-md ml-md mr-lg min-w-0 break-keep text-subhead", gone ? "block whitespace-pre-wrap" : "line-clamp-3", away && "line-through", dim ? "text-muted-foreground" : "text-foreground")} data-desk-thread-ask-words={ask.id}>{said}</span>
+          </Unfold>
+        </div>
       </div>
     );
   }
@@ -389,7 +443,7 @@ const VIEWS_HEIGHT = "max-h-[calc((1lh+var(--spacing-xs)*2)*4)]";
  * its words' start (`ViewRow`), each opening its View as there. A View leaves the line once it is looked at, the line
  * going with the last. Esc folds it.
  */
-function ViewsTray({ toLook }: TrayViews) {
+function ViewsTray({ toLook, fold, kept }: TrayViews & { fold: BoxFold | undefined; kept: KeptLine | null }) {
   const { t } = useInterfaceTranslation();
   const several = toLook.length > 1;
   const [open, toggle] = useTrayFold(several);
@@ -397,12 +451,13 @@ function ViewsTray({ toLook }: TrayViews) {
   if (!newest) throw new Error("ViewsTray drawn with no View to look at");
   const columns = viewColumns(toLook);
   const lead = (words: string) => <span className="text-foreground">{words}</span>;
+  const shows = open && !kept;
   return (
-    <div className="flex min-w-0 flex-col" data-tray-views={toLook.length} data-tray-views-open={open ? "true" : "false"}>
+    <div className="flex min-w-0 flex-col" data-tray-views={toLook.length} data-tray-views-open={shows ? "true" : "false"}>
       {several ? (
         <TrayHead
-          open={open}
-          onPress={toggle}
+          open={shows}
+          onPress={kept ? () => { kept.onUnfold(); if (!open) toggle(); } : toggle}
           mark={<StatusMark mark="look" />}
           lead={lead(t("desk.views.toLook", { count: toLook.length }))}
           words={`${newest.label} ${t("agents.line.lookOthers", { count: toLook.length - 1 })}`}
@@ -410,8 +465,8 @@ function ViewsTray({ toLook }: TrayViews) {
         />
       ) : (
         <TrayHead
-          open={null}
-          onPress={newest.open}
+          open={kept && !kept.alone ? false : null}
+          onPress={kept && !kept.alone ? kept.onUnfold : newest.open}
           mark={<StatusMark mark="look" />}
           lead={lead(t("agents.mark.look"))}
           words={newest.label}
@@ -421,9 +476,11 @@ function ViewsTray({ toLook }: TrayViews) {
         />
       )}
       {open ? (
-        <ol className={cn("min-w-0 overflow-y-auto", columns.grid, VIEWS_HEIGHT)} data-tray-views-list={toLook.length}>
-          {toLook.map((line) => <li key={line.id} className="col-span-full grid grid-cols-subgrid"><ViewRow line={line} columns={columns} place="tray" className={GROUP_ROW} /></li>)}
-        </ol>
+        <Folding fold={fold}>
+          <ol className={cn("min-w-0 overflow-y-auto", columns.grid, VIEWS_HEIGHT)} data-tray-views-list={toLook.length}>
+            {toLook.map((line) => <li key={line.id} className="col-span-full grid grid-cols-subgrid"><ViewRow line={line} columns={columns} place="tray" className={GROUP_ROW} /></li>)}
+          </ol>
+        </Folding>
       ) : null}
     </div>
   );
@@ -470,7 +527,7 @@ const RUNNING_HEIGHT = "max-h-[calc(var(--size-sidebar-line)*7)]";
  * about four rows tall that scrolls inside, so the box below never moves; Esc folds it. The ones the core counts but
  * does not name close the list as `외 N개`.
  */
-function RunningTray<C extends RunningChild>({ work, onGo, onOpen, canGo, lit = null, face }: TrayRunning<C>) {
+function RunningTray<C extends RunningChild>({ work, onGo, onOpen, canGo, lit = null, face, fold, kept }: TrayRunning<C> & { fold: BoxFold | undefined; kept: KeptLine | null }) {
   const { t } = useInterfaceTranslation();
   const several = work.sessions + work.subagents + work.background > 1;
   const [open, toggle] = useTrayFold(several);
@@ -481,14 +538,15 @@ function RunningTray<C extends RunningChild>({ work, onGo, onOpen, canGo, lit = 
   ].filter((part): part is string => part !== null).join(" · ");
   const named = (kind: RunningItem<C>["kind"]) => work.items.filter((item) => item.kind === kind).length;
   const unnamed = { session: Math.max(0, work.sessions - named("session")), subagent: Math.max(0, work.subagents - named("subagent")), background: Math.max(0, work.background - named("background")) };
-  const marks = { "data-running-tray": !several ? "one" : open ? "open" : "folded", "data-running-sessions": work.sessions, "data-running-subagents": work.subagents, "data-running-background": work.background };
+  const shows = open && !kept;
+  const marks = { "data-running-tray": !several ? "one" : shows ? "open" : "folded", "data-running-sessions": work.sessions, "data-running-subagents": work.subagents, "data-running-background": work.background };
   // One piece of work is its own row; one the core counts and does not name is its count alone, with nothing to unfold.
   const only = several ? undefined : work.items[0];
-  if (only) return <RunningOne item={only} face={face} since={work.since} lit={lit === only.id} onPress={runningPress(only, { onGo, onOpen, canGo })} />;
+  if (only) return <RunningOne item={only} face={face} since={work.since} lit={lit === only.id} onPress={runningPress(only, { onGo, onOpen, canGo })} kept={kept} />;
   const head = (folded: boolean) => (
     <TrayHead
-      open={several ? open : null}
-      onPress={several ? toggle : null}
+      open={several ? shows : kept && !kept.alone ? false : null}
+      onPress={kept && (several || !kept.alone) ? () => { kept.onUnfold(); if (several && !open) toggle(); } : several ? toggle : null}
       mark={<StatusMark mark="going" />}
       lead={<span className="text-muted-foreground">{t("desk.running.lead")}</span>}
       words={<span className="text-muted-foreground" data-running-counts="true">{counts}</span>}
@@ -515,16 +573,18 @@ function RunningTray<C extends RunningChild>({ work, onGo, onOpen, canGo, lit = 
   return (
     <div className="flex min-w-0 flex-col" {...marks}>
       {head(false)}
-      <ol className={cn("min-w-0 overflow-y-auto", RUNNING_HEIGHT)} data-running-list={work.items.length}>
-        {sessions.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}>{one.node}</li>)}
-        {lines.length > 0 ? (
-          <li className="min-w-0">
-            <ol className="min-w-0">
-              {lines.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}>{one.node}</li>)}
-            </ol>
-          </li>
-        ) : null}
-      </ol>
+      <Folding fold={fold}>
+        <ol className={cn("min-w-0 overflow-y-auto", RUNNING_HEIGHT)} data-running-list={work.items.length}>
+          {sessions.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}>{one.node}</li>)}
+          {lines.length > 0 ? (
+            <li className="min-w-0">
+              <ol className="min-w-0">
+                {lines.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}>{one.node}</li>)}
+              </ol>
+            </li>
+          ) : null}
+        </ol>
+      </Folding>
     </div>
   );
 }
@@ -545,23 +605,26 @@ function runningPress<C extends RunningChild>(item: RunningItem<C>, { onGo, onOp
  * `도는 중`, a session's agent logo and title with the grey line of what it does now under it (`sessionDetail`), or a
  * subagent's or background job's words, and how long it has run; a press does what its row's press does in the list.
  */
-function RunningOne<C extends RunningChild>({ item, face, since, lit, onPress }: { item: RunningItem<C>; face: SessionFace<C>; since: number | null; lit: boolean; onPress: (() => void) | null }) {
+function RunningOne<C extends RunningChild>({ item, face, since, lit, onPress, kept }: { item: RunningItem<C>; face: SessionFace<C>; since: number | null; lit: boolean; onPress: (() => void) | null; kept: KeptLine | null }) {
   const { t } = useInterfaceTranslation();
   const logos = useAgentLogosShown();
   const session = item.kind === "session" ? item.child : null;
   const { said, label } = runningWords(t, item, face);
+  const under = session ? face.detail(t, session) : null;
+  // Folded with the tray it is one line, whose press opens the rest of it.
+  const folds = kept !== null && (!kept.alone || under !== null);
   return (
     <TrayHead
-      open={null}
-      onPress={onPress}
+      open={folds ? false : null}
+      onPress={folds ? kept.onUnfold : onPress}
       lit={lit}
-      label={label}
+      label={folds ? said : label}
       mark={<StatusMark mark="going" />}
       lead={<span className="text-muted-foreground">{t("desk.running.lead")}</span>}
       wordsMark={session && logos ? face.logo(session) : null}
       words={<span className={cn(session ? "text-foreground" : "text-muted-foreground", item.kind === "background" && "font-mono")} title={said}>{said}</span>}
       meta={<RunFor since={since} />}
-      under={session ? face.detail(t, session) : null}
+      under={folds ? null : under}
       data-running-tray="one"
       data-running-head="true"
       data-running-row={item.id}

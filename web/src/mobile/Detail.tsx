@@ -4,7 +4,7 @@
 // older messages a pull to the top away; or the pane's recent rows read-only
 // in the terminal's colours, wrapped at the phone's width because the pane is
 // as wide as the desktop (a box-drawn rule is clipped to one line instead).
-// The two small cells at the head's right switch between them while the pane has a conversation; a
+// The one press at the head's right shows the other of the two while the pane has a conversation; a
 // pane without one shows its terminal alone. The quick keys and one-line
 // reply are on every detail, whatever its group.
 
@@ -28,7 +28,7 @@ import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loa
 import { PhoneQueueGroup } from "./QueueGroup";
 import { ConnectionLine } from "./OfflineText";
 import { DetailHead } from "./DetailHead";
-import { FindBar, FindButton, useFinding } from "./FindBar";
+import { FindBar, useFinding } from "./FindBar";
 import { HeldKeyField } from "./HeldKeyField";
 import { QuickKeys } from "./QuickKeys";
 import { useTerminalKeys } from "./terminalKeys";
@@ -69,6 +69,7 @@ import {
   type LookKind,
   type PhoneAgent,
 } from "./protocol";
+import { foldOverBox, useOverBoxFold } from "./viewport";
 import { agentOf, openMission, outOfReach, setReplyDraft, takesLines, usePhone } from "./store";
 import { cn } from "../lib/utils";
 
@@ -142,6 +143,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const answers = showsConversation ? (draft?.question ?? null) : null;
   const answerQuestion = (ask: AskLine | null) => {
     if (key) setReplyDraft(key, { question: ask ? { id: ask.id, text: ask.text } : undefined });
+    foldOverBox();
     // Within the press: a phone's browser raises the keyboard for nothing later.
     document.querySelector<HTMLElement>("[data-phone-reply]")?.focus();
   };
@@ -190,7 +192,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         detail={detail}
         tab={tab}
         hasConversation={hasConversation}
-        find={finds && showsConversation ? <FindButton last={false} open={finding} onPress={() => setFinding(!finding)} /> : null}
+        onFind={finds && showsConversation ? () => setFinding(true) : null}
         onBack={onBack}
       />
       <ConnectionLine className="px-lg" />
@@ -440,6 +442,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         row={row}
         childRows={childRows}
         face={PHONE_FACE}
+        trayFold={useOverBoxFold()}
         lines={lines}
         reading={read === null}
         bots={bots}
@@ -550,14 +553,15 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);
+  const fold = useOverBoxFold();
   return (
     <BoxFoot className={keys ? "pt-xs" : undefined}>
       {keys ? <QuickKeys disabled={disabled} /> : null}
       <div className={cn("pb-md", keys && "mt-sm")}>
-        {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
+        {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} fold={fold} /> : null}
         {leftover ? (
           <div className="mb-xs">
-            <LeftoverStrip leftover={leftover} touch disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
+            <LeftoverStrip leftover={leftover} touch fold={fold} disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
           </div>
         ) : null}
         {answers ? <div className="pb-sm"><AnswerBand line={answers.text} size="phone" onRemove={() => onAnswers(null)} /></div> : null}

@@ -15,6 +15,7 @@ import { answerBot, boxKey, continueFromPhone, foldAsks, retryFromPhone, talkMor
 import { pressAutomation } from "./connection";
 import type { PhoneAutomation, PhoneBot } from "./protocol";
 import { openMission, openThread, patch, setBotDraft, usePhone } from "./store";
+import { foldOverBox, useOverBoxFold } from "./viewport";
 
 const NO_AUTOMATIONS: readonly PhoneAutomation[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
@@ -74,6 +75,7 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       setBotDraft(key, { quote: checkQuote(check, conversation, checkWords(check, t, i18n.language).line) ?? undefined });
       // The question stands over the words from here on, so the list gives its room to them.
       setOpen(false);
+      foldOverBox();
       focusBotBox(key);
     },
     onOpen: (check) => {
@@ -106,6 +108,6 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       foldAsks(ids, status);
     } : undefined,
   };
-  const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: () => setOpen(!open), answering, agents, presses, size: "phone" });
+  const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: () => setOpen(!open), answering, agents, presses, size: "phone", fold: useOverBoxFold() });
   return { tray, own, answered: answered.length > 0 ? <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm"><AnsweredHereMessages answered={answered} onThread={(thread) => openThread(bot.id, thread)} /></div> : null };
 }

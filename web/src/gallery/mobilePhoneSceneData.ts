@@ -220,6 +220,36 @@ export function phoneLookGroups(asks = 0): AgentGroup[] {
   return [{ group: "done", count: 1, rows: [row(parent)] }];
 }
 
+/**
+ * An agent with something of every kind over its box and in its title's sheet: a question, two Views, a child and a subagent at work,
+ * the mission it conducts and its pull request (`phone-room`; `several`: three questions, `none`: nothing asked).
+ */
+export function phoneRoomGroups(asks: number): AgentGroup[] {
+  const child = agent("w2c1", "RSS 기록 모으기", 4, { line: { text: "테스트 412 / 980 통과", mode: "quiet", tone: "subtle" } });
+  return [{ group: "needs_you", count: 1, rows: [row(agent("w2", "결제 재시도 로직이 두 군데로 갈라진 것 고치기", 14, {
+    group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, project: "shop-api", place: "shop-api · fix/retry",
+    line: asking("릴리스 노트에 새 단축키도 넣을까요?"), children: [child], children_working: 1, descendants: { asking: 0, working: 1, done: 0 }, ...subagents(["Explore", "예전 방식을 쓰는 화면 찾기", 6]),
+    ...(asks > 0 ? { open_asks: [{ id: "q-room", text: "릴리스 노트에 새 단축키도 넣을까요? 넣는다면 지금 쓰는 단축키 표를 그대로 옮기고, 바뀐 두 개만 굵게 적을게요.", ago: 14 }, ...ASKS].slice(0, asks).map(({ ago, ...ask }) => ({ ...ask, at_unix_ms: Date.now() - ago * MINUTE })) } : {}),
+  }))] }];
+}
+
+/** The conversation of that agent, read at its end, and the Views it opened, two not looked at yet. */
+export function phoneRoomDetail(): Detail {
+  const at = Date.now() - 30 * MINUTE;
+  const messages: ConversationMessage[] = [
+    ["you", "결제 재시도가 두 군데에 있는 것 같은데 확인해 줘"],
+    ["agent", "맞아요. 주문 화면과 구독 화면이 저마다 다시 시도해요. 주문 쪽은 세 번, 구독 쪽은 다섯 번까지예요."],
+    ["you", "왜 달라?"],
+    ["agent", "구독 쪽이 나중에 만들어졌고, 그때 정한 다섯 번이 주문 쪽에는 옮겨지지 않았어요. 사이 시간도 달라서 같은 카드가 1분에 여덟 번까지 눌릴 수 있어요."],
+    ["you", "두 군데를 하나로 합쳐 줘"],
+    ["agent", "합쳤어요. 예전 방식을 쓰던 화면이 세 곳 있어서 같이 고쳤고, 테스트도 통과했어요. 릴리스 노트에 한 줄 적어 두는 게 좋겠어요.\n\n릴리스 노트에 새 단축키도 넣을까요?"],
+  ].map(([who, text], index) => ({ id: index + 1, who: who as "you" | "agent", text: text!, truncated: false, at_ms: at + index * 3 * MINUTE }));
+  return {
+    ...phoneLookDetail("phone-looks"), key: { device_id: "local", pane_id: "w2" }, tab: "conversation", looks: { rows: [{ id: "r1", kind: "doc", name: "release-notes.md", unseen: true, at }, { id: "r2", kind: "changes", name: "retry.ts", unseen: true, at }], omitted: 0 },
+    conversation: { messages, updates: messageUpdates(messages), parts: {}, sessions: {}, before: null },
+  };
+}
+
 const KEY: AgentKey = { device_id: "local", pane_id: LOOK_AGENT };
 
 const INSTALL_GUIDE = `# Linux에 설치하기

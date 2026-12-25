@@ -34,19 +34,20 @@ import { NO_CHOICE } from "../mobile/start";
 import { START_BOX, type ComposerFile } from "../mobile/uploads";
 import { sampleShot } from "../components/sample-shot";
 import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
+import { followVisualViewport } from "../mobile/viewport";
 import "../mobile/mobile.css";
 import { PhonePartsScene } from "./PhonePartsScene";
 import { FLOW_MISSIONS, PRESETS_MISSION, RELEASE_MISSION, phoneMissions, type PhoneFlowScene } from "./mobilePhoneMissionsData";
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
 import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
 import { PHONE_FILLED, PHONE_VOICE_SCENES, phoneVoiceStandIn, usePhoneVoiceScene, type PhoneVoiceSceneState } from "./voiceScene";
-import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
+import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneRoomDetail, phoneRoomGroups, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
 /** The start sheet: its words alone, with files going up beside them, where a file cannot go, and listening. */
 const PHONE_START_SCENES = ["phone-start", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
 type PhoneStartScene = (typeof PHONE_START_SCENES)[number];
 
-export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene | DevicePhoneScene;
+export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-room" | "phone-room-asks" | "phone-room-running" | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | BotToBotPhoneScene | DevicePhoneScene;
 
 /** A bot's lasting conversation (drawings 14-1 to 14-5): the conversation, a new thread written from a message, a thread that asks, its threads, and its box while its agent is signed out. */
 const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked", "phone-bot-auto", "phone-bot-auto-list", ...PHONE_VOICE_SCENES.map((one) => one.state)] as const;
@@ -218,7 +219,7 @@ function reviewAsk(): PhoneBotAsk {
 }
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-gathered-devices", "phone-add-hint", "phone-list-cut", "phone-devices", ...PHONE_START_SCENES, "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...Object.keys(FLOW_MISSIONS), ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-conversation-voice", "phone-conversation-notices", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
+export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-gathered-devices", "phone-add-hint", "phone-list-cut", "phone-devices", ...PHONE_START_SCENES, "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...Object.keys(FLOW_MISSIONS), ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-room", "phone-room-asks", "phone-room-running", "phone-conversation", "phone-conversation-rail", "phone-conversation-voice", "phone-conversation-notices", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -239,7 +240,9 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   const leftover = state === "phone-leftover";
   // What the session asked over its reply bar: one question, or three of which one is long and one the conversation no longer holds.
   const asks = state === "phone-ask" ? 1 : state === "phone-asks" ? 3 : 0;
-  const conversation = state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-find" || state === "phone-keys" || asks > 0;
+  // Something of every kind over the box: a question, three, or none.
+  const roomAsks = state === "phone-room" ? 1 : state === "phone-room-asks" ? 3 : state === "phone-room-running" ? 0 : null;
+  const conversation = roomAsks !== null || state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-find" || state === "phone-keys" || asks > 0;
   const starting = (PHONE_START_SCENES as readonly string[]).includes(state);
   const talkScene = (PHONE_TALK_SCENES as readonly string[]).includes(state);
   const flow = state in FLOW_MISSIONS ? FLOW_MISSIONS[state as PhoneFlowScene] : null;
@@ -253,14 +256,14 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   useLayoutEffect(() => {
     const before = usePhone.getState();
     // An ended agent is no longer in the list, which is what makes its detail say it ended (B28).
-    const groups = look === "phone-look-ended" ? [] : look || leftover || conversation ? phoneLookGroups(asks) : phoneGroups();
+    const groups = look === "phone-look-ended" ? [] : roomAsks !== null ? phoneRoomGroups(roomAsks) : look || leftover || conversation ? phoneLookGroups(asks) : phoneGroups();
     const prs = phonePrs();
     const prKey = PR_PAGE[state] ?? null;
     const page = prKey ? prs.items.find((candidate) => candidate.key === prKey) ?? null : null;
     patch({
       screen: "app", room: PHONE_ROOM, connected: link === "connected", ...(link === "connected" ? {} : { away: link }), macName: PHONE_MAC, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: gatheredScene,
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
-      detail: leftover ? phoneLeftoverDetail() : conversation ? state === "phone-keys" ? phoneTerminalDetail() : phoneConversationDetail(language, state === "phone-conversation-notices" ? "notices" : state === "phone-conversation-rail" || state === "phone-find") : look ? phoneLookDetail(look) : null,
+      detail: roomAsks !== null ? phoneRoomDetail() : leftover ? phoneLeftoverDetail() : conversation ? state === "phone-keys" ? phoneTerminalDetail() : phoneConversationDetail(language, state === "phone-conversation-notices" ? "notices" : state === "phone-conversation-rail" || state === "phone-find") : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
       // The head's usage rings; one state stands for a computer that sends no usage.
       usage: state === "phone-agents-no-bots" ? null : phoneUsage(),
@@ -269,10 +272,10 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       // The core's notice list: 내 차례's agents and the review bot's question, which the list stands among them by when each asked.
       notices: state === "phone-agents-no-bots" ? null : { omitted: 0, needs_you: (groups.find((group) => group.group === "needs_you")?.count ?? 0) + 1, items: [noticeItem("bot_thread_asks", { kind: "bot", device: "local", bot: "review", thread: 31 }, "needs_you")] },
       // The magnifier in a conversation's head, and the keys over the terminal with Ctrl and Alt.
-      sessionAskFolds: asks > 0, finds: state === "phone-find", terminalKeys: state === "phone-keys", terminalChords: state === "phone-keys",
+      sessionAskFolds: asks > 0 || roomAsks !== null, finds: state === "phone-find" || roomAsks !== null, terminalKeys: state === "phone-keys", terminalChords: state === "phone-keys",
       tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : "agents",
       settingsOpen: state.startsWith("phone-settings"),
-      missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets", withFlows: flow !== null, net }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
+      missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets", withFlows: flow !== null, net }).map((one) => (roomAsks !== null && one.id === RELEASE_MISSION ? { ...one, title: "결제 정리", conductor: { ...one.conductor, agent: { device_id: "local", pane_id: "w2" } } } : one)), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
       missionFolds: missionPage ? { [`done:${opened}`]: true } : {}, missionDrafts: {}, missionAnswer: null, missionAnswerError: null,
       prs, prOpen: prKey, prPending: null, prNotice: null, prDelegated: null,
       prConfirm: state === "phone-pr-merge" && page ? confirmOf(page, prHostOf(page, prs.projects)) : null,
@@ -341,7 +344,9 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       usePhone.setState(before, true);
       document.documentElement.style.removeProperty("--interface-scale");
     };
-  }, [state, theme, scale, look, leftover, conversation, starting, language, link, cut, opened, flow, net]);
+  }, [state, theme, scale, look, leftover, conversation, roomAsks, starting, language, link, cut, opened, flow, net]);
+  // The page follows the screen the keyboard leaves, as the app's does (`main.tsx`), so a field entered here folds what stands over it.
+  useEffect(() => followVisualViewport(), []);
   // The start sheet and an agent's reply field listening, as a bot's box does.
   const [now] = useState(() => Date.now());
   const replied = usePhone((s) => s.detail?.key ?? null);

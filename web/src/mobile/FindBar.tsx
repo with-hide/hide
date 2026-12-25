@@ -6,20 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { cn } from "../lib/utils";
 import { useOnView } from "./store";
 
 const PRESS = "size-(--size-touch-target) text-muted-foreground";
-
-/** The way to it and out of it, at the right of the conversation's head. */
-export function FindButton({ open, onPress, last = true }: { open: boolean; onPress: () => void; /** Nothing stands after it, so its sign ends at the page's inset. */ last?: boolean }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <Button variant="ghost" size="icon" className={cn("size-(--size-touch-target) text-foreground", last && "-mr-sm")} aria-label={t("shell.findInConversation")} aria-expanded={open} data-phone-find-open={open} onClick={onPress}>
-      <SearchIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-    </Button>
-  );
-}
 
 /** Whether a screen's find bar is open, and its press. One left open closes as another screen covers it: its search ended with it. */
 export function useFinding(): readonly [boolean, (open: boolean) => void] {
