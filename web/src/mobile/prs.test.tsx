@@ -426,7 +426,7 @@ async function onPrPage(over: { sends?: boolean } = {}) {
   await page.serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...(over.sends === false ? {} : { pr_files: true }) });
   await page.click('[data-phone-tab="prs"]');
   await page.click(`[data-phone-pr="${keyOf(2090)}"]`);
-  const last = () => page.sent("read_pr_file").at(-1) as { request_id: string; pr: string; head: string; file: number };
+  const last = () => page.sent("read_pr_file").at(-1) as { request_id: string; pr: string; head: string; file: string };
   const change = (status: PrFileChange["status"], more: Partial<PrFileChange> = {}): PrFileChange => ({ status, previous: null, generated: false, ...more });
   /** Answers the last file asked for with its lines, or with the state that says why there are none. */
   const lines = async (text: string, said: PrFileChange, truncated = false) => {
@@ -448,7 +448,7 @@ it("opens a changed file's lines, goes to the next one from it and comes back to
   const page = await onPrPage();
   try {
     await page.press("hide-platform/src/path.rs");
-    expect(page.sent("read_pr_file")).toEqual([{ type: "read_pr_file", request_id: expect.any(String), pr: keyOf(2090), head: HEAD, file: 0 }]);
+    expect(page.sent("read_pr_file")).toEqual([{ type: "read_pr_file", request_id: expect.any(String), pr: keyOf(2090), head: HEAD, file: "hide-platform/src/path.rs" }]);
     expect(page.shown()!.querySelector("[data-phone-head-title]")!.textContent).toBe("path.rs");
     expect(page.shown()!.querySelector("[data-phone-head-line]")!.textContent).toMatch(/\+6 −2.*1\/3/);
     expect(page.shown()!.querySelector('[data-phone-look-lines="loading"]')).not.toBeNull();
@@ -457,12 +457,12 @@ it("opens a changed file's lines, goes to the next one from it and comes back to
     expect(drawn).toEqual(["context", "removed", "added"]);
 
     await page.click(`${ON_VIEW} [data-phone-pr-file-next]`);
-    expect(page.last().file).toBe(1);
+    expect(page.last().file).toBe("hided/src/mobile/wire.rs");
     expect(page.shown()!.textContent).not.toContain("new();");
     // The generated file between them is counted on the page and is no page of its own.
     await page.result("binary", page.change("modified"));
     await page.press("docs/paths.md");
-    expect(page.last().file).toBe(3);
+    expect(page.last().file).toBe("docs/paths.md");
     expect(page.shown()!.querySelector("[data-phone-pr-file-place]")!.textContent).toBe("3/3");
     expect(page.shown()!.querySelector("[data-phone-pr-file-next]")).toBeNull();
 
@@ -508,7 +508,7 @@ it("says what a file is over its lines, and why there are none, each in its own 
     expect([facts(), words()]).toEqual([expect.stringMatching(/\S/), "code"]);
     await reopen();
     await page.lines("", page.change("renamed", { previous: "a.rs" }));
-    expect(words()).toBe("code");
+    expect(words()).toBe("no_lines");
     await reopen();
     await page.lines("", page.change("added"));
     expect(words()).toBe("empty");
@@ -536,10 +536,50 @@ it("says the pull request moved on, reads its card again and then the file at th
     expect(page.sent("read_pr").slice(reads)).toEqual([expect.objectContaining({ pr: keyOf(2090), look_again: true })]);
     expect(page.sent("read_pr_file")).toHaveLength(1);
     await page.prs([page.at(next)]);
-    expect(page.last()).toMatchObject({ head: next, file: 0 });
+    expect(page.last()).toMatchObject({ head: next, file: "hide-platform/src/path.rs" });
     await page.lines(HUNKS, page.change("modified"));
     expect(page.shown()!.querySelector("[data-phone-pr-file-moved]")).not.toBeNull();
     expect(page.shown()!.querySelector('[data-phone-look-lines="code"]')).not.toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("asks for the file again at a press or as it is opened again when the card did not move with it", async () => {
+  const page = await onPrPage();
+  try {
+    await page.press("hide-platform/src/path.rs");
+    await page.result("head_moved");
+    const reads = page.sent("read_pr").length;
+    await page.click(`${ON_VIEW} [data-phone-pr-file-look-again]`);
+    expect(page.sent("read_pr")).toHaveLength(reads + 1);
+    expect(page.sent("read_pr_file")).toHaveLength(2);
+    expect(page.last()).toMatchObject({ head: HEAD, file: "hide-platform/src/path.rs" });
+    await page.result("head_moved");
+    await page.click(`${ON_VIEW} [data-phone-back]`);
+    await page.press("hide-platform/src/path.rs");
+    expect(page.sent("read_pr_file")).toHaveLength(3);
+    await page.lines(HUNKS, page.change("modified"));
+    expect(page.shown()!.querySelector('[data-phone-look-lines="code"]')).not.toBeNull();
+    // An answer of the file stands: opened again, it is shown and not asked for.
+    await page.click(`${ON_VIEW} [data-phone-back]`);
+    await page.press("hide-platform/src/path.rs");
+    expect(page.shown()!.querySelector('[data-phone-look-lines="code"]')).not.toBeNull();
+    expect(page.sent("read_pr_file")).toHaveLength(3);
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("says the pull request could not be read, with a way to read it again, when its card has no files and is not being read", async () => {
+  const page = await onPrPage();
+  try {
+    await page.press("hide-platform/src/path.rs");
+    const unread = page.at(HEAD);
+    await page.prs([{ ...unread, card: { ...unread.card!, files: null, failed: ["files"] } }]);
+    const reads = page.sent("read_pr").length;
+    await page.click(`${ON_VIEW} [data-phone-look-lines-retry]`);
+    expect(page.sent("read_pr").slice(reads)).toEqual([expect.objectContaining({ look_again: true })]);
   } finally {
     await page.unmount();
   }
@@ -557,7 +597,7 @@ it("asks again for the lines the lost connection cut off, once the computer is b
     expect(socket).not.toBe(page.socket);
     await act(async () => socket.onopen?.());
     await act(async () => socket.onmessage?.({ data: JSON.stringify({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", pr_files: true }) }));
-    expect(socket.sent.filter((message) => message.type === "read_pr_file")).toEqual([expect.objectContaining({ pr: keyOf(2090), head: HEAD, file: 0 })]);
+    expect(socket.sent.filter((message) => message.type === "read_pr_file")).toEqual([expect.objectContaining({ pr: keyOf(2090), head: HEAD, file: "hide-platform/src/path.rs" })]);
   } finally {
     await page.unmount();
   }

@@ -186,7 +186,7 @@ export class DemoSocket implements PhoneSocket {
         return;
       case "read_pr_file": {
         const frame = prsFrame(translate, this.state);
-        const file = frame.type === "prs" ? frame.items.find((item) => item.key === message.pr)?.card?.files?.[message.file] : undefined;
+        const file = frame.type === "prs" ? frame.items.find((item) => item.key === message.pr)?.card?.files?.find((one) => one.path === message.file) : undefined;
         if (file) this.sendLook(message.request_id, message.pr, "diff", PR_HUNKS[file.path]!);
         else this.later(ANSWER_MS, () => this.emit({ type: "look_result", request_id: message.request_id, view_id: message.pr, state: "not_found" }));
         return;

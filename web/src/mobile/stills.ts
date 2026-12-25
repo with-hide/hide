@@ -41,8 +41,8 @@ type Settle =
   | { wants: "content"; resolve: (content: LookContent, change: PrFileChange | null) => void; reject: (error: Error) => void };
 /** What a `still_open` names: a kept picture, a sent one, or one the open conversation's record holds, by its name alone; or the pull request's changed file a `read_pr_file` does. */
 type Named = { still: string } | { sent: string } | { picture: string } | PrFileAsk;
-/** File `file` of the card's list of pull request `pr`, for the head commit the card shows. */
-type PrFileAsk = { pr: string; head: string; file: number };
+/** The file the card of pull request `pr` lists as `file`, for the head commit the card shows. */
+type PrFileAsk = { pr: string; head: string; file: string };
 /** A picture or a sent file asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
 type Reading = Asked & { requestId: string; assembly: Assembly | null; change: PrFileChange | null };

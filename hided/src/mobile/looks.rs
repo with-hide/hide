@@ -668,9 +668,10 @@ pub fn open_code(
 /// `look_end`. What the host says of the file (`change`: its status, the path
 /// it was renamed from, whether it is generated) is on the head, and on the
 /// `look_result` of a file with no lines to send: `binary`, or `too_large`
-/// for one whose lines the host left out. `head_moved` is a pull request at
+/// for one whose lines the host left out or that a read does not reach. `head_moved` is a pull request at
 /// another commit, `not_found` a file it no longer changes, and any other
-/// failed read `unavailable`, its reason in the diagnostic log.
+/// failed read `unavailable`, its reason in the diagnostic log. The computer
+/// asks a host for one file at a time, whichever phone wants it.
 pub fn open_pr_file(
     mobile: &Arc<Mobile>,
     outlet: &Outlet,
@@ -679,10 +680,17 @@ pub fn open_pr_file(
 ) -> Transfer {
     outlet.pace.begin(request_id);
     let (core, outlet) = (Arc::clone(mobile.core()), outlet.clone());
+    let turn = Arc::clone(mobile.pr_file_turn());
     let id = request_id.to_owned();
     let task = tokio::spawn(async move {
         let (key, generated) = (ask.key.clone(), ask.generated);
+        // The turn goes with the read: one replaced here still runs its
+        // host's program to its end.
+        let Ok(turn) = turn.acquire_owned().await else {
+            return;
+        };
         let read = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
             core.prepare_pr_file(ask.project, ask.number, ask.head, ask.path)
                 .map_err(ChangedFileFailure::Unread)
                 .and_then(hide_core::PreparedPrFile::read)
@@ -714,6 +722,7 @@ fn pr_file(
         let state = match failure {
             ChangedFileFailure::HeadMoved => "head_moved",
             ChangedFileFailure::Gone => "not_found",
+            ChangedFileFailure::PastReach => "too_large",
             ChangedFileFailure::Unread(reason) => {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_phone", "kind": "pr_file.unread",
@@ -2121,6 +2130,7 @@ mod tests {
         for (failure, word) in [
             (ChangedFileFailure::HeadMoved, "head_moved"),
             (ChangedFileFailure::Gone, "not_found"),
+            (ChangedFileFailure::PastReach, "too_large"),
             (ChangedFileFailure::Unread("offline".into()), "unavailable"),
         ] {
             assert_eq!(state(Err(failure)), (word, None));

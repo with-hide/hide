@@ -431,7 +431,7 @@ mod oldest_release {
             merge_request_arguments(PROJECT, 12),
             merged_arguments(PROJECT, "topic/one"),
             merge_base_arguments(PROJECT, HEAD, &"f".repeat(40)),
-            diffs_arguments(PROJECT, 12, 1),
+            diffs_arguments(PROJECT, 12, 100, 1),
             // The write reads the merge request first, which the proxy
             // stops: nothing is merged.
             merge_arguments(PROJECT, 12, HEAD),

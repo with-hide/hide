@@ -757,6 +757,7 @@ mod oldest_release {
             hide_node_link::gh::merge_commit_arguments(REPOSITORY, 12),
             hide_node_link::gh::pr_file_arguments(REPOSITORY, 12, "src/a \"b\".rs"),
             hide_node_link::gh::pr_head_arguments(REPOSITORY, 12),
+            hide_node_link::gh::pr_head_arguments(&format!("github.com/{REPOSITORY}"), 12),
             hide_node_link::gh::compare_arguments(REPOSITORY, &"f".repeat(40), HEAD),
             hide_node_link::gh::branch_push_arguments(
                 BranchPushRead::Protection,

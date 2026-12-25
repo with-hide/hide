@@ -6360,7 +6360,7 @@ mod tests {
         let phone = paired(&mobile);
         let (frames, _received) = mpsc::channel::<Value>(64);
         let mut open = opened(&frames);
-        let ask = |head: &str, file: u32| {
+        let ask = |head: &str, file: &str| {
             pr_message(
                 "read_pr_file",
                 "file-1",
@@ -6368,8 +6368,8 @@ mod tests {
             )
         };
         for (message, state) in [
-            (ask(&"f".repeat(40), 0), "head_moved"),
-            (ask(HEAD, 9), "not_found"),
+            (ask(&"f".repeat(40), "src/a.rs"), "head_moved"),
+            (ask(HEAD, "src/b.rs"), "not_found"),
         ] {
             let answer = read_pr_file(&mobile, &phone, &message, &mut open).unwrap();
             assert_eq!(
@@ -6378,10 +6378,10 @@ mod tests {
             );
             assert!(open.look.is_none());
         }
-        let stranger = read_pr_file(&mobile, "nobody", &ask(HEAD, 0), &mut open).unwrap();
+        let stranger = read_pr_file(&mobile, "nobody", &ask(HEAD, "src/a.rs"), &mut open).unwrap();
         assert_eq!(stranger["state"], "refused");
         assert_eq!(
-            read_pr_file(&mobile, &phone, &ask(HEAD, 0), &mut open),
+            read_pr_file(&mobile, &phone, &ask(HEAD, "src/a.rs"), &mut open),
             None
         );
         assert!(open.look.is_some(), "the read is the connection's transfer");

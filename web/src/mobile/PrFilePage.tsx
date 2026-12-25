@@ -17,7 +17,7 @@ import { ChangedLines, Counts } from "./LookChanges";
 import { splitPath } from "./lookContent";
 import { ConnectionLine } from "./OfflineText";
 import { FileRow } from "./PrDetail";
-import { readPrFile } from "./prFileRead";
+import { answered, readPrFile } from "./prFileRead";
 import { prOf } from "./prModel";
 import type { PhonePr } from "./protocol";
 import { openPrFile, outOfReach, usePhone, type PrFileRead } from "./store";
@@ -35,16 +35,19 @@ function Page({ pr, path }: { pr: PhonePr; path: string }) {
   const last = usePhone((s) => s.prRead);
   const files = pr.card?.files ?? null;
   const head = pr.card?.head ?? null;
-  const file = files?.findIndex((one) => one.path === path) ?? -1;
+  const listed = files?.some((one) => one.path === path) ?? false;
   const { shown } = splitFiles(files);
   const at = shown.findIndex((one) => one.path === path);
   const next = at < 0 ? undefined : shown[at + 1];
   const read = last?.key === pr.key && last.path === path && last.head === head ? last : null;
-  const ask = () => { if (head !== null && file >= 0) readPrFile({ key: pr.key, head, path, file }); };
-  // Asked as the file comes on view and as its pull request's head moves; one that failed is asked again once the computer is back.
+  const ask = () => { if (head !== null && listed) readPrFile({ key: pr.key, head, path }); };
+  // Asked as the file comes on view, as its pull request's head moves and as the computer is back, unless its answer stands.
   useEffect(() => {
-    if (connected && (!read || read.content.state === "failed")) ask();
-  }, [connected, pr.key, head, path, file]);
+    if (connected && !(read && answered(read))) ask();
+  }, [connected, pr.key, head, path, listed]);
+  // The card and the file are two reads of the host: the head may have moved only for one of them, so both are asked again.
+  const lookAgain = () => { lookAgainPr(); ask(); };
+  const unread = !pr.card?.reading && (files === null || head === null);
   const { name, folder } = splitPath(path);
   const change = read?.change ?? null;
   const facts = [
@@ -82,7 +85,7 @@ function Page({ pr, path }: { pr: PhonePr; path: string }) {
           </div>
         ) : null}
         {read?.moved ? <p role="status" className="px-lg pb-sm text-body text-warning" data-phone-pr-file-moved="true">{t("mobile.prFile.headMoved")}</p> : null}
-        <Body pr={pr} read={read} gone={files !== null && file < 0} away={!connected && !read} ask={ask} />
+        <Body pr={pr} read={read} gone={files !== null && !listed} failed={unread || (!connected && !read)} lookAgain={lookAgain} ask={unread ? lookAgain : ask} />
         {/* Under the lines once they are here, so it does not move from under a finger. */}
         {next && read && read.content.state !== "loading" ? (
           <section className="pt-lg pb-lg" data-phone-pr-file-after="true">
@@ -96,7 +99,7 @@ function Page({ pr, path }: { pr: PhonePr; path: string }) {
 }
 
 /** The file's lines, or the one line that says why there are none. */
-function Body({ pr, read, gone, away, ask }: { pr: PhonePr; read: PrFileRead | null; gone: boolean; away: boolean; ask: () => void }) {
+function Body({ pr, read, gone, failed, lookAgain, ask }: { pr: PhonePr; read: PrFileRead | null; gone: boolean; failed: boolean; lookAgain: () => void; ask: () => void }) {
   const { t } = useInterfaceTranslation();
   const said = (words: string, tag: string, end?: ReactNode) => (
     <div className="flex flex-wrap items-center justify-between gap-x-md px-lg pb-md" data-phone-look-lines={tag}>
@@ -114,14 +117,15 @@ function Body({ pr, read, gone, away, ask }: { pr: PhonePr; read: PrFileRead | n
   if (gone || content?.state === "not_found") return said(t("mobile.prFile.gone"), "gone");
   switch (content?.state) {
     case "head_moved":
-      return said(t("mobile.prFile.headMoved"), "head_moved", <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" onClick={lookAgainPr}>{t("work.card.lookAgain")}</Button>);
+      return said(t("mobile.prFile.headMoved"), "head_moved", <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" data-phone-pr-file-look-again="true" onClick={lookAgain}>{t("work.card.lookAgain")}</Button>);
     case "too_large":
       return said(t("mobile.prFile.tooLarge"), "too_large", onHost);
     case "binary":
       return said(t("mobile.prFile.binary"), "binary", onHost);
     case "code":
-      if (content.lines.length === 0 && read?.change?.status !== "renamed" && read?.change?.status !== "modified") return said(t("mobile.prFile.empty"), "empty");
-      break;
+      if (content.lines.length > 0) break;
+      // A host says of a renamed file only that it has no lines to send, not that its content is the same.
+      return read?.change?.status === "added" || read?.change?.status === "deleted" ? said(t("mobile.prFile.empty"), "empty") : said(t("mobile.prFile.noLines"), "no_lines");
   }
-  return <ChangedLines code={away ? { state: "failed" } : content} rest={<span className="flex flex-wrap items-center gap-x-sm">{t("mobile.prFile.cut")}{onHost}</span>} retry={ask} />;
+  return <ChangedLines code={failed ? { state: "failed" } : content} rest={<span className="flex flex-wrap items-center gap-x-sm">{t("mobile.prFile.cut")}{onHost}</span>} retry={ask} />;
 }

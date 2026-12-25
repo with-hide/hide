@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use hide_node_link::git::DIFF_BYTES;
+
 use crate::model::{ChangedFileStatus, GithubFailureCategory, GithubProjectSnapshot};
 use crate::node_access::NodeLink;
 
@@ -1108,7 +1110,7 @@ pub struct ChangedFile {
 pub enum ChangedLines {
     /// The hunks of its unified diff, from the first hunk's header on; empty
     /// for a file whose lines did not change (a rename, a mode). `cut` when
-    /// they went past [`CHANGED_LINES_BYTES`] and stop at a whole line.
+    /// they went past [`DIFF_BYTES`] and stop at a whole line.
     Hunks { text: String, cut: bool },
     /// A file with no lines.
     Binary,
@@ -1124,20 +1126,19 @@ pub enum ChangedFileFailure {
     HeadMoved,
     /// The change request at that head does not change the file.
     Gone,
+    /// The change request changes more files than a read looks through, and
+    /// the file was not among them.
+    PastReach,
     /// The host could not be asked, or answered something Hide cannot read.
     Unread(String),
 }
 
-/// The most of one file's hunks a read keeps, as much as a diff View shows
-/// of one (`hide_host::git::MAX_DIFF_BYTES`).
-pub(crate) const CHANGED_LINES_BYTES: usize = 256 * 1024;
-
 impl ChangedLines {
     /// The hunks in `text`, cut to their last whole line within the cap.
     pub(crate) fn hunks(mut text: String) -> Self {
-        let cut = text.len() > CHANGED_LINES_BYTES;
+        let cut = text.len() > DIFF_BYTES;
         if cut {
-            let end = text.as_bytes()[..CHANGED_LINES_BYTES]
+            let end = text.as_bytes()[..DIFF_BYTES]
                 .iter()
                 .rposition(|byte| *byte == b'\n')
                 .map_or(0, |end| end + 1);

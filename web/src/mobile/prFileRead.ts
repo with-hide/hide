@@ -7,9 +7,12 @@ import { lookAgainPr } from "./connection";
 import { readPhonePrFile } from "./stills";
 import { usePhone, type PrFileRead } from "./store";
 
-export function readPrFile(asked: { key: string; head: string; path: string; file: number }): void {
+/** What a read answered of the file itself, or an answer still on its way: it stands. Any other is asked again as the file comes on view. */
+const STANDS: ReadonlySet<PrFileRead["content"]["state"]> = new Set(["loading", "code", "binary", "too_large", "not_found"]);
+export const answered = (read: PrFileRead): boolean => STANDS.has(read.content.state);
+
+export function readPrFile({ key, head, path }: Pick<PrFileRead, "key" | "head" | "path">): void {
   const before = usePhone.getState().prRead;
-  const { key, head, path } = asked;
   const read: PrFileRead = { key, head, path, moved: before?.key === key && before.path === path && (before.head !== head || before.moved), content: { state: "loading" }, change: null };
   usePhone.setState({ prRead: read });
   const settle = (answer: Pick<PrFileRead, "content" | "change">): boolean => {
@@ -18,7 +21,7 @@ export function readPrFile(asked: { key: string; head: string; path: string; fil
     usePhone.setState({ prRead: { ...read, ...answer } });
     return true;
   };
-  readPhonePrFile({ pr: key, head, file: asked.file }).then(
+  readPhonePrFile({ pr: key, head, file: path }).then(
     (answer) => {
       if (settle(answer) && answer.content.state === "head_moved" && usePhone.getState().prOpen === key) lookAgainPr();
     },

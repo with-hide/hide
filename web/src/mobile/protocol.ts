@@ -450,7 +450,7 @@ export type LookFile = { path: string; status: LookFileStatus; added: number | n
  * opening, it became a link or a folder, no desktop app is open to read it); `budget_spent` is a View the computer's share of the
  * relay's day has no room for, `opens_at` being when it will; `binary` and `list_changed` answer a `look_code` alone: a file with no
  * lines, and a list that is not the one the computer sent last or a file no longer in it, so the list is to be read again. A
- * `read_pr_file` is answered `binary` too, `too_large` for a file whose lines its host left out, `not_found` for one the pull request
+ * `read_pr_file` is answered `binary` too, `too_large` for a file whose lines its host left out or a read does not reach, `not_found` for one the pull request
  * no longer changes, and `head_moved` when its head is not the commit asked for any more. A bundle from before a state shows it as a
  * failed read. */
 export type LookResultState =
@@ -713,8 +713,8 @@ export type PhoneMessage =
   | { type: "look_open"; request_id: string; thread: number; view_id: string }
   /** The changed lines of file `file` of the change list the View's read `list` answered, to a computer whose hello says `look_code`; it answers as a View's read does. */
   | ({ type: "look_code"; request_id: string; view_id: string; list: string; file: number } & ({ device_id: string; pane_id: string } | { thread: number }))
-  /** The changed lines of file `file` of the card's list of pull request `pr`, for the head commit the card shows, to a computer whose hello says `pr_files`; it answers as a View's read does. */
-  | { type: "read_pr_file"; request_id: string; pr: string; head: string; file: number }
+  /** The changed lines of the file the card of pull request `pr` lists as `file`, for the head commit the card shows, to a computer whose hello says `pr_files`; it answers as a View's read does. */
+  | { type: "read_pr_file"; request_id: string; pr: string; head: string; file: string }
   /** The 볼 것 of a Hide Bot thread, once; asked again when its row says its Views moved (mission-135). */
   | { type: "thread_looks"; thread: number }
   /** The chunks up to `seq` arrived, to a computer whose hello does not say `acks`; it sends a few ahead of the last one confirmed. */

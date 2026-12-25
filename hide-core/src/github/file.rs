@@ -69,9 +69,7 @@ pub(super) fn read(
     }
     match page.file {
         Some(file) => Ok(changed(file)),
-        None if page.full => Err(unread(
-            "the file is past the files one read looks through".to_owned(),
-        )),
+        None if page.full => Err(ChangedFileFailure::PastReach),
         None => Err(ChangedFileFailure::Gone),
     }
 }
@@ -118,6 +116,8 @@ mod tests {
         page: String,
         head: Option<&'static str>,
         asked: Mutex<usize>,
+        /// The server every line has to name; none for github.com.
+        server: Option<&'static str>,
     }
 
     impl NodeLink for Node {
@@ -132,7 +132,12 @@ mod tests {
             let words: Vec<&str> = args.iter().map(String::as_str).collect();
             assert!(allowed(&words), "a line the node runs: {words:?}");
             *self.asked.lock().unwrap() += 1;
-            let stdout = if words[3].contains("/files?") {
+            let named = words
+                .windows(2)
+                .find(|pair| pair[0] == "--hostname")
+                .map(|pair| pair[1]);
+            assert_eq!(named, self.server);
+            let stdout = if words.last().unwrap().contains("/files?") {
                 self.page.clone()
             } else {
                 self.head.expect("the head is not asked for").to_owned()
@@ -151,6 +156,7 @@ mod tests {
             page: page.to_string(),
             head,
             asked: Mutex::new(0),
+            server: None,
         };
         let read = read(&node, "acme/app", 12, HEAD, "src/a.rs");
         assert_eq!(*node.asked.lock().unwrap(), 1 + usize::from(head.is_some()));
@@ -212,6 +218,24 @@ mod tests {
         assert_eq!(large.lines, ChangedLines::LeftOut);
     }
 
+    /// A repository of a GitHub Enterprise server is read on that server.
+    #[test]
+    fn a_file_of_another_server_is_asked_there() {
+        use crate::code_host::CodeHost;
+        let node = Node {
+            page: serde_json::json!({"head": HEAD, "full": false, "file": null}).to_string(),
+            head: None,
+            asked: Mutex::new(0),
+            server: Some("ghe.example.com"),
+        };
+        let github = &crate::github::host::GITHUB;
+        let repository = github.repository("ghe.example.com/acme/app").unwrap();
+        assert_eq!(
+            github.changed_file(&node, &repository, 12, HEAD, "src/a.rs"),
+            Err(ChangedFileFailure::Gone)
+        );
+    }
+
     /// A page of removed files names no head, so it is asked for.
     #[test]
     fn a_removed_file_alone_is_checked_against_the_pull_requests_own_head() {
@@ -238,23 +262,17 @@ mod tests {
         };
         assert_eq!(page(moved, false), Err(ChangedFileFailure::HeadMoved));
         assert_eq!(page(HEAD, false), Err(ChangedFileFailure::Gone));
-        assert!(matches!(
-            page(HEAD, true),
-            Err(ChangedFileFailure::Unread(_))
-        ));
+        assert_eq!(page(HEAD, true), Err(ChangedFileFailure::PastReach));
     }
 
     #[test]
     fn lines_past_the_cap_stop_at_a_whole_line_and_say_so() {
-        use crate::code_host::CHANGED_LINES_BYTES;
-        let long = format!(
-            "@@ -0,0 +1 @@\n{}",
-            "+한글 한 줄\n".repeat(CHANGED_LINES_BYTES / 10)
-        );
+        use hide_node_link::git::DIFF_BYTES;
+        let long = format!("@@ -0,0 +1 @@\n{}", "+한글 한 줄\n".repeat(DIFF_BYTES / 10));
         let ChangedLines::Hunks { text, cut } = ChangedLines::hunks(long) else {
             panic!("hunks stay hunks");
         };
-        assert!(cut && text.len() <= CHANGED_LINES_BYTES);
+        assert!(cut && text.len() <= DIFF_BYTES);
         assert!(text.ends_with("+한글 한 줄\n"), "a whole last line");
     }
 }

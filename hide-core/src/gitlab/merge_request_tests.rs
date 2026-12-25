@@ -717,7 +717,7 @@ fn a_changed_file_is_its_lines_or_the_reason_gitlab_left_them_out() {
 fn a_changed_file_past_the_first_page_is_found_and_a_moved_head_or_a_missing_file_says_so() {
     let head = head_of(OPEN);
     let one: serde_json::Value = serde_json::from_str(DIFFS).unwrap();
-    let full = serde_json::to_string(&vec![one[1].clone(); DIFFS_PAGE]).unwrap();
+    let full = serde_json::to_string(&vec![one[1].clone(); DIFFS_PAGES[0]]).unwrap();
     let image = "doc/ci/testing/img/load_performance_testing_v18_11.png";
     let second = file_read(
         vec![output(&full), output(DIFFS), output(OPEN)],
@@ -733,16 +733,50 @@ fn a_changed_file_past_the_first_page_is_found_and_a_moved_head_or_a_missing_fil
         file_read(vec![output(DIFFS), output(OPEN)], &head, "src/gone.rs"),
         Err(ChangedFileFailure::Gone)
     );
-    assert!(matches!(
+    assert_eq!(
         file_read(
             vec![output(&full), output(&full), output(&full), output(OPEN)],
             &head,
             "src/past.rs"
         ),
-        Err(ChangedFileFailure::Unread(_))
-    ));
+        Err(ChangedFileFailure::PastReach)
+    );
     assert!(matches!(
         file_read(vec![glab_failed("connection reset")], &head, image),
+        Err(ChangedFileFailure::Unread(_))
+    ));
+}
+
+/// A page whose lines pass the node's cap is asked for again in small ones,
+/// so one heavy merge request does not keep its small files from being read.
+#[test]
+fn a_page_past_the_answer_cap_is_read_in_small_pages() {
+    let too_large = || -> Answer {
+        Ok(serde_json::to_value(GlabAnswer::Output {
+            stdout: String::new(),
+            cut: true,
+        })
+        .unwrap()
+        .into())
+    };
+    let one: serde_json::Value = serde_json::from_str(DIFFS).unwrap();
+    let small = serde_json::to_string(&vec![one[1].clone(); DIFFS_PAGES[1]]).unwrap();
+    let node = Scripted::new(
+        vec![too_large(), output(&small), output(DIFFS), output(OPEN)],
+        vec![],
+    );
+    let repository = host::GITLAB.repository("gitlab.com/acme/app").unwrap();
+    let image = "doc/ci/testing/img/load_performance_testing_v18_11.png";
+    let read = changed_file(&node, &repository, 23, &head_of(OPEN), image).unwrap();
+    assert_eq!(read.lines, ChangedLines::Binary);
+    let pages: Vec<(String, String)> = node.asked.borrow()[..3]
+        .iter()
+        .map(|line| (line[7].clone(), line[9].clone()))
+        .collect();
+    let page = |size: &str, at: &str| (format!("per_page={size}"), format!("page={at}"));
+    assert_eq!(pages, [page("100", "1"), page("20", "1"), page("20", "2")]);
+    assert!(matches!(
+        file_read(vec![too_large(), too_large()], &head_of(OPEN), image),
         Err(ChangedFileFailure::Unread(_))
     ));
 }

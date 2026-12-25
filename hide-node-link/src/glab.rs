@@ -239,25 +239,36 @@ pub fn merge_request_arguments(project: &str, iid: u32) -> Option<Vec<String>> {
     })
 }
 
-/// The changed files one page of [`diffs_arguments`] holds.
-pub const DIFFS_PAGE: usize = 100;
+/// The changed files a page of [`diffs_arguments`] may hold: a whole page,
+/// and the small one asked for when a whole page's lines pass
+/// [`ANSWER_BYTE_LIMIT`]. gitlab.com sends at most 200 KB of one file, so a
+/// small page fits.
+pub const DIFFS_PAGES: [usize; 2] = [100, 20];
 
-/// Page `page` of merge request `iid`'s changed files with their lines, as
-/// gitlab.com holds them for its newest version. The answer names no head
-/// commit; the caller reads it after ([`merge_request_arguments`]).
-pub fn diffs_arguments(project: &str, iid: u32, page: usize) -> Option<Vec<String>> {
-    (is_project_path(project) && iid > 0 && page > 0).then(|| {
-        rest_read(
-            format!(
-                "projects/{}/merge_requests/{iid}/diffs",
-                project_segment(project)
-            ),
-            &[
-                ("per_page", &DIFFS_PAGE.to_string()),
-                ("page", &page.to_string()),
-            ],
-        )
-    })
+/// Page `page`, of `per_page` files, of merge request `iid`'s changed files
+/// with their lines, as gitlab.com holds them for its newest version. The
+/// answer names no head commit; the caller reads it after
+/// ([`merge_request_arguments`]).
+pub fn diffs_arguments(
+    project: &str,
+    iid: u32,
+    per_page: usize,
+    page: usize,
+) -> Option<Vec<String>> {
+    (is_project_path(project) && iid > 0 && page > 0 && DIFFS_PAGES.contains(&per_page)).then(
+        || {
+            rest_read(
+                format!(
+                    "projects/{}/merge_requests/{iid}/diffs",
+                    project_segment(project)
+                ),
+                &[
+                    ("per_page", &per_page.to_string()),
+                    ("page", &page.to_string()),
+                ],
+            )
+        },
+    )
 }
 
 /// The merged merge requests of `branch` in `project`, newest first, at
@@ -443,10 +454,13 @@ fn rest_allowed(endpoint: &str, fields: &[&str], arguments: &[&str]) -> bool {
         ("repository/merge_base", [("refs[]", a), ("refs[]", b)]) => {
             merge_base_arguments(&project, a, b)
         }
-        (resource, [("per_page", _), ("page", page)]) => resource
+        (resource, [("per_page", per_page), ("page", page)]) => resource
             .strip_prefix("merge_requests/")
             .and_then(|rest| rest.strip_suffix("/diffs"))
-            .and_then(|iid| diffs_arguments(&project, iid.parse().ok()?, page.parse().ok()?)),
+            .and_then(|iid| {
+                let (iid, per_page) = (iid.parse().ok()?, per_page.parse().ok()?);
+                diffs_arguments(&project, iid, per_page, page.parse().ok()?)
+            }),
         _ => None,
     };
     rebuilt.is_some_and(|rebuilt| rebuilt == arguments)
@@ -706,7 +720,7 @@ mod tests {
             merge_request_arguments(PROJECT, 12).unwrap(),
             merged_arguments(PROJECT, "m91/gitlab-write").unwrap(),
             merge_base_arguments(PROJECT, SHA, &"f".repeat(40)).unwrap(),
-            diffs_arguments(PROJECT, 12, 2).unwrap(),
+            diffs_arguments(PROJECT, 12, 100, 2).unwrap(),
         ];
         for line in &lines {
             let words = words(line);
@@ -796,6 +810,10 @@ mod tests {
         assert!(!mutate(&read, &|line| line
             .extend(["-f".to_owned(), "iids[]=13".to_owned()])));
         assert!(!mutate(&read, &|line| line[6] = "-F".to_owned()));
+        let diffs = diffs_arguments(PROJECT, 12, 20, 3).unwrap();
+        assert!(allowed(&words(&diffs)));
+        assert!(!mutate(&diffs, &|line| line[7] = "per_page=1000".to_owned()));
+        assert!(!mutate(&diffs, &|line| line[9] = "page=0".to_owned()));
         let merged = merged_arguments(PROJECT, "topic").unwrap();
         assert!(!mutate(&merged, &|line| line[11] = "per_page=1000".to_owned()));
         assert!(!mutate(&merged, &|line| line[7] = "state=opened".to_owned()));
