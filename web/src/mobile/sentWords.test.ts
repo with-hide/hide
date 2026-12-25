@@ -77,6 +77,13 @@ it("knows the line in a record read anew or read again otherwise, whose numbers 
   expect(reads(sent, [[2000, "agent", "아주 나중", 500]], { anew: true, more: { before: 2000 } })).toEqual([]);
 });
 
+it("takes only the newest line for one pressed before anything of the record was known", () => {
+  const blind = (state: SentMessage["state"]) => pressed("좋아요", null, { state, after: { id: null, line: 0, at: null } });
+  expect(words(reads([blind("going")], BEFORE))).toEqual(["좋아요"]);
+  expect(words(reads([blind("taken")], [...BEFORE, [3, "you", "다른 말"]]))).toEqual(["좋아요"]);
+  expect(words(reads([blind("going")], [...BEFORE, [3, "you", "좋아요"]]))).toEqual([]);
+});
+
 it("stands in the waiting line until the computer's line holds it, and in the conversation once that line let it go", () => {
   const queue = (...lines: [number, string][]) => ({ state: "waiting" as const, max: 8, full: false, lines: lines.map(([id, text]) => ({ id, text, files: [], sending: false })) });
   const one = pressed("테스트도", undefined, { state: "taken", line: true });
@@ -97,6 +104,9 @@ it("finds a bot's message among its items, its first post and what waits, by its
   expect(botShown([say("다시")], "thread:14", page([mine(2, "다시"), reply(3), mine(4, "다시")]))).toEqual([]);
   expect(botShown([say("다시")], "thread:14", page([mine(2, "다시"), reply(3)], { queued: [{ id: 4, text: "다시" }] }))).toEqual([]);
   expect(botShown([say("긴 말의 처음과 끝")], "thread:14", page([mine(4, "긴 말의", { truncated: true })]))).toEqual([]);
+  // Another waiting line was cut, not this one: it only starts the same.
+  expect(words(botShown([say("그래 그렇게 해")], "thread:14", page([], { queued: [{ id: 6, text: "아주 긴 말…" }, { id: 7, text: "그래" }], queued_cut: 1 })))).toEqual(["그래 그렇게 해"]);
+  expect(botShown([say("아주 긴 말의 끝")], "thread:14", page([], { queued: [{ id: 6, text: "아주 긴 말…" }], queued_cut: 1 }))).toEqual([]);
   // Another bot's or an automation's words are not mine.
   expect(words(botShown([say("다시")], "thread:14", page([mine(4, "다시", { author: { kind: "bot", id: "b", name: "b" } })])))).toEqual(["다시"]);
   // A new thread's first message heads it.

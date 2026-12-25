@@ -71,9 +71,6 @@ export const changed = (sent: readonly SentMessage[], id: number, change: Partia
 export const taken = (sent: readonly SentMessage[], id: number, line: boolean): SentMessage[] =>
   sent.flatMap((one) => (one.id !== id ? [one] : one.shown ? [] : [{ ...one, state: "taken", line }]));
 
-/** What goes back to the box of `place` when a message of it was not taken: that one and those that waited behind it, in their order. */
-export const goingBack = (sent: readonly SentMessage[], place: string): SentMessage[] => sent.filter((one) => one.place === place && untaken(one) && !one.shown);
-
 /** The messages drawn in the conversation of `place`, or in its waiting line. */
 export const drawnSent = (sent: readonly SentMessage[], place: string | null, line: boolean): SentMessage[] => sent.filter((one) => one.place === place && !one.shown && one.line === line);
 
@@ -107,6 +104,9 @@ function says(message: SentMessage, said: Said): boolean {
 const later = (said: Said, after: SentMessage["after"]): boolean =>
   (after.id === null || said.id > after.id) && (after.at === null || said.at === null || said.at >= after.at - (after.at % 1000));
 
+/** Whether nothing was known of the record at the press. */
+const blind = ({ after }: SentMessage): boolean => after.id === null && after.at === null;
+
 /**
  * `sent` once the computer showed `said` of the conversation `place`, in its order, and `line` of what waits: each message goes to the
  * first line after its press that says the same, one line for one message, so the same words sent twice are two. A message taken
@@ -120,7 +120,8 @@ export function settled(sent: readonly SentMessage[], place: string, { said = []
   own.forEach((message, at) => {
     // One that never left this phone is no line of the computer's, though another screen said the same.
     if (message.shown || message.state === "waiting") return;
-    const recorded = said.find((one) => later(one, message.after) && says(message, one));
+    // With nothing known of where the record stood, only its newest line can be this one, and before the answer only an unanswered one.
+    const recorded = (blind(message) ? said.slice(-1).filter((one) => message.state === "taken" || !one.answered) : said).find((one) => later(one, message.after) && says(message, one));
     if (recorded) {
       message.shown = true;
       claimed.add(recorded.id);
@@ -134,7 +135,7 @@ export function settled(sent: readonly SentMessage[], place: string, { said = []
     for (const next of own.slice(at + 1)) next.after.line = Math.max(next.after.line, waits.id);
   });
   for (const message of own) {
-    if (message.shown || message.state !== "taken" || message.line) continue;
+    if (message.shown || message.state !== "taken" || message.line || blind(message)) continue;
     message.shown = past(message) || said.some((one) => one.answered && !claimed.has(one.id) && later(one, message.after));
   }
   const now = new Map(own.map((one) => [one.id, one]));
@@ -204,7 +205,7 @@ function botSaid(page: PhoneThreadPage, older: BotPage["older"]): { said: Said[]
       { id: head.item, at: head.at_unix_ms, text: mine(head) ? head.text : null, cut: head.truncated === true, files: head.files.length > 0, answered: lastWords >= 0 },
       ...items.flatMap((item, at): Said[] => (item.kind === "user" ? [{ id: item.id, at: item.at_ms, text: mine(item) ? item.text : null, cut: item.truncated === true, files: item.files.length > 0, answered: at < lastWords }] : [])),
     ],
-    line: page.queued.map((one) => ({ id: one.id, at: null, text: one.text, cut: (page.queued_cut ?? 0) > 0, files: true, answered: false })),
+    line: page.queued.map((one) => ({ id: one.id, at: null, text: one.text, cut: (page.queued_cut ?? 0) > 0 && one.text.endsWith("…"), files: true, answered: false })),
   };
 }
 

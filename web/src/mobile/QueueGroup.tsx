@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, PlayIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { QUEUE_FAILURE, QUEUE_HEAD, QUEUE_REFUSED, useUndoShown } from "../components/desk/queue-group";
 import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -22,6 +22,12 @@ export function PhoneQueueGroup({ queue: held, sent, working, disabled }: { queu
   const undo = useUndoShown(queue.cleared ?? null);
   const { lines } = queue;
   const count = lines.length + sent.length;
+  // Words said here stand in sight at the line's end, however many wait before them.
+  const list = useRef<HTMLOListElement>(null);
+  const newest = sent.at(-1)?.id ?? null;
+  useLayoutEffect(() => {
+    if (newest !== null && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [newest]);
   if (count === 0 && !undo) return null;
   const paused = queue.state === "paused";
   // A waiting line whose last typed words opened no turn lets the next go by ▶ too.
@@ -49,7 +55,7 @@ export function PhoneQueueGroup({ queue: held, sent, working, disabled }: { queu
           </div>
           {paused && working && !folded ? <p className="px-md text-caption text-muted-foreground" data-phone-queue-later="true">{t("desk.queue.sendLater")}</p> : null}
           {folded ? null : (
-            <ol className="flex max-h-(--size-desk-queue-list) min-w-0 flex-col overflow-y-auto pb-xs" data-phone-queue-lines={count}>
+            <ol ref={list} className="flex max-h-(--size-desk-queue-list) min-w-0 flex-col overflow-y-auto pb-xs" data-phone-queue-lines={count}>
               {lines.map((line, at) => (
                 <li key={line.id} className="flex min-w-0 items-center gap-xs pl-md pr-xs" data-phone-queue-line={line.id}>
                   <span className="flex min-w-0 flex-1 flex-col py-xxs">

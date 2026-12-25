@@ -178,10 +178,10 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const sent = usePhone((s) => s.sent);
   const said = useMemo(() => drawnSent(sent, key, false), [sent, key]);
   const waits = useMemo(() => drawnSent(sent, key, true), [sent, key]);
-  const newest = said.at(-1)?.id ?? null;
+  const newest = Math.max(0, ...[...said, ...waits].map((one) => one.id));
   const beyond = held?.newer === true;
   useLayoutEffect(() => {
-    if (newest === null) return;
+    if (newest === 0) return;
     stick.current = true;
     if (beyond && thread !== null) readNewest(thread);
   }, [newest]);

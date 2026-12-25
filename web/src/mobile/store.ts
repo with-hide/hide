@@ -92,15 +92,16 @@ export type BotPage = {
   olderFailed: boolean;
 };
 
-/** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`). */
-export type ReplyDraft = { text: string; question?: { id: string; text: string } };
+/** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`), and why its words came back when they were sent and not taken (`giveBack`). */
+export type ReplyDraft = { text: string; question?: { id: string; text: string }; unsent?: string };
 
 /** How many agents' unsent replies the phone holds; past it the one written longest ago goes. */
 export const REPLY_DRAFTS = 32;
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
 /** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
-export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[] };
+/** `unsent` why its words came back when they were sent and not taken (`giveBack`), until they change. */
+export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[]; unsent?: string };
 
 /**
  * The open bot's threads past the frame's rows: read by `list`, from the bot's newest back, or carried by the conversation's pages
@@ -755,7 +756,9 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     case "leftover":
       // The strip says what the line said until it came.
-      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, leftover: frame.leftover }, ...(frame.leftover && state.inputError?.key === "desk.leftover.refused" ? { inputError: null } : {}) });
+      if (!state.detail || !sameKey(state.detail.key, frame)) return;
+      patch({ detail: { ...state.detail, leftover: frame.leftover }, ...(frame.leftover && state.inputError?.key === "desk.leftover.refused" ? { inputError: null } : {}) });
+      if (frame.leftover && state.replyDrafts[keyTag(state.detail.key)]?.unsent === "terminal_holds") setReplyDraft(state.detail.key, { unsent: undefined });
       return;
     case "meta":
       patch({ otherMachines: frame.machines ?? [] });
@@ -1357,15 +1360,16 @@ export function setReplyDraft(key: AgentKey, change: Partial<ReplyDraft>): void 
   usePhone.setState((state) => {
     const tag = keyTag(key);
     const { [tag]: was, ...rest } = state.replyDrafts;
-    const { text, question } = { text: "", ...was, ...change };
-    return { replyDrafts: text || question ? Object.fromEntries([...Object.entries(rest), [tag, { text, ...(question ? { question } : {}) }]].slice(-REPLY_DRAFTS)) : rest };
+    // Emptied, the box holds none of the words that came back.
+    const { text, question, unsent } = { text: "", ...was, ...(change.text === "" ? { unsent: undefined } : {}), ...change };
+    return { replyDrafts: text || question || unsent ? Object.fromEntries([...Object.entries(rest), [tag, { text, ...(question ? { question } : {}), ...(unsent ? { unsent } : {}) }]].slice(-REPLY_DRAFTS)) : rest };
   });
 }
 
 /** The reply `words` to `key` was taken: they leave its field, what was written after them stays. */
 export function replyTaken(key: AgentKey, words: string): void {
   const draft = usePhone.getState().replyDrafts[keyTag(key)];
-  if (draft) setReplyDraft(key, { text: draft.text.startsWith(words) ? draft.text.slice(words.length) : draft.text, question: undefined });
+  if (draft) setReplyDraft(key, { text: draft.text.startsWith(words) ? draft.text.slice(words.length) : draft.text, question: undefined, unsent: undefined });
 }
 
 /** What two boxes hold as one, `first`'s words before `then`'s. */
@@ -1376,11 +1380,11 @@ export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefi
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
-    const { text, quote, next, bots } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
+    const { text, quote, next, bots, unsent } = { ...(state.botDrafts[box] ?? NO_DRAFT), unsent: undefined, ...change };
     const drafts = { ...state.botDrafts };
     // The bots picked with `@` stay while there are words to hold their names; the send reads which still do (`pickedBots`).
     const picked = text && bots?.length ? { bots } : {};
-    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked };
+    if (text || quote || next || unsent) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked, ...(unsent ? { unsent } : {}) };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });

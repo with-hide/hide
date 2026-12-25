@@ -79,7 +79,7 @@ it("sends the edited words under a new key once the computer says the first pres
   setBotDraft(start, { text: "Draft the notes, short" });
   press(START);
   answer({ ok: false, code: "busy" });
-  expect(usePhone.getState().botRefusal).toEqual({ box: start, code: "busy" });
+  expect(draftOf(start)?.unsent).toBe("busy");
   press(START);
   expect(last()).toMatchObject({ text: "", intent: first.intent });
   answer({ ok: false, code: "message_size" });
@@ -118,7 +118,31 @@ it("gives back a message not taken, its files with it, before what was written s
   answer({ ok: false, code: "busy" });
   expect(calls).toHaveLength(1);
   expect([draftOf(talk)?.text, filesOf(talk), usePhone.getState().sent]).toEqual(["첫째\n둘째\n쓰던 말", ["first.txt", "next.txt"], []]);
-  expect(usePhone.getState().botRefusal).toEqual({ box: talk, code: "busy" });
+  expect(draftOf(talk)?.unsent).toBe("busy");
+});
+
+it("keeps why a message came back with its words, wherever the phone went meanwhile, until they change", () => {
+  held();
+  const thread: BotBox = { kind: "reply", thread: 14 };
+  setBotDraft(boxKey(thread), { text: "봐 줘" });
+  press(thread);
+  openBot("deploy");
+  answer({ ok: false, code: "busy" });
+  openThread("deploy", 14);
+  expect(draftOf("thread:14")).toEqual({ text: "봐 줘", unsent: "busy" });
+  setBotDraft("thread:14", { text: "봐 주세요" });
+  expect(draftOf("thread:14")).toEqual({ text: "봐 주세요" });
+});
+
+it("lets the files of a message the page shows go when its answer never comes", () => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "이거" });
+  pick(talk, "a.txt");
+  press(TALK);
+  patch({ sent: usePhone.getState().sent.map((one) => ({ ...one, shown: true })) });
+  refuseWaitingBotCalls();
+  expect([usePhone.getState().files, usePhone.getState().sent, draftOf(talk), usePhone.getState().botRefusal]).toEqual([[], [], undefined, null]);
 });
 
 it("sends what was pressed meanwhile once the one before was taken, in the order pressed, over every box", () => {
@@ -225,7 +249,7 @@ it("sends an answer written in the conversation's box to the thread that asked, 
   press(TALK);
   expect(last()).toEqual({ thread: 43, text: "응", intent: expect.any(String) });
   answer({ ok: false, code: "busy" });
-  expect(draftOf(boxKey(TALK))).toEqual({ text: "응", quote });
+  expect(draftOf(boxKey(TALK))).toEqual({ text: "응", quote, unsent: "busy" });
   press(TALK);
   answer({ ok: true, value: { thread: 43 } });
   expect(draftOf(boxKey(TALK))).toBeUndefined();

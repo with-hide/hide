@@ -658,7 +658,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const disabled = ended || offline;
   const pending = usePhone((s) => s.pendingInput);
   const stopWaits = usePhone((s) => s.stopWaits);
-  const error = usePhone((s) => s.inputError);
+  const failed = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
@@ -682,7 +682,9 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
   const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
   const blocked = disabled || (typed ? pending !== null : place !== null && sentFull(sent, place));
-  const shown = tooLong ? inputFailure("too_long", lines) : error;
+  // Why words that were sent came back stands with them, whichever screen was open when they did.
+  const unsent = usePhone((s) => (s.detail ? s.replyDrafts[keyTag(s.detail.key)]?.unsent : undefined));
+  const shown = tooLong ? inputFailure("too_long", lines) : (failed ?? (unsent ? inputFailure(unsent, lines) : null));
   // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);

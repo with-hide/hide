@@ -113,3 +113,22 @@ test("three messages sent quickly reach the computer in their order, and one it 
   await expect(field).toHaveValue("넷\n쓰던 말");
   await expect(page.locator("[data-desk-thread-words]", { hasText: "넷" })).toHaveCount(0);
 });
+
+test("a message put in a bot's waiting line brings a reader further up back to the end, where it stands (c3)", async ({ page, relay }) => {
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').first().tap();
+  await atRest(page);
+  const [field, scroller] = [page.locator('[data-phone-bot-input="bot:hide"]'), page.locator('[data-phone-bot-room="hide"] > div.overflow-auto')];
+  relay.state.linkMs = ONE_WAY_MS;
+  await field.fill("하나");
+  await page.locator("[data-phone-bot-send]").tap();
+  await scroller.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -900, bubbles: true }));
+    element.scrollTop -= 900;
+  });
+  await expect(page.locator("[data-desk-user-words]", { hasText: "하나" })).not.toBeInViewport();
+  await field.fill("둘");
+  await page.locator("[data-phone-bot-send]").tap();
+  await expect(page.locator("[data-phone-bot-queued-sent]")).toBeInViewport({ ratio: 1 });
+});

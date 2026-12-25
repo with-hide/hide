@@ -178,7 +178,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const sending = usePhone((s) => s.botSending?.box === key);
   // A message waits for the one before it by itself; what is drawn nowhere meanwhile (`sendBot`) waits in the box.
   const busy = usePhone((s) => (box.kind === "post" ? s.botSending !== null : sentFull(s.sent, key)));
-  const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
+  const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : (s.botDrafts[key]?.unsent ?? null)));
   const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
