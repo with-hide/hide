@@ -9,6 +9,7 @@ The app follows the phone's light or dark choice, draws text a quarter larger th
 The app's own background, seen for a moment behind the keyboard and before the first screen, is the page's in its default color theme, and the page's foot rises and falls with the iPhone's keyboard on the keyboard's own curve.
 In the iOS app every screen keeps clear of the notch, the home indicator and the keyboard, and the page itself does not rubber-band or zoom.
 In a browser and a Home Screen app the page is as tall as what the keyboard leaves of the screen, so the reply bar stays above it there too, and a detail read at its bottom keeps its newest line in view above the reply bar when the keyboard comes up; one scrolled up to older lines stays where it was.
+In the Android app the page is as tall as its web view, which the app itself makes shorter for the keyboard: Chromium takes the keyboard off the visual viewport once more until the two agree, so a page that followed that stood with its box under the head for a frame (`followVisualViewport`, `web/src/mobile/viewport.ts`).
 While a field being written in has the keyboard, the page stays at its top whenever the browser moves it, before, with or after the keyboard's resize (Safari often pans a few hundred milliseconds after it), so every raise of the keyboard, the first or a later one, after a list scroll or on another agent, shows the header, the newest line and the reply bar above the keyboard, and the page is back in place when it goes down.
 Every screen scrolls in a box of its own rather than as the page (`data-phone-scroller`, `PageStack.tsx`), in the apps, a Home Screen app and a browser alike (operator decision 2026-12-24): a list bounces at its ends in the iOS app and keeps its place under another screen, and in return a browser's toolbar no longer folds away for a list, as it never did for a conversation.
 
@@ -26,7 +27,7 @@ Its title, side room, room at the foot and height are the sheet's own, the same 
 As it goes, what is under it takes a press at once, the button that opens it again included; a sheet closed as it rises, or opened again as it goes, turns from where it stands.
 
 A list's head (에이전트, 미션, PR; `ScreenHead`) stays at the top while its list goes under it: once the list is off its top the head is lower, its title smaller, and what passes under shows blurred over a line; nothing in the list moves for it.
-A page's head (`PageHead`) is two lines beside the back button, the title over one line of what the page is about, with its action at the right.
+A page's head (`PageHead`) is two lines beside the back button, the title over one line of what the page is about, with its action at the right; on a conversation's page the two lines are one press that opens the rest ([An agent's page](conversation.md#an-agents-page)).
 On a page that scrolls as one, a mission's, it is `large`: a low bar with back and the action that stays, blurred over a line once something passes under it, and under it the title in large with its line, which go up with the page; the bar then says the title small, with a turn mark that goes back up while the page asks something there.
 
 A reply field (`Composer`) lights its send in lime while there is something to send, and a press on send, ■, 🎤 or anything else in its frame leaves the cursor in the words and the phone's keyboard up.
@@ -37,7 +38,7 @@ With the phone's reduced-motion setting none of this moves: a press lights and g
 The apps answer four things with one light tap under the finger (operator decision 2026-12-24): words sent (a reply, a post, a start, a hand-over), an answer or an approval, a merge, and a sheet as a pull closes it.
 Nothing else taps, words that could not go out do not, and a browser or an app from before it stays still.
 
-Every chip on the phone, the children chip, a row's mission chip and the detail's mission and pull request chips, has the desktop chip's shape, a fill with small corners and a border only while a child asks the operator, and draws the desktop's face inside it: the mission's mark (✓ once done), `!` for the operator's turn and `k/n`, and the missions tab wears the same mission mark.
+Every chip on the phone, a row's children chip and its mission chip, has the desktop chip's shape, a fill with small corners and a border only while a child asks the operator, and draws the desktop's face inside it: the mission's mark (✓ once done), `!` for the operator's turn and `k/n`, and the missions tab wears the same mission mark.
 
 ## Moving between screens
 

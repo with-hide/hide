@@ -190,7 +190,7 @@ it("shows a permission its computer has no keys for with the command it waits on
     expect(card.querySelector("[data-phone-ask-send]")).toBeNull();
     expect(card.querySelector("[data-phone-ask-terminal-hint]")!.textContent).toBe("This agent's choices are picked in its terminal");
     await act(async () => card.querySelector<HTMLButtonElement>("[data-phone-ask-terminal]")!.click());
-    expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
+    expect(container.querySelector("[data-phone-scrollback]")).not.toBeNull();
     expect(container.querySelectorAll("[data-phone-key]")).toHaveLength(5);
     expect(container.querySelector("[data-phone-reply]")!.getAttribute("placeholder")).toBe("Send to the terminal");
     expect(inputs()).toEqual([]);
@@ -243,7 +243,7 @@ it("sends the operator to the terminal when the computer refuses a choice becaus
     expect(card.querySelector("[data-phone-ask-send]")).toBeNull();
     expect(card.querySelector<HTMLButtonElement>('[data-phone-ask-choice="deny"]')!.disabled).toBe(true);
     await act(async () => card.querySelector<HTMLButtonElement>('[data-phone-ask-terminal="refused"]')!.click());
-    expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
+    expect(container.querySelector("[data-phone-scrollback]")).not.toBeNull();
     expect(inputs()).toHaveLength(1);
   } finally {
     await unmount();

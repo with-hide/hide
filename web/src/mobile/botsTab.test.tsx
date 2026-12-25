@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
-import { freshPage, importPhoneApp, openPairing, pageRoot, onView } from "./testPage";
+import { freshPage, importPhoneApp, openHead, openPairing, pageRoot, phoneScreen, readable, onView } from "./testPage";
 import { notice } from "../../test/notices";
 
 // Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
@@ -324,7 +324,13 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean; ask_fold?: boolean; ask_fold_many?: boolean } = {}) {
+/** Presses `row` of the sheet the title of the bot's page on view opens. */
+async function pressHead(row: string) {
+  const sheet = await openHead([...document.querySelectorAll("[data-phone-bot-thread], [data-phone-bot-room]")].find(onView)!);
+  await act(async () => sheet.querySelector<HTMLElement>(row)!.click());
+}
+
+async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?: boolean; attachments?: boolean; sent_files?: boolean; spoken?: boolean; bot_approval?: boolean; bot_stop?: boolean; ask_fold?: boolean; ask_fold_many?: boolean; switch?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -1202,21 +1208,19 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     await serve({ ...BOTS, rows: [row(12, { made })] } as ServerFrame);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
-    const head = q("[data-phone-head-line]")!;
-    // `볼 것 1`, the one of its two Views not looked at, with the 볼 것 mark, then the mission and the pull request the phone holds, then the replies; nothing it does not hold.
-    expect(head.querySelector("[data-phone-thread-views]")!.textContent).toBe("To look at 1");
-    expect(head.querySelector("[data-phone-thread-views]")!.hasAttribute("data-phone-thread-views-unseen")).toBe(true);
+    // The head says the one of its two Views not looked at, and its title opens all of what its sessions made: the Views, the mission and the pull request the phone holds, then the replies; nothing it does not hold.
+    expect(q("[data-phone-head-unseen]")!.textContent).toBe("1");
+    const head = await openHead(q("[data-phone-bot-thread]")!);
+    expect(head.querySelector("[data-phone-thread-views]")!.getAttribute("aria-label")).toBe("To look at, 2, 1 not looked at yet");
     // The core sends Views alone, so 볼 것 holds every one it sent; a pull request is the PR mark's.
-    expect([...head.querySelectorAll("[data-mission-chip]")].map((one) => one.getAttribute("data-mission-chip"))).toEqual(["m7"]);
-    expect(head.querySelector('[data-mission-chip="m7"] [data-progress-cells]')).toBeNull();
-    expect(head.querySelectorAll("[data-agent-pr]")).toHaveLength(1);
-    expect(head.querySelector("[data-agent-pr]")!.textContent).toContain("3733");
+    expect([...head.querySelectorAll("[data-phone-head-mission]")].map((one) => one.getAttribute("data-phone-head-mission"))).toEqual(["m7"]);
+    expect([...head.querySelectorAll("[data-phone-head-pr]")].map((one) => one.textContent)).toEqual([expect.stringContaining("3733")]);
     expect(head.querySelector("[data-workspace-chip], [data-desk-thread-files]")).toBeNull();
     // The thread's own page reads its 볼 것 by the thread alone, which its replies draw theirs from (mission-177), and `볼 것 1` reads it
     // again and lists what it answers as an agent's 볼 것 lists it.
     const asked = () => sent().filter((message) => message.type === "thread_looks").length;
     expect(sent().filter((message) => message.type === "thread_looks")).toEqual([{ type: "thread_looks", thread: 12 }]);
-    await click("[data-phone-thread-views]");
+    await pressHead("[data-phone-thread-views]");
     expect(asked()).toBe(2);
     expect(q("[data-phone-thread-looks]")).not.toBeNull();
     await serve({ type: "looks", thread: 12, views: [{ id: "v1", kind: "doc", name: "plan.md", unseen: true, at: NOW - 5_000 }, { id: "v2", kind: "page", name: "Preview", unseen: false, at: NOW - 9_000 }], omitted: 0 });
@@ -1238,15 +1242,15 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     expect(q("[data-phone-thread-looks]")).toBeNull();
     expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("12");
     // The mission and the pull request open their phone pages.
-    await click('[data-phone-head-line] [data-mission-chip="m7"]');
+    await pressHead('[data-phone-head-mission="m7"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
     await act(async () => connection.goBack());
-    await click('[data-phone-head-line] [data-agent-pr]');
+    await pressHead("[data-phone-head-pr]");
     expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
     await act(async () => connection.goBack());
-    // A computer that sends no `made` leaves the head its one line.
+    // A computer that sends no `made` leaves the head nothing of it.
     await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
-    expect(q("[data-phone-head-line]")).toBeNull();
+    expect([q("[data-phone-head-unseen]"), (await openHead(q("[data-phone-bot-thread]")!)).querySelector("[data-phone-thread-views], [data-phone-head-mission], [data-phone-head-pr]")]).toEqual([null, null]);
   } finally {
     await unmount();
   }
@@ -1368,7 +1372,7 @@ it("opens a View of an agent's detail by its pane while a thread's 볼 것 was u
     await serve({ ...BOTS, rows: [row(12, { made: { outputs: [{ id: "v1", kind: "doc", label: "plan.md", seen: false }] } })] } as ServerFrame);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
-    await click("[data-phone-thread-views]");
+    await pressHead("[data-phone-thread-views]");
     // A tapped notification opens the agent on its 볼 것, over the thread.
     await act(async () => connection.openNoticed({ device_id: "local", pane_id: "w1:p1" }));
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "a1", kind: "doc", name: "notes.md", unseen: true, at: NOW - 5_000 }], omitted: 0 });
@@ -1392,9 +1396,9 @@ it("draws what a thread's sessions made on a thread opened outside the listed ro
     const made = { outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }], missions: ["m7"] };
     await answer({ ok: true, value: { ...page(), row: row(30, { title: "An older thread", made }) } });
     expect(q("[data-phone-thread-title]")!.textContent).toContain("An older thread");
-    const head = q("[data-phone-head-line]")!;
+    const head = await openHead(q("[data-phone-bot-thread]")!);
     expect(head.querySelector("[data-phone-thread-views]")!.getAttribute("data-phone-thread-views")).toBe("1");
-    expect(head.querySelector('[data-mission-chip="m7"]')).not.toBeNull();
+    expect(head.querySelector('[data-phone-head-mission="m7"]')).not.toBeNull();
   } finally {
     await unmount();
   }
@@ -2085,7 +2089,7 @@ it("finds words in a bot's whole conversation, lights the hit shown, and reads b
   };
   try {
     await openTalk(phone, talking(), talkPage({ more: true }));
-    await click("[data-phone-find-open]");
+    await pressHead("[data-phone-find-open]");
     await search("  ");
     const before = calls().length;
     await search("check");
@@ -2511,7 +2515,7 @@ it("names the computer beside its bot's name and sends to it while that computer
   const { q, serve, type, click, calls, answer, unmount } = phone;
   try {
     await openBuild(phone, buildLed(), [{ ...replied(4, "The disk is full."), bot: BUILD.id } as PhoneThreadPage["items"][number]]);
-    expect(q("[data-desk-thread-with]")!.textContent).toBe("Build on Mac mini");
+    expect((await openHead(q("[data-phone-bot-thread]")!)).querySelector("[data-desk-thread-with]")!.textContent).toBe("Build on Mac mini");
     expect(q("[data-desk-message-device]")!.textContent).toBe("Mac mini");
     // Its agent is set on its own computer: the bar shows it and opens nothing.
     expect(q('[data-phone-bot-box="thread:12"] [data-desk-agent-bar]')!.dataset.deskAgentBar).toBe("still");
@@ -2675,6 +2679,51 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
     expect(calls.at(-1)).toEqual({ send: { thread: 12, text: "", intent: "limit:9:codex", continue_with: "codex" } });
   } finally {
     await unmount();
+  }
+});
+
+it("folds what waits to its first question and `답하기` while the bot's box has the keyboard, opened or not, and opens it at a press", async () => {
+  const { q, serve, click, unmount } = await connect();
+  const stop = await phoneScreen();
+  try {
+    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: CHECKS })], asks: [] } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    await click("[data-desk-checks-head]");
+    const says = () => readable(q("[data-phone-over-box]")!);
+    expect(says()).toContain("Keep the old one");
+    const field = q("[data-phone-bot-input]")!;
+    await act(async () => field.focus());
+    expect(says()).toBe("Make a new signing key?+1 moreReply");
+    await click("[data-tray-unfold]");
+    expect([says().includes("Keep the old one"), document.activeElement === field]).toEqual([true, true]);
+    // Going back to the words folds it again, and `답하기` puts the question over them.
+    await act(async () => { field.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(says()).toBe("Make a new signing key?+1 moreReply");
+    await click('[data-desk-check-act="write"]');
+    expect([q("footer")!.textContent, says()]).toEqual([expect.stringContaining("Make a new signing key?"), expect.not.stringContaining("signing key")]);
+    await act(async () => field.blur());
+    // Left, the box is not given the keyboard again on the next frame.
+    await act(async () => { await new Promise((next) => requestAnimationFrame(next)); });
+    expect(q("[data-tray-unfold]")).toBeNull();
+  } finally {
+    stop();
+    await unmount();
+  }
+});
+
+it("opens a bot's find and `새 주제로 시작` from its name, and says where its conversation stands", async () => {
+  const phone = await connect(false, { find: true, switch: true });
+  try {
+    await openTalk(phone, talking());
+    const room = phone.q("[data-phone-bot-room]")!;
+    expect(room.querySelector("[data-phone-status]")!.textContent).toMatch(/^Resting·/);
+    const sheet = await openHead(room);
+    expect([...sheet.querySelectorAll("[data-slot=row-button]")].map((row) => row.textContent)).toEqual(["Find in conversation", "Start a new topic"]);
+    await act(async () => sheet.querySelector<HTMLElement>("[data-phone-head-topic]")!.click());
+    expect(phone.calls().at(-1)).toMatchObject({ call: { topic: { bot: "deploy" } } });
+  } finally {
+    await phone.unmount();
   }
 });
 

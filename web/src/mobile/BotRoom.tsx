@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { asksIn } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
-import { RoomMenu } from "../components/desk/desk-room";
 import { ResultHead } from "../components/desk/result-head";
 import { ThreadLineReads, ThreadLines, type ThreadLineActions, type ThreadLineSource } from "../components/desk/thread-lines";
 import type { RowPulls } from "../components/desk/thread-child-work";
@@ -28,8 +27,8 @@ import { usePhoneChecks } from "./botChecks";
 import { usePhoneAutomationCards } from "./botAutomations";
 import { boxKey, clearStart, pageItems, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
-import { PageHead } from "./layout";
-import { FindButton, useFinding } from "./FindBar";
+import { FindRow, rowHeadState, TalkHead, TopicRow } from "./TalkHead";
+import { useFinding } from "./FindBar";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
@@ -86,25 +85,22 @@ function Lines({ rows, draft, actions, onDraft }: { rows: readonly DeskThreadRow
 }
 
 /**
- * The room's head (drawing 14-1): the bot's face and name, and at the right the pill of its threads, the one way to them,
- * then the desktop's `⋯` with `새 주제로 시작` once the room holds a conversation, to a computer that takes it (mission-163).
+ * The room's head (drawing 14-1): the bot's face and name over where its conversation stands, and at the right the pill of its threads,
+ * the one way to them. The name opens the conversation's find and `새 주제로 시작`, once the room holds a conversation, to a computer
+ * that takes them (mission-163).
  */
-function RoomHead({ bot, find = null }: { bot: PhoneBot; /** The way to its conversation's find; none in a room with no one conversation to find in. */ find?: ReactNode }) {
+function RoomHead({ bot, row = null, onFind = null }: { bot: PhoneBot; /** Its conversation's row; none before its first message and in a room that keeps none. */ row?: PhoneThreadRow | null; onFind?: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const takes = usePhone((s) => s.switches && !outOfReach(s));
   const topic = takes && (bot.conversation ?? null) !== null;
   return (
-    <PageHead
+    <TalkHead
       back={{ label: t("common.back"), onClick: goBack, tag: "bots" }}
-      lead={<BotFace bot={bot} size="head" />}
+      lead={<BotFace bot={bot} size="line" />}
       title={bot.name}
-      action={(
-        <span className="flex items-center">
-          {find}
-          <NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />
-          {topic ? <RoomMenu size="phone" onTopic={() => startTopic(bot.id)} /> : null}
-        </span>
-      )}
+      state={rowHeadState(t, row)}
+      action={<NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />}
+      sheet={onFind || topic ? { title: bot.name, rows: (go) => <>{onFind ? <FindRow onPress={go(onFind)} /> : null}{topic ? <TopicRow onPress={go(() => startTopic(bot.id))} /> : null}</> } : null}
     />
   );
 }
@@ -191,7 +187,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   if (looksUp && number !== null) return <ThreadLooksPage thread={number} back={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
-      <RoomHead bot={bot} find={finds ? <FindButton last={false} open={finding} onPress={() => setFinding(!finding)} /> : null} />
+      <RoomHead bot={bot} row={live ?? page?.page?.row ?? null} onFind={finds ? () => setFinding(true) : null} />
       <StaleRows room={room} />
       <BotTalk
         onFindClose={finds && finding ? () => setFinding(false) : null}

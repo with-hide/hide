@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "fake-indexeddb/auto";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { LookRow, PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -85,14 +85,16 @@ it("opens on 볼 것 from the `look` row, counts what is not seen, and splits th
   const { container, serve, socket, unmount } = await openLooks();
   try {
     expect(socket.sent.find((message) => message.type === "open")).toMatchObject({ type: "open", device_id: "local", pane_id: "w1:p1" });
-    const tab = container.querySelector('[data-phone-view="looks"]')!;
-    expect(tab.getAttribute("data-state")).toBe("active");
-    // The chip has the list's own name with how many are not looked at yet, wears the mark while one is, and is lit while the list stands.
+    expect(container.querySelector("[data-phone-looks]")).not.toBeNull();
+    // The head says how many are not looked at yet, with the mark, and its title opens how many there are.
     const unseen = ROWS.filter((row) => row.unseen).length;
     expect(unseen).toBeLessThan(ROWS.length);
-    expect([tab.textContent, tab.querySelector('[role="img"]')?.getAttribute("aria-label"), tab.getAttribute("aria-pressed")]).toEqual([`To look at ${unseen}`, "Not seen yet", "true"]);
+    const says = () => container.querySelector("[data-phone-head-unseen]")?.textContent ?? null;
+    expect([says(), container.querySelector("[data-phone-head-press]")!.getAttribute("aria-label")]).toEqual([String(unseen), expect.stringContaining(`${unseen} not looked at yet`)]);
+    const row = (await openHead(container)).querySelector('[data-phone-view="looks"]')!;
+    expect(row.getAttribute("aria-label")).toBe(`To look at, ${ROWS.length}, ${unseen} not looked at yet`);
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS.map((row) => ({ ...row, unseen: false })), omitted: 0 });
-    expect([tab.textContent, tab.querySelector('[role="img"]')]).toEqual(["To look at", null]);
+    expect([says(), row.getAttribute("aria-label")]).toEqual([null, `To look at, ${ROWS.length}`]);
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS, omitted: 0 });
     expect([...container.querySelectorAll("[data-phone-look-group]")].map((group) => group.getAttribute("data-phone-look-group"))).toEqual(["unseen", "seen"]);
     expect(container.querySelector('[data-phone-look="v1"]')!.getAttribute("data-phone-look-unseen")).toBe("true");
@@ -107,11 +109,12 @@ it("opens on 볼 것 from the `look` row, counts what is not seen, and splits th
 it("has no 볼 것 tab for an agent with no open Views, and shows the conversation instead", async () => {
   const { container, serve, unmount } = await openLooks([]);
   try {
-    expect(container.querySelector('[data-phone-view="looks"]')).toBeNull();
+    const row = (await openHead(container)).querySelector('[data-phone-view="looks"]');
+    expect(row).toBeNull();
     expect(container.querySelector("[data-phone-looks]")).toBeNull();
-    // A View opened later brings the tab, and the list it is on does not move.
+    // A View opened later brings its row, and the list it is on does not move.
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS, omitted: 0 });
-    expect(container.querySelector('[data-phone-view="looks"]')).not.toBeNull();
+    expect(document.querySelector('[data-phone-head-sheet] [data-phone-view="looks"]')).not.toBeNull();
   } finally {
     await unmount();
   }
@@ -395,9 +398,8 @@ it("over 볼 것 and a View, an agent that left the list is said to be no longer
 
     // The terminal says what became of the terminal.
     await press('[data-phone-back="looks"]');
-    // The tab's trigger takes the press on its mouse-down, as a finger's tap starts.
-    await act(async () => container.querySelector('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
-    expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
+    expect(container.querySelector("[data-phone-scrollback]")).not.toBeNull();
     expect(line()!.textContent).toBe("This pane is no longer open.");
     expect(line()!.dataset.phoneAgentUnlisted).toBeUndefined();
   } finally {
@@ -632,8 +634,7 @@ describe("the tray over the conversation's reply bar", () => {
     try {
       await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
       await serve(conversation);
-      // A tab is a Radix tab, chosen on the press's mousedown.
-      await act(async () => container.querySelector('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+      await act(async () => container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.click());
       const tray = () => container.querySelector<HTMLElement>("[data-phone-over-box] [data-desk-thread-asks]")!;
       expect(tray().querySelector("[data-desk-thread-ask-words]")!.textContent).toBe("배포 전에 테스트를 다시 돌릴까요?");
       expect(tray().querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
@@ -767,7 +768,7 @@ describe("a result pressed in the conversation", () => {
   async function openTurns() {
     const phone = await openLooks(OPENED);
     await phone.serve(TURNS);
-    await act(async () => phone.container.querySelector('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await act(async () => phone.container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.click());
     return phone;
   }
 

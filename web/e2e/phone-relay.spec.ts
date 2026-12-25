@@ -5,28 +5,32 @@ import { atRest, LOOK_CHUNK, NEWER_STARTS, openSettings, pairRelay, relayTest, s
 import { serveAppHost } from "./phone-app-host";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
+import { openHead, openLooks } from "./phone-head";
 const test = relayTest;
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US" });
 
 test.describe("narrow heads", () => {
   test.use({ viewport: { width: 320, height: 700 }, hasTouch: true, isMobile: true });
 
-  // UI_BEHAVIOR.md, The phone app: the detail's title and the chips under it, the children's among them, stay in the screen on
+  // UI_BEHAVIOR.md, The phone app: the detail's title and the line under it, and what a press on them opens, stay in the screen on
   // a narrow phone (I-17), and a View's head keeps its name, what it is and its pages inside the screen however long the name (I-65).
-  test("a detail's title and chips and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
+  test("a detail's head, what its title opens and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-agent="local|a1"]').tap();
     const title = page.locator("[data-phone-detail] header h1").first();
-    const chips = page.locator("[data-phone-detail-links]");
+    const line = page.locator("[data-phone-detail] [data-phone-head-line]");
     await expect(title).toBeVisible();
-    await expect(chips).toBeVisible();
+    await expect(line).toBeVisible();
     await atRest(page);
-    const [a, b] = [await title.boundingBox(), await chips.boundingBox()];
-    const apart = a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
-    expect(apart, "the chips never sit on the title").toBe(true);
-    const childrenChip = page.locator('[data-phone-head-line] [data-phone-children-toggle="local|a1"]');
-    await expect(childrenChip).toBeVisible();
-    expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
+    // Two lines on the narrowest phone, both short of the way to the terminal at their right.
+    const other = (await page.locator('[data-phone-view="terminal"]').boundingBox())!;
+    for (const part of [title, line]) { const box = (await part.boundingBox())!; expect(box.x + box.width).toBeLessThanOrEqual(other.x); }
+    expect((await line.boundingBox())!.height).toBeLessThan(28);
+    // What its title opens is whole inside the screen.
+    const sheet = await openHead(page);
+    for (const row of await sheet.locator("h2, [data-slot=row-button]").all()) { const box = (await row.boundingBox())!; expect([box.x >= 0, box.x + box.width <= 320]).toEqual([true, true]); }
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
     // The operator's words are a bubble at the right, as in a bot's conversation, with no face, name or time (mission-184).
@@ -38,7 +42,7 @@ test.describe("narrow heads", () => {
 
     await page.locator('[data-phone-back="true"]').tap();
     await page.locator('[data-phone-agent="local|a2"]').tap();
-    await page.locator('[data-phone-view="looks"]').tap();
+    await openLooks(page);
     await page.locator("[data-phone-look]").first().tap();
     const head = page.locator("[data-phone-viewing]");
     await expect(head).toBeVisible();
@@ -571,7 +575,7 @@ try { localStorage.length; document.getElementById("storage").textContent = "sto
 try { parent.document.title; document.getElementById("parent").textContent = "parent reachable"; } catch { document.getElementById("parent").textContent = "parent isolated"; }</script></body></html>`;
   await pair(page, relay);
   await page.locator('[data-phone-agent="test-device|pane-one"]').click();
-  await page.locator('[data-phone-view="looks"]').click();
+  await openLooks(page);
   await expect(page.locator('[data-phone-look="v-html"]')).toContainText("HTML page");
   await page.locator('[data-phone-look="v-html"]').click();
   const frame = page.frameLocator("[data-phone-look-html]");
@@ -612,7 +616,7 @@ test("a large image arrives in many chunks, each confirmed in order, and draws w
   relay.state.look = { id: "v-image", kind: "image", name: "screen.bmp", mode: "image", bytes };
   await pair(page, relay);
   await page.locator('[data-phone-agent="test-device|pane-one"]').click();
-  await page.locator('[data-phone-view="looks"]').click();
+  await openLooks(page);
   await page.locator('[data-phone-look="v-image"]').click();
   const image = page.locator('[data-phone-look-state="image"] img');
   await expect(image).toBeVisible();
@@ -631,7 +635,7 @@ for (const [state, title] of [
     relay.state.look = { id: "v-doc", kind: "doc", name: "release-notes-draft.md", result: state };
     await pair(page, relay);
     await page.locator('[data-phone-agent="test-device|pane-one"]').click();
-    await page.locator('[data-phone-view="looks"]').click();
+    await openLooks(page);
     await page.locator('[data-phone-look="v-doc"]').click();
     await expect(page.locator(`[data-phone-look-state="${state}"]`)).toContainText(title);
     await expect(page.locator("[data-phone-look-retry]")).toHaveCount(0);
@@ -643,7 +647,7 @@ for (const [reason, words] of [["window_elsewhere", "It's on another computer's 
     relay.state.look = { id: "v-page", kind: "page", name: "landing", result: "page", url: "http://localhost:5173/", reason };
     await pair(page, relay);
     await page.locator('[data-phone-agent="test-device|pane-one"]').click();
-    await page.locator('[data-phone-view="looks"]').click();
+    await openLooks(page);
     await page.locator('[data-phone-look="v-page"]').click();
     const body = page.locator('[data-phone-look-state="page"]');
     await expect(body.locator("[data-phone-look-address]")).toHaveText("http://localhost:5173/");

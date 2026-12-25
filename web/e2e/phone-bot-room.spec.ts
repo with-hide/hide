@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
+import { openHead, pressHeadRow } from "./phone-head";
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -241,7 +242,7 @@ test.describe("a short screen", () => {
 // pages, and a reply's mission and automation are the desktop's chips; no 작업공간 ↗ or 파일 on the phone. The unit tests
 // (`botsTab.test.tsx`) hold what the head draws and sends; only the built page over the relay shows the View's content
 // arriving in chunks and drawn full screen at the phone's size, and finger taps reaching the presses in the head's row.
-test("a thread's head shows its Views, mission and pull request, and each opens on the phone", async ({ page, relay }) => {
+test("a thread's title opens its Views, mission and pull request, and each opens on the phone", async ({ page, relay }) => {
   relay.state.bots = true;
   relay.state.botRoom = true;
   relay.state.automations = true;
@@ -252,19 +253,21 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   // The line's own press at its start: the thread's PR mark stands after its number and takes its own taps.
   await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap({ position: { x: 4, y: 4 } });
   const thread = page.locator('[data-phone-bot-thread="42"]');
-  const made = thread.locator('[data-phone-head-line]');
+  await expect(thread.locator("[data-phone-head-unseen]")).toHaveText("1");
+  const made = await openHead(page);
   await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views", "2");
-  await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views-unseen", "true");
-  await expect(made.locator('[data-mission-chip="mission-one"]')).toBeVisible();
-  await expect(made.locator("[data-agent-pr]")).toContainText("3741");
-  await expect(made.locator("[data-workspace-chip], [data-desk-thread-files]")).toHaveCount(0);
+  await expect(made.locator('[data-phone-head-mission="mission-one"]')).toBeVisible();
+  await expect(made.locator("[data-phone-head-pr]")).toContainText("3741");
+  await screenshot(page, "phone-bot-thread-made-head");
+  await page.keyboard.press("Escape");
+  await expect(made).toHaveCount(0);
   // A reply's mission and automation are the desktop's chips, each opening its phone page.
   await expect(thread.locator('[data-desk-item="reply"] [data-mission-chip="mission-one"]')).toContainText("Ship the release");
   await expect(thread.locator('[data-desk-automation-chip="nightly"]')).toContainText("Nightly build");
   await screenshot(page, "phone-bot-thread-made");
 
   // 볼 것 N: the thread's 볼 것, then one View full screen, back to the list and back to the thread.
-  await made.locator("[data-phone-thread-views]").tap();
+  await pressHeadRow(page, "[data-phone-thread-views]");
   await expect(page.locator('[data-phone-thread-looks="42"] [data-phone-look]')).toHaveCount(2);
   await screenshot(page, "phone-bot-thread-looks");
   await page.locator('[data-phone-look="v-notes"]').tap();
@@ -276,10 +279,10 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   await expect(thread).toBeVisible();
 
   // The mission and the pull request open their phone pages.
-  await made.locator('[data-mission-chip="mission-one"]').tap();
+  await pressHeadRow(page, '[data-phone-head-mission="mission-one"]');
   await expect(page.locator('[data-phone-mission-page="mission-one"]')).toBeVisible();
   await page.locator('[data-phone-mission-page="mission-one"] [data-phone-back]').tap();
-  await made.locator("[data-agent-pr]").tap();
+  await pressHeadRow(page, "[data-phone-head-pr]");
   await expect(page.locator('[data-phone-pr-page="p1#3741"]')).toBeVisible();
   await page.locator('[data-phone-pr-page="p1#3741"] [data-phone-back]').tap();
   await thread.locator('[data-desk-automation-chip="nightly"]').tap();
@@ -425,20 +428,20 @@ test("fold a question on the phone, come back, reopen it and reply from the box 
     .toMatchObject([{ call: { send: { thread: 43, text: "둘 다 찍어 주세요" } } }]);
 });
 
-test("a computer that takes a switch starts a new topic from the room's menu and lets a thread's bar pick another agent for its next turn (mission-163)", async ({ page, relay }) => {
+test("a computer that takes a switch starts a new topic from the room's name and lets a thread's bar pick another agent for its next turn (mission-163)", async ({ page, relay }) => {
   relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
   relay.state.interfaceLanguage = "ko";
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
   const room = page.locator('[data-phone-bot-room="hide"]');
-  // A computer before it offers no menu.
+  // A computer before it offers nothing there.
   await expect(room.locator("[data-desk-message-hold]").first()).toBeVisible();
-  await expect(page.locator("[data-desk-room-more]")).toHaveCount(0);
+  await expect(room.locator("[data-phone-head-press]")).toHaveCount(0);
 
   relay.state.switch = true;
   relay.disconnect();
-  await page.locator("[data-desk-room-more]").tap();
-  await page.getByRole("menuitem", { name: "새 주제로 시작" }).tap();
+  await expect(room.locator("[data-phone-head-press]")).toBeVisible();
+  await pressHeadRow(page, "[data-phone-head-topic]");
   const divider = room.locator('[data-desk-item="topic"]');
   await expect(divider).toContainText("새 주제로 시작");
   await expect(divider).toContainText("이전 대화와 기억은 남아 있어요. 다음 메시지부터 새 주제로 답할게요.");
