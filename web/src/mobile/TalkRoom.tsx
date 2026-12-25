@@ -3,7 +3,7 @@
 // goes. Short of room all the same, opened by a press or with a long answer written, what stands over the box gives way first, down to
 // one line and scrolling inside, and the conversation only after it. The box gives nothing.
 
-import type { MouseEvent, ReactNode, Ref } from "react";
+import type { PointerEvent, ReactNode, Ref } from "react";
 import { cn } from "../lib/utils";
 import { foldOverBox } from "./viewport";
 
@@ -17,7 +17,8 @@ export function OverBox({ place, children }: { place?: Ref<HTMLDivElement>; chil
 
 /** The box itself, under one line with what stands over it. */
 export function BoxFoot({ className, children, ...data }: { className?: string; children: ReactNode } & Record<`data-${string}`, string>) {
-  // A press in the field is the person going back to the words, so what was opened over it gives its room up again.
-  const back = (event: MouseEvent) => { if (event.target instanceof Element && event.target.matches("textarea, input")) foldOverBox(); };
-  return <footer onClick={back} data-phone-box="" className={cn("phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm peer-[:not(:empty)]:border-t-0 peer-[:not(:empty)]:pt-none", className)} {...data}>{children}</footer>;
+  // A finger on the field is the person going back to the words, so what was opened over it gives its room up again. Heard as it comes
+  // down: iOS tells no click where it opens its paste menu.
+  const back = (event: PointerEvent) => { if (event.target instanceof Element && event.target.matches("textarea, input")) foldOverBox(); };
+  return <footer onPointerDown={back} data-phone-box="" className={cn("phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm peer-[:not(:empty)]:border-t-0 peer-[:not(:empty)]:pt-none", className)} {...data}>{children}</footer>;
 }

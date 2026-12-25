@@ -2695,7 +2695,8 @@ it("folds what waits to its first question and `답하기` while the bot's box h
     await click("[data-tray-unfold]");
     expect([says().includes("Keep the old one"), document.activeElement === field]).toEqual([true, true]);
     // Going back to the words folds it again, and `답하기` puts the question over them.
-    await act(async () => field.click());
+    await act(async () => { field.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(says()).toBe("Make a new signing key?+1 moreReply");
     await click('[data-desk-check-act="write"]');
     expect([q("footer")!.textContent, says()]).toEqual([expect.stringContaining("Make a new signing key?"), expect.not.stringContaining("signing key")]);
     await act(async () => field.blur());
