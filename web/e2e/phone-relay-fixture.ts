@@ -120,6 +120,7 @@ export async function startPhoneRelay(port = 0) {
   const vapid = createECDH("prime256v1"); vapid.generateKeys();
   const received: Record<string, unknown>[] = [];
   const appliedInputs: string[] = [];
+  const claimed = new Set<string>();
   const plaintext: string[] = [];
   const errors: string[] = [];
   const active = new Map<number, WebSocket>();
@@ -187,6 +188,8 @@ export async function startPhoneRelay(port = 0) {
     threadMessages: 0,
     /** Which conversation the listed agent's pane runs, as its row and its page name it; null from a computer before it. */
     session: null as string | null,
+    /** The name the hello gives the computer's memory of requests, none from a computer before it, and with it where the agent's conversation stands and what it asks. */
+    inputs: "", stand: "one", asks: "",
     /** How long the link takes one way, in milliseconds, for every message in its order. */
     linkMs: 0,
     /** What the computer does with a reply to the agent, in place of taking it at once: its answer and what it shows of the words. */
@@ -283,7 +286,7 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.answer ? { answer: true } : {}), ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.answer ? { answer: true } : {}), ...(state.inputs ? { inputs: state.inputs } : {}), ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0, machines: state.machines });
       await send(id, groups());
       await send(id, missions());
@@ -304,7 +307,8 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: state.spoken ?? [
         { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
         ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),
-      ], before: null });
+      ], before: null, ...(state.inputs ? { stand: state.stand } : {}) });
+      if (state.inputs) await send(id, { type: "ask", device_id: agent.device_id, pane_id: agent.pane_id, ask: null, asks: state.asks });
       await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
       // An HTML file the agent opened, sent as hided sends it: one document with its files folded in.
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
@@ -365,6 +369,10 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "push_state", notifications: "on" });
     } else if (data.type === "push_permission") state.notifications = data.state === "denied" ? "off" : "unasked";
     else if (data.type === "input") {
+      // A request it knows is answered from what became of it, and a question about one it does not types nothing, as hided's.
+      const known = claimed.has(String(data.request_id));
+      if (known || data.known) { await send(id, { type: "input_result", request_id: String(data.request_id), ok: known, reason: known ? null : "not_known", ...(known ? {} : { stands: data.stand === state.stand && data.asks === state.asks }) }); return; }
+      claimed.add(String(data.request_id));
       appliedInputs.push(String(data.text ?? data.key));
       // The device applied the input, but the acknowledgement never reaches the phone.
       if (state.dropInputReply) { state.offline = true; active.get(id)?.close(); return; }

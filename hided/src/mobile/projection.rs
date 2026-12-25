@@ -7,7 +7,7 @@
 use hide_core::agent_state::phone::agent_rows;
 pub use hide_core::agent_state::phone::{
     AgentKey, PhoneAgent, PhoneAutomations, PhoneBotTurns, PhoneBots, PhoneMissions, PhoneNotices,
-    PhonePrs, PhoneUsage, Projection, conversation_name, project,
+    PhonePrs, PhoneUsage, Projection, conversation_name, conversation_stand, project,
 };
 use serde_json::Value;
 

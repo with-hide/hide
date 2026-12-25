@@ -17,7 +17,7 @@ export const KEPT_MESSAGES = 30;
 /** The shape of a copy: one of another shape, a later or an earlier app's, is read as none. */
 const SHAPE = 1;
 /** A copy: a session's by the name the computer gives it, a thread's by when it began, so neither is drawn for another in its place. */
-type KeptTalk = { session: string; conversation: Conversation; /** The agent worked as it was left. */ unfinished?: true } | { began: number; page: PhoneThreadPage };
+type KeptTalk = { session: string; conversation: Conversation; /** Where it stood as it was left (`Detail.said`, `Detail.asks`), absent in a copy from before they were kept. */ said?: string | null; asks?: string; /** The agent worked as it was left. */ unfinished?: true } | { began: number; page: PhoneThreadPage };
 
 let pairing: () => KeptBy | null = () => null;
 let reads: (thread: number) => boolean = () => false;
@@ -85,7 +85,7 @@ function leaveSight(state: PhoneState): void {
   if (!talk || !words) return;
   if ("detail" in words) {
     const agent = agentOf(state.groups, words.detail.key, state.folded);
-    if (by && words.detail.session) write(by, talk, { session: words.detail.session, conversation: newestMessages(words.conversation, KEPT_MESSAGES), ...(agent && agentWorking(agent) ? { unfinished: true as const } : {}) });
+    if (by && words.detail.session) write(by, talk, { session: words.detail.session, conversation: newestMessages(words.conversation, KEPT_MESSAGES), said: words.detail.said, asks: words.detail.asks, ...(agent && agentWorking(agent) ? { unfinished: true as const } : {}) });
     const { detail } = usePhone.getState();
     if (detail && sameKey(detail.key, words.detail.key)) patch({ detail: { ...detail, seen: words.conversation.updates } });
     return;
@@ -118,7 +118,7 @@ function follow(state: PhoneState, before: PhoneState): void {
   }
   // The computer's list came while a copy stands: the pane runs another conversation than the one it is of.
   const { detail } = state;
-  if (detail?.awaits === "copy" && (state.groups !== before.groups || state.folded !== before.folded) && !runs(state, detail, detail.session)) patch({ detail: { ...detail, conversation: null, session: undefined, seen: undefined, unfinished: undefined, awaits: "held" } });
+  if (detail?.awaits === "copy" && (state.groups !== before.groups || state.folded !== before.folded) && !runs(state, detail, detail.session)) patch({ detail: { ...detail, conversation: null, session: undefined, said: undefined, seen: undefined, unfinished: undefined, awaits: "held" } });
 }
 
 /** Whether the pane of `detail` runs the conversation `session` names, as its row says. */
@@ -171,8 +171,10 @@ function land(talk: LookScope, kept: KeptTalk): void {
   const { detail } = state;
   if (!detail || !("conversation" in kept)) return;
   const { conversation, session, unfinished } = kept;
+  // A copy draws no question that waited, so words written under one are said to none.
+  const said = kept.asks === "" ? kept.said : null;
   if (detail.conversation === null) {
-    if (runs(state, detail, session)) patch({ detail: { ...detail, conversation, session, seen: conversation.updates, awaits: "copy", unfinished } });
+    if (runs(state, detail, session)) patch({ detail: { ...detail, conversation, session, said, asks: "", seen: conversation.updates, awaits: "copy", unfinished } });
   } else if (detail.conversation !== "none" && !detail.awaits && !detail.seen && !detail.fresh && detail.session === session) {
     patch({ detail: { ...detail, ...sinceSeen(conversation.updates, detail.conversation) } });
   }
@@ -222,7 +224,7 @@ export const drawsCopy = (state: PhoneState): boolean => {
 };
 
 /** An item the computer may since have settled: a question or an approval that waited as the copy was written. */
-const waits = (item: PhoneItem): boolean => (item.kind === "ask" && item.answer === null && !item.replaced) || (item.kind === "approval" && item.state === "waiting");
+export const waits = (item: PhoneItem): boolean => (item.kind === "ask" && item.answer === null && !item.replaced) || (item.kind === "approval" && item.state === "waiting");
 
 /** The items of a page as they are drawn: a copy's cards that waited are not. */
 export const drawnItems = (page: BotPage): PhoneItem[] => (page.copy ? itemsOf(page).filter((item) => !waits(item)) : itemsOf(page));

@@ -27,15 +27,16 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
+import { standsWithBox, takeOff } from "./giveBack";
 import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
 import { BoxFoot, OverBox } from "./TalkRoom";
 import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
-import { sentFull } from "./sentWords";
+import { sentFull } from "./later";
 import { outOfReach, setBotDraft, usePhone } from "./store";
-import { removeFile, retryFile, useBoxFiles } from "./uploads";
+import { retryFile, useBoxFiles } from "./uploads";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -51,6 +52,10 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
       return t("mobile.bots.refusal.unansweredFull");
     case "busy":
       return t("mobile.bots.refusal.busy");
+    case "files_gone":
+      return t("mobile.input.filesGone");
+    case "not_kept":
+      return t("mobile.input.notKept");
     case "stop_unsent":
       return t("mobile.input.stopUnsent");
     case "attachment_lost":
@@ -180,12 +185,15 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const quote = draft?.quote ?? null;
   const sending = usePhone((s) => s.botSending?.box === key);
   // A message waits for the one before it by itself; what is drawn nowhere meanwhile (`sendBot`) waits in the box.
-  const busy = usePhone((s) => (box.kind === "post" ? s.botSending !== null : sentFull(s.sent, key)));
-  const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : (s.botDrafts[key]?.unsent ?? null)));
+  const full = usePhone((s) => box.kind !== "post" && sentFull(s, key));
+  const posting = usePhone((s) => box.kind === "post" && s.botSending !== null);
+  const busy = full || posting;
+  const refused = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
   const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
   const { files, notice: fileNotice } = useBoxFiles(key);
+  const refusal = refused ?? (draft?.unsent && standsWithBox(draft.unsent, text, files) ? draft.unsent : null);
   const filesReady = files.every((file) => file.state === "ready");
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
   const picked = draft?.next ?? null;
@@ -198,7 +206,9 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const words = quote && says ? withQuote(quote, t, i18n.language, text) : text;
   const tooLong = says && !botSendFits(box, words, files.length);
   const name = agent ? agentProductName(agent) : null;
-  const notice = tooLong ? t("mobile.bots.refusal.tooLong") : refusal ? botRefusalText(refusal, agent, t) : null;
+  const notice = tooLong ? t("mobile.bots.refusal.tooLong") : full && says ? t("mobile.kept.full") : refusal ? botRefusalText(refusal, agent, t) : null;
+  // Words said in a conversation or a thread wait for the link on this phone (`later.ts`); files and another agent do not.
+  const keeps = box.kind !== "post" && box.kind !== "answer";
   const now = useMinuteClock();
   // Past its agent's limit the box still sends; another agent goes on with the message that turn was cut in.
   const limit = limitStands(stoppedAt, now) ? stoppedAt : null;
@@ -220,7 +230,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
         {quote ? <div className="pb-sm"><QuoteBand quote={quote} size="phone" onRemove={() => setBotDraft(key, { quote: undefined })} /></div> : null}
         {takesFiles ? (
           <>
-            <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
+            <ComposerFiles files={files} onRemove={takeOff} onRetry={retryFile} />
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
@@ -238,8 +248,9 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           placeholder={stuck ? t("desk.talk.blockedWrite") : quote?.asks !== undefined ? t("desk.asks.write") : placeholder}
           disabled={false}
           away={away}
+          keeps={keeps}
           lead={takesFiles ? <AttachButton disabled={away} onPick={() => pickInto(key)} /> : undefined}
-          sendDisabled={away || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
+          sendDisabled={(away && (!keeps || files.length > 0 || next !== null)) || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           trail={dictation ? <DictateButton dictation={dictation} /> : undefined}
           sendPlace={dictation?.talks && !says && !stuck && !away && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{

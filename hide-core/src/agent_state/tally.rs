@@ -374,6 +374,13 @@ pub mod phone {
         crate::engine::tokens::session_digest(session).map(short)
     }
 
+    /// Where an agent's conversation stands, as a phone compares it
+    /// (mission-186): the same digest over what its agent last said, so it
+    /// holds no word of it.
+    pub fn conversation_stand(said: &str) -> Option<String> {
+        conversation_name(said)
+    }
+
     /// The agent rows as `project` reads them: what a window is sent of each,
     /// and which conversation its pane runs (`conversation`), which a window
     /// is not sent.

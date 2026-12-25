@@ -87,8 +87,10 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// once Tailscale is ready and to notice what changed under it; otherwise to
 /// finish a removal that failed.
 const BACKGROUND_INTERVAL: Duration = Duration::from_secs(60);
-/// How many input request ids per phone are remembered to refuse a repeat.
-const REMEMBERED_INPUTS: usize = 64;
+/// How many input request ids per phone are remembered to refuse a repeat: a
+/// day of keys and replies, so the memory's name ([`Mobile::input_memory`])
+/// seldom changes under a phone that comes back.
+const REMEMBERED_INPUTS: usize = 256;
 /// Live connections one phone may hold; a newer one closes the oldest.
 const CONNECTIONS_PER_PHONE: usize = 2;
 
@@ -336,7 +338,7 @@ struct Inner {
     /// ([`Mobile::follower_active`]).
     alone_since: Option<std::time::Instant>,
     /// Input request ids each phone sent, and how each ended (PRD B27).
-    inputs: HashMap<String, VecDeque<(String, InputState)>>,
+    inputs: HashMap<String, Inputs>,
     /// Whether a pass is owed for a change no pass has read yet.
     reconcile_owed: PassOwed,
     /// The last code a phone paired with, by its `command::code_id`, and
@@ -460,6 +462,14 @@ pub enum InputState {
     /// The engine did not answer in time: it may or may not have landed, so a
     /// repeat of this id is never written again.
     Uncertain,
+}
+
+/// The input request ids one phone sent, the newest last, and how many it has
+/// ever claimed here.
+#[derive(Default)]
+struct Inputs {
+    seen: VecDeque<(String, InputState)>,
+    claimed: usize,
 }
 
 /// What a phone's input request id allows.
@@ -659,6 +669,9 @@ impl KeysLost {
 pub struct Mobile {
     config: Config,
     inner: Mutex<Inner>,
+    /// Names this process's memory of the phones' input request ids, which
+    /// begins empty with it; none where the system gave no random bytes.
+    input_memory: Option<String>,
     /// One pass of the direct door at a time, so two changes or two startup
     /// passes converge on one serve entry (`Inner::reconcile_owed` keeps the
     /// second from running at all when the first has read what it was asked
@@ -838,6 +851,7 @@ impl Mobile {
                 paired_notices: VecDeque::new(),
                 machines: Vec::new(),
             }),
+            input_memory: crate::attachments::random_id(),
             config,
             reconcile_lock: tokio::sync::Mutex::new(()),
             door: direct::Door::default(),
@@ -2551,6 +2565,7 @@ impl Mobile {
         self.lock()
             .inputs
             .get(phone_id)?
+            .seen
             .iter()
             .find(|(id, _)| id == request_id)
             .map(|(_, state)| *state)
@@ -2560,22 +2575,40 @@ impl Mobile {
     /// repeat on this or another socket of the phone never writes it twice.
     pub fn reserve_input(&self, phone_id: &str, request_id: &str) -> Reservation {
         let mut inner = self.lock();
-        let seen = inner.inputs.entry(phone_id.to_owned()).or_default();
-        if let Some((_, state)) = seen.iter().find(|(id, _)| id == request_id) {
+        let inputs = inner.inputs.entry(phone_id.to_owned()).or_default();
+        if let Some((_, state)) = inputs.seen.iter().find(|(id, _)| id == request_id) {
             return Reservation::Seen(*state);
         }
-        if seen.len() >= REMEMBERED_INPUTS {
-            seen.pop_front();
+        if inputs.seen.len() >= REMEMBERED_INPUTS {
+            inputs.seen.pop_front();
         }
-        seen.push_back((request_id.to_owned(), InputState::InFlight));
+        inputs.claimed += 1;
+        inputs
+            .seen
+            .push_back((request_id.to_owned(), InputState::InFlight));
         Reservation::Write
+    }
+
+    /// The name of what is remembered of `phone_id`'s input request ids, said
+    /// in its hello (`inputs`): while it is the same, every id claimed since
+    /// it was said is still remembered, so an id unknown here was never
+    /// written. It changes with the process, which forgets them all, and once
+    /// in `REMEMBERED_INPUTS` claims, before an id claimed under it is let go.
+    pub fn input_memory(&self, phone_id: &str) -> Option<String> {
+        let claimed = self
+            .lock()
+            .inputs
+            .get(phone_id)
+            .map_or(0, |inputs| inputs.claimed);
+        let memory = self.input_memory.as_ref()?;
+        Some(format!("{memory}.{}", claimed / REMEMBERED_INPUTS))
     }
 
     /// Settles a reserved id; `None` forgets it (nothing was written, so the
     /// phone may send it again).
     pub fn settle_input(&self, phone_id: &str, request_id: &str, state: Option<InputState>) {
         let mut inner = self.lock();
-        let Some(seen) = inner.inputs.get_mut(phone_id) else {
+        let Some(Inputs { seen, .. }) = inner.inputs.get_mut(phone_id) else {
             return;
         };
         match state {

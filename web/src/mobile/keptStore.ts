@@ -37,7 +37,7 @@ type LookHead = { id: string; room: string; scope: string; at: number; bytes: nu
 type TalkHead = Omit<LookHead, "head" | "scope"> & { talk: true };
 type Head = LookHead | TalkHead;
 type Body = { id: string; body: Sealed };
-/** One frame of a computer's last list, or a box's words (`keptBoxes.ts`); `id` is the keyed hash of its type. */
+/** One frame of a computer's last list, a box's words or a message that waits (`keptBoxes.ts`); `id` is the keyed hash of its type. */
 type List = { id: string; room: string; at: number; list: Sealed };
 type Keys = { seal: CryptoKey; name: CryptoKey };
 
@@ -334,9 +334,8 @@ export function listKept(by: KeptBy): Promise<KeptRow[]> {
 const readHeads = async (): Promise<Head[]> =>
   (await within<Head[]>("readonly", (heads, _bodies, answer) => { heads.getAll().onsuccess = (event) => answer((event.target as IDBRequest<Head[]>).result); })) ?? [];
 
-/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it; one with no `text` is kept no more. True once that is on the phone. */
-export function keepList(by: KeptBy, frames: readonly { type: string; text: string | null }[]): Promise<boolean> {
-  const at = Date.now();
+/** Keeps each frame of a computer's list under its type, sealed, in place of the one before it; one with no `text` is kept no more. Its age counts from `at`. True once that is on the phone. */
+export function keepList(by: KeptBy, frames: readonly { type: string; text: string | null }[], at = Date.now()): Promise<boolean> {
   return inTurn(async () => {
     if (ended.has(by.room)) return false;
     const keys = await keysOf(by);

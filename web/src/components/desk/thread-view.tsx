@@ -35,7 +35,7 @@ import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, typ
 import { splitSessionAnswer } from "../../deskQuote";
 import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
-import { RING_BESIDE, SendingRing } from "../conversation/sending-ring";
+import { onItsWay, RING_BESIDE, SendingRing, SentChoiceRow } from "../conversation/sending-ring";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { PHONE_REACH, RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
@@ -204,13 +204,14 @@ function UserLine({ line, mine, found = null, device, pressOf, size }: { line: E
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   return (
     <div className={cn(MESSAGE_COLUMN, size === "phone" && mine ? cn(MINE_WIDTH, "items-end gap-xs") : "gap-xxs", line.sending !== undefined && "relative")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
-      {line.sending === undefined ? null : <SendingRing on={line.sending} className={RING_BESIDE} />}
+      {line.sending === undefined ? null : <SendingRing on={onItsWay(line.sending)} className={RING_BESIDE} />}
       {answers ? <QuoteBlock quote={answers} /> : null}
       {shown ? (
         <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
       <SentAttachments files={files} size={size === "phone" ? "phone" : undefined} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
+      {typeof line.sending === "object" ? <SentChoiceRow choice={line.sending} /> : null}
     </div>
   );
 }

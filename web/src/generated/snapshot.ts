@@ -10194,6 +10194,14 @@ export interface DeskThreadRow {
    */
   reconnecting?: DeskReconnecting;
   /**
+   * Where its conversation stands (`ThreadLine::stand`): it moves when
+   * something is said or asked in it and for nothing else, which a phone
+   * compares before words said with no link go by themselves
+   * (mission-186). Empty while the core does not know it, and from a core
+   * before it.
+   */
+  stand?: string;
+  /**
    * Moves on every change of the thread, so a window holding it reads it
    * again.
    */

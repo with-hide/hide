@@ -225,6 +225,9 @@ export type Detail = {
    * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
    */
   awaits?: "held" | "copy" | "view";
+  /** Where the words that stand end, as the computer named it with them, and what its agent asked with the card that stands: what words said now are said to (`SentMessage.stood`). A copy's as it was left; null and absent where it is not known. */
+  said?: string | null;
+  asks?: string;
   /** The agent worked as the copy that stands was left, so its last turn is drawn as it stood then. */
   unfinished?: true;
   /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
@@ -403,6 +406,11 @@ export type PhoneState = {
   sentFiles: boolean;
   /** Whether the open computer takes another agent for a Hide Bot thread's next turn and `새 주제로 시작` (`switch` in its hello on this page, mission-163); false until it says so, so a computer before it keeps a thread's agent fixed and no room menu. */
   switches: boolean;
+  /**
+   * The computer's memory of the requests this phone sent, by name (`inputs` in its hello): under the same name it still knows every one
+   * sent since it was said; null from a computer that names none.
+   */
+  inputs: string | null;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
   /**
@@ -613,6 +621,7 @@ const initial: PhoneState = {
   askFoldsMany: false,
   sessionAskFolds: false,
   queues: false,
+  inputs: null,
   terminalKeys: false,
   terminalChords: false,
   finds: false,
@@ -767,6 +776,7 @@ export function applyFrame(frame: ServerFrame): void {
         askFoldsMany: frame.ask_fold_many === true,
         sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
+        inputs: typeof frame.inputs === "string" ? frame.inputs : null,
         terminalKeys: frame.terminal_keys === true,
         terminalChords: frame.terminal_chords === true,
         finds: frame.find === true,
@@ -917,7 +927,9 @@ export function applyFrame(frame: ServerFrame): void {
       const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, unfinished: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       // In the one change: the words a record brings take the place of the ones this phone drew.
       const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
-      patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told }, sent });
+      // An older page brings none of the newest words, and one around a found word is not where they are said.
+      const said = conversation === "none" ? undefined : conversation.apart ? null : frame.mode === "older" ? detail.said : frame.stand !== undefined ? frame.stand : anew ? null : detail.said;
+      patch({ detail: { ...detail, conversation, shift, running, find, said, ...heard, ...told }, sent });
       return;
     }
     case "found": {
@@ -935,7 +947,7 @@ export function applyFrame(frame: ServerFrame): void {
       // has certainly ended lets its answer go.
       const ask = frame.ask;
       const answers = ask ? withoutEnded(state.answers, detail.key, { call: ask.call, turn: Number(ask.turn) }) : state.answers;
-      patch({ detail: { ...detail, ask }, answers });
+      patch({ detail: { ...detail, ask, asks: frame.asks }, answers });
       return;
     }
     case "looks": {

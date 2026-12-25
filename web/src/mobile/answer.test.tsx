@@ -94,6 +94,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("opens the detail again once the list names an agent its open was answered gone for, and never while it does not", async () => {
+  const { field, socket, serve, unmount } = await openDetail({ answer: true });
+  try {
+    const opens = () => socket.sent.filter((message) => message.type === "open").length;
+    const list = (...rows: PhoneAgent[]) => serve({ type: "agents", groups: rows.map((row) => ({ group: "seen" as const, count: 1, rows: [{ kind: "agent" as const, ...row }] })), devices: [], interface_language: "en", color_theme: null });
+    const first = opens();
+    // A Hide that just started: its panes are not read yet.
+    await list();
+    await serve({ type: "rows", device_id: "local", pane_id: "w1:p1", state: "gone" });
+    await list(agent({ pane_id: "w1:p2", root_pane_id: "w1:p2" }));
+    expect([opens() - first, field().disabled]).toEqual([0, true]);
+    await list(agent());
+    await list(agent());
+    expect([opens() - first, field().disabled]).toEqual([1, false]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("sends a reply of several lines as one input to a computer that answers, and refuses one past a phone message before it leaves", async () => {
   const { container, field, type, submit, inputs, send, unmount } = await openDetail({ answer: true });
   try {
@@ -515,7 +534,7 @@ it("times the owl as before for a Mac that sends no turn", async () => {
   }
 });
 
-it("keeps the field being written in while the computer is out of reach, its send alone off, and switches it off once it is left", async () => {
+it("keeps the conversation's field and its send on while the computer is out of reach, and over the terminal switches the send off at once and the field once it is left", async () => {
   const { container, field, type, unmount } = await openDetail({ answer: true });
   // Only a field in the document takes the focus.
   document.body.append(container);
@@ -527,16 +546,23 @@ it("keeps the field being written in while the computer is out of reach, its sen
     await act(async () => patch({ connected: false, away: "reconnecting" }));
     // Switched off, it would lose the focus, and the phone's keyboard with it.
     expect([field() === reply, reply.disabled, document.activeElement === reply]).toEqual([true, false, true]);
-    expect((container.querySelector("[data-phone-send]") as HTMLButtonElement).disabled).toBe(true);
+    const send = () => container.querySelector("[data-phone-send]") as HTMLButtonElement;
+    expect(send().disabled).toBe(false);
     await act(async () => reply.blur());
-    expect(reply.disabled).toBe(true);
+    expect(reply.disabled).toBe(false);
     await act(async () => patch({ connected: true }));
-    expect([reply.disabled, reply.value]).toEqual([false, "half a reply"]);
     // On the terminal, whose field stays as the agent goes: it left the list under the reply and is back with the computer out of
     // reach. The browser took the focus as the field went off, so nobody writes in it any more.
     const { setTab } = await import("./connection");
     await act(async () => setTab("terminal"));
     const here = field();
+    await act(async () => here.focus());
+    await act(async () => patch({ connected: false }));
+    expect([here.disabled, send().disabled]).toEqual([false, true]);
+    await act(async () => here.blur());
+    expect(here.disabled).toBe(true);
+    await act(async () => patch({ connected: true }));
+    expect([here.disabled, here.value]).toEqual([false, "half a reply"]);
     await act(async () => here.focus());
     const { groups } = (await import("./store")).usePhone.getState();
     await act(async () => patch({ groups: [] }));

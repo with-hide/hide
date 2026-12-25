@@ -1040,6 +1040,7 @@ fn desk_thread_row() -> DeskThreadRow {
         talk: Some(desk_thread_talk()),
         device_bots: vec![desk_device_bot()],
         reconnecting: Some(desk_reconnecting()),
+        stand: text("stand"),
         rev: 1,
     }
 }

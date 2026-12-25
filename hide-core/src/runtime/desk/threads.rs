@@ -533,7 +533,12 @@ impl Threads {
         // The line's question and the body's answers settle as one
         // (`ThreadLine::settle_ask`), whatever a stop left between their
         // writes, and a turn whose index was never written is cut.
-        let settled = line.settle_ask(&mut body) | line.settle_read(&mut body);
+        let mut settled = line.settle_ask(&mut body) | line.settle_read(&mut body);
+        // An index from before the line said where it stands.
+        if line.said.is_none() {
+            line.summarize(&body);
+            settled = true;
+        }
         let number = body.number;
         self.bodies.insert(number, body);
         if settled {
@@ -2291,6 +2296,20 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
+            stand: match ask.map(|(ask, _)| ask) {
+                // What a session or a mission of the thread asks stands over
+                // its box too; what Hide AI read into the last reply is
+                // that reply's.
+                Some(ask)
+                    if matches!(
+                        ask.ask,
+                        DeskThreadAskKind::Session { .. } | DeskThreadAskKind::Mission { .. }
+                    ) =>
+                {
+                    format!("{}/{}", line.stand(), ask.id)
+                }
+                _ => line.stand(),
+            },
             rev: self.desk.threads.rev(line.number),
             lead: line.lead.clone(),
             participants: self.desk_thread_participants(line, facts, state),
@@ -4035,6 +4054,7 @@ mod tests {
             last_reply_to_read: None,
             last_reply_at_ms: None,
             last_reply_cut: false,
+            said: None,
             seen: 0,
             run_read: 0,
             bot_told: 0,

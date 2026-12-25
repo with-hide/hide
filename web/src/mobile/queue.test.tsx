@@ -281,7 +281,7 @@ it("sends the words written meanwhile in their order, each once the one before w
   await unmount();
 });
 
-it.each([["refused", "asleep"], ["lost with its link", null]])("keeps why words were %s, and their files, for the agent they were written to while another screen is open, and what waited behind them", async (_, reason) => {
+it("keeps why words were refused, and their files, for the agent they were written to while another screen is open, and what waited behind them", async () => {
   const { container, socket, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, attachments: true });
   const connection = await import("./connection");
   const uploads = await import("./uploads");
@@ -293,8 +293,7 @@ it.each([["refused", "asleep"], ["lost with its link", null]])("keeps why words 
     await act(async () => send().click());
   }
   await act(async () => connection.closeDetail());
-  if (reason) await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason });
-  else await act(async () => socket.onclose?.());
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason: "asleep" });
   const store = await import("./store");
   expect(store.usePhone.getState().files.map((file) => file.box)).toEqual(["agent:local|w1:p1"]);
   await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
@@ -389,6 +388,97 @@ it("puts a reply to an agent at work in the waiting line from the press, and fol
   await act(async () => send().click());
   await serve({ type: "input_result", request_id: inputs()[1]!.request_id as string, ok: true, reason: null });
   expect([waits().length, bubbles(container).at(-1)]).toEqual([2, ["하나 더", "false"]]);
+  await unmount();
+});
+
+// What `later.test.ts` holds of when words go, as the screen says it: the ring while they wait for the link, then the two buttons.
+it("draws words said with no link with their ring, and under ones that wait for the person 보내기 and 되돌리기", async () => {
+  const rests = agent({ session: "s1", changed_at_unix_ms: 1_000 });
+  const { container, socket, serve, type, send, field, unmount } = await openDetail({ answer: true, inputs: "run-1" }, rests);
+  await serve({ ...talks(ASKED), session: "s1" } as ServerFrame);
+  await act(async () => socket.onclose?.());
+  await type("간단한 쪽으로요");
+  expect(send().disabled).toBe(false);
+  await act(async () => send().click());
+  expect([field().value, bubbles(container).at(-1), container.querySelector("[data-sent-asks]")]).toEqual(["", ["간단한 쪽으로요", "true"], null]);
+  const { usePhone, patch } = await import("./store");
+  const { sent } = usePhone.getState();
+  const asks = (over: object) => act(async () => patch({ sent: sent.map((one) => ({ ...one, state: "asks" as const, ...over })) }));
+  await asks({});
+  const button = (name: string) => container.querySelector<HTMLButtonElement>(`[data-sent-asks] [data-sent-${name}]`)!;
+  // With no link there is nothing to send them over; they can come back.
+  expect([bubbles(container).at(-1), button("send").textContent, button("send").disabled, button("back").textContent]).toEqual([["간단한 쪽으로요", "false"], "Send", true, "Take back"]);
+  expect(container.querySelector("[data-sent-asks]")!.textContent).not.toContain("arrived");
+  await asks({ wrote: "run-0" });
+  expect(container.querySelector('[data-sent-asks="unsure"]')!.textContent).toContain("May already have arrived");
+  await act(async () => button("back").click());
+  expect([field().value, bubbles(container).length]).toEqual(["간단한 쪽으로요", 1]);
+  await unmount();
+});
+
+it("says that too many messages wait where one more is written, and sends none", async () => {
+  const { container, socket, serve, type, send, unmount } = await openDetail({ answer: true });
+  await serve(talks(ASKED));
+  await act(async () => socket.onclose?.());
+  for (let at = 1; at <= 8; at += 1) {
+    await type(`${at}`);
+    await act(async () => send().click());
+  }
+  expect(container.querySelector("[data-phone-input-error]")).toBeNull();
+  await type("아홉째");
+  expect([send().disabled, container.querySelector("[data-phone-input-error]")?.textContent]).toEqual([true, "Too many messages are waiting to go. Once one is sent or taken back, you can send more."]);
+  await unmount();
+});
+
+it("forgets why files came back once they are in again, or taken off a bar with no words", async () => {
+  const { container, socket, serve, send, inputs, unmount } = await openDetail({ answer: true, attachments: true });
+  const uploads = await import("./uploads");
+  await serve(talks(ASKED));
+  const stages = () => socket.sent.filter((one) => one.type === "attach_begin").map((one) => String(one.stage));
+  const line = () => container.querySelector("[data-phone-input-error]")?.textContent ?? null;
+  await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "shot.txt", "file")!, { name: "shot.txt", bytes: new Uint8Array(3), kind: "file", thumb: null }));
+  const refused = async (reason: string) => {
+    await serve({ type: "attach_ack", stage: stages().at(-1)!, done: true });
+    await act(async () => send().click());
+    await serve({ type: "input_result", request_id: inputs().at(-1)!.request_id as string, ok: false, reason });
+  };
+  await refused("attachment_lost");
+  expect(line()).toContain("uploading");
+  await serve({ type: "attach_ack", stage: stages().at(-1)!, done: true });
+  expect(line()).toBeNull();
+  await refused("asleep");
+  expect(line()).not.toBeNull();
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-attach-remove]")!.click());
+  expect(line()).toBeNull();
+  await unmount();
+});
+
+it("lets the files that came back for an agent go with its pane, or with the reply they came back with", async () => {
+  const { socket, serve, type, send, inputs, unmount } = await openDetail({ answer: true, attachments: true });
+  const connection = await import("./connection");
+  const uploads = await import("./uploads");
+  const store = await import("./store");
+  const list = (...rows: PhoneAgent[]) => serve({ type: "agents", groups: [{ group: "seen", count: rows.length, rows: rows.map((row) => ({ kind: "agent" as const, ...row })) }], devices: [], interface_language: "en", color_theme: null });
+  const files = () => store.usePhone.getState().files.map((file) => file.box);
+  const comesBack = async () => {
+    await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
+    await serve(talks(ASKED));
+    await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "shot.txt", "file")!, { name: "shot.txt", bytes: new Uint8Array(3), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: String(socket.sent.findLast((one) => one.type === "attach_begin")!.stage), done: true });
+    await type("이거");
+    await act(async () => send().click());
+    await act(async () => connection.closeDetail());
+    await serve({ type: "input_result", request_id: inputs().at(-1)!.request_id as string, ok: false, reason: "asleep" });
+    expect(files()).toEqual(["agent:local|w1:p1"]);
+  };
+  await comesBack();
+  await list(agent({ pane_id: "w1:p2", root_pane_id: "w1:p2" }));
+  expect(files()).toEqual([]);
+  await list(agent());
+  await act(async () => store.setReplyDraft({ device_id: "local", pane_id: "w1:p1" }, { text: "" }));
+  await comesBack();
+  await act(async () => { for (let at = 0; at < store.REPLY_DRAFTS; at += 1) store.setReplyDraft({ device_id: "local", pane_id: `other-${at}` }, { text: "쓰던 말" }); });
+  expect(files()).toEqual([]);
   await unmount();
 });
 

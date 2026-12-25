@@ -2,7 +2,7 @@
 // where the record stood at the press.
 import { expect, it } from "vitest";
 import type { Conversation, PhoneThreadPage } from "./protocol";
-import { agentPlace, botPlace, botShown, changed, queueShown, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
+import { agentPlace, botPlace, botShown, changed, isCommand, queueShown, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import type { BotPage, Detail } from "./store";
 
 const KEY = { device_id: "local", pane_id: "p1" };
@@ -18,7 +18,7 @@ const BEFORE: Line[] = [[1, "you", "좋아요"], [2, "agent", "두 가지예요.
 let next = 0;
 const pressed = (text: string, conversation: Conversation | null = talk(BEFORE), more: Partial<SentMessage> = {}): SentMessage => ({
   id: (next += 1), place: agentPlace(KEY), state: "going", line: false, shown: false, text, files: [], at: 0,
-  after: sessionPlace({ conversation, queue: null } as Pick<Detail, "conversation" | "queue">, T0 + 2000), to: { kind: "agent", key: KEY, requestId: `r${next}`, draft: { text } }, ...more,
+  after: sessionPlace({ conversation, queue: null } as Pick<Detail, "conversation" | "queue">, T0 + 2000), requestId: `r${next}`, stood: null, to: { kind: "agent", key: KEY, draft: { text } }, ...more,
 });
 const reads = (sent: readonly SentMessage[], lines: readonly Line[], how: { anew?: boolean; dropFrom?: number; more?: Partial<Conversation> } = {}) =>
   sessionShown(sent, KEY, talk(lines, how.more), { anew: how.anew ?? false, dropFrom: how.dropFrom ?? null });
@@ -121,4 +121,9 @@ it("keeps every message on its way, and only the newest of those taken and never
   const going = withSent(sent, pressed("간다"));
   expect(going.filter((one) => one.state === "taken")).toHaveLength(32);
   expect([going[0]!.text, going.at(-1)!.text]).toEqual(["8", "간다"]);
+});
+
+it("takes only a slash word for a command, not a path said first", () => {
+  const words = ["/model opus", " /compact", "/mcp:tool x", "/Users/me/a.txt 봐 줘", "/tmp/x", "a /model"];
+  expect(words.map((text) => isCommand(pressed(text)))).toEqual([true, true, true, false, false, false]);
 });

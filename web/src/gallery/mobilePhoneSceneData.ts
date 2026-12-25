@@ -382,11 +382,11 @@ export function phoneConversationDetail(language: string, rail: boolean | "notic
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
 }
 
-/** Words sent from the phone in `place` that the computer does not show yet, the newest still on its way: at the end of the talk, or in its waiting line (`waits`). */
-export function phoneSent(place: string, language: string, waits: boolean): Pick<PhoneState, "sent"> {
+/** Words sent from the phone in `place` that the computer does not show yet, the newest still on its way: at the end of the talk, or in its waiting line (`waits`); all of it `later` with no link, or `asks`, the first of which may have arrived. */
+export function phoneSent(place: string, language: string, waits: boolean, kept?: "later" | "asks"): Pick<PhoneState, "sent"> {
   const ko = language === "ko";
   const words = waits ? [ko ? "테스트도 같이 돌려 줘" : "Run the tests too"] : [ko ? "좋아요, 간단한 쪽으로요" : "Good, the simple one", ko ? "끝나면 PR도 올려 줘" : "Open a PR when it is done"];
-  return { sent: words.map((text, at): SentMessage => ({ id: at + 1, place, state: at === words.length - 1 ? "going" : "taken", line: waits, shown: false, text, files: [], at: Date.now(), after: { id: null, line: 0, at: null }, to: { kind: "bot", box: { kind: "reply", thread: 0 }, draft: undefined, agent: null, begins: false, elsewhere: false } })) };
+  return { sent: words.map((text, at): SentMessage => ({ id: at + 1, requestId: `sent-${at}`, stood: null, place, state: kept ?? (at === words.length - 1 ? "going" : "taken"), ...(kept === "asks" && at === 0 ? { wrote: null } : {}), line: waits, shown: false, text, files: [], at: Date.now(), after: { id: null, line: 0, at: null }, to: { kind: "bot", box: { kind: "reply", thread: 0 }, draft: undefined, agent: null, begins: false, elsewhere: false } })) };
 }
 
 /** `groups` with every agent at work, or at rest. */

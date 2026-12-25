@@ -2530,7 +2530,7 @@ it("names the computer beside its bot's name and sends to it while that computer
     expect(q("[data-desk-drop]")!.textContent).toBe("Lost the connection to Mac mini. Its answers come over once it is back.");
     expect((q('[data-phone-bot-input="thread:12"]') as HTMLTextAreaElement).placeholder).toBe("Goes to Mac mini once it is connected");
     await click('[data-phone-bot-box="thread:12"] [data-phone-bot-send]');
-    expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Clear it" } });
+    expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Clear it", intent: expect.any(String) } });
     await answer({ ok: false, code: "desk_queued_full" });
     expect((q('[data-phone-bot-input="thread:12"]') as HTMLTextAreaElement).value).toBe("Clear it");
     expect(q("[data-phone-bot-refusal]")!.textContent).toBe("The waiting line is full");

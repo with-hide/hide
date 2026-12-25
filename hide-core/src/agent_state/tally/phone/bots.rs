@@ -425,6 +425,10 @@ pub struct PhoneThreadRow {
     pub device_bots: Vec<crate::model::DeskDeviceBot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconnecting: Option<crate::model::DeskReconnecting>,
+    /// Where its conversation stands (`DeskThreadRow::stand`); absent while
+    /// the core does not know it, so an older phone reads past it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stand: String,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
@@ -834,6 +838,7 @@ impl PhoneThreadRow {
             talk: row.talk.clone(),
             device_bots: row.device_bots.clone(),
             reconnecting: row.reconnecting.clone(),
+            stand: row.stand.clone(),
             rev: row.rev,
         }
     }
@@ -1116,6 +1121,7 @@ mod tests {
             missions: Vec::new(),
             row_missions: Vec::new(),
             child_work: Default::default(),
+            stand: "3:12/".into(),
             rev: number,
             lead: None,
             participants: Vec::new(),

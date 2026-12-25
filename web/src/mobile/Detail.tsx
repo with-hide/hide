@@ -24,7 +24,7 @@ import { AnswerBand } from "../components/desk/post-menu";
 import { sessionAnswer } from "../deskQuote";
 import { PHONE_FACE } from "./ListRows";
 import { Composer } from "./layout";
-import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendMessage, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, pressLook, readLatest, sendChoice, sendInterrupt, sendKept, sendLeftover, sendMessage, sendReply, setTab, takeKept, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { ConnectionLine } from "./OfflineText";
 import { DetailHead } from "./DetailHead";
@@ -45,11 +45,13 @@ import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
 import { drawnTalk } from "./keptTalk";
 import { firstNewLine } from "./newWords";
-import { agentPlace, drawnSent, sentFull, sentLine } from "./sentWords";
+import { standsWithBox, takeOff } from "./giveBack";
+import { agentPlace, drawnSent, isUnsure, sendingOf, sentLine } from "./sentWords";
+import { sentFull } from "./later";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
-import { removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
+import { REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
   askIdentity,
@@ -394,7 +396,8 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   // What was said here stands at the end until the record shows it; the page around a find's hit is not the end.
   const place = key ? agentPlace(key) : null;
   const sent = usePhone((s) => s.sent);
-  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map(sentLine)), [conversation.apart, sent, place]);
+  const connected = usePhone((s) => s.connected);
+  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map((one) => sentLine(one, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKept(id) : null, sends: one.files.length === 0, onBack: () => takeKept(id), unsure: isUnsure(one) }))))), [conversation.apart, sent, place, connected]);
   const lines = useMemo(() => (said.length > 0 ? [...recorded, ...said] : recorded), [recorded, said]);
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
@@ -570,10 +573,13 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const waits = useMemo(() => drawnSent(sent, place, true), [sent, place]);
   // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
   const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
-  const blocked = disabled || (typed ? pending !== null : place !== null && sentFull(sent, place));
+  const full = usePhone((s) => !typed && place !== null && sentFull(s, place));
+  // Words said in the conversation wait for the link on this phone (`later.ts`); files, and a reply about a View or to the terminal, do not.
+  const keeps = !typed && !about;
+  const blocked = ended || (offline && (!keeps || files.length > 0)) || (typed ? pending !== null : full);
   // Why words that were sent came back stands with them, whichever screen was open when they did.
   const unsent = usePhone((s) => (s.detail ? s.replyDrafts[keyTag(s.detail.key)]?.unsent : undefined));
-  const shown = tooLong ? inputFailure("too_long", lines) : (failed ?? (unsent ? inputFailure(unsent, lines) : null));
+  const shown = tooLong ? inputFailure("too_long", lines) : full && text.trim() ? inputFailure("kept_full") : (failed ?? (unsent && standsWithBox(unsent, text, files) ? inputFailure(unsent, lines) : null));
   // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);
@@ -591,7 +597,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
         {answers ? <div className="pb-sm"><AnswerBand line={answers.text} size="phone" onRemove={() => onAnswers(null)} /></div> : null}
         {takesFiles ? (
           <>
-            <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
+            <ComposerFiles files={files} onRemove={takeOff} onRetry={retryFile} />
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
@@ -609,6 +615,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           }
           disabled={ended}
           away={offline}
+          keeps={keeps}
           over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} /> } : undefined}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => pickInto(REPLY_BAR)} /> : undefined}
           trail={dictation && !ended ? <DictateButton dictation={dictation} /> : undefined}
