@@ -485,7 +485,7 @@ describe("a conversation opens on what this phone kept of it", () => {
   };
 
   it.each(["dropped", "went silent"])("counts a copy's age from when the computer was last heard, when the link %s", async (how) => {
-    const { keepTalk, readTalk, KEPT_MS } = await import("./keptStore");
+    const { readTalk, KEPT_MS } = await import("./keptStore");
     const by = { room: A, credential: "credential-a" };
     const page = await load();
     await page.greet();
