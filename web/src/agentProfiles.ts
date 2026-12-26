@@ -356,7 +356,7 @@ export function preselectedProfile(rest: SnapshotRest | null, deviceId: string, 
 export function startCatalog(rest: SnapshotRest | null, kind: AgentKind, place: { deviceId: string; workspaceId: string }, profile = preselectedProfile(rest, place.deviceId, place.workspaceId, kind)): ModelCatalog | null {
   if (kind === "terminal" || !takesModel(kind)) return null;
   const listed = listedProfiles(rest?.navigator?.devices?.find((row) => row.id === place.deviceId));
-  const row = listed?.profiles.find((one) => one.id === profile);
+  const row = copyProfile(listed, kind) ?? listed?.profiles.find((one) => one.id === profile);
   return catalogFor(rest?.status?.background_ai, kind, row ? { id: row.id, version: row.version } : null, place.deviceId === localDeviceId(rest) ? null : place.deviceId);
 }
 
