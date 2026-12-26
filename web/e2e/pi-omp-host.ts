@@ -69,9 +69,9 @@ process.stdin.on("data", (data) => {
   }
 });
 const run = {
-  // The prompt somebody typed into the pane, submitted as the host submits it.
+  // The prompt somebody typed into the pane, submitted as the host submits it, once its Enter came.
   async typed(emit) {
-    if (typed.length === 0) return { text: null };
+    while (typed.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
     const text = typed.shift();
     return { text, ...(await run.prompt(emit, { text })) };
   },

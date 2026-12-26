@@ -103,8 +103,8 @@ test("a letter's bell brings it to each resting agent as a hidden message, confi
       expect(own?.content ?? "", recipient.agent).not.toContain(body);
 
       // The bell's line, typed into the empty prompt, opens the turn whose hidden message carries the letter (B3).
-      let rung: Record<string, unknown> = {};
-      await expect.poll(async () => (rung = await recipient.send({ op: "typed" })).text, { message: `${recipient.agent} was rung`, timeout: 20_000 }).toMatch(/^🦉 .*letter · hide inbox$/u);
+      const rung = await recipient.send({ op: "typed" });
+      expect(rung.text, recipient.agent).toMatch(/^🦉 .*letter · hide inbox$/u);
       const prompted = rung.message as Hidden | null;
       expect(prompted, recipient.agent).not.toBeNull();
       expect(prompted!.customType).toBe("hide");
