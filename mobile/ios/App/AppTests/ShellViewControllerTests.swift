@@ -425,7 +425,7 @@ final class ShellViewControllerTests: XCTestCase {
         ask()
         wait(for: [heard], timeout: 30)
         let leaves = ["capacitor://localhost/p/5/?host=a", "capacitor://localhost/p/1/", "capacitor://localhost/p/6/?demo=1", "capacitor://localhost/", "capacitor://localhost/?add=1"]
-            .map { ShellViewController.isOlderPage(URL(string: $0)) }
+            .map { ShellViewController.leavesSwipeToTheApp(URL(string: $0)) }
         XCTAssertEqual(leaves, [true, true, false, false, false])
     }
 

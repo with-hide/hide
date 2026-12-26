@@ -154,15 +154,15 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         object_setClass(target, subclass)
     }
 
-    /// Whether the page at `url` is a bundle of a protocol before 6, which the app carries as it was published
-    /// (`mobile/retained-bundles.json`): it leaves the swipe from the edge to the app, and lays out its foot itself as the keyboard goes.
-    public static func isOlderPage(_ url: URL?) -> Bool {
+    /// Whether the page at `url` leaves the swipe from the edge to the app: a bundle of a protocol before the one whose
+    /// page first drew it. The app carries those as they were published (`mobile/retained-bundles.json`).
+    public static func leavesSwipeToTheApp(_ url: URL?) -> Bool {
         guard let parts = url?.pathComponents, parts.count > 2, parts[1] == "p", let bundle = Int(parts[2]) else { return false }
         return bundle < 6
     }
 
     public func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !(gesture is UIScreenEdgePanGestureRecognizer) || Self.isOlderPage(webView?.url)
+        !(gesture is UIScreenEdgePanGestureRecognizer) || Self.leavesSwipeToTheApp(webView?.url)
     }
 
     public func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
@@ -235,6 +235,8 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         guard let webView, let window = view.window, case let .foot(under, from) = riding else { return }
         riding = nil
         let page = webView.bounds
+        // A keyboard that is up and turns taller or shorter takes nothing with it.
+        guard max(page.maxY, top) == windowBounds.maxY else { return }
         // Never after updates of the screen, which sets back all that moves on it.
         let picture = { (y: CGFloat, height: CGFloat) in
             webView.resizableSnapshotView(from: CGRect(x: 0, y: y, width: page.width, height: height), afterScreenUpdates: false, withCapInsets: .zero)
