@@ -830,8 +830,9 @@ fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_m
     const PROMPT: [&str; 4] = ["rest", "working", "interrupted", "files_under_empty_prompt"];
     // The prompt still on show while something else takes the keys, which
     // another fact holds the letter for: an editor in a window of its own
-    // (the program reads no keys), omp 19's question form (the session waits
-    // for the operator), and a panel an extension draws over the screen (Pi
+    // (the program reads no keys), omp 19's question form and tool approval
+    // (the session waits for the operator), omo's first start, which asks
+    // nothing (no session is known yet), and a panel an extension draws over the screen (Pi
     // reports it; omp before 19.2 does not, `docs/install/systems.md`).
     const EDITOR: &str = "editor_in_a_window";
     const PANELS: [&str; 2] = ["extension_overlay", "overlay_after_turn"];
@@ -841,10 +842,14 @@ fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_m
         (
             "omo-5.1.193",
             AgentId::Pi,
-            [&[EDITOR][..], &PANELS].concat(),
+            [&[EDITOR, "first_run"][..], &PANELS].concat(),
         ),
         ("omp-18.7.0", AgentId::Omp, vec!["extension_overlay"]),
-        ("omp-19.4.11", AgentId::Omp, vec![EDITOR, "question"]),
+        (
+            "omp-19.4.11",
+            AgentId::Omp,
+            vec![EDITOR, "question", "tool_approval"],
+        ),
     ] {
         let composer = agent.adapter().composer.supported().unwrap();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

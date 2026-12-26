@@ -122,12 +122,12 @@ Each scene below was opened in an isolated Hide on the fake model with Pi 1.0.4 
 | The file list Tab opens under an empty prompt | stopped | empty | Goes in as one prompt; the list closes |
 | A half-written draft, the `/` and `@` lists | stopped | `not_empty` | Held until the prompt is empty |
 | `/resume`, `/model`, `/settings`, `/tree`, `/login`, Pi's `/thinking` | stopped | Pi `not_empty`, omp `not_found` | Held |
-| omp's `ask`, omo's `ask_user_question`, omp's plan approval | asking | the same, and empty under omp 19's question form, whose prompt stays on show | Held: the session waits for the operator (`awaiting_operator`, `blocked`) |
+| omp's `ask`, plan approval and tool approval, omo's `ask_user_question` | asking | the same, and empty under omp 19's question form and tool approval, whose prompt stays on show | Held: the session waits for the operator (`awaiting_operator`, `blocked`) |
 | A question, an input or an editor an extension opens, from a command or by itself after a turn | asking | the same | Held |
 | A panel an extension draws over the screen (`ctx.ui.custom` with `overlay`) | asking in Pi and omo, which report it ([Pi and omp](../agent-hooks/pi-omp.md)); stopped in omp | empty in Pi and omo, whose prompt stays on show under it; `not_found` in omp since 19.2.0, which takes its prompt away; empty in an earlier omp, which reports nothing | Held, and it goes in once the panel closes; in an omp before 19.2.0 a panel that leaves the prompt on show takes the line ([what each system supports](../INSTALL.md#what-each-system-supports)) |
 | An external editor (Ctrl+G) in the terminal, or in a window of its own | stopped | `not_found` in the terminal; empty under a window | Held: the program reads no keys (`not_ready`), so nothing is typed |
 | A turn running | working | not read | Held for the next tool result, or the rest |
-| The folder trust question, an account's first setup | asking or stopped | `not_empty` or `not_found` | Held: the start has no session yet (`session_changed`) |
+| The folder trust question, an account's first setup | asking or stopped | `not_empty` or `not_found`; empty for omo, whose first start asks nothing | Held: the start has no session yet (`session_changed`) |
 
 A prediction omp 19 draws in its empty prompt is typed over while nobody touched the pane ([Reading the composer](bell-and-composer.md#reading-the-composer)).
 omp drawn in another of its composer shapes (`composer.shape`), and Pi with an editor an extension put in its place, may show no prompt this read knows: the letter then waits as `composer_unreadable`, shown on the pane, until `hide inbox` or a prompt the read knows.
