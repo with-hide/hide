@@ -8,7 +8,7 @@
 //! card past the matcher's minimum score.
 
 use super::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The operator's words behind each active card's current text, one row per
 /// source: the card, the session, when it was said, the words' digest (a
@@ -104,6 +104,81 @@ pub(super) fn support(
         support.insert(item, tally(&said));
     }
     Ok(Some(support))
+}
+
+/// The fewest sessions the operator asked for a thing in before a session
+/// starts with it: what was said once or twice may have been about that task.
+const ASKED_SESSIONS: u64 = 3;
+
+/// What the operator keeps asking for, by the card that says the same.
+pub(super) struct Asked {
+    pub support: Support,
+    /// The one line an agent would follow to spare the operator saying it
+    /// again, as the analysis last wrote it.
+    pub line: String,
+}
+
+/// The repeated requests ([`super::repeats`]) of a Project, oldest first. A
+/// procedure, such as an automation's prompt that comes every morning, is a
+/// skill's to hold and no way of working.
+const ASKED: &str = "SELECT q.meaning,q.provider||':'||q.session_id,q.at_ms,COALESCE(q.words,q.provider||':'||q.session_id||':'||q.event_offset),ss.started_at_ms,q.line,q.item_id \
+FROM repeat_requests q LEFT JOIN session_sources ss ON ss.project_id=q.project_id AND ss.provider=q.provider AND ss.id=q.session_id \
+WHERE q.project_id=?1 AND q.procedure=0 ORDER BY q.at_ms,q.provider,q.session_id,q.event_offset";
+
+/// What the operator asked for in [`ASKED_SESSIONS`] sessions or more, by the
+/// card each request last named. A request no card says the same as is left
+/// out: only a card can be forgotten, corrected or held. A card two requests
+/// name takes the one said in more sessions. `None` once `expired`.
+pub(super) fn asked(
+    connection: &Connection,
+    project_id: &str,
+    expired: &dyn Fn() -> bool,
+) -> Result<Option<HashMap<String, Asked>>, MemoryError> {
+    #[derive(Default)]
+    struct Request {
+        said: Vec<Said>,
+        line: String,
+        card: Option<String>,
+    }
+    let mut statement = connection.prepare_cached(ASKED)?;
+    let mut rows = statement.query([project_id])?;
+    let mut requests = BTreeMap::<String, Request>::new();
+    let mut read = 0;
+    while let Some(row) = rows.next()? {
+        read += 1;
+        if read % EXPIRY_STRIDE == 0 && expired() {
+            return Ok(None);
+        }
+        let request = requests.entry(row.get(0)?).or_default();
+        request.said.push(Said {
+            session: row.get(1)?,
+            at: row.get(2)?,
+            words: row.get(3)?,
+            started: row.get(4)?,
+        });
+        request.line = row.get(5)?;
+        request.card = row.get::<_, Option<String>>(6)?.or(request.card.take());
+    }
+    let mut asked = HashMap::<String, Asked>::new();
+    for request in requests.into_values() {
+        let support = tally(&request.said);
+        let Some(card) = request.card.filter(|_| support.sessions >= ASKED_SESSIONS) else {
+            continue;
+        };
+        let more = asked
+            .get(&card)
+            .is_none_or(|held| held.support.sessions < support.sessions);
+        if more {
+            asked.insert(
+                card,
+                Asked {
+                    support,
+                    line: request.line,
+                },
+            );
+        }
+    }
+    Ok(Some(asked))
 }
 
 /// Counts each thing said once, for the session that said it first.

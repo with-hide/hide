@@ -26,10 +26,12 @@ pub(crate) const COMPARISON_TERM_LIMIT: usize = 96;
 /// A card a search lists needs one whole word, stem or alias, or two strong
 /// pieces.
 pub(crate) const MINIMUM_SCORE: f64 = 0.8;
-/// The fit a card needs to be given to a prompt: one rare word in its title
-/// or aliases, or two in its text; a word a quarter of the cards hold adds
-/// nothing, and one most cards share stays below it alone.
-pub(crate) const MINIMUM_FIT: f64 = 0.8;
+/// The fit a card needs to be given to a prompt: two rare words, one of them
+/// at least in its title or aliases; a word a quarter of the cards hold adds
+/// nothing. One rare word alone was usually a chance match: over 200 of one
+/// operator's messages this bar kept 22 of the 27 a card had helped and halved
+/// the cards that had nothing to do with them (2026-12-26).
+pub(crate) const MINIMUM_FIT: f64 = 1.5;
 /// The share of the Project's cards at or under which a word counts whole.
 const RARE_SHARE: f64 = 0.02;
 /// The share of the Project's cards from which a word counts nothing.

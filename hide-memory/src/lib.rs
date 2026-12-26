@@ -102,6 +102,9 @@ pub const HOOK_INPUT_LIMIT_BYTES: usize = 256 * 1024;
 pub const HOOK_CANDIDATE_LIMIT: usize = 60;
 /// Index lines a session start gets (D-04).
 pub const INDEX_LINE_LIMIT: usize = 20;
+/// How many of them say what the operator keeps asking for: on two past two-week
+/// spans of one Project, eight held as much of what was asked again as twenty.
+pub const INDEX_ASKED_LIMIT: usize = 8;
 /// Lines `hide memory search` answers with (B15).
 pub const SEARCH_RESULT_LIMIT: usize = 10;
 /// Cards one analysis compares new text against (D-13).

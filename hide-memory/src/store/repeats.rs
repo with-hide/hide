@@ -350,4 +350,121 @@ mod tests {
         assert!(sources.iter().all(|source| source.card == Some(preference)));
         assert_eq!(store.known_meanings("p", 10).unwrap(), ["한국어로 답하기"]);
     }
+
+    /// `asks` are what the operator asked for, each a meaning, a session, the
+    /// words' digest and whether it is a procedure, all said by the card
+    /// `target`; `vehicle` is another card the batches rest on.
+    fn ask(store: &mut MemoryStore, vehicle: u64, target: u64, asks: &[(&str, &str, &str, bool)]) {
+        for (index, (meaning, session, words, procedure)) in asks.iter().enumerate() {
+            let options = ApplyOptions {
+                repeats: vec![RepeatRequest {
+                    meaning: (*meaning).into(),
+                    scope: RepeatScope::Project,
+                    procedure: *procedure,
+                    target_id: Some(id_of(store, target)),
+                    line: format!("{meaning} 하고 묻지 않는다."),
+                    sources: vec![(7, now_ms(), Some((*words).into()))],
+                }],
+                ..ApplyOptions::default()
+            };
+            let batch = format!("{meaning}-{session}-{index}");
+            said_again(store, &batch, session, vehicle, 1, &[], &options);
+        }
+    }
+
+    #[test]
+    fn a_session_starts_with_what_the_operator_asked_for_in_three_sessions() {
+        let (_dir, mut store) = store();
+        let mut cards = [
+            "Lint first",
+            "머지 시점",
+            "Morning check",
+            "Forked",
+            "Twice",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| {
+            let batch = format!("c{index}");
+            card(
+                &mut store,
+                &batch,
+                "s0",
+                CandidateKind::Rule,
+                title,
+                now_ms(),
+            )
+        });
+        let (lint, merge, morning, forked, twice) = (
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+        );
+        drop(cards);
+        let start =
+            |store: &MemoryStore| store.retrieve(&RetrievalQuery::session_start("p")).unwrap();
+        assert!(start(&store).items.iter().all(|item| item.asked.is_none()));
+
+        ask(
+            &mut store,
+            lint,
+            merge,
+            &[
+                ("통과하면 머지", "s1", "a", false),
+                ("통과하면 머지", "s2", "b", false),
+                ("통과하면 머지", "s3", "c", false),
+            ],
+        );
+        // An automation's prompt, a message a forked session copied, and what
+        // was asked for in two sessions only.
+        ask(
+            &mut store,
+            lint,
+            morning,
+            &[
+                ("아침 점검", "s1", "d", true),
+                ("아침 점검", "s2", "e", true),
+                ("아침 점검", "s3", "f", true),
+            ],
+        );
+        ask(
+            &mut store,
+            lint,
+            forked,
+            &[
+                ("같은 말", "s1", "g", false),
+                ("같은 말", "s2", "g", false),
+                ("같은 말", "s3", "g", false),
+            ],
+        );
+        ask(
+            &mut store,
+            lint,
+            twice,
+            &[("두 번", "s1", "h", false), ("두 번", "s2", "i", false)],
+        );
+
+        let index = start(&store);
+        assert_eq!(index.items.len(), 5, "each card once");
+        assert_eq!(
+            (index.items[0].number, index.items[0].asked),
+            (merge, Some(3))
+        );
+        assert!(index.items[1..].iter().all(|item| item.asked.is_none()));
+        let context = index.context().unwrap();
+        assert!(
+            context.contains(&format!(
+                "\nm{merge} 통과하면 머지 하고 묻지 않는다. (asked for in 3 sessions)\n"
+            )),
+            "{context}"
+        );
+        assert!(!context.contains("머지 시점"), "{context}");
+
+        // Forgetting the card takes its line with it.
+        let id = id_of(&store, merge);
+        store.forget("p", &id).unwrap();
+        assert!(start(&store).items.iter().all(|item| item.asked.is_none()));
+    }
 }
