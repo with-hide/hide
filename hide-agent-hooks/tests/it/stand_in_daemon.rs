@@ -39,8 +39,9 @@ pub struct StandInDaemon {
 
 impl StandInDaemon {
     /// Serves every request with `program`, run with `envs` besides the test's
-    /// own environment, the request's pane as `HIDE_PANE_ID` and this
-    /// service's state folder as `HIDE_STATE_DIR`.
+    /// own environment, the request's pane, installation and session under
+    /// their variables' names and this service's state folder as
+    /// `HIDE_STATE_DIR`.
     #[cfg_attr(windows, allow(dead_code))]
     pub fn serve(program: &Path, envs: &[(&'static str, OsString)]) -> Self {
         Self::serve_at(None, program, envs)
@@ -239,6 +240,12 @@ impl Served {
             Some(pane) if !pane.is_empty() => command.env("HIDE_PANE_ID", pane),
             _ => command.env_remove("HIDE_PANE_ID"),
         };
+        for (name, asked) in [("HIDE_INSTALL", "install"), ("HIDE_SESSION", "session")] {
+            match request[asked].as_str() {
+                Some(said) => command.env(name, said),
+                None => command.env_remove(name),
+            };
+        }
         let Ok(mut child) = command.spawn() else {
             return None;
         };
