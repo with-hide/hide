@@ -763,6 +763,19 @@ pub fn apply_in(
             point: PullPoint::Tool | PullPoint::TurnEnd,
             ..
         } => Ok(json!(Intake::default())),
+        // An agent whose prompt hook cannot add context (Grok) gets nothing
+        // here and its letters at the turn's next hook (`gap_pull`).
+        Command::Pull {
+            prompt_digest,
+            session,
+            ..
+        } if hide_agent_adapter::adapter(&actor.kind)
+            .and_then(|row| row.prompt_hook)
+            .is_some_and(|hook| !hook.context) =>
+        {
+            note_bell_turn(ledger, actor, session.as_deref(), prompt_digest.as_deref());
+            Ok(json!(Intake::default()))
+        }
         // A bell's own turn, or any prompt of an agent no bell rings for,
         // whoever typed it: no turn of Hide's own will ever bring that one its
         // letters.
@@ -779,19 +792,6 @@ pub fn apply_in(
             // printed and flushed the letter to the agent.
             note_pull_handover(ledger, &intake, now);
             Ok(json!(intake))
-        }
-        // An agent whose prompt hook cannot add context (Grok) gets nothing
-        // here and its letters at the turn's next hook (`gap_pull`).
-        Command::Pull {
-            prompt_digest,
-            session,
-            ..
-        } if hide_agent_adapter::adapter(&actor.kind)
-            .and_then(|row| row.prompt_hook)
-            .is_some_and(|hook| !hook.context) =>
-        {
-            note_bell_turn(ledger, actor, session.as_deref(), prompt_digest.as_deref());
-            Ok(json!(Intake::default()))
         }
         Command::Pull { prompt_digest, .. } => {
             if prompt_digest.is_none() {
