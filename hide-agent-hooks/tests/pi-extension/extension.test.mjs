@@ -258,7 +258,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 17 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 18 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -306,6 +306,13 @@ function toolResult(toolCallId = "call_1") {
   return { ...sample("tool_result.bash").event, toolCallId, content: [{ type: "text", text: "RESULT" }] };
 }
 
+/** The model's message that makes the tool calls `ids`, which the host finishes before it runs them. */
+async function called(host, ...ids) {
+  const event = structuredClone(sample("message_end.assistant").event);
+  event.message.content = [{ type: "text", text: "Running." }, ...ids.map((id) => ({ type: "toolCall", id, name: "bash", arguments: {} }))];
+  await host.emit("message_end", event, context("message_end.assistant"));
+}
+
 /** The host's `message_end` for the finished tool result message of `toolCallId`, holding `content`. */
 function finished(toolCallId, content) {
   return { type: "message_end", message: { role: "toolResult", toolCallId, content } };
@@ -320,6 +327,7 @@ test("a tool result while the pane's agent works carries the letters due, confir
     confirm: { confirmed: ["letter-5"] },
   });
   await prompt(host);
+  await called(host, "call_1", "call_2");
   const result = await host.emit("tool_result", toolResult(), context("tool_result.bash"));
   const [ask] = await until("letters");
   assert.equal(ask.input.session_id, sample("tool_result.bash").ctx.sessionFile);
@@ -354,9 +362,33 @@ test("a tool result while the pane's agent works carries the letters due, confir
   await settled(host);
   assert.equal(made("confirm").length, 1);
 
+  await called(host, "call_3");
   // Once Hide took the letter the next result asks again, and a letter Hide already took is never added twice.
   assert.equal(await host.emit("tool_result", toolResult("call_3"), context("tool_result.bash")), undefined);
   await until("letters", 2);
+});
+
+// A script tool that calls other tools itself: omo 5.1.193's `eval` runs `tool.bash(...)`, whose result reaches the
+// extension under an id no message of the conversation carries (`codemode-...`), so nothing would confirm its letters.
+test("a letter rides the script tool's own result, never the result of a tool the script called", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({
+    prompt: { context: "", letters: [] },
+    letters: { context: "Hide letter letter-5 from lead (claude) [request]\nBODY-5", letters: ["letter-5"] },
+    confirm: { confirmed: ["letter-5"] },
+  });
+  await prompt(host);
+  await called(host, "call_eval");
+  assert.equal(await host.emit("tool_result", toolResult("codemode-1"), context("tool_result.bash")), undefined);
+  await settled(host);
+  assert.equal(made("letters").length, 0);
+  const result = await host.emit("tool_result", toolResult("call_eval"), context("tool_result.bash"));
+  assert.match(result.content[1].text, /letter-5/);
+  await host.emit("message_end", finished("call_eval", result.content), context("message_end.toolResult"));
+  await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant"));
+  const [confirm] = await until("confirm");
+  assert.deepEqual(confirm.input.letters, ["letter-5"]);
 });
 
 test("a tool result the host finished without Hide's text leaves its letters pending, and the next result carries them again", async () => {
@@ -368,11 +400,12 @@ test("a tool result the host finished without Hide's text leaves its letters pen
     confirm: { confirmed: ["letter-5"] },
   });
   await prompt(host);
+  await called(host, "call_1");
   const first = await host.emit("tool_result", toolResult(), context("tool_result.bash"));
   assert.equal(first.content.length, 2);
   // A later extension replaced the result: Hide's text is gone, so the model never read the letter.
   await host.emit("message_end", finished("call_1", [{ type: "text", text: "RESULT" }]), context("message_end.toolResult"));
-  await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant"));
+  await called(host, "call_2");
   await settled(host);
   assert.equal(made("confirm").length, 0);
   const again = await host.emit("tool_result", toolResult("call_2"), context("tool_result.bash"));
@@ -387,6 +420,7 @@ test("a tool result is left as it is when nothing is due, when the helper fails,
     await started(host, "");
     answer({ prompt: { context: "", letters: [] }, letters });
     await prompt(host);
+    await called(host, "call_1");
     const structured = { ...toolResult(), structuredContent: { ok: true } };
     assert.equal(await host.emit("tool_result", structured, context("tool_result.bash")), undefined, JSON.stringify(letters));
     await until("letters");
@@ -396,6 +430,7 @@ test("a tool result is left as it is when nothing is due, when the helper fails,
   await started(host, "");
   answer({ prompt: { context: "", letters: [] }, letters: { context: "BODY", letters: ["letter-6"] } });
   await prompt(host);
+  await called(host, "call_1");
   for (const ctx of [
     context("tool_result.bash", { hasUI: false, mode: "print" }),
     context("tool_result.bash", { sessionFile: null }),
@@ -619,7 +654,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 17 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 18 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -644,7 +679,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 17 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 18 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

@@ -621,7 +621,10 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         }),
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
-            marker: &[],
+            // Pi draws no glyph of its own; a program built on it, which a
+            // profile runs in its place, may (omo 5.1.193 draws `❯`,
+            // `tests/fixtures/composer/omo-5.1.193-0-empty.ansi`).
+            marker: &["❯", ""],
             under: None,
             empty: &[],
             // (`tests/fixtures/composer/pi-3-pasted.ansi`)

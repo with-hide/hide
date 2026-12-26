@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use hide_agent_adapter::composer::Region;
 use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookInstall, adapter};
 use serde_json::Value;
 
@@ -57,6 +58,16 @@ fn declarations_match_independent_support_samples() {
             "{}: a bell turn must receive letters even without a tool",
             row.id
         );
+        if let Some(composer) = row.composer.supported()
+            && let Some(bare) = composer.marker.iter().position(|glyph| glyph.is_empty())
+        {
+            assert!(
+                bare + 1 == composer.marker.len()
+                    && !matches!(composer.region, Region::Line | Region::ToBlank),
+                "{}: an empty marker takes a composer with no glyph, so it comes after every glyph, and never where the marker finds the composer",
+                row.id
+            );
+        }
         assert_eq!(
             row.bell_echo.is_some(),
             row.bell,

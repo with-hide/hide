@@ -12,9 +12,10 @@
 //! `src/plugin/helper.rs`), and it tells the helper its version, so a file
 //! another build wrote does nothing (B13).
 //!
-//! It goes only into the default agent folders, the ones the agents read
-//! their extensions from; an omp profile or a `PI_CODING_AGENT_DIR` folder gets none (PRD
-//! non-goal).
+//! It goes into the default agent folders, the ones the agents read their
+//! extensions from, and into each Hide profile's account
+//! (`docs/agent-hooks/installing.md`, Profile accounts); an omp profile or a
+//! `PI_CODING_AGENT_DIR` folder no Hide profile names gets none (PRD non-goal).
 
 use hide_agent_adapter::AgentId;
 
@@ -22,8 +23,8 @@ use crate::plugin::{Plugin, PluginFile};
 
 /// The extension's version: the marker's, and the one the extension tells the
 /// helper. Raise both when the text or the helper protocol changes.
-pub const VERSION: u32 = 17;
-const VERSION_TEXT: &str = "17";
+pub const VERSION: u32 = 18;
+const VERSION_TEXT: &str = "18";
 
 /// The marker's name, one for both files: they differ only in the agent's name.
 pub const SOURCE_NAME: &str = "hide-extension";
