@@ -154,6 +154,7 @@ Typing the bell a second time was the only way the letter had left: in the real-
 
 So the prompt stays owed to its own turn instead (`counters::owe_prompt`, `prompt_owed` in the pane's record of the session): the outer prompt hook keeps the prompt's digest when its inner hook ended before the core was asked and its answer printed, and a prompt that was asked for ends what an earlier one owed.
 The turn's next `PreToolUse` hook, or its `Stop`, whichever comes first, takes that digest and asks the core with it (`delivery::pull_owed_prompt`, a `tool` or `turn_end` pull that names the prompt), and prints what a bell's prompt pull would have: beside the tool call as `additionalContext`, or at the turn's end as `{"decision":"block","reason":<letters>}`, which has the agent go on, so that end reports the turn as working.
+Both agents record what a `Stop` hook said as a message in the user's place, Claude Code marked as its own and Codex in a `<hook_prompt …>` wrapper, and every reader takes both as injected, never as the operator's words (`hide_session`).
 The core gives such a pull the bell's letters only when the digest is the bell line of a letter still pending for that session (`mailbox::rang`), so a turn the operator opened gets no letter body, and it clears no draft, since nothing was submitted.
 The letters are confirmed as a prompt's are, and an ask that failed again leaves the prompt owed for the turn's next hook.
 A turn whose prompt hook asked in time, nearly every one, reads the pane's record and asks nothing.

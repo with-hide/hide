@@ -1013,8 +1013,9 @@ fn claude_s_image_note_shows_no_text_and_the_image_it_describes_stays_an_image()
 
 /// Codex writes its own context into the user role: the AGENTS.md
 /// instructions and the environment as the two parts of the session's first
-/// message, a note for an interrupted turn, and the environment ahead of a
-/// real prompt, as a part of its own or as the front of the prompt's. None
+/// message, a note for an interrupted turn, the environment ahead of a
+/// real prompt, as a part of its own or as the front of the prompt's, and
+/// what a `Stop` hook had it go on with. None
 /// of it is the operator's turn; the operator's own words next to it stay,
 /// and the interruption is the turn's end, one line however many records
 /// say it (the note Codex writes for the model and its `turn_aborted`).
@@ -1033,6 +1034,7 @@ fn text_codex_injects_is_not_an_operator_turn() {
         format!("# AGENTS.md instructions for {cwd}\n\n<INSTRUCTIONS>\nrules\n</INSTRUCTIONS>");
     let aborted =
         "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>";
+    let hook = "<hook_prompt hook_run_id=\"stop:7:/home/me/.codex/hooks.json\">\nrun one more pass</hook_prompt>";
     let message = |id: &str, texts: &[&str]| {
         let content = texts
             .iter()
@@ -1050,6 +1052,7 @@ fn text_codex_injects_is_not_an_operator_turn() {
         json!({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t1", "reason": "interrupted"}}),
         message("d", &[&environment, "또 해줘"]),
         message("e", &[&joined]),
+        message("f", &[hook]),
     ];
     let contents = std::iter::once(header.to_owned())
         .chain(records.iter().map(Value::to_string))
@@ -1079,8 +1082,9 @@ fn text_codex_injects_is_not_an_operator_turn() {
             ("왜 그래?".to_owned(), None),
         ]
     );
-    // a's two parts and d's environment part; e only lost the front of its.
-    assert_eq!(page.skipped.get("injected"), Some(&3));
+    // a's two parts, d's environment part and what a `Stop` hook said in f; e
+    // only lost the front of its.
+    assert_eq!(page.skipped.get("injected"), Some(&4));
     assert_eq!(page.skipped.get("turn_end_repeat"), Some(&1));
 }
 
