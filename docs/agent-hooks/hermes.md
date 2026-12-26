@@ -118,13 +118,15 @@ Usage is therefore counted from the day the plugin is on, and nothing before it,
 - The helper (`usage`) writes one line a call to `~/.hide/usage/hermes/<days since 1970>-<number>.jsonl` on the machine Hermes runs on, and the usage ledger lists and reads those files as it does another agent's session files, on a connected device too ([usage readers](../ai-providers/usage.md#local-historical-usage-readers)).
   Hide need not be running: what was written while it was closed is counted when it is open again.
 - A line is the ledger's normalized call and nothing else: its key, time, model, provider, tokens, conversation and working folder; no word of a conversation.
-  Its folder is the one Hermes names for the conversation as the hook runs (`session_cwd`), which is how a project's cost finds it; a call with none, or with a path past 4 KiB, counts in the totals and in no project.
+  Its folder is the one Hermes names for the conversation as the hook runs (`session_cwd`), which is how it is found for a project; a call with none, or with a path past 4 KiB, counts in the totals and in no project.
   A call Hermes makes in no turn, as `/compress` does, names no conversation, and counts under `unnamed`.
 - The key is made of the conversation, Hermes's id of the request and the moment it began, so a call counts once however often it is written: by a hook told twice, by two accounts or two installations of Hide, or again after a helper gave no answer.
   A branch or a resume holds an earlier conversation's messages and makes no call by that, so nothing of it is counted again.
 - The files belong to the account, not to one Hide, and are written by whichever build a running gateway loaded.
   What a line says is a promise between builds: a field may be added that older lines read without; none is removed or changes its meaning, and the key is always made the same way.
   So files two versions of Hide write at once read alike, and a plugin an update found open is heard, whatever its version.
+- It has no price: the hook gives none, and the public price table is read for one provider an agent, while Hermes goes through any, most often a router whose prices the table does not have.
+  The line keeps the provider, so a price by it can be added later without another format.
 - A counter the provider did not give (`cache_reported`, `cache_write_reported` or `prompt_reported` false, or no usage at all) marks the call incomplete, never as zero.
 - A day's file goes on in another past 4 MiB, a file stays for 45 whole days, as long as the ledger still takes a call, and all of them take 64 MiB at most: past it whole files go, the oldest first.
   A file that goes before its 45 days is recorded (cause `usage_capacity`), and calls in it are lost only if Hide had not read them by then.
