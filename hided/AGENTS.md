@@ -13,6 +13,7 @@ Do not copy those contracts here.
 
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
+| The list of pages the Overview's 모아보기 shows | topic `dashboard` (`hide dashboard add\|list\|remove`), a page by the id `list` gives it, its name `--name <name>` | `screen`, which is another machine's view, or the picture of an app's window; `page`, which is a browser View's content |
 | A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
 | What a Hide app that once ran on a machine left on its account | topic `device leftover` (`show`, `remove`), its `<device>` left out for the machine that runs Hide | `device remove`, which forgets the device; topic `app`, which is another program's window |
 | The position returned for the next search page | `--cursor <cursor>` on `thread search` | `--after`, which names an item on a thread read |

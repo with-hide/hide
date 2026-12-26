@@ -1,6 +1,6 @@
 //! The contract of the commands other tools call (`hide agent`, `ps`,
 //! `request`, `inbox`, `watch`, `mission`, `task`, `automation`, `device`, `phone`, `pane`,
-//! `bot`, `skill`, `mcp`, `checkout purpose`, `checkout remove`, `browser`, `file`, `diff`,
+//! `bot`, `skill`, `mcp`, `dashboard`, `checkout purpose`, `checkout remove`, `browser`, `file`, `diff`,
 //! `view`, `links`, `session`, `memory`): each command's words, arguments and options, where its
 //! answer sits in the line it prints, and the JSON Schema of that answer. The answers of
 //! `browser`, `file`, `diff`, `view`, `links`, `session` (but `fold-ask`) and `memory` are not
@@ -69,6 +69,7 @@ const TOPICS: &[&str] = &[
     "bot",
     "skill",
     "mcp",
+    "dashboard",
     "browser",
     "file",
     "diff",
@@ -1046,6 +1047,39 @@ const TEXT: &[Arg] = &[Arg {
 }];
 
 pub const COMMANDS: &[Spec] = &[
+    // `hide dashboard`: the pages of the Overview's 모아보기, of the caller's
+    // device.
+    store_spec(
+        &["dashboard", "add"],
+        &[Arg {
+            name: "path-or-url",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[optional("--name", Text), switch("--json")],
+        &["dashboard_page"],
+        hide_core::dashboard_command::REFUSALS,
+    ),
+    store_spec(
+        &["dashboard", "list"],
+        &[],
+        &[switch("--json")],
+        &["dashboard_list"],
+        hide_core::dashboard_command::REFUSALS,
+    ),
+    store_spec(
+        &["dashboard", "remove"],
+        &[Arg {
+            name: "id",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[switch("--json")],
+        &["dashboard_removed"],
+        hide_core::dashboard_command::REFUSALS,
+    ),
     // `hide skill` and `hide mcp`: a machine's store, as Settings › Skills
     // and MCP changes it (PRD skill-mcp-manager B31-B33). `add` and
     // `update` wait on the operator's confirm; nothing skips it.
@@ -5005,6 +5039,7 @@ const ENVELOPE_TOPICS: &[&str] = &[
     "bot",
     "skill",
     "mcp",
+    "dashboard",
     "browser",
     "file",
     "diff",
@@ -5409,6 +5444,9 @@ fn core_answers() -> Value {
     for (name, schema) in hide_core::store_command::answer_schemas() {
         map.insert(name.into(), schema);
     }
+    for (name, schema) in hide_core::dashboard_command::answer_schemas() {
+        map.insert(name.into(), schema);
+    }
     answers
 }
 
@@ -5588,6 +5626,7 @@ mod tests {
             Ok(CommandKind::Delivery(_)
                 | CommandKind::AgentSpawnBriefFile { .. }
                 | CommandKind::Mission(_)
+                | CommandKind::Dashboard(_)
                 | CommandKind::Plan(_)
                 | CommandKind::Wait(_)
                 | CommandKind::Automation(_)

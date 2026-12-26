@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::Uri;
+use hide_core::StillView;
 use hide_core::recover::lock;
 use hide_core::workspace_control::QueryResult;
 use hide_node::pane_proof::process_start;
@@ -557,33 +558,45 @@ impl BrowserControl {
         }))
     }
 
-    /// A picture of `display_id` of `source`'s checkout, taken by the window
-    /// that draws it (`BrowserViews.still` in the desktop host): what the
-    /// page draws, in front or behind another tab, as a JPEG of at most
-    /// `limit` bytes, or the host's reason it has none. Only this machine's
-    /// own window answers; a page in a node's window is `window_elsewhere`.
-    /// A still is a read of what the window drew, never a drive: its scope
-    /// names the View alone, so it loads, scripts and reads nothing
-    /// (`still_scope`). `file_pages` lets it picture a `file:` page, which a
-    /// mission node's picture of a View the core linked to the node does
-    /// (`page_stills.rs`) and the phone's page shot does not.
+    /// A picture of `display_id` of `source`'s checkout for a phone
+    /// (`page_still`). A `file:` page is refused, since what a file of this
+    /// machine draws reaches no phone this way.
     pub fn display_still(
         &self,
         source: &QueryResult,
         display_id: &str,
         limit: u64,
-        file_pages: bool,
+    ) -> Result<Result<Vec<u8>, String>, Failure> {
+        self.page_still(&still_scope(source, display_id)?, limit)
+    }
+
+    /// A picture of one View's page, taken by the window that draws it
+    /// (`BrowserViews.still` in the desktop host): what the page draws, in
+    /// front or behind another tab, as a JPEG of at most `limit` bytes, or
+    /// the host's reason it has none. Only this machine's own window answers;
+    /// a page in a node's window is `window_elsewhere`. A still is a read of
+    /// what the window drew, never a drive: `view` names the View alone, so
+    /// it loads, scripts and reads nothing. The pictures the core asks for
+    /// (`page_stills.rs`) take a `file:` page's too.
+    pub fn page_still(
+        &self,
+        view: &StillView,
+        limit: u64,
     ) -> Result<Result<Vec<u8>, String>, Failure> {
         const ELSEWHERE_STILL: Failure = (
             "window_elsewhere",
             "The page is in a window on another computer",
         );
         let _slot = self.acquire()?;
-        let scope = still_scope(source, display_id, file_pages)?;
         let host = match self.window(None)? {
             Window::Core(host) => host,
             Window::Own(_) | Window::Elsewhere(_) => return Err(ELSEWHERE_STILL),
         };
+        let scope = json!({
+            "workspace": format!("{}\0{}", view.device_id, view.checkout_path),
+            "area_id": view.area_id,
+            "display_id": view.display_id,
+        });
         Ok(
             window_bytes(&host, "/display-still", &scope, limit, unavailable())?
                 .map(|(bytes, _)| bytes),
@@ -765,7 +778,7 @@ struct Scope {
 /// it already holds or answers that it holds none. A web page is pictured
 /// for any caller; a `file:` page, a checkout's or an outside one, only with
 /// `file_pages`, else it is refused as a drive of it would be.
-fn still_scope(source: &QueryResult, display_id: &str, file_pages: bool) -> Result<Value, Failure> {
+fn still_scope(source: &QueryResult, display_id: &str) -> Result<StillView, Failure> {
     let views = source.views.as_deref().ok_or_else(unavailable)?;
     let view = views
         .iter()
@@ -777,18 +790,16 @@ fn still_scope(source: &QueryResult, display_id: &str, file_pages: bool) -> Resu
             "browser_display_missing",
             "Run hide view list and choose a browser display",
         ))?;
-    let file = view.kind == "external" || hide_platform::path::is_file_url(&view.target);
-    if file && !file_pages {
+    if view.kind == "external" || hide_platform::path::is_file_url(&view.target) {
         return Err(FILE_PAGE_PANE_ONLY);
     }
-    if !file {
-        supported_address(&view.target)?;
-    }
-    Ok(json!({
-        "workspace": format!("{}\0{}", source.context.device_id, source.context.checkout_path),
-        "area_id": view.area_id,
-        "display_id": view.view_id,
-    }))
+    supported_address(&view.target)?;
+    Ok(StillView {
+        device_id: source.context.device_id.clone(),
+        checkout_path: source.context.checkout_path.clone(),
+        area_id: view.area_id.clone(),
+        display_id: view.view_id.clone(),
+    })
 }
 
 fn scope_of(
@@ -1445,11 +1456,7 @@ mod tests {
         other.selected = false;
         source.views.as_mut().unwrap().push(other);
         // No window registered anywhere: nothing to ask.
-        assert!(
-            registry
-                .display_still(&source, "browser-a", 1024, false)
-                .is_err()
-        );
+        assert!(registry.display_still(&source, "browser-a", 1024).is_err());
 
         let (endpoint, asked) = scripted_still_window();
         registry
@@ -1460,35 +1467,23 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            registry
-                .display_still(&source, "browser-a", 1024, false)
-                .unwrap(),
+            registry.display_still(&source, "browser-a", 1024).unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );
         // A page behind another tab is asked for the same way, and the host's
         // reason it has none comes back as it was given.
         assert_eq!(
-            registry
-                .display_still(&source, "browser-b", 1024, false)
-                .unwrap(),
+            registry.display_still(&source, "browser-b", 1024).unwrap(),
             Err("not_drawn".to_owned())
         );
         // More bytes than the caller's cap is no picture.
-        assert!(
-            registry
-                .display_still(&source, "browser-a", 4, false)
-                .is_err()
-        );
+        assert!(registry.display_still(&source, "browser-a", 4).is_err());
         let asked = asked.lock().unwrap().clone();
         assert_eq!(asked[0].0, "/display-still");
         assert_eq!(asked[0].1["display_id"], "browser-a");
         assert_eq!(asked[0].1["area_id"], "area-a");
         // A display the checkout does not list is never asked about.
-        assert!(
-            registry
-                .display_still(&source, "browser-z", 1024, false)
-                .is_err()
-        );
+        assert!(registry.display_still(&source, "browser-z", 1024).is_err());
         assert_eq!(asked.len(), 3);
     }
 
@@ -1512,7 +1507,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source, "browser-a", 1024, true)
+                .page_still(
+                    &StillView {
+                        device_id: source.context.device_id.clone(),
+                        checkout_path: source.context.checkout_path.clone(),
+                        area_id: "area-a".into(),
+                        display_id: "browser-a".into(),
+                    },
+                    1024
+                )
                 .unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );
@@ -1522,7 +1525,7 @@ mod tests {
         assert_eq!(keys, ["area_id", "display_id", "workspace"], "{body}");
         assert_eq!(
             registry
-                .display_still(&source, "browser-a", 1024, false)
+                .display_still(&source, "browser-a", 1024)
                 .unwrap_err(),
             FILE_PAGE_PANE_ONLY
         );
@@ -1544,7 +1547,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source(), "browser-a", 1024, false)
+                .display_still(&source(), "browser-a", 1024)
                 .unwrap_err()
                 .0,
             "window_elsewhere"
@@ -1560,7 +1563,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source(), "browser-a", 1024, false)
+                .display_still(&source(), "browser-a", 1024)
                 .unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );

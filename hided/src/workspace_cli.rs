@@ -1076,6 +1076,31 @@ pub fn request_store(
     })
 }
 
+/// `hide dashboard`: an add converges on the page it already is, and a
+/// remove run again finds the page gone, so neither repeats anything.
+pub fn request_dashboard(
+    credential: &mut Credential,
+    command: &hide_core::dashboard_command::DashboardCommand,
+) -> Result<Value, String> {
+    let action = !matches!(
+        command,
+        hide_core::dashboard_command::DashboardCommand::List
+    );
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange_within(
+            path,
+            &reference,
+            json!({"type":"dashboard","request_id":request_id,"command":command}),
+            &request_id,
+            action,
+            TIMEOUT,
+            after,
+        )
+    })
+}
+
 /// Past the core's own wait for the machine's kit, so its reason arrives.
 const DEVICE_LEFTOVER_TIMEOUT: Duration =
     Duration::from_secs(hide_core::core_calls::DEVICE_LEFTOVER_WAIT.as_secs() + 10);

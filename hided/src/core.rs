@@ -653,6 +653,28 @@ impl CoreHandle {
         self.on_owner(move |core| core.page_still_work(seen))
     }
 
+    /// Plans `hide dashboard` (`Core::prepare_dashboard`); an add's file is
+    /// read by the caller, off the owner thread.
+    pub fn prepare_dashboard(
+        &self,
+        context: &hide_core::workspace_control::Context,
+        command: hide_core::dashboard_command::DashboardCommand,
+    ) -> Result<hide_core::dashboard_command::Prepared, hide_core::workspace_control::Refusal> {
+        let context = context.clone();
+        self.on_owner(move |core| core.prepare_dashboard(&context, command))
+            .unwrap_or(Err(hide_core::dashboard_command::UNAVAILABLE))
+    }
+
+    /// The View `ask` pictures, as its window names it, where it is now
+    /// (`Core::still_view`); none once it closed.
+    pub fn still_view(
+        &self,
+        ask: &hide_core::StillAsk,
+    ) -> Result<Option<hide_core::StillView>, String> {
+        let ask = ask.clone();
+        self.on_owner(move |core| core.still_view(&ask))
+    }
+
     /// Hands the core picture `name` of the page `ask` asked for
     /// (`Core::keep_page_still`); refused when its link is gone.
     pub fn keep_page_still(

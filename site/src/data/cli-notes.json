@@ -126,6 +126,18 @@
     "line": "Installs Hide's hooks into a profile's account folder again.",
     "example": "hide agent profile reinstall claude work"
   },
+  "dashboard add": {
+    "line": "Pins an HTML file or a web address to the Overview's Screens tab, named by --name when given. The same page added again stays one.",
+    "example": "hide dashboard add report.html --name \"Weekly report\""
+  },
+  "dashboard list": {
+    "line": "Lists the pages on the Overview's Screens tab for this machine, each with its id, where it stands and whether its server runs.",
+    "example": "hide dashboard list"
+  },
+  "dashboard remove": {
+    "line": "Takes a page off the Screens tab. Its file and its server are left as they are.",
+    "example": "hide dashboard remove page-3"
+  },
   "skill list": {
     "line": "Lists the skills in this machine's store, each with its version, whether a newer one was found, and where it is on, by skill folder.",
     "example": "hide skill list"

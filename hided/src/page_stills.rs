@@ -1,16 +1,17 @@
-//! The pictures of the pages mission nodes' workers opened (mission-136):
-//! taken when the core asks, kept in the page stills folder
+//! The pictures of the pages mission nodes' workers opened (mission-136) and
+//! of the pages the Overview's 모아보기 lists: taken when the core asks, kept in the page stills folder
 //! (`hide_kit::layout::page_stills_dir`), and read by name.
 //!
 //! The core decides which page is pictured and which pictures stay
-//! (`hide-core/src/runtime/mission_stills.rs`); this module owns the files.
+//! (`hide-core/src/runtime/mission_stills.rs`, `runtime/dashboard.rs`); this
+//! module owns the files.
 //! Its worker wakes on the core's announcements and, in this order:
 //! 1. when the names the node links keep moved, deletes every file in the
 //!    folder no link keeps (a picture replaced or dropped at a cap, one of a
 //!    mission removed or shelved, one written before a crash that no link
 //!    took), and so never a picture this round writes;
 //! 2. takes each picture asked through the one still path, the window that
-//!    draws the page (`BrowserControl::display_still`, as the phone's page
+//!    draws the page (`BrowserControl::page_still`, as the phone's page
 //!    shot does), writes it under a new random name, and hands the name to
 //!    the core, which the link keeps; a picture the core refuses (its link
 //!    gone meanwhile) is deleted at once.
@@ -26,7 +27,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hide_core::StillAsk;
-use hide_core::workspace_control::{Query, checkout_caller_id};
 use hide_platform::fs::{Access, atomic, private};
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -41,13 +41,10 @@ use crate::ending::Ending;
 /// about 100 to 300 KB for a page; one past this is not kept.
 pub const STILL_BYTES: u64 = 1024 * 1024;
 
-/// How long one picture may take, from the view list to the window's last
+/// How long one picture may take, from finding the View to the window's last
 /// byte; the window's own capture ends sooner (`STILL_WAIT_MS`), and the
 /// browser control's request within 8 s.
 const DEADLINE: Duration = Duration::from_secs(20);
-
-/// The key of the checkout caller the worker's view list runs as.
-const CALLER_KEY: &str = "stills";
 
 /// The page stills folder and the files in it.
 pub struct PageStills {
@@ -227,7 +224,7 @@ async fn run(
             if let Err(reason) = outcome {
                 hide_core::diagnostic!(json!({
                     "component": "page_stills", "kind": "page_still.not_taken",
-                    "mission": ask.mission, "node": ask.node, "view_id": ask.display_id,
+                    "of": ask.owner, "view_id": ask.display_id,
                     "reason": reason,
                 }));
             }
@@ -336,23 +333,12 @@ async fn take(
         if !control.has_window() {
             return Err("no_window".to_owned());
         }
-        let listed = core
-            .workspace_query(
-                &ask.device_id,
-                &checkout_caller_id(CALLER_KEY, &ask.checkout_path),
-                Query::ViewList,
-            )
-            .map_err(|refusal| refusal.reason.to_owned())?;
-        let page = listed
-            .views
-            .as_deref()
-            .and_then(|views| views.iter().find(|shown| shown.view_id == ask.display_id))
+        let view = core
+            .still_view(&ask)
+            .map_err(|_| "core_gone".to_owned())?
             .ok_or_else(|| "display_closed".to_owned())?;
-        if page.kind != "browser" {
-            return Err("not_a_page".to_owned());
-        }
         let jpeg = control
-            .display_still(&listed, &ask.display_id, STILL_BYTES, true)
+            .page_still(&view, STILL_BYTES)
             .map_err(|(reason, _)| reason.to_owned())??;
         if jpeg.len() as u64 > STILL_BYTES {
             return Err("too_large".to_owned());
@@ -363,11 +349,7 @@ async fn take(
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let (mission, node, view) = (
-            ask.mission.clone(),
-            ask.node.clone(),
-            ask.display_id.clone(),
-        );
+        let (of, view) = (ask.owner.clone(), ask.display_id.clone());
         if let Err(reason) = core.keep_page_still(ask, name.clone(), at) {
             if !stills.remove(&name) {
                 left.mark();
@@ -376,7 +358,7 @@ async fn take(
         }
         hide_core::diagnostic!(json!({
             "component": "page_stills", "kind": "page_still.kept",
-            "mission": mission, "node": node, "view_id": view,
+            "of": of, "view_id": view,
         }));
         Ok(())
     })

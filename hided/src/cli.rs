@@ -38,6 +38,8 @@ pub enum CommandKind {
     AgentProfile(hide_core::agent_profiles::ProfileCommand),
     /// `hide skill …` / `hide mcp …` (PRD skill-mcp-manager D-19).
     Store(hide_core::store_command::StoreCommand),
+    /// `hide dashboard add|list|remove`: the Overview's 모아보기.
+    Dashboard(hide_core::dashboard_command::DashboardCommand),
     /// `hide agent catalog [--device <id>]`.
     AgentCatalog {
         machine: Option<String>,
@@ -478,6 +480,20 @@ pub(crate) const TOPICS: &[Topic] = &[
         usage: || format!("{}\n{}", usage(crate::app_cli::USAGE), crate::app_cli::NOTE),
     },
     Topic {
+        word: "dashboard",
+        shown: Shown::Row(
+            "Views",
+            "put a page on the operator's dashboard, or take one off",
+        ),
+        usage: || {
+            format!(
+                "{}\n{}",
+                usage(crate::dashboard_cli::USAGE),
+                crate::dashboard_cli::NOTE
+            )
+        },
+    },
+    Topic {
         word: "device",
         shown: Shown::Row("Devices", "connect the machines this Hide works on"),
         usage: || usage(crate::device_cli::USAGE),
@@ -831,6 +847,13 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             crate::store_cli::parse(kind, &args[2..])
                 .map(CommandKind::Store)
                 .map_err(|reason| wrong(reason, usage_text))
+        }
+        Some("dashboard") => {
+            crate::cli_contract::admit(&args[1..])
+                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::dashboard_cli::USAGE)))?;
+            crate::dashboard_cli::parse(&args[2..])
+                .map(CommandKind::Dashboard)
+                .map_err(|reason| wrong(reason, crate::dashboard_cli::USAGE))
         }
         Some("agent") if args.get(2).map(String::as_str) == Some("catalog") => {
             crate::cli_contract::admit(&args[1..])
@@ -1441,6 +1464,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::AgentCatalog { .. }
                     | CommandKind::AgentProfile(_)
                     | CommandKind::Store(_)
+                    | CommandKind::Dashboard(_)
                     | CommandKind::Ps(_)
                     | CommandKind::AgentSleep { .. }
                     | CommandKind::AgentArchive { .. }
@@ -1482,6 +1506,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::AgentCatalog { machine } => crate::mission_cli::run_catalog(&env, machine),
         CommandKind::AgentProfile(command) => crate::profile_cli::run(&env, command),
         CommandKind::Store(command) => crate::store_cli::run(&env, command),
+        CommandKind::Dashboard(command) => crate::dashboard_cli::run(&env, command),
         CommandKind::Ps(options) => crate::ps_cli::run(&env, &options),
         CommandKind::AgentSleep { id, actor } => crate::agent_cli::run_sleep(&env, id, actor),
         CommandKind::AgentArchive { id, actor } => crate::agent_cli::run_archive(&env, id, actor),

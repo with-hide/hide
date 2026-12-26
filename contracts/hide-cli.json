@@ -1892,6 +1892,148 @@
             ],
             "type": "object"
         },
+        "dashboard_list": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {
+                "DashboardLine": {
+                    "description": "One page as the commands answer it.",
+                    "properties": {
+                        "checkout_path": {
+                            "description": "The project checkout it is a page of.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "group": {
+                            "description": "Where it stands: `pinned`, `server` for a web server that runs, or `made` for a page an agent made.",
+                            "type": "string"
+                        },
+                        "id": {
+                            "description": "What `hide dashboard remove` names it by.",
+                            "type": "string"
+                        },
+                        "kind": {
+                            "description": "`file`, `address`, or `outside` for a file of no project.",
+                            "type": "string"
+                        },
+                        "label": {
+                            "description": "Its file's name, or its address without a sign-in or a query.",
+                            "type": "string"
+                        },
+                        "name": {
+                            "description": "The name its tile shows, when it was given one or its page says one.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "state": {
+                            "description": "`on` or `off` for a page of a web server Hide saw, `missing` for a file that is gone, else `plain`.",
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "group",
+                        "id",
+                        "kind",
+                        "label",
+                        "state"
+                    ],
+                    "type": "object"
+                }
+            },
+            "properties": {
+                "pages": {
+                    "description": "The pages of the caller's device, in the order they are drawn.",
+                    "items": {
+                        "$ref": "#/definitions/DashboardLine"
+                    },
+                    "type": "array"
+                }
+            },
+            "required": [
+                "pages"
+            ],
+            "title": "DashboardListed",
+            "type": "object"
+        },
+        "dashboard_page": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {
+                "DashboardLine": {
+                    "description": "One page as the commands answer it.",
+                    "properties": {
+                        "checkout_path": {
+                            "description": "The project checkout it is a page of.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "group": {
+                            "description": "Where it stands: `pinned`, `server` for a web server that runs, or `made` for a page an agent made.",
+                            "type": "string"
+                        },
+                        "id": {
+                            "description": "What `hide dashboard remove` names it by.",
+                            "type": "string"
+                        },
+                        "kind": {
+                            "description": "`file`, `address`, or `outside` for a file of no project.",
+                            "type": "string"
+                        },
+                        "label": {
+                            "description": "Its file's name, or its address without a sign-in or a query.",
+                            "type": "string"
+                        },
+                        "name": {
+                            "description": "The name its tile shows, when it was given one or its page says one.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "state": {
+                            "description": "`on` or `off` for a page of a web server Hide saw, `missing` for a file that is gone, else `plain`.",
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "group",
+                        "id",
+                        "kind",
+                        "label",
+                        "state"
+                    ],
+                    "type": "object"
+                }
+            },
+            "properties": {
+                "page": {
+                    "$ref": "#/definitions/DashboardLine"
+                }
+            },
+            "required": [
+                "page"
+            ],
+            "title": "DashboardAdded",
+            "type": "object"
+        },
+        "dashboard_removed": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "properties": {
+                "id": {
+                    "description": "The page taken off. Its file and its server are as they were.",
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "DashboardRemoved",
+            "type": "object"
+        },
         "desk_bots": {
             "properties": {
                 "bots": {
@@ -5110,6 +5252,118 @@
         }
     },
     "commands": [
+        {
+            "answers": [
+                "dashboard_page"
+            ],
+            "arguments": [
+                {
+                    "name": "path-or-url",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "dashboard add",
+            "options": [
+                {
+                    "name": "--name",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "invalid_address",
+                "not_html",
+                "html_unavailable",
+                "outside_checkout",
+                "path_outside_checkout",
+                "outside_file_on_device",
+                "device_not_connected",
+                "project_gone",
+                "pin_limit",
+                "page_unknown",
+                "dashboard_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "dashboard_list"
+            ],
+            "arguments": [],
+            "command": "dashboard list",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "invalid_address",
+                "not_html",
+                "html_unavailable",
+                "outside_checkout",
+                "path_outside_checkout",
+                "outside_file_on_device",
+                "device_not_connected",
+                "project_gone",
+                "pin_limit",
+                "page_unknown",
+                "dashboard_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "dashboard_removed"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "dashboard remove",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "invalid_address",
+                "not_html",
+                "html_unavailable",
+                "outside_checkout",
+                "path_outside_checkout",
+                "outside_file_on_device",
+                "device_not_connected",
+                "project_gone",
+                "pin_limit",
+                "page_unknown",
+                "dashboard_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
         {
             "answers": [
                 "store_list"
@@ -15556,7 +15810,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5ccc8a608ba1b8ea2f93675d9961f7ca67d43f369485ea207020afdbf2fccfa5",
+    "digest": "sha256:854b28674c1db80167132676ddfc38659fa0d8dd67424f2f39f2cfe815c1e534",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -15589,6 +15843,11 @@
             "ok": "ok"
         },
         "checkout": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "dashboard": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
