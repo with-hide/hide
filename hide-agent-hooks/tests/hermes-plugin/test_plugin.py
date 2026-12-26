@@ -56,6 +56,9 @@ class Case(unittest.TestCase):
                 os.remove(os.path.join(FOLDER, name))
         shutil.rmtree(CALLS, ignore_errors=True)
         self.answer({})
+        started = mock.patch.object(sys, "argv", ["hermes", "gateway", "run", "--quiet"])
+        started.start()
+        self.addCleanup(started.stop)
         os.environ.update(GATEWAY)
         self.start()
 
@@ -246,7 +249,7 @@ class Placing(Case):
 class Showing(Case):
     """The chat in front of a pane, whose own process names the conversation it goes to in `HERMES_SESSION_ID`."""
 
-    def chat(self, terminal=True, argv=("hermes", "chat"), opened=ONE, recorded=1.0, shown=None, **pane):
+    def chat(self, terminal=True, screen=True, argv=("hermes", "chat"), opened=ONE, recorded=1.0, shown=None, **pane):
         """The plugin in a chat whose terminal is recorded, `recorded` seconds after it started, to show `opened`."""
         kept, system = types.ModuleType("hermes_cli.terminal_breadcrumbs"), types.ModuleType("psutil")
         started = time.time()
@@ -257,6 +260,7 @@ class Showing(Case):
             mock.patch.dict(sys.modules, modules),
             mock.patch.dict(os.environ, {"HIDE_PANE_ID": "w1:p1", **pane, **({"HERMES_SESSION_ID": shown} if shown else {})}),
             mock.patch.object(sys, "stdin", types.SimpleNamespace(isatty=lambda: terminal)),
+            mock.patch.object(os, "get_terminal_size", return_value=(120, 40), side_effect=None if screen else OSError),
             mock.patch.object(sys, "argv", list(argv)),
         ):
             each.start()
@@ -314,6 +318,7 @@ class Showing(Case):
     def test_no_other_process_says_what_a_pane_shows(self):
         for other in (
             {"terminal": False},
+            {"screen": False},
             {"argv": ("hermes", "gateway", "run")},
             {"argv": ("hermes", "chat", "-q", "hello")},
             {"argv": ("hermes", "--oneshot=hello")},

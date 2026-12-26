@@ -553,6 +553,8 @@ def in_a_panes_chat():
     names a conversation in its environment for each turn, not a run for one question, which shows none, and not one a
     conversation's own command started, which carries that conversation's name."""
     words = sys.argv[1:]
+    # Raises where nothing is shown: Windows calls an input of nothing (`NUL`) a terminal too.
+    os.get_terminal_size(1)
     return bool(
         os.environ.get("HIDE_PANE_ID")
         and not os.environ.get("HIDE_SESSION")
