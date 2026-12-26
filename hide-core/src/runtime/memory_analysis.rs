@@ -1516,6 +1516,13 @@ fn walk_project(
             "message": error.to_string(),
         })),
     }
+    if !input
+        .database
+        .parent()
+        .is_some_and(|state| std::path::Path::new(root).starts_with(state))
+    {
+        drop_program_requests(input, node, store, project_id);
+    }
     // Memory walks and analyzes the sessions of agents the node holding them
     // reads for Memory, through their conversation reader: a JSONL file's
     // (Claude Code, Codex, Grok, Pi, omp, agy) by byte offset, each with the
@@ -1736,6 +1743,44 @@ fn walk_project(
         report,
     );
     Ok(())
+}
+
+/// Takes the prompts of a session a script ran (`claude -p`, `codex exec`)
+/// out of what the operator keeps asking for, by what the session record,
+/// beside the store, holds of each session. A session it does not hold or
+/// cannot tell stays. Hide Bot's own folders are left alone, where the
+/// operator's own turns run through the same programs.
+fn drop_program_requests(
+    input: &PassInput,
+    node: &NodeId,
+    store: &mut MemoryStore,
+    project_id: &str,
+) {
+    let record = input
+        .database
+        .parent()
+        .map(hide_kit::layout::links_store)
+        .filter(|path| path.is_file())
+        .and_then(|path| crate::links::store::LinkStore::open_read_only(&path).ok());
+    let Some(record) = record else { return };
+    let dropped = store.drop_program_requests(project_id, |agent, id| {
+        record.runs_by_program(&crate::links::ledger::SessionIdentity {
+            device_id: node.to_string(),
+            agent: agent.to_owned(),
+            session_id: id.to_owned(),
+        })
+    });
+    match dropped {
+        Ok(0) => {}
+        Ok(rows) => crate::diagnostic!(json!({
+            "component": "memory", "kind": "repeats.program_dropped",
+            "project_id": project_id, "rows": rows,
+        })),
+        Err(error) => crate::diagnostic!(json!({
+            "component": "memory", "kind": "repeats.program_check_failed",
+            "project_id": project_id, "message": error.to_string(),
+        })),
+    }
 }
 
 /// The operator's own instruction files are this machine's.

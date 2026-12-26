@@ -224,7 +224,17 @@ where
         return base();
     }
     let query = match request.event {
-        HookEvent::SessionStart => RetrievalQuery::session_start(&project.id),
+        // Hide Bot's own folders, a bot's and the one its threads work in, lie
+        // in the state folder beside the store: an automation's prompt is
+        // recorded there as the operator's turn is, so nothing there is known
+        // to be what the operator keeps asking for.
+        HookEvent::SessionStart => RetrievalQuery {
+            asked: request.card_owner.is_none()
+                && !store_path
+                    .parent()
+                    .is_some_and(|state| project.root.starts_with(state)),
+            ..RetrievalQuery::session_start(&project.id)
+        },
         HookEvent::UserPromptSubmit => {
             let excluded = match store.session_given_ids(
                 &project.id,

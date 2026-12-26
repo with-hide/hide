@@ -366,6 +366,22 @@ impl LinkStore {
             .map_err(failed)
     }
 
+    /// Whether the agent recorded `session` as run by a program and not typed
+    /// into; false when the record does not hold it or does not say.
+    pub fn runs_by_program(&self, session: &SessionIdentity) -> bool {
+        self.connection
+            .query_row(
+                "SELECT interactive=0 FROM sessions WHERE device=?1 AND agent=?2 AND id=?3",
+                params![session.device_id, session.agent, session.session_id],
+                |row| row.get::<_, Option<bool>>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+            .unwrap_or(false)
+    }
+
     /// Where `session`'s file is, when the record holds the session.
     pub fn session_file(&self, session: &SessionIdentity) -> Result<Option<SessionFile>, String> {
         self.connection

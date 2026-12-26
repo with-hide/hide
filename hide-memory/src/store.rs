@@ -684,6 +684,8 @@ pub enum InjectionKind {
 pub struct RetrievalQuery {
     pub project_id: String,
     pub kind: InjectionKind,
+    /// An index may begin with what the operator keeps asking for.
+    pub asked: bool,
     pub text: String,
     pub excluded_memory_ids: Vec<String>,
     pub maximum_items: usize,
@@ -710,13 +712,14 @@ struct RetrievalCandidate {
 }
 
 impl RetrievalQuery {
-    /// The session-start index: rule, decision and lesson cards by salience
-    /// and the operator's reinforcement, one line each, no bodies (D-03,
-    /// D-04).
+    /// The session-start index: what the operator keeps asking for, then
+    /// rule, decision, lesson and preference cards by salience and the
+    /// operator's reinforcement, one line each, no bodies (D-03, D-04).
     pub fn session_start(project_id: impl Into<String>) -> Self {
         Self {
             project_id: project_id.into(),
             kind: InjectionKind::Index,
+            asked: true,
             text: String::new(),
             excluded_memory_ids: Vec::new(),
             maximum_items: INDEX_LINE_LIMIT,
@@ -734,6 +737,7 @@ impl RetrievalQuery {
         Self {
             project_id: project_id.into(),
             kind: InjectionKind::Bodies,
+            asked: false,
             text: text.into(),
             excluded_memory_ids,
             maximum_items: PROMPT_ITEM_LIMIT,
@@ -753,7 +757,8 @@ pub enum InjectionOutcome {
     Deadline,
 }
 
-/// One card a hook gives, with its index line's title or its body as `text`.
+/// One card a hook gives, with its body as `text`, or its index line: the
+/// card's title, or the operator's request it says the same as (`asked`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InjectedItem {
     pub id: String,
@@ -3909,7 +3914,12 @@ impl MemoryStore {
         }
         let selected = match query.kind {
             InjectionKind::Index => {
-                match self.index(&query.project_id, query.maximum_items, &expired)? {
+                match self.index(
+                    &query.project_id,
+                    query.maximum_items,
+                    query.asked,
+                    &expired,
+                )? {
                     Some(lines) => lines,
                     None => return Ok(empty(InjectionOutcome::Deadline)),
                 }
@@ -3972,6 +3982,7 @@ impl MemoryStore {
         &self,
         project_id: &str,
         limit: usize,
+        asked: bool,
         expired: &dyn Fn() -> bool,
     ) -> Result<Option<Vec<InjectedItem>>, MemoryError> {
         let now = now_ms();
@@ -3985,8 +3996,13 @@ impl MemoryStore {
         else {
             return Ok(None);
         };
-        let Some(mut asked) = reinforcement::asked(&self.connection, project_id, expired)? else {
-            return Ok(None);
+        let mut asked = if asked {
+            match reinforcement::asked(&self.connection, project_id, expired)? {
+                Some(asked) => asked,
+                None => return Ok(None),
+            }
+        } else {
+            Default::default()
         };
         let mut lines = statement
             .query_map(params![project_id, now], |row| {
@@ -7781,6 +7797,7 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
                 &RetrievalQuery {
                     project_id: project.clone(),
                     kind: InjectionKind::Bodies,
+                    asked: false,
                     text: "linter merge".into(),
                     excluded_memory_ids: Vec::new(),
                     maximum_items: 3,

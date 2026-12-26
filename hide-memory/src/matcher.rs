@@ -37,8 +37,9 @@ const MINIMUM_FIT: f64 = 0.8;
 /// messages a card had helped and halved the cards that had nothing to do with
 /// theirs (2026-12-26).
 const CROWDED_FIT: f64 = 1.5;
-/// Up to how many cards a Project has few, and from how many very many.
-const FEW_CARDS: f64 = 100.0;
+/// Up to how many cards a Project has few, and from how many very many. One
+/// word fits by at most 1, so past about 520 cards it takes two.
+const FEW_CARDS: f64 = 400.0;
 const MANY_CARDS: f64 = 1_000.0;
 /// The share of the Project's cards at or under which a word counts whole.
 const RARE_SHARE: f64 = 0.02;
@@ -620,14 +621,15 @@ mod tests {
             &Query::new("ssh 서버").credits(&subject, &none),
             &[1.0, 1.0],
         );
-        for cards in [0, 3, 100] {
+        for cards in [0, 3, 400, 519] {
             assert!(one >= minimum_fit(cards), "{cards}");
         }
-        for cards in [1_000, 1_156, 10_000] {
+        for cards in [521, 1_156, 10_000] {
             assert!(one < minimum_fit(cards), "{cards}");
             assert!(two >= minimum_fit(cards), "{cards}");
         }
-        assert!(minimum_fit(100) < minimum_fit(400) && minimum_fit(400) < minimum_fit(1_000));
+        assert_eq!(minimum_fit(400), MINIMUM_FIT);
+        assert_eq!(minimum_fit(1_000), CROWDED_FIT);
     }
 
     #[test]

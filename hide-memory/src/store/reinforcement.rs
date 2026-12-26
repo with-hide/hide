@@ -125,8 +125,21 @@ const ASKED: &str = "SELECT q.meaning,q.provider||':'||q.session_id,q.at_ms,COAL
 FROM repeat_requests q LEFT JOIN session_sources ss ON ss.project_id=q.project_id AND ss.provider=q.provider AND ss.id=q.session_id \
 WHERE q.project_id=?1 AND q.procedure=0 ORDER BY q.at_ms,q.provider,q.session_id,q.event_offset";
 
+/// When each corrected card's current text was first written. What was asked
+/// for before it was asked of another text.
+const CORRECTED: &str = "SELECT i.id,(SELECT MIN(v.created_at_ms) FROM memory_revisions v WHERE v.item_id=i.id AND v.body=r.body) \
+FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+WHERE i.project_id=?1 AND i.lifecycle='active' AND EXISTS(SELECT 1 FROM memory_revisions p WHERE p.item_id=i.id AND p.revision<r.revision AND p.body!=r.body)";
+
+/// The cards folded into another ([`super::merges`]), oldest merge first,
+/// with the one that stands for each.
+const FOLDED: &str = "SELECT json_extract(a.value,'$.id'),c.item_id FROM card_changes c,json_each(c.data,'$.absorbed') a \
+WHERE c.project_id=?1 AND c.kind='merge' AND c.undone_at_ms IS NULL ORDER BY c.id";
+
 /// What the operator asked for in [`ASKED_SESSIONS`] sessions or more, by the
-/// card each request last named. A request no card says the same as is left
+/// card each request last named, or the card that one was folded into. Only
+/// what was asked since the card's text was last corrected counts, as only
+/// the current text's sources do. A request no card says the same as is left
 /// out: only a card can be forgotten, corrected or held. A card two requests
 /// name takes the one said in more sessions. `None` once `expired`.
 pub(super) fn asked(
@@ -160,15 +173,37 @@ pub(super) fn asked(
         request.card = row.get::<_, Option<String>>(6)?.or(request.card.take());
     }
     let mut asked = HashMap::<String, Asked>::new();
-    for request in requests.into_values() {
-        let support = tally(&request.said);
-        let Some(card) = request.card.filter(|_| support.sessions >= ASKED_SESSIONS) else {
+    if requests.is_empty() {
+        return Ok(Some(asked));
+    }
+    let corrected = connection
+        .prepare_cached(CORRECTED)?
+        .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String, u64>>>()?;
+    let folded = connection
+        .prepare_cached(FOLDED)?
+        .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String, String>>>()?;
+    for mut request in requests.into_values() {
+        let Some(mut card) = request.card else {
             continue;
         };
+        // A card is folded once, so the steps end; the bound is for a store
+        // that says otherwise.
+        for _ in 0..folded.len() {
+            match folded.get(&card) {
+                Some(kept) => card.clone_from(kept),
+                None => break,
+            }
+        }
+        if let Some(since) = corrected.get(&card) {
+            request.said.retain(|said| said.at >= Some(*since));
+        }
+        let support = tally(&request.said);
         let more = asked
             .get(&card)
             .is_none_or(|held| held.support.sessions < support.sessions);
-        if more {
+        if support.sessions >= ASKED_SESSIONS && more {
             asked.insert(
                 card,
                 Asked {
