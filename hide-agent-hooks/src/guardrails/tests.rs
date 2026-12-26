@@ -1537,7 +1537,7 @@ fn inline_python_is_judged_alike_in_every_agents_shell_and_in_hermes_own_tools()
             false,
         ),
         (
-            format!("open('/home/.hide/state/{named}', 'a').write('x')"),
+            format!("open('/x/.hide/state/{named}', 'a').write('x')"),
             None,
             true,
         ),
