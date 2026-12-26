@@ -2523,7 +2523,10 @@ impl Running {
     /// whole list when it moved. A subagent joins once its call says what it
     /// was asked, and leaves as its call ends; one the agent does not wait on
     /// stays until the record lists it, so a row never blinks between the
-    /// two. The next turn starts with none.
+    /// two, but not one read back from before this Hide (`seen` none): it may
+    /// have ended since, which only the record says. Past [`MAX_ANNOUNCED`],
+    /// the calls the session remembers, one more is not listed. The next turn
+    /// starts with none.
     fn note_subagent(&mut self, id: &str, seen: Option<u64>) -> Option<WaitedMoved> {
         let rule = self.adapter.subagent_call()?;
         let tag = self.turn.running()?;
@@ -2543,7 +2546,7 @@ impl Running {
         let mut left = false;
         match held.iter().position(|row| row.id == id) {
             Some(at) if ended => {
-                left = rule.left(call) && call["status"] == "completed";
+                left = seen.is_some() && rule.left(call) && call["status"] == "completed";
                 if !left {
                     held.remove(at);
                 }

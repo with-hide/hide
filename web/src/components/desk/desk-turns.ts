@@ -1,7 +1,7 @@
 // Desk's own conversation as rows (mockup v3 section 8): each reply's words cut where its calls, thoughts and items
 // came, and fed to the one row rule a session's conversation is drawn by (`conversationTurns`, `conversationRows`), so
 // Desk's words are led by ●, the calls between them fold into gray lines that open in place, and the call running now
-// stands under the owl. Desk's own items (the operator's words, cards, notices, marker lines) keep their place: one
+// stands in the working line. Desk's own items (the operator's words, cards, notices, marker lines) keep their place: one
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
 import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine, TurnEndReason } from "../../desk";
