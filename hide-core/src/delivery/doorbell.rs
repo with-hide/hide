@@ -3809,7 +3809,7 @@ mod tests {
             assert_eq!(bell.typed().len(), typed_while_working, "{taken}");
             if taken {
                 *bell.flags.lock().unwrap() = json!({});
-                crate::runtime::delivery::tests::observe_turn_ended(
+                crate::runtime::delivery::tests::end_turn(
                     &mut bell.runtime.lock().unwrap(),
                     "recipient",
                     start - 50_000,
