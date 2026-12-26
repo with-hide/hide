@@ -2485,7 +2485,7 @@ mod tests {
     /// user message in a wrapper of its own, and never the operator's words.
     #[test]
     fn what_a_codex_stop_hook_had_it_go_on_with_is_injected() {
-        let record = json!({
+        let record = serde_json::json!({
             "type": "response_item", "timestamp": "2026-12-26T07:43:56Z",
             "payload": {"type": "message", "role": "user", "content": [{
                 "type": "input_text",
