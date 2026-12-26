@@ -106,6 +106,10 @@ struct File {
     /// files' alone.
     #[serde(default)]
     pub session: Option<Session>,
+    /// That one background process runs the agent's conversations
+    /// ([`Shared`]); the built-in files' alone.
+    #[serde(default)]
+    pub shared: Option<Shared>,
     /// How the operator signs the agent in ([`SignIn`]); the built-in files'
     /// alone.
     #[serde(default)]
@@ -493,6 +497,64 @@ pub const MAX_INTERRUPT_KEYS: usize = 4;
 /// The keys a turn is stopped with: Esc, or Ctrl+C for an agent whose Esc
 /// does not stop a turn (Grok's).
 pub const INTERRUPT_KEY_NAMES: [&str; 2] = ["esc", "ctrl-c"];
+
+/// An agent whose conversations all run in one background process of its
+/// account (`[shared]`), so its hooks and the commands it runs descend from
+/// that process and from no pane's shell. The files name what the agent
+/// itself records in its account's folder (`[account.paths] state`), which
+/// Hide reads to tell whose conversation a pane shows
+/// (`hide_host::shared_process`, ADR 0009). An agent that leaves the table
+/// out speaks for a pane only from under that pane's shell.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Shared {
+    /// The file the process holds while it runs: JSON whose `pid` is its own.
+    pub process: String,
+    /// The file each terminal's client writes when it opens a conversation:
+    /// JSON with the conversation's `session_id` and the time `ts`, in
+    /// seconds since 1970. [`SHARED_TERMINAL`] stands for the terminal's
+    /// device path without its first `/` (`dev/ttys003`), each character but
+    /// a letter, a digit, `.`, `_` and `-` written `-`.
+    pub terminal: String,
+    /// [`Self::terminal`] on Windows, which has no terminal device: there the
+    /// name is the pane's, which Hide starts the pane's shell with
+    /// (`TERM_SESSION_ID`).
+    pub windows_terminal: String,
+}
+
+/// Where a terminal's name goes in a [`Shared`] file name.
+pub const SHARED_TERMINAL: &str = "{terminal}";
+
+fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
+    let below = |path: &str| {
+        !path.is_empty()
+            && path
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']))
+    };
+    for (key, path, names_terminal) in [
+        ("process", &shared.process, false),
+        ("terminal", &shared.terminal, true),
+        ("windows_terminal", &shared.windows_terminal, true),
+    ] {
+        if !below(path) {
+            return Err(format!(
+                "{name}: shared.{key} is a file below the account's folder"
+            ));
+        }
+        if path.matches(SHARED_TERMINAL).count() != usize::from(names_terminal) {
+            return Err(format!(
+                "{name}: shared.{key} {} {SHARED_TERMINAL}",
+                if names_terminal {
+                    "names one"
+                } else {
+                    "takes no"
+                }
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn check_interrupt(name: &str, interrupt: &Interrupt) -> Result<(), String> {
     if interrupt.keys.is_empty()
@@ -1105,6 +1167,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
+    pub shared: Option<Shared>,
     pub sign_in: Option<SignIn>,
     /// `logo`: the picture's path as written, relative to the folder.
     pub logo: Option<String>,
@@ -1112,12 +1175,13 @@ pub struct Fields {
 
 /// What only a built-in agent's file may say: each was measured or checked on
 /// the agent's own screens before it shipped.
-const BUILTIN_ONLY: [&str; 12] = [
+const BUILTIN_ONLY: [&str; 13] = [
     "answer",
     "desk",
     "switch",
     "interrupt",
     "session",
+    "shared",
     "sign_in",
     "efforts",
     "title_command",
@@ -1217,6 +1281,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(interrupt) = &file.interrupt {
         check_interrupt(name, interrupt)?;
     }
+    if let Some(shared) = &file.shared {
+        check_shared(name, shared)?;
+    }
     if let Some(sign_in) = &file.sign_in {
         check_sign_in(name, sign_in)?;
     }
@@ -1308,6 +1375,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         switch: file.switch,
         interrupt: file.interrupt,
         session: file.session,
+        shared: file.shared,
         sign_in: file.sign_in,
         logo: file.logo,
     })
@@ -2311,6 +2379,46 @@ mod tests {
                 format!("x.toml: {field} is for the built-in agents' files")
             );
         }
+    }
+
+    /// `[shared]` names files below the account's folder, a terminal's with
+    /// the terminal in its name, and only a built-in file may set it.
+    #[test]
+    fn a_shared_table_names_files_below_the_account_and_is_the_built_in_files_alone() {
+        let file = |shared: &str| {
+            format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[shared]\n{shared}"
+            )
+        };
+        let table = |process: &str, terminal: &str| {
+            format!(
+                "process = '{process}'\nterminal = '{terminal}'\nwindows_terminal = 'w-{{terminal}}'\n"
+            )
+        };
+        let good = table("run/server.lock", "terminals/tty-{terminal}");
+        let shared = read("x.toml", &file(&good), Origin::Builtin)
+            .unwrap()
+            .shared
+            .unwrap();
+        assert_eq!(shared.process, "run/server.lock");
+        for refused in [
+            table("", "t-{terminal}"),
+            table("/server.lock", "t-{terminal}"),
+            table("../server.lock", "t-{terminal}"),
+            table("C:\\server.lock", "t-{terminal}"),
+            table("server-{terminal}.lock", "t-{terminal}"),
+            table("server.lock", "terminals/one"),
+            "process = 'server.lock'\n".to_owned(),
+        ] {
+            assert!(
+                read("x.toml", &file(&refused), Origin::Builtin).is_err(),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            read("x.toml", &file(&good), Origin::User).unwrap_err(),
+            "x.toml: shared is for the built-in agents' files"
+        );
     }
 
     /// `[interrupt]` names one to four engine keys, and only a built-in file
