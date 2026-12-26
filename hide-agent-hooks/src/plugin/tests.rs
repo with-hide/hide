@@ -279,8 +279,12 @@ fn an_edit_of_any_file_reads_edited_and_only_install_puts_hides_back() {
             "{}",
             file.name(None)
         );
-        // The kit's switch-off takes no file of an edited plugin.
-        assert_eq!(fixture.remove(), Ok(false));
+        // The kit's switch-off takes no file of an edited plugin, and turns it
+        // off all the same where the agent's settings load it.
+        assert_eq!(fixture.remove(), Ok(plugin.listing.is_some()));
+        if let Some(settings) = fixture.settings() {
+            assert_eq!(fs::read_to_string(settings).unwrap(), SETTINGS);
+        }
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         for own in plugin.files {
             assert!(
