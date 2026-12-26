@@ -291,6 +291,13 @@ jobs:
         # The runner converts to CRLF by default, which would make the unit
         # suites report line endings instead of code.
         run: git config --global core.autocrlf false
+      - name: Keep the tests' temporary files off the system disk
+        # The system disk of a runner can stand full of work for ten seconds and
+        # more, and a test that writes there then runs out of its 5 s (#3909).
+        # The runner's own temporary folder is on the disk of the checkout.
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       # The finished fixture programs the unit suites' platform and process
       # tests copy (docs/TESTING.md, the fixture programs).
