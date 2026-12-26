@@ -582,16 +582,19 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
         )),
         Seen::At(_) | Seen::Absent => file.as_deref().map(read).transpose(),
     };
-    let profiles = profiles.and_then(|read| Ok((read, copies(home)?)));
     let accounts = match profiles {
-        Ok((read, copies)) => {
+        Ok(read) => {
             let mut profiles: Vec<_> = read.map_or_else(Vec::new, |read| {
                 read.profiles
                     .into_iter()
                     .map(|stored| stored.profile)
                     .collect()
             });
-            profiles.extend(copies);
+            // A folder that cannot be read leaves out its copies alone.
+            match copies(home) {
+                Ok(copies) => profiles.extend(copies),
+                Err(error) => log("profiles.definitions_unread", &error.message),
+            }
             hide_session::Accounts::new(home).with_profiles(&profiles)
         }
         Err(error) => {
