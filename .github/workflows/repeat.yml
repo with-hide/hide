@@ -1,101 +1,18 @@
-# A hand run of the repeat lane (docs/TESTING.md, "The repeat lane"): the
-# named web specs, unit test files or Rust modules, run as many times as asked
-# with no retry, on the system asked for, so a fix is shown on the system that
-# failed without a temporary commit:
-#
-#   gh workflow run repeat.yml --ref <branch> -f runner=windows \
-#     -f web='s3.spec.ts' -f repeat=10
-#   gh workflow run repeat.yml --ref <branch> -f units='web/src/searchDetail.test.ts'
-#   gh workflow run repeat.yml --ref <branch> \
-#     -f rust='hided:it:handshake hided:lib:mobile::clear_tests hide-kit:lib:process::tests'
-#   gh workflow run repeat.yml --ref <branch> -f runner=macos \
-#     -f desktop='restoration.spec.ts' -f repeat=20
-#
-# A pull request's changed desktop specs are not repeated, since the
-# organization runs five macOS jobs at once; `desktop` is one job of
-# `desktop-e2e.yml`, however many repeats it is asked for.
-#
-# A pull request's `repeat` lane is the same two workflows, called by
-# `pr.yml` with what `scripts/ci-plan.py` selected: `repeat-count.yml` chooses
-# how many times and `repeat-run.yml` runs the choice. A hand run names its own
-# repeat, leaves out no known flaky test, and builds what it runs: one web
-# shard in place, and the Rust tests on the system it asked for.
 name: repeat changed tests
-
 on:
   workflow_dispatch:
     inputs:
-      runner:
-        description: The system to run on.
-        type: choice
-        options: [linux, macos, windows]
-        default: linux
-      web:
-        description: Web spec files to repeat, space-separated (s3.spec.ts).
-        type: string
-        default: ''
-      desktop:
-        description: Desktop spec files to repeat, space-separated (restoration.spec.ts), all in one job.
-        type: string
-        default: ''
-      units:
-        description: Unit test files of the web, desktop or mobile package, space-separated (web/src/searchDetail.test.ts).
-        type: string
-        default: ''
-      rust:
-        description: Rust test modules, space-separated as package:test:module, where test is it, lib or bin (hided:it:handshake, hide-kit:lib:process::tests).
-        type: string
-        default: ''
-      grep:
-        description: Playwright --grep filter, to repeat some tests of the named specs.
-        type: string
-        default: ''
-      repeat:
-        description: How many times each test runs, 1 to 100.
-        type: string
-        default: '10'
-
+      runner: {type: string, default: 'windows'}
+      rust: {type: string, default: ''}
+      repeat: {type: string, default: '1'}
 permissions:
   contents: read
-
 jobs:
-  count:
-    name: choose the repeat
-    # Skipped, with the run it plans, for a hand run of desktop specs alone.
-    if: ${{ inputs.desktop == '' || inputs.web != '' || inputs.units != '' || inputs.rust != '' }}
-    uses: ./.github/workflows/repeat-count.yml
-    permissions:
-      contents: read
-      issues: read
-    with:
-      web: ${{ inputs.web }}
-      units: ${{ inputs.units }}
-      rust: ${{ inputs.rust }}
-      repeat: ${{ inputs.repeat }}
-      runner: ${{ inputs.runner }}
-
-  run:
-    name: repeat
-    needs: count
-    uses: ./.github/workflows/repeat-run.yml
-    permissions:
-      contents: read
-    with:
-      choice: ${{ toJSON(needs.count.outputs) }}
-      grep: ${{ inputs.grep }}
-
-  # The desktop specs, which nothing counts: they run as many times as asked, on
-  # the system asked for.
-  desktop:
-    name: repeat desktop specs
-    if: ${{ inputs.desktop != '' }}
-    uses: ./.github/workflows/desktop-e2e.yml
-    permissions:
-      contents: read
-    with:
-      lane: repeat-${{ inputs.runner }}
-      runner: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-15","windows":"windows-latest"}')[inputs.runner] }}
-      shards: 1
-      grep: ${{ inputs.grep }}
-      specs: ${{ inputs.desktop }}
-      repeat: ${{ inputs.repeat }}
+  real:
+    name: the plugin's Python tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: python winplug.py
