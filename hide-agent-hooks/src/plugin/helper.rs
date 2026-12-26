@@ -127,13 +127,6 @@ impl Agent {
         }
     }
 
-    /// Whether the agent's scripts run in the one background process its
-    /// conversations share, and so in no pane.
-    fn shares_a_process(&self) -> bool {
-        hide_agent_adapter::definition::builtin(self.adapter.id)
-            .is_some_and(|definition| definition.shared.is_some())
-    }
-
     /// Whether `version` is the script this build writes.
     fn current(&self, version: Option<u32>) -> bool {
         version
@@ -202,6 +195,7 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     // Outside every pane but the guards, which hold in any session of a
     // guarded project.
     let shown = agent
+        .dialect
         .shares_a_process()
         .then(|| placed(&home, started + LETTERS_BUDGET));
     if shown == Some(None) && operation != Some("tool") {
