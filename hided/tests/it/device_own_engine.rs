@@ -371,7 +371,7 @@ import json, socket, subprocess, sys
 ASK = """
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
-s.sendall((json.dumps({"pane_id": sys.argv[3], "conversation": sys.argv[2], "nonce": "a" * 32, "one_shot": True}) + chr(10)).encode())
+s.sendall((json.dumps({"pane_id": sys.argv[3], "session": sys.argv[2], "nonce": "a" * 32, "one_shot": True}) + chr(10)).encode())
 print(bool(json.loads(s.makefile().readline()).get("ok")))
 """
 for line in sys.stdin:
