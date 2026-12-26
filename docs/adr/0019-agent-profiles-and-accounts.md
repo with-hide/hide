@@ -35,7 +35,7 @@ A definition's `[account]` table says how its accounts are told apart and where 
 - `[account.forbid] vars`: variables that would move a place behind the account's back, which a profile may not set.
 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
-An operator's file for a new agent may carry its own `[account]`; a `based_on` copy keeps the copied agent's, and a file that replaces a built-in agent's screen rules cannot set one.
+An operator's file for a new agent may carry its own `[account]`; a `based_on` copy keeps the copied agent's, whose folder its `home` may move ([A copy's own account](#a-copys-own-account)), and a file that replaces a built-in agent's screen rules cannot set one.
 
 The six agents' accounts (Cursor is retired and keeps none):
 
@@ -78,7 +78,7 @@ A built-in agent's account is asked through its adapter (`AgentAdapter::resolve`
 | `hide-session`, `hide-host`, `hide-ai`, `hide-desk`, `hide-core` | read sessions, sign-ins and usage at the account's places; an agent's own module handles what only that agent does there | compute a place |
 
 Installs ask the account of a node that honours no variable, so hooks, plugins, skills and folder trust go to each agent's default folders whatever the launching shell exported (`AgentAdapter::account_in`), and to the account of each profile the node's profile file holds ([agent-hooks.md](../agent-hooks.md#profile-accounts)); the readers that followed a variable before still do, by handing it in: Codex's sign-in for usage, Hide AI and Desk follows `CODEX_HOME`.
-A session reader reads only in the accounts its node registered (`hide_session::Accounts`): each agent's default account under the node's home and the account of every profile the node's profile file holds, one being removed included, which `hide_host::profiles::session_accounts` answers and keeps until the file's stamp moves, so a read costs one stat of the file (PRD agent-profiles D-36).
+A session reader reads only in the accounts its node registered (`hide_session::Accounts`): each agent's default account under the node's home and the account of every profile the node's profile file holds, one being removed included, which `hide_host::profiles::session_accounts` answers and keeps until the file's stamp moves, so a read costs one stat of the file and of each agent definition file (PRD agent-profiles D-36).
 A path a hook, a request or another machine names is read only when it lies in one of those accounts' `sessions` places, and belongs to the innermost account that holds it (`Accounts::account_of`); a request that names an account the node did not register is refused as `ACCOUNT_UNREGISTERED`, and a path never becomes a root of its own (B31).
 A path in a profile's account is proven down from the account's folder with no link and no `..` on the way, as Pi's, omp's and Grok's readers prove every account's (`hide_session::inside_session_root`), and a listing walks a profile's `sessions` place only once it is proven so (`session_roots`): a link under a profile's folder never makes an account the node did not register readable.
 The reader relates native prefixes with `hide_platform::path::strip_prefix`, so a long Windows session whose resolved spelling keeps `\\?\` remains in the same account as its shorter home; the remainder is not permission to read it, and every component below that home is still checked for `..` and links.
@@ -136,6 +136,27 @@ Protocol 91 and other unaudited versions are refused at Hello, while the audited
 Each later kit read carries the kit's judgment of every profile, which the snapshot takes only for the version it holds, so a late answer about an earlier version is dropped (D-30).
 A node that knows the calls and keeps no profiles (one without a state folder) refuses them as `unsupported`, a node on an older protocol the core still admits cannot read them, and either reads as `unsupported`: that machine offers only each agent's built-in default profile.
 A list that cannot be read keeps the last one, marked `unreadable`, and why goes to the log.
+
+#### A copy's own account
+
+A copy of a built-in agent whose definition file names a folder of its own (`based_on` and `home`, [ADR 0018](0018-agent-definition-files.md#agent-definition-files)) runs as one profile of the copied agent: the folder is its account and its first program runs in the agent's place (`Definition::profile`; mission-187).
+From there it takes the way every profile takes: its folder's variable and program on a start, its sessions, its sign-in, its model list, its usage and Hide's pieces are the profile's, so nothing beside the definition describes it.
+The node makes that profile from the machine's own `~/.hide/agents` each time it answers for profiles (`copies` in `hide-host/src/profiles.rs`) and writes it nowhere, so it cannot fall behind the file: its `version` is a digest of what it says, and a start whose file was edited while it started is refused as any changed profile's is.
+Its id names the copy (`ProfileId::of_copy`, `file-<id>`; one the operator adds is `p-…`), which is how every reader tells it: the core lists it under the copy's kind, never among the copied agent's profiles, their defaults, a project's choice, Hide AI's order, Settings › Agents or a settings copy.
+A start of the copy names that profile whatever else it names, and a profile that is a copy's starts the copy, so a session the lists show as the copied agent's comes back as the copy it ran in (`launch::Request::new`).
+It is the account's before any profile an operator keeps in the same folder (`ProfilesSnapshot::in_account`), such as a profile made for the same program before its file.
+
+Its hook and skills are put in by the copy's own program and folder, whatever the copied agent's switch, presence and version say ([Profile accounts](../agent-hooks/installing.md#profile-accounts)).
+
+Each machine reads its own folder, so the copy is on the machines that hold its file:
+
+| The file is on | This computer | The device |
+| --- | --- | --- |
+| both | started by name | started by name |
+| this computer only | started by name | not in the start list there; `hide agent spawn --kind <id> --device` is refused and says the file is not there; a pane where its program was typed is still named by this computer's file |
+| the device only | not known | not in the start list, since this computer's files name the agents; its program typed in a pane there reads as a plain terminal |
+
+A file taken away while its agent runs ends nothing: the program goes on in its pane, which reads as a plain terminal from the next read of the folder, Hide's hook leaves its folder on the pass that read queues, and a sleeping one is not woken until the file is back.
 
 #### Changing a machine's profiles
 

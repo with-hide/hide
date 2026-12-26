@@ -241,6 +241,11 @@ The skill folder every agent shares (`~/.agents/skills`) is the default account'
 Every place comes from `hide_agent_adapter::resolve` for a node that honours none of the agent's variables, and the hook code takes it as an `AccountAt` (`hide-agent-hooks/src/account.rs`), so neither crate names an account folder.
 A pass reads the profiles from the node's profile file ([ARCHITECTURE.md](../ARCHITECTURE.md#the-nodes-profile-file)), the ones in use and the ones being removed, once it holds the account's lock (`KitTarget::profiles`, a `ProfileSource`), so it installs and takes out by the file as it is while it writes; every change of the file is followed by a pass of its own. It answers each profile's place and pieces (`ProfileReport`, `hide-kit/src/targets.rs`).
 
+The account of a copy of an agent that a definition file gives a folder of its own ([ADR 0019, A copy's own account](../adr/0019-agent-profiles-and-accounts.md#a-copys-own-account)) is judged by the copy alone: its pieces go in while the copy's own program is found, with the copied agent switched off or not on the machine, and they come out when the file is gone.
+Hide does not know the copy's version, so it judges none too old, as it judges a program whose version it cannot read; the copied agent's installed version says nothing of it.
+Hide makes no folder for it: until the program has made its own, or while the program is not found, the hook waits as an agent's does (`NotCreatedYet`, `ProgramMissing`), and a start asks the pass that puts it in.
+A hook taken out of its folder by hand goes back in on the next pass, since the file is the copy's one switch.
+
 The kit record keeps what each installation put in an account by target.
 The default account's pieces stay in `installed`, where every earlier build reads and writes them, and the built-in default profile refers to them for good, so no profile's removal takes them out.
 Every other account is a target under the installation's `targets`, keyed by the agent and the agent's own folder there (the `state` place) as the file system names it, with the account as the file system names it too (every link resolved), the pieces put there, the skills folder its stubs went into, and the profiles that refer to it.

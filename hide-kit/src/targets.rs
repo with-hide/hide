@@ -1200,7 +1200,7 @@ fn pass(
         let copy = profile
             .id
             .copy()
-            .and_then(|_| Some(profile.program.as_deref()?));
+            .and_then(|_| profile.program.as_deref());
         let located = match &profile.account {
             None => Ok(Located::Default),
             Some(spelled) => locate(home, &profile.kind, spelled),

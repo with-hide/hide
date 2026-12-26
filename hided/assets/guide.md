@@ -132,7 +132,7 @@ hide agent catalog
 ```
 
 - An agent Hide does not ship is added by a definition file of the operator's: `~/.hide/agents/<id>.toml`, one file per agent. Hide reads the folder when it starts, when Settings › Agents opens and on each `hide agent catalog`.
-- An agent added so talks in a Hide Bot thread once its test passed; Hide starts it in no pane and no mission.
+- An agent added so talks in a Hide Bot thread once its test passed; Hide starts it in no pane and no mission, unless it is a copy of a built-in agent with a folder of its own, below.
 - The fields it needs:
   - `schema = 1`.
   - `id`: 1 to 32 lowercase letters, digits and dashes, not already an agent's; Hide names the agent by it.
@@ -155,7 +155,18 @@ run = ["claw", "--acp"]
 ```
 
 - Then run `hide agent catalog`: the agent's row has `source.kind` `user` and `acp.test`, `passed`, `failed` with its `reason`, `pending` while its test runs, or `untested` with why nothing was tried (its program is not on this machine, Hide Bot is off, it is switched off in Settings › Agents). The command waits for a test under way for a while and says `acp_tests_pending` when it is still running; run it again. A file Hide left out is in `definitions_rejected` with why, and changes nothing else.
-- The rest of the format (screen rules, a copy of a built-in agent with `based_on`) is ADR 0018, `docs/adr/0018-agent-definition-files.md`.
+- A program built on an agent Hide starts (Claude Code, Codex, Grok, Pi) is added as a copy of it, and is then an agent of its own: Hide starts it by its `id` (`--kind <id>`) in a pane or a mission, and its letters, sleep, fork, conversation and usage are the built-in agent's. `based_on` names that agent in place of `hooks`, and `home` the folder the program keeps its own files in, which must be its own and not the built-in agent's; without `home` Hide only recognizes it. The built-in agent need not be installed or on. On a connected device, put the same file in the device's own `~/.hide/agents`.
+
+```toml
+schema = 1
+id = "mine"
+name = "Mine"
+based_on = "pi"
+executables = ["mine"]
+home = "~/.mine/agent"
+```
+
+- The rest of the format (screen rules) is ADR 0018, `docs/adr/0018-agent-definition-files.md`.
 
 ## Panes
 
