@@ -32,7 +32,8 @@ background_ends = true
 # One gateway runs every conversation of the account, whichever terminal shows
 # it, so Hermes's hooks and commands descend from no pane (measured on 1.1.1,
 # 2026-12-26). `hermes chat` records the conversation its terminal shows, for
-# a bare `-c`; `hermes --tui` records none. Both programs are its own Python:
+# a bare `-c`, but not where `/resume` or `/branch` takes it, which Hide's
+# plugin records in its place; `hermes --tui` records none. Both programs are its own Python:
 # the client runs code that imports the module, the gateway runs the module.
 [shared]
 process = "gateway.lock"

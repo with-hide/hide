@@ -153,14 +153,29 @@ fn judge(
     if shell.is_some_and(|shell| !process::descends_from(served.process, shell)) {
         return Caller::Outside;
     }
-    panes()
+    let mut unshown = std::collections::BTreeMap::<&str, u32>::new();
+    let shown = panes()
         .into_iter()
-        .filter_map(|pane| {
-            let shown = shown_at(&served, &pane, conversation)?;
-            Some((shown, pane.pane))
+        .filter_map(|pane| match shown_at(&served, &pane, conversation) {
+            Ok(shown) => Some((shown, pane.pane)),
+            Err(why) => {
+                *unshown.entry(why).or_default() += 1;
+                None
+            }
         })
-        .max()
-        .map_or(Caller::Nowhere, |(_, pane)| Caller::Pane(pane))
+        .max();
+    match shown {
+        Some((_, pane)) => Caller::Pane(pane),
+        None => {
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "shared_process",
+                "kind": "conversation.shown_in_no_pane",
+                "agent": served.agent.id,
+                "panes": unshown,
+            }));
+            Caller::Nowhere
+        }
+    }
 }
 
 /// The live process `file` names as its account's shared one, when it is
@@ -205,23 +220,39 @@ fn runs(agent: &Definition, shared: &Shared, pid: u32) -> Option<bool> {
 
 /// When `pane` last came to show `conversation`, while it still does: the
 /// time of its terminal's record, which the program now in front of the
-/// terminal, one of the agent's, could have written.
-fn shown_at(served: &Served<'_>, pane: &RunningPane, conversation: &str) -> Option<SystemTime> {
+/// terminal, one of the agent's, could have written. Otherwise why not, as
+/// the log names it.
+fn shown_at(
+    served: &Served<'_>,
+    pane: &RunningPane,
+    conversation: &str,
+) -> Result<SystemTime, &'static str> {
     #[derive(Deserialize)]
     struct Shows {
         session_id: String,
         ts: f64,
     }
-    let (record, _): (Shows, _) = read(&served.folder.join(record_name(served.shared, pane)?))?;
+    let (record, _): (Shows, _) = record_name(served.shared, pane)
+        .and_then(|name| read(&served.folder.join(name)))
+        .ok_or("no_record")?;
     if record.session_id != conversation {
-        return None;
+        return Err("another_conversation");
     }
-    let written = UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(record.ts).ok()?)?;
-    let front = process::front_of(pane.shell).ok()?;
-    (front != pane.shell
-        && runs(served.agent, served.shared, front)?
-        && started_by(front, written)?)
-    .then_some(written)
+    let written = Duration::try_from_secs_f64(record.ts)
+        .ok()
+        .and_then(|since| UNIX_EPOCH.checked_add(since))
+        .ok_or("no_record")?;
+    let front = process::front_of(pane.shell).map_err(|_| "unreadable_program")?;
+    if front == pane.shell {
+        return Err("no_program");
+    }
+    if !runs(served.agent, served.shared, front).ok_or("unreadable_program")? {
+        return Err("another_program");
+    }
+    if !started_by(front, written).ok_or("unreadable_program")? {
+        return Err("older_record");
+    }
+    Ok(written)
 }
 
 /// The file `pane`'s terminal is recorded in, below the account's folder.

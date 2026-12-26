@@ -699,12 +699,16 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
     // Its Workspace commands name the session beside the pane
     // (`workspace_cli::view_request`), which says whose their Views are.
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
-    // A command that speaks for a conversation carries the installation and
-    // the credential of the pane that started its agent's shared process
-    // first ([`Env::cap_ref`]), which are not its own: every installation of
-    // the account is asked, and the one whose pane shows it answers.
+    // A command that speaks for a conversation carries the name, the
+    // installation and the credential of the pane that started its agent's
+    // shared process first ([`Env::cap_ref`]), which are not its own: every
+    // installation of the account is asked, and the one whose pane shows the
+    // conversation answers for that pane.
     let session = read(HIDE_SESSION).filter(|value| !value.is_empty());
-    let install = install.filter(|_| session.is_none());
+    let (pane_id, install) = match session {
+        Some(_) => (None, None),
+        None => (pane_id, install),
+    };
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
         Some(value)
