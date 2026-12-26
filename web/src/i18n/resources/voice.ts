@@ -49,8 +49,8 @@ export const voiceEnglish = {
   "voice.phone.speechDenied": "Speech recognition is off for Hide. Turn it on in Settings › Hide.",
   "voice.phone.missing": "This phone can't turn speech in this language into text.",
   "voice.phone.offline": "This phone's dictation needs the internet. Connect, then try again.",
-  "voice.phone.offDeviceIos": "This iPhone can't dictate on its own, so Apple's speech recognition hears the sound. Only the words go to your computer.",
-  "voice.phone.offDeviceAndroid": "This phone can't dictate on its own, so its speech service hears the sound. Only the words go to your computer.",
+  "voice.phone.offDeviceIos": "This iPhone can't dictate on its own, so Apple's speech recognition hears the sound.",
+  "voice.phone.offDeviceAndroid": "This phone can't dictate on its own, so its speech service hears the sound.",
   "voice.talk.phoneHint": "Speak to stop it and it listens",
   "voice.talk.phoneNote": "Closing the app or locking the screen ends the talk",
 };
@@ -102,8 +102,8 @@ const ko = {
   "voice.phone.speechDenied": "Hide의 음성 인식이 꺼져 있어요. 설정 › Hide에서 음성 인식을 켜 주세요.",
   "voice.phone.missing": "이 폰은 이 언어의 말을 글자로 바꾸지 못해요.",
   "voice.phone.offline": "이 폰의 받아쓰기는 인터넷이 필요해요. 연결한 뒤 다시 눌러 주세요.",
-  "voice.phone.offDeviceIos": "이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요. 컴퓨터로는 글자만 가요.",
-  "voice.phone.offDeviceAndroid": "이 폰은 기기 안에서 받아쓰지 못해서 폰의 음성 인식 서비스가 소리를 들어요. 컴퓨터로는 글자만 가요.",
+  "voice.phone.offDeviceIos": "이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요.",
+  "voice.phone.offDeviceAndroid": "이 폰은 기기 안에서 받아쓰지 못해서 폰의 음성 인식 서비스가 소리를 들어요.",
   "voice.talk.phoneHint": "말하면 멈추고 들어요",
   "voice.talk.phoneNote": "앱을 닫거나 화면이 꺼지면 대화도 끝나요",
 } satisfies Catalog<typeof voiceEnglish>;
@@ -155,8 +155,8 @@ const zhCN = {
   "voice.phone.speechDenied": "Hide 的语音识别已关闭。请在“设置 › Hide”中打开。",
   "voice.phone.missing": "这部手机无法把这种语言的话转成文字。",
   "voice.phone.offline": "这部手机的语音输入需要联网。请连接后再试。",
-  "voice.phone.offDeviceIos": "这部 iPhone 无法在本机转写，所以由 Apple 的语音识别听取声音。只有文字会发到电脑。",
-  "voice.phone.offDeviceAndroid": "这部手机无法在本机转写，所以由手机的语音识别服务听取声音。只有文字会发到电脑。",
+  "voice.phone.offDeviceIos": "这部 iPhone 无法在本机转写，所以由 Apple 的语音识别听取声音。",
+  "voice.phone.offDeviceAndroid": "这部手机无法在本机转写，所以由手机的语音识别服务听取声音。",
   "voice.talk.phoneHint": "说话即可停止并开始听",
   "voice.talk.phoneNote": "关闭应用或锁屏会结束对话",
 } satisfies Catalog<typeof voiceEnglish>;
@@ -208,8 +208,8 @@ const ja = {
   "voice.phone.speechDenied": "Hideの音声認識がオフです。設定 › Hideでオンにしてください。",
   "voice.phone.missing": "このスマートフォンでは、この言語の音声を文字にできません。",
   "voice.phone.offline": "このスマートフォンの音声入力にはインターネットが必要です。接続してからもう一度押してください。",
-  "voice.phone.offDeviceIos": "このiPhoneは端末内で文字にできないため、Appleの音声認識が音を聞きます。コンピュータには文字だけが届きます。",
-  "voice.phone.offDeviceAndroid": "このスマートフォンは端末内で文字にできないため、音声認識サービスが音を聞きます。コンピュータには文字だけが届きます。",
+  "voice.phone.offDeviceIos": "このiPhoneは端末内で文字にできないため、Appleの音声認識が音を聞きます。",
+  "voice.phone.offDeviceAndroid": "このスマートフォンは端末内で文字にできないため、音声認識サービスが音を聞きます。",
   "voice.talk.phoneHint": "話すと止まって聞き取ります",
   "voice.talk.phoneNote": "アプリを閉じるか画面が消えると会話も終わります",
 } satisfies Catalog<typeof voiceEnglish>;

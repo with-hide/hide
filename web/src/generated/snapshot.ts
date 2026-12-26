@@ -9656,6 +9656,19 @@ export interface DeskAgentProfile {
    * leaves the profile pickable.
    */
   login_blocked?: boolean;
+  /**
+   * The model the agent runs with in this profile when nothing names one,
+   * as its CLI says there; left out until that list was read at the
+   * profile's version now, and where the CLI does not say.
+   */
+  cli_default_model?: string;
+  /**
+   * The effort each model runs at in this profile when nothing names one,
+   * from the same read.
+   */
+  default_efforts?: {
+    [k: string]: string;
+  };
 }
 /**
  * The answer to a bot's ask (B18, B46): the operator's, or a connection's

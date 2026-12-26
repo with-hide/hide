@@ -70,6 +70,8 @@ struct World {
     /// The letters a hook handed each agent, by its session, that it has not
     /// confirmed.
     handed: BTreeMap<String, Vec<String>>,
+    /// The digest of the prompt that opened each session's turn.
+    prompted: BTreeMap<String, String>,
     /// The letters whose receipt was saved.
     taken: BTreeSet<String>,
     /// Every save goes through: the run is over and only settles.
@@ -118,6 +120,7 @@ impl World {
             upkeep: upkeep(),
             agents: KINDS.len() as u64,
             handed: BTreeMap::new(),
+            prompted: BTreeMap::new(),
             taken: BTreeSet::new(),
             calm: false,
             seed,
@@ -390,6 +393,8 @@ impl World {
             point: PullPoint::Prompt,
             bundle: true,
         };
+        self.prompted
+            .insert(record.session.clone(), prompt_digest(&line));
         let actor = &record.actor;
         let what = format!("{}: prompt {line:?}", actor.name);
         let pulled = self.step(what, |ledger, now| {
@@ -398,9 +403,11 @@ impl World {
         self.hand(record, pulled);
     }
 
-    /// The agent's tool event or turn end asks.
+    /// The agent's tool event or turn end asks, naming the turn's prompt, whose
+    /// own hook may have brought nothing.
     fn gap(&mut self, record: &AgentRecord, point: PullPoint) {
         let actor = &record.actor;
+        let prompt = self.prompted.get(&record.session).cloned();
         let since = self.now - MINUTE * self.random.below(12) as u64;
         let what = format!("{}: {point:?} hook", actor.name);
         let pulled = self.step(what, |ledger, now| {
@@ -409,13 +416,14 @@ impl World {
                 ledger,
                 actor,
                 point,
+                prompt.as_deref(),
                 Some(since),
                 false,
                 now,
                 English,
                 mailbox::Bundling::PerSender,
             )?;
-            mailbox::record_tool_handover(ledger, &intake, now);
+            mailbox::record_tool_handover(ledger, actor, prompt.as_deref(), &intake, now);
             Ok(json!(intake))
         });
         self.hand(record, pulled);

@@ -10396,8 +10396,15 @@ impl BackgroundAiProviderSnapshot {
             login_checked: true,
             model: provider.default_model().to_owned(),
             cli_default: provider.default_model().is_empty(),
+            models_unavailable_reason: Some(crate::ai::NOT_OBSERVED.to_owned()),
             ..Self::default()
         }
+    }
+
+    /// Whether no read ever asked this row's model lists: neither a list nor
+    /// why there is none, whatever the row says of the agent's sign-in.
+    pub(crate) fn lists_unread(&self) -> bool {
+        self.models_unavailable_reason.as_deref() == Some(crate::ai::NOT_OBSERVED)
     }
 }
 

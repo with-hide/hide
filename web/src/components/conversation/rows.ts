@@ -385,7 +385,7 @@ type RowOf =
    * while `open`.
    */
   | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null }
-  /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
+  /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn in the working line. */
   | { kind: "foot"; live: ToolLine | null };
 
 /**
@@ -525,7 +525,7 @@ const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && 
  *
  * `open` holds what the operator unfolded, runs and letters by key, outside any row, so a fold outlives its rows
  * leaving the viewport. While the session works (`working`), the running turn's call still running leaves its run's
- * gray line for the foot, under the owl, and a run left with nothing draws no gray line; the foot stands while
+ * gray line for the foot, in the working line, and a run left with nothing draws no gray line; the foot stands while
  * `foot`. A line's row is keyed by the line's id, a run's by its first line's, so nothing moves as the session writes.
  */
 export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true, unfinished = false }: { working: boolean; /** The last turn had not ended as these words were kept, and nothing says it runs now (the phone's copy): its steps stay unfolded, none of them the running one. */ unfinished?: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
@@ -695,8 +695,6 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 124;
     case "question":
       return gap + 22 + 22 * row.line.questions.length;
-    case "foot":
-      return gap + 22 + (row.live ? 22 : 0);
     case "background":
       return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
     default:

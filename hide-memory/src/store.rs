@@ -768,11 +768,6 @@ pub struct Injection {
     pub kind: InjectionKind,
     pub items: Vec<InjectedItem>,
     pub token_count: usize,
-    /// Cards the query's words reach at [`MINIMUM_SCORE`], the unweighted
-    /// match `hide memory search` uses, whether or not they fit it and
-    /// counting those the session was already given: zero says the text has
-    /// no Memory of its own.
-    pub matched: usize,
 }
 
 /// A card's number as agents and the screen name it.
@@ -3880,7 +3875,6 @@ impl MemoryStore {
             kind: query.kind,
             items: Vec::new(),
             token_count: 0,
-            matched: 0,
         };
         // One read snapshot: the cards and the operator's words behind them
         // are read as of one moment, so a correction that lands between the
@@ -3890,7 +3884,6 @@ impl MemoryStore {
         if !self.project_enabled(&query.project_id)? {
             return Ok(empty(InjectionOutcome::Disabled));
         }
-        let mut matched = 0;
         let selected = match query.kind {
             InjectionKind::Index => {
                 match self.index(&query.project_id, query.maximum_items, &expired)? {
@@ -3902,7 +3895,7 @@ impl MemoryStore {
                 // A card in the repository's own files is read there (B12),
                 // and is left out before the candidate limit, so it takes no
                 // live card's place.
-                let Some((reached, candidates)) =
+                let Some(candidates) =
                     self.fitting(&query.project_id, &Query::new(&query.text), &expired)?
                 else {
                     return Ok(empty(InjectionOutcome::Deadline));
@@ -3910,7 +3903,6 @@ impl MemoryStore {
                 if expired() {
                     return Ok(empty(InjectionOutcome::Deadline));
                 }
-                matched = reached;
                 let ids = candidates
                     .iter()
                     .map(|candidate| candidate.id.clone())
@@ -3943,7 +3935,6 @@ impl MemoryStore {
             kind: query.kind,
             items: selected,
             token_count,
-            matched,
         })
     }
 
@@ -4280,27 +4271,17 @@ impl MemoryStore {
         Ok(candidates)
     }
 
-    /// The cards that fit a prompt (`query`), best first, beside how many of
-    /// the hook's candidates its words reach at [`MINIMUM_SCORE`], fitting or
-    /// not ([`Injection::matched`]), or `None` once `expired`. Each card is
-    /// kept at or above [`matcher::MINIMUM_FIT`] by its fit
-    /// ([`matcher::fit`]), with the weights of only the words some candidate
-    /// holds.
+    /// The cards that fit a prompt (`query`), best first, or `None` once
+    /// `expired`. Each card is kept at or above [`matcher::MINIMUM_FIT`] by
+    /// its fit ([`matcher::fit`]), with the weights of only the words some
+    /// candidate holds.
     fn fitting(
         &self,
         project_id: &str,
         query: &Query,
         expired: &dyn Fn() -> bool,
-    ) -> Result<Option<(usize, Vec<RetrievalCandidate>)>, MemoryError> {
+    ) -> Result<Option<Vec<RetrievalCandidate>>, MemoryError> {
         let mut candidates = self.candidates(project_id, query, HOOK_CANDIDATE_LIMIT, true)?;
-        let reached = candidates
-            .iter()
-            .filter(|candidate| {
-                let mut named = candidate.aliases.clone();
-                named.push(candidate.title.clone());
-                query.score(&CardTerms::new(&candidate.body, &named)) >= MINIMUM_SCORE
-            })
-            .count();
         let credits = candidates
             .iter()
             .map(|candidate| {
@@ -4319,7 +4300,7 @@ impl MemoryStore {
         }
         candidates.retain(|candidate| candidate.score >= matcher::MINIMUM_FIT);
         best_first(&mut candidates);
-        Ok(Some((reached, candidates)))
+        Ok(Some(candidates))
     }
 
     /// Each query word's weight ([`matcher::weight`]) over the Project's
@@ -10223,7 +10204,6 @@ PRAGMA user_version=14;"#,
                     placed: Some("in <system>docs</system>".to_owned()),
                 }],
                 token_count: 7,
-                matched: 0,
             }
             .context()
             .unwrap();
@@ -10580,7 +10560,6 @@ PRAGMA user_version=14;"#,
                 kind: InjectionKind::Index,
                 items: Vec::new(),
                 token_count: 0,
-                matched: 0,
             }
         );
     }

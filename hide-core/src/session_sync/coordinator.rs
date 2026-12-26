@@ -358,7 +358,7 @@ fn run_coordinator(
         let read_worktrees = connected && !defer_background_reads;
         let probe = provider_probe_reads(
             connected,
-            window_attached || catalog_read_asked(&context),
+            window_attached || catalog_read_owed(&context),
             defer_background_reads,
         );
         let read_usage = connected
@@ -1343,8 +1343,8 @@ fn window_reads(
 
 /// What the provider probe is asked on a wake: `None` leaves it as it is,
 /// on a wake that defers the reads; `Some(true)` the runtime's request,
-/// while a window reads for a connected engine, or `hide agent catalog` waits
-/// for one read; `Some(false)` nothing, which
+/// while a window reads for a connected engine, or one read of the model lists
+/// is owed; `Some(false)` nothing, which
 /// ends its routers and item backends on its worker, so their app-servers
 /// end with the window rather than at their idle exit (engineering 14).
 fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option<bool> {
@@ -1357,10 +1357,10 @@ fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option
     }
 }
 
-/// Whether `hide agent catalog` waits for one read of the model lists: it is
-/// answered with no window attached too, as on a computer other computers
-/// open (with-hide/hide#3846).
-fn catalog_read_asked(context: &SessionSyncContext) -> bool {
+/// Whether one read of the model lists is owed (`ai_catalog_read_pending`):
+/// it is made with no window attached too, as on a computer a phone or other
+/// computers open (with-hide/hide#3846).
+fn catalog_read_owed(context: &SessionSyncContext) -> bool {
     context
         .runtime
         .upgrade()

@@ -60,7 +60,7 @@ import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import { rowEstimate, type ConversationRow, type Letter, type RowGap, type RunCounts } from "../conversation/rows";
-import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveCall } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
@@ -1219,8 +1219,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
       // operator 2026-12-11).
       return context.working ? (
         <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} />
-          {row.live ? <LiveToolLine line={row.live} /> : null}
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} beside={row.live ? <LiveCall line={row.live} /> : null} />
         </div>
       ) : null;
     default:

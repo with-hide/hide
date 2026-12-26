@@ -1309,7 +1309,7 @@ it("folds the calls between a running turn's words into gray lines and draws the
   expect(container.querySelectorAll('[data-desk-thread-line="tool"]')).toHaveLength(0);
   expect(container.textContent).not.toContain("threadView.ts:105");
   // The edit still running is out of its gray line, and the working line's word alone says it: only a command or a read
-  // stands inset under it (frame fXcC-a1HGH ①).
+  // stands in it.
   expect(live()).toBeNull();
   // A command that comes next takes its place, as its first line alone, and the finished edit joins the gray line.
   await shown(tail([edit("e2", "web/src/thread-view.tsx", "a\nb", "a2\nb2"), shell("r1", "pnpm --dir web test\n  --run desk", "in_progress")]));
@@ -1563,7 +1563,7 @@ it("names a command still running by its input's command and a read by its file,
   // (operator 2026-12-18); the working line says a command runs.
   await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal" });
   expect(live()).toBeUndefined();
-  // A search stands in no inset line: the working line's word says it (frame fXcC-a1HGH ①).
+  // A search shows nothing beside the word, which says it.
   await running({ sessionUpdate: "tool_call", toolCallId: "g", kind: "search", title: "grep", rawInput: { pattern: "needle", path: "src" } });
   expect(live()).toBeUndefined();
   // A read shows its file alone, whether its place names it or its title does too (Claude Code's "Read app.ts"):
@@ -1590,6 +1590,8 @@ it("draws no live line for a call whose input has not come, and the command once
   expect(container.textContent).not.toContain("Terminal");
   await page(started, { sessionUpdate: "tool_call_update", toolCallId: "t", title: "pnpm --dir web build", status: "in_progress", rawInput: { command: "pnpm --dir web build" } });
   expect(live()?.textContent).toBe("pnpm --dir web build");
+  // It stands in the working line itself, so its coming and going adds and takes away no line.
+  expect(live()?.closest("[data-working-line]")).not.toBeNull();
 });
 
 it("folds a finished turn's calls under one gray line of counts by kind, with no live line", async () => {

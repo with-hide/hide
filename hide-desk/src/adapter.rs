@@ -513,6 +513,24 @@ impl AdapterId {
         }
     }
 
+    /// How the adapter's `tool_call` says that it runs a subagent, for an
+    /// agent whose turn can wait on one: the call stays open until the
+    /// subagent ends, and the agent's record says nothing of it before
+    /// (claude-agent-acp 0.99.1, read from a bot's own room on 2026-12-26).
+    /// Codex, Antigravity and Hermes run every subagent beside the turn and
+    /// Pi runs none. Grok's calls were not seen on a real run, and omp's name
+    /// no tool, so a subagent either waits on is not told.
+    pub fn subagent_call(self) -> Option<SubagentCall> {
+        match self.key()? {
+            AgentId::ClaudeCode => Some(SubagentCall {
+                tool: "/_meta/claudeCode/toolName",
+                names: &["Agent", "Task"],
+                background: "/rawInput/run_in_background",
+            }),
+            _ => None,
+        }
+    }
+
     /// Where a profile's own program (`hide agent profile`'s program, a
     /// wrapper run in the agent's place) goes in this agent's Desk process
     /// (mission-132, a bot's profile): the process itself for an agent
@@ -605,6 +623,28 @@ impl UsageRefusal {
                 .is_some_and(|said| values.contains(&said)),
             Self::Code(code) => error.code == code,
         }
+    }
+}
+
+/// A tool call that runs a subagent ([`AdapterId::subagent_call`]): one of
+/// `names` stands at `tool`, and `background` is true for one the agent does
+/// not wait on, whose call ends once the subagent started.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SubagentCall {
+    pub tool: &'static str,
+    pub names: &'static [&'static str],
+    pub background: &'static str,
+}
+
+impl SubagentCall {
+    pub fn runs(self, call: &Value) -> bool {
+        call.pointer(self.tool)
+            .and_then(Value::as_str)
+            .is_some_and(|name| self.names.contains(&name))
+    }
+
+    pub fn left(self, call: &Value) -> bool {
+        call.pointer(self.background).and_then(Value::as_bool) == Some(true)
     }
 }
 

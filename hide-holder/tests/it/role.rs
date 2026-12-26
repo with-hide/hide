@@ -45,6 +45,7 @@ fn play() {
         "line_input_when_told" => line_input_when_told(),
         "print_when_told" => print_when_told(),
         "flood_when_told" => flood_when_told(),
+        "retitle_until_told" => retitle_until_told(),
         "node" => crate::node::node_role(),
         "node_owner" => crate::node::ownership::owner_role(),
         "pane_path" => crate::node::pane_path::pane_path_role(),
@@ -555,6 +556,38 @@ fn flood_when_told() {
         line += 1;
     }
     let _ = write!(out, "FLOOD DONE\r\n").and_then(|()| out.flush());
+    drop(out);
+    live_out();
+}
+
+/// Whether `retitle_until_told` exits once it is told, when set.
+pub const EXIT_TOLD: &str = "HIDE_HOLDER_TEST_EXIT_TOLD";
+
+/// Shows `busy`, then changes the terminal's title without a stop until the
+/// `GO` file appears, so the pane's facts never rest; then takes the title
+/// `settled` and lives on, or exits.
+fn retitle_until_told() {
+    let go = std::path::PathBuf::from(std::env::var_os(GO).unwrap());
+    let long = "x".repeat(200);
+    raw_terminal();
+    let mut out = std::io::stdout().lock();
+    let _ = write!(out, "busy\r\n");
+    let deadline = Instant::now() + 2 * ROLE_LIFE;
+    for turn in 0u64.. {
+        if go.exists() || Instant::now() >= deadline {
+            break;
+        }
+        let titled = write!(out, "\x1b]2;{turn} {long}\x07").and_then(|()| out.flush());
+        if titled.is_err() {
+            return;
+        }
+        #[allow(clippy::disallowed_methods)] // the role's own pace
+        thread::sleep(Duration::from_millis(5)); // wait-ok: the role's own pace, faster than facts are read
+    }
+    if std::env::var_os(EXIT_TOLD).is_some() {
+        std::process::exit(3);
+    }
+    let _ = write!(out, "\x1b]2;settled\x07").and_then(|()| out.flush());
     drop(out);
     live_out();
 }

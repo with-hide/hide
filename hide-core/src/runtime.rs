@@ -1716,10 +1716,11 @@ pub struct Runtime {
     /// How many Hide AI reads have landed (`ingest_background_ai`), so a
     /// one-shot ask can tell whether a read came since it was made.
     ai_reads: u64,
-    /// `hide agent catalog` asked for one read of the model lists while a
-    /// provider was still unread (PRD mission fixes (b)): the count of reads
-    /// at the ask, which holds the providers observed until the next read
-    /// lands and then clears itself.
+    /// One more read of the sign-ins and the model lists was asked for (Hide
+    /// Bot switched on, settings copied in): the count of reads at the ask,
+    /// which holds the providers observed until the next read lands and then
+    /// clears itself. A list never read needs no ask
+    /// (`Runtime::model_lists_unread`).
     ai_catalog_read_asked: Option<u64>,
     /// What the providers last answered. Held beside the snapshot so a
     /// changed choice can restamp the rows without asking again.
