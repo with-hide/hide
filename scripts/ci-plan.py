@@ -1098,8 +1098,9 @@ def is_journey_product(path):
 # to say. An agent is touched by its definition file, its row of the CLI pins,
 # and a file of its hooks, its kit or its session reader, which is named for
 # it; what every agent shares in `hide-agent-adapter` touches them all. What
-# they share elsewhere runs none, since it changes in too many pull requests
-# for the macOS runners (docs/verifying/journey-modes.md, The CI lanes).
+# they share elsewhere runs none: it would double the pull requests that run
+# every agent on the shared macOS runners (docs/verifying/journey-modes.md,
+# The CI lanes, has the replay).
 AGENT_DEFINITIONS = "hide-agent-adapter/agents/*.toml"
 AGENT_PINS = "contracts/agent-clis.json"
 AGENT_CONTRACT = "contracts/agent-journey.json"
