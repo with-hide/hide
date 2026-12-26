@@ -229,6 +229,10 @@
   -webkit-user-select: none;
   user-select: none;
 }
+/* The iPhone draws the cursor itself, where the field last stood still. */
+.sheet-rise[data-pulled="held"] :is(input, textarea) {
+  caret-color: transparent;
+}
 .sheet-dim[data-pulled] {
   opacity: var(--sheet-dim);
 }

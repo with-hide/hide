@@ -25,14 +25,19 @@ const SHEET = "[data-slot='sheet-content'][data-side='bottom'][data-state='open'
 const PRESSED = "button, a, label, summary, [role='button'], input, textarea, select, [contenteditable]";
 /** Less than any keyboard is tall. */
 const NO_KEYBOARD = 120;
+/** The share of the screen a first keyboard is taken to have, a little under what one takes: a sheet goes on up with a taller one. */
+const FIRST_SHARE = 0.34;
 /** A keyboard that has not come by then is not coming, as where one of its own is connected to the phone. */
 const COMES_WITHIN_MS = 1000;
 
-function lastHeight(): number {
-  try { return Number(localStorage.getItem(KEPT)) || 0; } catch { return 0; }
+/** How tall the keyboard last was, on a screen of `whole`; 0 where none came. */
+function lastHeight(whole: number): number {
+  let kept: string | null = null;
+  try { kept = localStorage.getItem(KEPT); } catch { /* the first one's is as good */ }
+  return kept === null ? Math.round(whole * FIRST_SHARE) : Number(kept) || 0;
 }
 function keepHeight(height: number): void {
-  try { if (height !== lastHeight()) localStorage.setItem(KEPT, String(height)); } catch { /* a sheet then goes up with its keyboard, not before */ }
+  try { localStorage.setItem(KEPT, String(height)); } catch { /* the next sheet takes it for a first one */ }
 }
 
 /** Follows the keyboard in the apps until the returned stop; nothing in a browser. */
@@ -65,7 +70,7 @@ export function followAppKeyboard(view: Pick<Window, "innerHeight" | "addEventLi
     root.style.setProperty(PAGE_INSET, getComputedStyle(page.getElementById("root")!).getPropertyValue("--phone-inset-bottom"));
     root.style.setProperty(PAGE_HEIGHT, `${kept}px`);
     // A sheet that stands already goes up with the keyboard.
-    const height = lastHeight();
+    const height = lastHeight(whole);
     if (height === 0 || view.innerHeight < whole || standsAt(sheet) === 0) return;
     root.style.setProperty(KEYBOARD_HEIGHT, `${height}px`);
     root.dataset.phoneKeyboardComes = "";
@@ -79,7 +84,7 @@ export function followAppKeyboard(view: Pick<Window, "innerHeight" | "addEventLi
     whole = Math.max(whole, view.innerHeight);
     if (kept === null) return;
     if (view.innerHeight >= kept) letGo();
-    else if (view.innerHeight <= kept - lastHeight()) came();
+    else if (view.innerHeight <= kept - lastHeight(whole)) came();
   };
   // Told in the page's next frame, once what the finger itself changes is laid out: well before its press opens or closes the keyboard.
   // A finger that scrolls or holds presses nothing, and what a hold opens is not what rode.
@@ -117,11 +122,12 @@ function riding(page: Document, pressed: EventTarget | null, up: boolean): Ridin
   const sheet = [...page.querySelectorAll(SHEET)].at(-1);
   if (sheet) return up || !isWriting(pressed) ? "sheet" : { under: 0, from: sheet.getBoundingClientRect().top };
   if (layerOpen() || (up && pressed instanceof Element && pressed.closest(PRESSED))) return null;
-  const talk = page.querySelector("[data-phone-page='top'] [data-phone-talk]");
-  const foot = talk?.parentElement?.querySelector("[data-phone-over-box]:not(:empty), [data-phone-box]");
-  if (!talk || !foot) return null;
-  const words = talk.querySelector("[data-desk-thread-conversation]") ?? talk;
-  const over = words.scrollHeight - words.clientHeight;
-  const under = talk.getBoundingClientRect().top;
-  return { under, from: over > 0 && over - words.scrollTop < 1 ? under : foot.getBoundingClientRect().top };
+  const column = page.querySelector("[data-phone-page='top'] [data-phone-box]")?.parentElement;
+  const foot = column?.querySelector("[data-phone-over-box]:not(:empty), [data-phone-box]");
+  if (!column || !foot) return null;
+  const talk = column.querySelector("[data-phone-talk]");
+  const words = talk?.querySelector("[data-desk-thread-conversation]") ?? talk;
+  const under = talk?.getBoundingClientRect().top ?? 0;
+  const over = words ? words.scrollHeight - words.clientHeight : 0;
+  return { under, from: words && over > 0 && over - words.scrollTop < 1 ? under : foot.getBoundingClientRect().top };
 }

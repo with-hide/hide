@@ -65,8 +65,10 @@ describe("a sheet opened on a field", () => {
 
   it("stands over the keyboard it last had from the first, in the app opened again too, and the page under it stands as it was", () => {
     open(280);
-    expect(laid()).toEqual({ comes: false, keyboard: "", page: "874px" });
+    // The very first is taken for a small one, and followed as it comes taller.
+    expect(laid()).toEqual({ comes: true, keyboard: "297px", page: "874px" });
     keyboard(KEYBOARD);
+    expect(laid()).toEqual({ comes: false, keyboard: "", page: "874px" });
     leave();
     expect(laid()).toEqual(FREE);
     start();

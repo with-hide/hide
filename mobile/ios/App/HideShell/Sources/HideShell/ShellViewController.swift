@@ -37,6 +37,7 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
     /// Pictures of what rides, over the page while the keyboard moves: UIKit moves them in the keyboard's own animation, so the two go
     /// as one. The page itself is drawn anew late, a tenth of a second and more as a keyboard comes, and is seen again once it stands there.
     private var carried: UIView?
+    private var drawn: NSKeyValueObservation?
 
     /// The web view's frame in its window: all of it, less what the keyboard covers at the bottom, so the page's last
     /// line stays above the keyboard. It is measured from the window and never from the web view's own bounds: Capacitor
@@ -207,7 +208,7 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         // keyboard that took no time, such as letters to emoji, is there already.
         guard duration > 0, rises || riding == .sheet, let window = view.window else {
             endMove()
-            return UIView.animate(withDuration: duration, delay: 0, options: options) { webView.frame = target }
+            return placeWebView()
         }
         let mark = foot ?? UIView()
         if foot == nil {
@@ -234,6 +235,7 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         guard let webView, let window = view.window, case let .foot(under, from) = riding else { return }
         riding = nil
         let page = webView.bounds
+        // Never after updates of the screen, which sets back all that moves on it.
         let picture = { (y: CGFloat, height: CGFloat) in
             webView.resizableSnapshotView(from: CGRect(x: 0, y: y, width: page.width, height: height), afterScreenUpdates: false, withCapInsets: .zero)
         }
@@ -258,31 +260,30 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         UIView.animate(withDuration: duration, delay: 0, options: options) {
             rider.frame.origin.y += by
         } completion: { [weak self] _ in
-            self?.oncePageIsDrawn(tall: top) { if self?.carried === stage { self?.putDown() } }
+            // The page has been as tall as this for most of that while; its last frame is on its way.
+            self?.webView?.callAsyncJavaScript("await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))", arguments: [:], in: nil, in: .defaultClient) { _ in
+                if self?.carried === stage { self?.putDown() }
+            }
         }
         guard by > 0 else { return }
         // Going down it bares what the page has yet to draw: ground until it has, and then that, which comes down from under the head
-        // with the words, or stands where the foot alone leaves.
-        oncePageIsDrawn(tall: top) {
-            guard let bared = picture(from, by) else { return }
-            bared.frame = CGRect(x: 0, y: from == under ? -by : from - under, width: page.width, height: by)
-            if from == under { rider.addSubview(bared) } else { stage.insertSubview(bared, aboveSubview: ground) }
+        // with the words, or stands where the foot alone leaves. The page's drawing says how tall it is as it arrives.
+        drawn = webView.scrollView.observe(\.contentSize) { [weak self] scroll, _ in
+            guard scroll.contentSize.height.rounded() == top.rounded() else { return }
+            self?.drawn = nil
+            // A picture is taken of what the screen shows, which is what has arrived two of its frames later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2 / Double(UIScreen.main.maximumFramesPerSecond)) {
+                guard self?.carried === stage, let bared = picture(from, by) else { return }
+                bared.frame = CGRect(x: 0, y: from == under ? -by : from - under, width: page.width, height: by)
+                if from == under { rider.addSubview(bared) } else { stage.insertSubview(bared, aboveSubview: ground) }
+            }
         }
     }
 
     private func putDown() {
+        drawn = nil
         carried?.removeFromSuperview()
         carried = nil
-    }
-
-    /// Answers once the page has drawn itself `tall` points tall, two of its frames after it is, or a second later whatever it did.
-    private func oncePageIsDrawn(tall: CGFloat, _ then: @escaping () -> Void) {
-        webView?.callAsyncJavaScript("""
-        const frame = () => new Promise(requestAnimationFrame), late = performance.now() + 1000;
-        while (innerHeight !== tall && performance.now() < late) await frame();
-        await frame();
-        await frame();
-        """, arguments: ["tall": Double(tall.rounded())], in: nil, in: .defaultClient) { _ in then() }
     }
 
     /// Puts the web view's foot where the keyboard stands now: beside the mark while that moves, and where it ends once it has.
