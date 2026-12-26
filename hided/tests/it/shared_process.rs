@@ -72,7 +72,8 @@ fn registration(pane: &str, session: &str) -> Value {
     let id = fresh_request_id().unwrap();
     let by = Instant::now() + HANG_GUARD;
     match send(&caller, &id, HookCommand::Registration {}, by).answer {
-        Ok(answer) => answer["result"]["pane_id"].clone(),
+        Ok(answer) if answer["ok"] == true => answer["result"]["pane_id"].clone(),
+        Ok(answer) => json!({ "refused": answer["reason"] }),
         Err(failure) => json!({ "refused": failure.reason }),
     }
 }
