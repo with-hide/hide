@@ -43,7 +43,9 @@ const FAKE_HIDE: &str = r#"#!/bin/sh
 echo "$@" >> "${HOME%/*}/hide-calls"
 echo "${HIDE_SESSION-} ${HIDE_PANE_ID-}" >> "${HOME%/*}/hide-callers"
 case "$1 $2" in
-  "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0}}' ;;
+  "hook letter_pull")
+    plan=$(cat "${HOME%/*}/plan" 2>/dev/null)
+    printf '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0%s}}\n' "${plan:+,\"plan_context\":$plan}" ;;
   "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
   "workspace bootstrap")
     case "${HIDE_SESSION-none}" in
@@ -119,6 +121,11 @@ impl Machine {
     /// The hooks' records folder of the daemon this machine stands in for.
     pub(super) fn records(&self) -> PathBuf {
         self.daemon.records()
+    }
+
+    /// Hide is closed from here on: no request finds a daemon.
+    pub(super) fn close_hide(&self) {
+        self.daemon.withdraw();
     }
 
     /// Runs omp's script's `operation`, which names this build's version as

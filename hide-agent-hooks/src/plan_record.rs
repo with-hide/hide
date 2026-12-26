@@ -118,6 +118,11 @@ impl PlanContext {
             .as_ref()
             .is_some_and(|plan| plan.review == "proposed" && !plan.finished)
     }
+
+    /// Whether [`refusal`] could refuse a call under it at all.
+    pub fn bounds(&self) -> bool {
+        self.proposed() || self.mission.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -443,6 +448,19 @@ mod tests {
             command: command.to_owned(),
             syntax: hide_shell::Syntax::Posix,
         }
+    }
+
+    #[test]
+    fn only_a_plan_in_review_or_a_missions_work_bounds_a_session() {
+        assert!(!PlanContext::default().bounds());
+        for (review, bounds) in [("approved", false), ("proposed", true)] {
+            let context = PlanContext {
+                plan: Some(plan(review, 0)),
+                ..PlanContext::default()
+            };
+            assert_eq!(context.bounds(), bounds, "{review}");
+        }
+        assert!(mission_agent("merge", "worker").bounds());
     }
 
     #[test]
