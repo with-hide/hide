@@ -6,7 +6,7 @@
 
 import type { AutomationCall } from "./automationCall";
 import { BUILT_IN_PROFILE } from "./agentProfiles";
-import { PROVIDER_KINDS, type ProviderKind } from "./agentPicker";
+import { PROVIDER_KINDS, startKinds, type ProviderKind } from "./agentPicker";
 import type { Automation, AutomationAgent, AutomationBot, AutomationDraftCard, AutomationMethod, AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, AutomationWeekday, DeskAgentId } from "./snapshot";
 
 /** The kinds the form edits; a bot automation's wait is made in its conversation, not in the form. */
@@ -100,7 +100,7 @@ export function exampleDraft(example: AutomationExample, lastChoice: AutomationA
 }
 
 function agentDraft(agent: AutomationAgent | undefined): FormDraft["agent"] {
-  const kind = PROVIDER_KINDS.find((one) => one === agent?.kind) ?? PROVIDER_KINDS[0];
+  const kind = startKinds().find((one) => one === agent?.kind) ?? PROVIDER_KINDS[0];
   if (!kind) throw new Error("No start adapter declared");
   // The last choice of another agent is not this one's (D-07).
   const same = kind === agent?.kind;

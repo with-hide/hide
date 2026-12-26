@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
 import { noticeText, type ServerFrame, type StartCatalog } from "./protocol";
-import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startDevices, startFailure, startProblem } from "./start";
+import { setAgentCopies } from "../agentAdapters";
+import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startAccount, startChoices, startDevices, startFailure, startProblem } from "./start";
 import { CLOSED_SHEET, applyFrame, patch, usePhone } from "./store";
 
 /** The frame hided/src/mobile/start.rs sends, as its own test builds it, with a main checkout listed after another of its project. */
@@ -23,6 +24,22 @@ const FRAME = `{
 
 const catalog = JSON.parse(FRAME) as StartCatalog;
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+
+describe("a copy with a folder of its own", () => {
+  afterEach(() => setAgentCopies(undefined));
+
+  it("is offered as an agent of its own where the machine has it, with the models its own folder lists (mission-187)", () => {
+    setAgentCopies([{ id: "mine", name: "Mine", based_on: "claude-code", start: "starts" }]);
+    const has = { ...catalog.targets[0]!, profiles: { mine: "Mine" } };
+    const lacks = { ...catalog.targets[0]!, profiles: {} };
+    const offers = (target: typeof has | typeof lacks) => startChoices(target).some((row) => row.id === "mine" && row.label === "Mine");
+    expect([offers(has), offers(lacks)]).toEqual([true, false]);
+    const sent: StartCatalog = { ...catalog, targets: [has], remembered: { kind: "mine", models: {} }, agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["base"], profile_models: [{ profile: "Mine", models: ["own"] }] }] as unknown as StartCatalog["agents"] };
+    expect(selectionOf(sent, NO_CHOICE)).toMatchObject({ kind: "mine", catalog: { state: "ready", models: ["own"] } });
+    expect(startAccount(has, "mine", null, 0)).toEqual({ profile: null, left: null });
+    expect(selectionOf({ ...sent, targets: [lacks] }, NO_CHOICE).kind).toBe("claude");
+  });
+});
 
 describe("startDevices", () => {
   it("lists each device's projects once, this Mac first, each with its main checkout first", () => {

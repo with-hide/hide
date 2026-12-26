@@ -16,6 +16,7 @@ import type { Device } from "../snapshot";
 import { useShellStore } from "../store";
 import { AddAgentDialog } from "./AddAgentDialog";
 import { addedRows, type AddedRow } from "../addedAgents";
+import { listedProfiles } from "../agentProfiles";
 
 /**
  * Settings › Agents' 직접 추가 (mission-164), on the core's machine: each agent a definition file adds, with its picture
@@ -40,7 +41,7 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
     if (enabled) actions.readAgentDefinitions();
   }, [actions, enabled]);
   if (!definitions) return null;
-  const rows = addedRows(definitions, t);
+  const rows = addedRows(definitions, listedProfiles(device), t);
   const setAside = definitions.set_aside ?? [];
   return (
     <>
@@ -144,6 +145,8 @@ function AddedAgentRow({ row, device, actions, onAct }: { row: AddedRow; device:
             <Status tone="muted">{t("agents.added.leftOut")}</Status>
             <Note>{row.reason}</Note>
           </div>
+        ) : row.start ? (
+          <Note data-agent-added-start={row.agent.id}>{row.start}</Note>
         ) : null
       }
       data-agent-added-row={`${key}:${state?.kind ?? "left_out"}`}

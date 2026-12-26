@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setAgentCopies } from "./agentAdapters";
+import { catalogFor } from "./agentPicker";
 import { agentProfilesView, preselectedProfile, signInStart, startItems } from "./agentProfiles";
 import type { AgentUsage, LimitCell } from "./generated/hided-ws";
 import type { AgentProfileWire, MachineAgentProfiles, SnapshotRest } from "./snapshot";
@@ -73,6 +75,7 @@ describe("signInStart", () => {
 });
 
 describe("startItems", () => {
+  afterEach(() => setAgentCopies(undefined));
   const usage = {
     nodes: [{ node: "mac", agents: [{ agent: "claude", limits: weekly(60), consumption: { state: "unsupported" }, profiles: [{ id: "work", limits: weekly(28.4) }, { id: "work-too", shared: true, limits: weekly(28.4) }, { id: "gateway", shared: true }, { id: "fresh", limits: { state: "loading" } }] }] }],
   } as unknown as Parameters<typeof startItems>[2];
@@ -97,6 +100,26 @@ describe("startItems", () => {
     expect(claude(startItems(rest([wire("work")]), "box", usage, NOW))).toEqual([["default", null, null], ["work", "work", null]]);
     // A machine whose profiles were never read lists the built-in items and names no profile for a start.
     expect(startItems({ navigator: { devices: [{ id: "old" }] } } as unknown as SnapshotRest, "old", null, NOW)).toMatchObject({ showLeft: false, listed: false });
+  });
+
+  it("offers a copy with a folder of its own as an agent of its own, only on a machine that has it (mission-187)", () => {
+    setAgentCopies([
+      { id: "mine", name: "Mine", based_on: "claude-code", start: "starts" },
+      { id: "plain", name: "Plain", based_on: "claude-code", start: "no_folder" },
+    ]);
+    const own = wire("file-mine", { kind: "mine", name: "Mine", version: 7 });
+    const state = {
+      navigator: { devices: [{ id: "mac", kit: { profiles: machine([wire("work"), own]) } }, { id: "box", kit: { profiles: machine([wire("work")]) } }] },
+      status: { start_profiles: { project: { device_id: "mac", root: "/project", profiles: { "claude-code": "work" } } } },
+    } as unknown as SnapshotRest;
+    const copies = (deviceId: string) => startItems(state, deviceId, usage, NOW).items.filter((item) => ["mine", "plain"].includes(item.kind));
+    expect(copies("mac")).toEqual([{ kind: "mine", profile: "file-mine", name: null, version: 7, left: null }]);
+    expect(copies("box")).toEqual([]);
+    expect(claude(startItems(state, "mac", usage, NOW)).map(([id]) => id)).toEqual(["default", "work"]);
+    // It runs as itself whatever the project chose for the agent it copies, and offers the models read in its own folder.
+    expect(preselectedProfile(state, "mac", "project", "mine")).toBe("file-mine");
+    const lists = { providers: [{ agent: "claude-code", state: "ready", models: ["base"], profile_models: [{ profile: "file-mine", version: 7, models: ["own"] }] }] } as unknown as Parameters<typeof catalogFor>[0];
+    expect(catalogFor(lists, "mine", { id: "file-mine", version: 7 }, null, null)).toMatchObject({ state: "ready", models: ["own"] });
   });
 
   it("preselects the core's final automatic choice without repeating its priority (D-03)", () => {

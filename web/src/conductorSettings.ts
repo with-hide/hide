@@ -3,8 +3,8 @@
 // core checks the value before it keeps it (`ConductorSettings::validate`);
 // these mirror its bounds so the page never offers what it would refuse.
 
-import { builtinAgentAdapter } from "./agentAdapters";
-import { PROVIDER_KINDS, type ProfileItem, type ProviderKind } from "./agentPicker";
+import { startKind } from "./agentAdapters";
+import { PROVIDER_KINDS, startKinds, type ProfileItem, type ProviderKind } from "./agentPicker";
 import { agentItems, BUILT_IN_PROFILE, listedProfiles, type AgentItem } from "./agentProfiles";
 import type { ConductorCandidate, ConductorSettings, Device, MissionStrength } from "./snapshot";
 
@@ -19,10 +19,9 @@ export const STRENGTHS: readonly MissionStrength[] = ["fast", "normal", "thoroug
 /** What the core keeps before the operator changed anything. */
 export const DEFAULT_CONDUCTOR: ConductorSettings = { concurrency: 4, default_scope: "pr", candidates: [], default_strength: "normal", clean_merged: true };
 
-/** The start kind a candidate names, as the start panel lists it; null for an agent Hide cannot start, a copy among them. */
+/** The start kind a candidate names, as the start panel lists it; null for an agent Hide cannot start, a copy with no folder of its own among them. */
 export function candidateAgent(agent: string): ProviderKind | null {
-  const row = builtinAgentAdapter(agent);
-  return row?.can_start ? (row.agent_cli as ProviderKind) : null;
+  return startKind(agent);
 }
 
 /** The value with one more candidate: the first agent not listed yet, else the first agent. */
@@ -59,7 +58,7 @@ export function pickItem(candidate: ConductorCandidate, item: Pick<AgentItem, "k
  * agents as it always did (B1).
  */
 export function candidateItems(device: Device | undefined): { items: AgentItem[]; named: boolean } {
-  const items = PROVIDER_KINDS.flatMap((kind) => agentItems(device, kind));
+  const items = startKinds().flatMap((kind) => agentItems(device, kind));
   return { items, named: items.some((item) => item.name !== null) };
 }
 

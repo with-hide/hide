@@ -4,15 +4,19 @@
 // tested without a socket.
 
 import { inputFailure, type Notice, type PhoneUsage, type StartCatalog, type StartKind, type StartKindEntry, type StartTarget } from "./protocol";
-import { PROVIDER_KINDS, catalogFor, effortToSend, effortsFor, providerLabel, takesModel, type ModelCatalog } from "../agentPicker";
-import { agentAdapter } from "../agentAdapters";
+import { PROVIDER_KINDS, catalogFor, effortToSend, effortsFor, providerLabel, startKinds, takesModel, type ModelCatalog } from "../agentPicker";
+import { agentAdapter, builtinAgentAdapter, startedCopies } from "../agentAdapters";
 import { accountLeft, weeklyLeft } from "../agentProfiles";
 
 /** The longest instruction hided starts an agent with (hided/src/mobile/start.rs MAX_PROMPT_CHARS). */
 export const MAX_START_CHARS = 4000;
 
-export const START_KINDS: readonly { id: StartKind; label: string }[] = PROVIDER_KINDS
-  .map((id) => ({ id, label: providerLabel(id) }));
+/** The agents the sheet offers for `target`: every kind Hide starts, a copy only on a machine that has it, which names it beside its profiles. */
+export function startChoices(target: StartTarget | null): readonly { id: StartKind; label: string }[] {
+  return startKinds()
+    .filter((id) => builtinAgentAdapter(id) || target?.profiles?.[id] !== undefined)
+    .map((id) => ({ id, label: providerLabel(id) }));
+}
 
 /** What the operator changed in the sheet; anything not changed follows the remembered choice. */
 export type StartChoice = { target: string | null; kind: StartKind | null; /** "" is the agent's own default. */ model: string | undefined; effort: string | undefined };
@@ -82,7 +86,9 @@ export function selectionOf(catalog: StartCatalog | null, choice: StartChoice): 
   const projects = startDevices(catalog).flatMap((device) => device.projects);
   const project = projects.find((candidate) => candidate.targets.some((target) => target.id === choice.target)) ?? projects[0] ?? null;
   const target = project?.targets.find((candidate) => candidate.id === choice.target) ?? project?.targets[0] ?? null;
-  const kind = choice.kind ?? catalog?.remembered.kind ?? START_KINDS[0]?.id;
+  const chosen = choice.kind ?? catalog?.remembered.kind ?? PROVIDER_KINDS[0];
+  // A remembered copy the target's machine does not have falls back to the first agent, as the desktop's panel does.
+  const kind = chosen && target && startedCopies().includes(chosen) && !startChoices(target).some((row) => row.id === chosen) ? PROVIDER_KINDS[0] : chosen;
   if (!kind) throw new Error("No start adapter declared");
   const entry = catalog?.kinds.find((candidate) => candidate.id === kind) ?? null;
   const list = takesModel(kind) ? listOf(catalog, entry, target, kind) : null;
@@ -126,6 +132,8 @@ export type StartAccount = { profile: string | null; left: number | null };
  */
 export function startAccount(target: StartTarget | null, kind: StartKind, usage: PhoneUsage | null, now: number): StartAccount | null {
   if (!target?.profiles) return null;
+  // A copy's one profile is the copy itself, whose account the usage does not read.
+  if (!builtinAgentAdapter(kind)) return { profile: null, left: null };
   const profile = target.profiles[kind] ?? null;
   const agent = agentAdapter(kind)?.agent_cli ?? kind;
   const row = target.device_label === null ? usage?.agents.find((one) => one.agent === agent) : undefined;

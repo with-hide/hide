@@ -1151,6 +1151,10 @@ export type StoreSource =
   | {
       kind: "pasted";
     };
+/**
+ * Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`]).
+ */
+export type CopyStart = "starts" | "no_folder" | "base_unsupported";
 export type DeskAgentState =
   "install_failed" | "checking" | "ready" | "not_fetched" | "preparing" | "node_missing" | "cli_missing" | "off";
 /**
@@ -3836,6 +3840,7 @@ export interface SnapshotTypes {
   CopiedSettings?: CopiedSettings;
   CopiedSleepAfter?: CopiedSleepAfter;
   CopiedStoreItem?: CopiedStoreItem;
+  CopyStart?: CopyStart;
   CoreDiagnostic?: CoreDiagnostic;
   DeclaredHumanTurn?: DeclaredHumanTurn;
   DeletionBlock?: DeletionBlock;
@@ -4833,6 +4838,10 @@ export interface AgentCopy {
    * model switch and its session reader (ADR 0018).
    */
   based_on: string;
+  /**
+   * Whether Hide starts it, and what its file lacks when Hide does not.
+   */
+  start: "starts" | "no_folder" | "base_unsupported";
 }
 /**
  * What the last read of the operator's agent definition folder left out.
