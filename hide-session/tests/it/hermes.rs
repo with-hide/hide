@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::usage::Support;
 use hide_agent_adapter::{AccountKey, AccountPath, SessionFormat};
 use hide_session::label_transcript::{
     LabelEventKind, LabelTranscript, LabelTranscriptRequest, read,
