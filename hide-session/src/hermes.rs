@@ -239,7 +239,7 @@ impl Session {
         FileIdentity {
             first: self.started_ms,
             second: self.revision,
-            high: half(self.rewinds) << 32 | half(self.withdrawn),
+            high: (half(self.rewinds) << 32) | half(self.withdrawn),
         }
     }
 
