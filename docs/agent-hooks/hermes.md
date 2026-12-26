@@ -1,6 +1,6 @@
 # Hermes Agent: Hide's plugin
 
-- Code: `hide-agent-hooks/src/hermes_plugin.rs`, `hide-agent-hooks/src/hermes_plugin/plugin.py`, `hide-agent-hooks/src/yaml_list.rs`, `hide-agent-hooks/src/plugin/helper.rs`, `hide-host/src/shared_process.rs`
+- Code: `hide-agent-hooks/src/hermes_plugin.rs`, `hide-agent-hooks/src/hermes_plugin/plugin.py`, `hide-agent-hooks/src/yaml_list.rs`, `hide-agent-hooks/src/plugin/helper.rs`, `hide-host/src/shared_process.rs`, `hide-session/src/usage/hermes.rs`, `hide-session/src/usage/kept.rs`
 - Index: [agent-hooks.md](../agent-hooks.md)
 
 Hermes Agent runs every conversation of an account in one background gateway, whichever terminal shows it, and its Python plugins run there too.
@@ -60,6 +60,7 @@ That holds for a conversation of Hermes outside Hide, one of the gateway's own (
 With `session.terminal_continue: false` Hermes keeps no record, so a chat says nothing until its first `/new`, `/resume` or `/branch`.
 Its next prompt asks again, and a conversation of a terminal, whose chat may not have told Hide yet, at its turn's first tool result and then once in 15 seconds at most; nothing else of it starts a program meanwhile.
 The project guardrails and the guard of the Hide global instruction are the exception: they hold in every session, so they judge every conversation's tools.
+What a model call spent is the other: it belongs to the account and is counted for every conversation ([What its model calls spent](#what-its-model-calls-spent)).
 
 A conversation's own commands get the pane's `HIDE_PANE_ID` and the conversation's id (`register_session_env`), so a `hide` command the model runs speaks for the pane it is in, by the same proof.
 What the gateway's environment has of the pane that started it, its installation and its credential among them, is taken out of them.
@@ -74,6 +75,7 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 | `pre_tool_call` for a tool the guards judge ([below](#the-tools-the-guards-judge)) | `tool`, only when a guard could refuse the call | the refusal of the [opener guard](guards.md#the-opener-guard), a [project guardrail](guards.md#project-guardrails) or the pane's plan, as the tool's result; a write's content is not sent, and a patch goes by the lines that name its files |
 | `transform_tool_result` | `letters` | the letters due while it works, after the tool's own result |
 | `pre_api_request`, `post_api_request` | `confirm` | nothing: letters are confirmed once the model answered a request that carried their text |
+| `post_api_request`, `post_auxiliary_call` | `usage`, on a thread of the plugin's own | nothing: what the call spent is written down |
 | `subagent_start`, `subagent_stop`, a subagent's `on_session_end` | `subagents` | nothing: how many of the pane's subagents run |
 | `on_session_end` | `turn` done, or idle after an interruption | nothing |
 
@@ -106,6 +108,29 @@ The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit wr
   What a script does through Hermes's own tools (`from hermes_tools import terminal`) is a call of that tool and is judged as one.
 - A text typed into a running program is read as a shell command whatever that program is, and one typed in pieces is judged piece by piece.
 
+## What its model calls spent
+
+Hermes's own database keeps one running total per session and model and no day, and Hide counts usage by day, so Hide writes each model call down as Hermes's hook tells it.
+Usage is therefore counted from the day the plugin is on, and nothing before it, nor a call made while it was off, can be counted later.
+
+- `post_api_request` comes once for each answered call of a turn, a subagent's and a branch's own among them; `post_auxiliary_call` for each answered attempt of a call beside it: a title, a compaction, an approval, a picture.
+  On 2026-12-27 a fake model answered 11 calls and the hooks told 11 (two panes, a title each, a branch, `/compress`, and one question by `-z`).
+- The helper (`usage`) writes one line a call to `~/.hide/usage/hermes/<days since 1970>-<number>.jsonl` on the machine Hermes runs on, and the usage ledger lists and reads those files as it does another agent's session files, on a connected device too ([usage readers](../ai-providers/usage.md#local-historical-usage-readers)).
+  Hide need not be running: what was written while it was closed is counted when it is open again.
+- A line is the ledger's normalized call and nothing else: its key, time, model, provider, tokens, conversation and working folder; no word of a conversation.
+  Its folder is the one Hermes names for the conversation as the hook runs (`session_cwd`), which is how a project's cost finds it; a call with none, or with a path past 4 KiB, counts in the totals and in no project.
+  A call Hermes makes in no turn, as `/compress` does, names no conversation, and counts under `unnamed`.
+- The key is made of the conversation, Hermes's id of the request and the moment it began, so a call counts once however often it is written: by a hook told twice, by two accounts or two installations of Hide, or again after a helper gave no answer.
+  A branch or a resume holds an earlier conversation's messages and makes no call by that, so nothing of it is counted again.
+- The files belong to the account, not to one Hide, and are written by whichever build a running gateway loaded.
+  What a line says is a promise between builds: a field may be added that older lines read without; none is removed or changes its meaning, and the key is always made the same way.
+  So files two versions of Hide write at once read alike, and a plugin an update found open is heard, whatever its version.
+- A counter the provider did not give (`cache_reported`, `cache_write_reported` or `prompt_reported` false, or no usage at all) marks the call incomplete, never as zero.
+- A day's file goes on in another past 4 MiB, a file stays for 45 whole days, as long as the ledger still takes a call, and all of them take 64 MiB at most: past it whole files go, the oldest first.
+  A file that goes before its 45 days is recorded (cause `usage_capacity`), and calls in it are lost only if Hide had not read them by then.
+
+Not counted, since no hook tells it: the one summary Hermes asks for after a turn reached its limit of steps, and a call that failed.
+
 ## When something fails
 
 Hermes takes an exception in `pre_tool_call` for a refusal, and one that outlives 30 seconds for a refusal too, after which it refuses every tool of every conversation for a minute.
@@ -114,4 +139,6 @@ Past it the helper is killed and the turn goes on as if Hide were not there.
 A helper that is missing, cannot run, crashed, exits with a failure, answers something else than an object or answers too much is the same: the tool runs, the prompt goes as typed, and the next question tells Hide how many were lost (cause `plugin` of the private delivery diagnostic).
 At most 16 helpers run at once, for every conversation together; a question past that is dropped and counted as lost, and a tool call then runs without being judged.
 The module keeps 256 conversations and as many of their subagents, 64 subagents and 16 unanswered hand-overs of one conversation, and the last 512 letters it had confirmed; past each the oldest goes, a conversation or a subagent at work last.
+A model call to count waits in the module until the helper says it is written, at most 1,024 of them, and is told again after a quarter of a second, doubling to 15 seconds; one past the limit is lost and counted with the lost questions.
+A process that ends gives the last of them one second, and one that is killed loses what it had not told yet.
 A gateway that restarts between two turns starts the module anew: letters not confirmed are given again by Hide.
