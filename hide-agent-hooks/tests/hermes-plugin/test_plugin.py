@@ -50,7 +50,7 @@ class Context:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        for name in ("answers.json", "calls.jsonl"):
+        for name in ("answers.json", "calls.jsonl", "deaf"):
             if os.path.exists(os.path.join(FOLDER, name)):
                 os.remove(os.path.join(FOLDER, name))
         self.answer({})
@@ -521,12 +521,18 @@ class Failing(Case):
                 self.goes_on(what)
 
     def test_a_helper_that_hangs_is_given_up_on_in_its_limit(self):
-        self.answer(dict.fromkeys(("session", "start", "prompt", "tool", "letters", "turn"), {"said": "{}", "hold": 40}))
+        self.answer(dict.fromkeys(("session", "start", "prompt", "tool", "letters", "turn"), {"said": "{}", "hold": 25}))
         self.module.OPEN_WAITS = (0.0,)
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, 0.3)
-        # Far below the 30 seconds after which Hermes blocks every tool, and the stand-in's own 40.
-        self.assertLess(self.goes_on("a hang"), 20)
+        # Far below the 30 seconds after which Hermes blocks every tool, and the stand-in's own 25.
+        self.assertLess(self.goes_on("a hang"), 15)
+        # One that never reads what it is asked: a long prompt does not fit in the pipe to it.
+        with open(os.path.join(FOLDER, "deaf"), "w", encoding="utf-8"):
+            pass
+        begun = time.monotonic()
+        self.assertIsNone(self.prompt(TWO, text="x" * 100_000))
+        self.assertLess(time.monotonic() - begun, 15)
 
     def test_a_helper_that_is_gone_or_cannot_run_costs_nothing(self):
         aside = HELPER + ".aside"

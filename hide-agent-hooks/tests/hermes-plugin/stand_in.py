@@ -8,6 +8,8 @@ import time
 
 folder = os.path.dirname(os.path.abspath(__file__))
 _, agent, operation, *route = sys.argv
+if os.path.exists(os.path.join(folder, "deaf")):
+    time.sleep(25)
 question = json.loads(sys.stdin.read())
 with open(os.path.join(folder, "answers.json"), encoding="utf-8") as file:
     answers = json.load(file)
