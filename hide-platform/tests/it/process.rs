@@ -3238,6 +3238,7 @@ fn a_consoles_foreground_is_the_program_its_shell_runs_or_the_shell() {
 /// outside every pane (`hide_host::shared_process`).
 #[cfg(unix)]
 #[test]
+#[allow(clippy::disallowed_methods)] // a poll between observations of a state, bounded by a deadline: the kernel tells nobody when a program comes to the front
 fn the_program_in_front_of_a_terminal_and_its_start_are_the_kernels_word() {
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::os::unix::process::CommandExt;
