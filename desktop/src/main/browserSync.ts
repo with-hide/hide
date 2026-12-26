@@ -170,15 +170,15 @@ export function parseSync(value: unknown): BrowserSync | null {
   const ids = new Set<string>();
   for (const entry of displays as unknown[]) {
     if (typeof entry !== "object" || entry === null) return null;
-    const { id, area_id, url, load, visible, grant } = entry as Record<string, unknown>;
+    const { id, area_id, url, load, visible, grant, escape } = entry as Record<string, unknown>;
     const placed = rect((entry as Record<string, unknown>).rect);
     const size = device((entry as Record<string, unknown>).device);
     // An outside file names its grant and no address (PRD outside-path-in-hide).
     const address = grant === undefined ? text(url) : externalGrant(grant) && url === "";
     if (!identity(id) || !identity(area_id) || ids.has(id) || !address || typeof load !== "number" || !Number.isSafeInteger(load) || load < 0) return null;
-    if (placed === undefined || size === undefined || typeof visible !== "boolean") return null;
+    if (placed === undefined || size === undefined || typeof visible !== "boolean" || (escape !== undefined && escape !== true)) return null;
     ids.add(id);
-    parsed.push({ id, area_id, url: url as string, load, rect: placed, visible, ...(size ? { device: size } : {}), ...(grant === undefined ? {} : { grant: grant as string }) });
+    parsed.push({ id, area_id, url: url as string, load, rect: placed, visible, ...(size ? { device: size } : {}), ...(grant === undefined ? {} : { grant: grant as string }), ...(escape ? { escape: true as const } : {}) });
   }
   if (workspace === null && parsed.length > 0) return null;
   if (workspace && parsed.some((display) => ownedAreas.get(viewKey(workspace, display.id)) !== display.area_id)) return null;

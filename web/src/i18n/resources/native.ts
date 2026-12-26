@@ -110,6 +110,7 @@ export const nativeEnglish = {
   "native.browser.remoteStorageFull": "Too many computers keep sign-ins here. Remove a computer you no longer use.",
   "native.folderPicker.title": "Choose a folder",
   "native.folderPicker.button": "Choose",
+  "native.pagePicker.title": "Choose an HTML file",
 } as const;
 
 const ko = {
@@ -222,6 +223,7 @@ const ko = {
   "native.browser.remoteStorageFull": "여기에 로그인 정보를 보관한 컴퓨터가 너무 많아요. 더 쓰지 않는 컴퓨터를 지우세요.",
   "native.folderPicker.title": "폴더 선택",
   "native.folderPicker.button": "선택",
+  "native.pagePicker.title": "HTML 파일 선택",
 } satisfies Catalog<typeof nativeEnglish>;
 
 const zhCN = {
@@ -334,6 +336,7 @@ const zhCN = {
   "native.browser.remoteStorageFull": "在此保存登录信息的电脑过多。请移除不再使用的电脑。",
   "native.folderPicker.title": "选择文件夹",
   "native.folderPicker.button": "选择",
+  "native.pagePicker.title": "选择 HTML 文件",
 } satisfies Catalog<typeof nativeEnglish>;
 
 const ja = {
@@ -446,6 +449,7 @@ const ja = {
   "native.browser.remoteStorageFull": "ここでサインイン情報を保存しているコンピュータが多すぎます。使わなくなったコンピュータを削除してください。",
   "native.folderPicker.title": "フォルダを選択",
   "native.folderPicker.button": "選択",
+  "native.pagePicker.title": "HTML ファイルを選択",
 } satisfies Catalog<typeof nativeEnglish>;
 
 export const nativeCatalogs = { en: nativeEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof nativeEnglish>;

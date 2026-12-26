@@ -92,6 +92,8 @@ type Page = {
   /** Called once its load settles, for the agents' connections waiting on it; at most `MAX_HTTP_REQUESTS` of the gateway's. */
   readonly settled: Set<() => void>;
   state: BrowserPageState;
+  /** Its place is one Escape leaves (`BrowserPlacement.escape`). */
+  escape: boolean;
   /** The device size the page lays out at, null to fit its slot, with the bounds it was last placed at. */
   device: BrowserDevicePlacement | null;
   bounds: BrowserRect | null;
@@ -871,6 +873,7 @@ export class BrowserViews {
       const bounds = placeIn(display.rect, area.zoom, area.bounds);
       page.offScreen = false;
       page.placed = true;
+      page.escape = display.escape === true;
       page.device = display.device ?? null;
       page.shownAt = now;
       page.idleSince = now;
@@ -1122,6 +1125,7 @@ export class BrowserViews {
       page.offScreen = false;
       page.view.setBounds(bounds);
       page.placed = true;
+      page.escape = display.escape === true;
       page.device = display.device ?? null;
       page.bounds = bounds;
       this.emulate(page);
@@ -1279,6 +1283,7 @@ export class BrowserViews {
       visible: false,
       loads: 0,
       placed: false,
+      escape: false,
       shownAt: 0,
       idleSince: this.idle.now(),
       playing: false,
@@ -1760,6 +1765,11 @@ export class BrowserViews {
       if (pressKey(input)) page.pressedAt = this.idle.now();
       if (this.routeCycleInput(event, input, page)) return;
       if (this.answerPageKey(event, input, page)) return;
+      if (page.escape && page.visible && input.type === "keyDown" && input.key === "Escape" && !input.isComposing && !input.isAutoRepeat && !input.meta && !input.control && !input.alt && !input.shift) {
+        event.preventDefault();
+        this.emit(page.source, { kind: "escape", workspace: page.workspace, id: page.id });
+        return;
+      }
       // ⌘+ reaches no menu item (the menu's zoom in is ⌘=), so the page
       // answers it here unless the operator bound that chord to a command.
       if (input.type !== "keyDown" || input.code !== "Equal" || !input.meta || !input.shift || input.alt || input.control) return;

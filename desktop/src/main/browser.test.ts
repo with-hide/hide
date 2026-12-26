@@ -327,13 +327,13 @@ function candidate() {
     contents.emit("before-input-event", event, { type, key, code: key === "Control" ? "ControlLeft" : key, control, alt, meta: false, shift: false, isComposing: false });
     return event.preventDefault;
   };
-  const page = (id: string, grant?: string) => {
+  const page = (id: string, grant?: string, escape = false) => {
     let focused = true;
     const pageFocus = vi.fn();
     const history = { back: false, forward: false };
     const navigation = { canGoBack: () => history.back, canGoForward: () => history.forward, goBack: vi.fn(), goForward: vi.fn() };
     const contents = Object.assign(new EventEmitter(), { isFocused: () => focused, isDestroyed: () => false, setWindowOpenHandler: vi.fn(), focus: pageFocus, reload: vi.fn(), navigationHistory: navigation });
-    const value = { key: viewKey("fixture", id), source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set(), ...(grant ? { grant } : {}) };
+    const value = { key: viewKey("fixture", id), source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, escape, settled: new Set(), ...(grant ? { grant } : {}) };
     const watch = Reflect.get(subject, "watch") as (page: unknown) => void;
     watch.call(subject, value);
     (Reflect.get(subject, "pages") as Map<string, unknown>).set(value.key, value);
@@ -412,6 +412,14 @@ describe("page keys (docs/browser-displays/page-behavior.md, Page keys)", () => 
     expect(forwarded()).toEqual([]);
     outside.key(...PAGE_KEYS.reload);
     expect(outside.reload).toHaveBeenCalledOnce();
+  });
+  it("answers Escape in a page open over the Overview with the way back, and leaves it to any other page", () => {
+    const { page, forwarded } = candidate();
+    expect(page("tab").key("Escape")).not.toHaveBeenCalled();
+    const over = page("over", undefined, true);
+    expect(over.key("Escape", { shift: true })).not.toHaveBeenCalled();
+    expect(over.key("Escape")).toHaveBeenCalledOnce();
+    expect(forwarded()).toEqual([{ kind: "escape", workspace: "fixture", id: "over" }]);
   });
   it("leaves a chord the operator bound to a command to that command", () => {
     const { page, registry, shellFocus, forwarded } = candidate();

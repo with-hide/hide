@@ -79,6 +79,7 @@ export const COME_FORWARD_CHANNEL = "hide:come-forward";
 
 /** Add a project's Browse folder: the native folder picker, answered with the chosen folder or null (invoke). */
 export const PICK_FOLDER_CHANNEL = "hide:pick-folder";
+export const PICK_PAGE_CHANNEL = "hide:pick-page";
 
 /**
  * Browser displays (issue 155): the shell reports where each browser display
