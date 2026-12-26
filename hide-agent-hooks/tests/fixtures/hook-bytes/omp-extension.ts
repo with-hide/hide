@@ -1,4 +1,4 @@
-// hide-extension@19 sha256=bf3c416c3ac09806fffd82591d6e7e0a6aacd3c44d9e94b20142731df19d48b5
+// hide-extension@20 sha256=ca2e02d7a5e8e40f665ca12ee0f7a72e7f3ac650590b96bbca3319e0c05f0f86
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "omp";
-const VERSION = 19;
+const VERSION = 20;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -51,10 +51,10 @@ const POLICY = path.join(homedir(), ".hide", "agent-hooks", "guardrails.json");
 // A call naming the Hide global instruction always asks the helper, which refuses its write whatever the guardrails
 // say (PRD memory-self-improve D-07); the name is matched as the helper's guard matches it.
 const GLOBAL_INSTRUCTION = "global-instruction.md";
-const FILE_TOOLS = new Set(["read", "edit", "write"]);
-// The arguments that name a file; the rest of a write (its content) is not sent.
-const PATH_ARGS = ["filePath", "path", "file_path"];
-const policy = { mtimeMs: -1, size: -1, on: null };
+// The tools the guards judge, by what each does, and the arguments that say to what: the guards' own list
+// (`guardrails::payload::script_tools`). The rest of a write (its content) is not sent.
+const GUARDED = {"shell":{"tools":["Bash","PowerShell","run_terminal_command","Shell","bash","run_command","terminal"],"keys":["command","CommandLine"],"lists":[],"patch":[]},"write":{"tools":["Edit","Write","MultiEdit","NotebookEdit","apply_patch","search_replace","write","edit","StrReplace","Delete","EditNotebook","write_to_file","replace_file_content","multi_replace_file_content","write_file","patch","ast_edit"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":["paths"],"patch":["command","patch","input"]},"read":{"tools":["Read","read_file","read","view_file"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":[],"patch":[]}};
+const policy = {};
 
 // The state folders the helper's guard knows: the one Hide installed this file for, `HIDE_STATE_DIR`,
 // `$XDG_STATE_HOME/hide` and `~/.hide/state`.
@@ -98,34 +98,53 @@ function guardrailsOn(state) {
   return on ?? !state.guardOnly;
 }
 
-function policyOn() {
+/** What `read` makes of a small file Hide keeps, read again only when the file changed; null when it does not read. */
+function readKept(file, seen, read) {
   let stat;
   try {
-    stat = statSync(POLICY);
-  } catch {
-    return null;
+    stat = statSync(file);
+  } catch (error) {
+    return error?.code === "ENOENT" ? undefined : null;
   }
-  if (stat.mtimeMs === policy.mtimeMs && stat.size === policy.size) return policy.on;
-  let on = null;
+  if (stat.mtimeMs === seen.mtimeMs && stat.size === seen.size && stat.ino === seen.ino) return seen.value;
+  let value = null;
   try {
-    const read = JSON.parse(readFileSync(POLICY, "utf8"));
-    if (read?.version === 1 && Array.isArray(read.projects)) {
-      on = read.projects.some((project) => {
-        const rules = project?.rules;
-        return Boolean(rules?.worktree_folder || rules?.base_branch || rules?.git_commands || rules?.files);
-      });
-    }
+    value = read(JSON.parse(readFileSync(file, "utf8"))) ?? null;
   } catch {}
-  Object.assign(policy, { mtimeMs: stat.mtimeMs, size: stat.size, on });
-  return on;
+  Object.assign(seen, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, value });
+  return value;
 }
 
-/** A file tool's arguments that name its files: its paths, and a patch's file lines. */
-function fileArgs(args) {
+function policyOn() {
+  const on = readKept(POLICY, policy, (read) => {
+    if (read?.version !== 1 || !Array.isArray(read.projects)) return null;
+    return read.projects.some((project) => {
+      const rules = project?.rules;
+      return Boolean(rules?.worktree_folder || rules?.base_branch || rules?.git_commands || rules?.files);
+    });
+  });
+  return on ?? null;
+}
+
+/**
+ * Whether the pane's plan waits for review, or a mission bounds what its agent may do: the record Hide writes at each
+ * prompt and at every `hide task` command, so a plan put up or approved in the middle of a turn counts from the next
+ * call. No record is no plan; one that does not read, or that no prompt's answer has placed yet, is asked about.
+ */
+function planBounds(state) {
+  if (state.guardOnly || SEAT) return false;
+  if (typeof shared.planRecord !== "string") return true;
+  const bounds = readKept(shared.planRecord, shared.plan, (read) => (typeof read?.bounds === "boolean" ? read.bounds : null));
+  return bounds === undefined ? false : (bounds ?? true);
+}
+
+/** A guarded call's arguments that say what it does to which files: a patch by the lines that name its files. */
+function namedArgs(guarded, args) {
   const named = {};
-  for (const key of PATH_ARGS) if (typeof args?.[key] === "string") named[key] = args[key];
-  if (typeof args?.patchText === "string") {
-    named.patchText = args.patchText.split("\n").filter((line) => line.startsWith("*** ")).join("\n");
+  for (const key of guarded.keys) if (typeof args?.[key] === "string") named[key] = args[key];
+  for (const key of guarded.lists) if (Array.isArray(args?.[key])) named[key] = args[key].filter((item) => typeof item === "string");
+  for (const key of guarded.patch) {
+    if (typeof args?.[key] === "string") named[key] = args[key].split("\n").filter((line) => line.startsWith("***")).join("\n");
   }
   return named;
 }
@@ -135,7 +154,8 @@ const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
 // omp's subagents run in the same process and get their own binding of this factory, sharing the module: the
 // counts live here, and the main session's binding reports them. `asked` holds the tasks a `task` call asked for that
 // no subagent has taken yet, oldest first.
-const shared = { children: new Map(), asked: [], publish: null, rootSession: null };
+// `planRecord` is where Hide keeps the pane's plan, once a prompt's answer said, and `plan` what was read there last.
+const shared = { children: new Map(), asked: [], publish: null, rootSession: null, planRecord: null, plan: {} };
 
 function helperPresent() {
   try {
@@ -507,6 +527,7 @@ async function onPrompt(state, event, ctx) {
     },
     Math.max(0, deadline - Date.now()),
   );
+  if (answer !== null) shared.planRecord = answer.plan_record;
   const sections = [];
   let guided = false;
   if (first && answer !== null) {
@@ -648,21 +669,22 @@ function confirmWritten(state, written) {
 
 async function onTool(state, event, ctx) {
   const tool = event?.toolName;
+  const does = Object.keys(GUARDED).find((kind) => GUARDED[kind].tools.includes(tool));
+  if (!does) return null;
+  // Every such call comes here, and asks the helper only when a guard could refuse it: a guardrail is on, the pane's
+  // plan bounds it, or, in the pane's own agent, a shell call can hand a result to the system opener.
+  const bounded = () => guardrailsOn(state) || (does !== "read" && planBounds(state));
   let request;
-  if (tool === "bash") {
+  if (does === "shell") {
     const command = event?.input?.command;
-    // Every shell call comes here: one asks the helper while a guardrail is on, or, in the pane's own agent, when
-    // it can hand a result to the system opener.
     if (typeof command !== "string") return null;
     const opens = !state.guardOnly && mayOpen(command);
-    if (!opens && !namesGlobal(command) && !guardrailsOn(state)) return null;
+    if (!opens && !namesGlobal(command) && !bounded()) return null;
     const cwd = typeof event.input.cwd === "string" && event.input.cwd ? event.input.cwd : ctx?.cwd;
     request = { tool, command, cwd };
-  } else if (FILE_TOOLS.has(tool)) {
-    if (!namesGlobal(JSON.stringify(event?.input ?? {})) && !guardrailsOn(state)) return null;
-    request = { tool, args: fileArgs(event?.input), cwd: ctx?.cwd };
   } else {
-    return null;
+    if (!namesGlobal(JSON.stringify(event?.input ?? {})) && !bounded()) return null;
+    request = { tool, args: namedArgs(GUARDED[does], event?.input), cwd: ctx?.cwd };
   }
   // A guard-only session asks for the guardrails alone, whatever pane its shell inherited.
   const answer = await helper(state, "tool", state.guardOnly ? { ...request, guard_only: true } : request, TOOL_BUDGET_MS);

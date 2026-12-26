@@ -522,13 +522,14 @@ impl PluginFile {
         // every script that asks the helper about a tool call, and a manifest
         // carries none of its placeholders.
         let mut guard = crate::global_guard::prefilter_constants(self.language);
+        // The tools it asks about, from the guards that judge them.
+        guard.push((
+            "__HIDE_GUARDED__",
+            crate::guardrails::payload::script_tools().to_string(),
+        ));
         // What else a Python script asks by, each from the guard that judges it.
         if self.language == Language::Python {
             guard.extend([
-                (
-                    "__HIDE_GUARDED__",
-                    crate::guardrails::payload::script_tools().to_string(),
-                ),
                 (
                     "__HIDE_POLICY__",
                     crate::guardrails::script_policy().to_string(),

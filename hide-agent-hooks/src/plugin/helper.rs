@@ -315,14 +315,13 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
     let mut answer = json!({
         "context": context, "letters": letters, "memory_start": memory_start,
     });
-    // The pull above wrote the pane's plan record, which holds until the next
-    // one: a script that asks only about calls a guard could refuse asks about
-    // every write and command meanwhile.
-    if pane().is_some_and(|pane| {
-        hide_agent_hooks::plan_record::read(home, &pane, Some(&session))
-            .is_some_and(|context| context.bounds())
-    }) {
-        answer["plan"] = json!(true);
+    // Where the pull above and every `hide task` command keep the pane's plan:
+    // a script looks at it before a write or a command, so a plan put up or
+    // approved in the middle of a turn counts from the next call.
+    if let Some(Ok(record)) =
+        pane().map(|pane| hide_agent_hooks::plan_record::record_path(home, &pane))
+    {
+        answer["plan_record"] = json!(record);
     }
     answer
 }

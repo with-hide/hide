@@ -1412,6 +1412,31 @@ fn the_scripts_tools_read_as_their_actions() {
         Some(posix("git push"))
     );
     assert_eq!(action("grep", serde_json::json!({"pattern": "x"})), None);
+    // omp 19.4.11 hands an `edit` of one file its path and an `edit` of more
+    // its list alone, its patch form the patch text, and `ast_edit` a list
+    // that may hold a pattern. A write Hide reads no file from is one all the
+    // same.
+    let omp = |tool: &str, args: serde_json::Value| payload::action(HookDialect::Omp, tool, &args);
+    let two = Some(Action::Write(vec!["a.txt".into(), ".env".into()]));
+    for (tool, args) in [
+        (
+            "edit",
+            serde_json::json!({"input": "", "paths": ["a.txt", ".env"]}),
+        ),
+        (
+            "edit",
+            serde_json::json!({"input": "*** Update File: a.txt\n*** Update File: .env"}),
+        ),
+        ("ast_edit", serde_json::json!({"paths": ["a.txt", ".env"]})),
+    ] {
+        assert_eq!(omp(tool, args), two, "{tool}");
+    }
+    for (tool, args) in [
+        ("edit", serde_json::json!({"input": ""})),
+        ("ast_edit", serde_json::json!({"paths": ["src/**/*.ts"]})),
+    ] {
+        assert_eq!(omp(tool, args), Some(Action::UnreadWrite), "{tool}");
+    }
     // Hermes 1.1.1's `patch`: one file by its path, or a patch text whose
     // file lines it reads loosely.
     let patch =

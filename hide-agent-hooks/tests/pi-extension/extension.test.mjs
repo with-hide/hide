@@ -168,6 +168,12 @@ async function written(host, message) {
   await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant"));
 }
 
+/** A pane whose prompt's answer said where its plan is kept, and none is. */
+async function unplanned(host) {
+  answer({ prompt: { context: "", letters: [], plan_record: path.join(homedir(), "no-plan.json") } });
+  await prompt(host);
+}
+
 test("outside a pane or in another agent's shell the extension only guards, and with its helper gone it registers nothing", async () => {
   answer({});
   const outside = [{}, { HIDE_PANE_ID: "" }, { ...PANE, OMPCODE: "1" }, { ...PANE, PI_SESSION_ID: "abc" }];
@@ -240,6 +246,57 @@ test("in a managed pane it registers the handlers it works through, and starts n
   assert.deepEqual(calls().map((call) => call.input.command), [BARRIER]);
 });
 
+// The plan of a pane whose project has no protection on: Hide writes that file at every start, and with it no write was
+// ever asked about, so a plan waiting for review held nothing (mission-187, 2026-12-27).
+test("a plan that waits for review has each write and command asked about, from the call after it went up", async () => {
+  const record = path.join(homedir(), "plan-record.json");
+  const keep = (bounds) => writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds, context: {} }));
+  rmSync(record, { force: true });
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [], plan_record: record }, tool: { deny: "Not run: plan" } });
+  const call = (tool, input) => host.emit("tool_call", { ...sample("tool_call.bash").event, toolName: tool, input }, context("tool_call.bash"));
+  const refused = { block: true, reason: "Not run: plan" };
+  // Before any prompt's answer said where the plan is kept, nothing is known of it.
+  assert.deepEqual(await call("write", { path: "a.txt" }), refused);
+  await prompt(host);
+  const asked = made("tool").length;
+  // No record is no plan, and an approved one bounds nothing: no helper starts.
+  for (const none of [() => {}, () => keep(false)]) {
+    none();
+    assert.equal(await call("write", { path: "a.txt", content: "x" }), undefined);
+    assert.equal(await call("bash", { command: "git commit -m x" }), undefined);
+  }
+  assert.equal(made("tool").length, asked);
+  // `hide task set --ask` in the middle of the turn, then a write in each form these agents have.
+  keep(true);
+  const writes = [
+    ["write", { path: "a.txt", content: "SECRET" }, { path: "a.txt" }],
+    ["edit", { path: "a.txt", input: "[a.txt#1A2B]\nPUT 1.=1:\n+SECRET", paths: ["a.txt"] }, { path: "a.txt", paths: ["a.txt"], input: "" }],
+    ["edit", { input: "[a.txt#1A2B]\n+SECRET\n[b.txt#1A2B]\n+SECRET", paths: ["a.txt", "b.txt"] }, { paths: ["a.txt", "b.txt"], input: "" }],
+    ["edit", { input: "*** Begin Patch\n*** Update File: c.txt\n+SECRET" }, { input: "*** Begin Patch\n*** Update File: c.txt" }],
+    ["ast_edit", { ops: [{ pat: "a", out: "SECRET" }], paths: ["src/x.ts"] }, { paths: ["src/x.ts"] }],
+  ];
+  for (const [tool, input, args] of writes) {
+    assert.deepEqual(await call(tool, input), refused, tool);
+    assert.deepEqual(made("tool").at(-1).input.args, args, "the files and none of the content");
+  }
+  assert.deepEqual(await call("bash", { command: "git commit -m x" }), refused);
+  const bounded = made("tool").length;
+  assert.equal(await call("read", { path: "a.txt" }), undefined);
+  assert.equal(await call("grep", { pattern: "x", path: "." }), undefined);
+  assert.equal(made("tool").length, bounded, "a read is no write");
+  // The operator approves in the middle of the turn.
+  keep(false);
+  assert.equal(await call("write", { path: "a.txt" }), undefined);
+  // Half written, or of an older `hide` that says no such word: asked about, never let pass.
+  for (const text of ['{"version":1,"bou', '{"version":1,"session":"s","context":{}}']) {
+    writeFileSync(record, text);
+    assert.deepEqual(await call("write", { path: "a.txt" }), refused, text);
+  }
+  rmSync(record, { force: true });
+});
+
 test("a new session's first prompt carries the guidance and the letters in one hidden message, and later prompts no guidance", async () => {
   const host = await extension();
   await started(host);
@@ -259,7 +316,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 19 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 20 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -709,13 +766,14 @@ test("no handler throws or rejects whatever the host hands it", async () => {
 
 test("a shell call that hands a result to the system opener is refused with the helper's reason, and others never ask", async () => {
   const host = await extension();
+  await unplanned(host);
   await started(host, "");
   answer({ tool: { deny: "Use hide file open" } });
   const launch = { ...sample("tool_call.bash").event, input: { command: "open out/index.html" } };
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 19 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 20 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -731,6 +789,7 @@ test("a shell call that hands a result to the system opener is refused with the 
 
 test("while a project has a protection on, file and shell calls ask the helper with paths only", async () => {
   const host = await extension();
+  await unplanned(host);
   await started(host, "");
   policy({ files: true, paths: [".env"] });
   try {
@@ -740,7 +799,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 19 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 20 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

@@ -51,7 +51,7 @@ const AGY_WRITE_CONTENT_KEYS: [&str; 3] =
 const COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
 
 /// The tools that write a file by name, across runtimes.
-const WRITE_TOOLS: [&str; 16] = [
+const WRITE_TOOLS: [&str; 17] = [
     "Edit",
     "Write",
     "MultiEdit",
@@ -68,6 +68,8 @@ const WRITE_TOOLS: [&str; 16] = [
     "multi_replace_file_content",
     "write_file",
     "patch",
+    // omp's rewrite by AST patterns.
+    "ast_edit",
 ];
 
 const READ_TOOLS: [&str; 4] = ["Read", "read_file", "read", "view_file"];
@@ -82,17 +84,23 @@ const PATH_KEYS: [&str; 6] = [
     "AbsolutePath",
 ];
 
-/// The keys a patch tool's input carries its text under.
-const PATCH_KEYS: [&str; 2] = ["command", "patch"];
+/// The keys a tool's input lists its files under: omp hands an `edit` of
+/// several files, and `ast_edit`, no single path.
+const PATH_LIST_KEYS: [&str; 1] = ["paths"];
 
-/// The lists above as Hide's plugin for Hermes reads them, so a tool or a key
-/// added here is one the plugin asks about: each kind of call with its tools,
-/// the arguments sent as they are and those sent by their file lines alone.
+/// The keys a patch tool's input carries its text under (omp's `edit` in its
+/// patch form, `input`).
+const PATCH_KEYS: [&str; 3] = ["command", "patch", "input"];
+
+/// The lists above as Hide's extension for Pi and omp and its plugin for
+/// Hermes read them, so a tool or a key added here is one they ask about: each
+/// kind of call with its tools, the arguments sent as they are, those that
+/// list files and those sent by their file lines alone.
 pub(crate) fn script_tools() -> Value {
     serde_json::json!({
-        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS, "patch": []},
-        "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "patch": PATCH_KEYS},
-        "read": {"tools": READ_TOOLS, "keys": PATH_KEYS, "patch": []},
+        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS, "lists": [], "patch": []},
+        "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "lists": PATH_LIST_KEYS, "patch": PATCH_KEYS},
+        "read": {"tools": READ_TOOLS, "keys": PATH_KEYS, "lists": [], "patch": []},
     })
 }
 
@@ -161,11 +169,17 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
     }
     let paths = paths(input);
     if WRITE_TOOLS.contains(&tool) {
-        // Hermes's plugin asks about a write in a shape it cannot read too.
-        return match (paths.is_empty(), dialect) {
+        // A script asks about a write in a shape it cannot read too, and a
+        // pattern of files names none.
+        let script = matches!(
+            dialect,
+            HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes
+        );
+        let pattern = tool == "ast_edit" && paths.iter().any(|path| path.contains(['*', '?', '{']));
+        return match (paths.is_empty() || pattern, script) {
             (false, _) => Some(Action::Write(paths)),
-            (true, HookDialect::Hermes) => Some(Action::UnreadWrite),
-            (true, _) => None,
+            (true, true) => Some(Action::UnreadWrite),
+            (true, false) => None,
         };
     }
     if READ_TOOLS.contains(&tool) {
@@ -181,6 +195,17 @@ fn paths(input: &Value) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect();
+    for key in PATH_LIST_KEYS {
+        let listed = input.get(key).and_then(Value::as_array);
+        paths.extend(
+            listed
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(str::to_owned),
+        );
+    }
     for key in PATCH_KEYS {
         if let Some(patch) = input.get(key).and_then(Value::as_str) {
             paths.extend(patch_paths(patch));

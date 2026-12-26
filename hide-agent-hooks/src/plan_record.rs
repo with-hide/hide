@@ -130,13 +130,18 @@ struct Record {
     version: u32,
     /// The native session the summary is for.
     session: String,
+    /// [`PlanContext::bounds`], which a script reads here before it asks the
+    /// helper about a call, so it holds no copy of the rule. A script that
+    /// finds no such word, as in a record of an older `hide`, asks.
+    #[serde(default)]
+    bounds: bool,
     context: PlanContext,
 }
 
 /// Where the pane's record lives, under Hide's own directory. A state route
 /// that does not resolve is that error, so a hook writes no plan record into
 /// another daemon's folder (engineering rule 4).
-fn record_path(home: &Path, pane_id: &str) -> std::io::Result<PathBuf> {
+pub fn record_path(home: &Path, pane_id: &str) -> std::io::Result<PathBuf> {
     Ok(crate::route::pane_file(
         &crate::route::pane_records(home)?.join("plans"),
         pane_id,
@@ -157,6 +162,7 @@ pub fn write(
     let bytes = serde_json::to_vec(&Record {
         version: RECORD_VERSION,
         session: session.to_owned(),
+        bounds: context.bounds(),
         context: context.clone(),
     })?;
     hide_platform::fs::atomic::write_file(&path, &bytes, hide_platform::fs::Access::Private)

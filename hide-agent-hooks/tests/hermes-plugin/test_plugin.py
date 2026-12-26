@@ -538,7 +538,8 @@ class Guarding(Case):
             self.assertIsNone(self.tool("terminal", {"command": "ls"}), answer)
 
     def test_only_a_call_a_guard_could_refuse_starts_the_helper(self):
-        self.answer({"prompt": {"pane": "w1:p1"}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        record = os.path.join(FOLDER, "plan.json")
+        self.answer({"prompt": {"pane": "w1:p1", "plan_record": record}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         asked = lambda name, args: self.tool(name, args) == self.BLOCKED
         opening = {"command": "open report.html"}
         self.prompt()
@@ -559,11 +560,27 @@ class Guarding(Case):
         name = self.module.GLOBAL_INSTRUCTION
         self.assertTrue(asked("write_file", {"path": f"/x/{name.upper()}"}))
         self.assertTrue(asked("patch", {"patch": f"*** Update File: {name}"}))
-        # A plan that waits for review bounds writes and commands, and no read.
-        self.answer({"prompt": {"pane": "w1:p1", "plan": True}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        # A plan that waits for review bounds writes and commands, and no read, from the call after it went up until the
+        # call after it was approved, both in the middle of a turn.
+        self.addCleanup(lambda: os.path.exists(record) and os.remove(record))
+
+        def keep(text):
+            with open(record, "w", encoding="utf-8") as file:
+                file.write(text)
+
+        write = ("write_file", {"path": "a.txt"})
+        self.answer({"prompt": {"pane": "w1:p1", "plan_record": record}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         self.prompt(turn="t2")
-        self.assertTrue(asked("terminal", {"command": "ls"}) and asked("write_file", {"path": "a.txt"}))
+        self.assertFalse(asked(*write), "no record is no plan")
+        keep(json.dumps({"version": 1, "bounds": True}))
+        self.assertTrue(asked("terminal", {"command": "ls"}) and asked(*write))
         self.assertFalse(asked("read_file", {"path": "a.txt"}))
+        keep(json.dumps({"version": 1, "bounds": False}))
+        self.assertFalse(asked(*write) or asked("terminal", {"command": "ls"}))
+        # Half written, or of an older `hide` that says no such word: asked about, never let pass.
+        for text in ('{"version": 1, "bou', '{"version": 1}'):
+            keep(text)
+            self.assertTrue(asked(*write), text)
         # Outside every pane only the guards of any session are asked, and one protection anywhere asks for each call.
         self.answer({"prompt": {"pane": None}, "tool": {"pane": None, "deny": "NOT HERE"}})
         self.prompt(turn="t3")

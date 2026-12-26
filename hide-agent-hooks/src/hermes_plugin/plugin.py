@@ -111,28 +111,42 @@ def names_global(text):
     return False
 
 
-class Policy:
-    """Whether some project has a protection on, read again when the core's file changes; None when it does not read."""
+class Kept:
+    """What `read` makes of a small file Hide keeps, read again only when the file changed; None when it does not read."""
 
-    def __init__(self):
-        self.seen, self.on = None, None
+    def __init__(self, path, read):
+        self.path, self.read = path, read
+        self.seen, self.value = None, None
 
-    def guards(self):
+    def now(self, missing=None):
         try:
-            stat = os.stat(POLICY)
+            stat = os.stat(self.path)
+        except FileNotFoundError:
+            return missing
         except OSError:
             return None
-        if self.seen != (stat.st_mtime_ns, stat.st_size):
+        seen = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        if self.seen != seen:
             try:
-                with open(POLICY, encoding="utf-8") as file:
-                    kept = json.load(file)
-                on = None
-                if kept["version"] == 1:
-                    on = any(project["rules"].get(rule) for project in kept["projects"] for rule in PROTECTIONS["protections"])
+                with open(self.path, encoding="utf-8") as file:
+                    value = self.read(json.load(file))
             except (OSError, ValueError, LookupError, TypeError, AttributeError):
-                on = None
-            self.seen, self.on = (stat.st_mtime_ns, stat.st_size), on
-        return self.on
+                value = None
+            self.seen, self.value = seen, value
+        return self.value
+
+
+def guards(kept):
+    """Whether some project has a protection on, by the core's file."""
+    if kept["version"] != 1:
+        return None
+    return any(project["rules"].get(rule) for project in kept["projects"] for rule in PROTECTIONS["protections"])
+
+
+def bounds(kept):
+    """Whether the pane's plan waits for review or a mission bounds what its agent may do, by the record Hide writes at
+    each prompt and at every `hide task` command."""
+    return kept["bounds"] if isinstance(kept["bounds"], bool) else None
 
 
 def file_lines(patch):
@@ -210,8 +224,8 @@ class Conversation:
         self.reading = None
         # Hide gave its Memory's start and the Project has no card yet, so no receipt of it stands in the history.
         self.memory_empty = False
-        # A plan of the pane's waits for review or a mission bounds what it may write, or no prompt's answer said.
-        self.plan = True
+        # Where Hide keeps the plan of the pane's, read before a write or a command; none while no prompt's answer said.
+        self.plan = None
         self.asking = False
         self.handovers = []
         self.confirmed = OrderedDict()
@@ -234,7 +248,7 @@ class Plugin:
         self.parents = OrderedDict()
         self.running = 0
         self.lost = 0
-        self.policy = Policy()
+        self.policy = Kept(POLICY, guards)
         # In a pane's own chat, which runs in the pane: a conversation it runs without a gateway is the pane's by that.
         self.chat = quiet(in_a_panes_chat)() is True
 
@@ -444,7 +458,11 @@ class Plugin:
         # Asked while the guidance is read, so a slow read costs the prompt no letter.
         answer = self.ask("prompt", conversation, question, deadline - time.monotonic())
         # An answer of no pane says nothing of a plan, and the pane can be found later in the turn.
-        conversation.plan = answer is None or not answer.get("pane") or answer.get("plan") is True
+        record = answer.get("plan_record") if answer is not None and answer.get("pane") else None
+        if not isinstance(record, str):
+            conversation.plan = None
+        elif conversation.plan is None or conversation.plan.path != record:
+            conversation.plan = Kept(record, bounds)
         if answer is None:
             self.report(conversation, "turn", {"turn": "working"})
             return None
@@ -472,13 +490,14 @@ class Plugin:
         named = GUARDED[does]
         given = {key: args[key] for key in named["keys"] if isinstance(args.get(key), str)}
         given.update({key: file_lines(args[key]) for key in named["patch"] if isinstance(args.get(key), str)})
+        listed = {key: [item for item in args[key] if isinstance(item, str)] for key in named["lists"] if isinstance(args.get(key), list)}
         conversation = self.conversation(self.root(session_id))
-        if not self.guarded(conversation, does, given):
+        if not self.guarded(conversation, does, [*given.values(), *(item for items in listed.values() for item in items)]):
             return None
         folder = args.get("workdir")
         question = {
             "tool": tool_name,
-            "args": given,
+            "args": {**given, **listed},
             "command": given.get("command") if does == "shell" else None,
             "cwd": folder if isinstance(folder, str) and folder else self.cwd(),
         }
@@ -489,16 +508,20 @@ class Plugin:
     def guarded(self, conversation, does, given):
         """Whether a guard could refuse the call, so nearly every call starts no program: the global instruction and the
         project guardrails in any conversation, the plan and the system opener in the pane's own."""
-        named = "\n".join(given.values())
+        named = "\n".join(given)
         if names_global(named):
             return True
         inside = not conversation.outside
-        guards = self.policy.guards()
+        on = self.policy.now()
         # A policy that cannot be read is asked about in a pane, where the helper records why.
-        if guards or (guards is None and inside):
+        if on or (on is None and inside):
             return True
-        opens = does == "shell" and OPENER_WORD.search(named) and VIEWABLE.search(named)
-        return bool(inside and does != "read" and (conversation.plan or opens))
+        if not inside or does == "read":
+            return False
+        if does == "shell" and OPENER_WORD.search(named) and VIEWABLE.search(named):
+            return True
+        # No record is no plan; one that no answer placed yet or that does not read is asked about.
+        return conversation.plan is None or conversation.plan.now(missing=False) is not False
 
     def result(self, session_id=None, result=None, **_):
         """The letters due while the conversation works, after the tool's own words."""
