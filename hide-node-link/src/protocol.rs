@@ -513,7 +513,11 @@ use crate::error::HostError;
 /// session's first frame, which only the core's own hold waited for; a node on
 /// 113 would refuse that wheel, so it is refused at Hello and upgraded with
 /// its core.
-pub const PROTOCOL_VERSION: u32 = 114;
+/// 115: a hook's report says whether the agent's hook tells when something
+/// covers its prompt (`panes::HookStatusReport::tells_cover`), without which
+/// a letter's bell does not ring a Pi or omp; a core on 114 refuses a report
+/// with a field it does not know, so a helper upgrades with its core.
+pub const PROTOCOL_VERSION: u32 = 115;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.

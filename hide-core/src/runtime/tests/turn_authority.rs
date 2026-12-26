@@ -694,7 +694,7 @@ fn an_agent_whose_prompt_can_be_covered_unseen_is_rung_only_where_its_hook_tells
         let covered = matches!(row.id, "pi" | "omp");
         assert_eq!(bell.covered_unseen, covered, "{}", row.id);
         let rested = Witnesses {
-            kind: row.id,
+            kind: row.engine_kind,
             engine_status: "idle",
             hook: None,
             session: &[Read::Finished],
@@ -706,7 +706,7 @@ fn an_agent_whose_prompt_can_be_covered_unseen_is_rung_only_where_its_hook_tells
                 background: None,
                 tells_cover,
             };
-            hook_says(&mut runtime, row.id, report);
+            hook_says(&mut runtime, row.engine_kind, report);
             next_pass(&mut runtime, &actor, &rested, 4).waited
         };
         let untold = if covered {

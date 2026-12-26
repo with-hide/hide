@@ -1556,7 +1556,6 @@ impl<'a> Heard<'a> {
             asked: None,
             told: Told::default(),
             background: None,
-            tells_cover: None,
         }
     }
 }
@@ -1674,6 +1673,7 @@ fn report_pane(
             refused: refused.cloned(),
             asked,
             background,
+            tells_cover: None,
         },
         deadline,
     );
@@ -1790,7 +1790,6 @@ fn report_recorded_turn(arguments: &[String], payload: Option<&(Vec<u8>, bool)>,
             unread: None,
             asked: None,
             background: None,
-            tells_cover: None,
             // Claude Code's `SubagentStart` names no task; the main agent's
             // `Agent` call before it does, which the start of its kind takes.
             told: Told {

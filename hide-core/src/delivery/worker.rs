@@ -1398,7 +1398,7 @@ fn apply(
                 && !super::doorbell::rings(&actor.kind, target.as_deref()) =>
         {
             mailbox::handed_pull(ledger, actor, language, mailbox::Bundling::of(command), now)
-                .map(|intake| (json!(intake), true))
+                .map(|intake| json!(intake))
         }
         command => mailbox::apply_in(
             ledger,
