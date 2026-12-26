@@ -210,8 +210,8 @@ class Conversation:
         self.reading = None
         # Hide gave its Memory's start and the Project has no card yet, so no receipt of it stands in the history.
         self.memory_empty = False
-        # A plan of the pane's waits for review, or a mission bounds what it may write.
-        self.plan = False
+        # A plan of the pane's waits for review or a mission bounds what it may write, or no prompt's answer said.
+        self.plan = True
         self.asking = False
         self.handovers = []
         self.confirmed = OrderedDict()
@@ -443,10 +443,11 @@ class Plugin:
         question = {"prompt": words(user_message), "cwd": folder, "first": not held(), "memory_first": memory_first}
         # Asked while the guidance is read, so a slow read costs the prompt no letter.
         answer = self.ask("prompt", conversation, question, deadline - time.monotonic())
+        # An answer of no pane says nothing of a plan, and the pane can be found later in the turn.
+        conversation.plan = answer is None or not answer.get("pane") or answer.get("plan") is True
         if answer is None:
             self.report(conversation, "turn", {"turn": "working"})
             return None
-        conversation.plan = answer.get("plan") is True
         context = answer.get("context") if isinstance(answer.get("context"), str) else ""
         if memory_first and answer.get("memory_start") is True and MEMORY_START not in context:
             conversation.memory_empty = True

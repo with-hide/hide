@@ -660,6 +660,9 @@ class Reporting(Case):
         self.assertEqual([call["question"]["turn"] for call in told], ["working"])
         self.assertEqual(self.wait("the count", lambda: self.calls("subagents"))[0]["question"]["working"], 1)
         self.assertEqual(self.tool("terminal", {"command": "open report.html"}), Guarding.BLOCKED)
+        # No answer said whether a plan bounds the pane, so its writes and commands are asked about.
+        self.assertEqual(self.tool("write_file", {"path": "a.txt"}), Guarding.BLOCKED)
+        self.assertIsNone(self.tool("read_file", {"path": "a.txt"}))
 
 
 class Limiting(Case):
