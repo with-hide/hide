@@ -1362,25 +1362,8 @@ fn apply(
                 point @ (hide_node_link::panes::PullPoint::Tool
                 | hide_node_link::panes::PullPoint::TurnEnd),
             prompt_digest,
-            session,
             ..
         } => {
-            // A hook that names its turn's prompt asks what that prompt's
-            // own hook could not, before what is due at this point.
-            if let Some(digest) = prompt_digest {
-                let owed = mailbox::prompt_pull(
-                    ledger,
-                    actor,
-                    Some(digest),
-                    session.as_deref(),
-                    now,
-                    language,
-                    mailbox::Bundling::of(command),
-                )?;
-                if !owed.ids.is_empty() {
-                    return Ok((json!(owed), false));
-                }
-            }
             let observed = target.as_ref().ok_or("agent_pane_required")?;
             // The core's turn says whether and since when it works; a turn
             // not yet laid for the engine's current state hands nothing over.
@@ -1395,6 +1378,7 @@ fn apply(
                 ledger,
                 actor,
                 *point,
+                prompt_digest.as_deref(),
                 working_since,
                 asking,
                 now,
@@ -1404,7 +1388,7 @@ fn apply(
             // The handover is counted before the answer leaves, so a receipt
             // that never comes cannot make the same letter ride every tool;
             // the count moves nothing on screen.
-            mailbox::record_tool_handover(ledger, &intake, now);
+            mailbox::record_tool_handover(ledger, actor, prompt_digest.as_deref(), &intake, now);
             return Ok((json!(intake), false));
         }
         command => mailbox::apply_in(

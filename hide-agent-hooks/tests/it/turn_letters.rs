@@ -256,22 +256,32 @@ fn a_letter_the_prompt_hook_got_no_answer_for_comes_at_the_turns_next_hook_once(
     }
 }
 
-/// A turn whose prompt was asked for in time owes nothing, whatever the last
-/// prompt still owed, and its later hooks name no prompt.
+/// The next prompt ends what the last one still owed: its turn's hooks never
+/// name the last bell again, and one whose own hook answered it names none.
 #[test]
-fn a_prompt_that_was_asked_for_ends_what_an_earlier_one_owed() {
+fn a_later_prompt_ends_what_an_earlier_one_owed() {
+    let bell = hide_agent_hooks::delivery::prompt_digest(LINE);
     for agent in belled_agents() {
         let machine = Machine::new();
         machine.load(true);
         machine.run(&agent, &(agent.prompt)(LINE));
         machine.load(false);
         machine.run(&agent, &(agent.prompt)("please run the tests"));
-        let asked = machine.core.lock().unwrap().named.clone();
-        assert_eq!(asked.len(), 2, "{}", agent.id);
         for next in [&agent.tool, &agent.end] {
             assert_eq!(machine.run(&agent, next), Value::Null, "{}", agent.id);
         }
-        assert_eq!(machine.core.lock().unwrap().named, asked, "{}", agent.id);
+        let core = machine.core.lock().unwrap();
+        let bells = core.named.iter().filter(|digest| **digest == bell);
+        assert_eq!(bells.count(), 1, "{}: {:?}", agent.id, core.named);
+        let adds_context = hide_agent_adapter::adapter(agent.id)
+            .and_then(|row| row.prompt_hook)
+            .is_some_and(|hook| hook.context);
+        assert_eq!(
+            core.named.len(),
+            if adds_context { 2 } else { 3 },
+            "{}",
+            agent.id
+        );
     }
 }
 

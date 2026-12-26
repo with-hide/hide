@@ -68,7 +68,8 @@ impl AnswerWaitEnd {
     }
 }
 
-/// The native session and submitted bell digest that own this intake.
+/// The turn a bell opened whose hook was handed the letter after the prompt:
+/// its native session and the bell's digest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BellTurn {
     pub session: String,
@@ -564,8 +565,9 @@ impl Letter {
         self.bell_attempts = Some(attempt);
         self.bell_line = Some(line);
         // The turn an earlier bell opened is not this one's, though the line
-        // may be the same.
+        // may be the same, nor are the handovers its hooks lost.
         self.bell_turn = None;
+        self.tool_handovers = 0;
         Ok(attempt)
     }
 

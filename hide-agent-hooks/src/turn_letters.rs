@@ -1,16 +1,18 @@
 //! The letters a turn still gets after its prompt.
 //!
-//! An agent whose bell opens a turn and whose prompt hook asks for that
-//! turn's letters (`bell` and `prompt_hook` in its adapter) can lose them
-//! when the hook runs out of time, on a loaded machine: it has taken the bell
-//! and its turn runs without the letter. So the hook keeps the prompt as owed
-//! in the pane's record ([`Turn::prompted`]), and the turn's next hook, at a
-//! tool call or the turn's end, names that prompt as it asks
-//! ([`Turn::pull`]). Every agent's hooks ask at those points through here,
-//! the ones that take due letters there while they work too (`tool_letters`,
+//! A bell opens a turn so that the turn brings its letter, and the agent's
+//! prompt hook is where that happens. The hook can miss it: on a loaded
+//! machine it runs out of time with the bell taken and the turn running, and
+//! an agent whose prompt hook cannot add context never gets it there. So the
+//! hook keeps such a prompt as owed in the pane's record
+//! ([`Turn::prompted`]), and the turn's next hook, at a tool call or the turn's
+//! end, names that prompt as it asks ([`Turn::pull`]).
+//!
+//! Every agent's hooks ask at those points through here, the ones that take
+//! due letters there while they work too (`tool_letters`,
 //! `turn_end_letters`), so an agent gets the later hand-over by what its
-//! adapter declares (`docs/delivery.md`, A letter its prompt hook could not
-//! ask for).
+//! adapter declares, a `bell` and a `prompt_hook` (`docs/delivery.md`, A
+//! letter its prompt hook did not bring).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -66,16 +68,18 @@ impl Turn {
         self.agent().bell && self.agent().prompt_hook.is_some()
     }
 
-    /// Keeps the prompt that opened the turn as owed when its hook ended
-    /// before it `asked` what the prompt brings; one that was asked for ends
-    /// what an earlier one owed. A hook ended right after it printed the
+    /// Tells the turn what became of its prompt's own hook: whether it asked
+    /// what the prompt brings and gave the agent the answer. A prompt whose
+    /// hook did not, or cannot, stays owed to the turn; one whose hook did
+    /// ends what an earlier one owed. A hook ended right after it printed the
     /// letters owes only their confirmation ([`crate::owed`]).
-    pub fn prompted(&self, digest: Option<&str>, asked: bool) {
+    pub fn prompted(&self, digest: Option<&str>, answered: bool) {
         if !self.owes() {
             return;
         }
-        let owed =
-            digest.filter(|_| !asked && !crate::owed::owes(&self.home, &self.pane, &self.session));
+        let answered = answered && self.agent().prompt_hook.is_some_and(|hook| hook.context)
+            || crate::owed::owes(&self.home, &self.pane, &self.session);
+        let owed = digest.filter(|_| !answered);
         if counters::owe_prompt(&self.home, &self.pane, self.who(), owed).is_err() {
             delivery::diagnose(&self.home, "prompt_owed_record");
         }
