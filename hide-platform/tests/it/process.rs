@@ -18,10 +18,9 @@ use hide_platform::fs::identity::{canonical, file_id};
 use hide_platform::process::GuardedSpawnError;
 use hide_platform::process::{
     CaptureFailureKind, FOREIGN_PANE_IDENTITY, GroupEnd, MAX_CAPTURE_BYTES, OWNER_LAUNCH_KEYS,
-    OwnedChild, OwnerWatch, RUN_OUTPUT_CAP, RunFailure, argv_of, boot_id, cpu_time, cwd_of,
-    controlling_terminal, descendants, descends_from, detach, front_of, group_members, image_of,
-    is_alive,
-    is_foreign_pane_identity, kill_tree, lineage, measure_tree, name_of, observed_cwd_of,
+    OwnedChild, OwnerWatch, RUN_OUTPUT_CAP, RunFailure, argv_of, boot_id, controlling_terminal,
+    cpu_time, cwd_of, descendants, descends_from, detach, front_of, group_members, image_of,
+    is_alive, is_foreign_pane_identity, kill_tree, lineage, measure_tree, name_of, observed_cwd_of,
     parent_of, restrict_to_login_environment, run_to_end, run_to_end_tied, running,
     set_output_aside, start_time, started_at, terminate, terminate_group,
 };
@@ -3285,7 +3284,10 @@ fn a_terminals_device_and_the_program_in_front_of_it_are_the_kernels_word() {
         if front != shell.id() && name_of(front).is_ok_and(|name| name == "sleep") {
             break front;
         }
-        assert!(Instant::now() < until, "the shell's program never came to the front");
+        assert!(
+            Instant::now() < until,
+            "the shell's program never came to the front"
+        );
         thread::sleep(Duration::from_millis(20));
     };
     assert!(descends_from(front, shell.id()));

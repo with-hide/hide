@@ -60,7 +60,8 @@ Such a caller names the conversation it speaks for (`HIDE_CONVERSATION`, `PaneRe
 
 So a script elsewhere that names a conversation or a terminal, a record an earlier program left, a terminal's name the system gave another pane since, a closed pane, a client of the same account outside Hide and a process or a record of another account's folder all place the caller nowhere, and it is judged by its folder as any caller in no pane.
 Of two panes that show one conversation the one whose record is later speaks, the pane it was opened in last, until that pane leaves it; both clients take prompts and the agent says of none which it came from.
-A caller that runs in the pane it names keeps that pane, unless the shared process runs in the pane too.
+A caller that names no conversation, every other agent's among them, is judged as it was before, by the pane it runs in or its folder, and none of these files is read for it.
+A caller that runs in the pane it names keeps that pane even when it names a conversation, unless the shared process runs in the pane too, so a Hide started from such an agent serves its own panes.
 The rule guards against accidents and is no boundary against this account's own programs: one that rewrites the agent's records, or that the agent itself starts for another of its conversations, is believed, as one started from a pane's shell is.
 On Windows a terminal opened from a pane inherits `TERM_SESSION_ID`, so an agent's client there overwrites the pane's record until the pane's own client writes it again.
 A checkout-bound credential covers Workspace commands and the project's Memory but cannot identify an agent (`agent_pane_required`).

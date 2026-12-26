@@ -1,5 +1,5 @@
 //! Whose pane a caller from an agent's shared background process speaks for
-//! (ADR 0009, An agent whose conversations run in one background process).
+//! (ADR 0009).
 //!
 //! A pane is spoken for by what runs in it: the kernel shows the caller
 //! descending from the pane's shell. An agent that runs every conversation of
@@ -18,7 +18,8 @@
 //!   says nothing.
 //!
 //! The conversation is all the caller is asked for: a pane or a terminal it
-//! names is not read. Two panes that show one conversation are told apart by
+//! names is not read, and a caller that names no conversation is judged as
+//! every other agent's, by the pane it runs in. Two panes that show one conversation are told apart by
 //! the later record, the pane it was opened in last, since a client in either
 //! takes the next prompt and nothing says which. Anything that cannot be read
 //! or does not agree places the caller nowhere.
@@ -47,7 +48,7 @@ pub enum Caller {
     /// Under one, for the conversation this pane shows, by the name the core
     /// gives the pane.
     Pane(String),
-    /// Under one, and no pane shows its conversation, or it named none.
+    /// Under one, and no pane shows its conversation.
     Nowhere,
 }
 
@@ -63,6 +64,9 @@ pub fn caller(
     shell: Option<i32>,
     conversation: Option<&str>,
 ) -> Caller {
+    let Some(conversation) = conversation.filter(|named| !named.is_empty()) else {
+        return Caller::Outside;
+    };
     let accounts = crate::profiles::session_accounts(state, home);
     judge(&accounts, peer, shell, conversation, || {
         state
@@ -71,31 +75,40 @@ pub fn caller(
     })
 }
 
+/// Whether an agent runs `peer` from its shared process, whatever `peer`
+/// says of itself: a program of an agent's, though it runs in no pane.
+pub fn serves(state: Option<&Path>, home: &Path, peer: i32) -> bool {
+    let accounts = crate::profiles::session_accounts(state, home);
+    u32::try_from(peer).is_ok_and(|peer| served(&accounts, peer).is_some())
+}
+
+/// The shared process `peer` descends from, with the account it serves.
+fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<(&'static Shared, &Path, u32)> {
+    accounts.resolved().find_map(|(agent, account)| {
+        let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
+        let folder = account.path(AccountPath::State)?;
+        let process = serving(&folder.join(&shared.process))?;
+        process::descends_from(peer, process).then_some((shared, folder, process))
+    })
+}
+
 fn judge(
     accounts: &hide_session::Accounts,
     peer: i32,
     shell: Option<i32>,
-    conversation: Option<&str>,
+    conversation: &str,
     panes: impl FnOnce() -> Vec<RunningPane>,
 ) -> Caller {
     let Ok(peer) = u32::try_from(peer) else {
         return Caller::Outside;
     };
-    let shell = shell.and_then(|shell| u32::try_from(shell).ok());
-    let served = accounts.resolved().find_map(|(agent, account)| {
-        let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
-        let folder = account.path(AccountPath::State)?;
-        let process = serving(&folder.join(&shared.process))?;
-        let under = process::descends_from(peer, process)
-            && !shell.is_some_and(|shell| !process::descends_from(process, shell));
-        under.then_some((shared, folder, process))
-    });
-    let Some((shared, folder, process)) = served else {
+    let Some((shared, folder, process)) = served(accounts, peer) else {
         return Caller::Outside;
     };
-    let Some(conversation) = conversation.filter(|conversation| !conversation.is_empty()) else {
-        return Caller::Nowhere;
-    };
+    let shell = shell.and_then(|shell| u32::try_from(shell).ok());
+    if shell.is_some_and(|shell| !process::descends_from(process, shell)) {
+        return Caller::Outside;
+    }
     let Ok(program) = process::image_path(process) else {
         return Caller::Nowhere;
     };

@@ -55,12 +55,15 @@ const ROLE_ARGUMENTS: [&str; 3] = [
 struct Tree {
     root: Child,
     #[cfg(unix)]
-    _terminal: Option<std::os::fd::OwnedFd>,
+    terminal: Option<std::os::fd::OwnedFd>,
 }
 
 impl Tree {
     fn end(&mut self) {
         let _ = process::kill_tree(self.root.id());
+        // A program cannot end while its terminal holds output nobody reads.
+        #[cfg(unix)]
+        drop(self.terminal.take());
         let _ = self.root.kill();
         let _ = self.root.wait();
     }
@@ -130,7 +133,7 @@ impl Account {
         );
     }
 
-    fn judge(&self, peer: u32, conversation: Option<&str>, panes: &[&Pane]) -> Caller {
+    fn judge(&self, peer: u32, conversation: &str, panes: &[&Pane]) -> Caller {
         judge(&self.accounts, peer as i32, None, conversation, || {
             panes.iter().map(|pane| pane.running.clone()).collect()
         })
@@ -151,7 +154,7 @@ fn server() -> (Tree, u32) {
     let tree = Tree {
         root,
         #[cfg(unix)]
-        _terminal: None,
+        terminal: None,
     };
     (tree, caller)
 }
@@ -209,18 +212,20 @@ fn shell(program: &[&str]) -> Tree {
     let (mut master, mut slave) = (-1, -1);
     let none = std::ptr::null_mut();
     // SAFETY: both outputs are writable and the optional arguments are null.
-    let opened =
-        unsafe { libc::openpty(&mut master, &mut slave, none, none.cast(), none.cast()) };
+    let opened = unsafe { libc::openpty(&mut master, &mut slave, none, none.cast(), none.cast()) };
     assert_eq!(opened, 0);
     // SAFETY: `openpty` just answered both, owned by nobody else.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    // The shell hands the terminal over through its own standard error; the
+    // program's output goes nowhere, or it could not end while the terminal
+    // held some.
     let mut command = Command::new("/bin/sh");
     command
-        .args(["-c", "set -m; \"$0\" \"$@\"; :"])
+        .args(["-c", "set -m; \"$0\" \"$@\" >/dev/null 2>&1; :"])
         .args(program)
         .env(ROLE, "client")
         .stdin(slave.try_clone().unwrap())
-        .stdout(slave.try_clone().unwrap())
+        .stdout(Stdio::null())
         .stderr(slave);
     // SAFETY: only async-signal-safe calls between fork and exec.
     unsafe {
@@ -233,7 +238,7 @@ fn shell(program: &[&str]) -> Tree {
     }
     Tree {
         root: command.spawn().unwrap(),
-        _terminal: Some(master),
+        terminal: Some(master),
     }
 }
 
@@ -276,17 +281,18 @@ fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
     account.opened(&a.running, "one", a.after_start());
     account.opened(&b.running, "two", b.after_start());
 
-    assert_eq!(account.judge(caller, Some("one"), &[&a, &b]), speaks_for("w1:p1"));
-    assert_eq!(account.judge(caller, Some("two"), &[&a, &b]), speaks_for("w1:p2"));
+    assert_eq!(account.judge(caller, "one", &[&a, &b]), speaks_for("w1:p1"));
+    assert_eq!(account.judge(caller, "two", &[&a, &b]), speaks_for("w1:p2"));
     // The pane goes on to another conversation, and the other opens its first.
     account.opened(&b.running, "three", SystemTime::now());
     account.opened(&a.running, "two", SystemTime::now());
-    assert_eq!(account.judge(caller, Some("two"), &[&a, &b]), speaks_for("w1:p1"));
-    assert_eq!(account.judge(caller, Some("three"), &[&a, &b]), speaks_for("w1:p2"));
-    // A conversation no pane shows, and a caller that names none.
-    for unplaced in [Some("one"), Some(""), None] {
-        assert_eq!(account.judge(caller, unplaced, &[&a, &b]), Caller::Nowhere);
-    }
+    assert_eq!(account.judge(caller, "two", &[&a, &b]), speaks_for("w1:p1"));
+    assert_eq!(
+        account.judge(caller, "three", &[&a, &b]),
+        speaks_for("w1:p2")
+    );
+    // A conversation no pane shows any more.
+    assert_eq!(account.judge(caller, "one", &[&a, &b]), Caller::Nowhere);
 }
 
 #[test]
@@ -298,16 +304,16 @@ fn a_caller_that_is_not_under_the_accounts_own_process_is_nobody() {
     account.opened(&pane.running, "one", pane.after_start());
 
     // No process is named yet, as in an account the agent never ran in.
-    assert_eq!(account.judge(caller, Some("one"), &[&pane]), Caller::Outside);
+    assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Outside);
     account.served_by(owner.root.id());
-    assert_eq!(account.judge(caller, Some("one"), &[&pane]), speaks_for("w1:p1"));
+    assert_eq!(account.judge(caller, "one", &[&pane]), speaks_for("w1:p1"));
     // The same program under another account's process, and a program that
     // only knows the conversation's name.
     for stranger in [elsewhere, other.root.id(), std::process::id()] {
-        assert_eq!(account.judge(stranger, Some("one"), &[&pane]), Caller::Outside);
+        assert_eq!(account.judge(stranger, "one", &[&pane]), Caller::Outside);
     }
     owner.end();
-    assert_eq!(account.judge(caller, Some("one"), &[&pane]), Caller::Outside);
+    assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Outside);
 }
 
 #[test]
@@ -323,19 +329,22 @@ fn a_record_an_earlier_program_left_says_nothing() {
         "one",
         client.started() - Duration::from_secs(2),
     );
-    assert_eq!(account.judge(caller, Some("one"), &[&client]), Caller::Nowhere);
+    assert_eq!(account.judge(caller, "one", &[&client]), Caller::Nowhere);
     account.opened(&client.running, "one", client.after_start());
-    assert_eq!(account.judge(caller, Some("one"), &[&client]), speaks_for("w1:p1"));
+    assert_eq!(
+        account.judge(caller, "one", &[&client]),
+        speaks_for("w1:p1")
+    );
 
     // Another program in front, started before the record was written.
     let other = Pane::running("w1:p2", another_program());
     account.opened(&other.running, "two", other.after_start());
-    assert_eq!(account.judge(caller, Some("two"), &[&other]), Caller::Nowhere);
+    assert_eq!(account.judge(caller, "two", &[&other]), Caller::Nowhere);
 
     // The pane closed, whether or not its record still lists it.
     client.tree.end();
-    assert_eq!(account.judge(caller, Some("one"), &[&client]), Caller::Nowhere);
-    assert_eq!(account.judge(caller, Some("one"), &[]), Caller::Nowhere);
+    assert_eq!(account.judge(caller, "one", &[&client]), Caller::Nowhere);
+    assert_eq!(account.judge(caller, "one", &[]), Caller::Nowhere);
 }
 
 /// Two panes on one conversation: the one it was opened in last speaks, and
@@ -349,12 +358,30 @@ fn the_pane_a_conversation_was_opened_in_last_wins() {
     let now = SystemTime::now() + Duration::from_secs(1);
     account.opened(&a.running, "one", now);
     account.opened(&b.running, "one", now + Duration::from_secs(1));
-    assert_eq!(account.judge(caller, Some("one"), &[&a, &b]), speaks_for("w1:p2"));
+    assert_eq!(account.judge(caller, "one", &[&a, &b]), speaks_for("w1:p2"));
     account.opened(&a.running, "one", now + Duration::from_secs(2));
-    assert_eq!(account.judge(caller, Some("one"), &[&a, &b]), speaks_for("w1:p1"));
+    assert_eq!(account.judge(caller, "one", &[&a, &b]), speaks_for("w1:p1"));
     account.opened(&b.running, "one", now + Duration::from_secs(3));
     b.tree.end();
-    assert_eq!(account.judge(caller, Some("one"), &[&a, &b]), speaks_for("w1:p1"));
+    assert_eq!(account.judge(caller, "one", &[&a, &b]), speaks_for("w1:p1"));
+}
+
+/// A caller that names no conversation is judged as every other agent's, by
+/// the pane it runs in, though an agent's program it is all the same.
+#[test]
+fn a_caller_that_names_no_conversation_is_judged_as_every_other() {
+    let account = Account::new();
+    let (server, caller_) = server();
+    account.served_by(server.root.id());
+    let home = account._home.path();
+    for unnamed in [None, Some("")] {
+        assert_eq!(
+            caller(None, home, caller_ as i32, None, unnamed),
+            Caller::Outside
+        );
+    }
+    assert!(serves(None, home, caller_ as i32));
+    assert!(!serves(None, home, std::process::id() as i32));
 }
 
 /// A caller known to run in a pane is that pane's, even when the pane itself
@@ -370,7 +397,7 @@ fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
             &account.accounts,
             caller as i32,
             Some(shell as i32),
-            Some("one"),
+            "one",
             Vec::new,
         )
     };
@@ -388,7 +415,7 @@ fn an_unreadable_record_places_nobody() {
     let name = record_name(account.shared, &pane.running).unwrap();
     let file = account.folder.join(&name);
     std::fs::create_dir_all(&file).unwrap();
-    assert_eq!(account.judge(caller, Some("one"), &[&pane]), Caller::Nowhere);
+    assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Nowhere);
     std::fs::remove_dir(&file).unwrap();
     for said in [
         json!({ "session_id": "one" }),
@@ -398,6 +425,10 @@ fn an_unreadable_record_places_nobody() {
         json!([]),
     ] {
         account.write(&name, &said);
-        assert_eq!(account.judge(caller, Some("one"), &[&pane]), Caller::Nowhere, "{said}");
+        assert_eq!(
+            account.judge(caller, "one", &[&pane]),
+            Caller::Nowhere,
+            "{said}"
+        );
     }
 }

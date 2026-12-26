@@ -528,9 +528,9 @@ pub const SHARED_TERMINAL: &str = "{terminal}";
 fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
     let below = |path: &str| {
         !path.is_empty()
-            && path.split('/').all(|part| {
-                !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0'])
-            })
+            && path
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']))
     };
     for (key, path, names_terminal) in [
         ("process", &shared.process, false),
@@ -545,7 +545,11 @@ fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
         if path.matches(SHARED_TERMINAL).count() != usize::from(names_terminal) {
             return Err(format!(
                 "{name}: shared.{key} {} {SHARED_TERMINAL}",
-                if names_terminal { "names one" } else { "takes no" }
+                if names_terminal {
+                    "names one"
+                } else {
+                    "takes no"
+                }
             ));
         }
     }
@@ -2387,7 +2391,9 @@ mod tests {
             )
         };
         let table = |process: &str, terminal: &str| {
-            format!("process = '{process}'\nterminal = '{terminal}'\nwindows_terminal = 'w-{{terminal}}'\n")
+            format!(
+                "process = '{process}'\nterminal = '{terminal}'\nwindows_terminal = 'w-{{terminal}}'\n"
+            )
         };
         let good = table("run/server.lock", "terminals/tty-{terminal}");
         let shared = read("x.toml", &file(&good), Origin::Builtin)

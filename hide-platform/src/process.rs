@@ -7079,7 +7079,9 @@ mod sys {
         std::time::UNIX_EPOCH
             .checked_add(Duration::from_nanos((units % 10_000_000) * 100))
             .and_then(|time| {
-                time.checked_add(Duration::from_secs((units / 10_000_000).checked_sub(TO_UNIX)?))
+                time.checked_add(Duration::from_secs(
+                    (units / 10_000_000).checked_sub(TO_UNIX)?,
+                ))
             })
             .ok_or_else(|| io::Error::other("the process started before 1970"))
     }
