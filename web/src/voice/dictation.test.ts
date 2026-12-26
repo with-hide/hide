@@ -595,7 +595,7 @@ describe("on-device live words alongside Whisper (macOS)", () => {
     cancelVoice();
   });
 
-  it("forwards focus warm-up to the engine without duplicating engine checks, and skips on phone own voice", () => {
+  it("forwards focus warm-up to the engine without duplicating engine checks, and hands it over to the phone's own voice", () => {
     const live = fakeLiveBridge();
     configureLiveSpeech(live.bridge, () => "ko-KR");
     // Unread, missing, loading, or ready: the page sends voice_model_warm and lets the engine decide.
@@ -607,12 +607,14 @@ describe("on-device live words alongside Whisper (macOS)", () => {
     expect(kinds(sent)).toEqual(["voice_model_warm", "voice_model_warm", "voice_model_warm"]);
     expect(live.calls).toEqual([{ op: "prewarm", language: "ko-KR" }]);
 
-    // Phone app own recognizer: skips engine warm-up entirely.
+    // The phone app's own recognizer: this window's engine is not asked, and the phone warms what it will use.
     const beforePhone = sent.length;
-    setOwnVoice({ press: () => undefined, stop: () => undefined, stopTurn: () => undefined, cancel: () => undefined, closeTalk: () => undefined, hide: () => undefined });
+    let warmed = 0;
+    setOwnVoice({ press: () => undefined, stop: () => undefined, stopTurn: () => undefined, cancel: () => undefined, closeTalk: () => undefined, hide: () => undefined, warm: () => void (warmed += 1) });
     try {
       prewarmVoice();
       expect(sent.length).toBe(beforePhone);
+      expect(warmed).toBe(1);
     } finally {
       setOwnVoice(null);
     }

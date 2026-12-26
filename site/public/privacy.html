@@ -162,7 +162,7 @@
           <p>The relay holds the keys of connected computers in memory only, while they are connected, and writes no key or address anywhere: what the relay program itself prints is discarded, and the web server in front of it keeps no access log. Once an hour, the machine's journal gets one line with how many connections began and how many bytes the relay sent in that hour, with no key, address or name, and it keeps those lines as long as the phone relay's (section 3.3). One running total of the bytes sent this month is kept in a file on the machine, because the relay stops relaying for the rest of a month in which it has sent 300 GB; your computers then still connect directly where they can. Of all this, only the three alerts in section 3.3 leave the machine.</p>
 
           <h3>4. The phone app</h3>
-          <p>The phone app has no account, no sign-in, no advertising and no analytics of its own. The iOS and Android apps carry their files inside the app; the version in a browser loads them from <code>app.withhide.dev</code>, a host with no analytics on it. The phone talks only to your computer through the encrypted session. If you turn notifications on, iOS itself registers the phone with Apple's push service, and the Android app registers it with Google's Firebase Cloud Messaging (section 4.4).</p>
+          <p>The phone app has no account, no sign-in, no advertising and no analytics of its own. The iOS and Android apps carry their files inside the app; the version in a browser loads them from <code>app.withhide.dev</code>, a host with no analytics on it. The phone talks only to your computer through the encrypted session. When you dictate, the phone's own speech recognition, or its maker's service where the phone cannot, shows the words, and the sound goes to your computer through the same session, where it is turned into text and dropped. If you turn notifications on, iOS itself registers the phone with Apple's push service, and the Android app registers it with Google's Firebase Cloud Messaging (section 4.4).</p>
           <h4>4.1 What the phone keeps</h4>
           <ul>
             <li>The computers you paired: their names, their room identifiers, their public keys, and when each was last used.</li>
@@ -330,7 +330,7 @@
           <p>중계 서버는 연결된 컴퓨터의 키를 연결된 동안 메모리에만 두고, 키도 주소도 어디에도 적지 않습니다. 중계 프로그램이 스스로 출력하는 내용은 버리고, 그 앞의 웹 서버는 접속 로그를 남기지 않습니다. 매시간 시스템 저널에 그 시간에 시작된 연결 수와 보낸 바이트 수를 한 줄 적으며, 키도 주소도 이름도 적지 않고, 그 줄은 폰 중계 서버의 줄과 같은 기간 동안 보관합니다(3.3절). 이번 달에 보낸 바이트의 누계 하나를 그 머신의 파일에 둡니다. 한 달에 300 GB를 보내면 그달 남은 기간 중계를 멈추기 때문이며, 그동안에도 사용자의 컴퓨터끼리 바로 닿을 수 있으면 연결됩니다. 이 가운데 머신 밖으로 나가는 것은 3.3절의 알림 세 가지뿐입니다.</p>
 
           <h3>4. 폰 앱</h3>
-          <p>폰 앱에는 계정, 로그인, 광고, 자체 분석이 없습니다. iOS 앱과 Android 앱은 앱 파일을 앱 안에 담고 있고, 브라우저에서는 분석이 붙지 않은 <code>app.withhide.dev</code>에서 받습니다. 폰은 암호화된 세션으로 사용자의 컴퓨터와만 통신합니다. 알림을 켜면 iOS 자체가 폰을 애플 푸시 서비스에 등록하고, Android 앱은 폰을 구글의 Firebase Cloud Messaging에 등록합니다(4.4절).</p>
+          <p>폰 앱에는 계정, 로그인, 광고, 자체 분석이 없습니다. iOS 앱과 Android 앱은 앱 파일을 앱 안에 담고 있고, 브라우저에서는 분석이 붙지 않은 <code>app.withhide.dev</code>에서 받습니다. 폰은 암호화된 세션으로 사용자의 컴퓨터와만 통신합니다. 말로 쓰면 폰의 음성 인식이, 폰이 못 하면 폰 제조사의 서비스가 글자를 보여 주고, 소리는 같은 세션으로 사용자의 컴퓨터에 가서 글자로 바뀐 뒤 버려집니다. 알림을 켜면 iOS 자체가 폰을 애플 푸시 서비스에 등록하고, Android 앱은 폰을 구글의 Firebase Cloud Messaging에 등록합니다(4.4절).</p>
           <h4>4.1 폰이 보관하는 것</h4>
           <ul>
             <li>연결한 컴퓨터들의 이름, 방 식별자, 공개 키, 마지막으로 쓴 시각.</li>

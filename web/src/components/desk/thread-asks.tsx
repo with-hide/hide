@@ -605,14 +605,17 @@ function runningPress<C extends RunningChild>(item: RunningItem<C>, { onGo, onOp
 
 /**
  * The one piece of work a session runs, as its own row (one-regular.html ①, operator 2026-12-07): the working dot,
- * `도는 중`, a session's agent logo and title with the grey line of what it does now under it (`sessionDetail`), or a
- * subagent's or background job's words, and how long it has run; a press does what its row's press does in the list.
+ * `도는 중`, a session's agent logo and title with the grey line of what it does now under it (`sessionDetail`),
+ * `서브에이전트 ·` and what it was asked, or a background job's words, and how long it has run; a press does what its row's press does in the list.
  */
 function RunningOne<C extends RunningChild>({ item, face, since, lit, onPress, kept }: { item: RunningItem<C>; face: SessionFace<C>; since: number | null; lit: boolean; onPress: (() => void) | null; kept: KeptLine | null }) {
   const { t } = useInterfaceTranslation();
   const logos = useAgentLogosShown();
   const session = item.kind === "session" ? item.child : null;
-  const { said, label } = runningWords(t, item, face);
+  const words = runningWords(t, item, face);
+  const { label } = words;
+  // A lone subagent says that it is one, so it never reads as a session (operator 2026-12-26).
+  const said = item.kind === "subagent" ? [t("conversation.background.subagent"), item.subagent.task ?? item.subagent.kind].filter(Boolean).join(" · ") : words.said;
   const under = session ? face.detail(t, session) : null;
   // Folded with the tray it is one line, whose press opens the rest of it.
   const folds = kept !== null && (!kept.alone || under !== null);

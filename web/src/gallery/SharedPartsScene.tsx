@@ -31,7 +31,7 @@ import { planFixture } from "./PlanScene";
 import { threadLines, type AcpSessionUpdate } from "../desk";
 import { runCounts } from "../components/conversation/rows";
 import { RunList, RunTrail } from "../components/conversation/run-list";
-import { LiveToolLine } from "../components/conversation/tool-lines";
+import { LiveCall } from "../components/conversation/tool-lines";
 import { WorkingLine } from "../components/desk/working-line";
 import { DeskChat } from "../components/desk/desk-chat";
 import type { DeskItem, DeskTurnLine } from "../desk";
@@ -209,9 +209,9 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="In a sentence"><p className="min-w-0"><MentionChip kind="session" name="record-now" onPress={open} label="record-now 스레드 열기" /> 갤러리 숫자 줄인 거 다크에서도 확인해줘</p></State>
           <State name="Long, narrow"><div className="w-(--size-tab-title-min) min-w-0"><MentionChip kind="project" name="herdr-ide-desk-shared-parts" /></div></State>
         </Part>
-        <Part name="Work trail · WorkingLine, LiveToolLine, RunTrail, RunList (Doop frame fXcC-a1HGH, candidate A)">
-          <State name="Working: the ring, the word and the time at the right, the command inset under it">
-            <div className="flex min-w-0 flex-col gap-xs"><WorkingLine phase="other" since={Date.now() - 42_000} />{WORK_RUNNING ? <LiveToolLine line={WORK_RUNNING} /> : null}</div>
+        <Part name="Work trail · WorkingLine, LiveCall, RunTrail, RunList (Doop frame fXcC-a1HGH, candidate A)">
+          <State name="Working: the ring, the word, the command beside it and the time at the right">
+            <WorkingLine phase="other" since={Date.now() - 42_000} beside={WORK_RUNNING ? <LiveCall line={WORK_RUNNING} /> : null} />
           </State>
           <State name="Finished: one quiet line over the answer"><RunTrail run={WORK_RUN} open={false} onToggle={noop} thoughtMs={18_000} /></State>
           <State name="Opened: one bordered list"><RunTrail run={WORK_RUN} open onToggle={noop} thoughtMs={18_000} /></State>

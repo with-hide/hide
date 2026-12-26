@@ -165,7 +165,7 @@ export const PHONE_FILLED = "지금 리뷰 기다리는 PR 몇 개인지 알려 
 
 /** A stand-in for the phone app's recognizer that hears nothing, so a box draws 🎤 as in an app with `HideSpeech`; answers the way to take it back. */
 export function phoneVoiceStandIn(): () => void {
-  return installOwnVoice({ system: "ios", start: async () => ({ onDevice: true }), stop: async () => "", cancel: async () => undefined, listen: () => () => undefined }, () => "ko-KR");
+  return installOwnVoice({ system: "ios", both: async () => true, start: async () => ({ onDevice: true }), stop: async () => "", cancel: async () => undefined, listen: () => () => undefined }, () => "ko-KR");
 }
 
 /** The phone's dictation and talk stores as the scene `state` draws the box `box`. */

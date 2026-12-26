@@ -1703,6 +1703,45 @@ fn memory_text(
             if !evidence.is_empty() {
                 lines.push(format!("Based on: {}", evidence.join(", ")));
             }
+            // The conversations behind the card, each with the command that
+            // opens it at those words.
+            let sessions = result["said_in"]["sessions"].as_u64().unwrap_or_default();
+            if let Some(rows) = result["said_in"]["newest"].as_array()
+                && sessions > 0
+            {
+                lines.push(match rows.len() as u64 {
+                    0 => {
+                        format!("Said in {sessions} sessions, none of which can be read here now.")
+                    }
+                    shown if shown < sessions => {
+                        format!("Said in ({shown} of its {sessions} sessions):")
+                    }
+                    _ => "Said in:".to_owned(),
+                });
+                for row in rows {
+                    let at = row["at_unix_ms"].as_u64().unwrap_or_default();
+                    let open = if row["opens"] == true {
+                        format!(
+                            " · hide session read {} --at {at}",
+                            text(&row["session_id"])
+                        )
+                    } else {
+                        String::new()
+                    };
+                    lines.push(format!(
+                        "  {} by {}{open}",
+                        hide_core::automations::local_minute(at, zone),
+                        if row["operator"] == true {
+                            "the operator"
+                        } else {
+                            "an agent"
+                        },
+                    ));
+                    if let Some(words) = row["words"].as_str() {
+                        lines.push(format!("    \"{words}\""));
+                    }
+                }
+            }
             let hold = &result["hold"];
             if hold.is_object() {
                 lines.push(format!(
@@ -5388,6 +5427,47 @@ mod tests {
         assert!(dated(1_796_893_200_000, 1_796_893_200_000).starts_with(
             "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
         ));
+        // Where it was said, with the words Memory kept and the command
+        // that opens them while the session is there.
+        let said = memory_text(
+            &MemoryCommand::Show {
+                number: 4,
+                bot: None,
+            },
+            &serde_json::json!({
+                "card": "m4", "title": "Merge", "kind": "rule", "state": "active",
+                "body": "Merge on green.", "sources": 5, "operator_sources": 4,
+                "said_in": {"sessions": 3, "newest": [
+                    {"agent": "claude", "session_id": "s-2", "at_unix_ms": 1_797_445_800_000_u64, "operator": true, "words": "Merge it when it is green.", "opens": true},
+                    {"agent": "codex", "session_id": "s-1", "at_unix_ms": 1_796_893_200_000_u64, "operator": true, "words": "Only this one.", "opens": false},
+                ]},
+            }),
+            &jiff::tz::TimeZone::UTC,
+        );
+        assert!(
+            said.ends_with(
+                "Merge on green.\nSaid in (2 of its 3 sessions):\n  2026-12-16 18:30 by the operator · hide session read s-2 --at 1797445800000\n    \"Merge it when it is green.\"\n  2026-12-10 09:00 by the operator\n    \"Only this one.\"\n"
+            ),
+            "{said}"
+        );
+        // An agent runtime deletes its old sessions, so a card can outlive
+        // every conversation behind it.
+        let gone = memory_text(
+            &MemoryCommand::Show {
+                number: 5,
+                bot: None,
+            },
+            &serde_json::json!({
+                "card": "m5", "title": "Old", "kind": "rule", "state": "active",
+                "body": "Old rule.", "sources": 2, "operator_sources": 2,
+                "said_in": {"sessions": 2, "newest": []},
+            }),
+            &jiff::tz::TimeZone::UTC,
+        );
+        assert!(
+            gone.ends_with("Old rule.\nSaid in 2 sessions, none of which can be read here now.\n"),
+            "{gone}"
+        );
         let compared = memory_text(
             &MemoryCommand::Show {
                 number: 9,

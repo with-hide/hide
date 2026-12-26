@@ -1938,14 +1938,17 @@ pub const INJECTED_PREFIXES: &[&str] = &[
     "This session is being continued from a previous conversation",
 ];
 
-/// The tags a Project Memory delivery begins with: a prompt's cards follow
-/// Hide's instruction for reporting a stale one, the index stands alone, and
-/// the open questions a prompt gives are a block of their own beside them.
-const MEMORY_TAGS: &[&str] = &[
+/// The tags with attributes an injected block begins with. A Project Memory
+/// delivery's: a prompt's cards follow Hide's instruction for reporting a
+/// stale one, the index stands alone, and the open questions a prompt gives
+/// are a block of their own beside them. And Codex's record of what a `Stop`
+/// hook had it go on with, such as a letter its prompt hook had no time for.
+const INJECTED_TAGS: &[&str] = &[
     "<hide-memory-context",
     "<hide-memory-instruction",
     // The open questions a prompt gives, beside the cards.
     "<hide-open-questions",
+    "<hook_prompt",
 ];
 
 fn has_injected_prefix(text: &str) -> bool {
@@ -2050,12 +2053,12 @@ fn receipt_len(text: &str) -> Option<usize> {
 /// The length of the injected block `text` (already trimmed at the start)
 /// begins with.
 fn injected_len(text: &str) -> Option<usize> {
-    let memory = MEMORY_TAGS.iter().find(|tag| {
+    let tag = INJECTED_TAGS.iter().find(|tag| {
         text.strip_prefix(**tag)
             .and_then(|suffix| suffix.chars().next())
             .is_some_and(|boundary| boundary == '>' || boundary.is_ascii_whitespace())
     });
-    let prefix = memory.copied().or_else(|| {
+    let prefix = tag.copied().or_else(|| {
         INJECTED_PREFIXES
             .iter()
             .chain(LOCAL_COMMAND_REPLIES)
@@ -2536,6 +2539,28 @@ mod tests {
         );
         assert_eq!(parsed.events[3].text, "실제 요청");
         assert_eq!(parsed.events[4].at_unix_ms, 1_789_516_805_000);
+    }
+
+    /// Codex 0.163.0's record of a letter a `Stop` hook had it go on with: a
+    /// user message in a wrapper of its own, and never the operator's words.
+    #[test]
+    fn what_a_codex_stop_hook_had_it_go_on_with_is_injected() {
+        let record = serde_json::json!({
+            "type": "response_item", "timestamp": "2026-12-26T07:43:56Z",
+            "payload": {"type": "message", "role": "user", "content": [{
+                "type": "input_text",
+                "text": "<hook_prompt hook_run_id=\"stop:7:/home/me/.codex/hooks.json\">\nHide letter letter-1 from ci-lead (claude) [report]\nDone</hook_prompt>",
+            }]},
+        });
+        let parsed = parse_codex_events(&format!("{record}\n"));
+        assert_eq!(
+            parsed
+                .events
+                .iter()
+                .map(|event| event.kind)
+                .collect::<Vec<_>>(),
+            [EventKind::Injected]
+        );
     }
 
     #[test]

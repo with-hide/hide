@@ -235,7 +235,7 @@ export function turnLineItems(now: number): DeskItem[] {
   ];
 }
 
-/** Scene 8, working: the turn under way, its words so far, two calls folded, and the call that runs now under the owl. */
+/** Scene 8, working: the turn under way, its words so far, two calls folded, and the call that runs now in the working line. */
 export function turnLineLive(now: number): { text: string; lines: DeskTurnLine[]; cut: number; mentions: []; missions: [] } {
   const text = "Drive에서 입문반 파일을 하나 찾았어요. 상위 폴더로 들어가 볼게요.";
   return {

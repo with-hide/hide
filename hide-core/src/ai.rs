@@ -15,9 +15,11 @@
 //! connected device ([`AiMachines`], PRD wsl-device B11), which runs the
 //! provider processes with that machine's logins (`hide_host::ai`).
 //!
-//! It also reads nothing at all while nobody is looking. `observing` is false
-//! unless the Background AI group is on screen, and an unobserved request
-//! answers from no provider, so an idle Hide starts no provider process.
+//! Each model list is read once by the core itself, whichever screen names a
+//! model first (`Runtime::model_lists_unread`); after that it reads nothing at
+//! all while nobody is looking. `observing` is false unless a list is unread
+//! or a screen that chooses a model shows, and an unobserved request answers
+//! from no provider, so an idle Hide starts no provider process.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -38,8 +40,9 @@ use crate::node_access::{LinkError, NodeLink, call_as, call_as_with_progress};
 use crate::model::{BackgroundAiProviderSnapshot, BackgroundAiSnapshot};
 use crate::reader::BackgroundRead;
 
-/// Why a provider row carries no model list: no screen read lists, so none
-/// was asked. The runtime keeps the lists an earlier read gave such a row.
+/// Why a provider row carries no model list: the read asked for none. The
+/// runtime keeps the lists an earlier read gave such a row, so a row that
+/// still says it was never asked (`lists_unread`).
 pub(crate) const NOT_OBSERVED: &str = "not_observed";
 
 /// How stale a provider answer may be while the group is on screen.
@@ -61,8 +64,9 @@ const SELECTING_INTERVAL: Duration = Duration::from_secs(300);
 /// What to ask the providers, and the freshness key for asking again.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AiRequest {
-    /// False unless the Background AI group is on screen. An unobserved
-    /// request starts no provider process; see the module comment.
+    /// False unless a model list is unread or a screen that chooses a model
+    /// shows. An unobserved request starts no provider process; see the
+    /// module comment.
     pub observing: bool,
     /// The model each provider is configured with. Codex reports a model the
     /// account does not offer as an availability state, so a changed choice

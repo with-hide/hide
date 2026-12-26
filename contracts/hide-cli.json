@@ -2282,7 +2282,7 @@
                     "type": "object"
                 },
                 "BellTurn": {
-                    "description": "The native session and submitted bell digest that own this intake.",
+                    "description": "The turn a bell opened whose hooks bring the letter after its prompt: its native session and the bell's digest.",
                     "properties": {
                         "digest": {
                             "type": "string"
@@ -2829,7 +2829,7 @@
                     "type": "object"
                 },
                 "BellTurn": {
-                    "description": "The native session and submitted bell digest that own this intake.",
+                    "description": "The turn a bell opened whose hooks bring the letter after its prompt: its native session and the bell's digest.",
                     "properties": {
                         "digest": {
                             "type": "string"
@@ -14383,12 +14383,14 @@
             "command": "session read",
             "needs_one_of": [
                 "--request",
-                "--from"
+                "--from",
+                "--at"
             ],
             "options": [
                 {
                     "conflicts": [
-                        "--from"
+                        "--from",
+                        "--at"
                     ],
                     "name": "--request",
                     "required": false,
@@ -14399,13 +14401,26 @@
                 },
                 {
                     "conflicts": [
-                        "--request"
+                        "--request",
+                        "--at"
                     ],
                     "name": "--from",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "unsigned32"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--request",
+                        "--from"
+                    ],
+                    "name": "--at",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
                     }
                 },
                 {
@@ -15556,7 +15571,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5ccc8a608ba1b8ea2f93675d9961f7ca67d43f369485ea207020afdbf2fccfa5",
+    "digest": "sha256:8208ef40bf01c30872506f5e18a0cc5723aee7dcec613e39078492a63a0b90bf",
     "envelopes": {
         "access": {
             "answer": "value",

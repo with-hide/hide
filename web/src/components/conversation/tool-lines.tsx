@@ -1,6 +1,6 @@
 // A conversation's tools (mockup v3 sections 1, 2, 4; frame fXcC-a1HGH, operator 2026-12-18): one quiet line per run
-// with its counts by kind, which `RunTrail` opens into its list (`run-list.tsx`), the call still running inset under
-// the working line, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
+// with its counts by kind, which `RunTrail` opens into its list (`run-list.tsx`), the call still running beside
+// the working line's word, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
 // failure's red and the changed lines' green and red. Plain values in, no screen state: the phone draws them too.
 
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
@@ -128,20 +128,21 @@ function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`da
 }
 
 /**
- * The call the session runs now, in one quiet inset line under the working line (frame fXcC-a1HGH ①): a command as it
- * was typed (its input), or the path of the file it reads, in mono on the code block's fill, its first line cut with
- * `…`, never what came out. It draws only a real command or path: a call whose input or path has not come, any other
+ * The call the session runs now, in the working line itself, right after its word (`WorkingLine`'s `beside`; operator
+ * 2026-12-26, in place of the line under it of frame fXcC-a1HGH ①, whose coming and going moved the conversation at
+ * every call): a command as it was typed (its input), or the path of the file it reads, in mono on the code block's
+ * fill, its first line cut with `…`, never what came out. It draws only a real command or path: a call whose input or path has not come, any other
  * call and a thought have none, so a tool's own title (`Terminal`, `Read`) never stands in for a command (operator
  * 2026-12-18); the working line's word says what runs.
  */
-export function LiveToolLine({ line }: { line: ToolLine }) {
+export function LiveCall({ line }: { line: ToolLine }) {
   const shown = line.awaitingInput ? null : line.toolKind === "execute" ? line.input : line.toolKind === "read" ? line.subject : null;
   const first = shown?.trim().split("\n", 1)[0]?.trim();
   if (!first) return null;
   return (
-    <p className="min-w-0 truncate rounded-sm bg-code-block px-sm py-xxs font-mono text-caption text-subtle-foreground" title={shown!.trim()} data-conversation-live={line.id}>
+    <span className="min-w-0 truncate rounded-xs bg-code-block px-xs font-mono text-subtle-foreground" title={shown!.trim()} data-conversation-live={line.id}>
       {first}
-    </p>
+    </span>
   );
 }
 

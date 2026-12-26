@@ -40,6 +40,7 @@ mod stand_in_daemon;
 #[path = "../../../hide-platform/tests/it/stand_ins.rs"]
 mod stand_ins;
 mod start_owed;
+mod turn_letters;
 mod windows_hook_command;
 mod windows_scripts;
 
