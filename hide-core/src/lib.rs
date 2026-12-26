@@ -31,6 +31,8 @@ mod composer_store;
 pub mod coordination;
 pub mod core_calls;
 pub mod dag;
+pub mod dashboard;
+pub mod dashboard_command;
 pub mod delivery;
 pub mod desk;
 mod device_catalog;
@@ -167,7 +169,9 @@ pub use runtime::AskedCall;
 pub use runtime::WorkspaceRemoteRoute;
 pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVia};
 pub use runtime::look::LookScreen;
-pub use runtime::mission_stills::{StillAsk, StillWork, valid_name as valid_still_name};
+pub use runtime::mission_stills::{
+    StillAsk, StillOwner, StillView, StillWork, valid_name as valid_still_name,
+};
 pub use runtime::serialize_snapshot_delta;
 pub use runtime::thread_page_parts;
 pub use runtime::{FoundWords, RecordHit, RecordUnread, find_in_record};

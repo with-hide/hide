@@ -771,6 +771,8 @@ impl Core {
             let (automations, automations_restored, zone) = crate::runtime::automations::restore(
                 hide_kit::layout::automations_store(directory),
             );
+            let (dashboard, dashboard_restored) =
+                crate::dashboard::restore(hide_kit::layout::dashboard_store(directory));
             let mut guard = lock_recover(&runtime);
             guard.install_mission_store(missions, restored);
             guard.install_mission_events(events, logs);
@@ -784,6 +786,7 @@ impl Core {
             guard.install_input_queue(input_queue, input_queue_restored);
             guard.install_access_store(access, access_restored);
             guard.install_automations_store(automations, automations_restored, zone);
+            guard.install_dashboard(dashboard, dashboard_restored);
             drop(guard);
         }
         // Before any coordinator starts, because each builds its label worker
@@ -2806,6 +2809,28 @@ impl Core {
             return crate::StillWork::default();
         }
         lock_recover(&self.runtime).take_still_work(seen)
+    }
+
+    /// `hide dashboard` for a caller of `context`, whose add the daemon runs
+    /// off this thread (`dashboard_command::Prepared::run`).
+    pub fn prepare_dashboard(
+        &self,
+        context: &crate::workspace_control::Context,
+        command: crate::dashboard_command::DashboardCommand,
+    ) -> Result<crate::dashboard_command::Prepared, crate::workspace_control::Refusal> {
+        if !check_owner_thread(self, "prepare_dashboard") {
+            return Err(crate::dashboard_command::UNAVAILABLE);
+        }
+        lock_recover(&self.runtime).prepare_dashboard_command(context, command)
+    }
+
+    /// The View `ask` pictures, where it stands now, so hided asks its
+    /// window for that one page (`Runtime::still_view`); none once it closed.
+    pub fn still_view(&self, ask: &crate::StillAsk) -> Option<crate::StillView> {
+        if !check_owner_thread(self, "still_view") {
+            return None;
+        }
+        lock_recover(&self.runtime).still_view(ask)
     }
 
     /// The picture `name`, taken at `at_unix_ms`, of the page `ask` asked

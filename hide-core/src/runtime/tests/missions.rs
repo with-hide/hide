@@ -14266,6 +14266,18 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
     assert_eq!(rows(&mut runtime)[1], (label, false, page.clone()));
 }
 
+/// The node and the link's View an ask pictures for.
+fn still_link(ask: &crate::StillAsk) -> (&str, &str) {
+    match &ask.owner {
+        crate::StillOwner::Node {
+            node,
+            link_display_id,
+            ..
+        } => (node, link_display_id),
+        other => panic!("not a node's: {other:?}"),
+    }
+}
+
 /// A page a node's worker opened is pictured each time it draws (mission-136):
 /// a load owes a picture, asked the first moment its window reports it loaded
 /// and shown by a slot (an agent's page loads off screen first), once; a
@@ -14358,7 +14370,7 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
     let first = asks(&mut runtime);
     assert_eq!(first.len(), 1);
     assert_eq!(
-        (first[0].node.as_str(), first[0].display_id.as_str()),
+        (still_link(&first[0]).0, first[0].display_id.as_str()),
         ("cause", page.as_str())
     );
     // The same shown page reported again asks nothing.
@@ -14538,11 +14550,8 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
     let again = asks(&mut runtime);
     assert_eq!(again.len(), 1);
     assert_eq!(
-        (
-            again[0].display_id.as_str(),
-            again[0].link_display_id.as_str()
-        ),
-        (reopened.as_str(), closing[0].link_display_id.as_str())
+        (again[0].display_id.as_str(), still_link(&again[0]).1),
+        (reopened.as_str(), still_link(&closing[0]).1)
     );
     assert!(again[0].turn > closing[0].turn);
     runtime

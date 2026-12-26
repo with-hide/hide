@@ -1178,6 +1178,7 @@ pub const UNBOUND: &[&str] = &[
     "mobile-views.json",
     hide_kit::layout::ACCESS_STORE,
     hide_kit::layout::AUTOMATIONS_STORE,
+    hide_kit::layout::DASHBOARD_STORE,
     "pane-capabilities",
     hide_kit::layout::SCREEN_ATTACHMENTS,
     hide_kit::layout::DESK_ATTACHMENTS,

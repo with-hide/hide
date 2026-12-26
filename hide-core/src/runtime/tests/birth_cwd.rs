@@ -257,6 +257,7 @@ fn a_created_tab_with_a_birth_cwd_claims_no_listener_of_a_sibling_folder() {
             host: "127.0.0.1".to_owned(),
             port: 4321,
             cwd: format!("{parent}/a-sibling-project"),
+            web: None,
         }],
         unavailable_reason: None,
     });

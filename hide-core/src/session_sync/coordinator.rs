@@ -443,7 +443,7 @@ fn run_coordinator(
             if let Some(reader) = ports_reader.as_mut() {
                 // `lsof` runs here, outside every lock; only the result is handed
                 // in.
-                if let Some(ports) = reader.read_if_due()
+                if let Some(ports) = reader.read_if_due(|| read_project_folders(&context))
                     && !publish_ports(&context, ports)
                 {
                     return;
@@ -1458,6 +1458,22 @@ fn read_disk_request(context: &SessionSyncContext) -> Option<crate::disk::DiskRe
     };
     drop(runtime);
     Some(request)
+}
+
+/// The project folders of this coordinator's machine, which say whose a
+/// listener is; none once the runtime is gone.
+fn read_project_folders(context: &SessionSyncContext) -> Vec<String> {
+    let Some(runtime) = context.runtime.upgrade() else {
+        return Vec::new();
+    };
+    let folders = match &context.target {
+        SessionSyncTarget::Local { .. } => lock(&runtime).dashboard_folders(None),
+        SessionSyncTarget::Remote { target_id, .. } => {
+            lock(&runtime).dashboard_folders(Some(target_id))
+        }
+    };
+    drop(runtime);
+    folders
 }
 
 fn read_sweep_request(context: &SessionSyncContext) -> Option<crate::disk::DiskRequest> {

@@ -52,6 +52,7 @@ pub(crate) use session_thread::{
 mod bot_week;
 mod control_lane;
 mod core_calls;
+pub(crate) mod dashboard;
 pub(crate) mod delivery;
 mod desk;
 pub(crate) use desk::thread_end::SessionsEnd;
@@ -2184,6 +2185,8 @@ pub struct Runtime {
     /// session-sync coordinator. Held here rather than in the snapshot because
     /// what the shell renders is the per-pane attribution, not the raw list.
     listening_ports: crate::model::ListeningPortsSnapshot,
+    /// The Overview's 모아보기 (`dashboard.rs`).
+    dashboard: dashboard::DashboardState,
     /// Every open repository's worktrees, refreshed by repository and the engine
     /// topology changes on the session-sync coordinator. Held here rather than
     /// in the snapshot because the shell renders the checkout rows these
@@ -3007,6 +3010,7 @@ impl Runtime {
             update_badges: HashMap::new(),
             fork_sequence: 0,
             listening_ports: crate::model::ListeningPortsSnapshot::default(),
+            dashboard: Default::default(),
             worktree_catalog: crate::model::WorktreeCatalogSnapshot::default(),
             local_worktree_paths: Arc::default(),
             github: crate::model::GithubSnapshot::default(),

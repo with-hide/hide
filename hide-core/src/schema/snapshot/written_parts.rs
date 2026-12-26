@@ -17,6 +17,7 @@ use super::*;
 
 mod agents;
 mod automations;
+mod dashboard;
 mod desk;
 mod devices;
 mod disk;
@@ -42,6 +43,7 @@ fn all() -> Vec<Written> {
     [
         agents::written(),
         automations::written(),
+        dashboard::written(),
         desk::written(),
         devices::written(),
         disk::written(),

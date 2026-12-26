@@ -1151,6 +1151,12 @@ export type StoreSource =
   | {
       kind: "pasted";
     };
+export type DashboardPageKind = "file" | "address" | "outside";
+/**
+ * Which group of the tab a page stands in, in the order they are drawn.
+ */
+export type DashboardGroup = "pinned" | "server" | "made";
+export type DashboardPageState = "plain" | "on" | "off" | "missing";
 export type DeskAgentState =
   "install_failed" | "checking" | "ready" | "not_fetched" | "preparing" | "node_missing" | "cli_missing" | "off";
 /**
@@ -3837,6 +3843,13 @@ export interface SnapshotTypes {
   CopiedSleepAfter?: CopiedSleepAfter;
   CopiedStoreItem?: CopiedStoreItem;
   CoreDiagnostic?: CoreDiagnostic;
+  Dashboard?: Dashboard;
+  DashboardAnswer?: DashboardAnswer;
+  DashboardGroup?: DashboardGroup;
+  DashboardPage?: DashboardPage;
+  DashboardPageKind?: DashboardPageKind;
+  DashboardPageState?: DashboardPageState;
+  DashboardView?: DashboardView;
   DeclaredHumanTurn?: DeclaredHumanTurn;
   DeletionBlock?: DeletionBlock;
   DeletionDiscard?: DeletionDiscard;
@@ -9551,6 +9564,81 @@ export interface CoreDiagnostic {
   kind: string;
   message: string;
   occurred_at: number;
+}
+export interface Dashboard {
+  /**
+   * Every listed page, the pinned first in their order, then the servers
+   * that run and the pages agents made, newest first.
+   */
+  pages: DashboardPage[];
+  /**
+   * The latest answers to what windows asked, oldest first.
+   */
+  answers: DashboardAnswer[];
+}
+export interface DashboardPage {
+  id: string;
+  device_id: string;
+  /**
+   * The project checkout it is a page of; absent for one of no project.
+   */
+  checkout_path?: string;
+  kind: DashboardPageKind;
+  group: DashboardGroup;
+  /**
+   * The name it was given, and the title its page says.
+   */
+  name?: string;
+  title?: string;
+  /**
+   * Its file's name, or its address as it may be shown.
+   */
+  label: string;
+  /**
+   * An outside file's grant, which the window that holds it opens it by.
+   */
+  grant?: string;
+  /**
+   * A web server was seen at its address.
+   */
+  served: boolean;
+  state: DashboardPageState;
+  at_unix_ms: number;
+  /**
+   * When its server stopped, if Hide saw it stop.
+   */
+  stopped_unix_ms?: number;
+  /**
+   * Its picture's name (`requestStillBytes` in the shell).
+   */
+  still?: string;
+  /**
+   * It stays on the list once its pin is taken away.
+   */
+  stays: boolean;
+}
+/**
+ * What became of one ask that named itself.
+ */
+export interface DashboardAnswer {
+  request_id: string;
+  /**
+   * Why nothing was done, as a code the shell has words for.
+   */
+  reason?: string;
+  id?: string;
+  /**
+   * An open's View.
+   */
+  view?: DashboardView;
+}
+/**
+ * The View that shows a page.
+ */
+export interface DashboardView {
+  device_id: string;
+  path: string;
+  display_id: string;
 }
 export interface DeliveryWatch {
   id: string;
@@ -17831,6 +17919,7 @@ export interface RestSections {
   browser_views: BrowserViewRow[];
   browser_scopes: BrowserAreaScope[];
   external_grants: string[];
+  dashboard: Dashboard;
   navigator: NavigatorSections;
   terminal: TerminalSections;
   status: StatusSections;

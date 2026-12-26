@@ -146,6 +146,16 @@ pub(super) struct BrowserStatePayload {
     loads: Option<u64>,
 }
 
+/// A page as its window reports it, its address aside.
+struct PageReport {
+    load: Option<u64>,
+    loading: bool,
+    failure: Option<String>,
+    present: Option<bool>,
+    shown: bool,
+    loads: Option<u64>,
+}
+
 /// The payload of `external_open` (PRD outside-path-in-hide B1, B13): a file
 /// outside every checkout that the desktop host granted its window, named by
 /// that grant alone. It opens in the Workspace named, the one in front, or,
@@ -685,8 +695,12 @@ impl Runtime {
             .place_of(id)
     }
 
-    /// The View `id` of the Workspace `key`, on a desk or not.
+    /// The View `id` of the Workspace `key`, on a desk or not, a page held
+    /// for 모아보기 alone included (`dashboard.rs`), which no list names.
     pub(super) fn view_display(&self, key: &WorkspaceKey, id: &str) -> Option<&Display> {
+        if let Some(held) = self.held_view(key, id) {
+            return Some(held);
+        }
         if self.is_desk_key(key) {
             return self.desk_views_at(key)?.display(id);
         }
@@ -2617,6 +2631,10 @@ impl Runtime {
         if let Some(id) = here {
             return Some((id, place.clone()));
         }
+        // A page held for 모아보기 comes to whoever opens it, still loaded.
+        if let Some(id) = self.place_held_view(key, place, &shows) {
+            return Some((id, place.clone()));
+        }
         let elsewhere = self
             .view_displays(key)
             .filter(|display| shows(display))
@@ -2689,6 +2707,7 @@ impl Runtime {
             });
             self.close_emptied_lane(key);
         }
+        let gathered = self.drop_dashboard_grants(&keep);
         if dropped > 0 {
             crate::diagnostic!(serde_json::json!({
                 "component": "view_areas",
@@ -2696,7 +2715,7 @@ impl Runtime {
                 "dropped": dropped,
             }));
         }
-        dropped > 0
+        dropped > 0 || gathered
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2975,11 +2994,78 @@ impl Runtime {
         };
         let same_address_and_title =
             display.url.as_deref() == Some(url.as_str()) && display.title == title;
-        let current_load = display.load;
+        let Some(asked) = self.record_page_report(
+            &key,
+            &display_id,
+            PageReport {
+                load,
+                loading,
+                failure,
+                present,
+                shown,
+                loads,
+            },
+        ) else {
+            return false;
+        };
+        if same_address_and_title {
+            return asked;
+        }
+        if self.held_view_moved(&key, &display_id, &url, title.as_deref()) {
+            return true;
+        }
+        if self.is_desk_key(&key) {
+            return self
+                .change_desk_views(&key, |layout, _| {
+                    let display = layout
+                        .display_mut(&display_id)
+                        .ok_or_else(|| LayoutError::UnknownDisplay(display_id.clone()))?;
+                    display.url = Some(url);
+                    display.title = title;
+                    Ok(((), true))
+                })
+                .is_ok()
+                || asked;
+        }
+        let Some(store) = self.workspace_views.as_mut() else {
+            return asked;
+        };
+        let Some(view) = store.views.get_mut(&key.0, &key.1) else {
+            return asked;
+        };
+        let Some(display) = view.view_mut(&display_id) else {
+            return asked;
+        };
+        display.url = Some(url);
+        display.title = title;
+        store.generation += 1;
+        self.persist_workspace_views();
+        true
+    }
+
+    /// What a window says of a page it draws, whatever its address: its load,
+    /// and with it whether a picture of it is owed and can be taken now.
+    /// Whether one was asked for; none when the report is of no load the core
+    /// asked for last, or past the reports kept.
+    fn record_page_report(
+        &mut self,
+        key: &WorkspaceKey,
+        display_id: &str,
+        report: PageReport,
+    ) -> Option<bool> {
+        let PageReport {
+            load,
+            loading,
+            failure,
+            present,
+            shown,
+            loads,
+        } = report;
+        let current_load = self.view_display(key, display_id)?.load;
         // A node's page asks its picture the moment it is loaded, shown and
         // owed one (`mission_stills.rs`), not at every report.
-        let was_owed = self.page_owes_still(&key, &display_id);
-        let page_key = (key.0.clone(), key.1.clone(), display_id.clone());
+        let was_owed = self.page_owes_still(key, display_id);
+        let page_key = (key.0.clone(), key.1.clone(), display_id.to_owned());
         let debt_before = self
             .browser_pages
             .get(&page_key)
@@ -2992,46 +3078,49 @@ impl Runtime {
                     "device": key.0,
                     "display": display_id,
                 }));
-                return false;
+                return None;
             }
             if self.browser_pages.len() >= BROWSER_PAGE_REPORTS_KEPT
                 && !self.browser_pages.contains_key(&(
                     key.0.clone(),
                     key.1.clone(),
-                    display_id.clone(),
+                    display_id.to_owned(),
                 ))
             {
-                let active: std::collections::HashSet<_> = self
-                    .workspace_views
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|store| &store.views.workspaces)
-                    .flat_map(|view| {
-                        view.views()
-                            .filter(|display| display.kind == DisplayKind::Browser)
-                            .map(|display| {
-                                (
-                                    view.device_id.clone(),
-                                    view.path.clone(),
-                                    display.id.clone(),
-                                )
-                            })
-                    })
-                    .chain(
-                        self.desk_browser_inventory()
-                            .into_iter()
-                            .map(|row| (row.device_id, row.path, row.view_id)),
-                    )
-                    .collect();
+                let active: std::collections::HashSet<_> =
+                    self.workspace_views
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|store| &store.views.workspaces)
+                        .flat_map(|view| {
+                            view.views()
+                                .filter(|display| display.kind == DisplayKind::Browser)
+                                .map(|display| {
+                                    (
+                                        view.device_id.clone(),
+                                        view.path.clone(),
+                                        display.id.clone(),
+                                    )
+                                })
+                        })
+                        .chain(
+                            self.desk_browser_inventory()
+                                .into_iter()
+                                .map(|row| (row.device_id, row.path, row.view_id)),
+                        )
+                        .chain(self.held_views().map(|((device, path), id)| {
+                            (device.clone(), path.clone(), id.to_owned())
+                        }))
+                        .collect();
                 self.browser_pages.retain(|key, _| active.contains(key));
                 if self.browser_pages.len() >= BROWSER_PAGE_REPORTS_KEPT {
                     crate::diagnostic!(
                         serde_json::json!({"component":"view_areas","kind":"browser.state_capacity","limit":BROWSER_PAGE_REPORTS_KEPT})
                     );
-                    return false;
+                    return None;
                 }
             }
-            let page = (key.0.clone(), key.1.clone(), display_id.clone());
+            let page = (key.0.clone(), key.1.clone(), display_id.to_owned());
             // A load started, or a new one, owes a picture until one is kept.
             let known = self.browser_pages.get(&page);
             // A load started, or one this page had not reported, is a new
@@ -3067,38 +3156,36 @@ impl Runtime {
             .map(|page| page.still_floor)
             != debt_before;
         let asked = (!was_owed || debt_moved)
-            && self.page_owes_still(&key, &display_id)
-            && self.ask_page_stills(&key, &display_id);
-        if same_address_and_title {
-            return asked;
-        }
-        if self.is_desk_key(&key) {
-            return self
-                .change_desk_views(&key, |layout, _| {
-                    let display = layout
-                        .display_mut(&display_id)
-                        .ok_or_else(|| LayoutError::UnknownDisplay(display_id.clone()))?;
-                    display.url = Some(url);
-                    display.title = title;
-                    Ok(((), true))
-                })
-                .is_ok()
-                || asked;
-        }
-        let Some(store) = self.workspace_views.as_mut() else {
-            return asked;
-        };
-        let Some(view) = store.views.get_mut(&key.0, &key.1) else {
-            return asked;
-        };
-        let Some(display) = view.view_mut(&display_id) else {
-            return asked;
-        };
-        display.url = Some(url);
-        display.title = title;
-        store.generation += 1;
-        self.persist_workspace_views();
-        true
+            && self.page_owes_still(key, display_id)
+            && self.ask_page_stills(key, display_id);
+        Some(asked)
+    }
+
+    /// `external_page_state`: an outside HTML page as its window draws it,
+    /// which says no address (`dashboard.rs`).
+    pub(super) fn record_external_page(
+        &mut self,
+        payload: super::dashboard::ExternalPageStatePayload,
+    ) -> bool {
+        let key = (payload.workspace.device_id, payload.workspace.path);
+        let outside = self
+            .view_display(&key, &payload.display_id)
+            .is_some_and(|display| display.kind == DisplayKind::External);
+        outside
+            && self
+                .record_page_report(
+                    &key,
+                    &payload.display_id,
+                    PageReport {
+                        load: Some(payload.load),
+                        loading: payload.loading,
+                        failure: payload.failed.then(|| "failed".to_owned()),
+                        present: Some(true),
+                        shown: payload.shown,
+                        loads: payload.loads,
+                    },
+                )
+                .unwrap_or(false)
     }
 
     /// A load stamp later than every one given in this process, and than the
