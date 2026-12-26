@@ -302,7 +302,8 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
     // one: a script that asks only about calls a guard could refuse asks about
     // every write and command meanwhile.
     if pane().is_some_and(|pane| {
-        hide_agent_hooks::plan_record::read(home, &pane, Some(&session)).is_some()
+        hide_agent_hooks::plan_record::read(home, &pane, Some(&session))
+            .is_some_and(|context| context.bounds())
     }) {
         answer["plan"] = json!(true);
     }
