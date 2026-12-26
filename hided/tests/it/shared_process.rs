@@ -78,7 +78,11 @@ fn plays_a_role() {
 const ROLE_ARGUMENTS: [&str; 3] = ["shared_process::plays_a_role", "--exact", "--nocapture"];
 
 fn role_of(role: &str) -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap());
+    playing(&std::env::current_exe().unwrap(), role)
+}
+
+fn playing(program: &Path, role: &str) -> Command {
+    let mut command = Command::new(program);
     command
         .args(ROLE_ARGUMENTS)
         .env(ROLE, role)
@@ -118,7 +122,14 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     let pane = daemon.window.until("the project's pane", pane_of).await;
     let geometry = json!({"pane_id": pane, "cols": 120, "rows": 40, "new_view": true});
     daemon.window.send("terminal_viewport", geometry).await;
-    let exe = std::env::current_exe().unwrap();
+    let agent = hide_agent_adapter::definition::builtins()
+        .iter()
+        .find(|definition| definition.shared.is_some())
+        .unwrap();
+    let shared = agent.shared.as_ref().unwrap();
+    // Both programs run under the agent's own name, by which Hide knows them.
+    let exe = app.home.join(&agent.executables[0]);
+    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &exe).unwrap();
     let line = format!(
         "{ROLE}=client '{}' {} >/dev/null 2>&1\r",
         exe.display(),
@@ -145,17 +156,13 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     })
     .await;
 
-    let mut server = role_of("server")
+    let mut server = playing(&exe, "server")
         .env("HOME", &app.home)
         .env("HIDE_STATE_DIR", &app.state)
         .env("HIDE_PROGRAM", app.program("hide"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .unwrap();
-    let shared = hide_agent_adapter::definition::builtins()
-        .iter()
-        .find_map(|definition| definition.shared.as_ref())
         .unwrap();
     let folder = app.home.join(".hermes");
     let write = |name: &str, said: Value| {

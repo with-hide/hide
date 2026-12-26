@@ -1,7 +1,7 @@
 //! Every case runs real processes: a shared process with a caller under it,
 //! and panes whose shells run a client in front of a terminal of their own.
-//! The test binary plays both programs, so they run one program file, as an
-//! agent's client and its shared process do.
+//! The test binary plays both programs under the agent's own name, by which
+//! Hide knows them.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -95,25 +95,31 @@ struct Account {
     home: tempfile::TempDir,
     accounts: hide_session::Accounts,
     folder: PathBuf,
-    agent: &'static Definition,
     shared: &'static Shared,
     held: std::cell::RefCell<Vec<std::fs::File>>,
+    /// The test binary under the names of agents' programs, beside itself,
+    /// where Windows can give a file another name.
+    programs: tempfile::TempDir,
+}
+
+/// The one agent that declares a shared process.
+fn the_agent(definition: &Definition) -> bool {
+    definition.shared.is_some()
+}
+
+fn another_agent(definition: &Definition) -> bool {
+    !the_agent(definition)
 }
 
 impl Account {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let accounts = hide_session::Accounts::new(home.path());
-        let (folder, agent, shared) = accounts
+        let (folder, shared) = accounts
             .resolved()
             .find_map(|(agent, account)| {
-                let agent = builtin(agent.adapter().id)?;
-                let shared = agent.shared.as_ref()?;
-                Some((
-                    account.path(AccountPath::State)?.to_path_buf(),
-                    agent,
-                    shared,
-                ))
+                let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
+                Some((account.path(AccountPath::State)?.to_path_buf(), shared))
             })
             .expect("an agent declares a shared process");
         std::fs::create_dir_all(&folder).unwrap();
@@ -121,9 +127,10 @@ impl Account {
             home,
             accounts,
             folder,
-            agent,
             shared,
             held: std::cell::RefCell::default(),
+            programs: tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap())
+                .unwrap(),
         }
     }
 
@@ -167,6 +174,33 @@ impl Account {
         );
     }
 
+    /// The test binary under the name of a program of the first agent `is`
+    /// takes.
+    fn program(&self, is: fn(&Definition) -> bool) -> PathBuf {
+        let agent = builtins().iter().find(|definition| is(definition)).unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let name = format!("{}{suffix}", agent.executables[0]);
+        let program = self.programs.path().join(name);
+        if !program.exists() {
+            let test = std::env::current_exe().unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(test, &program).unwrap();
+            #[cfg(windows)]
+            std::fs::hard_link(test, &program).unwrap();
+        }
+        program
+    }
+
+    /// The agent's shared process, and the caller it started.
+    fn server(&self) -> (Tree, u32) {
+        server_of(&self.program(the_agent))
+    }
+
+    /// A pane with the agent's client in front.
+    fn client(&self, id: &str) -> Pane {
+        Pane::client_of(id, &self.program(the_agent))
+    }
+
     fn judge(&self, peer: u32, conversation: &str, panes: &[&Pane]) -> Caller {
         judge(&self.accounts, peer as i32, None, conversation, || {
             panes.iter().map(|pane| pane.running.clone()).collect()
@@ -174,11 +208,7 @@ impl Account {
     }
 }
 
-/// The shared process and the caller it started.
-fn server() -> (Tree, u32) {
-    server_of(&std::env::current_exe().unwrap())
-}
-
+/// A shared process of `program` and the caller it started.
 fn server_of(program: &Path) -> (Tree, u32) {
     let mut root = playing(program, "server")
         .stdout(Stdio::piped())
@@ -225,10 +255,6 @@ impl Pane {
             .then_some(())
         });
         pane
-    }
-
-    fn client(id: &str) -> Self {
-        Self::client_of(id, &std::env::current_exe().unwrap())
     }
 
     fn client_of(id: &str, exe: &Path) -> Self {
@@ -319,9 +345,9 @@ fn speaks_for(pane: &str) -> Caller {
 #[test]
 fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let (a, b) = (Pane::client("w1:p1"), Pane::client("w1:p2"));
+    let (a, b) = (account.client("w1:p1"), account.client("w1:p2"));
     account.opened(&a.running, "one", a.after_start());
     account.opened(&b.running, "two", b.after_start());
 
@@ -342,9 +368,9 @@ fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
 #[test]
 fn a_caller_that_is_not_under_the_accounts_own_process_is_nobody() {
     let account = Account::new();
-    let (mut owner, caller) = server();
-    let (other, elsewhere) = server();
-    let pane = Pane::client("w1:p1");
+    let (mut owner, caller) = account.server();
+    let (other, elsewhere) = account.server();
+    let pane = account.client("w1:p1");
     account.opened(&pane.running, "one", pane.after_start());
 
     // No process is named yet, as in an account the agent never ran in.
@@ -363,9 +389,9 @@ fn a_caller_that_is_not_under_the_accounts_own_process_is_nobody() {
 #[test]
 fn a_record_an_earlier_program_left_says_nothing() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let mut client = Pane::client("w1:p1");
+    let mut client = account.client("w1:p1");
     // Written before the client in front started: by the pane's last client,
     // or by one in another pane that had this terminal's name.
     account.opened(
@@ -396,10 +422,10 @@ fn a_record_an_earlier_program_left_says_nothing() {
 #[test]
 fn a_record_of_another_account_says_nothing() {
     let (home, other) = (Account::new(), Account::new());
-    let ((server, caller), (server_of_other, caller_of_other)) = (server(), server());
+    let ((server, caller), (server_of_other, caller_of_other)) = (home.server(), other.server());
     home.served_by(server.root.id());
     other.served_by(server_of_other.root.id());
-    let pane = Pane::client("w1:p1");
+    let pane = home.client("w1:p1");
     home.opened(&pane.running, "one", pane.after_start());
 
     assert_eq!(home.judge(caller, "one", &[&pane]), speaks_for("w1:p1"));
@@ -418,9 +444,9 @@ fn a_record_of_another_account_says_nothing() {
 #[test]
 fn the_pane_a_conversation_was_opened_in_last_wins() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let (a, mut b) = (Pane::client("w1:p1"), Pane::client("w1:p2"));
+    let (a, mut b) = (account.client("w1:p1"), account.client("w1:p2"));
     let now = SystemTime::now() + Duration::from_secs(1);
     account.opened(&a.running, "one", now);
     account.opened(&b.running, "one", now + Duration::from_secs(1));
@@ -438,7 +464,7 @@ fn the_pane_a_conversation_was_opened_in_last_wins() {
 #[test]
 fn a_caller_that_names_no_conversation_is_judged_as_every_other() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
     let home = account.home.path();
     for named in [Ok("w1:p1"), Err("pane_not_connected")] {
@@ -469,9 +495,9 @@ fn a_caller_that_names_no_conversation_is_judged_as_every_other() {
 #[test]
 fn a_caller_is_answered_for_the_pane_found_and_never_for_the_one_it_names() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let pane = Pane::client("w1:p1");
+    let pane = account.client("w1:p1");
     account.opened(&pane.running, "one", pane.after_start());
     let place = |peer: u32, conversation| {
         let node = Node {
@@ -488,43 +514,23 @@ fn a_caller_is_answered_for_the_pane_found_and_never_for_the_one_it_names() {
     assert_eq!(place(outside, "one"), Ok("the pane it names".to_owned()));
 }
 
-/// The test binary under the name of an agent's program.
-fn program_named(folder: &Path, name: &str) -> PathBuf {
-    let program = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-    program
-}
-
-/// Whatever the files of an account say, and though one program file runs
-/// both, a pane whose program Hide knows as another agent is never spoken
-/// for: a program that writes both files reaches no other agent's pane.
+/// Whatever the files of an account say, a program that is not the agent's
+/// is neither its shared process nor in front of a pane it is asked for: one
+/// that writes both files reaches no other agent's pane.
 #[test]
-fn a_pane_of_another_agent_is_never_spoken_for() {
+fn a_program_that_is_not_the_agents_counts_on_neither_side() {
     let account = Account::new();
-    let other = builtins()
-        .iter()
-        .find(|definition| definition.shared.is_none())
-        .unwrap();
-    let program = program_named(&account.folder, &other.executables[0]);
-    let (server, caller) = server_of(&program);
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let pane = Pane::client_of("w1:p1", &program);
+    let pane = Pane::client_of("w1:p1", &account.program(another_agent));
     account.opened(&pane.running, "one", pane.after_start());
     assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Nowhere);
-}
 
-/// An agent's client can be another file than its shared process: a launcher
-/// that stays in front of the runtime it starts, as on Windows. It is known
-/// by its name.
-#[test]
-fn a_client_known_as_the_agent_is_its_own_whatever_file_it_runs() {
-    let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = server_of(&account.program(another_agent));
+    let own = account.client("w1:p2");
+    account.opened(&own.running, "one", own.after_start());
     account.served_by(server.root.id());
-    let program = program_named(&account.folder, &account.agent.executables[0]);
-    let pane = Pane::client_of("w1:p1", &program);
-    account.opened(&pane.running, "one", pane.after_start());
-    assert_eq!(account.judge(caller, "one", &[&pane]), speaks_for("w1:p1"));
+    assert_eq!(account.judge(caller, "one", &[&own]), Caller::Outside);
 }
 
 /// The file outlives its process, and the system gives the pid to another
@@ -532,9 +538,9 @@ fn a_client_known_as_the_agent_is_its_own_whatever_file_it_runs() {
 #[test]
 fn a_pid_the_file_named_before_its_process_started_is_no_shared_process() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let pane = Pane::client("w1:p1");
+    let pane = account.client("w1:p1");
     account.opened(&pane.running, "one", pane.after_start());
     assert_eq!(account.judge(caller, "one", &[&pane]), speaks_for("w1:p1"));
     account.written(process::started_at(server.root.id()).unwrap() - Duration::from_secs(5));
@@ -559,7 +565,7 @@ fn another_users_process_is_no_shared_process() {
 #[test]
 fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
     let within = |shell: u32| {
         judge(
@@ -578,9 +584,9 @@ fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
 #[test]
 fn an_unreadable_record_places_nobody() {
     let account = Account::new();
-    let (server, caller) = server();
+    let (server, caller) = account.server();
     account.served_by(server.root.id());
-    let pane = Pane::client("w1:p1");
+    let pane = account.client("w1:p1");
     let name = record_name(account.shared, &pane.running).unwrap();
     let file = account.folder.join(&name);
     std::fs::create_dir_all(&file).unwrap();

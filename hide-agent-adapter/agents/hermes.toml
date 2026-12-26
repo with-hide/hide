@@ -32,11 +32,13 @@ background_ends = true
 # One gateway runs every conversation of the account, whichever terminal shows
 # it, so Hermes's hooks and commands descend from no pane (measured on 1.1.1,
 # 2026-12-26). `hermes chat` records the conversation its terminal shows, for
-# a bare `-c`; `hermes --tui` records none.
+# a bare `-c`; `hermes --tui` records none. Both programs are its own Python:
+# the client runs code that imports the module, the gateway runs the module.
 [shared]
 process = "gateway.lock"
 terminal = "terminal-sessions/tty-{terminal}"
 windows_terminal = "terminal-sessions/term_session_id-{terminal}"
+module = "hermes_cli.main"
 
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts), read from Hermes Agent 1.1.1's `hermes_constants.py`.

@@ -401,13 +401,16 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
         .args(["-c", "import sys; print(sys.executable)"])
         .output()?;
     let python = String::from_utf8(python.stdout)?.trim().to_owned();
-    let client = format!("set -m; '{python}' -c 'import time; time.sleep(600)' 2>/dev/null; :");
-    let shows = device.start_pane(&panes, PANE, client.clone())?;
-    device.start_pane(&panes, ASKER, client)?;
-
     let shared = hide_agent_adapter::definition::builtin("hermes")
         .and_then(|definition| definition.shared.as_ref())
         .context("the agent's shared process")?;
+    // Each program is known as the agent's by the module its code names.
+    let module = shared.module.as_deref().context("the agent's module")?;
+    let client =
+        format!("set -m; '{python}' -c 'import time; time.sleep(600) # {module}' 2>/dev/null; :");
+    let shows = device.start_pane(&panes, PANE, client.clone())?;
+    device.start_pane(&panes, ASKER, client)?;
+
     let folder = device.environment.home.join(".hermes");
     let write = |name: &str, said: serde_json::Value| -> Result<()> {
         let file = folder.join(name);
@@ -415,7 +418,7 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
         Ok(std::fs::write(file, said.to_string())?)
     };
     let mut server = std::process::Command::new(&python)
-        .args(["-c", SERVER])
+        .args(["-c", &format!("# {module}\n{SERVER}")])
         .arg(device.pane_socket()?)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

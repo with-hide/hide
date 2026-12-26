@@ -56,15 +56,15 @@ Such a caller names the conversation it speaks for (`HIDE_SESSION`, `PaneRequest
 
 - the caller descends from the live process that the account's own file names, of this account's user, which had started when that file was written: the file outlives its process, and the system gives a pid to another program;
 - the account's record for a pane's terminal names the conversation: the terminal is the controlling device of the shell the pane's record names, and on Windows, which has none, the pane's own id, which Hide starts every pane with as `TERM_SESSION_ID`;
-- the program in front of that terminal is that agent's and had started when the record was written: its own name says so (the definition's `executables`, as a launcher that stays in front of its runtime has it), or, when it is known as no agent at all, it runs the same program file as the shared process, as a runtime running code handed to it does.
-  A program known as another agent never counts, so whatever these files say no other agent's pane is spoken for.
+- the program in front of that terminal had started when the record was written, and it is that agent's, as the shared process is: the arguments the system started each with name one of the definition's `executables` or run its `[shared] module`.
+  So whatever the files say, no pane of another agent is spoken for, and a machine without such an agent has no pane this rule reaches.
 
 So a script elsewhere that names a conversation or a terminal, a record an earlier program left, a terminal's name the system gave another pane since, a closed pane, a client of the same account outside Hide and a process or a record of another account's folder all place the caller nowhere, and it is judged by its folder as any caller in no pane.
 Of two panes that show one conversation the one whose record is later speaks, the pane it was opened in last, until that pane leaves it; both clients take prompts and the agent says of none which it came from.
 A caller that names no conversation, every other agent's among them, is judged as it was before, by the pane it runs in or its folder, and none of these files is read for it.
 A caller that runs in the pane it names keeps that pane even when it names a conversation, unless the shared process runs in the pane too, so a Hide started from such an agent serves its own panes.
 The rule guards against accidents and is no boundary against this account's own programs.
-A program that writes both of the agent's files, or that the agent itself starts for another of its conversations, is believed: it can speak for any pane whose front program is that agent, or is known as no agent and runs one program file with a process of the writer's own.
+A program that writes both of the agent's files, or that the agent itself starts for another of its conversations, is believed: it can speak as a pane of that agent, and of no other.
 It gains nothing it could not take already, since a pane's credential reference is a file of this account.
 What such a caller finds in its environment is another pane's, so its installation, its credential and, in Hide's helper, its state folder are not read either: the entry that started the helper names them, and a `hide` command asks each installation in turn.
 A pane shows nothing, and its agent is given nothing, while the agent keeps no record for it: Hermes's `--tui`, its record turned off (`session.terminal_continue: false`), its client behind a wrapper that stays in front (`caffeinate`, `uv run`) or inside a multiplexer in the pane.

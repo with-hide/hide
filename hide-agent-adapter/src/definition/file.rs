@@ -520,6 +520,15 @@ pub struct Shared {
     /// name is the pane's, which Hide starts the pane's shell with
     /// (`TERM_SESSION_ID`).
     pub windows_terminal: String,
+    /// The Python module the agent's programs run (`python -m <module>`, or
+    /// code handed to `-c` that imports it), for an agent whose client and
+    /// shared process are a runtime under no name of [`Definition`]'s
+    /// `executables`. A program is taken for the agent's by one or the other,
+    /// read from the arguments the system started it with.
+    ///
+    /// [`Definition`]: crate::definition::Definition
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// Where a terminal's name goes in a [`Shared`] file name.
@@ -552,6 +561,13 @@ fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
                 }
             ));
         }
+    }
+    if let Some(module) = &shared.module
+        && !module.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    {
+        return Err(format!("{name}: shared.module is a Python module's name"));
     }
     Ok(())
 }
@@ -2408,6 +2424,8 @@ mod tests {
             table("C:\\server.lock", "t-{terminal}"),
             table("server-{terminal}.lock", "t-{terminal}"),
             table("server.lock", "terminals/one"),
+            format!("{good}module = 'x; import os'\n"),
+            format!("{good}module = ''\n"),
             "process = 'server.lock'\n".to_owned(),
         ] {
             assert!(

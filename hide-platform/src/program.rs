@@ -28,6 +28,34 @@ pub fn package(system_name: &str, argv: &[String]) -> Option<String> {
     runtime_script(system_name, argv).and_then(crate::process::package_of_script)
 }
 
+/// Whether the program is a Python that runs `module`: by `-m`, or by code
+/// handed to `-c` that names it, as an installer's launcher does.
+pub fn runs_module(system_name: &str, argv: &[String], module: &str) -> bool {
+    if !is_python_runtime(&executable_name(system_name, argv).to_lowercase()) {
+        return false;
+    }
+    let mut args = argv.iter().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-m" => return args.next().is_some_and(|run| run == module),
+            "-c" => return args.next().is_some_and(|code| names_module(code, module)),
+            option if option_takes_value(option) => {
+                args.next();
+            }
+            option if option.starts_with('-') => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// `module` as a whole name in `code`, no part of a longer one.
+fn names_module(code: &str, module: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
+    code.match_indices(module)
+        .any(|(at, _)| !code[..at].ends_with(part) && !code[at + module.len()..].starts_with(part))
+}
+
 fn executable_name<'a>(system_name: &'a str, argv: &'a [String]) -> &'a str {
     let program = argv
         .first()
@@ -121,7 +149,7 @@ fn option_takes_value(arg: &str) -> bool {
 }
 
 fn is_python_runtime(name: &str) -> bool {
-    name == "python"
+    matches!(name, "python" | "pythonw")
         || name.strip_prefix("python").is_some_and(|version| {
             !version.is_empty()
                 && version
@@ -184,5 +212,30 @@ mod tests {
         assert_eq!(named("node", &["node", "-e", "console.log(1)"]), "node");
         assert_eq!(named("node", &["node"]), "node");
         assert_eq!(named("pythonx", &["pythonx", "script.py"]), "pythonx");
+    }
+
+    /// The arguments of Hermes Agent 1.1.1's client and gateway, as macOS
+    /// gave them on 2026-12-26, the client's code cut.
+    #[test]
+    fn a_python_runs_the_module_its_arguments_name() {
+        let runs = |argv: &[&str]| {
+            let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+            runs_module("python3.14", &argv, "hermes_cli.main")
+        };
+        let python = "/h/.hermes/tools/python-3.14.9/bin/python3";
+        let code = "import sys\nfrom hermes_cli.main import main\nsys.exit(main())\n";
+        assert!(runs(&[python, "-I", "-I", "-c", code]));
+        assert!(runs(&[python, "-m", "hermes_cli.main", "gateway", "run"]));
+        assert!(runs(&["C:\\h\\pythonw.exe", "-m", "hermes_cli.main"]));
+        for other in [
+            &[python, "-m", "hermes_cli.main_other"][..],
+            &[python, "-c", "import my_hermes_cli.main"],
+            &[python, "-c", "import hermes_cli.main2"],
+            &[python, "script.py", "-m", "hermes_cli.main"],
+            &["/usr/bin/claude", "-m", "hermes_cli.main"],
+            &[python],
+        ] {
+            assert!(!runs(other), "{other:?}");
+        }
     }
 }

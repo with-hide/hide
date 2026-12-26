@@ -12,9 +12,9 @@
 //!   it, so a program anywhere else that names a conversation is nobody;
 //! - the account's own file for the pane's terminal, which the kernel names,
 //!   says the terminal shows the conversation;
-//! - the program in front of that terminal is the agent's: known as it, or,
-//!   known as no agent's, run from the same program file as the process. One
-//!   known as another agent never is, so whatever these files say, no other
+//! - the program in front of that terminal is the agent's, as the process is:
+//!   the arguments the system started it with name one of the definition's
+//!   programs or the module they run, so whatever these files say, no other
 //!   agent's pane is ever spoken for;
 //! - it had started when the record was written, as the process had when its
 //!   file was, so what an earlier program left there, in this pane or in one
@@ -118,7 +118,7 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served<'_>> {
         let agent = builtin(agent.adapter().id)?;
         let shared = agent.shared.as_ref()?;
         let folder = account.path(AccountPath::State)?;
-        let process = serving(&folder.join(&shared.process))?;
+        let process = serving(agent, shared, &folder.join(&shared.process))?;
         process::descends_from(peer, process).then_some(Served {
             agent,
             shared,
@@ -164,15 +164,17 @@ fn judge(
 }
 
 /// The live process `file` names as its account's shared one, when it is
-/// this user's own and had started when the file was written: the file
-/// outlives its process, and the system gives a pid to another program.
-fn serving(file: &Path) -> Option<u32> {
+/// this user's own, a program of `agent`'s, and had started when the file was
+/// written: the file outlives its process, and the system gives a pid to
+/// another program.
+fn serving(agent: &Definition, shared: &Shared, file: &Path) -> Option<u32> {
     #[derive(Deserialize)]
     struct Holder {
         pid: u32,
     }
     let (Holder { pid }, written) = read(file)?;
-    (process::same_account(pid).ok()? && started_by(pid, written)?).then_some(pid)
+    (process::same_account(pid).ok()? && started_by(pid, written)? && runs(agent, shared, pid)?)
+        .then_some(pid)
 }
 
 /// Whether the process `pid` had started at `written`.
@@ -184,17 +186,20 @@ fn started_by(pid: u32, written: SystemTime) -> Option<bool> {
     Some(held && started <= written.checked_add(START_SLACK)?)
 }
 
-/// Whether the program `front` is one of the agent `served` runs: known as
-/// it, or, known as no agent, run from the shared process's own file, as a
-/// runtime running code handed to it is (`python -c`).
-fn is_its_own(served: &Served<'_>, front: u32) -> Option<bool> {
-    let system_name = process::name_of(front).ok()?;
-    let argv = process::argv_of(front).unwrap_or_default();
+/// Whether the process `pid` is a program of `agent`'s by the arguments the
+/// system started it with: known by one of its names, or a runtime known as
+/// no agent that runs its module.
+fn runs(agent: &Definition, shared: &Shared, pid: u32) -> Option<bool> {
+    let system_name = process::name_of(pid).ok()?;
+    let argv = process::argv_of(pid).unwrap_or_default();
     let name = program::name(&system_name, &argv);
     let package = program::package(&system_name, &argv);
     Some(match run_as(builtins(), &name, package.as_deref()) {
-        Some(agent) => agent.id == served.agent.id,
-        None => process::image_path(front).ok()? == process::image_path(served.process).ok()?,
+        Some(known) => known.id == agent.id,
+        None => shared
+            .module
+            .as_ref()
+            .is_some_and(|module| program::runs_module(&system_name, &argv, module)),
     })
 }
 
@@ -213,8 +218,10 @@ fn shown_at(served: &Served<'_>, pane: &RunningPane, conversation: &str) -> Opti
     }
     let written = UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(record.ts).ok()?)?;
     let front = process::front_of(pane.shell).ok()?;
-    (front != pane.shell && is_its_own(served, front)? && started_by(front, written)?)
-        .then_some(written)
+    (front != pane.shell
+        && runs(served.agent, served.shared, front)?
+        && started_by(front, written)?)
+    .then_some(written)
 }
 
 /// The file `pane`'s terminal is recorded in, below the account's folder.
