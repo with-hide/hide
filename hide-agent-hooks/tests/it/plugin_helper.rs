@@ -476,7 +476,11 @@ fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
                 "args": {"path": project.join("README.md")}, "cwd": project}),
         true,
     );
-    assert_eq!(answer, json!({}));
+    assert!(answer["deny"].is_null(), "{answer}");
+    // The answer says where the pane's plan is kept, for a session that no
+    // prompt told, such as a print run in the pane.
+    let record = answer["plan_record"].as_str().unwrap();
+    assert!(record.ends_with("w1_p1.json"), "{record}");
     assert!(machine.calls().is_empty(), "no protection asks the daemon");
 }
 

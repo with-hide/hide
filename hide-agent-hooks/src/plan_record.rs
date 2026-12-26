@@ -119,10 +119,20 @@ impl PlanContext {
             .is_some_and(|plan| plan.review == "proposed" && !plan.finished)
     }
 
-    /// Whether [`refusal`] could refuse a call under it at all.
-    pub fn bounds(&self) -> bool {
-        self.proposed() || self.mission.is_some()
+    /// The kinds of call [`refusal`] could refuse under it.
+    pub fn bounds(&self) -> Bounds {
+        Bounds {
+            write: self.proposed(),
+            shell: self.proposed() || self.mission.is_some(),
+        }
     }
+}
+
+/// The kinds of call a pane's plan or mission could refuse.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Bounds {
+    pub write: bool,
+    pub shell: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -134,7 +144,7 @@ struct Record {
     /// helper about a call, so it holds no copy of the rule. A script that
     /// finds no such word, as in a record of an older `hide`, asks.
     #[serde(default)]
-    bounds: bool,
+    bounds: Bounds,
     context: PlanContext,
 }
 
@@ -359,7 +369,9 @@ pub fn refusal(context: &PlanContext, action: &Action) -> Option<Refused> {
         .is_some_and(|work| work.scope == "pr");
     let rewrite_barred = context.mission.is_some();
     match action {
-        Action::Write(_) | Action::UnreadWrite if proposed => Some(Refused::ProposedPlan),
+        Action::Write(_) | Action::Rewrite(_) | Action::UnreadWrite if proposed => {
+            Some(Refused::ProposedPlan)
+        }
         Action::Shell { command, syntax } => {
             shell(command, *syntax, proposed, merge_barred, rewrite_barred)
         }
@@ -457,16 +469,24 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plan_in_review_or_a_missions_work_bounds_a_session() {
-        assert!(!PlanContext::default().bounds());
-        for (review, bounds) in [("approved", false), ("proposed", true)] {
+    fn a_record_says_which_kinds_of_call_its_plan_or_mission_could_refuse() {
+        let kinds = |write, shell| Bounds { write, shell };
+        assert_eq!(PlanContext::default().bounds(), kinds(false, false));
+        for (review, bounds) in [
+            ("approved", kinds(false, false)),
+            ("proposed", kinds(true, true)),
+        ] {
             let context = PlanContext {
                 plan: Some(plan(review, 0)),
                 ..PlanContext::default()
             };
             assert_eq!(context.bounds(), bounds, "{review}");
         }
-        assert!(mission_agent("merge", "worker").bounds());
+        // A mission refuses its worker commands alone.
+        assert_eq!(
+            mission_agent("merge", "worker").bounds(),
+            kinds(false, true)
+        );
     }
 
     #[test]
@@ -475,10 +495,13 @@ mod tests {
             plan: Some(plan("proposed", 0)),
             ..PlanContext::default()
         };
-        assert_eq!(
-            refusal(&context, &Action::Write(vec!["src/main.rs".into()])),
-            Some(Refused::ProposedPlan)
-        );
+        for write in [
+            Action::Write(vec!["src/main.rs".into()]),
+            Action::Rewrite(vec!["src/**".into()]),
+            Action::UnreadWrite,
+        ] {
+            assert_eq!(refusal(&context, &write), Some(Refused::ProposedPlan));
+        }
         assert_eq!(
             refusal(&context, &shell_action("cd repo && git commit -m 'x'")),
             Some(Refused::ProposedPlan)

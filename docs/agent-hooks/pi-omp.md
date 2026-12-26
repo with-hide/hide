@@ -42,13 +42,29 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
   A run that starts under an open panel is reported working, and waiting again once it ends, so an extension that keeps a panel open for good holds the pane at waiting whenever it rests.
 - In omp, `before_subagent_spawn` counts a subagent as working from its dispatch (its spawn key is the subagent's id), and that subagent's own `agent_start` and `agent_end` move it between working and done; the counts go to the core as the other hooks report theirs, zero when the session starts and again at each turn's end.
 
+### The tools the guards judge
+
+The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit writes into the extension, holds every built-in tool of Pi 1.9.1 and omp 19.4.11, judged or not; one in neither part is one nobody has decided on.
+
+| Tool | Judged as |
+| --- | --- |
+| `bash`; Pi's `powershell`, off unless a start names it | a shell command, the second read as PowerShell |
+| `eval` of omp and omo | the shell command that runs the same text inline, by its language |
+| `edit`, `write` | a write of the files it names; refused where Hide cannot read which |
+| omp's `ast_edit`; its `lsp` where it renames, applies a code action or sends a request of its own | a change to files it does not name one by one: under a waiting plan refused, with Guard files on refused unless it names one file, and for the other two protections judged by the folder it names |
+| `read` | a read of that file |
+| Pi's `find`, `grep`, `ls`; omp's other tools (`OMP_UNJUDGED`): search, questions, plans, waits, services, its own notes, memory and skills | not judged, as such tools of every agent; `github` and `gitlab`, off by default, can push |
+| omp's `task` and `debug` | not judged: the first starts an agent whose own calls are, the second runs a program as a script a shell runs does |
+
+A tool of omo's own names, of another extension or of an MCP server is not judged.
+
 Each handler has a budget: 1.85 seconds for a prompt (the Claude Code prompt hook's), 2.5 seconds for a tool call (the opener guard's), 1.5 seconds for a tool result's letters, 2 seconds for a confirmation or a count and 8 seconds for the guidance read at a session's start.
 Both hosts wait on a handler far longer (omp blocks the tool call after 30 seconds), so the extension enforces them: past the budget the helper is killed, the prompt goes on unchanged and the tool call runs.
 At most eight helpers run at once; a call skipped at that cap or given up on is counted and passed on the next call, which records it in the private delivery diagnostic (cause `plugin`), since the extension has no log of its own and a handler's output reaches nobody who could act on it; the `plugin` cause also records a prompt whose host gave no usable session id for Memory.
 Every callback catches its own error, since a throw from a timer callback ends an omp session.
 A letter to a resting Pi or omp rings as it does for the other agents: the doorbell types one line into its empty prompt, and the turn that line opens brings the letter in Hide's hidden message ([What Pi's and omp's screens do with the line](../delivery/intake.md#what-pis-and-omps-screens-do-with-the-line)).
 The helper names each prompt by its digest, so the core gives the letters to the bell's own turn and tells the operator's prompt only how many wait ([Recognizing the bell](../delivery/bell-and-composer.md#recognizing-the-bell)); a prompt the core had no time to answer is asked for again at the turn's next tool result ([A letter its prompt hook did not bring](../delivery/letters-while-working.md#a-letter-its-prompt-hook-did-not-bring)).
-An agent kept open through an update of Hide keeps the extension it loaded, which the new helper answers with nothing: it is not rung, no prompt of it brings a letter, and its letters wait until it is started again, while `hide inbox` still reads them.
+An agent kept open through an update of Hide keeps the extension it loaded, which the new helper answers with nothing where the extension's version changed: no guard refuses a call of it, the project guardrails among them, it is not rung, no prompt of it brings a letter, and its letters wait until it is started again, while `hide inbox` still reads them.
 The host stores Hide's message in the session file as a `custom_message` entry of `customType` `hide`; the shared Pi and omp reader reads that entry, and no other extension's, as provider-injected context, so the Memory pass finds the receipt in it as it finds the Claude and Codex transcripts' (PRD pi-omp-extension D-09).
 The kit row reads the file as Claude Code's hook part is read: Installed when it is this build's and unedited; Outdated with the reason when it is another build's, names a helper that is gone, is an older version or was edited; Removed when it was installed and taken out; Off when the agent is switched off.
 An older or another build's unedited file is replaced by the next pass, an edited one stays until Reinstall, and a switch-off removes an unedited one; a file without Hide's marker at that path is not Hide's and is never replaced or removed.

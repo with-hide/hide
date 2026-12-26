@@ -212,7 +212,16 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         Some("start") => start(),
         Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
-        Some("tool") => tool(&home, &agent, input, started + TOOL_BUDGET),
+        Some("tool") => {
+            // A session no prompt places, such as a print run in a pane, is
+            // told by its first call's answer.
+            let guard_only = input.guard_only;
+            let mut answer = tool(&home, &agent, input, started + TOOL_BUDGET);
+            if !guard_only {
+                place_plan(&home, &mut answer);
+            }
+            answer
+        }
         Some("letters") if agent.adapter.tool_letters.is_some() => {
             letters(&home, &agent, input, started + LETTERS_BUDGET)
         }
@@ -315,15 +324,20 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
     let mut answer = json!({
         "context": context, "letters": letters, "memory_start": memory_start,
     });
-    // Where the pull above and every `hide task` command keep the pane's plan:
-    // a script looks at it before a write or a command, so a plan put up or
-    // approved in the middle of a turn counts from the next call.
-    if let Some(Ok(record)) =
-        pane().map(|pane| hide_agent_hooks::plan_record::record_path(home, &pane))
-    {
+    place_plan(home, &mut answer);
+    answer
+}
+
+/// Says where a prompt's pull and every `hide task` command keep the pane's
+/// plan: a script looks at it before a write or a command, so a plan put up or
+/// approved in the middle of a turn counts from the next call. A script that
+/// was not told, or whose path is no text, asks about each.
+fn place_plan(home: &Path, answer: &mut Value) {
+    let record =
+        pane().and_then(|pane| hide_agent_hooks::plan_record::record_path(home, &pane).ok());
+    if let Some(record) = record.as_deref().and_then(Path::to_str) {
         answer["plan_record"] = json!(record);
     }
-    answer
 }
 
 /// The Memory capsule for this prompt, signed for the session Memory knows,

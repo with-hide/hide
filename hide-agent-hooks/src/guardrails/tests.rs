@@ -1437,15 +1437,60 @@ fn the_scripts_tools_read_as_their_actions() {
             "edit",
             serde_json::json!({"input": "*** Update File: a.txt\n*** Update File: .env"}),
         ),
-        ("ast_edit", serde_json::json!({"paths": ["a.txt", ".env"]})),
     ] {
         assert_eq!(omp(tool, args), two, "{tool}");
     }
     for (tool, args) in [
         ("edit", serde_json::json!({"input": ""})),
-        ("ast_edit", serde_json::json!({"paths": ["src/**/*.ts"]})),
+        ("ast_edit", serde_json::json!({"ops": []})),
     ] {
         assert_eq!(omp(tool, args), Some(Action::UnreadWrite), "{tool}");
+    }
+    // Its two tools that change files they do not name one by one, each by the
+    // places it looks in.
+    let places = |each: &[&str]| {
+        Some(Action::Rewrite(
+            each.iter().map(|place| (*place).to_owned()).collect(),
+        ))
+    };
+    assert_eq!(
+        omp(
+            "ast_edit",
+            serde_json::json!({"paths": ["src/**/*.ts", "lib"]})
+        ),
+        places(&["src/**/*.ts", "lib"])
+    );
+    for (args, expected) in [
+        (
+            serde_json::json!({"action": "rename", "file": "src/a.ts", "new_name": "b"}),
+            places(&["src"]),
+        ),
+        (
+            serde_json::json!({"action": "rename", "file": "a.ts", "new_name": "b", "apply": false}),
+            None,
+        ),
+        (
+            serde_json::json!({"action": "rename_file", "file": "a.ts", "new_name": "../other/b.ts"}),
+            places(&[".", "../other"]),
+        ),
+        (
+            serde_json::json!({"action": "code_actions", "file": "src/a.ts", "apply": true}),
+            places(&["src"]),
+        ),
+        (
+            serde_json::json!({"action": "code_actions", "file": "src/a.ts"}),
+            None,
+        ),
+        (
+            serde_json::json!({"action": "request", "query": "workspace/executeCommand"}),
+            places(&["."]),
+        ),
+        (
+            serde_json::json!({"action": "hover", "file": "src/a.ts"}),
+            None,
+        ),
+    ] {
+        assert_eq!(omp("lsp", args.clone()), expected, "{args}");
     }
     // `eval` of omp 19.4.11 and omo 5.1.193 runs its text inline in the
     // language it names; a call that lists or stops cells has no text.
@@ -1564,9 +1609,55 @@ fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_sam
     for named in judged.as_object().unwrap().values() {
         for tool in named["tools"].as_array().unwrap() {
             let tool = tool.as_str().unwrap();
-            assert!(!payload::HERMES_UNJUDGED.contains(&tool), "{tool}");
+            for unjudged in [
+                payload::HERMES_UNJUDGED.as_slice(),
+                &payload::PI_UNJUDGED,
+                &payload::OMP_UNJUDGED,
+            ] {
+                assert!(!unjudged.contains(&tool), "{tool}");
+            }
         }
     }
+}
+
+/// A tool that changes the files it finds itself names a folder or a pattern:
+/// any protected file may be under it, and which checkout it is in is known.
+#[test]
+fn a_change_under_a_folder_is_refused_for_its_files_and_judged_by_its_checkout() {
+    let fixture = Fixture::new();
+    let (repo, worktree) = (&fixture.repo, &fixture.worktree);
+    let rewrite = |cwd: &Path, place: &str| {
+        refused(fixture.decide_in(cwd, Action::Rewrite(vec![place.to_owned()]), Some(false)))
+    };
+    let unnamed = [
+        "src",
+        ".",
+        "src/*.rs",
+        "**/*.rs",
+        "[ab].txt",
+        "src/{lib,main}.rs",
+    ];
+    fixture.policy(rules(|rules| rules.files = true), None);
+    for place in unnamed {
+        assert_eq!(rewrite(repo, place), Some(Rule::Files), "{place}");
+    }
+    // One file is a write of it.
+    assert_eq!(rewrite(repo, "a.txt"), None);
+    assert_eq!(rewrite(repo, ".env"), Some(Rule::Files));
+
+    fixture.policy(rules(|rules| rules.base_branch = true), Some("main"));
+    for place in unnamed {
+        assert_eq!(rewrite(repo, place), Some(Rule::BaseBranch), "{place}");
+        assert_eq!(rewrite(worktree, place), None, "{place}");
+    }
+    fixture.policy(rules(|rules| rules.worktree_folder = true), None);
+    for place in unnamed {
+        assert_eq!(rewrite(worktree, place), None, "{place}");
+    }
+    assert_eq!(
+        rewrite(worktree, "../repo/src/**"),
+        Some(Rule::WorktreeFolder)
+    );
 }
 
 /// What a Python text gets from every agent's guards when a shell call runs

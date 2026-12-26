@@ -7,8 +7,8 @@
 //! `NotebookEdit`, `Read` with `file_path` or `notebook_path`), Codex 0.162.1
 //! (`apply_patch` with the patch text in `command`), Cursor 2026.10.14
 //! (`Read` and `Write`, an edit included, with `file_path`), Grok 1.0.52 (`read_file`
-//! with `path`, `search_replace` and `write` with `file_path`), Pi 1.0.4 and
-//! omp 18.7.0 (`read`, `edit`, `write` with
+//! with `path`, `search_replace` and `write` with `file_path`), Pi 1.9.1 and
+//! omp 19.4.11 (`read`, `edit`, `write` with
 //! `path`), Hermes 1.1.1 (`terminal` with `command`, `read_file` and
 //! `write_file` with `path`, `patch` with `path` or a patch text in `patch`,
 //! and the tools of its own below, from `CODE_TOOLS` to `HERMES_UNJUDGED`),
@@ -17,9 +17,9 @@
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
 //! renames reads as no path, and the call runs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::HookDialect;
+use hide_agent_adapter::{HookDialect, HookInstall};
 use serde_json::Value;
 
 use super::Action;
@@ -55,7 +55,7 @@ const AGY_WRITE_CONTENT_KEYS: [&str; 3] =
 const COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
 
 /// The tools that write a file by name, across runtimes.
-const WRITE_TOOLS: [&str; 17] = [
+const WRITE_TOOLS: [&str; 16] = [
     "Edit",
     "Write",
     "MultiEdit",
@@ -72,8 +72,6 @@ const WRITE_TOOLS: [&str; 17] = [
     "multi_replace_file_content",
     "write_file",
     "patch",
-    // omp's rewrite by AST patterns.
-    "ast_edit",
 ];
 
 const READ_TOOLS: [&str; 4] = ["Read", "read_file", "read", "view_file"];
@@ -99,7 +97,9 @@ const PATCH_KEYS: [&str; 3] = ["command", "patch", "input"];
 /// The tools that run a text of code, judged as the shell call that runs the
 /// same text inline ([`inline`]): Hermes's two, and the `eval` of omp and omo.
 const CODE_TOOLS: [&str; 3] = ["execute_code", "browser_exec", "eval"];
-const CODE_KEYS: [&str; 2] = ["code", "language"];
+const CODE_KEY: &str = "code";
+const LANGUAGE_KEY: &str = "language";
+const CODE_KEYS: [&str; 2] = [CODE_KEY, LANGUAGE_KEY];
 
 /// The shell words that run a text `tool` was given in `language`: `eval`
 /// names it (omp 19.4.11 `py` and `js`, omo 5.1.193 `rb` and `jl` too), and
@@ -112,6 +112,17 @@ fn inline(tool: &str, language: Option<&str>) -> &'static str {
         _ => "python3 -c",
     }
 }
+
+/// omp's tool that rewrites every place a pattern of code matches in the files,
+/// folders and patterns of files its `paths` list.
+const REWRITE_TOOLS: [&str; 1] = ["ast_edit"];
+
+/// omp's tool that asks a language server, and its actions that change files:
+/// a rename unless `apply` is false, a code action where it is true, and a
+/// request of the caller's own, which Hide does not read.
+const SERVER_TOOLS: [&str; 1] = ["lsp"];
+const SERVER_KEYS: [&str; 4] = ["action", "file", "new_name", "apply"];
+const SERVER_ACTIONS: [&str; 4] = ["rename", "rename_file", "code_actions", "request"];
 
 /// Hermes's tool that types a text into a command `terminal` left running,
 /// judged as a shell call of its own for the actions that type.
@@ -197,19 +208,61 @@ pub const HERMES_UNJUDGED: [&str; 60] = [
     "xai_video_extend",
 ];
 
+/// Pi 1.9.1's other built-in tools, which no guard judges: they search and
+/// list, as such tools of every agent go unjudged.
+pub const PI_UNJUDGED: [&str; 3] = ["find", "grep", "ls"];
+
+/// omp 19.4.11's other built-in tools, its hidden ones last, which no guard
+/// judges: they search, ask, plan, wait, talk to a service (`github` and
+/// `gitlab`, off by default, can push there) or keep omp's own notes, memory
+/// and skills. `task` starts an agent whose own calls are judged, and `debug`
+/// runs a program as a script a shell runs does.
+pub const OMP_UNJUDGED: [&str; 26] = [
+    "ask",
+    "ast_grep",
+    "checkpoint",
+    "context_notes",
+    "debug",
+    "find",
+    "github",
+    "gitlab",
+    "glob",
+    "grep",
+    "learn",
+    "manage_skill",
+    "memory_edit",
+    "new_context",
+    "recall",
+    "reflect",
+    "retain",
+    "rewind",
+    "security_scan",
+    "task",
+    "todo",
+    "wait",
+    "web_search",
+    "goal",
+    "think",
+    "yield",
+];
+
 /// The lists above as Hide's extension for Pi and omp and its plugin for
 /// Hermes read them, so a tool or a key added here is one they ask about: each
 /// kind of call with its tools, the arguments sent as they are, those that
 /// list files and those sent by their file lines alone.
+/// `bound` is what a plan's record calls the kind
+/// ([`crate::plan_record::Bounds`]), absent where no plan refuses it;
 /// `actions` are the only ones of the tool's asked about, and `skip` is how a
 /// value that names no file starts.
 pub(crate) fn script_tools() -> Value {
     serde_json::json!({
-        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS},
+        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS, "bound": "shell"},
         "code": {"tools": CODE_TOOLS, "keys": CODE_KEYS},
-        "input": {"tools": INPUT_TOOLS, "keys": INPUT_KEYS, "actions": INPUT_ACTIONS},
-        "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "lists": PATH_LIST_KEYS, "patch": PATCH_KEYS},
-        "output": {"tools": OUTPUT_TOOLS, "keys": OUTPUT_KEYS},
+        "input": {"tools": INPUT_TOOLS, "keys": INPUT_KEYS, "bound": "shell", "actions": INPUT_ACTIONS},
+        "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "bound": "write", "lists": PATH_LIST_KEYS, "patch": PATCH_KEYS},
+        "rewrite": {"tools": REWRITE_TOOLS, "keys": [], "bound": "write", "lists": PATH_LIST_KEYS},
+        "server": {"tools": SERVER_TOOLS, "keys": SERVER_KEYS, "bound": "write", "actions": SERVER_ACTIONS},
+        "output": {"tools": OUTPUT_TOOLS, "keys": OUTPUT_KEYS, "bound": "write"},
         "read": {"tools": READ_TOOLS, "keys": PATH_KEYS},
         "media": {"tools": MEDIA_TOOLS, "keys": MEDIA_KEYS, "skip": MEDIA_ADDRESSES},
     })
@@ -281,14 +334,11 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
     if SHELL_TOOLS.contains(&tool) {
         return text(&COMMAND_KEYS).map(|command| shell(command.to_owned()));
     }
-    let script = matches!(
-        dialect,
-        HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes
-    );
-    if script && CODE_TOOLS.contains(&tool) {
+    if CODE_TOOLS.contains(&tool) {
         let syntax = hide_session::call_shell::syntax(dialect, tool);
-        let run = inline(tool, text(&["language"]));
-        return text(&["code"]).map(|code| shell(format!("{run} {}", syntax.single_quoted(code))));
+        let run = inline(tool, text(&[LANGUAGE_KEY]));
+        return text(&[CODE_KEY])
+            .map(|code| shell(format!("{run} {}", syntax.single_quoted(code))));
     }
     if dialect == HookDialect::Hermes {
         if INPUT_TOOLS.contains(&tool) {
@@ -309,12 +359,20 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
             return named.then(|| Action::Read(vec![path.to_owned()]));
         }
     }
+    if SERVER_TOOLS.contains(&tool) {
+        return server_action(input);
+    }
     let paths = paths(input);
+    if REWRITE_TOOLS.contains(&tool) {
+        return Some(match paths.is_empty() {
+            true => Action::UnreadWrite,
+            false => Action::Rewrite(paths),
+        });
+    }
     if WRITE_TOOLS.contains(&tool) {
-        // A script asks about a write in a shape it cannot read too, and a
-        // pattern of files names none.
-        let pattern = tool == "ast_edit" && paths.iter().any(|path| path.contains(['*', '?', '{']));
-        return match (paths.is_empty() || pattern, script) {
+        // A script of Hide's asks about a write in a shape it cannot read too.
+        let script = matches!(dialect.adapter().hook, HookInstall::Plugin(_));
+        return match (paths.is_empty(), script) {
             (false, _) => Some(Action::Write(paths)),
             (true, true) => Some(Action::UnreadWrite),
             (true, false) => None,
@@ -324,6 +382,32 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
         return (!paths.is_empty()).then_some(Action::Read(paths));
     }
     None
+}
+
+/// What a call of omp's `lsp` changes: files the server picks, from the folder
+/// of the file it names, and the folder a file is moved to.
+fn server_action(input: &Value) -> Option<Action> {
+    let action = input.get("action").and_then(Value::as_str)?;
+    let apply = input.get("apply").and_then(Value::as_bool);
+    let writes = match action {
+        "code_actions" => apply == Some(true),
+        "rename" | "rename_file" => apply != Some(false),
+        "request" => true,
+        _ => false,
+    };
+    let folder = |key: &str| {
+        let file = Path::new(input.get(key)?.as_str()?);
+        let folder = file.parent()?.to_str()?;
+        Some(if folder.is_empty() { "." } else { folder }.to_owned())
+    };
+    let moved = (action == "rename_file").then(|| folder("new_name"));
+    writes.then(|| {
+        Action::Rewrite(
+            std::iter::once(folder("file").unwrap_or_else(|| ".".to_owned()))
+                .chain(moved.flatten())
+                .collect(),
+        )
+    })
 }
 
 fn paths(input: &Value) -> Vec<String> {

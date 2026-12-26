@@ -115,7 +115,7 @@ The payload each runtime sends, observed on the versions Hide installs into (`hi
 | Claude Code 2.1.300 | `Read` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (`file_path`, `notebook_path`) | `Bash`, `PowerShell` |
 | Codex 0.162.1 | no read tool; the shell words only | `apply_patch` (the patch's file lines) | `Bash` |
 | Grok 1.0.52 | `read_file`, `Read` | `search_replace`, `write`, `Edit`, `Write` | `Bash` |
-| Pi 1.0.4, omp 18.7.0 | `read` | `edit`, `write` (`path`; omp lists several files of one `edit` in `paths`, and its patch form's file lines are in `input`), omp's `ast_edit` (`paths`) | `bash`, and `powershell` where a start names it (read as PowerShell); the `eval` of omp and omo by its text |
+| Pi 1.9.1, omp 19.4.11, omo 5.1.193 | `read` | `edit`, `write` (`path`; omp lists several files of one `edit` in `paths`, and its patch form's file lines are in `input`), omp's `ast_edit` and `lsp` ([The tools the guards judge](pi-omp.md#the-tools-the-guards-judge)) | `bash`, and `powershell` where a start names it (read as PowerShell); the `eval` of omp and omo by its text |
 | Hermes 1.1.1 | `read_file`, `vision_analyze`, `video_analyze` | `write_file`, `patch`, `text_to_speech` | `terminal`, `process_manage`, `execute_code`, `browser_exec` ([The tools the guards judge](hermes.md#the-tools-the-guards-judge)) |
 
 A key another version renames reads as no path, and the call runs.
@@ -148,8 +148,9 @@ The refusal names the change request in its host's words, a pull request on GitH
 
 ## The pane's plan record
 
-The prompt hook and the pre-tool hook know a pane's plan and mission work from one small file, `plans/<pane>.json` in the hooks' records folder (`hide_agent_hooks::plan_record`), written whole and private to the account: `{"version":1,"session":<native session>,"bounds":<true while a plan waits for review or a mission node binds the agent>,"context":<plan_context>}`, under 16 KiB (PRD hide-plan D-14, D-15, D-30).
+The prompt hook and the pre-tool hook know a pane's plan and mission work from one small file, `plans/<pane>.json` in the hooks' records folder (`hide_agent_hooks::plan_record`), written whole and private to the account: `{"version":1,"session":<native session>,"bounds":{"write":<true while a plan waits for review>,"shell":<that, or a mission node binds the agent>},"context":<plan_context>}`, under 16 KiB (PRD hide-plan D-14, D-15, D-30).
 `plan_context` is the summary the core sends ([delivery.md: Plans](../delivery.md#plans)), fixed in `contracts/delivery-envelope.json`; the prompt hook writes it from its letter pull's answer, which already asks the core, and every `hide task` command writes it from its own answer, so an approval lets the next write through in the same turn.
+A script (Pi, omp, Hermes) reads `bounds` alone, before it asks the helper about a call of that kind, and only when the file changed since; a record that does not read, or whose place no answer told it yet, is asked about.
 A pane with no record, and a record of another session than the call's, gives neither a line nor a refusal, so a new session in a reused pane starts clean.
 A record written before node criteria still reads: a mission's missing `role` is a worker's, and missing `line`, `criteria` and `unmet` are empty, so it gives the lines it gave before.
 The other way round, a hook from before node criteria reads its records with unknown fields refused, so a record a newer core wrote reads as no record there: that hook gives no plan or mission line and refuses nothing until the kit installs the hook of the running Hide, which a Hide update does.

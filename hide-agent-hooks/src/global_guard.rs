@@ -57,7 +57,7 @@ pub fn refusal(home: &Path, call: &ToolCall) -> Option<String> {
         files.iter().any(|file| same(file, &path))
     };
     let writes = match &call.action {
-        Action::Write(paths) => paths.iter().any(|path| names(path)),
+        Action::Write(paths) | Action::Rewrite(paths) => paths.iter().any(|path| names(path)),
         Action::Shell { command, syntax } => {
             let words = |word: &str| {
                 syntax

@@ -605,12 +605,15 @@ class Guarding(Case):
         self.answer({"prompt": {"pane": "w1:p1", "plan_record": record}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         self.prompt(turn="t2")
         self.assertFalse(asked(*write), "no record is no plan")
-        keep(json.dumps({"version": 1, "bounds": True}))
+        keep(json.dumps({"version": 1, "bounds": {"write": True, "shell": True}}))
         self.assertTrue(asked("terminal", {"command": "ls"}) and asked(*write))
-        self.assertTrue(asked("execute_code", {"code": "x"}) and asked("text_to_speech", {"output_path": "a.mp3"}))
+        self.assertTrue(asked("text_to_speech", {"output_path": "a.mp3"}))
+        self.assertFalse(asked("execute_code", {"code": "x"}), "no plan refuses a text of code")
         self.assertTrue(asked("process_manage", {"action": "submit", "data": "ls"}))
         self.assertFalse(asked("read_file", {"path": "a.txt"}) or asked("vision_analyze", {"image_url": "a.png"}))
-        keep(json.dumps({"version": 1, "bounds": False}))
+        keep(json.dumps({"version": 1, "bounds": {"write": False, "shell": True}}))
+        self.assertTrue(asked("terminal", {"command": "ls"}) and not asked(*write), "a mission bounds its commands alone")
+        keep(json.dumps({"version": 1, "bounds": {"write": False, "shell": False}}))
         self.assertFalse(asked(*write) or asked("terminal", {"command": "ls"}))
         # Half written, or of an older `hide` that says no such word: asked about, never let pass.
         for text in ('{"version": 1, "bou', '{"version": 1}'):

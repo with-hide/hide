@@ -250,7 +250,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
 // ever asked about, so a plan waiting for review held nothing (mission-187, 2026-12-27).
 test("a plan that waits for review has each write and command asked about, from the call after it went up", async () => {
   const record = path.join(homedir(), "plan-record.json");
-  const keep = (bounds) => writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds, context: {} }));
+  const keep = (write, shell = write) => writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write, shell }, context: {} }));
   rmSync(record, { force: true });
   const host = await extension();
   await started(host, "");
@@ -275,7 +275,8 @@ test("a plan that waits for review has each write and command asked about, from 
     ["edit", { path: "a.txt", input: "[a.txt#1A2B]\nPUT 1.=1:\n+SECRET", paths: ["a.txt"] }, { path: "a.txt", paths: ["a.txt"], input: "" }],
     ["edit", { input: "[a.txt#1A2B]\n+SECRET\n[b.txt#1A2B]\n+SECRET", paths: ["a.txt", "b.txt"] }, { paths: ["a.txt", "b.txt"], input: "" }],
     ["edit", { input: "*** Begin Patch\n*** Update File: c.txt\n+SECRET" }, { input: "*** Begin Patch\n*** Update File: c.txt" }],
-    ["ast_edit", { ops: [{ pat: "a", out: "SECRET" }], paths: ["src/x.ts"] }, { paths: ["src/x.ts"] }],
+    ["ast_edit", { ops: [{ pat: "a", out: "SECRET" }], paths: ["src/**/*.ts"] }, { paths: ["src/**/*.ts"] }],
+    ["lsp", { action: "rename", file: "a.ts", line: 3, symbol: "SECRET", new_name: "b", apply: true }, { action: "rename", file: "a.ts", new_name: "b", apply: true }],
   ];
   for (const [tool, input, args] of writes) {
     assert.deepEqual(await call(tool, input), refused, tool);
@@ -283,14 +284,19 @@ test("a plan that waits for review has each write and command asked about, from 
   }
   // `powershell` is Pi's on Windows, under that name.
   for (const shell of ["bash", "powershell"]) assert.deepEqual(await call(shell, { command: "git commit -m x" }), refused, shell);
-  // The text `eval` runs goes with its language, and a call that runs none starts no helper.
-  assert.deepEqual(await call("eval", { language: "py", summary: "SECRET", code: "x" }), refused);
-  assert.deepEqual(made("tool").at(-1).input.args, { language: "py", code: "x" });
+  // The record is the root session's, and the helper is told so.
+  assert.equal(made("tool").at(-1).input.session_id, sample("before_agent_start").ctx.sessionFile);
+  // No plan refuses a text of code, and a server that is only asked writes nothing.
   const bounded = made("tool").length;
-  assert.equal(await call("eval", { action: "list" }), undefined);
+  assert.equal(await call("eval", { language: "py", summary: "s", code: "x" }), undefined);
+  assert.equal(await call("lsp", { action: "hover", file: "a.ts" }), undefined);
   assert.equal(await call("read", { path: "a.txt" }), undefined);
   assert.equal(await call("grep", { pattern: "x", path: "." }), undefined);
   assert.equal(made("tool").length, bounded, "a read is no write");
+  // A mission's worker writes as it likes; its commands are asked about.
+  keep(false, true);
+  assert.equal(await call("write", { path: "a.txt" }), undefined);
+  assert.deepEqual(await call("bash", { command: "git commit -m x" }), refused);
   // The operator approves in the middle of the turn.
   keep(false);
   assert.equal(await call("write", { path: "a.txt" }), undefined);
@@ -299,6 +305,24 @@ test("a plan that waits for review has each write and command asked about, from 
     writeFileSync(record, text);
     assert.deepEqual(await call("write", { path: "a.txt" }), refused, text);
   }
+  rmSync(record, { force: true });
+});
+
+// A print run in a pane has no prompt that Hide answers, so nothing told it where the plan is kept: every call of it
+// started a helper (review of #4583, 2026-12-27).
+test("a session no prompt places asks once where the plan is kept, and then only while it bounds the pane", async () => {
+  const record = path.join(homedir(), "plan-record.json");
+  rmSync(record, { force: true });
+  const host = await extension();
+  answer({ tool: { plan_record: record } });
+  const call = (tool, input) =>
+    host.emit("tool_call", { ...sample("tool_call.bash").event, toolName: tool, input }, context("tool_call.bash", { hasUI: false, mode: "print" }));
+  for (const name of ["a.txt", "b.txt", "c.txt"]) assert.equal(await call("write", { path: name }), undefined);
+  assert.equal(await call("bash", { command: "ls" }), undefined);
+  assert.equal(made("tool").length, 1);
+  writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write: true, shell: true }, context: {} }));
+  answer({ tool: { deny: "Not run: plan", plan_record: record } });
+  assert.deepEqual(await call("write", { path: "d.txt" }), { block: true, reason: "Not run: plan" });
   rmSync(record, { force: true });
 });
 
@@ -778,7 +802,8 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 20 });
+  const session_id = sample("session_start").ctx.sessionFile;
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", session_id, version: 20 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -804,7 +829,8 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 20 });
+    const session_id = sample("session_start").ctx.sessionFile;
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", session_id, version: 20 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).
@@ -842,6 +868,22 @@ if (AGENT === "omp") {
     const sub = host.session();
     assert.equal(await sub.emit("tool_call", ask.event, context("sub.session_start")), undefined);
     assert.deepEqual(made("tool"), []);
+  });
+
+  test("a subagent's write is held by the plan of the pane's own session", async () => {
+    const record = path.join(homedir(), "plan-record.json");
+    rmSync(record, { force: true });
+    const host = await extension();
+    await started(host, "");
+    answer({ prompt: { context: "", letters: [], plan_record: record }, tool: { deny: "Not run: plan" } });
+    await prompt(host);
+    const sub = host.session();
+    const write = { ...sample("tool_call.bash").event, toolName: "write", input: { path: "a.txt" } };
+    assert.equal(await sub.emit("tool_call", write, context("sub.session_start")), undefined);
+    writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write: true, shell: true }, context: {} }));
+    assert.deepEqual(await sub.emit("tool_call", write, context("sub.session_start")), { block: true, reason: "Not run: plan" });
+    assert.equal(made("tool").at(-1).input.session_id, sample("before_agent_start").ctx.sessionFile);
+    rmSync(record, { force: true });
   });
 
   test("subagents count from the parent's spawn through their own turns, and their prompts carry nothing", async () => {

@@ -143,7 +143,11 @@ mod answers {
             let answer = ask(&machine, "prompt", "shown-1", json!({"prompt": "Go on"}));
             let record = std::fs::read(answer["plan_record"].as_str().unwrap()).unwrap();
             let record: Value = serde_json::from_slice(&record).unwrap();
-            assert_eq!(record["bounds"], bounds, "{record}");
+            assert_eq!(
+                record["bounds"],
+                json!({"write": bounds, "shell": bounds}),
+                "{record}"
+            );
         }
         let late = ask(&machine, "letters", "shown-1", json!({}));
         assert_eq!(late["letters"], json!(["letter-1"]));

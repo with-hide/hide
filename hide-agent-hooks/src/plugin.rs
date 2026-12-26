@@ -527,19 +527,17 @@ impl PluginFile {
             "__HIDE_GUARDED__",
             crate::guardrails::payload::script_tools().to_string(),
         ));
-        // What else a Python script asks by, each from the guard that judges it.
-        if self.language == Language::Python {
-            guard.extend([
-                (
-                    "__HIDE_POLICY__",
-                    crate::guardrails::script_policy().to_string(),
-                ),
-                (
-                    "__HIDE_OPENERS__",
-                    crate::opener_guard::script_openers().to_string(),
-                ),
-            ]);
-        }
+        // What else it asks by, each from the guard that judges it.
+        guard.extend([
+            (
+                "__HIDE_POLICY__",
+                crate::guardrails::script_policy().to_string(),
+            ),
+            (
+                "__HIDE_OPENERS__",
+                crate::opener_guard::script_openers().to_string(),
+            ),
+        ]);
         let constants = self
             .constants
             .iter()

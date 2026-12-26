@@ -144,9 +144,9 @@ def guards(kept):
 
 
 def bounds(kept):
-    """Whether the pane's plan waits for review or a mission bounds what its agent may do, by the record Hide writes at
-    each prompt and at every `hide task` command."""
-    return kept["bounds"] if isinstance(kept["bounds"], bool) else None
+    """The kinds of call the pane's plan or mission could refuse, by the record Hide writes at each prompt and at every
+    `hide task` command."""
+    return kept["bounds"] if isinstance(kept["bounds"], dict) else None
 
 
 def file_lines(patch):
@@ -224,7 +224,7 @@ class Conversation:
         self.reading = None
         # Hide gave its Memory's start and the Project has no card yet, so no receipt of it stands in the history.
         self.memory_empty = False
-        # Where Hide keeps the plan of the pane's, read before a write or a command; none while no prompt's answer said.
+        # Where Hide keeps the plan of the pane's, read before a write or a command; none while no answer said.
         self.plan = None
         self.asking = False
         self.handovers = []
@@ -458,11 +458,7 @@ class Plugin:
         # Asked while the guidance is read, so a slow read costs the prompt no letter.
         answer = self.ask("prompt", conversation, question, deadline - time.monotonic())
         # An answer of no pane says nothing of a plan, and the pane can be found later in the turn.
-        record = answer.get("plan_record") if answer is not None and answer.get("pane") else None
-        if not isinstance(record, str):
-            conversation.plan = None
-        elif conversation.plan is None or conversation.plan.path != record:
-            conversation.plan = Kept(record, bounds)
+        self.place(conversation, answer)
         if answer is None:
             self.report(conversation, "turn", {"turn": "working"})
             return None
@@ -509,8 +505,19 @@ class Plugin:
             "cwd": folder if isinstance(folder, str) and folder else self.cwd(),
         }
         answer = self.ask("tool", conversation, question, TOOL_BUDGET)
+        # A conversation no prompt's answer placed is placed by its first call's.
+        if answer is not None and "plan_record" in answer:
+            self.place(conversation, answer)
         reason = answer.get("deny") if answer is not None else None
         return {"action": "block", "message": reason} if isinstance(reason, str) and reason else None
+
+    def place(self, conversation, answer):
+        """Keeps where an answer says the plan of the conversation's pane is; one that names none leaves it unknown."""
+        record = answer.get("plan_record") if answer is not None and answer.get("pane") else None
+        if not isinstance(record, str):
+            conversation.plan = None
+        elif conversation.plan is None or conversation.plan.path != record:
+            conversation.plan = Kept(record, bounds)
 
     def guarded(self, conversation, does, given):
         """Whether a guard could refuse the call, so nearly every call starts no program: the global instruction and the
@@ -523,12 +530,16 @@ class Plugin:
         # A policy that cannot be read is asked about in a pane, where the helper records why.
         if on or (on is None and inside):
             return True
-        if not inside or does in ("read", "media"):
+        if not inside:
             return False
         if does in ("shell", "input") and OPENER_WORD.search(named) and VIEWABLE.search(named):
             return True
+        bound = GUARDED[does].get("bound")
+        if bound is None:
+            return False
         # No record is no plan; one that no answer placed yet or that does not read is asked about.
-        return conversation.plan is None or conversation.plan.now(missing=False) is not False
+        kept = conversation.plan.now(missing={bound: False}) if conversation.plan is not None else None
+        return kept is None or kept.get(bound) is not False
 
     def result(self, session_id=None, result=None, **_):
         """The letters due while the conversation works, after the tool's own words."""
