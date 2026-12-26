@@ -347,6 +347,28 @@ fn a_record_an_earlier_program_left_says_nothing() {
     assert_eq!(account.judge(caller, "one", &[]), Caller::Nowhere);
 }
 
+/// Two accounts, each with a process and records of its own: a caller is
+/// judged by the records of the account whose process it runs under alone.
+#[test]
+fn a_record_of_another_account_says_nothing() {
+    let (home, other) = (Account::new(), Account::new());
+    let ((server, caller), (server_of_other, caller_of_other)) = (server(), server());
+    home.served_by(server.root.id());
+    other.served_by(server_of_other.root.id());
+    let pane = Pane::client("w1:p1");
+    home.opened(&pane.running, "one", pane.after_start());
+
+    assert_eq!(home.judge(caller, "one", &[&pane]), speaks_for("w1:p1"));
+    assert_eq!(
+        other.judge(caller_of_other, "one", &[&pane]),
+        Caller::Nowhere
+    );
+    assert_eq!(
+        home.judge(caller_of_other, "one", &[&pane]),
+        Caller::Outside
+    );
+}
+
 /// Two panes on one conversation: the one it was opened in last speaks, and
 /// the other once that one closed.
 #[test]
