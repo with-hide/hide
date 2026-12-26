@@ -6655,7 +6655,8 @@ pub(crate) mod tests {
                 )?;
                 prepared.run(Duration::from_secs(5))
             };
-            let none = |answer: &Value| answer["ids"].as_array().is_none_or(Vec::is_empty);
+            let none =
+                |answer: &serde_json::Value| answer["ids"].as_array().is_none_or(Vec::is_empty);
             let what = format!("{} {point:?}", row.id);
             assert!(none(&ask(LINE, "hook-session").unwrap()), "{what}: stopped");
             runtime.lock().unwrap().missions.book.missions.clear();
