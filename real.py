@@ -8,7 +8,7 @@ print("root", [p.name for p in root.iterdir()] if root.exists() else "missing", 
 config = root / "config.yaml"; text = config.read_text(encoding="utf-8")
 text = re.sub(r'(?m)^  default: ".*"$', '  default: "journey-model"', text, count=1); text = re.sub(r'(?m)^  provider: "auto"$', '  provider: "custom"', text, count=1)
 text = re.sub(r'(?m)^  base_url: "https://openrouter.ai/api/v1"$', '  base_url: "http://127.0.0.1:47331/v1"\n  api_key: "fake"', text, count=1)
-text = text.rstrip("\n") + "\ntelemetry:\n  shared_metrics:\n    enabled: false\n    send: false\n    offer_version: 2\n"
+if "\ntelemetry:" not in text: text = text.rstrip("\n") + "\ntelemetry:\n  shared_metrics:\n    enabled: false\n    send: false\n    offer_version: 2\n"
 config.write_text(text, encoding="utf-8")
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Model(BaseHTTPRequestHandler):
@@ -68,7 +68,8 @@ print("LOCK", lock, "mtime - started", (root / "gateway.lock").stat().st_mtime -
 names = {p.name: json.loads(p.read_text()) for p in records.iterdir()}; print("RECORDS", names, flush=True)
 if not WIN: print("front", os.tcgetpgrp(fd))
 conversation = next(iter(names.values()))["session_id"]
-code = subprocess.run(["bash", "scripts/verify-cargo.sh", "nextest", "-p", "hide-host", "real_agent", "--run-ignored", "all", "--no-capture"],
+bash = r"C:\Program Files\Git\bin\bash.exe" if WIN else "bash"
+code = subprocess.run([bash, "scripts/verify-cargo.sh", "nextest", "-p", "hide-host", "real_agent", "--run-ignored", "all", "--no-capture"],
     env={**os.environ, "REAL_SHELL": str(shell), "REAL_PEER": str(lock["pid"]), "REAL_PANE": PANE, "REAL_CONVERSATION": conversation, "REAL_HOME": str(home)}).returncode
 print("RULE", "passed" if code == 0 else "failed", flush=True)
 sys.stdout.flush(); os._exit(code)
