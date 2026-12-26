@@ -129,8 +129,9 @@ These are the screens a bell can meet there beyond the fourteen:
 A panel over a prompt that stays on show cannot be read off the screen, so an agent declared that way (`Bell::covered_unseen`, Pi and omp) is rung only in a pane whose own hook said it tells when something covers its prompt (`HookStatusReport::tells_cover`, `doorbell::rings`, held as `cover_untold`).
 The word names no agent, so another agent's plugin can say it too; an agent whose screen shows what covers it (Claude Code, Codex, Grok, Antigravity) is asked for none.
 Pi's extension says it always, and omp's from omp 19.2.0, the version it reads from omp itself.
-It is not said by an extension from before the word, as in an agent that kept running through an update of Hide or on a device whose kit is older, nor by an omp that names no version.
+It is not said on a device whose kit is from before the word, nor by an omp that names no version.
 In such a pane letters ride whatever prompt comes next, whoever typed it, as those of an agent with no bell do.
+An agent kept open through an update of Hide still runs the extension it loaded, which the new helper answers with nothing, a prompt too: its letters wait until it is started again.
 The word is kept in memory only: after Hide restarts or a device's link is lost, a resting Pi, omo or omp is not rung until its next turn, since a panel that opened meanwhile could not be told.
 
 A prediction omp 19 draws in its empty prompt is typed over while nobody touched the pane ([Reading the composer](bell-and-composer.md#reading-the-composer)).

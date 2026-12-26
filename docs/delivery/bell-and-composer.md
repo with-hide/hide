@@ -43,7 +43,7 @@ Whether the line names `hide inbox` is decided per runtime (`bell::names_inbox`)
 Claude Code runs every user-level hook it is given, so its prompt hook hands the turn the letter and its session guidance has already said what `🦉` means; its line ends at the summary.
 Codex runs a user-level hook only once its own trust review approved that exact entry, so another tool's change to `hooks.json` silently stops Hide's, and a Codex attached to its shared app-server daemon runs hooks in the daemon's environment rather than the pane's ([agent-hooks.md](../agent-hooks.md)); its bell turn can then arrive with neither the letter nor the guidance, so its line ends with ` · hide inbox`.
 Grok's prompt hook observes the submission without adding letter context, so its line names `hide inbox` too; tool or turn-end intake still confirms the letters.
-A Pi or omp that ran across an update of Hide keeps the extension it loaded, which the new helper does not answer, so theirs names it as well.
+Pi's and omp's extension brings Hide's guidance with a session's first prompt, as it does the letter, so a first prompt past its budget brings neither, and their line names it as well.
 
 The line is submitted to the checked pane through the engine's prompt operation (`prompt_agent`) on every system, so the engine owns how each agent's input reader finishes a paste and submits it: the text goes in as one paste when the program has turned bracketed paste on, then Enter follows 300 ms later (`PROMPT_SUBMIT_DELAY`).
 Hide adds no cursor keys or submission delay of its own.
