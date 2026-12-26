@@ -12854,9 +12854,9 @@ PRAGMA user_version=14;"#,
         }
         // Cards on other topics keep the prompt's words, which the merged
         // cards share, rare enough for the live card to fit by them: 61 of
-        // 861 cards, while the merged cards still fill the candidate limit
-        // ahead of it, shorter and newer.
-        let others = (0..800)
+        // 3,061 cards, one in fifty, while the merged cards still fill the
+        // candidate limit ahead of it, shorter and newer.
+        let others = (0..3_000)
             .map(|index| {
                 candidate(
                     &format!("Archive retention note {index}"),
