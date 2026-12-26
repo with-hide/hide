@@ -195,6 +195,47 @@ impl Device {
         )
     }
 
+    /// Starts `line` in `pane` as the core's own engine does: a number, the
+    /// pane's reservation, its start, then the number retired.
+    fn start_pane(&mut self, panes: &LinkPanes, pane: &str, line: String) -> Result<HolderProof> {
+        let start = HolderStart {
+            pane: pane.to_owned(),
+            program: Some(vec!["/bin/sh".to_owned(), "-c".to_owned(), line]),
+            cwd: hide_platform::path::to_wire(&self.environment.home.join("project"))?,
+            env: Vec::new(),
+            rows: 24,
+            cols: 120,
+            notice: None,
+        };
+        let request = panes
+            .request()
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        panes
+            .reserve(&start, None, request)
+            .and_then(|reserved| panes.start_reserved(&start, reserved, request))
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        panes
+            .retire(request)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let proof = panes
+            .proof(pane)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        self.started.push(proof);
+        Ok(proof)
+    }
+
+    /// The socket the node takes its panes' requests on.
+    fn pane_socket(&self) -> Result<PathBuf> {
+        let mut bridges = std::fs::read_dir(self.state.join("workspace-bridges"))?
+            .map(|entry| Ok(entry?.path().join("bootstrap.sock")))
+            .filter(|socket: &Result<PathBuf>| socket.as_ref().is_ok_and(|socket| socket.exists()))
+            .collect::<Result<Vec<_>>>()?;
+        match bridges.pop() {
+            Some(socket) if bridges.is_empty() => Ok(socket),
+            found => anyhow::bail!("the node's pane sockets: {found:?} {bridges:?}"),
+        }
+    }
+
     fn screen(panes: &LinkPanes, pane: &str) -> Result<String> {
         Ok(panes
             .read(pane, 40)
@@ -222,46 +263,16 @@ fn a_device_of_the_own_engine_runs_no_herdr_and_its_pane_outlives_the_node() -> 
         recovery.present.is_empty(),
         "a fresh device found panes: {recovery:?}"
     );
-    let cwd = hide_platform::path::to_wire(&device.environment.home.join("project"))?;
-    let start = |pane: &str, line: String| {
-        // As the core's own engine starts a pane: a number, the pane's
-        // reservation, its start, then the number retired.
-        let start = HolderStart {
-            pane: pane.to_owned(),
-            program: Some(vec!["/bin/sh".to_owned(), "-c".to_owned(), line]),
-            cwd: cwd.clone(),
-            env: Vec::new(),
-            rows: 24,
-            cols: 120,
-            notice: None,
-        };
-        let request = panes
-            .request()
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        panes
-            .reserve(&start, None, request)
-            .and_then(|reserved| panes.start_reserved(&start, reserved, request))
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        panes
-            .retire(request)
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        panes
-            .proof(pane)
-            .map_err(|error| anyhow::anyhow!("{error:?}"))
-    };
-    let proof = start(PANE, "printf 'own_%s\\n' device; exec sleep 600".to_owned())?;
-    device.started.push(proof);
+    let proof = device.start_pane(
+        &panes,
+        PANE,
+        "printf 'own_%s\\n' device; exec sleep 600".to_owned(),
+    )?;
 
     // A caller in a pane is proved by the pane's holder record: the node
     // checks the caller descends from the program the record names and
     // sends that identity up the link.
-    let bridges = std::fs::read_dir(device.state.join("workspace-bridges"))?
-        .map(|entry| Ok(entry?.path().join("bootstrap.sock")))
-        .filter(|socket: &Result<PathBuf>| socket.as_ref().is_ok_and(|socket| socket.exists()))
-        .collect::<Result<Vec<_>>>()?;
-    let [socket] = &bridges[..] else {
-        anyhow::bail!("the node's pane sockets: {bridges:?}");
-    };
+    let socket = device.pane_socket()?;
     // The asker asks once, and a pane's record says it runs only after its
     // program started: a program that asks at once is refused as a pane the
     // node does not know yet (hide-holder `Holder::start`). So the program
@@ -273,8 +284,7 @@ fn a_device_of_the_own_engine_runs_no_herdr_and_its_pane_outlives_the_node() -> 
         gate.display(),
         socket.display()
     );
-    let asker = start(ASKER, ask)?;
-    device.started.push(asker);
+    let asker = device.start_pane(&panes, ASKER, ask)?;
     std::fs::write(&gate, "")?;
     wait_for("the asker's credential", || {
         Ok(Device::screen(&panes, ASKER)?
@@ -348,6 +358,122 @@ fn a_device_of_the_own_engine_runs_no_herdr_and_its_pane_outlives_the_node() -> 
     device.started.clear();
     let herdr = device.herdr_files()?;
     ensure!(herdr.is_empty(), "the device got Herdr: {herdr:?}");
+    drop(panes);
+    link.close("test ended");
+    Ok(())
+}
+
+/// An agent whose conversations all run in one background process of its
+/// account, played by Python: `SERVER` stands for that process, in no pane,
+/// and asks the node for the conversation named on each line it is given.
+const SERVER: &str = r#"
+import json, socket, subprocess, sys
+ASK = """
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall((json.dumps({"pane_id": sys.argv[3], "conversation": sys.argv[2], "nonce": "a" * 32, "one_shot": True}) + chr(10)).encode())
+print(bool(json.loads(s.makefile().readline()).get("ok")))
+"""
+for line in sys.stdin:
+    asked = [sys.executable, "-c", ASK, sys.argv[1], *line.rstrip(chr(10)).split(" ")]
+    print(subprocess.run(asked, stdout=subprocess.PIPE, check=True, text=True).stdout.strip(), flush=True)
+"#;
+
+/// A caller from an agent's shared process on a device speaks for the
+/// device's pane that shows its conversation, by the device's own word, and
+/// for no other, whichever pane it names (ADR 0009).
+#[test]
+#[ignore = "real candidate node and pane holder over loopback SSH; set HIDE_TEST_HOLDER_BIN"]
+fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conversation()
+-> Result<()> {
+    use std::io::{BufRead, Write};
+    let mut device = Device::start()?;
+    let first = device.connect()?;
+    let link = Arc::clone(&first.node.host);
+    let panes = Device::panes(&link);
+    // A link starts panes only once it knows which ones the device still has.
+    panes
+        .recovered(Duration::from_secs(10))
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    // One Python plays both programs, by its own path: a pane's shell may find
+    // another by that name.
+    let python = std::process::Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()?;
+    let python = String::from_utf8(python.stdout)?.trim().to_owned();
+    let client = format!("set -m; '{python}' -c 'import time; time.sleep(600)' 2>/dev/null; :");
+    let shows = device.start_pane(&panes, PANE, client.clone())?;
+    device.start_pane(&panes, ASKER, client)?;
+
+    let shared = hide_agent_adapter::definition::builtin("hermes")
+        .and_then(|definition| definition.shared.as_ref())
+        .context("the agent's shared process")?;
+    let folder = device.environment.home.join(".hermes");
+    let write = |name: &str, said: serde_json::Value| -> Result<()> {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().context("a folder")?)?;
+        Ok(std::fs::write(file, said.to_string())?)
+    };
+    let mut server = std::process::Command::new(&python)
+        .args(["-c", SERVER])
+        .arg(device.pane_socket()?)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut asks = server.stdin.take().context("the shared process's input")?;
+    let mut answers = std::io::BufReader::new(server.stdout.take().context("its output")?).lines();
+    let mut ask = |line: &str| -> Result<bool> {
+        writeln!(asks, "{line}")?;
+        Ok(answers.next().context("no answer")?? == "True")
+    };
+    write(&shared.process, serde_json::json!({ "pid": server.id() }))?;
+    wait_for("the client in front of its pane", || {
+        let front = hide_platform::process::front_of(shows.program)?;
+        Ok((front != shows.program
+            && hide_platform::process::image_path(front)?
+                == hide_platform::process::image_path(server.id())?)
+        .then_some(()))
+    })?;
+    let terminal = hide_platform::process::controlling_terminal(shows.program)?;
+    let terminal = terminal.to_str().context("the terminal's name")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    write(
+        &shared.terminal.replace(
+            hide_agent_adapter::definition::SHARED_TERMINAL,
+            &terminal.trim_start_matches('/').replace('/', "-"),
+        ),
+        serde_json::json!({ "session_id": "one", "ts": now.as_secs_f64() }),
+    )?;
+
+    let shown = ask(&format!("one {ASKER}"));
+    let unshown = ask(&format!("two {ASKER}"));
+    let unnamed = ask(&format!(" {PANE}"));
+    drop(asks);
+    server.wait()?;
+    ensure!(shown?, "the pane that shows the conversation was refused");
+    ensure!(!unshown?, "a conversation no pane shows was given one");
+    ensure!(!unnamed?, "a caller in no pane was given the one it names");
+    let heard = device.events.heard.lock().unwrap().clone();
+    ensure!(
+        matches!(
+            &heard[..],
+            [
+                NodeEvent::PaneProof { pane_id, identity, .. },
+                NodeEvent::Refused { reason: unshown, .. },
+                NodeEvent::Refused { reason: unnamed, .. },
+            ]
+                if pane_id == PANE
+                    && [unshown, unnamed].iter().all(|reason| *reason == "caller_not_in_pane")
+                    && u32::try_from(identity.shell_pid).ok() == Some(shows.program)
+        ),
+        "the proof did not name the pane that shows the conversation: {heard:?}"
+    );
+    for pane in [PANE, ASKER] {
+        panes
+            .terminate(pane)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    }
+    device.started.clear();
     drop(panes);
     link.close("test ended");
     Ok(())
