@@ -7207,9 +7207,9 @@ mod tests {
             json!({"offset": 1, "kind": "human", "at_unix_ms": 10, "text": format!("Use yarn from now on.\n{}", "Read the build log. ".repeat(20))}),
             json!({"offset": 1, "kind": "human", "at_unix_ms": 10, "text": "Read the build log. ".repeat(20)}),
         ];
-        let mut checked = vec![candidate(1)];
-        validate_candidates(&mut checked, &parts);
-        let quote = checked[0].source_words[&1].quote.as_deref().unwrap();
+        let mut long = vec![candidate(1)];
+        validate_candidates(&mut long, &parts);
+        let quote = long[0].source_words[&1].quote.as_deref().unwrap();
         assert!(quote.contains("Use yarn from now on."), "{quote}");
         assert_eq!(checked.len(), 2);
     }
