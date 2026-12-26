@@ -20,10 +20,10 @@ helper.write_text(f'@"{sys.executable}" "{kit / "stand_in.py"}" %*\n' if WIN els
 module = (src / "plugin.py").read_text(encoding="utf-8")
 for name, value in (("__HIDE_HELPER__", json.dumps(str(helper))), ("__HIDE_ROUTE__", '["--state-dir-b64", "eA"]'), ("__HIDE_VERSION__", "1")): module = module.replace(name, value)
 (folder / "__init__.py").write_text(module, encoding="utf-8"); (folder / "plugin.yaml").write_text("name: hide\nversion: 1\ndescription: x\n")
-listed = re.search(r"(?m)^plugins:[^\n]*\n(?:(?:  .*|)\n)*?  enabled:([^\n]*)\n", text); print("plugins section", listed and listed.group(0)[-80:])
-if listed and listed.group(1).strip() in ("", "[]"): text = text[:listed.start(1)] + "\n    - hide" + text[listed.end(1):]
-elif not re.search(r"(?m)^plugins:", text): text += "plugins:\n  enabled:\n    - hide\n"
-else: sys.exit("the plugins section has another shape")
+listed = re.search(r"(?m)^  enabled:[^\n]*\n(?:    - [^\n]*\n)*(?=  disabled:)", text); print("plugins section", bool(listed), bool(re.search(r"(?m)^plugins:", text)))
+if listed: text = text[:listed.start()] + listed.group(0).replace(" []", "") + "    - hide\n" + text[listed.end():]
+elif re.search(r"(?m)^plugins:", text): text = re.sub(r"(?m)^plugins:[^\n]*\n", "plugins:\n  enabled:\n    - hide\n", text, count=1)
+else: text += "plugins:\n  enabled:\n    - hide\n"
 config.write_text(text, encoding="utf-8")
 def calls():
     try: return [json.loads(line) for line in (kit / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
