@@ -104,7 +104,7 @@ Failures produce one structured event containing only provider, HTTP status wher
 
 `hide-session::usage` reads content-free usage events from the local Claude Code, Codex, Pi, omp, Grok and Antigravity session stores.
 It opens agent files and agy's conversation index read-only, does not invoke an agent, and does not reuse conversation parsing.
-Candidates are confined to the selected agent's native root, including Claude subagent files and Codex archived sessions; Cursor is unsupported.
+Candidates are confined to the selected agent's native root, including Claude subagent files and Codex archived sessions; Cursor is unsupported, and so is Hermes Agent, whose database keeps one running total per session and model with no day and no figure beside a message, which its declaration says rather than Hide giving a total a day it does not have.
 Discovery reports its 10,000-candidate cap and unreadable entries.
 One read returns at most 1 MiB of source data, a bounded checkpoint, normalized events and skip counts; a checkpoint never contains a partial JSON line or conversation content.
 JSONL parsing yields after 20 ms and caps the event batch; the read budget includes the prefix and consumed-tail hashes that fence a rewritten checkpoint.
