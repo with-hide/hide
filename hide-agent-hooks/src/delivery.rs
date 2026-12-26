@@ -520,7 +520,7 @@ pub fn answer_of(
         Ok(state_dir) => state_dir,
         Err(cause) => return (Err(cause.into()), Timing::default()),
     };
-    let pane_id = crate::pane::from_env();
+    let pane_id = crate::pane::from_env().or_else(crate::pane::named);
     // What a caller that speaks for a conversation finds in its environment
     // is of the pane that started its agent's shared process first: it asks
     // the installation that wrote its entry, with no pane's credential.

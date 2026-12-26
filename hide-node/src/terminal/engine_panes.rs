@@ -55,6 +55,21 @@ pub enum PaneShell {
     Fixed(Vec<OsString>),
 }
 
+/// The variable a program knows its terminal by where the terminal has no
+/// device to name, as on Windows, with the pane's id, so no two panes share
+/// one: Hermes keeps under it which conversation a terminal last opened, which
+/// Hide's plugin in a pane's chat reads (`docs/agent-hooks/hermes.md`).
+const TERMINAL_NAME_VARIABLE: &str = "TERM_SESSION_ID";
+
+/// The variables that name `pane` to its programs.
+fn pane_names(pane: &str) -> impl Iterator<Item = (OsString, OsString)> {
+    let terminal = cfg!(windows).then_some(TERMINAL_NAME_VARIABLE);
+    [hide_node_link::holders::PANE_ID_VARIABLE]
+        .into_iter()
+        .chain(terminal)
+        .map(move |name| (OsString::from(name), OsString::from(pane)))
+}
+
 impl PaneShell {
     fn launch(&self) -> Result<ShellLaunch, HolderError> {
         match self {
@@ -188,10 +203,7 @@ impl LocalPanes {
                     .iter()
                     .map(|(name, value)| (OsString::from(name), OsString::from(value))),
             )
-            .chain([(
-                OsString::from(hide_node_link::holders::PANE_ID_VARIABLE),
-                OsString::from(&start.pane),
-            )])
+            .chain(pane_names(&start.pane))
             .chain(self.install.iter().flat_map(PaneInstall::variables))
             .collect();
         // The pane finds by name what the spawn's probe found, not what this
@@ -864,6 +876,16 @@ fn bounded_arguments(argv: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_is_named_to_its_programs_and_on_windows_its_terminal_too() {
+        let names: Vec<_> = pane_names("w1:p2").collect();
+        let mut expected = vec![("HIDE_PANE_ID".into(), "w1:p2".into())];
+        if cfg!(windows) {
+            expected.push(("TERM_SESSION_ID".into(), "w1:p2".into()));
+        }
+        assert_eq!(names, expected);
+    }
 
     /// A pane of an installation that names a folder finds that folder first
     /// on its `PATH`, ahead of the caller's or the one it starts from, whatever

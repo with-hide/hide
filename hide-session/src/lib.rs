@@ -1057,6 +1057,10 @@ enum LineResult {
     Ignore,
     Skip(SkipReason),
     Event(ConversationEvent),
+    /// A person's message whose record also holds the context a hook gave the
+    /// model with it: the message, and that context as the provider injected
+    /// it.
+    Given(ConversationEvent, ConversationEvent),
     /// A session-level record rather than a turn: the title the agent gave
     /// the conversation.
     Title(String),
@@ -1465,8 +1469,12 @@ fn parse_value(
             parsed.tool_steps.push((line_offset, at, steps));
         }
     }
-    match extract(value, &|| CommandReply::after(after, following)) {
-        LineResult::Ignore => {}
+    let (result, given) = match extract(value, &|| CommandReply::after(after, following)) {
+        LineResult::Given(event, given) => (LineResult::Event(event), Some(given)),
+        result => (result, None),
+    };
+    match result {
+        LineResult::Ignore | LineResult::Given(..) => {}
         LineResult::Held => {
             parsed.held_command = true;
             return true;
@@ -1488,8 +1496,10 @@ fn parse_value(
                 }
             }
             found.event(event.kind, event.at_unix_ms, &event.text, line_offset);
-            parsed.events.push(event);
-            parsed.event_offsets.push(line_offset);
+            for event in std::iter::once(event).chain(given) {
+                parsed.events.push(event);
+                parsed.event_offsets.push(line_offset);
+            }
         }
         LineResult::Title(title) => parsed.title = Some(title),
         LineResult::CustomTitle(title) => parsed.custom_title = Some(title),

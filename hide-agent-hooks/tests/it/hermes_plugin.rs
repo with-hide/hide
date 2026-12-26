@@ -1,0 +1,245 @@
+//! Hide's plugin for Hermes as the kit writes it, on every system: its
+//! callbacks run in Python by `tests/hermes-plugin/test_plugin.py` against a
+//! stand-in helper, with the failures a helper can have, and the real
+//! helper's answers for a conversation of the account's shared gateway.
+//!
+//! Python is required, not optional: the plugin is Python and a run without
+//! it proves nothing about it, so a missing one fails here.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use hide_agent_hooks::hermes_plugin::PLUGIN;
+
+fn crate_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The Python this machine runs, by its own path. Windows answers `python3`
+/// with a stub that opens its store when none is installed.
+fn python() -> String {
+    ["python3", "python"]
+        .into_iter()
+        .find_map(|name| {
+            let output = Command::new(name)
+                .args(["-c", "import sys; print(sys.executable)"])
+                .output()
+                .ok()?;
+            let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+            (output.status.success() && !path.is_empty()).then_some(path)
+        })
+        .expect("Python runs Hide's Hermes plugin test; install Python 3.11 or later")
+}
+
+/// A program at `helper` that runs the stand-in beside it.
+fn stand_in(helper: &Path, python: &str) {
+    let script = helper.with_file_name("stand_in.py");
+    std::fs::copy(crate_dir().join("tests/hermes-plugin/stand_in.py"), &script).unwrap();
+    #[cfg(unix)]
+    crate::stand_ins::program(
+        helper,
+        &format!("#!/bin/sh\nexec '{python}' '{}' \"$@\"\n", script.display()),
+    );
+    #[cfg(windows)]
+    std::fs::write(
+        helper,
+        format!("@\"{python}\" \"{}\" %*\r\n", script.display()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_plugin_gives_each_conversation_its_own_and_no_failure_of_hides_reaches_hermes() {
+    let python = python();
+    let dir = tempfile::tempdir().unwrap();
+    let home = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let helper = home.join("kit").join(if cfg!(windows) {
+        "hide-agent-hooks.cmd"
+    } else {
+        "hide-agent-hooks"
+    });
+    std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    stand_in(&helper, &python);
+    let folder = PLUGIN.config_directory(home.as_path());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("config.yaml"), "plugins:\n  enabled: []\n").unwrap();
+    PLUGIN
+        .install(home.as_path(), crate::hook_target(&helper))
+        .unwrap();
+    let module = PLUGIN.path(home.as_path(), None);
+    let route = std::fs::read_to_string(&module)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("ROUTE = ").map(str::to_owned))
+        .unwrap();
+
+    let output = Command::new(&python)
+        .arg(crate_dir().join("tests/hermes-plugin/test_plugin.py"))
+        .env("HIDE_TEST_PLUGIN", module.parent().unwrap())
+        .env("HIDE_TEST_HELPER", &helper)
+        .env("HIDE_TEST_ROUTE", route)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env(hide_platform::host::HOME_VARIABLE, &home)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// What the real helper answers the plugin: it asks the daemon which pane
+/// shows the conversation, and speaks for that one alone.
+#[cfg(unix)]
+mod answers {
+    use hide_agent_hooks::hermes_plugin::VERSION;
+    use serde_json::{Value, json};
+
+    use crate::plugin_helper::{Machine, Who};
+
+    fn ask(machine: &Machine, operation: &str, conversation: &'static str, more: Value) -> Value {
+        let mut input = json!({"session_id": conversation, "native_session": conversation,
+            "version": VERSION, "cwd": machine.home});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        machine.run_as("hermes", operation, &input, Who::Conversation(conversation))
+    }
+
+    #[test]
+    fn a_shown_conversation_gets_its_panes_guidance_memory_and_letters() {
+        let machine = Machine::new();
+        let start = ask(&machine, "start", "shown-1", json!({}));
+        assert!(!start["context"].as_str().unwrap().is_empty());
+        assert_eq!(start["pane"], "w1:p7");
+        let prompt = ask(
+            &machine,
+            "prompt",
+            "shown-1",
+            json!({"prompt": "Fix it", "first": true, "memory_first": true}),
+        );
+        assert_eq!(
+            prompt,
+            json!({"pane": "w1:p7", "letters": ["letter-1"], "memory_start": true,
+                "context": "MEMORY-SessionStart\nMEMORY-UserPromptSubmit\nLETTER-FOR-THIS-PANE"})
+        );
+        let late = ask(&machine, "letters", "shown-1", json!({}));
+        assert_eq!(late["letters"], json!(["letter-1"]));
+        let taken = ask(
+            &machine,
+            "confirm",
+            "shown-1",
+            json!({"letters": ["letter-1"]}),
+        );
+        assert_eq!(taken["confirmed"], json!(["letter-1"]));
+        let counted = ask(
+            &machine,
+            "subagents",
+            "shown-1",
+            json!({"working": 1, "done": 2}),
+        );
+        assert_eq!(counted["reported"], true);
+        // Only ever as the pane Hide found.
+        for caller in machine.callers() {
+            assert!(
+                ["shown-1 ", "shown-1 w1:p7"].contains(&caller.as_str()),
+                "{caller}"
+            );
+        }
+        let memory = "hook memory --event UserPromptSubmit --runtime hermes --session shown-1";
+        assert!(machine.calls().iter().any(|call| call == memory));
+    }
+
+    /// The chat in front of a pane names both, so the daemon hears from
+    /// inside the pane which conversation the pane shows.
+    #[test]
+    fn a_panes_chat_says_which_conversation_its_pane_shows() {
+        let machine = Machine::new();
+        let input =
+            json!({"session_id": "shown-1", "native_session": "shown-1", "version": VERSION});
+        let answer = machine.run_as("hermes", "session", &input, Who::Chat("shown-1"));
+        assert_eq!(answer["pane"], "w1:p7");
+        let said = format!("shown-1 {}", crate::plugin_helper::PANE);
+        assert_eq!(machine.callers()[0], said);
+    }
+
+    #[test]
+    fn a_conversation_no_pane_shows_gets_the_guards_of_its_project_and_nothing_else() {
+        let machine = Machine::new();
+        for (operation, more) in [
+            ("start", json!({})),
+            ("session", json!({})),
+            ("prompt", json!({"prompt": "Fix it", "first": true})),
+            ("letters", json!({})),
+            ("confirm", json!({"letters": ["letter-1"]})),
+            ("turn", json!({"turn": "working"})),
+            ("subagents", json!({"working": 1})),
+        ] {
+            assert_eq!(
+                ask(&machine, operation, "elsewhere", more),
+                json!({"pane": null}),
+                "{operation}"
+            );
+        }
+        assert!(
+            machine
+                .calls()
+                .iter()
+                .all(|call| call == "workspace bootstrap")
+        );
+        // A project with a protection on is guarded in any session.
+        let project = machine.guarded_project(".env");
+        for conversation in ["elsewhere", "shown-1"] {
+            let call = |tool: &str, path: &str| {
+                ask(
+                    &machine,
+                    "tool",
+                    conversation,
+                    json!({"tool": tool, "args": {"path": path}, "cwd": project}),
+                )
+            };
+            for tool in ["read_file", "write_file", "patch"] {
+                let answer = call(tool, ".env");
+                assert!(
+                    answer["deny"].is_string(),
+                    "{conversation} {tool}: {answer}"
+                );
+            }
+            assert_eq!(call("read_file", "a.txt").get("deny"), None);
+        }
+    }
+
+    #[test]
+    fn a_shell_call_that_opens_a_result_is_refused_in_the_pane_that_shows_it_alone() {
+        let machine = Machine::new();
+        let open = json!({"tool": "terminal", "command": "xdg-open out/shot.png",
+            "args": {"command": "xdg-open out/shot.png"}});
+        let refused = ask(&machine, "tool", "shown-1", open.clone());
+        assert!(
+            refused["deny"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("file open out/shot.png")),
+            "{refused}"
+        );
+        assert_eq!(
+            ask(&machine, "tool", "elsewhere", open),
+            json!({"pane": null})
+        );
+    }
+
+    #[test]
+    fn a_plugin_another_build_wrote_is_answered_with_nothing() {
+        let machine = Machine::new();
+        let answer = ask(
+            &machine,
+            "prompt",
+            "shown-1",
+            json!({"version": VERSION + 1}),
+        );
+        assert_eq!(answer, json!({}));
+        assert!(machine.calls().is_empty());
+    }
+}

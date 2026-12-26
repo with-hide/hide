@@ -19,6 +19,7 @@ mod folder_trust_contract;
 mod grok_cursor_hooks;
 mod guardrails;
 mod guidance_hook;
+mod hermes_plugin;
 mod hook_deadline;
 mod host_helper;
 mod letter_origin;

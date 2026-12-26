@@ -26,6 +26,7 @@ pub mod folder_trust;
 pub mod global_guard;
 pub mod guardrails;
 pub mod guidance;
+pub mod hermes_plugin;
 mod hook_log;
 pub mod hook_request;
 pub mod install;
@@ -47,6 +48,7 @@ pub mod runtime;
 mod stand_ins;
 pub mod state_folder;
 pub mod turn_letters;
+mod yaml_list;
 
 pub use counters::PaneCounters;
 pub use diagnosis::{

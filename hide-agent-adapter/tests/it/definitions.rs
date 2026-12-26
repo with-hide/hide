@@ -212,7 +212,7 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
         (AgentId::Pi, Hooks::Pi),
         (AgentId::Omp, Hooks::Omp),
         (AgentId::Antigravity, Hooks::Agy),
-        (AgentId::Hermes, Hooks::None),
+        (AgentId::Hermes, Hooks::Hermes),
         (AgentId::Cursor, Hooks::None),
     ];
     assert_eq!(

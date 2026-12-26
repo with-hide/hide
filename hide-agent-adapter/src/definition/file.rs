@@ -971,6 +971,7 @@ pub enum Hooks {
     Pi,
     Omp,
     Agy,
+    Hermes,
     /// No hook, no session reader: the state is read from the screen.
     None,
 }

@@ -13,15 +13,20 @@ use serde_json::{Value, json};
 use crate::stand_in_daemon::StandInDaemon;
 use crate::{programs, stand_ins};
 
-const PANE: &str = "w1:p1";
+pub(super) const PANE: &str = "w1:p1";
 
 /// Who runs the helper: the agent of a pane Hide manages, a Hide Bot seat's
 /// agent, which names no pane but carries the seat's reference (ADR 0068),
-/// or an agent outside both.
+/// an agent's shared background process for one of its conversations (ADR
+/// 0009), or an agent outside all three.
 #[derive(Clone, Copy)]
 pub(super) enum Who {
     Pane,
     Seat,
+    /// The conversation, from the agent's shared process.
+    Conversation(&'static str),
+    /// The conversation, from the chat in front of the pane.
+    Chat(&'static str),
     Outside,
 }
 
@@ -36,10 +41,16 @@ impl From<bool> for Who {
 /// the test's HOME and answers as Hide does for this pane.
 const FAKE_HIDE: &str = r#"#!/bin/sh
 echo "$@" >> "${HOME%/*}/hide-calls"
+echo "${HIDE_SESSION-} ${HIDE_PANE_ID-}" >> "${HOME%/*}/hide-callers"
 case "$1 $2" in
   "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0}}' ;;
   "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-  "workspace bootstrap") echo '{"ok":true}' ;;
+  "workspace bootstrap")
+    case "${HIDE_SESSION-none}" in
+      none) echo '{"ok":true}' ;;
+      shown*) echo '{"ok":true,"result":{"pane_id":"w1:p7"}}' ;;
+      *) echo '{"ok":true,"result":{"pane_id":null}}' ;;
+    esac ;;
   "hook status")
     { cat; echo; } >> "${HOME%/*}/status"
     if [ -f "${HOME%/*}/status-down" ]; then echo '{"ok":false,"reason":"hide_unavailable"}'; exit 2; fi
@@ -62,7 +73,6 @@ pub(super) struct Machine {
     _dir: tempfile::TempDir,
     pub(super) home: PathBuf,
     pub(super) helper: PathBuf,
-    calls: PathBuf,
 }
 
 impl Machine {
@@ -85,10 +95,25 @@ impl Machine {
         Self {
             daemon,
             _dir: dir,
-            calls: root.join("hide-calls"),
             home,
             helper,
         }
+    }
+
+    /// A project whose files named `path` no agent reads or writes.
+    pub(super) fn guarded_project(&self, path: &str) -> PathBuf {
+        let project = self.home.join("project");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
+        std::fs::write(
+            self.home.join(".hide/agent-hooks/guardrails.json"),
+            json!({"version": 1, "projects": [{"root": project, "base": null, "rules": {
+                "worktree_folder": false, "base_branch": false, "agent_merge": false,
+                "git_commands": false, "files": true, "paths": [path]}}]})
+            .to_string(),
+        )
+        .unwrap();
+        project
     }
 
     /// The hooks' records folder of the daemon this machine stands in for.
@@ -159,6 +184,14 @@ impl Machine {
             Who::Seat => {
                 command.env("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
             }
+            Who::Conversation(conversation) => {
+                command.env("HIDE_SESSION", conversation);
+            }
+            Who::Chat(conversation) => {
+                command
+                    .env("HIDE_PANE_ID", PANE)
+                    .env("HIDE_SESSION", conversation);
+            }
             Who::Outside => {}
         }
         // Every operation ends within its own deadline, which is what bounds this wait.
@@ -176,8 +209,17 @@ impl Machine {
         output.stdout
     }
 
-    fn calls(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.calls)
+    pub(super) fn calls(&self) -> Vec<String> {
+        self.lines("hide-calls")
+    }
+
+    /// Who asked each time: the conversation it named and the pane.
+    pub(super) fn callers(&self) -> Vec<String> {
+        self.lines("hide-callers")
+    }
+
+    fn lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.home.parent().unwrap().join(name))
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
@@ -394,17 +436,7 @@ fn a_result_handed_to_the_system_opener_is_refused_for_pi_and_omp() {
 #[test]
 fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
     let machine = Machine::new();
-    let project = machine.home.join("project");
-    std::fs::create_dir_all(project.join(".git")).unwrap();
-    std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
-    std::fs::write(
-        machine.home.join(".hide/agent-hooks/guardrails.json"),
-        json!({"version": 1, "projects": [{"root": project, "base": null, "rules": {
-            "worktree_folder": false, "base_branch": false, "agent_merge": false,
-            "git_commands": false, "files": true, "paths": [".env"]}}]})
-        .to_string(),
-    )
-    .unwrap();
+    let project = machine.guarded_project(".env");
     let env = project.join(".env");
     for (agent, tool, args) in [
         ("pi", "write", json!({"path": env})),

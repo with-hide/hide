@@ -1,5 +1,6 @@
 //! The script files Hide owns in an agent's own extension folder: the one
-//! extension Pi and omp share (`crate::pi_extension`), and the plugin an
+//! extension Pi and omp share (`crate::pi_extension`), Hermes's plugin
+//! (`crate::hermes_plugin`), and the plugin an
 //! earlier build wrote for OpenCode, which only the kit's one-time
 //! retirement still reads, to take it out ([`RetiredPlugin`]).
 //!
@@ -10,7 +11,8 @@
 //! and does nothing outside a pane Hide manages or once the helper is gone.
 //!
 //! The file is Hide's alone, so ownership is the file's first line:
-//! `// <marker>@<version> sha256=<hash of the rest>`. A file without it is
+//! `// <marker>@<version> sha256=<hash of the rest>`, the comment written as
+//! the file's language writes one ([`Language`]). A file without it is
 //! someone else's and is never touched; a file whose rest no longer hashes to
 //! it was edited by the operator, and stays until Reinstall. Hide never
 //! creates the agent's own folder: the extension folder is made only inside
@@ -24,22 +26,50 @@
 //!
 //! An agent's plugin can be more than one file (`Plugin`). They are judged,
 //! written and taken out together, so a pass never leaves one version's file
-//! beside another's.
+//! beside another's. An agent that loads only the plugins its settings name
+//! has Hide's name put in that list and taken out of it with the files
+//! ([`Listing`]), and nothing else there is touched.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::account::AccountAt;
 use crate::route::HookTarget;
+use crate::yaml_list::{self, ListAt};
 use hide_agent_adapter::PluginDialect;
 use sha2::{Digest, Sha256};
 
-/// The one placeholder every template carries: the helper's path, written as
-/// a JavaScript string.
+/// The placeholder of the helper's path, written as a JSON string, which is a
+/// string of JavaScript and of Python alike.
 const HELPER_PLACEHOLDER: &str = "__HIDE_HELPER__";
 
-/// The line of a template that names the helper.
-const HELPER_LINE_START: &str = "const HELPER = ";
+/// What a plugin's file is written in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Language {
+    JavaScript,
+    Python,
+    /// A manifest, which names no helper.
+    Yaml,
+}
+
+impl Language {
+    /// How a comment line starts.
+    const fn comment(self) -> &'static str {
+        match self {
+            Self::JavaScript => "// ",
+            Self::Python | Self::Yaml => "# ",
+        }
+    }
+
+    /// The line of a template that names the helper, around its name.
+    const fn helper_line(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::JavaScript => Some(("const HELPER = ", ";")),
+            Self::Python => Some(("HELPER = ", "")),
+            Self::Yaml => None,
+        }
+    }
+}
 
 /// One agent's script file: where it goes, the marker that proves it is
 /// Hide's, and the template it is made from.
@@ -49,6 +79,11 @@ pub struct PluginFile {
     pub agent: &'static str,
     /// What the agent calls the file: a plugin or an extension.
     pub noun: &'static str,
+    pub language: Language,
+    /// Hide's own folder inside the agent's that holds the file, for an agent
+    /// whose plugin is a folder. It carries the installation's mark in the
+    /// file's place, and its name is the plugin's (`__HIDE_NAME__`).
+    pub own_folder: Option<&'static str>,
     /// The marker's name on the file's first line.
     pub source_name: &'static str,
     /// Raised when the file's text changes.
@@ -71,6 +106,19 @@ pub struct PluginFile {
 #[derive(Debug)]
 pub struct Plugin {
     pub files: &'static [PluginFile],
+    /// Where the agent's settings name the plugins it loads, for an agent that
+    /// loads no other.
+    pub listing: Option<Listing>,
+}
+
+/// The lists of an agent's settings file its plugins are turned on and off
+/// in: YAML, in the agent's own folder. A name in `off` is off whatever `on`
+/// says; the agent's own command writes it there.
+#[derive(Clone, Copy, Debug)]
+pub struct Listing {
+    pub file: &'static str,
+    pub on: ListAt,
+    pub off: ListAt,
 }
 
 /// The plugin `dialect` names.
@@ -78,6 +126,7 @@ pub fn of(dialect: PluginDialect) -> &'static Plugin {
     match dialect {
         PluginDialect::Pi => &crate::pi_extension::PI_PLUGIN,
         PluginDialect::Omp => &crate::pi_extension::OMP_PLUGIN,
+        PluginDialect::Hermes => &crate::hermes_plugin::PLUGIN,
     }
 }
 
@@ -148,7 +197,10 @@ impl Plugin {
         self.entry().path(at, install)
     }
 
-    /// Judges the plugin by its worst file.
+    /// Judges the plugin by its worst file. Hide's files under a name the
+    /// agent's settings do not turn on are the operator's change, as an edit
+    /// is; settings the agent has not written yet leave nowhere to turn the
+    /// plugin on.
     pub fn observe<'a, 'h>(
         &self,
         at: impl Into<AccountAt<'h>>,
@@ -156,11 +208,96 @@ impl Plugin {
     ) -> PluginObserved {
         let at = at.into();
         let helper = helper.into();
-        self.files
+        let files = self
+            .files
             .iter()
             .map(|file| file.observe(at, helper))
             .max_by_key(PluginObserved::weight)
-            .expect("a plugin has a file")
+            .expect("a plugin has a file");
+        let Some(listing) = self.listing else {
+            return files;
+        };
+        match (self.listed(at, helper.install(), listing), files) {
+            (_, files @ (PluginObserved::ConfigAbsent | PluginObserved::Foreign(_))) => files,
+            (Err(reason), _) => PluginObserved::Unreadable(reason),
+            (Ok(None), _) => PluginObserved::ConfigAbsent,
+            (Ok(Some(false)), PluginObserved::Current | PluginObserved::Stale(_)) => {
+                PluginObserved::Edited
+            }
+            (Ok(Some(_)), files) => files,
+        }
+    }
+
+    /// The name the agent knows the plugin of installation `install` by.
+    fn name(&self, install: Option<&str>) -> String {
+        named(self.entry().own_folder.unwrap_or("hide"), install)
+    }
+
+    /// Whether the agent's settings turn the plugin on; `None` before the
+    /// agent has written any.
+    fn listed(
+        &self,
+        at: AccountAt<'_>,
+        install: Option<&str>,
+        listing: Listing,
+    ) -> Result<Option<bool>, String> {
+        let path = self.config_directory(at).join(listing.file);
+        let Some(text) = read_settings(&path)? else {
+            return Ok(None);
+        };
+        let name = self.name(install);
+        let holds = |list| {
+            yaml_list::holds(&text, list, &name).map_err(|why| format!("{}: {why}", path.display()))
+        };
+        Ok(Some(holds(listing.on)? && !holds(listing.off)?))
+    }
+
+    /// Turns the plugin on or off in the agent's settings. True when they
+    /// changed.
+    fn list(&self, at: AccountAt<'_>, install: Option<&str>, on: bool) -> Result<bool, String> {
+        let Some(listing) = self.listing else {
+            return Ok(false);
+        };
+        let path = self.config_directory(at).join(listing.file);
+        let Some(text) = read_settings(&path)? else {
+            return if on {
+                Err(format!(
+                    "{} does not exist; the {} is turned on once {} has made it",
+                    path.display(),
+                    self.noun(),
+                    self.agent()
+                ))
+            } else {
+                Ok(false)
+            };
+        };
+        let name = self.name(install);
+        let edited = if on {
+            yaml_list::remove(&text, listing.off, &name)
+                .and_then(|text| yaml_list::add(&text, listing.on, &name))
+        } else {
+            yaml_list::remove(&text, listing.on, &name)
+        }
+        .map_err(|why| format!("{}: {why}", path.display()))?;
+        if edited == text {
+            return Ok(false);
+        }
+        // A link to the settings stays one: the file it names is replaced.
+        let target = hide_platform::fs::identity::canonical(&path)
+            .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+        if read_settings(&path)?.as_deref() != Some(text.as_str()) {
+            return Err(format!(
+                "{} changed while Hide was editing it; retry",
+                path.display()
+            ));
+        }
+        hide_platform::fs::atomic::write_file(
+            &target,
+            edited.as_bytes(),
+            hide_platform::fs::Access::KeepOrPrivate,
+        )
+        .map(|_| true)
+        .map_err(|error| format!("{} could not be written: {error}", path.display()))
     }
 
     /// Writes this build's files once none of them refuses: a file Hide did
@@ -176,7 +313,9 @@ impl Plugin {
         for file in self.files {
             file.refusal(at, &file.observe(at, helper), helper.install())?;
         }
-        let mut changed = false;
+        // The settings first: files the settings do not turn on would read as
+        // the operator's change, and a name without its files loads nothing.
+        let mut changed = self.list(at, helper.install(), true)?;
         for file in self.files {
             changed |= file.install(at, helper)?;
         }
@@ -233,16 +372,32 @@ impl Plugin {
     /// Takes the installation `install`'s unedited files out, unless one of
     /// them is edited. True when a file went.
     fn remove_files(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<bool, String> {
+        let mut others = false;
         for file in self.files {
-            if file.owner(at, install)? == Owner::Edited {
-                return Ok(false);
+            match file.owner(at, install)? {
+                Owner::Edited => return Ok(false),
+                Owner::Other => others = true,
+                Owner::Absent | Owner::Hide => {}
             }
         }
-        let mut removed = false;
+        // Another plugin of the same name keeps its place in the settings.
+        let mut removed = !others && self.list(at, install, false)?;
         for file in self.files {
             removed |= file.remove(at, install)?;
         }
+        for file in self.files.iter().filter(|file| file.own_folder.is_some()) {
+            remove_if_empty(&file.folder(at, install))?;
+        }
         Ok(removed)
+    }
+}
+
+/// An agent's settings file, `None` when there is none.
+fn read_settings(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{} could not be read: {error}", path.display())),
     }
 }
 
@@ -302,15 +457,28 @@ impl PluginFile {
         )
     }
 
-    /// Where the installation `install` keeps this file: its name carries
-    /// the installation's mark.
+    /// The folder that holds the file: Hide's own in it, for an agent whose
+    /// plugin is a folder.
+    fn folder<'h>(&self, at: impl Into<AccountAt<'h>>, install: Option<&str>) -> PathBuf {
+        let scripts = self.scripts_directory(at);
+        match self.own_folder {
+            Some(own) => scripts.join(named(own, install)),
+            None => scripts,
+        }
+    }
+
+    /// Where the installation `install` keeps this file: its name, or its own
+    /// folder's, carries the installation's mark.
     pub fn path<'h>(&self, at: impl Into<AccountAt<'h>>, install: Option<&str>) -> PathBuf {
         self.scripts_directory(at).join(self.name(install))
     }
 
     /// The file's name inside the agent's folder, as a sentence names it.
     pub fn name(&self, install: Option<&str>) -> String {
-        named(self.file_name, install)
+        match self.own_folder {
+            Some(own) => format!("{}/{}", named(own, install), self.file_name),
+            None => named(self.file_name, install),
+        }
     }
 
     /// Whether the file at the app's name is an earlier build's of the
@@ -322,14 +490,18 @@ impl PluginFile {
             return true;
         };
         let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-        marker(self.source_name, first)
+        self.marker(first)
             .is_some_and(|(_, hash)| digest(body).eq_ignore_ascii_case(hash))
-            && helper_of(body).is_some_and(|found| Path::new(&found) == &**helper)
+            && (self.language.helper_line().is_none()
+                || self
+                    .helper_of(body)
+                    .is_some_and(|found| Path::new(&found) == &**helper))
     }
 
     fn body<'a>(&self, helper: impl Into<HookTarget<'a>>) -> String {
         let helper = helper.into();
-        // A JSON string is a JavaScript string literal, whatever the path holds.
+        // A JSON string is a string literal of JavaScript and of Python,
+        // whatever the path holds.
         let literal = serde_json::to_string(&helper.display().to_string())
             .expect("a string always serializes");
         // The constants go in first, so a placeholder's spelling inside the
@@ -356,7 +528,28 @@ impl PluginFile {
                     .expect("strings serialize"),
                 1,
             )
+            .replacen(
+                "__HIDE_NAME__",
+                &named(self.own_folder.unwrap_or("hide"), helper.install()),
+                1,
+            )
             .replacen(HELPER_PLACEHOLDER, &literal, 1)
+    }
+
+    /// The version and hash a first line states, when it is this file's
+    /// marker.
+    fn marker<'a>(&self, line: &'a str) -> Option<(u32, &'a str)> {
+        marker(self.language, self.source_name, line)
+    }
+
+    /// The helper path a body names.
+    fn helper_of(&self, body: &str) -> Option<String> {
+        let (before, after) = self.language.helper_line()?;
+        let literal = body
+            .lines()
+            .find_map(|line| line.strip_prefix(before))?
+            .strip_suffix(after)?;
+        serde_json::from_str(literal).ok()
     }
 
     /// The exact bytes Hide writes for `helper`.
@@ -364,7 +557,8 @@ impl PluginFile {
         let helper = helper.into();
         let body = self.body(helper);
         format!(
-            "// {}@{} sha256={}\n{body}",
+            "{}{}@{} sha256={}\n{body}",
+            self.language.comment(),
             self.source_name,
             self.version,
             digest(&body)
@@ -389,7 +583,7 @@ impl PluginFile {
             }
         };
         let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-        let Some((version, hash)) = marker(self.source_name, first) else {
+        let Some((version, hash)) = self.marker(first) else {
             return PluginObserved::Foreign(self.name(helper.install()));
         };
         if !digest(body).eq_ignore_ascii_case(hash) {
@@ -399,7 +593,7 @@ impl PluginFile {
             return PluginObserved::Current;
         }
         let what = self.noun;
-        PluginObserved::Stale(match helper_of(body) {
+        PluginObserved::Stale(match self.helper_of(body) {
             Some(found) if !Path::new(&found).exists() => {
                 format!("the {what} points at {found}, which is gone")
             }
@@ -456,12 +650,16 @@ impl PluginFile {
         if observed == PluginObserved::Current {
             return Ok(false);
         }
-        let folder = self.scripts_directory(at);
-        match std::fs::create_dir(&folder) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(format!("{} could not be made: {error}", folder.display()));
+        for folder in [
+            self.scripts_directory(at),
+            self.folder(at, helper.install()),
+        ] {
+            match std::fs::create_dir(&folder) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(format!("{} could not be made: {error}", folder.display()));
+                }
             }
         }
         hide_platform::fs::atomic::write_file(
@@ -474,35 +672,37 @@ impl PluginFile {
     }
 
     fn owner(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<Owner, String> {
-        owner(&self.path(at, install), self.source_name)
+        owner(&self.path(at, install), self.language, self.source_name)
     }
 
     /// Takes Hide's unedited file out; an edited one carries the operator's
     /// changes and stays, as does a file Hide did not write. True when a file
     /// went.
     fn remove(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<bool, String> {
-        remove_owned(&self.path(at, install), self.source_name)
+        remove_owned(&self.path(at, install), self.language, self.source_name)
     }
 }
 
 /// The version and hash a first line states, when it is the marker named
 /// `source_name`.
-fn marker<'a>(source_name: &str, line: &'a str) -> Option<(u32, &'a str)> {
-    let rest = line.strip_prefix("// ")?.strip_prefix(source_name)?;
+fn marker<'a>(language: Language, source_name: &str, line: &'a str) -> Option<(u32, &'a str)> {
+    let rest = line
+        .strip_prefix(language.comment())?
+        .strip_prefix(source_name)?;
     let (version, hash) = rest.strip_prefix('@')?.split_once(" sha256=")?;
     let valid = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
     valid.then_some((version.parse().ok()?, hash))
 }
 
 /// Whose the file at `path`, marked `source_name` when it is Hide's, is.
-fn owner(path: &Path, source_name: &str) -> Result<Owner, String> {
+fn owner(path: &Path, language: Language, source_name: &str) -> Result<Owner, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Owner::Absent),
         Err(error) => return Err(format!("{} could not be read: {error}", path.display())),
     };
     let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-    Ok(match marker(source_name, first) {
+    Ok(match marker(language, source_name, first) {
         Some((_, hash)) if digest(body).eq_ignore_ascii_case(hash) => Owner::Hide,
         Some(_) => Owner::Edited,
         None => Owner::Other,
@@ -511,8 +711,8 @@ fn owner(path: &Path, source_name: &str) -> Result<Owner, String> {
 
 /// Takes the file at `path` out when it is Hide's and unedited. True when it
 /// went.
-fn remove_owned(path: &Path, source_name: &str) -> Result<bool, String> {
-    if owner(path, source_name)? != Owner::Hide {
+fn remove_owned(path: &Path, language: Language, source_name: &str) -> Result<bool, String> {
+    if owner(path, language, source_name)? != Owner::Hide {
         return Ok(false);
     }
     std::fs::remove_file(path)
@@ -599,28 +799,28 @@ impl RetiredPlugin {
     /// file went.
     pub fn remove(&self, folder: &Path, install: Option<&str>) -> Result<bool, String> {
         for file in self.files {
-            if owner(&file.path(folder, install), file.source_name)? == Owner::Edited {
+            if owner(
+                &file.path(folder, install),
+                Language::JavaScript,
+                file.source_name,
+            )? == Owner::Edited
+            {
                 return Ok(false);
             }
         }
         let mut removed = false;
         for file in self.files {
-            removed |= remove_owned(&file.path(folder, install), file.source_name)?;
+            removed |= remove_owned(
+                &file.path(folder, install),
+                Language::JavaScript,
+                file.source_name,
+            )?;
         }
         for own in self.files.iter().filter_map(|file| file.own_folder) {
             remove_if_empty(&folder.join(named(own, install)))?;
         }
         Ok(removed)
     }
-}
-
-/// The helper path a file's body names.
-fn helper_of(body: &str) -> Option<String> {
-    let literal = body
-        .lines()
-        .find_map(|line| line.strip_prefix(HELPER_LINE_START))?
-        .strip_suffix(';')?;
-    serde_json::from_str(literal).ok()
 }
 
 #[cfg(test)]

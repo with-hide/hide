@@ -200,6 +200,7 @@ fn a_caller_that_speaks_for_a_conversation_asks_the_installation_of_its_entry() 
 [ "$HIDE_INSTALL $HIDE_SESSION" = "root:/entry one" ] || { echo '{"ok":false,"reason":"other_install"}'; exit; }
 case "$2" in
   letter_pull) echo '{"ok":true,"result":{"context":"THE-ENTRYS-OWN","ids":["l"],"remaining":0}}' ;;
+  bootstrap) echo '{"ok":true,"result":{"pane_id":"w1:p2"}}' ;;
   *) echo '{"ok":true,"result":{}}' ;;
 esac
 "#,
@@ -211,13 +212,7 @@ esac
     std::fs::write(&stale, "{}").unwrap();
     let mut command = Command::new(&helper);
     command
-        .args([
-            "hook",
-            "--runtime",
-            "claude-code",
-            "--event",
-            "UserPromptSubmit",
-        ])
+        .args(["hermes", "prompt"])
         .args(["--state-dir-b64", &encode(state.to_str().unwrap())])
         .args(["--install-b64", &encode("root:/entry")])
         .env(hide_platform::host::HOME_VARIABLE, root.path())
@@ -230,7 +225,8 @@ esac
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = OwnedChild::spawn(&mut command).unwrap();
-    let input = json!({"session_id": "one", "prompt": "hello"}).to_string();
+    let version = hide_agent_hooks::hermes_plugin::VERSION;
+    let input = json!({"session_id": "one", "prompt": "hello", "version": version}).to_string();
     child
         .take_stdin()
         .unwrap()

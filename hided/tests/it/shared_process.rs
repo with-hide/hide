@@ -152,7 +152,9 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         .await;
     assert_eq!(own, json!(pane), "a caller in its pane is the pane's");
 
+    // In a registered project's folder, by which a caller in no pane is judged.
     let mut server = playing(&exe, "server")
+        .current_dir(app.home.join("project"))
         .env("HOME", &app.home)
         .env("HIDE_STATE_DIR", &app.state)
         .env("HIDE_PROGRAM", app.program("hide"))
@@ -160,7 +162,12 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let holder = app.home.join(".hermes").join(&shared.process);
+    let accounts = hide_session::Accounts::new(&app.home);
+    let folder = accounts.resolved().find_map(|(known, account)| {
+        let state = account.path(hide_agent_adapter::AccountPath::State)?;
+        (known.adapter().id == agent.id).then(|| state.to_owned())
+    });
+    let holder = folder.unwrap().join(&shared.process);
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
     std::fs::write(holder, json!({ "pid": server.id() }).to_string()).unwrap();
 
@@ -181,11 +188,7 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     drop(asks);
     server.wait().unwrap();
     assert_eq!(shown, json!(pane), "the pane that shows the conversation");
-    // Judged by its folder, as any caller in no pane, which names no pane.
-    assert!(
-        unshown.is_null() || unshown["refused"].is_string(),
-        "no pane shows it: {unshown}"
-    );
+    assert_eq!(unshown, Value::Null, "the project's, and no pane's");
     // What a terminal outside Hide may run, an agent's program may not, though
     // it runs in no pane.
     assert!(app.hide(&["bot", "list"]).status().unwrap().success());
