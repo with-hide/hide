@@ -447,6 +447,16 @@ fn profile_start(
 ) -> Result<ProfileStart, Refusal> {
     let agent = label(kind);
     let refused = |code, detail: String| Refusal { code, detail };
+    // A session of a copy whose file only its machine holds, or none does any
+    // more: with no file here nothing says how the copy is started.
+    if id.copy().is_some() && hide_agent_adapter::started_copy(kind).is_none() {
+        return Err(refused(
+            PROFILE_GONE,
+            format!(
+                "{name} was not started: this computer has no file for it in ~/.hide/agents; put the file there and start it again"
+            ),
+        ));
+    }
     let node = node.ok_or_else(|| {
         refused(
             PROFILE_UNANSWERED,

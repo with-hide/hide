@@ -20,7 +20,7 @@
 //! ([`remove`]) and its 되돌리기 moves it back ([`restore`]).
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use hide_agent_adapter::definition::{
     Catalog, Definition, MAX_FILE_BYTES, MAX_USER_FILES, Source, UserFile,
@@ -203,14 +203,27 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
         .map_err(|error| format!("{} -> {}: {error}", from.display(), to.display()))
 }
 
-fn files(folder: &Path) -> Result<Vec<UserFile>, String> {
+/// The files of `home`'s folder whose text [`definitions`] reads, for a
+/// caller that asks whether they moved.
+pub fn files_read(home: &Path) -> Result<Vec<PathBuf>, String> {
+    let folder = crate::layout::agent_definitions(home);
+    Ok(names(&folder)?
+        .into_iter()
+        .take(MAX_USER_FILES)
+        .filter(|(_, spelled)| *spelled)
+        .map(|(name, _)| folder.join(name))
+        .collect())
+}
+
+/// Each `.toml` file directly in `folder`, in name order, by the name it is
+/// shown with, and whether that name is the file's own (UTF-8) or a lossy
+/// spelling of it.
+fn names(folder: &Path) -> Result<Vec<(String, bool)>, String> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{}: {error}", folder.display())),
     };
-    // Each `.toml` file by the name it is shown with, and whether that name
-    // is the file's own (UTF-8) or a lossy spelling of it.
     let mut names = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -224,7 +237,11 @@ fn files(folder: &Path) -> Result<Vec<UserFile>, String> {
         }
     }
     names.sort();
-    Ok(names
+    Ok(names)
+}
+
+fn files(folder: &Path) -> Result<Vec<UserFile>, String> {
+    Ok(names(folder)?
         .into_iter()
         .enumerate()
         .map(|(index, (name, spelled))| {

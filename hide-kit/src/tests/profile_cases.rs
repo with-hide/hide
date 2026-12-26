@@ -20,6 +20,7 @@ fn with_profiles(fixture: &mut Fixture, live: &[&Profile], going: &[&Profile]) {
     fixture.target.profiles = Some(crate::ProfileSource::fixed(KitProfiles {
         live: live.iter().map(|profile| (*profile).clone()).collect(),
         going: going.iter().map(|profile| (*profile).clone()).collect(),
+        copies_unread: false,
     }));
 }
 
@@ -447,6 +448,7 @@ impl ProfileFile {
         *self.0.lock().unwrap() = KitProfiles {
             live: live.iter().map(|profile| (*profile).clone()).collect(),
             going: going.iter().map(|profile| (*profile).clone()).collect(),
+            copies_unread: false,
         };
     }
 
@@ -1108,8 +1110,54 @@ fn a_copy_gets_its_hook_by_its_own_program_and_folder_whatever_the_copied_agent_
     );
     assert!(hide_hooks(&folder.join("settings.json")) > 0);
 
+    // A definition folder that cannot be read says nothing of the copy.
+    fixture.target.profiles = Some(crate::ProfileSource::fixed(KitProfiles {
+        copies_unread: true,
+        ..Default::default()
+    }));
+    apply(&fixture.target, &Scope::automatic());
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+
     with_profiles(&mut fixture, &[], &[]);
     apply(&fixture.target, &Scope::automatic());
     assert_eq!(hide_hooks(&folder.join("settings.json")), 0);
     assert_eq!(recorded_targets(&fixture), Value::Null);
+}
+
+/// Codex trusts a hook only once its program was asked to, and a copy's
+/// account is trusted by the copy's program, with no Codex on the machine.
+#[test]
+fn a_copy_of_codex_has_its_hook_trusted_by_its_own_program() {
+    let mut fixture = Fixture::new();
+    let folder = fixture.home().join(".mine");
+    hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    let copy = Profile {
+        id: ProfileId::of_copy("mine"),
+        name: "mine".to_owned(),
+        account: Some(AccountRef::Folder(folder.display().to_string())),
+        program: Some("mine".to_owned()),
+        version: 1,
+        ..Profile::builtin_default("codex")
+    };
+    with_profiles(&mut fixture, &[&copy], &[]);
+    let answers = trust_codex();
+    let file = program_file(&fixture.programs(), "mine");
+    #[cfg(unix)]
+    program(
+        &file,
+        &format!("#!/bin/sh\nexec '{}' \"$@\"\n", answers.display()),
+    );
+    #[cfg(windows)]
+    {
+        std::fs::create_dir_all(fixture.programs()).unwrap();
+        std::fs::write(&file, format!("@call \"{}\" %*\r\n", answers.display())).unwrap();
+    }
+
+    let put = apply(&fixture.target, &Scope::automatic());
+
+    assert_eq!(
+        hook_state(&put.profiles, &copy.id.0),
+        ComponentState::Installed
+    );
+    assert_eq!(trust_writes(&folder), 1);
 }

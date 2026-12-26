@@ -185,7 +185,11 @@ impl Definition {
                 .is_some_and(|rule| rule.by == By::Folder);
         Some(if !moves {
             CopyStart::BaseUnsupported
-        } else if self.home == base.home {
+        } else if self.home.as_deref().is_none_or(|own| {
+            base.home
+                .as_deref()
+                .is_some_and(|its| same_folder(own, its))
+        }) {
             CopyStart::NoFolder
         } else {
             CopyStart::Starts
@@ -220,6 +224,17 @@ impl Definition {
             version: 0,
         })
     }
+}
+
+/// Whether two folders of a home are one, by what they are spelled. Case is
+/// passed over on every system, as macOS and Windows find a folder: the same
+/// file then says the same on each.
+fn same_folder(one: &[String], other: &[String]) -> bool {
+    one.len() == other.len()
+        && one
+            .iter()
+            .zip(other)
+            .all(|(one, other)| one.eq_ignore_ascii_case(other))
 }
 
 /// Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`]).
@@ -605,9 +620,13 @@ fn based_on(
     // Hide's hook goes into the folder a copy names, so it is never another
     // agent's own; the copied agent's is the copy's when it names none.
     if let Some(home) = &file.home
-        && let Some(owner) = builtins()
-            .iter()
-            .find(|other| other.id != builtin.id && other.home.as_ref() == Some(home))
+        && let Some(owner) = builtins().iter().find(|other| {
+            other.id != builtin.id
+                && other
+                    .home
+                    .as_deref()
+                    .is_some_and(|its| same_folder(home, its))
+        })
     {
         return Err(format!(
             "{name}: home ~/{} is {}'s own folder; name the folder {} keeps its own files in, or remove home",
@@ -764,13 +783,17 @@ impl Claims {
             return Err(format!("{file}: package {package} is taken by {owner}"));
         }
         if let Some(folder) = definition.own_folder() {
-            if let Some(owner) = self.folders.get(folder) {
+            let key: Vec<String> = folder
+                .iter()
+                .map(|part| part.to_ascii_lowercase())
+                .collect();
+            if let Some(owner) = self.folders.get(&key) {
                 return Err(format!(
                     "{file}: home ~/{} is taken by {owner}; each agent needs a folder of its own",
                     folder.join("/")
                 ));
             }
-            self.folders.insert(folder.to_vec(), definition.id.clone());
+            self.folders.insert(key, definition.id.clone());
         }
         for name in names {
             self.names.insert(name.clone(), definition.id.clone());

@@ -628,17 +628,31 @@ fn a_bot_seat_takes_the_profile_its_machine_answered_as_a_pane_s_start_does() {
     );
 }
 
-/// A machine without a copy's file has no profile for it: its start names
-/// the file to put there, and never a profile to choose instead.
+/// A copy's file has to be on this computer and on the machine that runs the
+/// pane: its start names the one that has none, and never a profile to
+/// choose instead.
 #[test]
-fn a_copy_its_machine_has_no_file_for_is_refused_by_the_file_to_put_there() {
+fn a_copy_with_no_file_here_or_on_its_machine_is_refused_by_the_file_to_put_there() {
+    let _tables = crate::test_tables::own();
     let request = Request::new("pi", Some((ProfileId::of_copy("mine"), "Mine".to_owned())));
     assert_eq!(request.kind(), "mine");
-    let node = Node::answering(Ok(serde_json::to_value(ProfileLaunch::Gone).unwrap()));
-    let refusal = resolve(Some(&node), &request).unwrap_err();
-    assert_eq!(refusal.code, PROFILE_GONE);
-    assert!(
-        refusal.detail.contains("~/.hide/agents") && !refusal.detail.contains("--profile"),
-        "{refusal:?}"
-    );
+    let refusal = || {
+        let node = Node::answering(Ok(serde_json::to_value(ProfileLaunch::Gone).unwrap()));
+        let refusal = resolve(Some(&node), &request).unwrap_err();
+        assert_eq!(refusal.code, PROFILE_GONE);
+        assert!(
+            refusal.detail.contains("~/.hide/agents") && !refusal.detail.contains("--profile"),
+            "{refusal:?}"
+        );
+        refusal.detail
+    };
+    assert!(refusal().contains("this computer has no file"));
+    let read = hide_agent_adapter::definition::Catalog::read(vec![
+        hide_agent_adapter::definition::UserFile::Text {
+            name: "mine.toml".to_owned(),
+            text: "schema = 1\nid = \"mine\"\nname = \"Mine\"\nbased_on = \"pi\"\nexecutables = [\"mine\"]\nhome = \"~/.mine\"\n".to_owned(),
+        },
+    ]);
+    hide_agent_adapter::replace_copies(&read.definitions);
+    assert!(refusal().contains("the machine that runs its pane has no file"));
 }

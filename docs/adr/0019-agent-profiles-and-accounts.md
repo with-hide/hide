@@ -142,6 +142,7 @@ A list that cannot be read keeps the last one, marked `unreadable`, and why goes
 A copy of a built-in agent whose definition file names a folder of its own (`based_on` and `home`, [ADR 0018](0018-agent-definition-files.md#agent-definition-files)) runs as one profile of the copied agent: the folder is its account and its first program runs in the agent's place (`Definition::profile`; mission-187).
 From there it takes the way every profile takes: its folder's variable and program on a start, its sessions, its sign-in, its model list, its usage and Hide's pieces are the profile's, so nothing beside the definition describes it.
 The node makes that profile from the machine's own `~/.hide/agents` each time it answers for profiles (`copies` in `hide-host/src/profiles.rs`) and writes it nowhere, so it cannot fall behind the file: its `version` is a digest of what it says, and a start whose file was edited while it started is refused as any changed profile's is.
+A folder that cannot be read takes away its copies alone: the machine's own profiles are listed, changed and installed as ever, a kit pass leaves the copies' accounts as they are, a call that names a copy says why, and the log has the reason (`copies_read`).
 Its id names the copy (`ProfileId::of_copy`, `file-<id>`; one the operator adds is `p-…`), which is how every reader tells it: the core lists it under the copy's kind, never among the copied agent's profiles, their defaults, a project's choice, Hide AI's order, Settings › Agents or a settings copy.
 A start of the copy names that profile whatever else it names, and a profile that is a copy's starts the copy, so a session the lists show as the copied agent's comes back as the copy it ran in (`launch::Request::new`).
 It has no permission to choose in Settings › Agents, so it starts asking, as an agent a definition file adds does (`agent_permission::of`).
@@ -156,7 +157,7 @@ Each machine reads its own folder, so the copy is on the machines that hold its 
 | The file is on | This computer | The device |
 | --- | --- | --- |
 | both | started by name | started by name |
-| this computer only | started by name | not in the start list there; `hide agent spawn --kind <id> --device` is refused and says the file is not there; a pane where its program was typed is still named by this computer's file |
+| this computer only | started by name | not in the start list there; `hide agent spawn --kind <id> --device` is refused and says the file is not there; a pane where its program was typed is still named by this computer's file, but its conversation is looked for in the copied agent's own folder on the device, so it is not read until the file is there too |
 | the device only | not known | not in the start list, since this computer's files name the agents; its program typed in a pane there reads as the copied agent, whose hook in its folder reports it |
 
 A file taken away while its agent runs ends nothing (checked on omo, 2026-12-26): the program goes on in its pane under the name it had, Hide's hook leaves its folder on the pass the next read of the folder queues, and from then Hide reads nothing of that pane's session.

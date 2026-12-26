@@ -856,10 +856,15 @@ fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies
             copy_of(base, "mine", "home = \"~/.mine/agent\"\n"),
             copy_of(base, "plain", ""),
             copy_of(base, "same", &format!("home = \"{theirs}\"\n")),
+            copy_of(
+                base,
+                "cased",
+                &format!("home = \"{}\"\n", theirs.to_ascii_uppercase()),
+            ),
         ]);
         assert!(read.rejected.is_empty(), "{base}: {:?}", read.rejected);
         let find = |id: &str| read.definitions.iter().find(|one| one.id == id).unwrap();
-        for id in ["plain", "same"] {
+        for id in ["plain", "same", "cased"] {
             assert_eq!(find(id).copy_start(), Some(CopyStart::NoFolder), "{base}");
             assert_eq!(find(id).profile(home), None, "{base}");
         }
@@ -905,7 +910,7 @@ fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies
 fn a_copys_folder_is_no_other_agents() {
     let read = Catalog::read(vec![
         copy_of("pi", "first", "home = \"~/.shared\"\n"),
-        copy_of("pi", "second", "home = \"~/.shared\"\n"),
+        copy_of("pi", "second", "home = \"~/.Shared\"\n"),
         copy_of("pi", "third", "home = \"~/.claude\"\n"),
     ]);
     let reasons: Vec<&str> = read
@@ -916,7 +921,7 @@ fn a_copys_folder_is_no_other_agents() {
     assert_eq!(
         reasons,
         [
-            "second.toml: home ~/.shared is taken by first; each agent needs a folder of its own",
+            "second.toml: home ~/.Shared is taken by first; each agent needs a folder of its own",
             "third.toml: home ~/.claude is Claude Code's own folder; name the folder third keeps its own files in, or remove home",
         ]
     );

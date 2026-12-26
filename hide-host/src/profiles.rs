@@ -174,7 +174,7 @@ pub fn list(env: &Env, values: bool) -> HostResult<ProfileList> {
     let place = place(env)?;
     let judged = judge(env, None);
     let file = read(&place.file)?;
-    listed(&place.home, &file, judged, values)
+    Ok(listed(&place.home, &file, judged, values))
 }
 
 /// Applies `op` to the profiles of the version `expected_version`, then
@@ -204,7 +204,7 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
             return Ok(ProfileApplied {
                 refused: Some(refused),
                 added: None,
-                list: listed(&place.home, &file, judge(env, None), false)?,
+                list: listed(&place.home, &file, judge(env, None), false),
             });
         }
     };
@@ -213,7 +213,7 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
     Ok(ProfileApplied {
         refused: None,
         added: changed.added,
-        list: listed(&place.home, &file, judged, false)?,
+        list: listed(&place.home, &file, judged, false),
     })
 }
 
@@ -234,7 +234,7 @@ pub fn install(env: &Env, id: ProfileId) -> HostResult<ProfileList> {
     }
     let judged = judge(env, Some(BTreeSet::from([id])));
     let file = settle(&place.file, &judged)?;
-    listed(&place.home, &file, judged, false)
+    Ok(listed(&place.home, &file, judged, false))
 }
 
 /// How a start of `kind` with the profile `id` runs on this machine (PRD
@@ -520,10 +520,11 @@ pub(crate) fn source(env: &Env) -> Option<ProfileSource> {
     Some(ProfileSource::new(move || {
         let mut profiles = kit_profiles(&read(&place.file).map_err(|error| error.message)?);
         // A folder that cannot be read says nothing of its copies, so the
-        // pass leaves every account as it is.
-        profiles
-            .live
-            .extend(copies(&place.home).map_err(|error| error.message)?);
+        // pass leaves their accounts as they are, and only theirs.
+        match copies_read(&place.home) {
+            Some(copies) => profiles.live.extend(copies),
+            None => profiles.copies_unread = true,
+        }
         Ok(profiles)
     }))
 }
@@ -590,11 +591,7 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
                     .map(|stored| stored.profile)
                     .collect()
             });
-            // A folder that cannot be read leaves out its copies alone.
-            match copies(home) {
-                Ok(copies) => profiles.extend(copies),
-                Err(error) => log("profiles.definitions_unread", &error.message),
-            }
+            profiles.extend(copies_read(home).unwrap_or_default());
             hide_session::Accounts::new(home).with_profiles(&profiles)
         }
         Err(error) => {
@@ -625,20 +622,8 @@ struct KeptAccounts {
 /// Each definition file of `home`'s folder as a look at it finds it, the
 /// folder itself where it cannot be listed: what [`copies`] is made from.
 fn definitions_seen(home: &Path) -> Vec<(PathBuf, hide_session::stamp::Seen)> {
-    let folder = hide_kit::layout::agent_definitions(home);
-    let mut files: Vec<PathBuf> = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "toml")
-            })
-            .collect(),
-        Err(_) => vec![folder],
-    };
-    files.sort();
-    files
+    hide_kit::agent_definitions::files_read(home)
+        .unwrap_or_else(|_| vec![hide_kit::layout::agent_definitions(home)])
         .into_iter()
         .map(|path| {
             let seen = hide_session::stamp::seen_at(&path);
@@ -703,6 +688,15 @@ fn copies(home: &Path) -> HostResult<Vec<Profile>> {
             }
         })
         .collect())
+}
+
+/// [`copies`] for an answer about every profile of the machine: a folder
+/// that cannot be read leaves out its copies alone, `None`, and the log says
+/// why. A call that names one copy is told instead ([`read_for`]).
+fn copies_read(home: &Path) -> Option<Vec<Profile>> {
+    copies(home)
+        .inspect_err(|error| log("profiles.definitions_unread", &error.message))
+        .ok()
 }
 
 /// What the kit found for the profiles.
@@ -782,6 +776,7 @@ fn kit_profiles(file: &File) -> KitProfiles {
             .into_iter()
             .map(|stored| stored.profile.clone())
             .collect(),
+        copies_unread: false,
     }
 }
 
@@ -884,8 +879,9 @@ pub fn usage_account(
 }
 
 /// The machine's profiles as a list says them: the file's, then its copies'.
-fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> HostResult<ProfileList> {
-    let copies: Vec<Stored> = copies(home)?
+fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList {
+    let copies: Vec<Stored> = copies_read(home)
+        .unwrap_or_default()
         .into_iter()
         .map(|profile| Stored {
             profile,
@@ -935,12 +931,12 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> HostResult<
             }
         })
         .collect();
-    Ok(ProfileList {
+    ProfileList {
         version: file.version,
         profiles,
         defaults: file.defaults.clone(),
         unjudged: judged.unjudged,
-    })
+    }
 }
 
 /// A file after a change, and what the change needs of the kit.
@@ -1848,6 +1844,47 @@ mod tests {
         assert_eq!(
             launch_beside(&node.env, "grok", &id, Some(&own)).unwrap(),
             ProfileLaunch::Gone
+        );
+    }
+
+    /// A definition folder that cannot be read takes away its copies alone:
+    /// the machine's own profiles are listed, changed and handed to the kit
+    /// as ever, and only a call that names a copy says why it cannot.
+    #[test]
+    fn an_unreadable_definition_folder_leaves_the_machines_own_profiles_as_they_are() {
+        let node = Node::new();
+        let folder_file = hide_kit::layout::agent_definitions(node.home());
+        std::fs::create_dir_all(folder_file.parent().unwrap()).unwrap();
+        // A file in the folder's place cannot be listed on any system.
+        std::fs::write(&folder_file, "").unwrap();
+
+        let added = node.apply(add_with(
+            "claude-code",
+            "work",
+            folder("~/accounts/work/"),
+            &[],
+            false,
+        ));
+        assert_eq!(added.refused, None);
+        let id = added.added.unwrap();
+        for list in [added.list, node.list(false)] {
+            assert_eq!(list.profiles.len(), 1);
+            assert_eq!(list.profiles[0].id, id);
+        }
+        let place = place(&node.env).unwrap();
+        let session = node.home().join("accounts/work/projects/x/y.jsonl");
+        assert!(
+            session_accounts(node.env.state.as_deref(), &place.home)
+                .account_of(hide_session::Agent::ClaudeCode, &session)
+                .is_some()
+        );
+        let own = package(&node);
+        let named = launch_beside(&node.env, "grok", &ProfileId::of_copy("mine"), Some(&own));
+        assert!(
+            named
+                .unwrap_err()
+                .message
+                .contains("definition folder could not be read")
         );
     }
 

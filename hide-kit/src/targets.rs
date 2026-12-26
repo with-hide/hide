@@ -143,6 +143,9 @@ pub struct KitProfiles {
     /// The profiles being removed: their accounts lose Hide's pieces once no
     /// profile in use refers to them.
     pub going: Vec<Profile>,
+    /// The machine's agent definition folder could not be read, so `live`
+    /// says nothing of its copies: a pass leaves their accounts as they are.
+    pub copies_unread: bool,
 }
 
 /// One profile after a pass or a read.
@@ -1256,6 +1259,9 @@ fn pass(
             // A retired agent's targets are the retirement pass's
             // (`retired_agents::retire`), which every full pass runs.
             if wanted.contains_key(&key) || crate::retired_agents::is_retired(&gone.agent) {
+                continue;
+            }
+            if profiles.copies_unread && gone.refs.iter().any(|id| id.copy().is_some()) {
                 continue;
             }
             match release(target, record, &key, &gone, &kept) {

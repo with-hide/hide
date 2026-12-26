@@ -98,7 +98,8 @@ What works differently from other agents:
 - **Past omo sessions and token usage are listed under Pi.** Resuming one starts omo.
 - **Commands omo runs show as `eval` cards.** omo runs them from a script, so the conversation has the script and not one card per command. hide's protections still check each command.
 
-The same file works for any other program built on Claude Code, Codex, Grok or Pi: change the names, the program, and `home` to the folder the program keeps its own files in.
+A program built on Claude Code, Codex, Grok or Pi is added the same way with the first six lines alone: put its own names and program in them, the agent it is built on in `based_on` (`claude-code`, `codex`, `grok` or `pi`), and the folder it keeps its own files in in `home`.
+Leave the `[screen]` part out: those lines read omo's screen, and without them hide reads the program's screen as it reads the agent it is built on.
 
 This was checked with omo 5.1.193 and 5.1.194 on macOS. Windows and Linux use the same file and have not been tried yet.
 The older omo, a plugin for OpenCode (`oh-my-opencode`), is not covered: hide does not run OpenCode.
