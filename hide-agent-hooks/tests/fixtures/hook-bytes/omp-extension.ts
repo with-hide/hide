@@ -1,4 +1,4 @@
-// hide-extension@17 sha256=ab7e2f8926f7e80625ba6910d6b30c2ea7aee5781b87e939f5f935b3d87d9d35
+// hide-extension@18 sha256=511dfe49eabfbd59ceed077ffb07f93c7995fc82d2a83a177808bf1269eeaf93
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "omp";
-const VERSION = 17;
+const VERSION = 18;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -517,12 +517,14 @@ function handoverOpen(state) {
  * The letters due while the pane's agent works, added to the tool's result so the agent reads them before its next
  * step (PRD letters-to-busy-agents D-02); confirmed as a prompt's letters are, once the host has written the result
  * with Hide's text still in it and then the reply that follows (`message_end` can still replace the result itself).
- * Only the pane's own agent asks, at every tool result (a `--now` letter goes at the next one, D-05), except while
- * letters it handed over still wait for their receipt: those are not added twice, and the receipt comes with the
- * reply, before the next result.
+ * Only the pane's own agent asks, at the result of every tool call its model made (a `--now` letter goes at the next
+ * one, D-05), except while letters it handed over still wait for their receipt: those are not added twice, and the
+ * receipt comes with the reply, before the next result. A tool that calls other tools itself, as a script tool does,
+ * brings their results here too: such a result goes to the script, not into the conversation, so it takes no letter,
+ * and the script's own result does.
  */
 async function onToolResult(state, event, ctx) {
-  if (!root(ctx) || typeof event?.toolCallId !== "string") return undefined;
+  if (!root(ctx) || !state.called.has(event?.toolCallId)) return undefined;
   const session = sessionFile(ctx);
   if (!session) return undefined;
   if (handoverOpen(state)) return undefined;
@@ -565,7 +567,10 @@ function onMessageEnd(state, event, ctx) {
     }
     return;
   }
-  if (message?.role !== "assistant" || state.written.length === 0) return;
+  if (message?.role !== "assistant") return;
+  const parts = Array.isArray(message.content) ? message.content : [];
+  state.called = new Set(parts.filter((part) => part?.type === "toolCall" && typeof part.id === "string").map((part) => part.id));
+  if (state.written.length === 0) return;
   // The host wrote the prompt and Hide's message before the reply: only now are the letters received.
   const written = state.written;
   state.written = [];
@@ -676,6 +681,8 @@ export default function hide(pi) {
     memoryStarted: new Set(),
     pending: new Map(),
     written: [],
+    // The tool calls in the model's last message, whose results are messages of the conversation.
+    called: new Set(),
     confirmed: new Set(),
     confirming: new Set(),
     published: null,
