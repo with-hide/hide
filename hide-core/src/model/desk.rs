@@ -3277,8 +3277,9 @@ pub struct DeskThreadPull {
 /// commands and watches, each counted whole and named oldest first, no more
 /// than it counts; the ones counted and not named are a row's `외 n개`. A
 /// thread's agent's comes from its record, the starts no end named since
-/// (`runtime/desk/record.rs`); an agent whose record marks no background
-/// work has none. Absent while empty.
+/// (`runtime/desk/record.rs`), and the subagents its running turn waits on
+/// from that turn's calls (`runtime/desk/seat.rs`); an agent that says
+/// neither has none. Absent while empty.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskRunningWork {
