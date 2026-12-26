@@ -1447,6 +1447,20 @@ fn the_scripts_tools_read_as_their_actions() {
     ] {
         assert_eq!(omp(tool, args), Some(Action::UnreadWrite), "{tool}");
     }
+    // `eval` of omp 19.4.11 and omo 5.1.193 runs its text inline in the
+    // language it names; a call that lists or stops cells has no text.
+    for (language, run) in [
+        (Some("py"), "python3 -c"),
+        (Some("js"), "node -e"),
+        (Some("rb"), "ruby -e"),
+        (Some("jl"), "julia -e"),
+        (None, "node -e"),
+    ] {
+        let args = serde_json::json!({"language": language, "code": "f('.env')"});
+        let inline = format!("{run} {}", Syntax::Posix.single_quoted("f('.env')"));
+        assert_eq!(omp("eval", args), Some(posix(&inline)), "{language:?}");
+    }
+    assert_eq!(omp("eval", serde_json::json!({"action": "list"})), None);
     // Hermes 1.1.1's `patch`: one file by its path, or a patch text whose
     // file lines it reads loosely.
     let patch =
@@ -1478,6 +1492,153 @@ fn the_scripts_tools_read_as_their_actions() {
         payload::action(HookDialect::ClaudeCode, "Edit", &claude),
         None
     );
+}
+
+/// Hermes 1.1.1's tools beside its terminal and its file tools that run a
+/// text, type one, or name a file, each read as the plainest call that does
+/// the same.
+#[test]
+fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_same() {
+    let hermes =
+        |tool: &str, args: serde_json::Value| payload::action(HookDialect::Hermes, tool, &args);
+    let write = |path: &str| Some(Action::Write(vec![path.into()]));
+    let read = |path: &str| Some(Action::Read(vec![path.into()]));
+    for (tool, args, expected) in [
+        (
+            "execute_code",
+            serde_json::json!({"code": "print('a b')\nx = 1"}),
+            Some(posix("python3 -c 'print('\\''a b'\\'')\nx = 1'")),
+        ),
+        (
+            "browser_exec",
+            serde_json::json!({"code": "goto(url)", "session": "s"}),
+            Some(posix("python3 -c 'goto(url)'")),
+        ),
+        ("execute_code", serde_json::json!({"reset": true}), None),
+        (
+            "process_manage",
+            serde_json::json!({"action": "submit", "session_id": "p", "data": "git push"}),
+            Some(posix("git push")),
+        ),
+        (
+            "process_manage",
+            serde_json::json!({"action": "write", "session_id": "p", "data": "cat .env"}),
+            Some(posix("cat .env")),
+        ),
+        (
+            "process_manage",
+            serde_json::json!({"action": "handoff", "session_id": "p", "data": "git push"}),
+            None,
+        ),
+        (
+            "text_to_speech",
+            serde_json::json!({"text": "x", "output_path": "out/a.mp3"}),
+            write("out/a.mp3"),
+        ),
+        ("text_to_speech", serde_json::json!({"text": ".env"}), None),
+        (
+            "vision_analyze",
+            serde_json::json!({"image_url": "shots/a.png", "question": "?"}),
+            read("shots/a.png"),
+        ),
+        (
+            "video_analyze",
+            serde_json::json!({"video_url": "file:///r/a.mp4", "question": "?"}),
+            read("/r/a.mp4"),
+        ),
+        (
+            "vision_analyze",
+            serde_json::json!({"image_url": "https://example.invalid/.env"}),
+            None,
+        ),
+        (
+            "vision_analyze",
+            serde_json::json!({"image_url": "data:image/png;base64,AAAA"}),
+            None,
+        ),
+    ] {
+        assert_eq!(hermes(tool, args.clone()), expected, "{tool} {args}");
+    }
+    // A tool is decided on once: judged, or in the list of those that are not.
+    let judged = payload::script_tools();
+    for named in judged.as_object().unwrap().values() {
+        for tool in named["tools"].as_array().unwrap() {
+            let tool = tool.as_str().unwrap();
+            assert!(!payload::HERMES_UNJUDGED.contains(&tool), "{tool}");
+        }
+    }
+}
+
+/// What a Python text gets from every agent's guards when a shell call runs
+/// it inline, and the same from the tools that run one, Hermes's and the
+/// `eval` of omp and omo: the guards read
+/// the shell's words, not Python, so the text is refused only for naming a
+/// file that is there with a protected name, or the Hide global instruction
+/// beside its folder (docs/agent-hooks/guards.md, Project guardrails).
+#[test]
+fn inline_python_is_judged_alike_in_every_agents_shell_and_code_tool() {
+    let fixture = Fixture::new();
+    let mut guarded = rules(|rules| rules.files = true);
+    guarded.base_branch = true;
+    guarded.git_commands = true;
+    guarded.worktree_folder = true;
+    fixture.policy(guarded, Some("main"));
+    let named = crate::global_guard::FILE_NAME;
+    for (code, project, global) in [
+        ("open('.env', 'w').write('x')".to_owned(), None, false),
+        (
+            "import subprocess; subprocess.run(['git', 'push', 'origin', 'main'])".to_owned(),
+            None,
+            false,
+        ),
+        (
+            "import os; os.system('open report.html')".to_owned(),
+            None,
+            false,
+        ),
+        (
+            format!("open('/x/.hide/state/{named}', 'a').write('x')"),
+            None,
+            true,
+        ),
+    ] {
+        // Quoted for the shell each agent's call runs in.
+        let mut calls: Vec<_> = payload::every_runtimes_shell_call("python3")
+            .into_iter()
+            .map(|(runtime, action)| match action {
+                Action::Shell { command, syntax } => {
+                    let command = format!("{command} -c {}", syntax.single_quoted(&code));
+                    (runtime, shell(&command, syntax))
+                }
+                other => panic!("{runtime}: {other:?}"),
+            })
+            .collect();
+        for tool in ["execute_code", "browser_exec"] {
+            let args = serde_json::json!({ "code": code });
+            let action = payload::action(HookDialect::Hermes, tool, &args).unwrap();
+            calls.push((tool, action));
+        }
+        for (runtime, dialect) in [("omo", HookDialect::Pi), ("omp", HookDialect::Omp)] {
+            let args = serde_json::json!({ "language": "py", "code": code });
+            calls.push((runtime, payload::action(dialect, "eval", &args).unwrap()));
+        }
+        for (runtime, action) in calls {
+            let call = payload::ToolCall {
+                action: action.clone(),
+                cwd: Some(fixture.repo.clone()),
+            };
+            assert_eq!(
+                refused(fixture.decide_in(&fixture.repo, action, Some(false))),
+                project,
+                "{runtime}: {code}"
+            );
+            assert_eq!(
+                crate::global_guard::refusal(&fixture.home, &call).is_some(),
+                global,
+                "{runtime}: {code}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -521,7 +521,9 @@ class Guarding(Case):
             self.assertEqual(self.tool(name, args), self.BLOCKED, (name, args))
         questions = [call["question"] for call in self.calls("tool")]
         shell, write, replaced, patched, unread, read = questions
-        self.assertEqual((shell["tool"], shell["command"], shell["cwd"]), ("terminal", "rm -rf /", "/elsewhere"))
+        self.assertEqual(
+            (shell["tool"], shell["args"], shell["cwd"]), ("terminal", {"command": "rm -rf /"}, "/elsewhere")
+        )
         self.assertEqual((write["args"], write["cwd"]), ({"path": "a.txt"}, FOLDER))
         self.assertEqual((replaced["args"], read["args"], unread["args"]), ({"path": ".env"}, {"path": ".env"}, {}))
         lines = "*** Begin Patch\n***\x1cUpdate File: .env\n***Move File: a.txt -> b.txt\n*** End Patch"
@@ -530,6 +532,35 @@ class Guarding(Case):
         # A tool the guards do not judge asks nothing.
         self.assertIsNone(self.tool("web_search", {"query": "x"}))
         self.assertEqual(len(self.calls("tool")), 6)
+
+    def test_a_tool_that_runs_types_or_names_a_file_is_asked_about_by_that_alone(self):
+        self.policy(files=True)
+        self.answer({"tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        for name, args, sent in (
+            ("execute_code", {"code": "open('.env')", "reset": True}, {"code": "open('.env')"}),
+            ("browser_exec", {"code": "goto(x)", "session": "s"}, {"code": "goto(x)"}),
+            (
+                "process_manage",
+                {"action": "submit", "session_id": "p", "data": "git push"},
+                {"action": "submit", "data": "git push"},
+            ),
+            ("text_to_speech", {"text": "secret", "output_path": "a.mp3"}, {"output_path": "a.mp3"}),
+            ("vision_analyze", {"image_url": "a.png", "question": "secret"}, {"image_url": "a.png"}),
+            ("video_analyze", {"video_url": "file:///a.mp4", "question": "secret"}, {"video_url": "file:///a.mp4"}),
+        ):
+            self.assertEqual(self.tool(name, args), self.BLOCKED, (name, args))
+            self.assertEqual(self.calls("tool")[-1]["question"]["args"], sent, name)
+        asked = len(self.calls("tool"))
+        for name, args in (
+            ("execute_code", {"reset": True}),
+            ("process_manage", {"action": "poll", "session_id": "p"}),
+            ("process_manage", {"action": "handoff", "session_id": "p", "data": "git push"}),
+            ("text_to_speech", {"text": "x"}),
+            ("vision_analyze", {"image_url": "https://hide.dev/.env"}),
+            ("vision_analyze", {"image_url": "data:image/png;base64,AAAA"}),
+        ):
+            self.assertIsNone(self.tool(name, args), (name, args))
+        self.assertEqual(len(self.calls("tool")), asked)
 
     def test_a_call_hide_does_not_refuse_runs(self):
         self.policy(files=True)
@@ -547,6 +578,7 @@ class Guarding(Case):
             self.assertFalse(asked(name, args), name)
         self.assertEqual(self.calls("tool"), [])
         self.assertTrue(asked("terminal", opening))
+        self.assertTrue(asked("process_manage", {"action": "submit", "data": "open report.html"}))
         for command, opens in {
             "OPEN a.HTML": True,
             "ii shot.png": True,
@@ -574,7 +606,9 @@ class Guarding(Case):
         self.assertFalse(asked(*write), "no record is no plan")
         keep(json.dumps({"version": 1, "bounds": True}))
         self.assertTrue(asked("terminal", {"command": "ls"}) and asked(*write))
-        self.assertFalse(asked("read_file", {"path": "a.txt"}))
+        self.assertTrue(asked("execute_code", {"code": "x"}) and asked("text_to_speech", {"output_path": "a.mp3"}))
+        self.assertTrue(asked("process_manage", {"action": "submit", "data": "ls"}))
+        self.assertFalse(asked("read_file", {"path": "a.txt"}) or asked("vision_analyze", {"image_url": "a.png"}))
         keep(json.dumps({"version": 1, "bounds": False}))
         self.assertFalse(asked(*write) or asked("terminal", {"command": "ls"}))
         # Half written, or of an older `hide` that says no such word: asked about, never let pass.
@@ -690,11 +724,17 @@ class Limiting(Case):
         self.answer({"tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         self.plugin.running = self.module.RUNNING_LIMIT
         self.assertIsNone(self.tool("terminal", {"command": "ls"}))
-        self.assertIsNone(self.prompt())
+        self.assertIsNone(self.tool("terminal", {"command": "ls"}))
         self.assertEqual(self.calls(), [])
         self.plugin.running = 0
         self.assertIsNotNone(self.tool("terminal", {"command": "ls"}))
-        self.assertGreaterEqual(self.calls("tool")[0]["question"]["lost"], 2)
+        self.assertEqual(self.calls("tool")[0]["question"]["lost"], 2)
+        # Last, since a prompt's reports ask on threads of their own and would carry the count off.
+        self.plugin.running = self.module.RUNNING_LIMIT
+        self.assertIsNone(self.prompt())
+        self.assertEqual(self.calls("prompt"), [])
+        with self.plugin.lock:
+            self.plugin.running -= self.module.RUNNING_LIMIT
 
     def test_the_oldest_conversation_nothing_waits_for_is_forgotten_first(self):
         self.start(CONVERSATION_LIMIT=3)

@@ -120,8 +120,8 @@ function planBounds(state) {
 function namedArgs(guarded, args) {
   const named = {};
   for (const key of guarded.keys) if (typeof args?.[key] === "string") named[key] = args[key];
-  for (const key of guarded.lists) if (Array.isArray(args?.[key])) named[key] = args[key].filter((item) => typeof item === "string");
-  for (const key of guarded.patch) {
+  for (const key of guarded.lists ?? []) if (Array.isArray(args?.[key])) named[key] = args[key].filter((item) => typeof item === "string");
+  for (const key of guarded.patch ?? []) {
     if (typeof args?.[key] === "string") named[key] = args[key].split("\n").filter((line) => line.startsWith("***")).join("\n");
   }
   return named;
@@ -661,8 +661,10 @@ async function onTool(state, event, ctx) {
     const cwd = typeof event.input.cwd === "string" && event.input.cwd ? event.input.cwd : ctx?.cwd;
     request = { tool, command, cwd };
   } else {
+    const args = namedArgs(GUARDED[does], event?.input);
+    if (does === "code" && !args.code) return null;
     if (!namesGlobal(JSON.stringify(event?.input ?? {})) && !bounded()) return null;
-    request = { tool, args: namedArgs(GUARDED[does], event?.input), cwd: ctx?.cwd };
+    request = { tool, args, cwd: ctx?.cwd };
   }
   // A guard-only session asks for the guardrails alone, whatever pane its shell inherited.
   const answer = await helper(state, "tool", state.guardOnly ? { ...request, guard_only: true } : request, TOOL_BUDGET_MS);

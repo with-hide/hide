@@ -488,17 +488,24 @@ class Plugin:
         if does is None or not isinstance(args, dict) or not isinstance(session_id, str) or not session_id:
             return None
         named = GUARDED[does]
-        given = {key: args[key] for key in named["keys"] if isinstance(args.get(key), str)}
-        given.update({key: file_lines(args[key]) for key in named["patch"] if isinstance(args.get(key), str)})
-        listed = {key: [item for item in args[key] if isinstance(item, str)] for key in named["lists"] if isinstance(args.get(key), list)}
+        if "actions" in named and args.get("action") not in named["actions"]:
+            return None
+        given = {key: args[key] for key in named["keys"] if isinstance(args.get(key), str) and args[key]}
+        if "skip" in named:
+            given = {key: value for key, value in given.items() if not value.strip().startswith(tuple(named["skip"]))}
+        given.update({key: file_lines(args[key]) for key in named.get("patch", ()) if isinstance(args.get(key), str)})
+        given.update({key: [item for item in args[key] if isinstance(item, str)] for key in named.get("lists", ()) if isinstance(args.get(key), list)})
+        # A write in a shape this file does not know is asked about too; every other call that names nothing has
+        # nothing to judge.
+        if not given and does != "write":
+            return None
         conversation = self.conversation(self.root(session_id))
-        if not self.guarded(conversation, does, [*given.values(), *(item for items in listed.values() for item in items)]):
+        if not self.guarded(conversation, does, given):
             return None
         folder = args.get("workdir")
         question = {
             "tool": tool_name,
-            "args": {**given, **listed},
-            "command": given.get("command") if does == "shell" else None,
+            "args": {**given, "action": args["action"]} if "actions" in named else given,
             "cwd": folder if isinstance(folder, str) and folder else self.cwd(),
         }
         answer = self.ask("tool", conversation, question, TOOL_BUDGET)
@@ -508,7 +515,7 @@ class Plugin:
     def guarded(self, conversation, does, given):
         """Whether a guard could refuse the call, so nearly every call starts no program: the global instruction and the
         project guardrails in any conversation, the plan and the system opener in the pane's own."""
-        named = "\n".join(given)
+        named = "\n".join(value if isinstance(value, str) else "\n".join(value) for value in given.values())
         if names_global(named):
             return True
         inside = not conversation.outside
@@ -516,9 +523,9 @@ class Plugin:
         # A policy that cannot be read is asked about in a pane, where the helper records why.
         if on or (on is None and inside):
             return True
-        if not inside or does == "read":
+        if not inside or does in ("read", "media"):
             return False
-        if does == "shell" and OPENER_WORD.search(named) and VIEWABLE.search(named):
+        if does in ("shell", "input") and OPENER_WORD.search(named) and VIEWABLE.search(named):
             return True
         # No record is no plan; one that no answer placed yet or that does not read is asked about.
         return conversation.plan is None or conversation.plan.now(missing=False) is not False

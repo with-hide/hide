@@ -1,4 +1,4 @@
-// hide-extension@20 sha256=f69ee0d770beca10e5f90cc2d221f3e91e8c1c3f37a676c07bd92559d5fee6f5
+// hide-extension@20 sha256=e38ebbea6d9cf360f3e1a5f3b9712670949ee2145002bbb6d085c73d4f5d3251
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -53,7 +53,7 @@ const POLICY = path.join(homedir(), ".hide", "agent-hooks", "guardrails.json");
 const GLOBAL_INSTRUCTION = "global-instruction.md";
 // The tools the guards judge, by what each does, and the arguments that say to what: the guards' own list
 // (`guardrails::payload::script_tools`). The rest of a write (its content) is not sent.
-const GUARDED = {"shell":{"tools":["Bash","PowerShell","powershell","run_terminal_command","Shell","bash","run_command","terminal"],"keys":["command","CommandLine"],"lists":[],"patch":[]},"write":{"tools":["Edit","Write","MultiEdit","NotebookEdit","apply_patch","search_replace","write","edit","StrReplace","Delete","EditNotebook","write_to_file","replace_file_content","multi_replace_file_content","write_file","patch","ast_edit"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":["paths"],"patch":["command","patch","input"]},"read":{"tools":["Read","read_file","read","view_file"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":[],"patch":[]}};
+const GUARDED = {"shell":{"tools":["Bash","PowerShell","powershell","run_terminal_command","Shell","bash","run_command","terminal"],"keys":["command","CommandLine"]},"code":{"tools":["execute_code","browser_exec","eval"],"keys":["code","language"]},"input":{"tools":["process_manage"],"keys":["data"],"actions":["write","submit"]},"write":{"tools":["Edit","Write","MultiEdit","NotebookEdit","apply_patch","search_replace","write","edit","StrReplace","Delete","EditNotebook","write_to_file","replace_file_content","multi_replace_file_content","write_file","patch","ast_edit"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":["paths"],"patch":["command","patch","input"]},"output":{"tools":["text_to_speech"],"keys":["output_path"]},"read":{"tools":["Read","read_file","read","view_file"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"]},"media":{"tools":["vision_analyze","video_analyze"],"keys":["image_url","video_url"],"skip":["data:"]}};
 const policy = {};
 
 // The state folders the helper's guard knows: the one Hide installed this file for, `HIDE_STATE_DIR`,
@@ -142,8 +142,8 @@ function planBounds(state) {
 function namedArgs(guarded, args) {
   const named = {};
   for (const key of guarded.keys) if (typeof args?.[key] === "string") named[key] = args[key];
-  for (const key of guarded.lists) if (Array.isArray(args?.[key])) named[key] = args[key].filter((item) => typeof item === "string");
-  for (const key of guarded.patch) {
+  for (const key of guarded.lists ?? []) if (Array.isArray(args?.[key])) named[key] = args[key].filter((item) => typeof item === "string");
+  for (const key of guarded.patch ?? []) {
     if (typeof args?.[key] === "string") named[key] = args[key].split("\n").filter((line) => line.startsWith("***")).join("\n");
   }
   return named;
@@ -683,8 +683,10 @@ async function onTool(state, event, ctx) {
     const cwd = typeof event.input.cwd === "string" && event.input.cwd ? event.input.cwd : ctx?.cwd;
     request = { tool, command, cwd };
   } else {
+    const args = namedArgs(GUARDED[does], event?.input);
+    if (does === "code" && !args.code) return null;
     if (!namesGlobal(JSON.stringify(event?.input ?? {})) && !bounded()) return null;
-    request = { tool, args: namedArgs(GUARDED[does], event?.input), cwd: ctx?.cwd };
+    request = { tool, args, cwd: ctx?.cwd };
   }
   // A guard-only session asks for the guardrails alone, whatever pane its shell inherited.
   const answer = await helper(state, "tool", state.guardOnly ? { ...request, guard_only: true } : request, TOOL_BUDGET_MS);

@@ -38,7 +38,8 @@ fn stand_in(helper: &Path, python: &str) {
     #[cfg(unix)]
     crate::stand_ins::program(
         helper,
-        &format!("#!/bin/sh\nexec '{python}' '{}' \"$@\"\n", script.display()),
+        // The store keeps one file per body, so the body names no test's folder.
+        &format!("#!/bin/sh\nexec '{python}' \"${{0%/*}}/stand_in.py\" \"$@\"\n"),
     );
     #[cfg(windows)]
     std::fs::write(
@@ -229,20 +230,39 @@ mod answers {
             assert_eq!(call("read_file", "a.txt").get("deny"), None);
             // A patch that names its files in its text alone, and a write the
             // plugin could not read.
-            for (args, refused) in [
+            for (tool, args, refused) in [
                 (
+                    "patch",
                     json!({"patch": "*** Begin Patch\n*** Update File: .env"}),
                     true,
                 ),
                 (
+                    "patch",
                     json!({"patch": "*** Begin Patch\n*** Add File: a.txt"}),
                     false,
                 ),
-                (json!({}), true),
+                ("patch", json!({}), true),
+                (
+                    "process_manage",
+                    json!({"action": "write", "data": "cat .env"}),
+                    true,
+                ),
+                ("text_to_speech", json!({"output_path": ".env"}), true),
+                ("vision_analyze", json!({"image_url": ".env"}), true),
+                (
+                    "execute_code",
+                    json!({"code": format!("open('/x/.hide/state/{}')",
+                        hide_agent_hooks::global_guard::FILE_NAME)}),
+                    true,
+                ),
             ] {
-                let more = json!({"tool": "patch", "args": args, "cwd": project});
+                let more = json!({"tool": tool, "args": args, "cwd": project});
                 let answer = ask(&machine, "tool", conversation, more);
-                assert_eq!(answer["deny"].is_string(), refused, "{args}: {answer}");
+                assert_eq!(
+                    answer["deny"].is_string(),
+                    refused,
+                    "{tool} {args}: {answer}"
+                );
             }
         }
     }
@@ -250,8 +270,7 @@ mod answers {
     #[test]
     fn a_shell_call_that_opens_a_result_is_refused_in_the_pane_that_shows_it_alone() {
         let machine = Machine::new();
-        let open = json!({"tool": "terminal", "command": "xdg-open out/shot.png",
-            "args": {"command": "xdg-open out/shot.png"}});
+        let open = json!({"tool": "terminal", "args": {"command": "xdg-open out/shot.png"}});
         let refused = ask(&machine, "tool", "shown-1", open.clone());
         assert!(
             refused["deny"]
@@ -263,6 +282,11 @@ mod answers {
             ask(&machine, "tool", "elsewhere", open),
             json!({"pane": null})
         );
+        // Typed into a command it left running, it opens the same.
+        let typed = json!({"tool": "process_manage",
+            "args": {"action": "submit", "data": "xdg-open out/shot.png"}});
+        let refused = ask(&machine, "tool", "shown-1", typed);
+        assert!(refused["deny"].is_string(), "{refused}");
     }
 
     /// With Hide closed every operation is answered at once with no pane, and
