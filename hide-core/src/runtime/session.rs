@@ -5005,12 +5005,7 @@ impl Runtime {
         let profiles = self
             .machine_profiles(&device)
             .ok_or(crate::launch::PROFILE_GONE)?;
-        let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
-        if !profiles
-            .profiles
-            .iter()
-            .any(|listed| listed.kind == agent && listed.id == profile.0)
-        {
+        if profiles.listed(kind, &profile.0).is_none() {
             return Err(crate::launch::PROFILE_GONE);
         }
         profiles

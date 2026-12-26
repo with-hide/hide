@@ -5750,10 +5750,11 @@ mod tests {
             id: "gjc".to_owned(),
             name: "GJC".to_owned(),
             based_on: "codex".to_owned(),
+            start: hide_agent_adapter::definition::CopyStart::NoFolder,
         }];
         assert_eq!(
             agents_frame(&projection).0["agent_copies"],
-            json!([{"id": "gjc", "name": "GJC", "based_on": "codex"}])
+            json!([{"id": "gjc", "name": "GJC", "based_on": "codex", "start": "no_folder"}])
         );
     }
 
