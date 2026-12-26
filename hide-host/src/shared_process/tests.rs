@@ -29,15 +29,17 @@ fn plays_a_role() {
         std::thread::sleep(ROLE_LIFE); // wait-ok: played until the test ends it
         return;
     }
-    let mut under = player("leaf").stdout(Stdio::null()).spawn().unwrap();
+    // By the name this program goes by, which Linux's own word for the running
+    // file does not keep.
+    let program = PathBuf::from(std::env::args_os().next().unwrap());
+    let mut under = playing(&program, "leaf")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
     println!("caller {}", under.id());
     std::thread::sleep(ROLE_LIFE); // wait-ok: played until the test ends it
     let _ = under.kill();
     let _ = under.wait();
-}
-
-fn player(role: &str) -> Command {
-    playing(&std::env::current_exe().unwrap(), role)
 }
 
 fn playing(program: &Path, role: &str) -> Command {
@@ -563,7 +565,8 @@ fn another_users_process_is_no_shared_process() {
             .find(|agent| the_agent(agent))
             .unwrap()
             .clone();
-        let system = process::name_of(pid).unwrap();
+        // macOS says nothing of the first process, and Linux all of it.
+        let system = process::name_of(pid).unwrap_or_default();
         let argv = process::argv_of(pid).unwrap_or_default();
         agent.executables = vec![program::name(&system, &argv)];
         account.served_by(pid);
