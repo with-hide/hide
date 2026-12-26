@@ -23,13 +23,14 @@ jobs:
       - run: bash scripts/install-nextest.sh
       - name: Install Hermes (Windows)
         if: runner.os == 'Windows'
-        shell: powershell
-        timeout-minutes: 25
+        shell: cmd
+        timeout-minutes: 30
         run: |
-          [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
-          Invoke-WebRequest -UseBasicParsing https://hermes-agent.nousresearch.com/install.ps1 -OutFile "$env:RUNNER_TEMP\install.ps1"
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\install.ps1" -NonInteractive -SkipBrowser -SkipComputerUse -NoGatewayService 2>&1 | Select-Object -Last 40
-          exit 0
+          curl -fsSL https://hermes-agent.nousresearch.com/install.ps1 -o "%RUNNER_TEMP%\install.ps1"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "%RUNNER_TEMP%\install.ps1" -NonInteractive -SkipBrowser -SkipComputerUse -NoGatewayService > "%RUNNER_TEMP%\install.log" 2>&1
+          echo installer exit %ERRORLEVEL%
+          powershell -NoProfile -Command "Get-Content '%RUNNER_TEMP%\install.log' -Tail 40"
+          exit /b 0
       - name: Install Hermes (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 25
