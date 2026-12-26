@@ -118,6 +118,8 @@ pub fn place<T>(
                     "kind": "conversation.not_kept",
                     "error_kind": format!("{:?}", error.kind()),
                 }));
+                // The program says it again until it is kept.
+                return Err("pane_unavailable");
             }
             named
         }

@@ -44,6 +44,7 @@ use hide_holder_protocol::{
     PROTOCOL_VERSION, Size, Theme, read_holder, write_client,
 };
 use hide_platform::process::{Resident, ResidentCommand, start_resident};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -191,8 +192,11 @@ pub fn note_shown(state_dir: &Path, pane: &str, shown: &Shown) -> std::io::Resul
         .map(|running| layout::pane_shown(state_dir, &holder_pane(&running.pane)))
         .collect();
     for entry in std::fs::read_dir(folder)?.flatten() {
-        if entry.path() != path && !running.contains(&entry.path()) {
-            let _ = std::fs::remove_file(entry.path());
+        let kept = entry.path();
+        // Not another pane's word that is just being written.
+        let word = kept.extension().is_some_and(|name| name == "json");
+        if word && kept != path && !running.contains(&kept) {
+            let _ = std::fs::remove_file(kept);
         }
     }
     hide_platform::fs::atomic::write_file(
