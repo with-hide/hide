@@ -1516,6 +1516,9 @@ fn walk_project(
             "message": error.to_string(),
         })),
     }
+    if !hide_memory::own_folder(&input.database, std::path::Path::new(root)) {
+        drop_program_requests(input, node, store, project_id);
+    }
     // Memory walks and analyzes the sessions of agents the node holding them
     // reads for Memory, through their conversation reader: a JSONL file's
     // (Claude Code, Codex, Grok, Pi, omp, agy) by byte offset, each with the
@@ -1736,6 +1739,50 @@ fn walk_project(
         report,
     );
     Ok(())
+}
+
+/// Takes the prompts of a session a program ran (`claude -p`, `codex exec`,
+/// another app through an agent's SDK) out of what the operator keeps asking
+/// for, by what the session record, beside the store, holds of each session. A
+/// session it does not hold or cannot tell stays. Hide Bot's own folders are
+/// left alone, where the operator's own turns run through the same programs.
+fn drop_program_requests(
+    input: &PassInput,
+    node: &NodeId,
+    store: &mut MemoryStore,
+    project_id: &str,
+) {
+    let Some(state) = input.database.parent() else {
+        return;
+    };
+    let failed = |message: String| {
+        crate::diagnostic!(json!({
+            "component": "memory", "kind": "repeats.program_check_failed",
+            "project_id": project_id, "message": message,
+        }));
+    };
+    let record = hide_kit::layout::links_store(state);
+    let record = match crate::links::store::LinkStore::open_read_only(&record) {
+        Ok(record) => record,
+        // No session was recorded yet.
+        Err(code) if code == "links_store_missing" => return,
+        Err(message) => return failed(message),
+    };
+    let programs = match record.sessions_by_program(&node.to_string()) {
+        Ok(programs) => programs,
+        Err(message) => return failed(message),
+    };
+    let dropped = store.drop_program_requests(project_id, |agent, id| {
+        programs.contains(&(agent.to_owned(), id.to_owned()))
+    });
+    match dropped {
+        Ok(0) => {}
+        Ok(rows) => crate::diagnostic!(json!({
+            "component": "memory", "kind": "repeats.program_dropped",
+            "project_id": project_id, "rows": rows,
+        })),
+        Err(error) => failed(error.to_string()),
+    }
 }
 
 /// The operator's own instruction files are this machine's.
@@ -3777,6 +3824,12 @@ mod tests {
         /// it whose first line is the operator's rule and whose second carries
         /// a prompt hook's signed receipt for that card.
         fn new() -> Self {
+            Self::with_state_in("")
+        }
+
+        /// The same with the state folder at `folder` of the fixture's own, so
+        /// the Project beside it is none of Hide's folders.
+        fn with_state_in(folder: &str) -> Self {
             // Keep learned words younger than the seed as real time passes.
             // Ten days also leaves room for the OMP fork's earlier history.
             let at = now_ms() - 10 * DAY_MS;
@@ -3793,7 +3846,9 @@ mod tests {
                 &root.to_string_lossy(),
             )
             .unwrap();
-            let database = hide_memory::database_path(temp.path());
+            let state = temp.path().join(folder);
+            std::fs::create_dir_all(&state).unwrap();
+            let database = hide_memory::database_path(&state);
             let mut store = MemoryStore::open(&database).unwrap();
             store
                 .ensure_project(&identity.id, &identity.root, crate::node::TEST_NODE)
@@ -7154,6 +7209,73 @@ mod tests {
         assert_eq!(
             analysis_after_failure(&AiError::Timeout, 3, now).0,
             MemoryAnalysisState::Idle
+        );
+    }
+
+    /// A scheduled `claude -p` in the Project is no one asking again.
+    #[test]
+    fn a_pass_drops_what_a_program_asked_for_and_keeps_what_was_typed() {
+        let fixture = Fixture::with_state_in("state");
+        let state = fixture.database.parent().unwrap();
+        let path = hide_kit::layout::links_store(state);
+        drop(crate::links::store::LinkStore::open(&path).unwrap());
+        let record = rusqlite::Connection::open(&path).unwrap();
+        for (id, interactive) in [
+            ("script", Some(false)),
+            ("typed", Some(true)),
+            ("untold", None),
+        ] {
+            record
+                .execute(
+                    "INSERT INTO sessions(device,agent,id,interactive) VALUES(?1,'claude',?2,?3)",
+                    rusqlite::params![crate::node::TEST_NODE, id, interactive],
+                )
+                .unwrap();
+        }
+        let mut store = fixture.store();
+        for session in ["script", "typed", "untold", "unrecorded"] {
+            store
+                .apply_candidates_with(
+                    &AnalysisBatch {
+                        id: session.to_owned(),
+                        project_id: fixture.project_id.clone(),
+                        provider: "claude".to_owned(),
+                        analysis_provider: "claude".to_owned(),
+                        session_id: session.to_owned(),
+                        content_hash: session.to_owned(),
+                        created_at_unix_ms: fixture.at,
+                    },
+                    &[],
+                    &hide_memory::ApplyOptions {
+                        repeats: vec![hide_memory::RepeatRequest {
+                            meaning: "초록이면 머지".to_owned(),
+                            scope: hide_memory::RepeatScope::Project,
+                            procedure: false,
+                            target_id: None,
+                            line: "초록이면 머지한다.".to_owned(),
+                            sources: vec![(1, fixture.at, Some(session.to_owned()))],
+                        }],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        drop(store);
+
+        fixture.pass(false, false);
+
+        let left = fixture
+            .store()
+            .repeat_sources(&fixture.project_id)
+            .unwrap()
+            .into_iter()
+            .map(|source| source.session)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            left,
+            ["claude:typed", "claude:unrecorded", "claude:untold"]
+                .map(str::to_owned)
+                .into()
         );
     }
 
