@@ -970,6 +970,9 @@ fn attest_pane(
             home: core.home(),
             state: Some(core.state_dir()),
             panes: || hide_kit::panes::running_panes(core.state_dir()),
+            note: |_: &Attestation, shown: &hide_kit::panes::Shown| {
+                hide_kit::panes::note_shown(core.state_dir(), &request.pane_id, shown)
+            },
         },
         peer,
         request.session.as_deref(),

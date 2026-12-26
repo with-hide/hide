@@ -1480,14 +1480,6 @@ pub fn started_at(pid: u32) -> io::Result<std::time::SystemTime> {
     sys::clock_start(pid)
 }
 
-/// The device of the terminal `pid` controls, spelled as `ttyname` spells it
-/// (`/dev/ttys003`, `/dev/pts/3`). `NotFound` when the process is gone or
-/// controls no terminal, `Unsupported` on Windows, whose consoles have no
-/// device a program can name.
-pub fn controlling_terminal(pid: u32) -> io::Result<PathBuf> {
-    sys::controlling_terminal(pid)
-}
-
 /// The leader of the group in the foreground of the terminal `shell`
 /// controls, `shell` itself while it runs none: the program the terminal's
 /// keys reach now. On Windows the process [`console_foreground`] names.
@@ -4434,7 +4426,10 @@ mod sys {
         // set) for a process that has none.
         let device = mac::bsd_info(pid)?.e_tdev;
         if device == u32::MAX {
-            return Err(no_terminal(pid));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("process {pid} controls no terminal"),
+            ));
         }
         let name = mac::device_name(device)?;
         let terminal = open_terminal(&std::path::Path::new("/dev").join(name), |rdev| {
@@ -4447,8 +4442,17 @@ mod sys {
     pub(super) fn line_input(pid: u32) -> io::Result<super::LineInput> {
         // `tty_nr`, the controlling terminal's device in the kernel's
         // encoding: the minor's low byte, the major, then its high bits.
-        let (major, minor) = linux::terminal(pid)?.ok_or_else(|| no_terminal(pid))?;
-        let device = libc::makedev(major, minor);
+        let encoded: u32 = linux::field::<i32>(&linux::fields(pid)?, 4)? as u32;
+        if encoded == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("process {pid} controls no terminal"),
+            ));
+        }
+        let device = libc::makedev(
+            (encoded >> 8) & 0xfff,
+            (encoded & 0xff) | ((encoded >> 12) & 0xfff00),
+        );
         // The kernel names the terminal nowhere else, so it is found where
         // the process holds it: bash, zsh and fish on their standard streams,
         // csh and tcsh on a descriptor they moved it to, those closed. Each
@@ -4485,28 +4489,12 @@ mod sys {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn controlling_terminal(pid: u32) -> io::Result<PathBuf> {
-        let device = mac::bsd_info(pid)?.e_tdev;
-        if device == u32::MAX {
-            return Err(no_terminal(pid));
-        }
-        Ok(std::path::Path::new("/dev").join(mac::device_name(device)?))
-    }
-
-    #[cfg(target_os = "macos")]
     pub(super) fn front_of(shell: u32) -> io::Result<u32> {
         let info = mac::bsd_info(shell)?;
         if info.e_tdev == u32::MAX || info.e_tpgid == 0 || info.e_tpgid == u32::MAX {
-            return Err(no_terminal(shell));
+            return Err(io::ErrorKind::NotFound.into());
         }
         Ok(info.e_tpgid)
-    }
-
-    fn no_terminal(pid: u32) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("process {pid} controls no terminal"),
-        )
     }
 
     #[cfg(target_os = "macos")]
@@ -4884,17 +4872,6 @@ mod sys {
             Ok(rest.split_whitespace().map(str::to_owned).collect())
         }
 
-        /// The major and minor of the terminal `pid` controls: `tty_nr`, in
-        /// the kernel's encoding: the minor's low byte, the major, then its
-        /// high bits.
-        pub(in super::super) fn terminal(pid: u32) -> io::Result<Option<(u32, u32)>> {
-            let encoded = field::<i32>(&fields(pid)?, 4)? as u32;
-            Ok((encoded != 0).then_some((
-                (encoded >> 8) & 0xfff,
-                (encoded & 0xff) | ((encoded >> 12) & 0xfff00),
-            )))
-        }
-
         pub(in super::super) fn field<T: std::str::FromStr>(
             fields: &[String],
             index: usize,
@@ -4937,26 +4914,12 @@ mod sys {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn controlling_terminal(pid: u32) -> io::Result<PathBuf> {
-        /// `UNIX98_PTY_SLAVE_MAJOR`: every pseudoterminal's device.
-        const PTS_MAJOR: u32 = 136;
-        match linux::terminal(pid)? {
-            Some((PTS_MAJOR, minor)) => Ok(PathBuf::from(format!("/dev/pts/{minor}"))),
-            Some((major, minor)) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("the terminal {major}:{minor} is no pseudoterminal"),
-            )),
-            None => Err(no_terminal(pid)),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
     pub(super) fn front_of(shell: u32) -> io::Result<u32> {
         // `tpgid`, -1 for a process that controls no terminal.
         u32::try_from(linux::field::<i32>(&linux::fields(shell)?, 5)?)
             .ok()
             .filter(|group| *group > 0)
-            .ok_or_else(|| no_terminal(shell))
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     #[cfg(target_os = "linux")]
@@ -7084,10 +7047,6 @@ mod sys {
                 ))
             })
             .ok_or_else(|| io::Error::other("the process started before 1970"))
-    }
-
-    pub(super) fn controlling_terminal(_pid: u32) -> io::Result<PathBuf> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 
     pub(super) fn cpu_time(pid: u32) -> io::Result<Duration> {

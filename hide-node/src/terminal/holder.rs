@@ -1589,6 +1589,11 @@ impl Holders {
         hide_kit::panes::running_panes(&self.state_dir)
     }
 
+    /// Keeps what a program in `pane` said the pane shows.
+    pub fn note_shown(&self, pane: &str, shown: &hide_kit::panes::Shown) -> std::io::Result<()> {
+        hide_kit::panes::note_shown(&self.state_dir, pane, shown)
+    }
+
     /// Asks in the version the pane's record says its holder speaks, so a
     /// newer node still reads an older holder.
     fn ask(&self, pane: &str, ask: Ask) -> Result<Answer, OpenError> {

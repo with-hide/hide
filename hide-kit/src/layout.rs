@@ -1154,6 +1154,14 @@ pub fn pane_record(state_dir: &Path, pane: &str) -> PathBuf {
     pane_records(state_dir).join(format!("{pane}.json"))
 }
 
+/// What the program in front of `pane` last said the pane shows
+/// (`crate::panes::Shown`), beside the panes' records and none of them.
+pub fn pane_shown(state_dir: &Path, pane: &str) -> PathBuf {
+    holder_panes(state_dir)
+        .join("shown")
+        .join(format!("{pane}.json"))
+}
+
 /// The one lock every change of a pane record is made under.
 pub fn pane_records_lock(state_dir: &Path) -> PathBuf {
     pane_records(state_dir).join(".lock")
