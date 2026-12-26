@@ -1044,7 +1044,8 @@ enum SourceRead {
     /// Not read this time, though its file is there: it was being written, no
     /// file could be opened, or the time one read may take ran out.
     Unread,
-    /// The device that holds it is not connected.
+    /// The device that holds it is not connected, or took no request: nothing
+    /// was asked.
     Away,
 }
 
@@ -1098,8 +1099,8 @@ fn source_events(
             Err(LinkError::Refused(error)) if error.message == "session_file_missing" => {
                 return SourceRead::Gone;
             }
-            Err(LinkError::NotConnected(_)) => return SourceRead::Away,
-            Err(LinkError::Refused(_) | LinkError::Busy | LinkError::Unknown(_)) => {
+            Err(LinkError::NotConnected(_) | LinkError::Busy) => return SourceRead::Away,
+            Err(LinkError::Refused(_) | LinkError::Unknown(_)) => {
                 return SourceRead::Unread;
             }
         };
