@@ -142,7 +142,8 @@ WHERE c.project_id=?1 AND c.kind='merge' AND c.undone_at_ms IS NULL ORDER BY c.i
 /// analysis names whichever card says the same that day, so one request's
 /// asks name several: each counts by the card it named itself, unless that
 /// card's text was corrected since, as only the current text's sources count
-/// for a card. An ask that named none goes by the request's card. A request
+/// for a card. An ask that named none goes by the newest one that did, so a
+/// correction of that card ends it too. A request
 /// no card says the same as is left out: only a card can be forgotten,
 /// corrected or held. A card two requests name takes the one said in more
 /// sessions. `None` once `expired`.
@@ -214,24 +215,24 @@ pub(super) fn asked(
             .iter()
             .map(|ask| ask.card.as_deref().map(stands))
             .collect::<Vec<_>>();
-        let counts = |ask: &Ask, since: Option<u64>| since.is_none() || ask.said.at >= since;
-        let Some((card, last_since)) = asks
-            .iter()
-            .zip(&named)
-            .rev()
-            .find_map(|(ask, card)| card.as_ref().filter(|(_, since)| counts(ask, *since)))
-            .cloned()
-        else {
+        let Some((_, unnamed)) = named.iter().flatten().next_back().cloned() else {
             continue;
         };
+        let mut stands_by = None;
         let mut line = String::new();
         let mut said = Vec::new();
         for (ask, card) in asks.into_iter().zip(named) {
-            if counts(&ask, card.map_or(last_since, |(_, since)| since)) {
-                line = ask.line;
-                said.push(ask.said);
+            let since = card.as_ref().map_or(unnamed, |(_, since)| *since);
+            if since.is_some() && ask.said.at < since {
+                continue;
             }
+            stands_by = card.map(|(card, _)| card).or(stands_by);
+            line = ask.line;
+            said.push(ask.said);
         }
+        let Some(card) = stands_by else {
+            continue;
+        };
         let support = tally(&said);
         let more = asked
             .get(&card)
