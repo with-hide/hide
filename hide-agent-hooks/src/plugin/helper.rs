@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 
 use hide_agent_adapter::{AgentAdapter, HookDialect, PluginDialect};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
+use hide_agent_hooks::hook_request::PullPoint;
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
+use hide_agent_hooks::turn_letters::Turn;
 use hide_agent_hooks::{counters, guardrails, report};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -153,7 +155,7 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
         Some("tool") => tool(&home, &agent, input, started + TOOL_BUDGET),
         Some("letters") if agent.adapter.tool_letters.is_some() => {
-            letters(&home, input, started + LETTERS_BUDGET)
+            letters(&home, &agent, input, started + LETTERS_BUDGET)
         }
         Some("subagents") if agent.adapter.subagent_counts.is_some() => {
             subagents(&home, &agent, input, started)
@@ -199,10 +201,17 @@ fn start() -> Value {
 /// Memory and the letters waiting for this pane's agent, asked at once and
 /// both in before the answer. Nothing is confirmed here: the script confirms
 /// after the agent stored the prompt that carries them (`confirm`), so a
-/// letter whose prompt was lost stays pending.
+/// letter whose prompt was lost stays pending. The pull names the prompt by
+/// its digest, by which the core knows a bell's turn from the operator's own,
+/// and a prompt the core had no time to answer stays owed to its turn, whose
+/// next tool result asks again (`hide_agent_hooks::turn_letters`).
 fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     let Some(session) = session(&input) else {
         return json!({});
+    };
+    let prompt = Prompt {
+        digest: input.prompt.as_deref().map(delivery::prompt_digest),
+        session: Some(session.clone()),
     };
     let memory_deadline = (Instant::now() + memory::MEMORY_BUDGET).min(deadline);
     let (memory, memory_start, intake) = std::thread::scope(|scope| {
@@ -214,14 +223,12 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
                 })
                 .map_err(|_| ())
         });
-        let intake = delivery::pull(
-            deadline,
-            &Prompt {
-                digest: None,
-                session: Some(session.clone()),
-            },
-        )
-        .unwrap_or_else(|failure| {
+        let pulled = delivery::pull(deadline, &prompt);
+        if let Some(turn) = Turn::of(home, agent.hook_dialect(), &session) {
+            let answered = !pulled.as_ref().is_err_and(delivery::Failure::transient);
+            turn.prompted(prompt.digest.as_deref(), answered);
+        }
+        let intake = pulled.unwrap_or_else(|failure| {
             delivery::diagnose_failure(home, &failure);
             None
         });
@@ -306,23 +313,26 @@ fn prompt_memory(
     (context, start && index_kept)
 }
 
-/// The letters due while the pane's agent works, asked at one of its tool
-/// results (PRD letters-to-busy-agents D-02): the script writes them with
-/// the result and confirms them, as it does a prompt's, once the host stored
-/// that message. Nothing is due for a resting agent or a letter still
-/// waiting, and the answer then carries no context.
-fn letters(home: &Path, input: Input, deadline: Instant) -> Value {
+/// The letters the pane's agent gets at one of its tool results: those due
+/// while it works (PRD letters-to-busy-agents D-02) and those of the bell
+/// that opened its turn, when the prompt had no time for them
+/// ([`Turn::pull`]). The script writes them with the result and confirms
+/// them, as it does a prompt's, once the host stored that message. Nothing is
+/// due for a resting agent or a letter still waiting, and the answer then
+/// carries no context.
+fn letters(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     let Some(session) = session(&input) else {
         return json!({});
     };
-    match delivery::pull_at_tool(deadline, &session) {
-        Ok(Some(Intake { context, ids, .. })) => json!({ "context": context, "letters": ids }),
-        Ok(None) => json!({ "context": "", "letters": [] }),
-        Err(failure) => {
-            delivery::diagnose_failure(home, &failure);
-            json!({})
-        }
-    }
+    let later = Turn::of(home, agent.hook_dialect(), &session).and_then(|turn| {
+        turn.pull(PullPoint::Tool, deadline, |_, letters| {
+            Some(letters.to_owned())
+        })
+    });
+    later.map_or_else(
+        || json!({ "context": "", "letters": [] }),
+        |later| json!({ "context": later.answer, "letters": later.ids() }),
+    )
 }
 
 fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {

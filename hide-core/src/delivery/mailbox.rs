@@ -1,3 +1,4 @@
+use hide_agent_adapter::{AgentAdapter, HookInstall};
 pub use hide_node_link::panes::PullPoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -776,11 +777,11 @@ pub fn apply_in(
             note_bell_turn(ledger, actor, session.as_deref(), prompt_digest.as_deref());
             Ok(json!(Intake::default()))
         }
-        // A bell's own turn, or any prompt of an agent no bell rings for,
-        // whoever typed it: no turn of Hide's own will ever bring that one its
-        // letters.
+        // A bell's own turn, or any prompt that has to bring the letters
+        // whoever typed it (`next_prompt_letters`).
         Command::Pull { prompt_digest, .. }
-            if next_prompt_letters(&actor.kind)
+            if hide_agent_adapter::adapter(&actor.kind)
+                .is_some_and(|row| next_prompt_letters(row, prompt_digest.as_deref()))
                 || prompt_digest
                     .as_deref()
                     .is_some_and(|digest| rang(ledger, actor, digest)) =>
@@ -1066,11 +1067,15 @@ pub(crate) fn prompt_hook(kind: &str) -> bool {
         .is_some_and(|row| row.prompt_hook.is_some_and(|hook| hook.context))
 }
 
-/// Whether the kind's prompt hook hands letters over on any prompt: it has one
-/// and is never belled (Pi and omp, whose extension confirms them only after
-/// the agent stored the prompt that carries them).
-pub(crate) fn next_prompt_letters(kind: &str) -> bool {
-    prompt_hook(kind) && !super::doorbell::bell_target(kind)
+/// Whether the prompt a hook pulls for brings the letters whoever typed it:
+/// the kind is never belled, so no turn of Hide's own will ever bring them, or
+/// the helper beside its extension is older than its bell, as on a device
+/// whose account keeps its own app, and names no prompt. An extension always
+/// holds its prompt's text, so only such a helper sends no `digest`. Remove
+/// that half once no kit older than the bell can run.
+fn next_prompt_letters(row: &AgentAdapter, digest: Option<&str>) -> bool {
+    let older_helper = digest.is_none() && matches!(row.hook, HookInstall::Plugin(_));
+    row.prompt_hook.is_some_and(|hook| hook.context) && (row.bell.is_none() || older_helper)
 }
 
 /// Whether the submitted prompt, as its digest, is the line the doorbell
@@ -2419,6 +2424,11 @@ mod tests {
         pull_in_session(ledger, recipient, prompt, None)
     }
 
+    /// A prompt pull that names no prompt, as a helper older than the core sends.
+    fn pull_unnamed(ledger: &mut Ledger, recipient: &Actor) -> Intake {
+        prompt_pull(ledger, recipient, None, None)
+    }
+
     /// [`pull_for`] from a hook that names its native `session`.
     fn pull_in_session(
         ledger: &mut Ledger,
@@ -2426,12 +2436,22 @@ mod tests {
         prompt: &str,
         session: Option<&str>,
     ) -> Intake {
+        let digest = hide_agent_hooks::delivery::prompt_digest(prompt);
+        prompt_pull(ledger, recipient, Some(digest), session)
+    }
+
+    fn prompt_pull(
+        ledger: &mut Ledger,
+        recipient: &Actor,
+        prompt_digest: Option<String>,
+        session: Option<&str>,
+    ) -> Intake {
         let answer = apply(
             ledger,
             recipient,
             None,
             &Command::Pull {
-                prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                prompt_digest,
                 session: session.map(str::to_owned),
                 point: hide_node_link::panes::PullPoint::Prompt,
                 bundle: true,
@@ -2478,7 +2498,9 @@ mod tests {
     /// once it confirmed them. Any other prompt, or none, brings nothing.
     #[test]
     fn a_bell_turns_later_hook_gets_the_letters_its_prompt_hook_did_not_bring() {
-        let belled = hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell);
+        let belled = hide_agent_adapter::ADAPTERS
+            .iter()
+            .filter(|row| row.bell.is_some());
         for (row, point) in
             belled.flat_map(|row| [(row, PullPoint::Tool), (row, PullPoint::TurnEnd)])
         {
@@ -3167,15 +3189,45 @@ mod tests {
         assert_eq!(answer, json!(Intake::default()));
     }
 
+    /// An agent with a prompt hook and no bell, which no built-in agent is
+    /// today, gets its letters on whatever prompt comes: no turn of Hide's own
+    /// brings them. One with a bell gets them on a prompt its hook named only
+    /// when that is the bell's.
     #[test]
-    fn an_agent_no_bell_rings_for_gets_its_letters_on_any_prompt_and_confirms_them_later() {
+    fn a_prompt_brings_the_letters_of_an_agent_no_bell_rings_for() {
+        let rung = hide_agent_adapter::adapter("pi").unwrap();
+        let unrung = AgentAdapter {
+            bell: None,
+            ..*rung
+        };
+        for digest in [None, Some("named")] {
+            assert!(next_prompt_letters(&unrung, digest));
+        }
+        assert!(!next_prompt_letters(rung, Some("named")));
+    }
+
+    /// An extension's helper older than its bell, on a device whose kit is not
+    /// yet this build's, names no prompt: its letters keep riding whatever
+    /// prompt comes, the bell's or the operator's, as before the bell. A
+    /// helper that names the operator's prompt gets only the waiting line.
+    #[test]
+    fn an_extensions_older_helper_gets_its_letters_on_any_prompt_and_confirms_them_later() {
+        for kind in ["pi", "omp"] {
+            older_helper_rides_any_prompt(kind);
+        }
+    }
+
+    fn older_helper_rides_any_prompt(kind: &str) {
         let mut ledger = Ledger::default();
         let mut recipient = actor("recipient");
-        recipient.kind = "pi".into();
+        recipient.kind = kind.into();
         let ids = pending_for(&mut ledger, &recipient, 2);
-        for prompt in ["operator", LINE] {
-            let intake = pull_for(&mut ledger, &recipient, prompt);
-            assert_eq!(intake.ids, ids, "{prompt}");
+        let named = pull_for(&mut ledger, &recipient, "operator");
+        assert!(named.ids.is_empty(), "{kind}");
+        assert!(named.context.contains("letters waiting: 2"), "{kind}");
+        for _ in ["the operator's", "the bell's"] {
+            let intake = pull_unnamed(&mut ledger, &recipient);
+            assert_eq!(intake.ids, ids, "{kind}");
             assert!(intake.context.contains("body-0") && intake.context.contains("body-1"));
             assert!(!intake.context.contains("letters waiting"));
         }
@@ -3196,7 +3248,7 @@ mod tests {
         )
         .unwrap();
         assert!(ledger.letters.iter().all(Letter::intake_confirmed));
-        assert!(pull_for(&mut ledger, &recipient, LINE).ids.is_empty());
+        assert!(pull_unnamed(&mut ledger, &recipient).ids.is_empty());
     }
 
     #[test]

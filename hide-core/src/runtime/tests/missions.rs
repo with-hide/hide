@@ -4983,7 +4983,7 @@ fn a_conductor_whose_agent_the_doorbell_does_not_ring_takes_no_banner_answer() {
     .unwrap();
     runtime.refresh_missions();
     assert!(runtime.snapshot.missions.items[0].conductor.takes_answers);
-    runtime.missions.book.missions[0].conductor.actor.kind = "pi".into();
+    runtime.missions.book.missions[0].conductor.actor.kind = "cursor".into();
     runtime.missions.book_edit += 1;
     runtime.refresh_missions();
     assert!(!runtime.snapshot.missions.items[0].conductor.takes_answers);

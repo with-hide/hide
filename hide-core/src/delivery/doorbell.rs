@@ -207,7 +207,7 @@ impl Hold {
 /// `docs/delivery.md` records the observed menu states and the residual
 /// for input that bypasses Hide.
 pub(crate) fn bell_target(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell)
+    hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell.is_some())
 }
 
 /// Whether the agent's session read settled the engine's current state (PRD
@@ -2922,7 +2922,7 @@ mod tests {
     fn each_missing_condition_alone_holds_the_letter_for_its_own_reason() {
         type Change = fn(&mut Observation);
         let cases: [(&str, Change, Hold); 9] = [
-            ("kind", |pane| pane.actor.kind = "pi".into(), Hold::Kind),
+            ("kind", |pane| pane.actor.kind = "cursor".into(), Hold::Kind),
             ("session", |pane| pane.actor.session = None, Hold::Session),
             (
                 "working",
@@ -3121,7 +3121,7 @@ mod tests {
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Working));
         // A kind no bell rings for is never typed into, working or not.
-        let mut pane = at_rest("pi");
+        let mut pane = at_rest("cursor");
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Kind));
     }
@@ -7982,10 +7982,18 @@ mod tests {
 
     #[test]
     fn the_bell_targets_match_the_reviewed_adapter_declarations() {
-        for kind in ["claude", "claude-code", "claude_code", "codex", "grok"] {
+        for kind in [
+            "claude",
+            "claude-code",
+            "claude_code",
+            "codex",
+            "grok",
+            "pi",
+            "omp",
+        ] {
             assert!(bell_target(kind), "{kind}");
         }
-        for kind in ["opencode", "pi", "omp", "cursor", "gemini", "amp", ""] {
+        for kind in ["opencode", "cursor", "gemini", "amp", ""] {
             assert!(!bell_target(kind), "{kind}");
         }
     }

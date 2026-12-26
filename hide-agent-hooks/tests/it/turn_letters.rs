@@ -23,15 +23,27 @@ use crate::stand_in_daemon::StandInDaemon;
 const LINE: &str = "🦉 label-end-fix 보고: PR #881을 열었습니다";
 const SESSION: &str = "0a1b2c3d-0000-4000-8000-000000000001";
 
+/// How an agent's events reach the compiled hook.
+#[derive(Clone, Copy, PartialEq)]
+enum Through {
+    /// A command hook of the agent's own, one run an event.
+    Hook,
+    /// Hide's extension in the agent, which asks its helper and confirms what
+    /// the agent stored (`src/pi_extension/extension.js`).
+    Extension,
+}
+
 /// One belled agent's hook events as it sends them, and the letter as it reads
-/// it beside a tool call and at its turn's end.
+/// it beside a tool call and at its turn's end, or `None` for an agent whose
+/// turn's end hands nothing over: there the bell is typed again at rest.
 struct Agent {
     id: &'static str,
+    through: Through,
     prompt: fn(&str) -> (&'static str, Value),
     tool: (&'static str, Value),
     end: (&'static str, Value),
     beside: Value,
-    goes_on: Value,
+    goes_on: Option<Value>,
 }
 
 /// Every agent a bell rings for: one whose adapter declares the bell joins
@@ -39,9 +51,10 @@ struct Agent {
 fn belled_agents() -> Vec<Agent> {
     let beside = json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "additionalContext": "LETTER-BODY"}});
-    let goes_on = json!({"decision": "block", "reason": "LETTER-BODY"});
+    let goes_on = Some(json!({"decision": "block", "reason": "LETTER-BODY"}));
     let claude_like = |id| Agent {
         id,
+        through: Through::Hook,
         prompt: |prompt| {
             (
                 "UserPromptSubmit",
@@ -59,11 +72,23 @@ fn belled_agents() -> Vec<Agent> {
         beside: beside.clone(),
         goes_on: goes_on.clone(),
     };
+    let extension = |id| Agent {
+        id,
+        through: Through::Extension,
+        prompt: |prompt| ("prompt", json!({"session_id": SESSION, "prompt": prompt})),
+        tool: ("letters", json!({"session_id": SESSION})),
+        end: ("turn", json!({"session_id": SESSION, "turn": "done"})),
+        beside: json!("LETTER-BODY"),
+        goes_on: None,
+    };
     let agents = vec![
         claude_like("claude-code"),
         claude_like("codex"),
+        extension("pi"),
+        extension("omp"),
         Agent {
             id: "grok",
+            through: Through::Hook,
             prompt: |prompt| {
                 (
                     "UserPromptSubmit",
@@ -84,6 +109,7 @@ fn belled_agents() -> Vec<Agent> {
         },
         Agent {
             id: "antigravity",
+            through: Through::Hook,
             prompt: |prompt| {
                 (
                     "UserPromptSubmit",
@@ -100,11 +126,14 @@ fn belled_agents() -> Vec<Agent> {
                     "terminationReason": "NO_TOOL_CALL"}),
             ),
             beside: json!({"injectSteps": [{"systemMessage": {"systemMessage": "LETTER-BODY"}}]}),
-            goes_on: json!({"decision": "continue", "reason": "LETTER-BODY"}),
+            goes_on: Some(json!({"decision": "continue", "reason": "LETTER-BODY"})),
         },
     ];
     let listed: Vec<_> = agents.iter().map(|agent| agent.id).collect();
-    for row in hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell) {
+    for row in hide_agent_adapter::ADAPTERS
+        .iter()
+        .filter(|row| row.bell.is_some())
+    {
         assert!(listed.contains(&row.id), "{} is proven here", row.id);
     }
     agents
@@ -185,11 +214,47 @@ impl Machine {
         self.core.lock().unwrap().loaded = loaded;
     }
 
-    /// What `agent`'s hook answers `event`, `null` for nothing.
+    /// What `agent` is given for `event`, `null` for nothing.
     fn run(&self, agent: &Agent, (event, payload): &(&str, Value)) -> Value {
+        match agent.through {
+            Through::Hook => self.ask(&["hook", "--runtime", agent.id, "--event", event], payload),
+            Through::Extension => self.extend(agent.id, event, payload),
+        }
+    }
+
+    /// One event as Hide's extension takes it to its helper: the turn a
+    /// prompt opens is reported, and letters are confirmed once the agent
+    /// stored the message that carries them.
+    fn extend(&self, agent: &str, operation: &str, payload: &Value) -> Value {
+        let ask = |operation: &str, mut payload: Value| {
+            payload["version"] = json!(hide_agent_hooks::pi_extension::VERSION);
+            self.ask(&[agent, operation], &payload)
+        };
+        let answer = ask(operation, payload.clone());
+        if operation == "prompt" {
+            ask("turn", json!({"session_id": SESSION, "turn": "working"}));
+        }
+        if answer["letters"]
+            .as_array()
+            .is_some_and(|ids| !ids.is_empty())
+        {
+            ask(
+                "confirm",
+                json!({"session_id": SESSION, "letters": answer["letters"]}),
+            );
+        }
+        match answer["context"].as_str() {
+            Some(context) if !context.is_empty() => json!(context),
+            _ => Value::Null,
+        }
+    }
+
+    /// What the compiled hook prints for `arguments` with `payload` on its
+    /// input.
+    fn ask(&self, arguments: &[&str], payload: &Value) -> Value {
         let mut command = Command::new(&self.hook);
         command
-            .args(["hook", "--runtime", agent.id, "--event", event])
+            .args(arguments)
             .env(hide_platform::host::HOME_VARIABLE, &self.home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -214,7 +279,7 @@ impl Machine {
         let output = child
             .capture_until(Instant::now() + Duration::from_secs(15), 64 * 1024)
             .expect("the hook ended within its budget");
-        assert!(output.status.success(), "{} {event}", agent.id);
+        assert!(output.status.success(), "{arguments:?}");
         if output.stdout.is_empty() {
             return Value::Null;
         }
@@ -229,7 +294,10 @@ fn a_letter_the_prompt_hook_got_no_answer_for_comes_at_the_turns_next_hook_once(
             let what = format!("{} at_end={at_end}", agent.id);
             let machine = Machine::new();
             let (first, given) = if at_end {
-                (&agent.end, &agent.goes_on)
+                let Some(goes_on) = &agent.goes_on else {
+                    continue;
+                };
+                (&agent.end, goes_on)
             } else {
                 (&agent.tool, &agent.beside)
             };

@@ -6598,7 +6598,9 @@ pub(crate) mod tests {
     fn a_later_hook_that_names_the_bell_gets_its_letter() {
         use hide_node_link::panes::PullPoint;
         const LINE: &str = "🦉 sender request: read this";
-        let belled = hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell);
+        let belled = hide_agent_adapter::ADAPTERS
+            .iter()
+            .filter(|row| row.bell.is_some());
         for (row, point) in
             belled.flat_map(|row| [(row, PullPoint::Tool), (row, PullPoint::TurnEnd)])
         {

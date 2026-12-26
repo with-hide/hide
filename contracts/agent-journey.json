@@ -858,7 +858,7 @@
       "integration": true,
       "guidance_memory": true,
       "letter": true,
-      "letter_busy": false,
+      "letter_busy": true,
       "scene_rest_draft": true,
       "scene_interrupted": true,
       "scene_session_picker": true,
@@ -879,8 +879,11 @@
       "usage": true,
       "profile": true
     },
-    "letter": "next_prompt",
-    "busy_letter": [],
+    "letter": "bell",
+    "busy_letter": [
+      "bell",
+      "bell_hook"
+    ],
     "scenes": [
       {
         "scene": "rest",
@@ -1083,7 +1086,7 @@
     "title": {
       "named": "/name"
     },
-    "request_budget": 27,
+    "request_budget": 33,
     "fake_home": {
       "status": "proven",
       "key_env": "JOURNEY_FAKE_KEY",
@@ -1128,7 +1131,7 @@
       "integration": true,
       "guidance_memory": true,
       "letter": true,
-      "letter_busy": false,
+      "letter_busy": true,
       "scene_rest_draft": true,
       "scene_interrupted": true,
       "scene_session_picker": true,
@@ -1149,8 +1152,11 @@
       "usage": true,
       "profile": true
     },
-    "letter": "next_prompt",
-    "busy_letter": [],
+    "letter": "bell",
+    "busy_letter": [
+      "bell",
+      "bell_hook"
+    ],
     "scenes": [
       {
         "scene": "rest",
@@ -1350,7 +1356,7 @@
     ],
     "wake": "sleeping_session",
     "title": "automatic",
-    "request_budget": 40,
+    "request_budget": 48,
     "fake_home": {
       "status": "proven",
       "key_env": "JOURNEY_FAKE_KEY",

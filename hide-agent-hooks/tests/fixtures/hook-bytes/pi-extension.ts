@@ -1,4 +1,4 @@
-// hide-extension@18 sha256=f78bff18b506692d93957b184aa9cfe02be9bb19f716cc6cf21822a578b66319
+// hide-extension@19 sha256=9afdacf2fd06c370703b90026fae7e3ce74661ebd62852728fa6cfc48fd0e890
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "pi";
-const VERSION = 18;
+const VERSION = 19;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -368,6 +368,22 @@ function publishTurn(state, ctx, turn) {
   })();
 }
 
+/**
+ * An extension's dialog or panel waits for the person (`ui_prompt_start`, `ui_prompt_end`, which Pi has and omp does
+ * not). It takes the keys, and one drawn over the screen leaves the empty composer on show under it, so only this
+ * event tells a letter's bell that the line would go into it. Once it closes the turn is what it was, and a run that
+ * settled meanwhile is told done then.
+ */
+function onDialog(state, ctx, open) {
+  if (open) {
+    if (state.turn === "waiting") return;
+    state.underDialog = state.turn === "working" ? "working" : "idle";
+    publishTurn(state, ctx, "waiting");
+  } else if (state.turn === "waiting") {
+    publishTurn(state, ctx, state.underDialog);
+  }
+}
+
 /** Whether the run `agent_end` closes was aborted: the host ends it with an assistant message that says so. */
 function aborted(event) {
   const messages = Array.isArray(event?.messages) ? event.messages : [];
@@ -514,7 +530,8 @@ function handoverOpen(state) {
 }
 
 /**
- * The letters due while the pane's agent works, added to the tool's result so the agent reads them before its next
+ * The letters due while the pane's agent works, and those of the bell that opened its turn when the prompt had no time
+ * for them, added to the tool's result so the agent reads them before its next
  * step (PRD letters-to-busy-agents D-02); confirmed as a prompt's letters are, once the host has written the result
  * with Hide's text still in it and then the reply that follows (`message_end` can still replace the result itself).
  * Only the pane's own agent asks, at the result of every tool call its model made (a `--now` letter goes at the next
@@ -522,7 +539,7 @@ function handoverOpen(state) {
  * receipt comes with the reply, before the next result. A tool that calls other tools itself, as a script tool does,
  * brings their results here too: such a result goes to the script, not into the conversation, so it takes no letter,
  * and the script's own result does. The model's message says which calls are its own; the event's `parentToolCallId`
- * does not, since omo 5.1.193 leaves it off its script's calls (measured 2026-12-26).
+ * does not, since a program built on Pi may leave it off its script's calls (measured 2026-12-26).
  */
 async function onToolResult(state, event, ctx) {
   if (!root(ctx) || !state.called.has(event?.toolCallId)) return undefined;
@@ -691,6 +708,8 @@ export default function hide(pi) {
     nextCount: null,
     turn: null,
     turnSession: null,
+    // The turn an open dialog stands over.
+    underDialog: "idle",
     nextTurn: null,
     turning: null,
   };
@@ -739,7 +758,15 @@ export default function hide(pi) {
     if (AGENT === "omp") void publishCounts(state, true);
   });
   on("agent_settled", (_event, ctx) => {
-    if (root(ctx) && state.turn === "working") publishTurn(state, ctx, "done");
+    if (!root(ctx)) return;
+    if (state.turn === "working") publishTurn(state, ctx, "done");
+    else if (state.turn === "waiting" && state.underDialog === "working") state.underDialog = "done";
+  });
+  on("ui_prompt_start", (_event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, true);
+  });
+  on("ui_prompt_end", (_event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, false);
   });
   on("before_subagent_spawn", (event, ctx) => {
     if (!root(ctx)) return undefined;
