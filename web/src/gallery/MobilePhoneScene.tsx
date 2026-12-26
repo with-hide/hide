@@ -80,7 +80,7 @@ const START_LISTS: NonNullable<StartCatalog["agents"]> = [
 const CATALOG = {
   targets: [],
   core_platform: "macos aarch64",
-  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "codex", models: ["gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] }],
+  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "codex", models: ["gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }],
   agents: START_LISTS,
   remembered: { kind: "claude", models: {} },
 };

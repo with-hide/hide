@@ -271,12 +271,27 @@ impl SessionCatalog {
             if identity.id != project.id {
                 continue;
             }
-            let session = if file_cache::keeps(agent) {
-                Some(file_cache::session(&path, kept_stamp, |earlier| {
-                    list_transcript(agent, &path, &cwd, earlier.and_then(|(_, kept)| kept))
-                }))
-            } else {
-                read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
+            let session = match agent {
+                Agent::Claude | Agent::Codex => file_cache::session(
+                    &path,
+                    kept_stamp,
+                    |_| true,
+                    |earlier| {
+                        let kept = earlier.and_then(|(_, kept)| kept);
+                        Some(list_transcript(agent, &path, &cwd, kept))
+                    },
+                ),
+                // `kept_stamp` is `None` for an agent whose files are read
+                // each time, so nothing of them is kept.
+                _ => file_cache::session(
+                    &path,
+                    kept_stamp,
+                    |kept| still_proven(&self.accounts, kept, stamp.as_deref()),
+                    |_| {
+                        read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
+                            .map(|session| (session, None))
+                    },
+                ),
             }
             .map(|session| ProjectSession {
                 stamp,
@@ -698,8 +713,28 @@ fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError
     }
 }
 
+/// Whether `kept`, a Pi or omp file's session, may still answer for the file
+/// at its path: the whole native file proof, made again as a read makes it,
+/// still names that session and checkout. The proof reads the header, so a
+/// file whose stamp says it is unchanged but which names another session is
+/// not listed as the kept one; no record past the header is read. The stamp
+/// is looked at again after the proof, so a file replaced meanwhile is read
+/// instead.
+fn still_proven(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>) -> bool {
+    crate::confirm_session_file(
+        accounts,
+        kept.agent,
+        &kept.locator,
+        Some(&kept.id),
+        kept.checkout_path.to_str(),
+    )
+    .is_ok()
+        && crate::stamp::stamp_at(&kept.locator).as_deref() == stamp
+}
+
 /// A session of an agent other than Claude Code and Codex
-/// ([`list_transcript`]), read whole on every listing.
+/// ([`list_transcript`]), read whole: a Pi or omp file once per change, the
+/// others on every listing.
 fn read_project_session(
     accounts: &Accounts,
     agent: Agent,
@@ -1642,6 +1677,46 @@ mod tests {
             Some("alpha request")
         );
         assert_eq!(crate::file_cache::kept(&home), (1, 1));
+    }
+
+    #[test]
+    fn a_listing_forgets_a_pi_or_omp_session_whose_file_it_no_longer_finds() {
+        for agent in [Agent::Pi, Agent::Omp] {
+            let root = tempdir().unwrap();
+            // The walk names these files below the resolved home.
+            let home = hide_platform::fs::identity::canonical(root.path()).unwrap();
+            let checkout = home.join("project");
+            fs::create_dir_all(&checkout).unwrap();
+            let project = hide_project::resolve(&checkout, "local").unwrap();
+            let accounts = Accounts::new(&home);
+            let folder =
+                crate::native_file::default_directory(&accounts, agent, &checkout).unwrap();
+            fs::create_dir_all(&folder).unwrap();
+            let file = |id: &str| {
+                let path = folder.join(format!("{id}.jsonl"));
+                let header = serde_json::json!({"type": "session", "version": 3, "id": id,
+                    "timestamp": "2026-10-03T01:00:00.000Z", "cwd": checkout});
+                let request = serde_json::json!({"type": "message", "id": "a1", "parentId": null,
+                    "timestamp": "2026-10-03T01:00:01.000Z",
+                    "message": {"role": "user", "content": [{"type": "text", "text": id}]}});
+                fs::write(&path, format!("{header}\n{request}\n")).unwrap();
+                path
+            };
+            file("kept");
+            let removed = file("removed");
+            let catalog = SessionCatalog::new(&accounts, "local");
+            assert_eq!(
+                catalog.project_sessions(&project).unwrap().sessions.len(),
+                2
+            );
+            assert_eq!(crate::file_cache::kept(&home), (2, 2), "{agent:?}");
+
+            fs::remove_file(&removed).unwrap();
+            let listed = catalog.project_sessions(&project).unwrap().sessions;
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, "kept");
+            assert_eq!(crate::file_cache::kept(&home), (1, 1), "{agent:?}");
+        }
     }
 
     /// A home with one project, whose Claude and Codex transcripts a test
