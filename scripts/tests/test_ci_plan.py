@@ -1637,6 +1637,8 @@ class JourneyAgents(unittest.TestCase):
             "hide-agent-hooks/src/basic.rs": ["grok"],
             "hide-agent-hooks/src/pi_extension/extension.js": ["omp", "pi"],
             "hide-session/src/thread/pi.rs": ["omp", "pi"],
+            "hide-session/src/sqlite.rs": ["antigravity"],
+            "hide-session/src/native_file.rs": ["antigravity", "grok", "omp", "pi"],
         }.items():
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
@@ -1650,10 +1652,18 @@ class JourneyAgents(unittest.TestCase):
 
     def test_a_new_agent_is_measured_by_the_pull_request_that_adds_it(self):
         rows = json.loads(agent_files()[ci.AGENT_CONTRACT])
-        definition = 'schema = 1\nid = "new-agent"\nname = "New"\nexecutables = ["newcli"]\n'
+        definition = ('schema = 1\nid = "new-agent"\nname = "New"\nexecutables = ["newcli"]\n'
+                      '[session]\nnative_proof = true\n')
+        # Its pin's name is the contract's, whatever its definition calls its program.
         added = {"hide-agent-adapter/agents/new-agent.toml": definition,
-                 ci.AGENT_CONTRACT: json.dumps([*rows, {**rows[0], "id": "new-agent"}])}
+                 ci.AGENT_CONTRACT: json.dumps([*rows, {**rows[0], "id": "new-agent", "agent_cli": "newkind"}])}
         self.assertEqual(self.planned(added)["journey_agents"], ["new-agent"])
+        table = json.loads(agent_files()[ci.AGENT_PINS])
+        table["clis"]["newkind"] = {"version": "1.0.0", "installer": "npm", "package": "newcli"}
+        self.assertEqual(self.planned({ci.AGENT_PINS: json.dumps(table)}, base=added)["journey_agents"], ["new-agent"])
+        # What its definition declares is read there, with no edit to the rule.
+        proof = self.planned({ci.AGENT_NATIVE_PROOF: "fn locate() {}\n"}, base=added)["journey_agents"]
+        self.assertEqual(proof, ["antigravity", "grok", "new-agent", "omp", "pi"])
         # Its hook and its reader name it by its program from then on.
         self.assertEqual(self.planned({"hide-session/src/thread/newcli.rs": "fn read() {}\n"}, base=added)["journey_agents"],
                          ["new-agent"])

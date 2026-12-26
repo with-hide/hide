@@ -1113,23 +1113,29 @@ AGENT_FILES = (
     # omp loads Pi's extension and keeps Pi's session records.
     ("hide-agent-hooks/src/pi_extension*", ("omp",)),
     ("hide-session/src/thread/pi.rs", ("omp",)),
-    # Where the agents that prove a session by its own file keep it.
-    ("hide-session/src/native_file.rs", ("pi", "omp", "grok", "antigravity")),
+    # The read of a session database, which only agy's index takes today.
+    ("hide-session/src/sqlite.rs", ("antigravity",)),
     ("hide-session/src/pasted.rs", ("claude-code",)),
 )
+# The reader of the agents whose definition file proves a session by its own
+# file (`[session] native_proof`).
+AGENT_NATIVE_PROOF = "hide-session/src/native_file.rs"
 
 
-def agent_names(root):
-    """Each journey agent's id, mapped to the names its definition file gives
-    it, as a source file's name spells them."""
-    measured = {row["id"] for row in json.loads((root / AGENT_CONTRACT).read_text(encoding="utf-8"))}
-    names = {}
+def read_agents(root):
+    """Each journey agent by its id: the names its definition file gives it,
+    as a source file's name spells them, whether it proves a session by its
+    own file, and its row's name in the pin table, as the contract has it."""
+    pins = {row["id"]: row["agent_cli"] for row in json.loads((root / AGENT_CONTRACT).read_text(encoding="utf-8"))}
+    agents = {}
     for path in sorted(root.glob(AGENT_DEFINITIONS)):
         definition = tomllib.loads(path.read_text(encoding="utf-8"))
-        if definition["id"] in measured:
+        if definition["id"] in pins:
             spelled = {definition["id"], *definition["executables"], *definition.get("aliases", [])}
-            names[definition["id"]] = {name.replace("-", "_") for name in spelled}
-    return names
+            agents[definition["id"]] = {
+                "names": {name.replace("-", "_") for name in spelled}, "pin": pins[definition["id"]],
+                "native_proof": definition.get("session", {}).get("native_proof", False)}
+    return agents
 
 
 def pins_moved(before, after):
@@ -1147,18 +1153,21 @@ def journey_agents(entries, change, root=ROOT):
         code = path.parts[0] in (AGENTS_SHARED_CRATE, *AGENT_CODE_CRATES) and is_journey_product(path)
         if not (definition or code or name == AGENT_PINS):
             continue
-        agents = agent_names(root) if agents is None else agents
+        agents = read_agents(root) if agents is None else agents
         if definition:
             # A definition file is named by its agent's id.
             found = {path.stem} & set(agents)
         elif name == AGENT_PINS:
-            moved = {kind.replace("-", "_") for kind in pins_moved(change.text("old", name), change.text("new", name))}
-            found = {agent for agent, names in agents.items() if names & moved}
+            moved = pins_moved(change.text("old", name), change.text("new", name))
+            found = {agent for agent, facts in agents.items() if facts["pin"] in moved}
         elif path.parts[0] == AGENTS_SHARED_CRATE:
             found = set(agents)
+        elif name == AGENT_NATIVE_PROOF:
+            found = {agent for agent, facts in agents.items() if facts["native_proof"]}
         else:
             words = [f"_{PurePosixPath(part).stem}_" for part in path.parts[2:]]
-            found = {agent for agent, names in agents.items() if any(f"_{one}_" in word for one in names for word in words)}
+            found = {agent for agent, facts in agents.items()
+                     if any(f"_{one}_" in word for one in facts["names"] for word in words)}
             found.update(agent for pattern, listed in AGENT_FILES if fnmatchcase(name, pattern) for agent in listed)
         for agent in found:
             touched.setdefault(agent, []).append(name)
