@@ -1705,13 +1705,18 @@ fn memory_text(
             }
             // The conversations behind the card, each with the command that
             // opens it at those words.
-            let said_in = result["said_in"]["newest"].as_array();
-            if let Some(rows) = said_in.filter(|rows| !rows.is_empty()) {
-                let sessions = result["said_in"]["sessions"].as_u64().unwrap_or_default();
-                lines.push(if sessions > rows.len() as u64 {
-                    format!("Said in (newest {} of {sessions} sessions):", rows.len())
-                } else {
-                    "Said in:".to_owned()
+            let sessions = result["said_in"]["sessions"].as_u64().unwrap_or_default();
+            if let Some(rows) = result["said_in"]["newest"].as_array()
+                && sessions > 0
+            {
+                lines.push(match rows.len() as u64 {
+                    0 => {
+                        format!("Said in {sessions} sessions, none of which can be read here now.")
+                    }
+                    shown if shown < sessions => {
+                        format!("Said in ({shown} of its {sessions} sessions):")
+                    }
+                    _ => "Said in:".to_owned(),
                 });
                 lines.extend(rows.iter().map(|row| {
                     let at = row["at_unix_ms"].as_u64().unwrap_or_default();
@@ -5430,9 +5435,27 @@ mod tests {
         );
         assert!(
             said.ends_with(
-                "Merge on green.\nSaid in (newest 2 of 3 sessions):\n  2026-12-16 18:30 by the operator · hide session read s-2 --at 1797445800000\n  2026-12-10 09:00 by an agent · hide session read s-1 --at 1796893200000\n"
+                "Merge on green.\nSaid in (2 of its 3 sessions):\n  2026-12-16 18:30 by the operator · hide session read s-2 --at 1797445800000\n  2026-12-10 09:00 by an agent · hide session read s-1 --at 1796893200000\n"
             ),
             "{said}"
+        );
+        // An agent runtime deletes its old sessions, so a card can outlive
+        // every conversation behind it.
+        let gone = memory_text(
+            &MemoryCommand::Show {
+                number: 5,
+                bot: None,
+            },
+            &serde_json::json!({
+                "card": "m5", "title": "Old", "kind": "rule", "state": "active",
+                "body": "Old rule.", "sources": 2, "operator_sources": 2,
+                "said_in": {"sessions": 2, "newest": []},
+            }),
+            &jiff::tz::TimeZone::UTC,
+        );
+        assert!(
+            gone.ends_with("Old rule.\nSaid in 2 sessions, none of which can be read here now.\n"),
+            "{gone}"
         );
         let compared = memory_text(
             &MemoryCommand::Show {
