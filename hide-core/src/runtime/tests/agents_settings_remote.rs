@@ -534,6 +534,7 @@ pub(super) fn ready_read(ids: &[&str]) -> crate::model::BackgroundAiSnapshot {
                     headline: "Signed in".to_owned(),
                     selectable: true,
                     models: vec!["m-1".to_owned(), "m-2".to_owned()],
+                    models_unavailable_reason: None,
                     ..crate::model::BackgroundAiProviderSnapshot::unread(provider)
                 }
             })

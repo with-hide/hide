@@ -334,7 +334,7 @@ it("shows a thread's model and effort by a session bar's rule: a reply's as the 
   await unmount();
 });
 
-it("keeps the default its agent's CLI says marked after a pick, sends the agent's own entry to go back, and marks nothing in another profile", async () => {
+it("keeps the default its agent's CLI says marked after a pick, sends the agent's own entry to go back, and marks another profile's own default", async () => {
   const says: DeskAgent = { ...CLAUDE, models: CLAUDE.models.map((one) => (one.id === "opus" ? { ...one, cli_default: true, default_effort: "xhigh" } : one.id === "sonnet" ? { ...one, default_effort: "high" } : one)) };
   const onModel = vi.fn();
   const marks = () => [...document.body.querySelectorAll("[data-default-mark]")].map((mark) => mark.closest<HTMLElement>("[data-bar-choice]")!.dataset.barChoice);
@@ -347,7 +347,25 @@ it("keeps the default its agent's CLI says marked after a pick, sends the agent'
   unmount = await threadBar({ open: "effort", agents: [says], selection: { agent: "claude", model: "default", effort: "high" } });
   expect([bar("model"), bar("effort"), marks()]).toEqual(["Opus 5.5", "High", ["xhigh"]]);
   await unmount();
-  unmount = await threadBar({ open: "model", agents: [says], selection: { agent: "claude", model: "sonnet", effort: null, profile: "p-work" } });
+  // A conversation nothing was picked for, as after a restart: neither menu lists the agent's own entry beside its default.
+  const nothing = { agent: "claude" as const, model: null, effort: null };
+  unmount = await threadBar({ open: "model", agents: [says], selection: nothing });
+  expect([row("default"), marks()]).toEqual([null, ["opus"]]);
+  await unmount();
+  unmount = await threadBar({ open: "effort", agents: [says], selection: nothing });
+  expect([row("default"), marks()]).toEqual([null, ["xhigh"]]);
+  await unmount();
+  // Another profile runs what its own account says, never the built-in one's; one not read yet marks nothing.
+  const work = { id: "p-work", name: "work", refused: null };
+  const there = { agent: "claude" as const, model: null, effort: null, profile: "p-work" };
+  const read = { ...says, profiles: [{ ...work, cli_default_model: "sonnet", default_efforts: { sonnet: "high" } }] };
+  unmount = await threadBar({ open: "model", agents: [read], selection: there });
+  expect([row("default"), marks()]).toEqual([null, ["sonnet"]]);
+  await unmount();
+  unmount = await threadBar({ open: "effort", agents: [read], selection: there });
+  expect(marks()).toEqual(["high"]);
+  await unmount();
+  unmount = await threadBar({ open: "model", agents: [{ ...says, profiles: [work] }], selection: there });
   expect(marks()).toEqual([]);
   await unmount();
 });

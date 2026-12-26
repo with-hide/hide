@@ -3705,25 +3705,24 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     assert!(items.iter().any(|item| item["takes_model"] == true));
 }
 
-/// The catalog on the core's own machine asks for one read of the model
-/// lists when a list is unread, as the start panel does, and says a read is
-/// pending; once the read lands it names the models and asks no more, and
-/// a caller whose wait is over gets `models_read_timeout`, with no default
-/// model named that nobody read (with-hide/hide#3846).
+/// The core reads each model list once with no screen open, and the catalog
+/// says that read is pending; once every list was read it names the models
+/// and reads no more, and a caller whose wait is over gets
+/// `models_read_timeout`, with no default model named that nobody read
+/// (with-hide/hide#3846).
 #[test]
-fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
+fn every_model_list_is_read_once_with_no_screen_open_and_a_wait_for_it_times_out() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let node = crate::node::TEST_NODE;
-    assert!(!runtime.ai_request().observing, "nobody is looking yet");
+    assert!(
+        runtime.ai_request().observing,
+        "no list was read yet, and no screen has to ask"
+    );
 
     let catalog = runtime.agent_catalog(node, None, false).unwrap();
     assert_eq!(catalog["machine"], node);
     assert_eq!(catalog["models_read_pending"], true);
-    assert!(
-        runtime.ai_request().observing,
-        "the catalog's ask observes the providers until a read lands"
-    );
     let item = |catalog: &Value, id: &str| {
         catalog["items"]
             .as_array()
@@ -3747,16 +3746,25 @@ fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
         "models_read_timeout"
     );
     assert!(item(&late, "claude-code")["cli_default_model"].is_null());
-    assert!(
-        runtime.ai_request().observing,
-        "the ask stands until a read lands"
+
+    // A read that asked only whether the agents are signed in read no list.
+    let mut signed_in = super::agents_settings_remote::ready_read(&["claude", "codex"]);
+    for row in &mut signed_in.providers {
+        row.models.clear();
+        row.models_unavailable_reason = Some(crate::ai::NOT_OBSERVED.to_owned());
+    }
+    runtime.ingest_background_ai(signed_in);
+    let still = runtime.agent_catalog(node, None, false).unwrap();
+    assert_eq!(
+        item(&still, "claude-code")["models_unavailable_reason"],
+        "models_unread"
     );
 
-    // The read lands: the models are named and nothing observes any more.
+    // Two lists land: their models are named, and the others are still owed.
     runtime.ingest_background_ai(super::agents_settings_remote::ready_read(&[
         "claude", "codex",
     ]));
-    assert!(!runtime.ai_request().observing);
+    assert!(runtime.ai_request().observing);
     let read = runtime.agent_catalog(node, None, false).unwrap();
     assert_eq!(
         read["models_read_pending"], true,
@@ -3765,7 +3773,7 @@ fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
     assert_eq!(item(&read, "claude-code")["models"], json!(["m-1", "m-2"]));
     assert!(item(&read, "claude-code")["models_unavailable_reason"].is_null());
     assert_eq!(item(&read, "codex")["models"], json!(["m-1", "m-2"]));
-    // Every list read: no ask is made.
+    // Every list was read: an idle Hide asks no more.
     runtime.ingest_background_ai(super::agents_settings_remote::ready_read(
         &hide_ai::PROVIDERS
             .iter()

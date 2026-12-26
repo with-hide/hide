@@ -444,6 +444,8 @@ fn desk_agent_profile_snapshot() -> DeskAgentProfileSnapshot {
         name: text("name"),
         refused: Some(DeskProfileRefusal::Gone),
         login_blocked: true,
+        cli_default_model: Some(text("cli_default_model")),
+        default_efforts: BTreeMap::from([(text("model"), text("effort"))]),
     }
 }
 

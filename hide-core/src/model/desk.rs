@@ -11,6 +11,7 @@ use hide_desk::AdapterId;
 #[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The section: absent until Desk is installed in the daemon.
@@ -1268,6 +1269,15 @@ pub struct DeskAgentProfileSnapshot {
     /// leaves the profile pickable.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub login_blocked: bool,
+    /// The model the agent runs with in this profile when nothing names one,
+    /// as its CLI says there; left out until that list was read at the
+    /// profile's version now, and where the CLI does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_default_model: Option<String>,
+    /// The effort each model runs at in this profile when nothing names one,
+    /// from the same read.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub default_efforts: BTreeMap<String, String>,
 }
 
 /// Why a bot's session cannot open in a profile, the one judgment the box, a

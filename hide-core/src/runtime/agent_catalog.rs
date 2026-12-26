@@ -5,13 +5,11 @@
 //! AI's model lists, which it reads on the core's own machine and on every
 //! device this core runs, with each machine's own logins and settings.
 //!
-//! Hide AI reads the model lists only while someone looks at them, so a
-//! catalog asked before Settings › Agents or a start panel was ever opened
-//! would answer `models_unread` for every agent. The catalog therefore asks
-//! for one read the way the start panel does (`ask_ai_catalog_read`) and
-//! says `models_read_pending` while it is on its way; the daemon asks again
-//! until the read landed or its wait ran out, and then the answer carries
-//! `models_read_timeout`.
+//! The core reads each model list once without being asked
+//! ([`Runtime::model_lists_unread`]), and again while a screen that chooses a
+//! model shows. A catalog asked before that first read landed says
+//! `models_read_pending`; the daemon asks again until the read landed or its
+//! wait ran out, and then the answer carries `models_read_timeout`.
 //!
 //! `cli_default_model` is the listed model the agent runs with there when a
 //! start names none, as its own CLI said in that read. It is null until the
@@ -43,12 +41,14 @@
 //! core's, asked over the connection ([`Catalog::Asked`]), and never what
 //! this core last heard from that machine (with-hide/hide#3747).
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::Runtime;
 use super::desk::AcpTest;
 use crate::core_calls::{Catalog, CatalogAsk};
-use crate::model::{BackgroundAiProviderSnapshot, ProfileSnapshot};
+use crate::model::{BackgroundAiModelEfforts, BackgroundAiProviderSnapshot, ProfileSnapshot};
 
 /// One agent item of a catalog: an agent, and its profile or none for the
 /// built-in default.
@@ -162,8 +162,8 @@ impl Runtime {
                 )
             })
             .collect();
-        // One read is asked for while a model list there is unread; it
-        // reads every connected device's beside the core's own.
+        // The core is reading a list that is unread by itself
+        // (`model_lists_unread`), every connected device's beside its own.
         let pending = !timed_out
             && catalog_items.iter().any(|item| {
                 item.adapter
@@ -176,9 +176,6 @@ impl Runtime {
             .map(|item| self.catalog_row(item, machine, on_core, timed_out))
             .collect();
         drop(catalog_items);
-        if pending {
-            self.ask_ai_catalog_read();
-        }
         // The core's own machine also lists every agent definition: where
         // each came from and which screen rules it reads (PRD
         // engine-bundle-3-core-owns B21). Before the first read of them
@@ -311,17 +308,45 @@ impl Runtime {
     /// its version now. An agent Hide AI has no provider for has no list to
     /// wait for.
     fn item_unread(&self, item: &Item<'_>, machine: &str) -> bool {
-        if hide_ai::ProviderId::for_agent(item.adapter.id).is_none() {
-            return false;
-        }
-        let Some(provider) = self
-            .provider_on(machine, item.adapter.id)
-            .filter(|provider| provider.state != "unread")
-        else {
-            return true;
+        hide_ai::ProviderId::for_agent(item.adapter.id).is_some()
+            && list_unread(
+                self.provider_on(machine, item.adapter.id),
+                item.profile
+                    .map(|profile| (profile.id.as_str(), profile.version)),
+            )
+    }
+
+    /// Whether a model list Hide can read was never read: an agent's own or a
+    /// profile's at its version now, on the core's machine or a connected
+    /// device. The core then reads the lists once by itself, so every screen
+    /// that names a model or marks a default finds it read, whichever is
+    /// drawn first, and none has to ask. A list that could not be read was
+    /// asked, and is asked again by a screen that chooses a model.
+    pub(super) fn model_lists_unread(&self) -> bool {
+        let unread = |machine: &str| {
+            let device = (machine != self.node.as_str()).then_some(machine);
+            // What was read, not the drawn rows: a device's rows leave the
+            // screen with its link and come back unasked.
+            let row = |provider: hide_ai::ProviderId| {
+                self.background_ai_providers
+                    .iter()
+                    .find(|row| row.id == provider.as_str() && row.device_id.as_deref() == device)
+            };
+            hide_ai::PROVIDERS
+                .iter()
+                .any(|provider| list_unread(row(*provider), None))
+                || self.ai_items(machine).iter().any(|ask| {
+                    list_unread(
+                        row(ask.provider),
+                        Some((ask.profile.0.as_str(), ask.version)),
+                    )
+                })
         };
-        item.profile
-            .is_some_and(|profile| read_for(provider, profile).is_none())
+        unread(self.node.as_str())
+            || self
+                .ai_connected_devices()
+                .iter()
+                .any(|device| unread(device))
     }
 
     /// The catalog's row of one item on `machine`.
@@ -611,14 +636,34 @@ impl<'a> ModelLists<'a> {
 
 /// The list the last read gave for `profile` at its version now, if it
 /// reached it.
-fn read_for<'a>(
+pub(super) fn read_for<'a>(
     provider: &'a BackgroundAiProviderSnapshot,
-    profile: &ProfileSnapshot,
+    profile: &str,
+    version: u64,
 ) -> Option<&'a crate::model::BackgroundAiProfileModels> {
     provider
         .profile_models
         .iter()
-        .find(|models| models.profile == profile.id && models.version == profile.version)
+        .find(|models| models.profile == profile && models.version == version)
+}
+
+/// The effort each model runs at when nothing names one, of what a CLI said
+/// of its models; a model it says none for is left out.
+pub(super) fn default_efforts(
+    said: &BTreeMap<String, BackgroundAiModelEfforts>,
+) -> BTreeMap<String, String> {
+    said.iter()
+        .filter_map(|(model, efforts)| Some((model.clone(), efforts.default.clone()?)))
+        .collect()
+}
+
+/// Whether the list of an agent, or of its profile `(id, version)`, is still
+/// to be read, `row` being the agent's on that machine.
+fn list_unread(row: Option<&BackgroundAiProviderSnapshot>, profile: Option<(&str, u64)>) -> bool {
+    let Some(row) = row.filter(|row| !row.lists_unread()) else {
+        return true;
+    };
+    profile.is_some_and(|(id, version)| read_for(row, id, version).is_none())
 }
 
 /// A catalog row's models: the list by the names a start passes, the names
@@ -677,7 +722,7 @@ impl Models {
     /// agent's list. A profile the last read did not reach at its version
     /// now is unread: a list of the profile before an edit is not its list.
     fn of_profile(provider: &BackgroundAiProviderSnapshot, profile: &ProfileSnapshot) -> Self {
-        match read_for(provider, profile) {
+        match read_for(provider, &profile.id, profile.version) {
             None => Self::missing("models_unread"),
             Some(models) if !models.models.is_empty() => Self {
                 models: json!(models.models),
