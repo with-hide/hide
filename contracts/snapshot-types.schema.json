@@ -9446,6 +9446,14 @@
         "runs": {
           "type": "string",
           "description": "The model a session started with this one records where that is not\nthe id (Claude Code's `opus` runs as `claude-opus-5-5`), as the\nagent's model list on this machine says (`model_runs`), so a bar\nfinds the entry a thread's records name; added as the section is\ncomposed and never kept, as a session offers none."
+        },
+        "cli_default": {
+          "type": "boolean",
+          "description": "The model the agent runs with when nothing names one, as its CLI says\nof its built-in account on this machine (`cli_default_model`); added\nas `runs` is."
+        },
+        "default_effort": {
+          "type": "string",
+          "description": "The effort this model runs at when nothing names one, as the CLI says\n(`model_efforts`); added as `runs` is."
         }
       },
       "required": [

@@ -1398,8 +1398,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const footed = working !== null;
   const inWindow = size === "window";
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
-  // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
-  const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
+  // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers. One left to the agent names nothing.
+  const choice = (id: string | null, of: "models" | "efforts") => id === null ? null : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
   // A reply's quote pressed, or an item gone to from outside (`goTo`): the row drawing it comes to the middle and
   // lights once (B14), by its key (`deskItemRow`), since a card the bot asked with inside its answer is one of the
   // answer's rows.
@@ -1671,14 +1671,16 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         const menu = posts ? { post: { item: item.id, who: toldBy(item.author), at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
         return <DeskUserMessage text={lostAnswers.get(item.id) ?? item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} spoken={item.spoken === true} sending={sending?.get(item.id)} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }
-      case "model":
+      case "model": {
         // A line between messages that changes no state: the model changed (B8, B9).
+        const chosen = [choice(item.model, "models"), choice(item.effort, "efforts")].filter(Boolean).join(" · ");
         return (
           <RuleLine align="center" className="px-lg py-sm" data-desk-item="model">
             <SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-            <span className="truncate">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</span>
+            <span className="truncate">{chosen ? t("desk.model", { choice: chosen }) : t("desk.modelUnnamed")}</span>
           </RuleLine>
         );
+      }
       case "topic":
         // `새 주제로 시작` (mission-163): the one boundary the core reads too, so what stands under it is the new topic's.
         return <TopicLine />;

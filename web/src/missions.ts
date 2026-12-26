@@ -119,18 +119,18 @@ export type RunWords = { words: string; planned: boolean; profile: string | null
 /**
  * A worker or a checker as the panel and a checker strip name it (B29),
  * never by its agent, whose logo stands beside the words. Once Hide proved
- * the pane's launch choice, only that launch speaks: its model, or the CLI's
- * default when it set none, and its effort when it set one; the plan is not
+ * the pane's launch choice, only that launch speaks: its model and its effort,
+ * each when it set one, since what the CLI ran by itself is recorded nowhere; the plan is not
  * mixed in. The core sends a session it proved no choice for with neither
  * value, so neither value is no proof of a launch. Without one the plan's
  * model and effort are shown marked as planned (`자동` for an effort the
  * Conductor will choose), or nothing.
  */
-export function runWords(launch: (Pick<LaunchSession, "launch_model" | "launch_effort"> & { profile?: string | null }) | null, plan: (Pick<MissionWorker, "model" | "effort" | "effort_auto"> & { profileName?: string | null }) | null | undefined, words: { auto: string; defaultModel: string }): RunWords | null {
+export function runWords(launch: (Pick<LaunchSession, "launch_model" | "launch_effort"> & { profile?: string | null }) | null, plan: (Pick<MissionWorker, "model" | "effort" | "effort_auto"> & { profileName?: string | null }) | null | undefined, words: { auto: string }): RunWords | null {
   if (launch && (launch.profile || launch.launch_model || launch.launch_effort)) {
     // A profile's name leads, so the item reads before its model (PRD agent-profiles-phase2 B12); the built-in default names none.
-    const choice = [launch.launch_model ?? words.defaultModel, launch.launch_effort].filter(Boolean).join("·");
-    return { words: launch.profile ? `${launch.profile} · ${choice}` : choice, planned: false, profile: launch.profile ?? null };
+    const choice = [launch.launch_model, launch.launch_effort].filter(Boolean).join("·");
+    return { words: [launch.profile, choice].filter(Boolean).join(" · "), planned: false, profile: launch.profile ?? null };
   }
   if (!plan) return null;
   const effort = plan.effort ?? (plan.effort_auto ? words.auto : null);

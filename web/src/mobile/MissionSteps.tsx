@@ -213,7 +213,7 @@ function runWords(node: PhoneMissionNode, t: TFunction<"translation">): string |
   const run = node.run;
   if (run === undefined) return node.worker_agent ? agentProductName(node.worker_agent) : null;
   if (run === null) return null;
-  return [run.agent ? agentProductName(run.agent) : null, ...(run.from === "launch" ? [run.model ?? t("desk.bar.default")] : [run.model, t("mission.plannedMark")])].filter(Boolean).join(" ");
+  return [run.agent ? agentProductName(run.agent) : null, ...(run.from === "launch" ? [run.model] : [run.model, t("mission.plannedMark")])].filter(Boolean).join(" ");
 }
 
 /** The step's sessions, its worker then each reviewer and verifier, on the desktop panel's line: a press opens the conversation while the phone's list holds it, and one it does not hold is not pressed. */

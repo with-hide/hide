@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { AgentMark } from "../AgentMark";
 import { cn } from "../lib/utils";
+import { DefaultMark } from "./default-mark";
 import { Button } from "./ui/button";
 import { RowButton } from "./ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
@@ -51,12 +52,15 @@ export function ChoiceHead({ children }: { children: ReactNode }) {
   return <h3 className="text-body text-muted-foreground">{children}</h3>;
 }
 
-/** A choice of a sheet, chosen or not; a press applies it and the sheet stays. `after` stands before the check, `under` on a line of its own. */
-export function ChoiceRow({ chosen, disabled = false, onPick, after, under, children, ...marks }: { chosen: boolean; disabled?: boolean; onPick: () => void; after?: ReactNode; under?: ReactNode; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
+/** A choice of a sheet, chosen or not; a press applies it and the sheet stays. `byDefault` marks what the agent runs when none is chosen, `after` stands before the check, `under` on a line of its own. */
+export function ChoiceRow({ chosen, byDefault = false, disabled = false, onPick, after, under, children, ...marks }: { chosen: boolean; byDefault?: boolean; disabled?: boolean; onPick: () => void; after?: ReactNode; under?: ReactNode; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   return (
     <RowButton role="radio" aria-checked={chosen} disabled={disabled} className="min-h-(--size-touch-target) justify-between gap-sm px-none text-title hover:bg-transparent disabled:opacity-(--opacity-disabled)" onClick={onPick} {...marks}>
       <span className="flex min-w-0 flex-col">
-        <span className="min-w-0 truncate">{children}</span>
+        <span className="flex min-w-0 items-center">
+          <span className="min-w-0 truncate">{children}</span>
+          {byDefault ? <DefaultMark /> : null}
+        </span>
         {under ? <span className="whitespace-normal break-keep text-body text-muted-foreground">{under}</span> : null}
       </span>
       <span className="flex shrink-0 items-center gap-sm">
@@ -67,11 +71,11 @@ export function ChoiceRow({ chosen, disabled = false, onPick, after, under, chil
   );
 }
 
-/** The efforts as one strip; the lit one is `value`, a press on another picks it, and a press on the lit one says `""`. */
-export function EffortStrip({ efforts, value, label, onPick, mark }: { efforts: readonly { id: string; label: string }[]; value: string; label: string; onPick: (id: string) => void; mark?: (id: string) => Record<`data-${string}`, string> }) {
+/** The efforts as one strip; the lit one is `value`, `byDefault` wears the default's dot under its word, which widens no cell, a press on another picks it, and a press on the lit one says `""`. */
+export function EffortStrip({ efforts, value, byDefault, label, onPick, mark }: { efforts: readonly { id: string; label: string }[]; value: string; byDefault: string | null; label: string; onPick: (id: string) => void; mark?: (id: string) => Record<`data-${string}`, string> }) {
   return (
     <ToggleGroup type="single" value={value} aria-label={label} onValueChange={onPick} className="w-full overflow-x-auto rounded-lg">
-      {efforts.map((one) => <ToggleGroupItem key={one.id} value={one.id} size="touch" className="flex-1 px-xs text-body" {...mark?.(one.id)}>{one.label}</ToggleGroupItem>)}
+      {efforts.map((one) => <ToggleGroupItem key={one.id} value={one.id} size="touch" className="relative flex-1 px-xs text-body" {...mark?.(one.id)}>{one.label}{one.id === byDefault ? <DefaultMark className="absolute inset-x-0 bottom-0 mx-auto" /> : null}</ToggleGroupItem>)}
     </ToggleGroup>
   );
 }

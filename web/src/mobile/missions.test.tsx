@@ -1062,8 +1062,8 @@ it("names a step's model, time, steps and checkers in its accessible name, and s
     // Not started yet: the plan's model marked planned, and the Conductor's steps with no time.
     expect(stepOf(container, "plan").name).toContain("Claude Code opus (planned) · 2 planned steps");
     expect(stepOf(container, "plan")).toMatchObject({ dot: "ahead", line: null });
-    // A launch that named no model ran the agent's own default.
-    expect(stepOf(container, "bare").name).toContain("Codex Default");
+    // A launch that named no model names its agent alone: what the CLI ran by itself is recorded nowhere.
+    expect(stepOf(container, "bare").name).toContain("Working · Codex ·");
     // Finished with no launch proved, it names no worker: the plan is not what ran. Its verdict is its line, in the failed colour, and how long it took.
     expect(stepOf(container, "audit")).toMatchObject({ dot: "failed", line: "Failed 3/4 · 1h" });
     expect(stepOf(container, "audit").name).toMatch(/took 1h · .*Failed 3\/4$/);
