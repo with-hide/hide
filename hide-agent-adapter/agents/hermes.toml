@@ -29,6 +29,15 @@ reports_path = false
 # A subagent and a background command end in a message Hermes writes itself.
 background_ends = true
 
+# One gateway runs every conversation of the account, whichever terminal shows
+# it, so Hermes's hooks and commands descend from no pane (measured on 1.1.1,
+# 2026-12-26 on macOS, Linux and Windows). Both programs are its own Python:
+# the client runs code that imports the module, the gateway runs the module;
+# on Windows the client is known by its launcher, `hermes.exe`.
+[shared]
+process = "gateway.lock"
+module = "hermes_cli.main"
+
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts), read from Hermes Agent 1.1.1's `hermes_constants.py`.
 [account]

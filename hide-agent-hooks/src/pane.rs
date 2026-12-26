@@ -65,6 +65,24 @@ pub fn named_by(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     get(HIDE_PANE_ID).filter(|value| !value.is_empty())
 }
 
+/// The variable a caller from an agent's shared background process names the
+/// conversation it speaks for by (`hide_agent_adapter::definition::Shared`).
+/// Such a process runs in no pane, so what it starts carries the environment
+/// of whichever pane started it first, and a pane that names is not the
+/// caller's. The daemon takes the word only from a caller the kernel shows
+/// under that process, and finds the pane by itself
+/// (`hide_host::shared_process`). From inside a pane, beside
+/// [`HIDE_PANE_ID`], it says that the pane shows that conversation.
+pub const HIDE_SESSION: &str = "HIDE_SESSION";
+
+/// The conversation this process's environment names; an empty value names
+/// none.
+pub fn session() -> Option<String> {
+    std::env::var(HIDE_SESSION)
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
 /// The variable a Hide Bot seat's process names its seat's reference by,
 /// which the core hands it as it starts the process (`hide_desk::adapter`).
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";

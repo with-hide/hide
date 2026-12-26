@@ -106,6 +106,10 @@ struct File {
     /// files' alone.
     #[serde(default)]
     pub session: Option<Session>,
+    /// That one background process runs the agent's conversations
+    /// ([`Shared`]); the built-in files' alone.
+    #[serde(default)]
+    pub shared: Option<Shared>,
     /// How the operator signs the agent in ([`SignIn`]); the built-in files'
     /// alone.
     #[serde(default)]
@@ -493,6 +497,45 @@ pub const MAX_INTERRUPT_KEYS: usize = 4;
 /// The keys a turn is stopped with: Esc, or Ctrl+C for an agent whose Esc
 /// does not stop a turn (Grok's).
 pub const INTERRUPT_KEY_NAMES: [&str; 2] = ["esc", "ctrl-c"];
+
+/// An agent whose conversations all run in one background process of its
+/// account (`[shared]`), so its hooks and the commands it runs descend from
+/// that process and from no pane's shell. What Hide puts inside the agent
+/// says, from the program in front of a pane, which conversation the pane
+/// shows, and names the conversation it asks for from the shared process
+/// (`hide_host::shared_process`, ADR 0009). An agent that leaves the table
+/// out speaks for a pane only from under that pane's shell.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Shared {
+    /// The file the process holds while it runs, below the account's folder
+    /// (`[account.paths] state`): JSON whose `pid` is its own.
+    pub process: String,
+    /// The Python module the agent's programs run (`python -m <module>`, or
+    /// code handed to `-c` that imports it), for an agent whose client and
+    /// shared process are a runtime under no name of its `executables`. A
+    /// program is taken for the agent's by one or the other, read from the
+    /// arguments the system started it with.
+    #[serde(default)]
+    pub module: Option<String>,
+}
+
+fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
+    let part = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']);
+    if !shared.process.split('/').all(part) {
+        return Err(format!(
+            "{name}: shared.process is a file below the account's folder"
+        ));
+    }
+    if let Some(module) = &shared.module
+        && !module.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    {
+        return Err(format!("{name}: shared.module is a Python module's name"));
+    }
+    Ok(())
+}
 
 fn check_interrupt(name: &str, interrupt: &Interrupt) -> Result<(), String> {
     if interrupt.keys.is_empty()
@@ -1105,6 +1148,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
+    pub shared: Option<Shared>,
     pub sign_in: Option<SignIn>,
     /// `logo`: the picture's path as written, relative to the folder.
     pub logo: Option<String>,
@@ -1112,12 +1156,13 @@ pub struct Fields {
 
 /// What only a built-in agent's file may say: each was measured or checked on
 /// the agent's own screens before it shipped.
-const BUILTIN_ONLY: [&str; 12] = [
+const BUILTIN_ONLY: [&str; 13] = [
     "answer",
     "desk",
     "switch",
     "interrupt",
     "session",
+    "shared",
     "sign_in",
     "efforts",
     "title_command",
@@ -1217,6 +1262,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(interrupt) = &file.interrupt {
         check_interrupt(name, interrupt)?;
     }
+    if let Some(shared) = &file.shared {
+        check_shared(name, shared)?;
+    }
     if let Some(sign_in) = &file.sign_in {
         check_sign_in(name, sign_in)?;
     }
@@ -1308,6 +1356,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         switch: file.switch,
         interrupt: file.interrupt,
         session: file.session,
+        shared: file.shared,
         sign_in: file.sign_in,
         logo: file.logo,
     })
@@ -2311,6 +2360,42 @@ mod tests {
                 format!("x.toml: {field} is for the built-in agents' files")
             );
         }
+    }
+
+    /// `[shared]` names a file below the account's folder and a module, and
+    /// only a built-in file may set it.
+    #[test]
+    fn a_shared_table_names_a_file_below_the_account_and_is_the_built_in_files_alone() {
+        let file = |shared: &str| {
+            format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[shared]\n{shared}"
+            )
+        };
+        let good = "process = 'run/server.lock'\nmodule = 'x_cli.main'\n";
+        let shared = read("x.toml", &file(good), Origin::Builtin)
+            .unwrap()
+            .shared
+            .unwrap();
+        assert_eq!(shared.process, "run/server.lock");
+        assert!(read("x.toml", &file("process = 'x'\n"), Origin::Builtin).is_ok());
+        for refused in [
+            "process = ''\n",
+            "process = '/server.lock'\n",
+            "process = '../server.lock'\n",
+            "process = 'C:\\server.lock'\n",
+            "process = 'x'\nmodule = 'x; import os'\n",
+            "process = 'x'\nmodule = ''\n",
+            "module = 'x'\n",
+        ] {
+            assert!(
+                read("x.toml", &file(refused), Origin::Builtin).is_err(),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            read("x.toml", &file(good), Origin::User).unwrap_err(),
+            "x.toml: shared is for the built-in agents' files"
+        );
     }
 
     /// `[interrupt]` names one to four engine keys, and only a built-in file

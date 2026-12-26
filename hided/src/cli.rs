@@ -1919,7 +1919,7 @@ fn links(env: &Env, query: &hide_core::links::query::LinksQuery) -> Result<(), S
 /// with `cd`. A pane's command opens in its own checkout whatever folder it
 /// runs in, so it is refused the option rather than have it ignored.
 fn enter_repo(env: &Env, repo: &str) -> Result<(), String> {
-    if env.pane_id.is_some() || std::env::var_os(crate::env::HIDE_CAP_REF).is_some() {
+    if env.from_pane() {
         return workspace_refusal(
             "repo_from_pane",
             "An agent in a Hide pane opens in its own checkout; run the command without --repo",
@@ -3079,7 +3079,7 @@ fn open_path(env: &Env, raw: &str) -> Result<(), String> {
     let folder = local_folder(raw)?;
     let wire = hide_platform::path::to_wire(&folder)
         .map_err(|_| format!("{raw}: Hide cannot spell this folder's path; rename it and retry"))?;
-    let in_pane = std::env::var_os(crate::env::HIDE_CAP_REF).is_some() || env.pane_id.is_some();
+    let in_pane = env.from_pane();
     if let Some(answer) = open_path_elsewhere(env, &wire, in_pane) {
         let answer =
             answer.map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;

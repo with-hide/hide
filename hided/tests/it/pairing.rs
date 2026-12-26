@@ -73,6 +73,7 @@ fn host_env(root: &Path) -> Env {
         host_cli_dir: None,
         pane_id: None,
         install: None,
+        session: None,
         access: None,
         tailscale_bin: Some(root.join("no-tailscale")),
         relay_url: "ws://127.0.0.1:9/ws".to_owned(),

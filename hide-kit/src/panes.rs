@@ -44,6 +44,7 @@ use hide_holder_protocol::{
     PROTOCOL_VERSION, Size, Theme, read_holder, write_client,
 };
 use hide_platform::process::{Resident, ResidentCommand, start_resident};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -142,6 +143,105 @@ pub fn live_holders(state_dir: &Path) -> Vec<u32> {
                 .filter(|holder| holder.judge_holder(&socket) == Liveness::Runs)
         })
         .map(|holder| holder.pid)
+        .collect()
+}
+
+/// A pane that runs, as its record names it: what [`running_panes`] answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunningPane {
+    /// The pane as the core names it.
+    pub pane: String,
+    /// The program the pane runs, its shell.
+    pub shell: u32,
+    /// What the pane was last said to show ([`note_shown`]).
+    pub shown: Option<Shown>,
+}
+
+/// The conversation a pane shows by the word of a program in it: that of an
+/// agent whose conversations run in no pane
+/// (`hide_agent_adapter::definition::Shared`). It holds while the program
+/// that was in front then is, which its pid and its start name together.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Shown {
+    pub session: String,
+    pub at_unix_ms: u64,
+    pub pid: u32,
+    pub started: u64,
+}
+
+/// The most of a [`Shown`] file that is read.
+const SHOWN_BYTES: u64 = 16 * 1024;
+
+/// Keeps `shown` for `pane` in `state_dir`, and takes out what is kept for a
+/// pane that runs no more, so there is one file a running pane at most. The
+/// same word from the same program again keeps its first time.
+pub fn note_shown(state_dir: &Path, pane: &str, shown: &Shown) -> std::io::Result<()> {
+    let path = layout::pane_shown(state_dir, &holder_pane(pane));
+    if read_shown(&path).is_some_and(|kept| {
+        Shown {
+            at_unix_ms: shown.at_unix_ms,
+            ..kept
+        } == *shown
+    }) {
+        return Ok(());
+    }
+    let folder = path.parent().expect("a file in a folder");
+    hide_platform::fs::private::create_dir_all(folder)?;
+    let running: Vec<_> = running_panes(state_dir)
+        .iter()
+        .map(|running| layout::pane_shown(state_dir, &holder_pane(&running.pane)))
+        .collect();
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let kept = entry.path();
+        // Not another pane's word that is just being written.
+        let word = kept.extension().is_some_and(|name| name == "json");
+        if word && kept != path && !running.contains(&kept) {
+            let _ = std::fs::remove_file(kept);
+        }
+    }
+    hide_platform::fs::atomic::write_file(
+        &path,
+        &serde_json::to_vec(shown)?,
+        hide_platform::fs::Access::Private,
+    )
+    .map(|_| ())
+}
+
+fn read_shown(path: &Path) -> Option<Shown> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(SHOWN_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The panes `state_dir` records whose program still runs, read without the
+/// records lock as [`live_holders`] reads them. A record names its program
+/// with the start the system gave it, so a pid another process took since is
+/// no pane's.
+pub fn running_panes(state_dir: &Path) -> Vec<RunningPane> {
+    let Ok(entries) = std::fs::read_dir(layout::pane_records(state_dir)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
+        .take(MAX_RECORD_FILES)
+        .filter_map(|entry| record::read(&entry.path()).ok().flatten())
+        .filter(|record| record.phase == Phase::Running && record.end.is_none())
+        .filter_map(|record| {
+            let program = record.program?;
+            (hide_platform::process::start_time(program.pid).ok()? == program.started).then(|| {
+                RunningPane {
+                    pane: core_pane(&record.pane),
+                    shell: program.pid,
+                    shown: read_shown(&layout::pane_shown(state_dir, &record.pane)),
+                }
+            })
+        })
         .collect()
 }
 
@@ -2772,6 +2872,52 @@ mod tests {
         };
         write("p3", gone, Phase::Running);
         assert_eq!(live_holders(&state), vec![holder.pid]);
+    }
+
+    /// The word stays with its first time while the same program says the
+    /// same, and goes once its pane runs no more.
+    #[test]
+    fn what_a_pane_shows_is_kept_until_another_word_or_the_panes_end() {
+        let home = crate::short_tempdir();
+        let state = home.path().join("s");
+        let panes = Panes::open(home.path(), &state, quiet).unwrap();
+        let stand_in = StandIn::start();
+        let write = |pane: &str, phase: Phase| {
+            let mut record = reserved(&panes, None, phase);
+            record.pane = holder_pane(pane);
+            record.program = Some(stand_in.identity());
+            record::write(&layout::pane_record(&state, &record.pane), &record).unwrap();
+        };
+        write("w1:p1", Phase::Running);
+        write("w1:p2", Phase::Running);
+        let shown = |session: &str, at_unix_ms, pid| Shown {
+            session: session.to_owned(),
+            at_unix_ms,
+            pid,
+            started: 1,
+        };
+        let kept = |pane: &str| {
+            let running = running_panes(&state);
+            running
+                .into_iter()
+                .find(|one| one.pane == pane)
+                .unwrap()
+                .shown
+        };
+        assert_eq!(kept("w1:p1"), None);
+        note_shown(&state, "w1:p2", &shown("other", 1, 7)).unwrap();
+        note_shown(&state, "w1:p1", &shown("one", 1, 7)).unwrap();
+        note_shown(&state, "w1:p1", &shown("one", 2, 7)).unwrap();
+        assert_eq!(kept("w1:p1"), Some(shown("one", 1, 7)));
+        assert_eq!(kept("w1:p2"), Some(shown("other", 1, 7)));
+        for next in [shown("two", 3, 7), shown("two", 4, 8)] {
+            note_shown(&state, "w1:p1", &next).unwrap();
+            assert_eq!(kept("w1:p1"), Some(next));
+        }
+        write("w1:p2", Phase::Ended);
+        note_shown(&state, "w1:p1", &shown("three", 5, 8)).unwrap();
+        assert!(!layout::pane_shown(&state, &holder_pane("w1:p2")).exists());
+        assert!(layout::pane_shown(&state, &holder_pane("w1:p1")).exists());
     }
 
     #[test]

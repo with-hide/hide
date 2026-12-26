@@ -1472,6 +1472,25 @@ pub fn start_time(pid: u32) -> io::Result<u64> {
     sys::start_time(pid)
 }
 
+/// When `pid` started, on this machine's clock, to compare with a time a file
+/// states. `NotFound` when `pid` does not exist. On Linux the kernel counts a
+/// start from the boot, so it is exact to about a hundredth of a second and
+/// moves with a clock that is set while the process runs.
+pub fn started_at(pid: u32) -> io::Result<std::time::SystemTime> {
+    sys::clock_start(pid)
+}
+
+/// The leader of the group in the foreground of the terminal `shell`
+/// controls, `shell` itself while it runs none: the program the terminal's
+/// keys reach now. On Windows the process [`console_foreground`] names.
+/// `NotFound` when `shell` is gone or controls no terminal.
+pub fn front_of(shell: u32) -> io::Result<u32> {
+    #[cfg(windows)]
+    return console_foreground(shell);
+    #[cfg(unix)]
+    sys::front_of(shell)
+}
+
 /// How much processor time `pid` has used so far, in user and kernel mode
 /// together. Read beside the time a process has run, it says whether a
 /// process that missed a deadline was working or waiting. `NotFound` when
@@ -4462,6 +4481,23 @@ mod sys {
     }
 
     #[cfg(target_os = "macos")]
+    pub(super) fn clock_start(pid: u32) -> io::Result<std::time::SystemTime> {
+        let info = mac::bsd_info(pid)?;
+        Ok(std::time::UNIX_EPOCH
+            + Duration::from_secs(info.pbi_start_tvsec)
+            + Duration::from_micros(info.pbi_start_tvusec))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn front_of(shell: u32) -> io::Result<u32> {
+        let info = mac::bsd_info(shell)?;
+        if info.e_tdev == u32::MAX || info.e_tpgid == 0 || info.e_tpgid == u32::MAX {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(info.e_tpgid)
+    }
+
+    #[cfg(target_os = "macos")]
     pub(super) fn name_of(pid: u32) -> io::Result<String> {
         let info = mac::bsd_info(pid)?;
         // `pbi_name` keeps twice as much of the name as `pbi_comm`, and is
@@ -4855,6 +4891,35 @@ mod sys {
     #[cfg(target_os = "linux")]
     pub(super) fn start_time(pid: u32) -> io::Result<u64> {
         linux::field(&linux::fields(pid)?, 19)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn clock_start(pid: u32) -> io::Result<std::time::SystemTime> {
+        let ticks = linux::field::<u64>(&linux::fields(pid)?, 19)?;
+        // SAFETY: a plain call.
+        let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        if per_second <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Counted back from now: `btime` in `/proc/stat` is a whole second.
+        let up = std::fs::read_to_string("/proc/uptime")?
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse::<f64>().ok())
+            .ok_or_else(|| io::Error::other("/proc/uptime names no time"))?;
+        let ran = (up - ticks as f64 / per_second as f64).max(0.0);
+        std::time::SystemTime::now()
+            .checked_sub(Duration::from_secs_f64(ran))
+            .ok_or_else(|| io::Error::other("the process started before the clock"))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn front_of(shell: u32) -> io::Result<u32> {
+        // `tpgid`, -1 for a process that controls no terminal.
+        u32::try_from(linux::field::<i32>(&linux::fields(shell)?, 5)?)
+            .ok()
+            .filter(|group| *group > 0)
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     #[cfg(target_os = "linux")]
@@ -6967,6 +7032,21 @@ mod sys {
 
     pub(super) fn start_time(pid: u32) -> io::Result<u64> {
         started_at(&open_live(pid, PROCESS_QUERY_LIMITED_INFORMATION)?)
+    }
+
+    pub(super) fn clock_start(pid: u32) -> io::Result<std::time::SystemTime> {
+        /// Seconds from 1601, where Windows counts from, to 1970.
+        const TO_UNIX: u64 = 11_644_473_600;
+        // A count of 100 ns.
+        let units = start_time(pid)?;
+        std::time::UNIX_EPOCH
+            .checked_add(Duration::from_nanos((units % 10_000_000) * 100))
+            .and_then(|time| {
+                time.checked_add(Duration::from_secs(
+                    (units / 10_000_000).checked_sub(TO_UNIX)?,
+                ))
+            })
+            .ok_or_else(|| io::Error::other("the process started before 1970"))
     }
 
     pub(super) fn cpu_time(pid: u32) -> io::Result<Duration> {

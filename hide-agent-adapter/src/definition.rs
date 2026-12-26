@@ -34,8 +34,8 @@ pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
     Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
     MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, ProofReference,
-    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, SignIn, Switch, Systems, Template,
-    TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, Shared, SignIn, Switch, Systems,
+    Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
     switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
@@ -152,6 +152,9 @@ pub struct Definition {
     /// The keys that interrupt a turn under way (`[interrupt]`); built-in
     /// agents alone, and their copies.
     pub interrupt: Option<Interrupt>,
+    /// That one background process runs the agent's conversations
+    /// (`[shared]`); built-in agents alone, and their copies.
+    pub shared: Option<Shared>,
     /// The line the operator runs in a terminal to sign the agent in, and
     /// whether Hide reads that sign-in (`[sign_in]`); built-in agents alone,
     /// and their copies.
@@ -356,6 +359,25 @@ impl Switch {
     }
 }
 
+/// The definition of the agent a program is, by the name it is known by
+/// (`hide_platform::program::name`) and, after every name, by the package
+/// its script was installed from. Both come from the definitions alone.
+pub fn run_as<'a>(
+    definitions: &'a [Definition],
+    name: &str,
+    package: Option<&str>,
+) -> Option<&'a Definition> {
+    let by = |names: fn(&Definition) -> &[String], known: &str| {
+        definitions.iter().find(|definition| {
+            names(definition)
+                .iter()
+                .any(|one| one.eq_ignore_ascii_case(known))
+        })
+    };
+    by(|definition| &definition.executables, name)
+        .or_else(|| by(|definition| &definition.packages, package?))
+}
+
 /// The definition among `definitions` that `kind` names, by its id or one of
 /// its aliases, ignoring case: the one rule every caller reads a kind by.
 pub fn find<'a>(definitions: &'a [Definition], kind: &str) -> Option<&'a Definition> {
@@ -508,6 +530,7 @@ fn new_definition(
         desk: file.desk.unwrap_or_default(),
         switch: file.switch.unwrap_or_default(),
         interrupt: file.interrupt,
+        shared: file.shared,
         sign_in: file.sign_in,
         source,
         based_on: None,
@@ -584,6 +607,7 @@ fn based_on(
         desk: builtin.desk.clone(),
         switch: builtin.switch.clone(),
         interrupt: builtin.interrupt.clone(),
+        shared: builtin.shared.clone(),
         sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),

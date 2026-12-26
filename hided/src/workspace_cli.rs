@@ -69,18 +69,18 @@ pub struct Credential<'a> {
 
 impl<'a> Credential<'a> {
     pub fn acquire(env: &'a Env) -> Result<Self, String> {
-        match std::env::var(crate::env::HIDE_CAP_REF) {
-            Ok(value) if !value.is_empty() => Ok(Self::named(env, PathBuf::from(value))),
-            Ok(_) => Err("invalid_reference".to_owned()),
+        match env.cap_ref() {
+            Some(value) if !value.is_empty() => Ok(Self::named(env, PathBuf::from(value))),
+            Some(_) => Err("invalid_reference".to_owned()),
             // A call handed to a guest names that installation. Its node
             // must prove the caller there, even if the host home has keys.
-            Err(_)
-                if env.pane_id.is_some()
-                    || install::order(env.install.as_deref())[0] == Ask::Bridges =>
+            None if env.pane_id.is_some()
+                || env.session.is_some()
+                || install::order(env.install.as_deref())[0] == Ask::Bridges =>
             {
                 Self::one_shot(env)
             }
-            Err(_) => {
+            None => {
                 let mut direct = false;
                 match crate::access_cli::tool_key(env).and_then(|key| {
                     direct = key.is_none();
@@ -304,6 +304,7 @@ fn bootstrap_pane(env: &Env, one_shot: bool) -> Result<PathBuf, String> {
         one_shot,
         hook: None,
         install: env.install.clone(),
+        session: env.session.clone(),
         access: None,
         device: None,
         phone: None,
@@ -444,6 +445,7 @@ fn operator_ask(
         one_shot: false,
         hook: None,
         install: None,
+        session: env.session.clone(),
         // A bot's ask carries its key, so the daemon judges it by the bot's
         // mode rather than as the operator at a terminal.
         access: crate::access_cli::tool_key(env)?.map(|key| AccessAsk::Use { key, folder: None }),
@@ -493,6 +495,7 @@ pub fn carrier(env: &Env, over_ssh: bool) -> Result<LocalStream, NoCarrier> {
         one_shot: false,
         hook: None,
         install: None,
+        session: env.session.clone(),
         access: None,
         device: Some(match over_ssh {
             true => serde_json::json!({ "verb": "carry", "over": "ssh" }),
@@ -545,6 +548,7 @@ fn access_request(ask: AccessAsk, one_shot: bool) -> Result<Value, String> {
         one_shot,
         hook: None,
         install: None,
+        session: None,
         access: Some(ask),
         device: None,
         phone: None,
@@ -1472,6 +1476,7 @@ fn hook_request(
         state_dir: &env.state_dir,
         pane_id: env.pane_id.as_deref(),
         install: env.install.as_deref(),
+        session: env.session.as_deref(),
         named: named.as_deref().map(Path::new),
     };
     let sent = send(&caller, &request_id, command, deadline);
