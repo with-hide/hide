@@ -1113,7 +1113,8 @@ AGENT_FILES = (
     # omp loads Pi's extension and keeps Pi's session records.
     ("hide-agent-hooks/src/pi_extension*", ("omp",)),
     ("hide-session/src/thread/pi.rs", ("omp",)),
-    # The read of a session database, which only agy's index takes today.
+    # The read of a session database, which of the agents the journey measures
+    # only agy's index takes.
     ("hide-session/src/sqlite.rs", ("antigravity",)),
     ("hide-session/src/pasted.rs", ("claude-code",)),
 )

@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use crate::turns::TurnTracker;
 use crate::{
     Agent, ConfirmedLabelSession, ConversationCheckpoint, ConversationCursor, EventKind,
-    ReadRefusal, SessionError, SessionIdentity, SessionLocator,
+    ReadRefusal, SessionIdentity, SessionLocator,
 };
 
 /// What the caller knows about the pane's conversation.
@@ -419,17 +419,7 @@ pub fn read(
     } else {
         cursor.read(request.agent, &path)
     };
-    let parsed = read.map_err(|error| match error {
-        SessionError::Capacity { resource, limit } => {
-            ReadRefusal::from(format!("session_capacity:{resource}:{limit}"))
-        }
-        SessionError::SessionFileMissing => "session_file_missing".into(),
-        // A stable code the reader refused with, such as a Grok state file
-        // over its cap; the reason, not a generic failure, reaches the log.
-        SessionError::Checkpoint(reason) => reason.into(),
-        SessionError::InMotion(reason) => ReadRefusal::InMotion(reason),
-        _ => "label_session_read_failed".into(),
-    })?;
+    let parsed = read?;
     for reason in [
         crate::SkipReason::UserTurnCapacity,
         crate::SkipReason::UserTurnInvalid,
