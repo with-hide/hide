@@ -52,8 +52,8 @@ mod turns;
 mod watch;
 
 use turns::{TurnRefused, Turns};
-use watch::Watches;
 pub(super) use watch::too_old;
+use watch::{HolderNow, Watches};
 
 /// How long opening a holder's connection may take: its connect and its
 /// hello's answer, a screen's or a watch's (`watch.rs`).
@@ -834,7 +834,7 @@ struct Ending {
 
 /// A state folder's holder panes, as a node runs them.
 pub struct Holders {
-    panes: Panes,
+    panes: Arc<Panes>,
     source: Source,
     home: PathBuf,
     state_dir: PathBuf,
@@ -908,10 +908,21 @@ impl Holders {
         source: Source,
         reports: Arc<dyn ReportSink>,
     ) -> Result<Self, String> {
-        let panes = Panes::open(folders.home, folders.state_dir, crate::diagnostics::emit)?;
+        let panes = Arc::new(Panes::open(
+            folders.home,
+            folders.state_dir,
+            crate::diagnostics::emit,
+        )?);
         let known = Arc::new(Known::default());
         let ends = Arc::new(Ends::new(Arc::clone(&known)));
-        let watches = Arc::new(Watches::new(Arc::clone(&ends)));
+        let records = Arc::downgrade(&panes);
+        let watches = Arc::new(Watches::new(Arc::clone(&ends), move |pane| {
+            // These holders are gone, and with them whoever the pane's facts
+            // were for.
+            records
+                .upgrade()
+                .map_or(HolderNow::Ended, |panes| holder_now(&panes, pane))
+        }));
         Ok(Self {
             panes,
             source,
@@ -1966,6 +1977,23 @@ fn exited_unasked(record: &PaneRecord) -> bool {
                 EndReason::ProgramExited | EndReason::TreeEndUnconfirmed
             )
         })
+}
+
+/// What `pane`'s record says of its holder now. A record that cannot be read
+/// proves nothing, so its holder is asked itself.
+fn holder_now(panes: &Panes, pane: &str) -> HolderNow {
+    let holder = holder_pane(pane);
+    match panes.record(&holder) {
+        Ok(Some(record)) if record.phase == Phase::Ended => {
+            match record.end.as_ref().map(|end| end.reason) {
+                Some(EndReason::ProgramExited) => HolderNow::ProgramExited,
+                _ => HolderNow::Ended,
+            }
+        }
+        Ok(Some(_)) if panes.holder_gone(&holder) => HolderNow::Ended,
+        Ok(None) => HolderNow::Ended,
+        Ok(Some(_)) | Err(_) => HolderNow::Runs,
+    }
 }
 
 /// Whether `record` names a holder that runs its pane now: the state a
