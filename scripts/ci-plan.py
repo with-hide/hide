@@ -8,7 +8,9 @@ skipped, so a lane whose `if:` is wrong fails `verify` instead of passing it.
 
 A push to main, a comparison that cannot be computed and a path no rule
 claims use the existing full plan (without `package` or `agent-clis`).
-CI definition changes on a pull request exercise every lane, including those two.
+CI definition changes on a pull request exercise every lane, including those
+two, but for `agent-journey-fake`, which runs the real agent CLIs for the
+agents a pull request changes (`journey_agents`) and for nothing else.
 No lane takes a macOS runner for anything but what only macOS proves
 (`os-contract-macos`, `desktop-e2e`, `omp-contract`'s SDK boundary, `vt`'s
 macOS build of libghostty-vt, and `package`'s packaged app); the rest of the macOS checks are jobs of `nightly.yml`.
@@ -42,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -67,6 +70,7 @@ LANES = (
     "agy-contract",
     "omp-contract",
     "agent-journey",
+    "agent-journey-fake",
     "agent-clis",
     "windows-check",
     "windows-e2e",
@@ -91,8 +95,11 @@ LANES = (
 # lane (CONTRIBUTING.md, Merging into main).
 MERGE_GROUP_ONLY_LANES = ("merge-rust", "merge-web")
 MERGE_GROUP_LANES = ("policy",) + MERGE_GROUP_ONLY_LANES
-# What a path can plan: every lane but the merge group's own.
-PATH_LANES = tuple(lane for lane in LANES if lane not in MERGE_GROUP_ONLY_LANES)
+# The real agent CLIs on the journey's fake model, planned with the agents it
+# measures (`with_journey_agents`), never by a path alone.
+JOURNEY_FAKE_LANE = "agent-journey-fake"
+# What a path can plan: every lane but the merge group's own and the one above.
+PATH_LANES = tuple(lane for lane in LANES if lane not in (*MERGE_GROUP_ONLY_LANES, JOURNEY_FAKE_LANE))
 # What a full plan runs. `package` builds host packages and device kits from cold
 # on their runners, so it runs for a change to what goes into one (PACKAGE_PATHS) and
 # nothing else: main's push runs leave it out, the nightly calls
@@ -1084,6 +1091,98 @@ def is_journey_product(path):
             and path.stem != "tests" and not path.stem.endswith("_tests"))
 
 
+# The agents whose real CLI a pull request runs on the journey's fake model, on
+# all three systems (`agent-journey-fake`): the stand-ins above imitate Claude
+# Code and Codex alone, so a change to an agent's own facts went green with no
+# run of its CLI (#4503 changed every agent's), and the nightly was the first
+# to say. An agent is touched by its definition file, its row of the CLI pins,
+# and a file of its hooks, its kit or its session reader, which is named for
+# it; what every agent shares in `hide-agent-adapter` touches them all. What
+# they share elsewhere runs none: it would double the pull requests that run
+# every agent on the shared macOS runners (docs/verifying/journey-modes.md,
+# The CI lanes, has the replay).
+AGENT_DEFINITIONS = "hide-agent-adapter/agents/*.toml"
+AGENT_PINS = "contracts/agent-clis.json"
+AGENT_CONTRACT = "contracts/agent-journey.json"
+AGENTS_SHARED_CRATE = "hide-agent-adapter"
+AGENT_CODE_CRATES = ("hide-agent-hooks", "hide-kit", "hide-session")
+# The files there that are for an agent their name does not say, by its id.
+AGENT_FILES = (
+    # Grok's hook events, beside the retired Cursor's.
+    ("hide-agent-hooks/src/basic.rs", ("grok",)),
+    # omp loads Pi's extension and keeps Pi's session records.
+    ("hide-agent-hooks/src/pi_extension*", ("omp",)),
+    ("hide-session/src/thread/pi.rs", ("omp",)),
+    # The read of a session database, which only agy's index takes today.
+    ("hide-session/src/sqlite.rs", ("antigravity",)),
+    ("hide-session/src/pasted.rs", ("claude-code",)),
+)
+# The reader of the agents whose definition file proves a session by its own
+# file (`[session] native_proof`).
+AGENT_NATIVE_PROOF = "hide-session/src/native_file.rs"
+
+
+def read_agents(root):
+    """Each journey agent by its id: the names its definition file gives it,
+    as a source file's name spells them, whether it proves a session by its
+    own file, and its row's name in the pin table, as the contract has it."""
+    pins = {row["id"]: row["agent_cli"] for row in json.loads((root / AGENT_CONTRACT).read_text(encoding="utf-8"))}
+    agents = {}
+    for path in sorted(root.glob(AGENT_DEFINITIONS)):
+        definition = tomllib.loads(path.read_text(encoding="utf-8"))
+        if definition["id"] in pins:
+            spelled = {definition["id"], *definition["executables"], *definition.get("aliases", [])}
+            agents[definition["id"]] = {
+                "names": {name.replace("-", "_") for name in spelled}, "pin": pins[definition["id"]],
+                "native_proof": definition.get("session", {}).get("native_proof", False)}
+    return agents
+
+
+def pins_moved(before, after):
+    """The CLIs whose row the two texts of the pin table give differently."""
+    old, new = (json.loads(text)["clis"] if text else {} for text in (before, after))
+    return {kind for kind in {*old, *new} if old.get(kind) != new.get(kind)}
+
+
+def journey_agents(entries, change, root=ROOT):
+    """The journey agents the changed paths touch, each with why."""
+    agents, touched = None, {}
+    for _, name in entries:
+        path = PurePosixPath(name)
+        definition = fnmatchcase(name, AGENT_DEFINITIONS)
+        code = path.parts[0] in (AGENTS_SHARED_CRATE, *AGENT_CODE_CRATES) and is_journey_product(path)
+        if not (definition or code or name == AGENT_PINS):
+            continue
+        agents = read_agents(root) if agents is None else agents
+        if definition:
+            # A definition file is named by its agent's id.
+            found = {path.stem} & set(agents)
+        elif name == AGENT_PINS:
+            moved = pins_moved(change.text("old", name), change.text("new", name))
+            found = {agent for agent, facts in agents.items() if facts["pin"] in moved}
+        elif path.parts[0] == AGENTS_SHARED_CRATE:
+            found = set(agents)
+        elif name == AGENT_NATIVE_PROOF:
+            found = {agent for agent, facts in agents.items() if facts["native_proof"]}
+        else:
+            words = [f"_{PurePosixPath(part).stem}_" for part in path.parts[2:]]
+            found = {agent for agent, facts in agents.items()
+                     if any(f"_{one}_" in word for one in facts["names"] for word in words)}
+            found.update(agent for pattern, listed in AGENT_FILES if fnmatchcase(name, pattern) for agent in listed)
+        for agent in found:
+            touched.setdefault(agent, []).append(name)
+    return {agent: touched[agent] for agent in agents or () if agent in touched}
+
+
+def with_journey_agents(result, agents):
+    """Plan the fake model lane for `agents`, or leave it out when there are none."""
+    result["journey_agents"] = list(agents)
+    if agents:
+        result["lanes"] = [lane for lane in LANES if lane in {*result["lanes"], JOURNEY_FAKE_LANE}]
+        result["reasons"][JOURNEY_FAKE_LANE] = [f"{agent}: {', '.join(names)}" for agent, names in agents.items()]
+    return result
+
+
 # The live check's code, which the journey runs; its unit tests are `policy`'s.
 LIVE_CHECK_LANES = JOURNEY_LANES
 # Script tests that also run on another system than `policy`'s Linux, in
@@ -1691,7 +1790,7 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         # Paths that cannot be listed cannot be shown to leave macOS or Windows alone.
         reason = f"comparison unavailable: {error_detail(error)}"
         return every_system(select([], crates, root, reason), [reason])
-    result = select(entries, crates, root)
+    result = with_journey_agents(select(entries, crates, root), journey_agents(entries, change, root))
     if branch_commit:
         return pull_request_systems(result, entries, crates, root, change)
     result["commits"] = {"base": parents[1], "head": parents[2]}
@@ -1854,6 +1953,10 @@ def summary(result, runs_url=None):
         why = "; ".join(system["why"][:3]) + (f" (+{len(system['why']) - 3} more)" if len(system["why"]) > 3 else "")
         lines.append("")
         lines.append(f"{label} jobs: {'run' if system['runs'] else 'skipped'}: {why}.")
+    if result.get("journey_agents"):
+        lines.append("")
+        lines.append(f"Whatever the two lines above say, `{JOURNEY_FAKE_LANE}` runs on Linux, macOS and Windows: "
+                     f"{', '.join(result['journey_agents'])}.")
     if result.get("body_only"):
         lines.append("")
         lines.append(f"`policy` runs only the checks that read the body: {result['body_only']}.")
@@ -1934,6 +2037,7 @@ def main():
                 # The lanes whose Windows leg runs; a Windows-only lane runs when the plan names it.
                 legs = [lane for lane in result["windows"]["lanes"] if lane in WINDOWS_LEG_LANES]
                 output.write(f"windows-legs={json.dumps(legs, separators=(',', ':'))}\n")
+                output.write(f"journey-agents={','.join(result.get('journey_agents', []))}\n")
                 output.write(f"body-only={str(bool(result.get('body_only'))).lower()}\n")
                 output.write(f"deny={str(result.get('deny', False)).lower()}\n")
                 output.write(f"rust-packages={json.dumps(result['rust_packages'])}\n")

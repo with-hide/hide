@@ -182,6 +182,11 @@ jobs:
       # Windows job proves a Windows path it changes (`scripts/ci-plan.py`,
       # `windows_lanes`). The Windows-only lanes follow the plan's lanes.
       windows-legs: ${{ steps.plan.outputs.windows-legs }}
+      # The agents a pull request touches, comma-separated, which the
+      # `agent-journey-fake` lane runs the real CLIs of; empty when it touches
+      # none, and the plan leaves the lane out (`scripts/ci-plan.py`,
+      # `journey_agents`).
+      journey-agents: ${{ steps.plan.outputs.journey-agents }}
       # Whether `policy` runs only the checks that read the pull request's
       # body: `true` for a body edit whose last green run checked this same
       # head, where the script suite and the structural checks already passed.
@@ -761,6 +766,24 @@ jobs:
     permissions:
       contents: read
 
+  # The real CLIs of the agents this pull request touches, on the journey's
+  # fake model, on all three systems whatever the plan says of the others: an
+  # agent's own facts differ by system, and the stand-ins above imitate only
+  # Claude Code and Codex. Every other run leaves it out; the nightly and a
+  # release run every agent.
+  agent-journey-fake:
+    name: agent journey fake model
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.lanes), 'agent-journey-fake')
+    uses: ./.github/workflows/agent-journey.yml
+    with:
+      systems: '["linux","macos","windows"]'
+      stand-ins: false
+      fake: true
+      agents: ${{ needs.plan.outputs.journey-agents }}
+    permissions:
+      contents: read
+
   # Every pinned agent CLI installed at its pin on Linux and Windows, for a
   # change to the pin table or an installer; the nightly's journey installs
   # them on macOS too, every night.
@@ -926,7 +949,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [plan, policy, rust, checks, android, docs, relay-protocol, os-contract, os-contract-macos, vt, holder-restart, agy-contract, omp-contract, agent-journey, agent-clis, windows-check, windows-e2e, windows-desktop, windows-wsl, web-e2e, remote-mailbox, remote-mailbox-arm, repeat, desktop-e2e, package, merge-rust, merge-web]
+    needs: [plan, policy, rust, checks, android, docs, relay-protocol, os-contract, os-contract-macos, vt, holder-restart, agy-contract, omp-contract, agent-journey, agent-journey-fake, agent-clis, windows-check, windows-e2e, windows-desktop, windows-wsl, web-e2e, remote-mailbox, remote-mailbox-arm, repeat, desktop-e2e, package, merge-rust, merge-web]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
