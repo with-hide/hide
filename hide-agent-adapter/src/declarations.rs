@@ -937,6 +937,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         updates: ANTIGRAVITY_UPDATES,
         logo_id: "antigravity",
     },
+    HERMES,
 ];
 
 /// Hermes Agent, whose conversations Hide reads and whose plugin it has, and
