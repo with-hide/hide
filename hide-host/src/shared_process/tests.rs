@@ -598,3 +598,57 @@ fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
     assert_eq!(within(caller), Caller::Outside);
     assert_eq!(within(std::process::id()), Caller::Nowhere);
 }
+
+/// Where the shared process sits under the program in front of a pane, as a
+/// gateway its first client started does on Linux and Windows, and the
+/// account's file does not prove it, a caller under it runs in that pane by
+/// the kernel's word. It says what the pane shows only when it names the pane
+/// itself, which what Hide puts inside the agent never does from there.
+#[test]
+fn a_caller_whose_shared_process_is_not_proven_says_nothing_of_a_pane_it_does_not_name() {
+    let account = Account::new();
+    let pane = account.client("w1:p1");
+    let noted = std::cell::Cell::new(false);
+    let place = |named: Result<&'static str, &'static str>| {
+        let node = Node {
+            home: account.home.path(),
+            state: None,
+            panes: || vec![pane.running()],
+            note: |_: &&str, _: &Shown| {
+                noted.set(true);
+                Ok(())
+            },
+        };
+        let shell = pane.shell as i32;
+        let own = move |_: &&str| Some(shell);
+        place(node, pane.under as i32, Some("one"), named, own, |_| {
+            Ok("found")
+        })
+    };
+    assert_eq!(place(Err("pane_not_connected")), Err("pane_not_connected"));
+    assert!(!noted.get());
+    assert_eq!(place(Ok("w1:p1")), Ok("w1:p1"));
+    assert!(noted.get());
+}
+
+/// A conversation no pane shows is one line of the log until why changes or a
+/// pane showed it, and the oldest is forgotten past the cap.
+#[test]
+fn a_conversation_shown_nowhere_is_told_once_until_its_answer_changes() {
+    let mut told = Told(VecDeque::new());
+    let (one, two) = (
+        Unshown::from([("nothing_said", 1)]),
+        Unshown::from([("nothing_said", 2)]),
+    );
+    assert!(told.is_news("a", Some(&one)));
+    assert!(told.is_news("b", Some(&one)));
+    assert!(!told.is_news("a", Some(&one)));
+    assert!(told.is_news("a", Some(&two)));
+    assert!(!told.is_news("a", None));
+    assert!(told.is_news("a", Some(&two)));
+    for other in 0..TOLD_CONVERSATIONS {
+        assert!(told.is_news(&other.to_string(), Some(&one)));
+    }
+    assert_eq!(told.0.len(), TOLD_CONVERSATIONS);
+    assert!(told.is_news("a", Some(&two)));
+}

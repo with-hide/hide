@@ -72,6 +72,8 @@ What such a caller finds in its environment is another pane's, so its installati
 A pane is given nothing while its client says nothing: Hermes's `--tui`, which loads no plugin, a client that opened before the plugin was there, one behind a wrapper that stays in front (`caffeinate`, `uv run`) or inside a multiplexer in the pane.
 A client opened later in a terminal outside Hide is not seen, so a pane that still shows the conversation goes on speaking for it.
 A daemon or node from before this rule does not read the conversation: it refuses the caller, or takes it for the pane that started the shared process first where that process is still under it, so what Hide puts inside such an agent does nothing unless the answer to its registration names the pane, which only a daemon with this rule sends.
+A newer daemon in front of a node from before the rule would name the pane that node proved; the two do not meet, since a device's node, its helper and what its kit writes into an agent are one build (`~/.hide/host-helper/current`).
+Where the shared process sits under the program in front of a pane and the account's file does not prove it, a caller under it runs in that pane by the kernel's word; what Hide puts inside the agent names no pane from there, so it is judged by its folder and says nothing of what the pane shows.
 A checkout-bound credential covers Workspace commands and the project's Memory but cannot identify an agent (`agent_pane_required`).
 An outside command asks for a local operator credential or uses its selected bot key.
 The local operator can work with a registered checkout, read and send letters, and list agents without a pane.

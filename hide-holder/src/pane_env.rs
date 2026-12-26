@@ -48,13 +48,16 @@ const OUTER_TERMINAL: [&str; 13] = [
 
 /// Variables that make a program a child of the agent that started the
 /// daemon; a new pane is nobody's child agent.
-const PARENT_AGENT: [&str; 6] = [
+const PARENT_AGENT: [&str; 7] = [
     "CODEX_THREAD_ID",
     "OMPCODE",
     "CLAUDECODE",
     "CLAUDE_CODE_CHILD_SESSION",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_MESSAGING_TOKEN",
+    // The conversation a command speaks for from outside every pane
+    // (`hide_agent_hooks::pane::HIDE_SESSION`).
+    "HIDE_SESSION",
 ];
 
 /// Sets `command`'s terminal and removes what names another terminal, pane
@@ -105,6 +108,7 @@ mod tests {
         command.env("TERM_PROGRAM_VERSION", "3.5");
         command.env("TMUX", "/tmp/tmux");
         command.env("CLAUDECODE", "1");
+        command.env("HIDE_SESSION", "one");
         command.env("HIDE_PANE_ID", "w1:p2");
         command.env("PATH", "/usr/bin");
 
@@ -119,7 +123,7 @@ mod tests {
             env.keys().all(|key| !is_foreign_pane_identity(key)),
             "{env:?}"
         );
-        for gone in ["TERM_PROGRAM_VERSION", "TMUX", "CLAUDECODE"] {
+        for gone in ["TERM_PROGRAM_VERSION", "TMUX", "CLAUDECODE", "HIDE_SESSION"] {
             assert!(!env.contains_key(gone), "{gone} stays in {env:?}");
         }
         assert_eq!(env.get("HIDE_PANE_ID"), Some(&"w1:p2"));
