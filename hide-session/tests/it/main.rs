@@ -9,6 +9,7 @@ mod conversation_cursor;
 mod cursor;
 mod environment;
 mod links;
+mod native_listing;
 mod session_account;
 mod source;
 mod thread;
