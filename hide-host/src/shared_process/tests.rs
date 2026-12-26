@@ -478,6 +478,7 @@ fn the_daemon_and_a_node_place_a_caller_by_what_they_kept() {
     account.served_by(server.root.id());
     let pane = account.client("w1:p1");
     let shell = pane.shell as i32;
+    let full = std::cell::Cell::new(false);
     let place = |peer: u32, conversation, named: Result<&'static str, &'static str>| {
         let node = Node {
             home: account.home.path(),
@@ -485,6 +486,9 @@ fn the_daemon_and_a_node_place_a_caller_by_what_they_kept() {
             panes: || vec![pane.running()],
             note: |named: &&str, shown: &Shown| {
                 assert_eq!(*named, "w1:p1");
+                if full.get() {
+                    return Err(std::io::ErrorKind::StorageFull.into());
+                }
                 *pane.shown.borrow_mut() = Some(shown.clone());
                 Ok(())
             },
@@ -498,6 +502,12 @@ fn the_daemon_and_a_node_place_a_caller_by_what_they_kept() {
     let refused = Err("caller_not_in_pane");
     assert_eq!(place(pane.under, None, Ok("w1:p1")), Ok("w1:p1"));
     assert_eq!(place(caller, Some("one"), Ok("w9:p9")), refused);
+    // A word that could not be kept is not taken for one that was.
+    full.set(true);
+    let unkept = Err("pane_unavailable");
+    assert_eq!(place(pane.under, Some("one"), Ok("w1:p1")), unkept);
+    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), refused);
+    full.set(false);
     assert_eq!(place(pane.under, Some("one"), Ok("w1:p1")), Ok("w1:p1"));
     assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Ok("found"));
     assert_eq!(place(caller, Some("one"), Err("no pane")), Ok("found"));
