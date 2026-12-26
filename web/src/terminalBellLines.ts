@@ -122,9 +122,8 @@ function readRows(term: Terminal): ScreenRow[] {
       rows.push({ text: "", used: 0 });
       continue;
     }
-    const text = line.translateToString(true);
     // Only a bell line or a row carrying one on is asked how wide it runs.
-    rows.push({ text, used: text.includes("🦉") || text.startsWith("  ") ? usedCells(line, term.cols) : 0 });
+    rows.push({ text: line.translateToString(true), get used() { return usedCells(line, term.cols); } });
   }
   return rows;
 }

@@ -55,7 +55,6 @@ An omo that was already open when you added the profile has to be started again.
 
 What works differently from other agents:
 
-- **A letter to an omo that is resting waits for its next prompt.** hide does not type into a resting Pi, and omo is the same: the letter goes in with whatever you or another agent types there next. To put it in now, the sender adds `--force`. While omo works, a letter goes in at its next tool call, after five minutes of work or at once with `--now`.
 - **A question omo asks you does not show under Needs You.** Pi has no question of its own for hide to read, so the row stays on working until you answer in the pane.
 - **Commands omo runs show as `eval` cards.** omo runs them from a script, so the conversation has the script and not one card per command. hide's protections still check each command.
 

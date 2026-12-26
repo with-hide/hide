@@ -815,3 +815,66 @@ fn a_composer_names_a_suggestion_typed_text_and_an_author_it_cannot_tell() {
         );
     }
 }
+
+/// Every screen a letter's bell can meet in Pi 1.0.4 and 1.9.1, omo 5.1.193
+/// (built on Pi) and omp 18.7.0 and 19.4.11, the oldest supported and the
+/// pinned versions, each opened in an isolated Hide on the fake model at 120
+/// columns on 2026-12-26 (the last 26 rows, trailing blanks and the machine's
+/// paths taken out). Only the agent's own empty prompt takes the line: every
+/// other screen reads as holding text or as no composer, and none as text the
+/// agent may have drawn itself, which a letter is typed over while nobody
+/// touched the pane (`Composer::marks_itself`). Before that, a question an
+/// extension opened after a turn was answered by a forced letter in both.
+#[test]
+fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet() {
+    // The empty prompt itself: after a key was typed and erased, while a turn
+    // runs, after one was interrupted, and with the file list Tab opens under
+    // it, where the line goes in as one prompt.
+    const EMPTY: [&str; 4] = ["rest", "working", "interrupted", "files_under_empty_prompt"];
+    // Drawn over the screen with the empty prompt still on show under it: the
+    // turn the extension reports holds the letter, never this read.
+    const OVER_IT: [&str; 2] = ["extension_overlay", "overlay_after_turn"];
+    // Typed by the person: text in a composer that marks itself.
+    const TYPED: [&str; 3] = ["rest_draft", "popup_commands", "popup_files"];
+    for (program, agent) in [
+        ("pi-1.0.4", AgentId::Pi),
+        ("pi-1.9.1", AgentId::Pi),
+        ("omo-5.1.193", AgentId::Pi),
+        ("omp-18.7.0", AgentId::Omp),
+        ("omp-19.4.11", AgentId::Omp),
+    ] {
+        let composer = agent.adapter().composer.supported().unwrap();
+        let path = format!(
+            "{}/tests/fixtures/composer/scenes/{program}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let scenes: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for needed in [
+            "rest",
+            "rest_draft",
+            "session_picker",
+            "model_picker",
+            "select_after_turn",
+        ] {
+            assert!(scenes.contains_key(needed), "{program}: {needed}");
+        }
+        for (scene, screen) in &scenes {
+            let read = composer.judge(screen);
+            let what = format!("{program} {scene}: {:?}", composer.explain(screen));
+            if EMPTY.contains(&scene.as_str())
+                || (OVER_IT.contains(&scene.as_str()) && agent == AgentId::Pi)
+            {
+                assert_eq!(read, Verdict::Empty, "{what}");
+            } else if TYPED.contains(&scene.as_str()) {
+                assert_ne!(read, Verdict::Empty, "{what}");
+            } else {
+                assert!(
+                    read == Verdict::NotFound
+                        || (read == Verdict::Holds && !composer.marks_itself()),
+                    "{what}"
+                );
+            }
+        }
+    }
+}

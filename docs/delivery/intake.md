@@ -42,7 +42,7 @@ A letter's own verdict, its working-turn bell and a `--now` letter are otherwise
 
 The engine's `blocked` status holds every permission or selection menu it reports that way.
 For a menu it reports as idle or done, a bell target also needs Hide's draft record or a native session wait to hold the bell.
-Claude Code and Codex can be rung at rest and while working; Grok can be rung only at rest, with Hide's draft guard and the native-session wait guard below; Antigravity can be rung only at rest, and only when the composer read right before the bell shows its empty prompt (below).
+Claude Code and Codex can be rung at rest and while working; Grok can be rung only at rest, with Hide's draft guard and the native-session wait guard below; Antigravity, Pi and omp can be rung only at rest, and only when the composer read right before the bell shows their empty prompt (below).
 Enabling another target needs its menus measured on the pinned CLI, with the unsafe and unknown cells named in its pull request.
 Every screen a bell can meet is a scene each agent declares, with the door the journey opens it through and the finding a survey recorded ([VERIFICATION.md](../VERIFICATION.md#agent-scenes)); every finding is unknown until a survey closes it, and `bell` is still declared by hand, so no declaration changes until a finding does.
 The adapter declaration is a reviewed product decision, never changed by a measurement.
@@ -101,8 +101,8 @@ agy's auto mode, whose hint `Auto mode: edits & safe commands auto-approved (shi
 A plan waiting for approval and the update notice could not be shown with the fake model, and are held all the same: an empty prompt reads empty only above agy's status line read by its words, `? for shortcuts`, so a question, a picker, a notice or a dialog drawn under the composer, even one row in place of that line, or drawn in place of its rules, is not agy's empty prompt whatever its words.
 A composer holding text may lose those words (agy drops them once something is typed), so reading Hide's own line there only bounds the rows under it.
 Rows above the top rule are the conversation's and are not read, so a notice agy drew there rather than under its composer would not hold the letter; no capture has shown one there.
-Pi and omp are not targets either, though Hide's extension gives them a prompt hook: on 2026-10-07 their resume pickers read `done`, so a bell could be typed into one.
-Their letters ride their next prompt instead (below), or a tool result while they work, and a bell is reconsidered only in the change that would flip an adapter declaration, once the live-check tool has found a bell harmless in every scene that agent does not read as `blocked`.
+Pi and omp are targets at rest, on the same read of the prompt right before the bell ([below](#what-pis-and-omps-screens-do-with-the-line)).
+While they work their extension hands due letters over at a tool result ([Letters while the agent works](letters-while-working.md#letters-while-the-agent-works)).
 Measured under Herdr 0.9.1, a built-in slash picker such as `/model` or `/resume` read as `done`, not `blocked`, for both targets, and a bell typed into an open picker was accepted by it.
 Hide therefore does not take the Enter that opens a picker for a submission: the pane holds as a draft, and stays held after `/clear`, `/model` or `/help` until the next real prompt runs its hook.
 The same holds after an Esc or Ctrl-C that interrupts a turn, since no prompt hook runs for it.

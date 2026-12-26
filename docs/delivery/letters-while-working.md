@@ -91,12 +91,13 @@ Answering such a prompt with nothing was tried in the same held-back run and was
 The pulls carry the payload's `session_id` (`sessionId` for Grok); the core takes the pull as proof the pane's composer was sent only when that session is the pane's own native session, so a stray letter pull from another tool in the pane clears no draft.
 The session id is not a secret, so this guards against accidents and not against a hostile process in the pane (external input, D-18).
 A hook that runs while the engine already reports the pane `working` is a queued prompt being taken up and clears nothing, and a session longer than 4096 bytes (`SESSION_LIMIT`; Pi and omp name a session by its file path), starting with `-` or holding a control character is refused before it is hashed.
-A device kit of an earlier build sends a `bell` flag and no digest: the core drops the flag (`Command::from_wire`), so that kit's bell turn gets only the count line and the letter stays pending until the kit is updated, while its Pi or omp pane still takes its letters on the next prompt; keep the kit and the app on the same build.
+A device kit of an earlier build sends a `bell` flag and no digest: the core drops the flag (`Command::from_wire`), so that kit's bell turn gets only the count line and the letter stays pending until the kit is updated; keep the kit and the app on the same build.
+The helper of an extension (Pi, omp) from before their bell sends no digest either, and its pane takes the letters on whatever prompt comes, the bell's or the operator's (`mailbox::next_prompt_letters`), as it did before the bell: an extension always holds its prompt's text, so only an older helper names none.
 A foreign hook, including Claude Code's hook loaded inside Grok, receives nothing and confirms nothing.
 Claude Code's hook run inside OpenCode, through an operator plugin that bridges `~/.claude/settings.json`, still ends silently as a whole, so an OpenCode session, which Hide no longer supports ([adr/0065](../adr/0065-opencode-support-dropped.md)), takes no letter meant for a Claude Code session.
 
-An agent with a prompt hook that no bell rings for, today Pi and omp through Hide's extension, takes its letters on its next prompt, whoever typed it, since no turn of Hide's own will ever bring them (`mailbox::next_prompt_letters`).
-Its pull (`LetterPull` with its session) hands over the letter bodies as a bell pull does and confirms nothing: the extension returns them in the prompt's message, and only once the host has written that message and the reply after it does it have the helper confirm them ([Pi and omp: Hide's extension](../agent-hooks/pi-omp.md)).
+An agent with a prompt hook that no bell rings for, which no agent Hide starts is today, takes its letters on its next prompt, whoever typed it, since no turn of Hide's own will ever bring them (`mailbox::next_prompt_letters`).
+The pull of Pi's and omp's extension confirms nothing: the extension returns the letters in the prompt's message, and only once the host has written that message and the reply after it does it have the helper confirm them ([Pi and omp: Hide's extension](../agent-hooks/pi-omp.md)).
 A subagent's prompt pulls nothing.
 The plugin forgets a pull it never saw stored after 10 minutes and keeps at most 16 waiting, so a stored part reported late can still confirm; past that the letter stays pending and comes again.
 Pi's and omp's extension attaches them as a hidden custom message (`display: false`) that `before_agent_start` returns for the pane's own session, and has the helper confirm them, by its own hook request, once the host has written that message and then the reply after it; omp prepares a submission more than once, so each attempt's message carries its own id and only the written one confirms, once.
@@ -162,17 +163,17 @@ An agent gets this by what its adapter declares, a `bell` and a `prompt_hook`, w
 | Agent | At a tool | At the turn's end |
 | --- | --- | --- |
 | Claude Code, Codex, Grok | `PreToolUse`, as `additionalContext` | `Stop`, as `{"decision":"block","reason":<letters>}` |
+| Pi, omp | the next result of a call the model made (`tool_result`), in the result's text, confirmed once the agent stored it | nothing: the letter comes with the bell typed again at rest |
 | Antigravity | the next model call (`PreInvocation`), as `injectSteps` | `Stop` of a turn that finished by itself, as `{"decision":"continue","reason":<letters>}` |
 
 The end that gives letters has the agent go on, so it reports the turn as working.
 Claude Code marks what a `Stop` hook said as its own message and Codex records it in the user's place in a `<hook_prompt …>` wrapper, and every reader takes both as injected, never as the operator's words (`hide_session`).
 A hook ended right after it printed the letters owes their confirmation only ([A confirmation that missed its hook](#a-confirmation-that-missed-its-hook)), and a prompt whose input the hook never read cannot be named, so it is owed nothing.
-Pi and omp have no bell: a letter their prompt missed rides their next tool result or prompt.
 
 While that turn works the bell is not typed again (`in_bell_turn`): the newest message in a person's place in the agent's session file is the bell's line, which is the agent's own word that it is in that turn (`Runtime::in_the_bells_turn`).
 The bell is typed again as before once that turn rests without the letter, into the work of a prompt that came after it, and into a turn whose session file never recorded the line.
 A helper older than the core, as on a device whose account keeps its own app, names no prompt after the prompt's own hook.
-Grok, whose prompt hook hands nothing over, still gets the letter at that turn's next tool call or end, because the core notes at the prompt which letters the turn was rung for (`mailbox::note_bell_turn`, a transition path for such helpers); Claude Code, Codex and Antigravity get it with the prompt, or, when that hook was late, with the next bell.
+Grok, whose prompt hook hands nothing over, still gets the letter at that turn's next tool call or end, because the core notes at the prompt which letters the turn was rung for (`mailbox::note_bell_turn`, a transition path for such helpers); Claude Code, Codex and Antigravity get it with the prompt, or, when that hook was late, with the next bell, and Pi and omp with any prompt.
 
 Where no hook of the turn can bring the letter (a prompt whose input its hook could not read, an older helper whose prompt hook was late, an agent whose hooks do not run), the letter so waits for the turn's rest, or for one bell round of its work (`BELL_ROUND_MS`, half an hour), where a `--now` letter used to be rung again after 30 seconds; the agent that saw the line can read it with `hide inbox` meanwhile.
 

@@ -56,7 +56,7 @@ Its popover groups the feature table into basics, session reading and multi-agen
 | `guidance` | Hide's hook or extension prints the session guidance | yes | yes | yes | no | yes |
 | `letters` | its prompt dialect declaration (a new prompt's letters; while the agent works, `tool_letters` names the dialect whose tool event hands them over: Pi, omp, Grok and Antigravity; a kind with this path is belled only at rest) | yes | yes | yes | no | yes |
 | `memory` | its Memory dialect declaration | yes | yes | yes | no | yes |
-| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | no | no | yes (at rest) | no |
+| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) |
 | `start` | its launch declaration | yes | yes | yes | yes | yes |
 | `sleep` | its Sleep declaration | yes | yes | yes | yes | yes |
 | `fork` | its Fork declaration | yes | yes | yes | yes | yes |
