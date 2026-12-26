@@ -661,6 +661,36 @@ pub(crate) fn antigravity_line(item: &Value, _offset: u64, links: &mut LinkAccum
     }
 }
 
+/// Hermes keeps a session's id and folder in the session's own row, which the
+/// link reader proves beside its messages; a message says when the session
+/// was active and what its tools were asked and printed.
+pub(crate) fn hermes_line(item: &Value, _offset: u64, links: &mut LinkAccumulator) {
+    let Ok(at) = crate::timestamp_ms(item.get("timestamp")) else {
+        return;
+    };
+    links.activity(at);
+    let calls: Vec<_> = item["calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|call| {
+            let name = call["name"].as_str();
+            let syntax = call_shell::syntax(HookDialect::Hermes, name.unwrap_or_default());
+            links.call_made(call["id"].as_str(), name, &call["input"], syntax);
+            (&call["input"], None, syntax)
+        })
+        .collect();
+    links.calls(calls.into_iter(), at);
+    if item["role"] == "tool" {
+        links.output_of(
+            item["call"].as_str(),
+            &[&crate::hermes::printed(item)],
+            at,
+            crate::hermes::failed(item),
+        );
+    }
+}
+
 /// Codex: what one record says about links.
 pub(crate) fn codex_line(item: &Value, _offset: u64, links: &mut LinkAccumulator) {
     links.sidechain_line = links.facts.subagent;
@@ -782,7 +812,8 @@ pub const READ_FILE_LIMIT: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Candidate {
     pub agent: crate::Agent,
-    /// The file's path in this machine's spelling.
+    /// The file's path in this machine's spelling, or a session's below the
+    /// database that keeps it (`crate::hermes`).
     pub path: String,
     /// Length and modification time: a changed stamp is a file to read.
     pub stamp: String,
@@ -845,6 +876,18 @@ pub fn candidates(
             // The conversations folder's own entries, each taken as its
             // transcript (`antigravity::listed`).
             crate::Agent::Antigravity => 0,
+            // Its database lists its own sessions.
+            crate::Agent::Hermes => {
+                for (_, root) in accounts.roots(agent) {
+                    found.extend(crate::hermes::candidates(
+                        &root.place,
+                        window.since,
+                        window.until,
+                        CANDIDATE_LIMIT,
+                    )?);
+                }
+                continue;
+            }
             // Its history has no link reader (`ReaderFeature::Links`).
             crate::Agent::Cursor => continue,
         };
@@ -1063,6 +1106,7 @@ fn read_one(accounts: &Accounts, request: &ReadRequest) -> ReadAnswer {
         Err(crate::SessionError::Capacity { .. }) => {
             answer.error = Some("session_capacity".to_owned());
         }
+        Err(crate::SessionError::InMotion(reason)) => answer.error = Some(reason.to_owned()),
         Err(_) => answer.error = Some("session_unreadable".to_owned()),
     }
     answer

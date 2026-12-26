@@ -82,9 +82,10 @@ pub fn read_call(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
         return None;
     }
     let (tool, input, cwd) = match dialect {
-        // Pi's and omp's extension hand their helper the command itself; no
-        // hook payload of theirs reaches this reader.
-        HookDialect::Pi | HookDialect::Omp => return None,
+        // Pi's and omp's extension hand their helper the command itself, and
+        // Hermes has no hook of Hide's; no hook payload of theirs reaches
+        // this reader.
+        HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes => return None,
         HookDialect::Antigravity => {
             let call = serde_json::from_slice::<AntigravityPayload>(payload)
                 .ok()?
@@ -114,6 +115,7 @@ pub fn read_call(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
     let shell = match dialect {
         HookDialect::ClaudeCode => &["Bash", "PowerShell"][..],
         HookDialect::Codex | HookDialect::Pi | HookDialect::Omp => &["Bash"][..],
+        HookDialect::Hermes => &["terminal"][..],
         HookDialect::Grok => &["run_terminal_command", "Bash"][..],
         HookDialect::Cursor => &["Shell"][..],
         HookDialect::Antigravity => &["run_command"][..],

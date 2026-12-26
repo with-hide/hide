@@ -45,7 +45,8 @@ pub struct SessionActivity {
     /// When the session last changed: the file's modified time.
     pub modified_at_unix_ms: u64,
     /// How far the session reaches, in its maker's unit: a session file's
-    /// length, the size of Cursor's store.
+    /// length, the size of Cursor's store, the id after the newest message of
+    /// Hermes's.
     pub bytes: u64,
     /// A mark that moves on each write to the conversation and on nothing
     /// else, compared only for equality. It is made from the conversation's
@@ -247,6 +248,18 @@ fn read_found(
         )
         .map_err(|error| ReadRefusal::of(&error))?;
     }
+    if request.agent == Agent::Hermes {
+        // The proof and the look are each one read of the session's own row,
+        // so nothing between them can put another session in its place.
+        let activity = crate::hermes::activity(&path)?;
+        let found = Found {
+            path,
+            incarnation: before.incarnation,
+            bytes: activity.bytes,
+            modified_at_unix_ms: activity.modified_at_unix_ms,
+        };
+        return Ok((activity, found));
+    }
     if request.agent == Agent::Cursor {
         let native_id = before
             .native_session_id
@@ -321,7 +334,12 @@ mod tests {
         let root = match agent {
             Agent::Claude => home.join(".claude/projects/project"),
             Agent::Codex => home.join(".codex/sessions/2026/01/01"),
-            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+            Agent::Grok
+            | Agent::Pi
+            | Agent::Omp
+            | Agent::Cursor
+            | Agent::Antigravity
+            | Agent::Hermes => {
                 unreachable!("legacy metadata fixtures")
             }
         };
@@ -330,7 +348,12 @@ mod tests {
         let header = match agent {
             Agent::Claude => serde_json::json!({"type":"user","sessionId":"native-a"}),
             Agent::Codex => serde_json::json!({"type":"session_meta","payload":{"id":"native-a"}}),
-            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+            Agent::Grok
+            | Agent::Pi
+            | Agent::Omp
+            | Agent::Cursor
+            | Agent::Antigravity
+            | Agent::Hermes => {
                 unreachable!("legacy metadata fixtures")
             }
         };

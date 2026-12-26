@@ -180,7 +180,12 @@ pub(crate) fn home(agent: Agent) -> tempfile::TempDir {
             &fixtures().join("codex-0.160.0"),
             &home.path().join(".codex"),
         ),
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+        Agent::Grok
+        | Agent::Pi
+        | Agent::Omp
+        | Agent::Cursor
+        | Agent::Antigravity
+        | Agent::Hermes => {
             unreachable!("Native file fixtures bind their cwd to an owned checkout")
         }
     }
@@ -196,6 +201,7 @@ pub(crate) fn request(agent: Agent) -> LabelTranscriptRequest {
         Agent::Omp => "omp-native-a",
         Agent::Cursor => "a1b2c3d4-0000-4000-8000-000000000001",
         Agent::Antigravity => AGY_ID,
+        Agent::Hermes => unreachable!("Hermes's sessions are read in hermes.rs"),
     };
     LabelTranscriptRequest {
         account: Default::default(),

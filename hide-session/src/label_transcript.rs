@@ -163,7 +163,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
             .cloned()
             .unwrap_or_default();
         request.checkpoint = Some(
-            ConversationCheckpoint::for_turn(&path, turn.offset)
+            ConversationCheckpoint::for_turn(turn.agent, &path, turn.offset)
                 .map_err(|_| "work_turn_offset_invalid")?,
         );
     }
@@ -421,13 +421,14 @@ pub fn read(
     };
     let parsed = read.map_err(|error| match error {
         SessionError::Capacity { resource, limit } => {
-            format!("session_capacity:{resource}:{limit}")
+            ReadRefusal::from(format!("session_capacity:{resource}:{limit}"))
         }
-        SessionError::SessionFileMissing => "session_file_missing".to_owned(),
+        SessionError::SessionFileMissing => "session_file_missing".into(),
         // A stable code the reader refused with, such as a Grok state file
         // over its cap; the reason, not a generic failure, reaches the log.
-        SessionError::Checkpoint(reason) => reason,
-        _ => "label_session_read_failed".to_owned(),
+        SessionError::Checkpoint(reason) => reason.into(),
+        SessionError::InMotion(reason) => ReadRefusal::InMotion(reason),
+        _ => "label_session_read_failed".into(),
     })?;
     for reason in [
         crate::SkipReason::UserTurnCapacity,
@@ -527,7 +528,9 @@ pub fn read(
         Agent::Cursor => None,
         // agy keeps a conversation's title in its index, not its transcript.
         Agent::Antigravity => crate::antigravity::title(&path),
-        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp => parsed.title.clone(),
+        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp | Agent::Hermes => {
+            parsed.title.clone()
+        }
     };
     let anchor = events
         .iter()

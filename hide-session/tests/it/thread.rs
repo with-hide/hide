@@ -181,6 +181,15 @@ const SAMPLES: &[Sample] = &[
         },
     },
     Sample {
+        format: SessionFormat::Hermes,
+        task: "hermes-1.1.1",
+        place: |home, cwd, folder| {
+            let database = crate::hermes::store(home, cwd, &folder.join("state.sql"));
+            let id = crate::hermes::newest_session(&database);
+            (database.join(&id), scope(&id, cwd))
+        },
+    },
+    Sample {
         format: SessionFormat::Cursor,
         task: "cursor-2026.10.01",
         place: |home, cwd, _| {
@@ -348,6 +357,16 @@ impl Placed {
             }
         }
         pages.into_iter().rev().flatten().collect()
+    }
+
+    /// The file the session is kept in: its own, or Hermes's database, which
+    /// the session's path lies below.
+    fn file(&self) -> &Path {
+        if self.agent == Agent::Hermes {
+            self.path.parent().unwrap()
+        } else {
+            &self.path
+        }
     }
 
     /// The checkout path a thread names, in the `/` form.
@@ -560,11 +579,14 @@ fn every_agents_sample_reads_to_the_task_it_recorded() {
 /// every call says when it started and every finished result when it ended,
 /// and it finds the answer a question Hide found was asked in, so every
 /// answer says when it was written, from the record's own time: the samples
-/// were recorded on 2026-10-30.
+/// were recorded on 2026-10-30, and Hermes's on 2026-12-26.
 #[test]
 fn every_call_finished_result_and_answer_carries_when_it_was_written() {
-    const RECORDED_FROM: u64 = 1_793_318_400_000; // 2026-10-30T00:00:00Z
-    const RECORDED_TO: u64 = RECORDED_FROM + 24 * 60 * 60 * 1000;
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let recorded = |format| match format {
+        SessionFormat::Hermes => 1_798_243_200_000_u64, // 2026-12-26T00:00:00Z
+        _ => 1_793_318_400_000,                         // 2026-10-30T00:00:00Z
+    };
     // Cursor's record keeps a tool step's kind and no call, time or answer
     // of it (`hide-session/src/thread/cursor.rs`), so its sample runs none.
     for sample in SAMPLES
@@ -572,6 +594,8 @@ fn every_call_finished_result_and_answer_carries_when_it_was_written() {
         .filter(|sample| sample.format != SessionFormat::Cursor)
     {
         let name = format!("{:?}", sample.format);
+        let recorded = recorded(sample.format);
+        let recorded = recorded..recorded + DAY;
         let updates = Placed::new(sample).read_all();
         let mut started = std::collections::BTreeMap::new();
         let mut answered = false;
@@ -581,7 +605,7 @@ fn every_call_finished_result_and_answer_carries_when_it_was_written() {
             match update["sessionUpdate"].as_str() {
                 Some("tool_call") => {
                     let at = at.unwrap_or_else(|| panic!("{name}: a call without its time"));
-                    assert!((RECORDED_FROM..RECORDED_TO).contains(&at), "{name}: {at}");
+                    assert!(recorded.contains(&at), "{name}: {at}");
                     started.insert(id.unwrap(), at);
                 }
                 Some("tool_call_update")
@@ -595,7 +619,7 @@ fn every_call_finished_result_and_answer_carries_when_it_was_written() {
                 }
                 Some("agent_message_chunk") => {
                     let at = at.unwrap_or_else(|| panic!("{name}: an answer without its time"));
-                    assert!((RECORDED_FROM..RECORDED_TO).contains(&at), "{name}: {at}");
+                    assert!(recorded.contains(&at), "{name}: {at}");
                     answered = true;
                 }
                 _ => {}
@@ -646,7 +670,11 @@ fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
         let name = format!("{:?}", sample.format);
         let says = matches!(
             sample.format,
-            SessionFormat::Claude | SessionFormat::Codex | SessionFormat::Pi | SessionFormat::Omp
+            SessionFormat::Claude
+                | SessionFormat::Codex
+                | SessionFormat::Pi
+                | SessionFormat::Omp
+                | SessionFormat::Hermes
         );
         let folders = Placed::new(sample)
             .read_all()
@@ -721,7 +749,7 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
         .iter()
         .map(|sample| sample.format)
         .collect::<Vec<_>>();
-    for row in ADAPTERS {
+    for row in ADAPTERS.iter().chain([SessionFormat::Hermes.adapter()]) {
         let Some(format) = row.session else {
             assert!(
                 matches!(row.thread, Support::Unsupported(_)),
@@ -787,17 +815,13 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
 fn a_thread_read_writes_nothing() {
     for sample in SAMPLES {
         let placed = Placed::new(sample);
-        let before = std::fs::read(&placed.path).unwrap();
-        let modified = std::fs::metadata(&placed.path).unwrap().modified().unwrap();
+        let file = placed.file();
+        let before = std::fs::read(file).unwrap();
+        let modified = std::fs::metadata(file).unwrap().modified().unwrap();
         placed.read_all();
+        assert_eq!(std::fs::read(file).unwrap(), before, "{:?}", sample.format);
         assert_eq!(
-            std::fs::read(&placed.path).unwrap(),
-            before,
-            "{:?}",
-            sample.format
-        );
-        assert_eq!(
-            std::fs::metadata(&placed.path).unwrap().modified().unwrap(),
+            std::fs::metadata(file).unwrap().modified().unwrap(),
             modified
         );
     }
@@ -1884,8 +1908,8 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
     let position =
         |cursor: &ThreadCursor| serde_json::to_value(cursor).unwrap()["position"].clone();
     for sample in SAMPLES {
-        // A graph store, not a file of lines.
-        if sample.format == SessionFormat::Cursor {
+        // Stores, not files of lines.
+        if matches!(sample.format, SessionFormat::Cursor | SessionFormat::Hermes) {
             continue;
         }
         let placed = Placed::new(sample);

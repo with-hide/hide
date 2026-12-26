@@ -665,6 +665,8 @@ fn route(key: AgentId) -> Option<Route> {
         AgentId::Grok => native(&["agent", "--no-leader", "stdio"]),
         // Retired: Hide starts no Cursor.
         AgentId::Cursor => return None,
+        // An agent added by its definition file's `[acp]`, not the catalog's.
+        AgentId::Hermes => return None,
     })
 }
 

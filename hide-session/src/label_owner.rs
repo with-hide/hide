@@ -159,6 +159,9 @@ fn confirm_metadata(
         )
         .map_err(|error| anyhow!(error.to_string()));
     }
+    if agent == Agent::Hermes {
+        return crate::hermes::proof(path, reported_id, cwd);
+    }
     if !std::fs::metadata(path)
         .map_err(|_| anyhow!("label_session_file_unavailable"))?
         .is_file()
@@ -316,6 +319,9 @@ pub(crate) fn same_read(
         && after.incarnation == before.incarnation
         && after.bytes >= before.bytes
         && (after.bytes != before.bytes
+            // Hermes's proof is read from the session's own row, so its
+            // incarnation and reach say what a stamp says of a file.
+            || crate::hermes::split(path).is_some_and(|(store, _)| store.is_file())
             || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp)))
 }
 
@@ -346,7 +352,12 @@ mod tests {
                 Agent::Claude => {
                     serde_json::json!({"type":"user","sessionId":"native-a","message":{"role":"user","content":"content must not identify the owner"}})
                 }
-                Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+                Agent::Grok
+                | Agent::Pi
+                | Agent::Omp
+                | Agent::Cursor
+                | Agent::Antigravity
+                | Agent::Hermes => {
                     unreachable!("legacy metadata fixtures")
                 }
             };

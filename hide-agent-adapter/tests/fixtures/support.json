@@ -209,5 +209,34 @@
       "session": "usage_record",
       "project": "usage_record"
     }
+  },
+  {
+    "id": "hermes",
+    "context": {
+      "guidance": "unsupported",
+      "memory": "unsupported",
+      "titles": "hermes"
+    },
+    "hook": {
+      "absent": "Hide installs nothing in Hermes yet."
+    },
+    "session": {
+      "sample": "hide-session/tests/fixtures/adapters/hermes-1.1.1/state.sql"
+    },
+    "features": [
+      "skill",
+      "titles"
+    ],
+    "usage": {
+      "five_hour": "no_such_data",
+      "weekly": "no_such_data",
+      "scoped": "no_such_data",
+      "monthly": "no_such_data",
+      "tokens": "no_such_data",
+      "cost": "no_such_data",
+      "models": "no_such_data",
+      "session": "no_such_data",
+      "project": "no_such_data"
+    }
   }
 ]

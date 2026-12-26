@@ -50,10 +50,10 @@ impl ReaderFeatures {
             if agent.counts_usage() {
                 features.insert(Usage);
             }
-            // Links are read from a session file's lines, and Memory reads a
-            // session through that file's conversation reader
+            // Links are read from a session's records in their order, and
+            // Memory reads a session through its conversation reader
             // (`Call::SessionConversation`).
-            if agent.is_jsonl() {
+            if agent.reads_on() {
                 features.insert(Links);
                 if row.conversation.is_some() {
                     features.insert(Memory);

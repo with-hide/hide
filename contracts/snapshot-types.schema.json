@@ -33738,9 +33738,10 @@
         "pi",
         "omp",
         "cursor",
-        "antigravity"
+        "antigravity",
+        "hermes"
       ],
-      "description": "The local agent session formats supported by Hide, each a file per\nsession."
+      "description": "The local agent session formats Hide reads, each a file per session but\nHermes's, one database of every session."
     },
     "SessionGroup": {
       "type": "string",

@@ -162,6 +162,7 @@ const fn project(declaration: &'static hide_agent_adapter::AgentAdapter) -> Agen
             SkillLocation::Shared => SkillDir::Shared,
             SkillLocation::Claude => SkillDir::Claude,
             SkillLocation::Antigravity => SkillDir::Antigravity,
+            SkillLocation::Hermes => panic!("Hide puts no skill in Hermes's folder yet"),
         },
         hook: match declaration.hook {
             HookInstall::Runtime(HookDialect::ClaudeCode) => {
@@ -172,7 +173,7 @@ const fn project(declaration: &'static hide_agent_adapter::AgentAdapter) -> Agen
             // Grok's and Cursor's by the guidance file, never by a settings
             // file; the table is a constant, so a declaration saying otherwise
             // fails the build.
-            HookInstall::Runtime(HookDialect::Pi | HookDialect::Omp) => {
+            HookInstall::Runtime(HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes) => {
                 panic!("this agent's hook is a script file of Hide's, not a settings file")
             }
             HookInstall::Runtime(
@@ -425,6 +426,7 @@ impl AgentAdapter {
                 SkillLocation::Shared => SkillDir::Shared,
                 SkillLocation::Claude => SkillDir::Claude,
                 SkillLocation::Antigravity => SkillDir::Antigravity,
+                SkillLocation::Hermes => return false,
             }
         })
     }

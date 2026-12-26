@@ -78,7 +78,9 @@ impl Accounts {
     /// with no profile file reads.
     pub fn new(home: &Path) -> Self {
         let mut registered = Vec::new();
-        for agent in Agent::supported() {
+        // Every format with a reader, so a read that names a session finds
+        // its place whether or not Hide lists the agent's sessions yet.
+        for agent in Agent::ALL {
             let Some(adapter) = adapter(agent) else {
                 continue;
             };

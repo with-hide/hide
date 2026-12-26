@@ -8,6 +8,7 @@ mod background_end;
 mod conversation_cursor;
 mod cursor;
 mod environment;
+mod hermes;
 mod links;
 mod session_account;
 mod source;

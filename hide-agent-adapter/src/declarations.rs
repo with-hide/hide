@@ -13,6 +13,20 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
+/// What Hide does not do with Hermes yet: it reads its conversations only.
+const HERMES_READ_ONLY: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hide reads Hermes Agent's conversations and does nothing else with it yet: no plugin, no start.",
+    evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
+    would_change: "Hermes's plugin, start and scenes are built and proven on the real agent.",
+};
+
+/// Hermes keeps the effort of a subagent's run and none of the session's own.
+const HERMES_NO_EFFORT: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hermes writes the effort a session runs at into no record of it; only a subagent's row names one.",
+    evidence: "hide-session/tests/fixtures/thread/reply/hermes-1.1.1/state.sql",
+    would_change: "A Hermes session or message row names the effort it ran at.",
+};
+
 /// What Cursor's chat store keeps of a step besides an answer's text: its
 /// kind alone, so its thread holds the requests and the answers.
 /// Grok's update records name the model a prompt is sent to and no effort;
@@ -44,26 +58,27 @@ const CURSOR_STEP_KIND_ONLY: CapabilityAbsence = CapabilityAbsence {
     would_change: "Cursor records a tool step's call and result in its chat store, or a pinned Cursor build writes them elsewhere.",
 };
 
-/// A retired agent is never rung, so it has no screen to declare.
-const RETIRED_SCENES: scene::SceneDeclaration = {
-    const GONE: Capability<scene::SceneCase> = Support::Unsupported(RETIRED_CONTEXT_ABSENCE);
+/// An agent Hide never rings has no screen to declare, for the one reason
+/// `absence` gives.
+const fn no_scenes(absence: CapabilityAbsence) -> scene::SceneDeclaration {
+    let none: Capability<scene::SceneCase> = Support::Unsupported(absence);
     scene::SceneDeclaration {
-        rest: GONE,
-        rest_draft: GONE,
-        working: GONE,
-        interrupted: GONE,
-        session_picker: GONE,
-        model_picker: GONE,
-        popup: GONE,
-        tool_approval: GONE,
-        question: GONE,
-        plan_approval: GONE,
-        trust_dialog: GONE,
-        hooks_review: GONE,
-        first_run: GONE,
-        update_notice: GONE,
+        rest: none,
+        rest_draft: none,
+        working: none,
+        interrupted: none,
+        session_picker: none,
+        model_picker: none,
+        popup: none,
+        tool_approval: none,
+        question: none,
+        plan_approval: none,
+        trust_dialog: none,
+        hooks_review: none,
+        first_run: none,
+        update_notice: none,
     }
-};
+}
 
 use usage::{
     AbsenceKind, Attribution, AttributionFrom, CostBasis, LimitDeclaration, LimitSource, ModelFrom,
@@ -921,6 +936,81 @@ pub const ADAPTERS: &[AgentAdapter] = &[
     },
 ];
 
+/// Hermes Agent, whose conversations Hide reads and nothing more yet. The row
+/// stays out of `ADAPTERS`, so no listing, picker or setting names it until
+/// Hide can start it; the change that gives it its start moves it there, in
+/// the place its `AgentId` has.
+pub(super) const HERMES: AgentAdapter = {
+    const NO_LIMITS: Support<LimitSource> = absent(
+        AbsenceKind::NoSuchData,
+        "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+        "The agent exposes its own subscription limits.",
+    );
+    const TOTAL_ONLY: &str = "Hermes keeps one running total per session and model, with no day and no figure beside a message, and Hide counts usage by day.";
+    const DATED: &str = "Hermes writes a message's own count beside it (`messages.token_count` is empty in 1.1.1), or one of its hooks carries each model call's tokens.";
+    AgentAdapter {
+        key: AgentId::Hermes,
+        fake_home: journey::FakeHome::Exception {
+            auto_update: None,
+            reason: "The agent journey does not run Hermes yet.",
+        },
+        id: defs::HERMES.id,
+        definition: &defs::HERMES,
+        label: defs::HERMES.name,
+        picker_label: "Hermes",
+        sidebar_label: None,
+        aliases: defs::HERMES.aliases,
+        executables: defs::HERMES.executables,
+        minimum: None,
+        skill_location: SkillLocation::Hermes,
+        skill_also_reads: &[],
+        hook: HookInstall::None,
+        guidance: Support::Unsupported(HERMES_READ_ONLY),
+        engine_kind: "hermes",
+        ai: Support::Unsupported(HERMES_READ_ONLY),
+        default_on: false,
+        prompt_hook: None,
+        guard: None,
+        subagent_counts: None,
+        memory: Support::Unsupported(HERMES_READ_ONLY),
+        bell: false,
+        scenes: no_scenes(HERMES_READ_ONLY),
+        bell_names_inbox: false,
+        bell_echo: None,
+        turn_end_letters: None,
+        tool_letters: None,
+        session: Some(SessionFormat::Hermes),
+        conversation: Some(SessionFormat::Hermes),
+        titles: Support::Supported(SessionFormat::Hermes),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::Hermes,
+            absent: &[(ThreadPart::Effort, HERMES_NO_EFFORT)],
+        }),
+        composer: Support::Unsupported(HERMES_READ_ONLY),
+        input: TYPED_ONLY,
+        start: None,
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: NO_LIMITS,
+                weekly: NO_LIMITS,
+                scoped: NO_LIMITS,
+                monthly: NO_LIMITS,
+            },
+            tokens: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+            cost: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+            models: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+            attribution: Attribution {
+                session: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+                project: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+            },
+        },
+        doc_url: "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",
+        install_url: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
+        updates: &[],
+        logo_id: "hermes",
+    }
+};
+
 /// Historical descriptor retained for stored Cursor conversations and retirement only.
 /// Active support and installation always iterate `ADAPTERS`.
 pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
@@ -949,7 +1039,7 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     subagent_counts: None,
     memory: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     bell: false,
-    scenes: RETIRED_SCENES,
+    scenes: no_scenes(RETIRED_CONTEXT_ABSENCE),
     bell_names_inbox: false,
     bell_echo: None,
     turn_end_letters: None,
