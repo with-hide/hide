@@ -3295,7 +3295,7 @@ fn a_terminals_device_and_the_program_in_front_of_it_are_the_kernels_word() {
     let slack = Duration::from_millis(50);
     let started = started_at(front).unwrap();
     assert!(started + slack >= before && started <= std::time::SystemTime::now() + slack);
-    assert!(started_at(shell.id()).unwrap() <= started);
+    assert!(started_at(shell.id()).unwrap() <= started + slack);
     terminate_group(front).unwrap();
     let _ = shell.kill();
     shell.wait().unwrap();

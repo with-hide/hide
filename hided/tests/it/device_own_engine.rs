@@ -395,9 +395,15 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
     panes
         .recovered(Duration::from_secs(10))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    let client = "set -m; python3 -c 'import time; time.sleep(600)' 2>/dev/null; :";
-    let shows = device.start_pane(&panes, PANE, client.to_owned())?;
-    device.start_pane(&panes, ASKER, client.to_owned())?;
+    // One Python plays both programs, by its own path: a pane's shell may find
+    // another by that name.
+    let python = std::process::Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()?;
+    let python = String::from_utf8(python.stdout)?.trim().to_owned();
+    let client = format!("set -m; '{python}' -c 'import time; time.sleep(600)' 2>/dev/null; :");
+    let shows = device.start_pane(&panes, PANE, client.clone())?;
+    device.start_pane(&panes, ASKER, client)?;
 
     let shared = hide_agent_adapter::definition::builtin("hermes")
         .and_then(|definition| definition.shared.as_ref())
@@ -408,7 +414,7 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
         std::fs::create_dir_all(file.parent().context("a folder")?)?;
         Ok(std::fs::write(file, said.to_string())?)
     };
-    let mut server = std::process::Command::new("python3")
+    let mut server = std::process::Command::new(&python)
         .args(["-c", SERVER])
         .arg(device.pane_socket()?)
         .stdin(std::process::Stdio::piped())
