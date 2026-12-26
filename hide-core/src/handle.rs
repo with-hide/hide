@@ -866,6 +866,8 @@ impl Core {
                 None
             }
         };
+        // This machine's install kit runs on its own node.
+        lock_recover(&runtime).queue_local_kit_launch();
         // The engine's session is keyed by the folder it stands for
         // (`hide_kit::layout::engine_dir`).
         let session_sync = own_engine.and_then(|own_engine| {
@@ -906,8 +908,6 @@ impl Core {
                 None
             }
         };
-        // This machine's install kit runs on its own node.
-        lock_recover(&runtime).queue_local_kit_launch();
         let kit = match crate::kit::KitPump::spawn(
             Arc::downgrade(&runtime),
             notifier.clone(),
