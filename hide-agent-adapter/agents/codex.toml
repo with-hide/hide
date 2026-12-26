@@ -17,8 +17,11 @@ executables = ["codex"]
 packages = ["@openai/codex"]
 home = "~/.codex"
 hooks = "codex"
-# The reasoning efforts it takes, in its own order.
-efforts = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+# The reasoning efforts it takes, in its own order. `persistent` is a way of
+# working, not more thinking than `ultra`: one turn stays open for hours,
+# sleeping between checks, until Codex judges the goal met
+# (codex-rs/prompts/templates/persistent_mode.md, 2026-12-25).
+efforts = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
 price_provider = "openai"
 
 # Codex's Windows input reader does not surface bracketed paste: it reads the
