@@ -751,8 +751,8 @@ pub struct AgentAdapter {
     pub sidebar_label: Option<&'static str>,
     pub aliases: &'static [&'static str],
     pub executables: &'static [&'static str],
-    /// Every supported agent declares one; only a retired agent, for which
-    /// Hide installs nothing, has none.
+    /// Every supported agent declares one; only an agent outside
+    /// [`ADAPTERS`], for which Hide installs nothing, has none.
     pub minimum: Option<MinimumVersion>,
     pub skill_location: SkillLocation,
     /// Other skill folders the agent reads besides its own, as measured in
@@ -806,8 +806,8 @@ pub struct AgentAdapter {
     /// ([`InputRung`]); every agent declares one, ending with `Typed`.
     pub input: &'static [InputRung],
     /// How Hide starts the agent and, with it, puts it to sleep, wakes it and
-    /// forks it (`[launch]`): an agent Hide starts does all four, and a
-    /// retired one none.
+    /// forks it (`[launch]`): an agent Hide starts does all four, and one
+    /// outside [`ADAPTERS`] none.
     pub start: Option<Launch>,
     /// Safety declaration for keyless journeys only; never changes a real login HOME.
     pub fake_home: journey::FakeHome,
@@ -815,8 +815,8 @@ pub struct AgentAdapter {
     pub doc_url: &'static str,
     pub install_url: &'static str,
     /// Each documented way of installing the CLI that Hide can tell from
-    /// the program's path, with its update command; empty for a retired
-    /// agent.
+    /// the program's path, with its update command; empty for an agent
+    /// outside [`ADAPTERS`].
     pub updates: &'static [UpdateRoute],
     pub logo_id: &'static str,
 }
