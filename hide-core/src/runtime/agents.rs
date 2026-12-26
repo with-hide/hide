@@ -3133,19 +3133,19 @@ impl Runtime {
     }
 
     /// Whether one read of the model lists is owed, with no screen asking: a
-    /// list no read has asked yet, or a read asked again and not landed
+    /// list no read has asked yet, once the kit is done with the agents' files
+    /// ([`Self::kit_holds_agent_files`]), or a read asked for and not landed
     /// since. It observes the providers as the start panel does, and only
     /// until that read.
     pub(crate) fn ai_catalog_read_pending(&self) -> bool {
-        self.ai_catalog_read_asked == Some(self.ai_reads) || self.model_lists_unread()
+        self.ai_catalog_read_asked == Some(self.ai_reads)
+            || self.model_lists_unread() && !self.kit_holds_agent_files()
     }
 
     /// Asks for one more read of the sign-ins and the model lists, already
-    /// read ones too, unless one is on its way.
+    /// read ones too; the next read that lands answers it.
     pub(crate) fn ask_ai_catalog_read(&mut self) {
-        if !self.ai_catalog_read_pending() {
-            self.ai_catalog_read_asked = Some(self.ai_reads);
-        }
+        self.ai_catalog_read_asked = Some(self.ai_reads);
     }
 
     /// Whether the Settings agents tab is on screen. The Background AI group
