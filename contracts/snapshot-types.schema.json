@@ -323,12 +323,21 @@
         "based_on": {
           "type": "string",
           "description": "The built-in agent it copies, whose runtime it speaks: its mark, its\nmodel switch and its session reader (ADR 0018)."
+        },
+        "start": {
+          "description": "Whether Hide starts it, and what its file lacks when Hide does not.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CopyStart"
+            }
+          ]
         }
       },
       "required": [
         "id",
         "name",
-        "based_on"
+        "based_on",
+        "start"
       ],
       "description": "A copy (`based_on`) of a built-in agent, as the snapshot and the phone's\n`agents` frame carry it."
     },
@@ -7919,6 +7928,26 @@
         "digest"
       ],
       "description": "Settings › Skills & MCP: one item of the machine's store as its own\nreport lists it, with no file and no key value. A repository's address\nis as it may cross (`Source::carried`)."
+    },
+    "CopyStart": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "starts",
+          "description": "Its file gives it a folder of its own, so Hide starts it as itself."
+        },
+        {
+          "type": "string",
+          "const": "no_folder",
+          "description": "Its file names no folder of its own (`home`), or the copied agent's:\nit works in the copied agent's account and is only recognized."
+        },
+        {
+          "type": "string",
+          "const": "base_unsupported",
+          "description": "The copied agent is one Hide does not start, or one whose account no\nfolder moves, so a copy of it is only recognized."
+        }
+      ],
+      "description": "Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`])."
     },
     "CoreDiagnostic": {
       "type": "object",

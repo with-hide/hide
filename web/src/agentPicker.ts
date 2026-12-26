@@ -5,13 +5,18 @@
 // their own; `components/agent-picker.tsx` draws them.
 
 import type { AgentStartChoice, AiProfileModels, AiProvider } from "./snapshot";
-import { AGENT_ADAPTERS, agentAdapter, agentProductName } from "./agentAdapters";
+import { AGENT_ADAPTERS, agentAdapter, agentProductName, startAdapter, startedCopies, startKind } from "./agentAdapters";
 
 /** The kinds hide starts with a model choice; `terminal` is a tab alone and has no model. */
 export type ProviderKind = NonNullable<AgentStartChoice["kind"]>;
 export const PROVIDER_KINDS: readonly ProviderKind[] = AGENT_ADAPTERS
   .filter((row) => row.can_start)
   .map((row) => row.agent_cli as ProviderKind);
+
+/** Every kind Hide starts: the built-in ones, then the operator's copies with a folder of their own, each under its own id. */
+export function startKinds(): readonly ProviderKind[] {
+  return [...PROVIDER_KINDS, ...startedCopies()];
+}
 
 /**
  * The picker's short label of a kind Hide starts (`Claude`). A kind with no start adapter (an agent a definition file adds to Hide
@@ -31,7 +36,7 @@ const NOTHING_REMEMBERED: AgentStartChoice = { kind: null, models: {} };
 /** The kind a picker opens on: the last one a start named, Claude before any. */
 export function rememberedSelection(start: AgentStartChoice | undefined): AgentSelection {
   const remembered = start ?? NOTHING_REMEMBERED;
-  const kind = remembered.kind && PROVIDER_KINDS.includes(remembered.kind) ? remembered.kind : PROVIDER_KINDS[0];
+  const kind = remembered.kind && startKinds().includes(remembered.kind) ? remembered.kind : PROVIDER_KINDS[0];
   if (!kind) throw new Error("No start adapter declared");
   return selectKind(kind, remembered);
 }
@@ -106,7 +111,8 @@ export type ProfileItem = { id: string; version: number };
  */
 export function catalogFor(ai: { providers: readonly AgentLists[] } | undefined, kind: ProviderKind, profile?: ProfileItem | null, device: string | null = null, kept: Map<ProviderKind, Listed> | null = lastLists): ModelCatalog {
   // A start names the agent by its engine kind (`agy`); its Hide AI row is joined by the kit's adapter id (`antigravity`).
-  const agent = AGENT_ADAPTERS.find((row) => row.can_start && row.agent_cli === kind)?.id;
+  // A copy's lists are its base's row's, read in the copy's own profile.
+  const agent = startKind(kind) === kind ? startAdapter(kind)?.id : undefined;
   const provider = ai?.providers.find((row) => row.agent === agent && (row.device_id ?? null) === device);
   if (device !== null && !(provider && provider.models.length > 0)) {
     const own = catalogFor(ai, kind, null, null, kept);

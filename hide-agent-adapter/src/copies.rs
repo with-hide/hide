@@ -16,14 +16,19 @@ use std::marker::PhantomData;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::definition::{Definition, builtin};
+use crate::{AgentAdapter, ProfileId, builtin_adapter};
 
 #[derive(Debug)]
 struct Copied {
     /// The id or an alias of the copy.
     spelling: String,
+    id: String,
     /// The copied built-in agent's id.
     runtime: &'static str,
     name: String,
+    /// The copy keeps its account in a folder of its own, so Hide starts it
+    /// ([`Definition::own_folder`]).
+    starts: bool,
 }
 
 /// The copies one read of the definitions holds, each under every spelling
@@ -46,6 +51,8 @@ impl Copies {
                         .chain(&definition.aliases)
                         .map(|spelling| Copied {
                             spelling: spelling.clone(),
+                            id: definition.id.clone(),
+                            starts: definition.own_folder().is_some(),
                             runtime: &base.id,
                             name: definition.name.clone(),
                         })
@@ -69,6 +76,11 @@ impl Copies {
     /// The name a copy's definition gives it; none for any other kind.
     pub fn name(&self, kind: &str) -> Option<&str> {
         self.get(kind).map(|copied| copied.name.as_str())
+    }
+
+    /// The copy `kind` names, in any of its spellings, when Hide starts it.
+    fn started(&self, kind: &str) -> Option<&Copied> {
+        self.get(kind).filter(|copied| copied.starts)
     }
 }
 
@@ -147,6 +159,27 @@ pub fn runtime_kind(kind: &str) -> &str {
 /// [`Copies::name`] of this process's copies.
 pub fn copy_name(kind: &str) -> Option<String> {
     held()?.name(kind).map(str::to_owned)
+}
+
+/// The copy `kind` names as this process starts it: its id, and the profile
+/// of the copied agent it runs as, by id and name. `None` for a copy that
+/// keeps no folder of its own, and for any other kind.
+pub fn started_copy(kind: &str) -> Option<(String, (ProfileId, String))> {
+    let held = held()?;
+    let copied = held.started(kind)?;
+    Some((
+        copied.id.clone(),
+        (ProfileId::of_copy(&copied.id), copied.name.clone()),
+    ))
+}
+
+/// The adapter Hide starts, forks, puts to sleep and resumes an agent of
+/// `kind` by: a built-in agent's own, a copy's base's when Hide starts the
+/// copy ([`started_copy`]), and none for an agent Hide does not start.
+pub fn start_adapter(kind: &str) -> Option<&'static AgentAdapter> {
+    builtin_adapter(kind)
+        .or_else(|| builtin_adapter(held()?.started(kind)?.runtime))
+        .filter(|row| row.start.is_some())
 }
 
 #[cfg(test)]

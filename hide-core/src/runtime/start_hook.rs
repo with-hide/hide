@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 
+use hide_agent_adapter::ProfileId;
 use hide_kit::{ComponentState, PartCause, Scope};
 
 use crate::model::KitUnavailable;
@@ -139,6 +140,16 @@ fn judge_profile(kit: Option<&KitSnapshot>, kind: &str, profile: Option<&str>) -
     let Some(id) = hide_agent_adapter::adapter(kind).map(|row| row.id) else {
         return StartHook::Ready;
     };
+    // A copy's hook is in its own account, whatever the agent it copies is.
+    if let Some(copy) = profile.filter(|id| ProfileId((*id).to_owned()).copy().is_some()) {
+        return kit
+            .profiles
+            .as_ref()
+            .filter(|list| list.state == crate::model::ProfilesState::Listed)
+            .and_then(|list| list.listed(kind, copy))
+            .and_then(|profile| profile.hook.as_ref())
+            .map_or(StartHook::Pass(HookRefusal::Unchecked), piece_start);
+    }
     let Some(agent) = kit.agents.iter().find(|agent| agent.id == id) else {
         // The machine's first pass is still running: its answer is the one
         // to judge by. A report without agents is a helper that predates

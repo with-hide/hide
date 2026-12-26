@@ -16,7 +16,10 @@ pub use account::{
 };
 pub mod composer;
 mod copies;
-pub use copies::{Copies, OwnCopies, copy_name, own_copies, replace_copies, runtime_kind};
+pub use copies::{
+    Copies, OwnCopies, copy_name, own_copies, replace_copies, runtime_kind, start_adapter,
+    started_copy,
+};
 mod declarations;
 pub mod definition;
 pub use definition::{AccountPath, McpFormat, Systems, TrustFormat};
@@ -874,13 +877,14 @@ impl AgentAdapter {
 
 /// The adapter whose hooks, session reader and behavior an agent of `kind`
 /// runs on: a copy's (`based_on`) is its base's ([`runtime_kind`]). What
-/// starts a program or names an agent asks [`builtin_adapter`] instead.
+/// names an agent asks [`builtin_adapter`] instead, and what starts one
+/// [`start_adapter`].
 pub fn adapter(value: &str) -> Option<&'static AgentAdapter> {
     builtin_adapter(runtime_kind(value))
 }
 
-/// The built-in agent `value` names itself, never a copy's base: what starts
-/// a program, or names or keys the agent, asks this. Kind spellings,
+/// The built-in agent `value` names itself, never a copy's base: what names
+/// or keys the agent asks this; what starts it asks [`start_adapter`]. Kind spellings,
 /// canonical ids and case variants share this one boundary.
 pub fn builtin_adapter(value: &str) -> Option<&'static AgentAdapter> {
     let value = value.trim();
@@ -912,9 +916,14 @@ pub fn canonical_kind(value: &str) -> &str {
     builtin_adapter(value).map_or(value, |row| row.engine_kind)
 }
 
-pub fn start_kind(value: &str) -> Option<&'static str> {
-    let row = builtin_adapter(value)?;
-    row.start.map(|_| row.engine_kind)
+/// The kind a start of the agent `value` names, in any of its spellings: a
+/// built-in agent's engine kind, or the id of a copy Hide starts
+/// ([`started_copy`]); `None` for an agent Hide does not start.
+pub fn start_kind(value: &str) -> Option<String> {
+    match builtin_adapter(value) {
+        Some(row) => row.start.map(|_| row.engine_kind.to_owned()),
+        None => started_copy(value).map(|(id, _)| id),
+    }
 }
 
 const fn start_count() -> usize {

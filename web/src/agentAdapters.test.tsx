@@ -7,7 +7,7 @@ import { createActions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { AGENT_ADAPTERS, agentAdapter, agentProductName, setAgentCopies } from "./agentAdapters";
 import { agentMarkOf } from "./agentLogos";
-import { PROVIDER_KINDS } from "./agentPicker";
+import { PROVIDER_KINDS, rememberedSelection, startKinds } from "./agentPicker";
 import { candidateAgent } from "./conductorSettings";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { LinkTimeline } from "./LinkSessions";
@@ -16,7 +16,7 @@ import { resumeProvider } from "./linkPanel";
 import { AgentLead, AgentStatusMark } from "./mobile/parts";
 import { applyFrame } from "./mobile/store";
 import type { PhoneAgent } from "./mobile/protocol";
-import { NO_CHOICE, START_KINDS, selectionOf } from "./mobile/start";
+import { NO_CHOICE, selectionOf, startChoices } from "./mobile/start";
 import { agentSwitch } from "./sessionInput";
 import type { Checkout, LinkPanel, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
@@ -62,9 +62,9 @@ it.each([null, undefined])("has no product name for %s", (kind) => {
   expect(agentProductName(kind)).toBeNull();
 });
 
-// A copy (`based_on`) is its base's runtime under its own name, and is never started or resumed as its base (ADR 0018).
+// A copy (`based_on`) is its base's runtime under its own name, and is started and resumed as itself only once its file gives it a folder of its own (ADR 0018).
 describe("a copy of a built-in agent", () => {
-  const copy = { id: "gjc", name: "GJC", based_on: "codex" };
+  const copy = { id: "gjc", name: "GJC", based_on: "codex", start: "no_folder" as const };
   afterEach(() => setAgentCopies(undefined));
 
   it("is named by its own definition while the core lists the copy", () => {
@@ -87,6 +87,15 @@ describe("a copy of a built-in agent", () => {
     setAgentCopies([copy]);
     expect(resumeProvider("gjc")).toBeNull();
     expect(candidateAgent("gjc")).toBeNull();
+    expect(startKinds()).toEqual(PROVIDER_KINDS);
+  });
+
+  it("is started and resumed as itself once its file gives it a folder of its own", () => {
+    setAgentCopies([{ ...copy, start: "starts" }]);
+    expect(startKinds()).toEqual([...PROVIDER_KINDS, "gjc"]);
+    expect(resumeProvider("GJC")).toBe("gjc");
+    expect(candidateAgent("gjc")).toBe("gjc");
+    expect(rememberedSelection({ kind: "gjc", models: { gjc: "m1" } })).toEqual({ kind: "gjc", model: "m1", effort: null });
   });
 
   it("draws its base's mark on the phone from the computer's list", () => {
@@ -115,14 +124,15 @@ it.each(["grok", "pi", "omp"])("enables the completed exact resume reader of %s"
 });
 
 it("derives all six supported phone starts and the existing default from the generated projection", () => {
-  expect(START_KINDS).toEqual([
+  const offered = startChoices(null);
+  expect(offered).toEqual([
     { id: "claude", label: "Claude" }, { id: "codex", label: "Codex" },
     { id: "grok", label: "Grok" },
     { id: "pi", label: "Pi" }, { id: "omp", label: "omp" },
     { id: "agy", label: "Antigravity" },
   ]);
-  expect(START_KINDS.map((row) => row.id)).toEqual(PROVIDER_KINDS);
-  expect(START_KINDS).toEqual(AGENT_ADAPTERS.filter((row) => row.can_start).map((row) => ({ id: row.agent_cli, label: row.picker_label })));
+  expect(offered.map((row) => row.id)).toEqual(PROVIDER_KINDS);
+  expect(offered).toEqual(AGENT_ADAPTERS.filter((row) => row.can_start).map((row) => ({ id: row.agent_cli, label: row.picker_label })));
   expect(selectionOf(null, NO_CHOICE).kind).toBe("claude");
   expect(agentAdapter("future-agent")).toBeUndefined();
 });

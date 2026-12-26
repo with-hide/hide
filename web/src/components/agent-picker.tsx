@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
-import { defaultEffort, defaultModelId, effortsFor, effortToSend, modelLabel, modelToSend, pickedChoice, selectKind, providerLabel, PROVIDER_KINDS, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
+import { defaultEffort, defaultModelId, effortsFor, effortToSend, modelLabel, modelToSend, pickedChoice, selectKind, providerLabel, startKinds, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
 import { itemName, startCatalog, type StartItem } from "../agentProfiles";
 import { useShallow } from "zustand/react/shallow";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -162,7 +162,7 @@ export function AgentPickerView({
 }) {
   const { t } = useInterfaceTranslation();
   const efforts = effortsFor(value, catalog);
-  const kinds: readonly AgentKind[] = withTerminal ? ["terminal", ...PROVIDER_KINDS] : PROVIDER_KINDS;
+  const kinds: readonly AgentKind[] = withTerminal ? ["terminal", ...startKinds()] : startKinds();
   return (
     <div className={cn("flex min-w-0 gap-xs", className)} data-agent-picker="true">
       {items ? (

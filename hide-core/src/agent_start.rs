@@ -249,6 +249,8 @@ pub(crate) fn trust_worktree(
     path: &str,
     profile: Option<&hide_agent_adapter::ProfileId>,
 ) -> Result<(), TrustRefusal> {
+    // A copy asks as the agent it copies does, in its own account.
+    let kind = hide_agent_adapter::runtime_kind(kind);
     let Some(agent) = hide_agent_hooks::folder_trust::Agent::of_kind(kind) else {
         return Ok(());
     };
@@ -294,6 +296,7 @@ pub(crate) fn linked_worktree(
     timeout: Duration,
 ) -> Result<bool, TrustRefusal> {
     use hide_node_link::cleanup::RepositoryDirs;
+    let kind = hide_agent_adapter::runtime_kind(kind);
     let asks = hide_agent_hooks::folder_trust::Agent::of_kind(kind).is_some();
     if !asks {
         return Ok(false);

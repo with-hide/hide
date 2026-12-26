@@ -316,6 +316,10 @@ fn serve_in(
     let panes = crate::panes::Panes::new()
         .with_checkout_callers(services.checkout_callers)
         .with_install(&env.install);
+    let panes = match &env.home {
+        Some(home) => panes.with_accounts(home.clone(), env.state.clone()),
+        None => panes,
+    };
     // Where a pane's `hide` on this machine finds the node's bootstrap
     // socket; read once, so every start of the service agrees.
     let bridges = hide_platform::host::home_dir().map(|home| {

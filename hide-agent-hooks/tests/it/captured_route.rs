@@ -184,6 +184,65 @@ fn explicit_routes_win_empty_routes_fall_back_and_malformed_routes_never_fall_ba
     }
 }
 
+/// A caller that speaks for a conversation carries the variables of the pane
+/// that started its agent's shared process first, which may be another
+/// installation's: the entry that started the helper names the daemon and the
+/// installation it asks, and none of those variables does.
+#[test]
+fn a_caller_that_speaks_for_a_conversation_asks_the_installation_of_its_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let helper = root.path().join("hide-agent-hooks");
+    stand_ins::place(programs::hook(), &helper);
+    let program = root.path().join("hide");
+    stand_ins::program(
+        &program,
+        r#"#!/bin/sh
+[ "$HIDE_INSTALL $HIDE_SESSION" = "root:/entry one" ] || { echo '{"ok":false,"reason":"other_install"}'; exit; }
+case "$2" in
+  letter_pull) echo '{"ok":true,"result":{"context":"THE-ENTRYS-OWN","ids":["l"],"remaining":0}}' ;;
+  *) echo '{"ok":true,"result":{}}' ;;
+esac
+"#,
+    );
+    let state = root.path().join("entry");
+    let _daemon = StandInDaemon::serve_at(Some(&state), &program, &[]);
+    let encode = |text: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
+    let stale = root.path().join("another-panes-reference");
+    std::fs::write(&stale, "{}").unwrap();
+    let mut command = Command::new(&helper);
+    command
+        .args([
+            "hook",
+            "--runtime",
+            "claude-code",
+            "--event",
+            "UserPromptSubmit",
+        ])
+        .args(["--state-dir-b64", &encode(state.to_str().unwrap())])
+        .args(["--install-b64", &encode("root:/entry")])
+        .env(hide_platform::host::HOME_VARIABLE, root.path())
+        .env("HIDE_SESSION", "one")
+        .env("HIDE_PANE_ID", "w1:p1")
+        .env("HIDE_INSTALL", "app")
+        .env("HIDE_STATE_DIR", root.path().join("another-panes-daemon"))
+        .env("HIDE_CAP_REF", &stale)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = OwnedChild::spawn(&mut command).unwrap();
+    let input = json!({"session_id": "one", "prompt": "hello"}).to_string();
+    child
+        .take_stdin()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child
+        .capture_until(Instant::now() + Duration::from_secs(10), 64 * 1024)
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(said.contains("THE-ENTRYS-OWN"), "{said:?}");
+}
+
 /// A captured state folder the kit has not rewritten yet is that folder's
 /// failure and never the account's: the call is refused, and nothing lands in
 /// `~/.hide/agent-hooks` on behalf of a daemon that is not there
