@@ -26,8 +26,8 @@ elif re.search(r"(?m)^plugins:", text): text = re.sub(r"(?m)^plugins:[^\n]*\n", 
 else: text += "plugins:\n  enabled:\n    - hide\n"
 config.write_text(text, encoding="utf-8")
 def calls():
-    try: return [json.loads(line) for line in (kit / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
-    except FileNotFoundError: return []
+    folder = kit / "calls"
+    return [json.loads(each.read_text(encoding="utf-8")) for each in sorted(folder.glob("*.json"))] if folder.exists() else []
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 bodies = []
 class Model(BaseHTTPRequestHandler):
