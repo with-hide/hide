@@ -208,31 +208,32 @@ impl Panes {
         request: &install::PaneRequest,
         peer: i32,
     ) -> Result<(String, PaneIdentity), &'static str> {
-        use crate::shared_process::Caller;
-        let named = prove_caller(slot, &request.pane_id, peer);
-        let judged = match &self.accounts {
-            Some((home, state)) => crate::shared_process::caller(
-                state.as_deref(),
+        let named = prove_caller(slot, &request.pane_id, peer)
+            .map(|identity| (request.pane_id.clone(), identity));
+        let Some((home, state)) = &self.accounts else {
+            return named;
+        };
+        crate::shared_process::place(
+            crate::shared_process::Node {
                 home,
-                peer,
-                named.as_ref().ok().map(|identity| identity.shell_pid),
-                request.conversation.as_deref(),
-                || {
+                state: state.as_deref(),
+                panes: || {
                     slot.holders()
                         .map(|holders| holders.running())
                         .unwrap_or_default()
-                        .into_iter()
-                        .map(|(pane, shell)| hide_kit::panes::RunningPane { pane, shell })
-                        .collect()
                 },
-            ),
-            None => Caller::Outside,
-        };
-        match judged {
-            Caller::Outside => named.map(|identity| (request.pane_id.clone(), identity)),
-            Caller::Nowhere => Err("caller_not_in_pane"),
-            Caller::Pane(pane) => inspect_holder(slot, &pane).map(|identity| (pane, identity)),
-        }
+                note: |(pane, _): &(String, PaneIdentity), shown: &hide_kit::panes::Shown| {
+                    slot.holders()
+                        .ok_or(std::io::ErrorKind::NotConnected)?
+                        .note_shown(pane, shown)
+                },
+            },
+            peer,
+            request.session.as_deref(),
+            named,
+            |(_, identity)| Some(identity.shell_pid),
+            |pane| inspect_holder(slot, &pane).map(|identity| (pane, identity)),
+        )
     }
 
     /// Proves a caller in no pane by its working directory, as
