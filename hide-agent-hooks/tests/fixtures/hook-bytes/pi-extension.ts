@@ -1,4 +1,4 @@
-// hide-extension@18 sha256=fac283235c5ca92a3ddee1019bc24d19032463011b192618b649ea7f674a3416
+// hide-extension@18 sha256=f78bff18b506692d93957b184aa9cfe02be9bb19f716cc6cf21822a578b66319
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -521,7 +521,8 @@ function handoverOpen(state) {
  * one, D-05), except while letters it handed over still wait for their receipt: those are not added twice, and the
  * receipt comes with the reply, before the next result. A tool that calls other tools itself, as a script tool does,
  * brings their results here too: such a result goes to the script, not into the conversation, so it takes no letter,
- * and the script's own result does.
+ * and the script's own result does. The model's message says which calls are its own; the event's `parentToolCallId`
+ * does not, since omo 5.1.193 leaves it off its script's calls (measured 2026-12-26).
  */
 async function onToolResult(state, event, ctx) {
   if (!root(ctx) || !state.called.has(event?.toolCallId)) return undefined;

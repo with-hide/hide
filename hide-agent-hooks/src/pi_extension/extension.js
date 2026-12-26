@@ -499,7 +499,8 @@ function handoverOpen(state) {
  * one, D-05), except while letters it handed over still wait for their receipt: those are not added twice, and the
  * receipt comes with the reply, before the next result. A tool that calls other tools itself, as a script tool does,
  * brings their results here too: such a result goes to the script, not into the conversation, so it takes no letter,
- * and the script's own result does.
+ * and the script's own result does. The model's message says which calls are its own; the event's `parentToolCallId`
+ * does not, since omo 5.1.193 leaves it off its script's calls (measured 2026-12-26).
  */
 async function onToolResult(state, event, ctx) {
   if (!root(ctx) || !state.called.has(event?.toolCallId)) return undefined;
