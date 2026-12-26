@@ -1357,7 +1357,7 @@ fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option
     }
 }
 
-/// Whether one read of the model lists is owed (`ai_catalog_read_pending`):
+/// Whether one read of the model lists is owed now (`ai_catalog_read_pending`):
 /// it is made with no window attached too, as on a computer a phone or other
 /// computers open (with-hide/hide#3846).
 fn catalog_read_owed(context: &SessionSyncContext) -> bool {
