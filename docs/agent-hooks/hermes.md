@@ -1,0 +1,86 @@
+# Hermes Agent: Hide's plugin
+
+- Code: `hide-agent-hooks/src/hermes_plugin.rs`, `hide-agent-hooks/src/hermes_plugin/plugin.py`, `hide-agent-hooks/src/yaml_list.rs`, `hide-agent-hooks/src/plugin/helper.rs`, `hide-host/src/shared_process.rs`
+- Index: [agent-hooks.md](../agent-hooks.md)
+
+Hermes Agent runs every conversation of an account in one background gateway, whichever terminal shows it, and its Python plugins run there too.
+So Hide's plugin is one module for all of the account's panes, and each thing it does names the conversation it does it for.
+Every fact here was measured on Hermes Agent 1.1.1 on macOS on 2026-12-26 unless it says otherwise.
+The kit offers Hermes nowhere yet: its row stands outside `ADAPTERS` until Hide can start it ([Adding an agent](other-agents.md#adding-an-agent)), so no pass writes any of this.
+
+## What is written
+
+- `$HERMES_HOME/plugins/hide/__init__.py`, the module, which needs nothing Hermes does not ship, and `plugin.yaml` beside it, the manifest Hermes loads it by.
+  Both carry the owned script file's first line (`# hide-hermes-plugin@<version> sha256=<hash of the rest>`) and are written, judged and removed by the code Pi's and omp's extension is ([Pi and omp: Hide's extension](pi-omp.md)).
+- One name, `hide`, in the `plugins.enabled` list of `$HERMES_HOME/config.yaml`, which is what turns a user's plugin on.
+  A second installation of Hide has a folder and a name of its own (`hide-<mark>`), as it has a file of its own for every agent.
+
+`config.yaml` is the operator's.
+Hide edits it as lines of text (`yaml_list`): the name goes in as the last of the list and comes out alone, and every other byte, comment and order stays.
+Where the file had no `enabled` list or no `plugins` section, the line Hide makes says so in a comment (`# added by Hide`), and only a line that says it goes with the name.
+A section written in a way a line edit cannot follow (braces, an anchor, a list over several lines, a tab) is refused with its reason, and nothing is written.
+The settings are read again right before they are replaced, so an edit made meanwhile is never lost, and a link to them stays a link.
+With no `config.yaml` the row reads not installed yet, as it does for an agent that never ran; Hide never makes the file.
+
+`hermes plugins disable hide` moves the name to `plugins.disabled`: the row reads edited, a pass leaves it, and Reinstall puts it back.
+A switch-off takes the name out and then the two files; an edited file stays, as everywhere.
+
+A running gateway reads its plugins once, when it starts, and an edit of the file reaches it at its next start.
+A gateway ends itself when no conversation is open for a while, `hermes gateway restart` ends it at once, and Hermes's own `hermes plugins enable` or `disable` makes it read them again.
+A switch-off reaches a running gateway at once: the module asks before each callback whether its own file and its helper are still there, and does nothing when either is gone.
+
+## Which pane a conversation is in
+
+The gateway's environment is that of the pane that started it first, and it is started through launchd, so it is a child of no pane.
+Neither its variables nor its place under a shell says whose conversation a callback is about, and Hermes's own per-session variables (`client_env_passthrough`) keep the pane a conversation was made in after another pane resumed it.
+The plugin uses neither: it takes every `HIDE_` variable of the gateway out, and gives its helper one word, the conversation's id (`HIDE_SESSION`).
+
+Hide finds the pane (`hide-host/src/shared_process.rs`, the rule of [ADR 0009](../adr/0009-hided-websocket-boundary.md)): the caller must descend from the account's own gateway, and the pane is the one whose own chat last said that it shows that conversation.
+Hermes loads the plugin in the chat's process too, and there it does this one thing (`say_what_it_shows`).
+It names the conversation it opened with from Hermes's record of the terminal, the one `hermes -c` continues from, and only when that was written since the chat started.
+On Windows a terminal has no name of its own and Hermes would keep no record, so a pane there has `TERM_SESSION_ID`, its own id.
+After `/new`, `/resume` and `/branch` the chat's process names the one it went to in `HERMES_SESSION_ID`, which the plugin looks at four times a second.
+It tells Hide once for each, with the pane's own environment and that conversation's id, and again until Hide took it.
+Hide keeps the word in a record of its own, so nothing of Hermes's is written; the pane's session is right by it before the conversation's next turn.
+For at most a quarter of a second and that call after a move, Hide still takes the pane for the one it left.
+A gateway, a run for one question (`-q`, `-z`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing.
+
+A chat that opened before Hide was turned on for Hermes never loads the plugin, so its pane is given nothing until it is opened again.
+A conversation the chat runs itself, with no gateway, is the pane's by the chat's own place under the pane's shell, and nothing of the above is asked for it.
+
+A conversation no pane shows gets nothing, and Hermes's log says once that Hide found no pane for it; it is asked again at its next event.
+That holds for a conversation of Hermes outside Hide, one of the gateway's own (a chat platform, a scheduled job), one whose pane went on to another, one shown by `hermes --tui`, which loads no plugin, and one whose chat loaded none.
+With `session.terminal_continue: false` Hermes keeps no record, so a chat says nothing until its first `/new`, `/resume` or `/branch`.
+The project guardrails are the exception: they protect a project and not a pane, so they judge every conversation's tools.
+
+A conversation's own commands get the pane's `HIDE_PANE_ID` and the conversation's id (`register_session_env`), so a `hide` command the model runs speaks for the pane it is in, by the same proof.
+What the gateway's environment has of the pane that started it, its installation and its credential among them, is taken out of them.
+Hermes takes a variable's name from one plugin alone, so where two installations of Hide are on for one account the commands in the panes of the one whose plugin loaded second are judged by their folder.
+
+## What each callback does
+
+| Hermes calls | The helper is asked | What the conversation gets |
+| --- | --- | --- |
+| `on_session_open` | `session`, up to five times in 3.5 seconds until a pane shows the conversation (once for one of no terminal), then `start` | Hide hears of the session before its first turn; the guidance is read ahead |
+| `pre_llm_call` | `prompt`, and `turn` working | the guidance and the Memory index when its history holds none, the prompt's Memory cards, the waiting letters and the open questions, as one `<system-reminder>` beside the prompt |
+| `pre_tool_call` for `terminal`, `read_file`, `write_file` and `patch` | `tool` | the refusal of the [opener guard](guards.md#the-opener-guard) or a [project guardrail](guards.md#project-guardrails), as the tool's result; a write's content is not sent |
+| `transform_tool_result` | `letters` | the letters due while it works, after the tool's own result |
+| `pre_api_request`, `post_api_request` | `confirm` | nothing: letters are confirmed once the model answered a request that carried their text |
+| `subagent_start`, `subagent_stop`, a subagent's `on_session_end` | `subagents` | nothing: how many of the pane's subagents run |
+| `on_session_end` | `turn` done, or idle after an interruption | nothing |
+
+- Hermes keeps what a prompt hook adds apart from the person's words, in the message as it was sent (`messages.api_content`), so the screen, the title and the next turn's prompt never show it.
+  The session reader reads it as context the provider injected, where the Memory pass finds its receipt.
+- The guidance and the Memory index are given while the conversation's history does not hold them, so a compaction that dropped them or a message taken back brings them again, and a plain next prompt, a resume in another pane or a gateway that started anew does not.
+- A subagent is a conversation of its own that belongs to the pane of the one that asked for it: its tools are judged and its end is counted there, and it is given no letters.
+  Work Hermes runs beside a turn (`fork_origin`) is given nothing.
+- No bell rings: Hermes's menus are not measured, so a letter to a resting Hermes waits for its next prompt ([Letters while the agent works](../delivery/letters-while-working.md)).
+
+## When something fails
+
+Hermes takes an exception in `pre_tool_call` for a refusal, and one that outlives 30 seconds for a refusal too, after which it refuses every tool of every conversation for a minute.
+So nothing the module does raises, and each question has a limit of its own, far inside Hermes's: 1.85 seconds for a prompt, 2.5 for a tool, 1.5 for a result's letters, 8 for the guidance and 2 for a report, which runs on a thread of its own.
+Past it the helper is killed and the turn goes on as if Hide were not there.
+A helper that is missing, cannot run, crashed, exits with a failure, answers something else than an object or answers too much is the same: the tool runs, the prompt goes as typed, and the next question tells Hide how many were lost (cause `plugin` of the private delivery diagnostic).
+At most 16 helpers run at once, for every conversation together.
+A gateway that restarts between two turns starts the module anew: letters not confirmed are given again by Hide.

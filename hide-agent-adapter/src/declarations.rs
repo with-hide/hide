@@ -13,11 +13,11 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
-/// What Hide does not do with Hermes yet: it reads its conversations only.
-const HERMES_READ_ONLY: CapabilityAbsence = CapabilityAbsence {
-    reason: "Hide reads Hermes Agent's conversations and does nothing else with it yet: no plugin, no start.",
+/// What Hide does not do with Hermes yet: it starts none, so it draws none.
+const HERMES_UNSTARTED: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hide reads Hermes Agent's conversations and has a plugin for it, and starts none yet.",
     evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
-    would_change: "Hermes's plugin, start and scenes are built and proven on the real agent.",
+    would_change: "Hermes's start and scenes are built and proven on the real agent.",
 };
 
 /// Hermes keeps the effort of a subagent's run and none of the session's own.
@@ -939,7 +939,8 @@ pub const ADAPTERS: &[AgentAdapter] = &[
     },
 ];
 
-/// Hermes Agent, whose conversations Hide reads and nothing more yet. The row
+/// Hermes Agent, whose conversations Hide reads and whose plugin it has, and
+/// which it does not start yet. The row
 /// stays out of `ADAPTERS`, so no listing, picker or setting names it until
 /// Hide can start it; the change that gives it its start moves it there, in
 /// the place its `AgentId` has.
@@ -967,21 +968,26 @@ pub(super) const HERMES: AgentAdapter = {
         minimum: None,
         skill_location: SkillLocation::Hermes,
         skill_also_reads: &[],
-        hook: HookInstall::None,
-        guidance: Support::Unsupported(HERMES_READ_ONLY),
+        hook: HookInstall::Plugin(PluginDialect::Hermes),
+        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
         engine_kind: "hermes",
-        ai: Support::Unsupported(HERMES_READ_ONLY),
+        ai: Support::Unsupported(HERMES_UNSTARTED),
         default_on: false,
-        prompt_hook: None,
-        guard: None,
-        subagent_counts: None,
-        memory: Support::Unsupported(HERMES_READ_ONLY),
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::Hermes,
+            context: true,
+        }),
+        guard: Some(HookDialect::Hermes),
+        subagent_counts: Some(HookDialect::Hermes),
+        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
+        // Its menus are not measured yet, so its letters come with its next
+        // prompt or tool result.
         bell: false,
-        scenes: no_scenes(HERMES_READ_ONLY),
+        scenes: no_scenes(HERMES_UNSTARTED),
         bell_names_inbox: false,
         bell_echo: None,
         turn_end_letters: None,
-        tool_letters: None,
+        tool_letters: Some(HookDialect::Hermes),
         session: Some(SessionFormat::Hermes),
         conversation: Some(SessionFormat::Hermes),
         titles: Support::Supported(SessionFormat::Hermes),
@@ -989,7 +995,7 @@ pub(super) const HERMES: AgentAdapter = {
             format: SessionFormat::Hermes,
             absent: &[(ThreadPart::Effort, HERMES_NO_EFFORT)],
         }),
-        composer: Support::Unsupported(HERMES_READ_ONLY),
+        composer: Support::Unsupported(HERMES_UNSTARTED),
         input: TYPED_ONLY,
         start: None,
         usage: UsageDeclaration {

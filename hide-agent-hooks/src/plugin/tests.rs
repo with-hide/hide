@@ -9,10 +9,15 @@ use std::path::PathBuf;
 
 use super::*;
 
-const PLUGINS: [&Plugin; 2] = [
+const PLUGINS: [&Plugin; 3] = [
     &crate::pi_extension::PI_PLUGIN,
     &crate::pi_extension::OMP_PLUGIN,
+    &crate::hermes_plugin::PLUGIN,
 ];
+
+/// Settings an agent wrote, with the operator's own lines in them.
+const SETTINGS: &str =
+    "# mine\nplugins:\n  # why\n  enabled:\n    - theirs  # keep\n  disabled: []\nmodel: x\n";
 
 #[test]
 fn extension_routes_are_updated_without_treating_operator_edits_as_generated() {
@@ -55,7 +60,16 @@ impl Fixture {
     fn new(plugin: &'static Plugin) -> Self {
         let fixture = Self::without_agent(plugin);
         fs::create_dir_all(plugin.config_directory(fixture.home())).unwrap();
+        if let Some(settings) = fixture.settings() {
+            fs::write(settings, SETTINGS).unwrap();
+        }
         fixture
+    }
+
+    /// The settings file the plugin is turned on in, for an agent that has one.
+    fn settings(&self) -> Option<PathBuf> {
+        let listing = self.plugin.listing?;
+        Some(self.plugin.config_directory(self.home()).join(listing.file))
     }
 
     fn without_agent(plugin: &'static Plugin) -> Self {
@@ -114,19 +128,25 @@ fn each_file_is_its_template_with_the_helper_and_a_marker_that_hashes_the_rest()
         assert_eq!(
             first,
             format!(
-                "// {}@{} sha256={}",
+                "{}{}@{} sha256={}",
+                file.language.comment(),
                 file.source_name,
                 file.version,
                 digest(body)
             )
         );
         assert!(!body.contains(HELPER_PLACEHOLDER), "{}", file.name(None));
-        // A JSON string literal: quotes and the apostrophe survive as JavaScript.
-        assert!(body.contains(r#"const HELPER = "/kit path/it's \"here\"/hide-agent-hooks";"#));
-        assert_eq!(
-            helper_of(body).as_deref(),
-            Some("/kit path/it's \"here\"/hide-agent-hooks")
-        );
+        // A JSON string literal: quotes and the apostrophe survive as they do
+        // in JavaScript and in Python.
+        if let Some((before, after)) = file.language.helper_line() {
+            let line = format!(r#"{before}"/kit path/it's \"here\"/hide-agent-hooks"{after}"#);
+            assert!(body.lines().any(|own| own == line), "{line}");
+            assert_eq!(
+                file.helper_of(body).as_deref(),
+                Some("/kit path/it's \"here\"/hide-agent-hooks")
+            );
+        }
+        assert!(!body.contains("__HIDE_"), "{}", file.name(None));
         for (placeholder, _) in file.constants {
             assert!(!body.contains(placeholder), "{}: {placeholder}", file.agent);
         }
@@ -136,12 +156,16 @@ fn each_file_is_its_template_with_the_helper_and_a_marker_that_hashes_the_rest()
 #[test]
 fn each_template_names_its_helper_and_its_constants_once() {
     for file in files() {
-        let named = 1;
+        let named = usize::from(file.language.helper_line().is_some());
         assert_eq!(file.template.matches(HELPER_PLACEHOLDER).count(), named);
         assert_eq!(
             file.template
                 .lines()
-                .filter(|line| line.starts_with(HELPER_LINE_START))
+                .filter(|line| {
+                    file.language
+                        .helper_line()
+                        .is_some_and(|(before, _)| line.starts_with(before))
+                })
                 .count(),
             named,
             "{}",
@@ -159,10 +183,13 @@ fn each_template_names_its_helper_and_its_constants_once() {
 
 #[test]
 fn a_helper_path_that_spells_a_placeholder_keeps_it_and_the_constants_still_go_in() {
-    for file in files() {
+    for file in files().filter(|file| file.language == Language::JavaScript) {
         let helper = Path::new("/kit/__HIDE_AGENT__/__HIDE_VERSION__/hide-agent-hooks");
         let body = file.body(helper);
-        assert_eq!(helper_of(&body).as_deref(), Some(helper.to_str().unwrap()));
+        assert_eq!(
+            file.helper_of(&body).as_deref(),
+            Some(helper.to_str().unwrap())
+        );
         for (placeholder, value) in file.constants {
             assert_eq!(
                 body.matches(placeholder).count(),
@@ -299,7 +326,8 @@ fn another_builds_plugin_or_a_gone_helper_reads_stale_with_the_reason() {
         fs::write(
             entry.path(fixture.home(), None),
             format!(
-                "// {}@0 sha256={}\n{body}",
+                "{}{}@0 sha256={}\n{body}",
+                entry.language.comment(),
                 entry.source_name,
                 digest(&body)
             ),
@@ -355,6 +383,73 @@ fn the_other_agents_file_in_an_agents_folder_reads_stale_and_is_replaced() {
     assert!(matches!(fixture.observe(), PluginObserved::Stale(_)));
     assert_eq!(fixture.install(), Ok(true));
     assert!(fixture.read().contains(r#"const AGENT = "pi";"#));
+}
+
+/// An agent that loads only the plugins its settings name: Hide's name goes
+/// into the list with its files and out with them, and no other byte moves.
+#[test]
+fn a_plugin_the_settings_turn_on_is_added_to_them_and_taken_out_with_every_other_byte_kept() {
+    for plugin in PLUGINS
+        .into_iter()
+        .filter(|plugin| plugin.listing.is_some())
+    {
+        let fixture = Fixture::new(plugin);
+        let settings = fixture.settings().unwrap();
+        let read = || fs::read_to_string(&settings).unwrap();
+        fixture.install().unwrap();
+        assert_eq!(
+            read(),
+            SETTINGS.replace(
+                "    - theirs  # keep\n",
+                "    - theirs  # keep\n    - hide\n"
+            )
+        );
+        assert_eq!(fixture.remove(), Ok(true));
+        assert_eq!(read(), SETTINGS);
+        assert!(!fixture.folder().join("hide").exists());
+
+        // Settings Hide cannot edit by line: nothing goes in, and what is
+        // there stays.
+        let theirs = "plugins: {enabled: [theirs]}\n";
+        fs::write(&settings, theirs).unwrap();
+        assert!(matches!(fixture.observe(), PluginObserved::Unreadable(_)));
+        assert!(fixture.install().is_err());
+        assert_eq!(read(), theirs);
+        assert!(!fixture.folder().join("hide").exists());
+
+        // An agent that has written no settings yet gets none from Hide.
+        fs::remove_file(&settings).unwrap();
+        assert_eq!(fixture.observe(), PluginObserved::ConfigAbsent);
+        assert!(fixture.install().is_err());
+        assert!(!settings.exists());
+    }
+}
+
+/// The operator turned the plugin off with the agent's own command, or took
+/// its line out: that is theirs until Reinstall, as an edit is.
+#[test]
+fn a_plugin_the_operator_turned_off_in_the_settings_stays_off_until_reinstall() {
+    for plugin in PLUGINS
+        .into_iter()
+        .filter(|plugin| plugin.listing.is_some())
+    {
+        for off in [
+            SETTINGS.to_owned(),
+            SETTINGS.replace("  disabled: []\n", "  disabled:\n    - hide\n"),
+            SETTINGS.replace(
+                "    - theirs  # keep\n  disabled: []\n",
+                "    - hide\n    - theirs  # keep\n  disabled: [hide]\n",
+            ),
+        ] {
+            let fixture = Fixture::new(plugin);
+            let settings = fixture.settings().unwrap();
+            fixture.install().unwrap();
+            fs::write(&settings, &off).unwrap();
+            assert_eq!(fixture.observe(), PluginObserved::Edited, "{off}");
+            assert_eq!(fixture.install(), Ok(true));
+            assert_eq!(fixture.observe(), PluginObserved::Current, "{off}");
+        }
+    }
 }
 
 #[test]

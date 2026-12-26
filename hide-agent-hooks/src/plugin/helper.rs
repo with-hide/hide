@@ -1,6 +1,6 @@
 //! `hide-agent-hooks <agent> <operation>`: what Hide's script file in an
 //! agent's own folder asks (`hide_agent_hooks::plugin`): Pi's and omp's
-//! extension (`pi`, `omp`). Each operation
+//! extension (`pi`, `omp`) and Hermes's plugin (`hermes`). Each operation
 //! reads one JSON object on stdin, prints one on stdout and exits 0; a failure
 //! answers `{}`, the script then changes nothing, and the cause goes to the
 //! same private diagnostic the other hooks use.
@@ -11,13 +11,20 @@
 //! (`memory`). What differs is only the transport: these agents have no
 //! command hook, so the script hands over the facts a hook payload would
 //! carry. What each agent gets follows its adapter declaration.
+//!
+//! An agent whose conversations share one background process asks from no
+//! pane: the helper first asks the daemon which pane shows the conversation
+//! it was started for (`HIDE_SESSION`) and speaks for that one, and its
+//! answer names it (`pane`). A conversation no pane shows gets the guards of
+//! its project and nothing else.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hide_agent_adapter::{AgentAdapter, HookDialect, PluginDialect};
+use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
+use hide_agent_hooks::hook_request::HookCommand;
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::{counters, guardrails, report};
@@ -86,8 +93,11 @@ struct Agent {
 
 impl Agent {
     fn parse(name: &str) -> Option<Self> {
-        let adapter = hide_agent_adapter::ADAPTERS
-            .iter()
+        // By its declaration, not by the list of agents Hide offers: a script
+        // of an agent that is not offered yet is the same script.
+        let adapter = [AgentId::Pi, AgentId::Omp, AgentId::Hermes]
+            .into_iter()
+            .map(AgentId::adapter)
             .find(|row| row.id == name)?;
         match adapter.hook {
             hide_agent_adapter::HookInstall::Plugin(dialect) => Some(Self { adapter, dialect }),
@@ -104,12 +114,24 @@ impl Agent {
         match self.dialect {
             PluginDialect::Pi => HookDialect::Pi,
             PluginDialect::Omp => HookDialect::Omp,
+            PluginDialect::Hermes => HookDialect::Hermes,
         }
+    }
+
+    /// Whether the agent's scripts run in the one background process its
+    /// conversations share, and so in no pane.
+    fn shares_a_process(&self) -> bool {
+        hide_agent_adapter::definition::builtin(self.adapter.id)
+            .is_some_and(|definition| definition.shared.is_some())
     }
 
     /// Whether `version` is the script this build writes.
     fn current(&self, version: Option<u32>) -> bool {
-        version == Some(hide_agent_hooks::pi_extension::VERSION)
+        version
+            == Some(match self.dialect {
+                PluginDialect::Pi | PluginDialect::Omp => hide_agent_hooks::pi_extension::VERSION,
+                PluginDialect::Hermes => hide_agent_hooks::hermes_plugin::VERSION,
+            })
     }
 
     /// The session Memory knows: Pi's and omp's file path is not what their
@@ -123,7 +145,21 @@ impl Agent {
     }
 }
 
-/// Answers one operation of the script of `agent` (`pi`, `omp`).
+/// The pane that shows the conversation this helper was started for, taken as
+/// the one it speaks for; `None` when the daemon names none.
+fn placed(home: &Path, deadline: Instant) -> Option<String> {
+    let answer = delivery::answer_of(HookCommand::Registration {}, deadline)
+        .0
+        .map_err(|failure| delivery::diagnose_failure(home, &failure))
+        .ok()?;
+    let pane = answer["result"]["pane_id"]
+        .as_str()
+        .filter(|pane| !pane.is_empty())?;
+    hide_agent_hooks::pane::speak_for(pane.to_owned());
+    Some(pane.to_owned())
+}
+
+/// Answers one operation of the script of `agent` (`pi`, `omp`, `hermes`).
 pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     let Some(home) = hide_platform::host::home_dir().ok() else {
         answer(&json!({}));
@@ -147,7 +183,16 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         answer(&json!({}));
         return;
     };
-    let output = match operation {
+    // Outside every pane but the guards, which hold in any session of a
+    // guarded project.
+    let shown = agent
+        .shares_a_process()
+        .then(|| placed(&home, started + LETTERS_BUDGET));
+    if shown == Some(None) && operation != Some("tool") {
+        answer(&json!({ "pane": null }));
+        return;
+    }
+    let mut output = match operation {
         Some("start") => start(),
         Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
@@ -162,6 +207,9 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         Some("session") => session_start(&home, &agent, input, started),
         _ => json!({}),
     };
+    if let Some(shown) = shown {
+        output["pane"] = json!(shown);
+    }
     answer(&output);
 }
 
@@ -337,7 +385,7 @@ fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {
 }
 
 /// The project's guardrails for a shell or file tool, the opener guard for
-/// the shell (`bash`): `deny`
+/// the shell (`bash`, Hermes's `terminal`): `deny`
 /// carries the reason the script refuses with, and every other outcome lets
 /// the call run, as the Claude Code and Codex guards do.
 fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
@@ -392,7 +440,7 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
         return json!({});
     };
     match input.tool.as_deref() {
-        Some(tool @ ("bash" | "shell")) => {
+        Some(tool @ ("bash" | "shell" | "terminal")) => {
             let Some(command) = input.command.as_deref() else {
                 return json!({});
             };

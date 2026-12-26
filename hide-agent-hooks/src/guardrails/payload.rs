@@ -9,7 +9,8 @@
 //! (`Read` and `Write`, an edit included, with `file_path`), Grok 1.0.52 (`read_file`
 //! with `path`, `search_replace` and `write` with `file_path`), Pi 1.0.4 and
 //! omp 18.7.0 (`read`, `edit`, `write` with
-//! `path`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
+//! `path`), Hermes 1.1.1 (`terminal` with `command`, `read_file`, `write_file`
+//! and `patch` with `path`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
 //! `view_file` with `AbsolutePath`, `write_to_file`, `replace_file_content`
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
 //! renames reads as no path, and the call runs.
@@ -31,13 +32,14 @@ pub struct ToolCall {
 
 /// The shell tools by name, across runtimes; Claude Code's `PowerShell`
 /// carries the `Bash` tool's fields.
-const SHELL_TOOLS: [&str; 6] = [
+const SHELL_TOOLS: [&str; 7] = [
     "Bash",
     "PowerShell",
     "run_terminal_command",
     "Shell",
     "bash",
     "run_command",
+    "terminal",
 ];
 
 /// The keys agy's file writes carry their new text under, ahead of the
@@ -49,7 +51,7 @@ const AGY_WRITE_CONTENT_KEYS: [&str; 3] =
 const COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
 
 /// The tools that write a file by name, across runtimes.
-const WRITE_TOOLS: [&str; 14] = [
+const WRITE_TOOLS: [&str; 16] = [
     "Edit",
     "Write",
     "MultiEdit",
@@ -64,6 +66,8 @@ const WRITE_TOOLS: [&str; 14] = [
     "write_to_file",
     "replace_file_content",
     "multi_replace_file_content",
+    "write_file",
+    "patch",
 ];
 
 const READ_TOOLS: [&str; 4] = ["Read", "read_file", "read", "view_file"];
@@ -131,7 +135,7 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 }
 
 /// What `tool` of `dialect`'s runtime with `input` does, for a hook payload
-/// and for the scripts of Pi and omp alike. A shell call carries
+/// and for the scripts of Pi, omp and Hermes alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
     if SHELL_TOOLS.contains(&tool) {
@@ -351,5 +355,6 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
         ),
         ("Pi", script(HookDialect::Pi, "bash")),
         ("omp", script(HookDialect::Omp, "bash")),
+        ("Hermes", script(HookDialect::Hermes, "terminal")),
     ]
 }

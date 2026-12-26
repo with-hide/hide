@@ -19,7 +19,7 @@
 
 use hide_agent_adapter::AgentId;
 
-use crate::plugin::{Plugin, PluginFile};
+use crate::plugin::{Language, Plugin, PluginFile};
 
 /// The extension's version: the marker's, and the one the extension tells the
 /// helper. Raise both when the text or the helper protocol changes.
@@ -34,6 +34,8 @@ const TEMPLATE: &str = include_str!("pi_extension/extension.js");
 pub const PI: PluginFile = PluginFile {
     agent: "Pi",
     noun: "extension",
+    language: Language::JavaScript,
+    own_folder: None,
     source_name: SOURCE_NAME,
     version: VERSION,
     config: AgentId::Pi,
@@ -48,6 +50,8 @@ pub const PI: PluginFile = PluginFile {
 pub const OMP: PluginFile = PluginFile {
     agent: "omp",
     noun: "extension",
+    language: Language::JavaScript,
+    own_folder: None,
     source_name: SOURCE_NAME,
     version: VERSION,
     config: AgentId::Omp,
@@ -59,9 +63,15 @@ pub const OMP: PluginFile = PluginFile {
     ],
 };
 
-pub const PI_PLUGIN: Plugin = Plugin { files: &[PI] };
+pub const PI_PLUGIN: Plugin = Plugin {
+    files: &[PI],
+    listing: None,
+};
 
-pub const OMP_PLUGIN: Plugin = Plugin { files: &[OMP] };
+pub const OMP_PLUGIN: Plugin = Plugin {
+    files: &[OMP],
+    listing: None,
+};
 
 #[cfg(test)]
 mod tests {

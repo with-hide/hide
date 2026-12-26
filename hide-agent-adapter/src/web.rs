@@ -102,9 +102,9 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             super::HookInstall::Runtime(_) | super::HookInstall::Guidance(_) => {
                 Some(HookKind::Hook)
             }
-            super::HookInstall::Plugin(super::PluginDialect::Pi | super::PluginDialect::Omp) => {
-                Some(HookKind::Extension)
-            }
+            super::HookInstall::Plugin(
+                super::PluginDialect::Pi | super::PluginDialect::Omp | super::PluginDialect::Hermes,
+            ) => Some(HookKind::Extension),
             super::HookInstall::None => None,
         },
         account_by: row

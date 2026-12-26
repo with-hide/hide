@@ -148,8 +148,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         // What Hide's script in an agent's own folder asks
-        // (`hide_agent_hooks::plugin`): Pi's and omp's extension.
-        Some(agent @ ("pi" | "omp")) => {
+        // (`hide_agent_hooks::plugin`): Pi's and omp's extension and
+        // Hermes's plugin.
+        Some(agent @ ("pi" | "omp" | "hermes")) => {
             let _ = std::panic::catch_unwind(|| {
                 plugin_helper::run(agent, arguments.get(1).map(String::as_str), started)
             });
@@ -183,7 +184,7 @@ fn main() -> ExitCode {
 fn agent_call(arguments: &[String]) -> bool {
     matches!(
         arguments.first().map(String::as_str),
-        Some("hook" | "pi" | "omp")
+        Some("hook" | "pi" | "omp" | "hermes")
     )
 }
 
@@ -223,7 +224,7 @@ fn usage() -> String {
      [--source <install marker>]\n       \
      hide-agent-hooks hook --runtime antigravity \
      --event <SessionStart|UserPromptSubmit|PreToolUse|Stop> [--source <install marker>]\n       \
-     hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|letters|subagents>\n       \
+     hide-agent-hooks <pi|omp|hermes> <start|session|prompt|confirm|tool|letters|subagents|turn>\n       \
      hide-agent-hooks doctor [--json]"
         .to_owned()
 }

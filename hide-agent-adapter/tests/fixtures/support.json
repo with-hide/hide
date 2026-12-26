@@ -213,18 +213,21 @@
   {
     "id": "hermes",
     "context": {
-      "guidance": "unsupported",
-      "memory": "unsupported",
+      "guidance": "plugin:hermes",
+      "memory": "plugin:hermes",
       "titles": "hermes"
     },
     "hook": {
-      "absent": "Hide installs nothing in Hermes yet."
+      "sample": "hide-agent-hooks/src/hermes_plugin/plugin.py"
     },
     "session": {
       "sample": "hide-session/tests/fixtures/adapters/hermes-1.1.1/state.sql"
     },
     "features": [
       "skill",
+      "guidance",
+      "letters",
+      "memory",
       "titles"
     ],
     "usage": {
