@@ -289,15 +289,17 @@ class Showing(Case):
         if not shown:
             os.environ.pop("HERMES_SESSION_ID", None)
         self.looks = 0
+        # An earlier test's chat still looks, at a pace of its own.
+        type(self).pace = pace = getattr(self, "pace", 0.01) + 0.0001
 
         def look(seconds, sleep=time.sleep):
-            self.looks += threading.current_thread() is not threading.main_thread()
+            self.looks += seconds == pace
             sleep(seconds)
 
         clock = mock.patch.object(time, "sleep", look)
         clock.start()
         self.addCleanup(clock.stop)
-        self.start(LOOK_EVERY=0.01, SAY_AGAIN=0.05)
+        self.start(LOOK_EVERY=pace, SAY_AGAIN=0.05)
         module = self.module
         # The chat ends with its test.
         self.addCleanup(lambda: setattr(module, "present", lambda: False))
@@ -359,7 +361,7 @@ class Showing(Case):
             with self.subTest(other):
                 self.chat(**other)
                 self.assertFalse(self.plugin.chat)
-                self.assertEqual(self.looks, 0)
+                self.assertEqual((self.looks, self.calls()), (0, []))
 
     def test_a_hermes_that_no_longer_names_its_conversation_is_told_of_once(self):
         self.answer({"session": {"pane": "w1:p1"}})
