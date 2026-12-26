@@ -2,13 +2,13 @@ omo (omo-ai 5.1.194)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
  Trust project folder?
- /home/me/w2
+ /fixture/project
 
  This allows OmO to load .omo settings and resources, install missing project packages, and execute
  project extensions.
 
  → Trust
-   Trust parent folder (/home/me)
+   Trust parent folder (/fixture)
    Trust (this session only)
    Do not trust
    Do not trust (this session only)
