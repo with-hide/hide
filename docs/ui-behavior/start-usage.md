@@ -30,6 +30,7 @@ It is the account's: a checkout whose own agent settings (`.claude/settings.json
 The effort menu stands at the model's right for an agent that takes an effort at its start (`efforts` in `contracts/agent-adapters.json`: Claude Code and Codex) and is not drawn for another.
 It lists that agent's efforts, less the ones the CLI says the chosen model does not take, after `기본 · xhigh`, whose value is what the CLI says that model runs at, so it follows the model chosen; `기본` alone where it does not say, never a guess.
 An effort the chosen agent or model does not take, remembered or picked before the model changed, reads as `기본` and is not sent.
+Codex's `persistent` stands last, after `ultra`, by the same rule and under Codex's own name; it keeps one turn working for hours rather than thinking harder, so the guide and the mission help tell an agent never to choose it as the highest effort.
 The effort menus of an automation, a Conductor candidate and a running session leave out the same ones; the first two still list the one already saved, and a session whose model is not known lists them all.
 The agent menu lists items, one per agent and profile the target's machine has (PRD agent-profiles-phase2 B2): each agent's `Claude Code` first, standing for its built-in account, then one `Claude Code · work` for each profile the machine lists for it, in the machine's order; there is no profile menu beside it.
 A machine that lists no profile of any agent shows the agent names alone and nothing at their right, as before (B1).

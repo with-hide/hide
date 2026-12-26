@@ -6,7 +6,7 @@
   A model is named as listed; `model_labels` gives the name the agent shows for it, and `models_from_default` says a profile's own list could not be read and its agent's is listed instead.
   The catalog reads the model lists if nobody has looked at them yet and waits up to 10 seconds for them; a list it still could not read comes with `models_unavailable_reason` instead of models (`models_read_timeout` after that wait: run it again, since the read goes on).
   `cli_default_model` is the listed model the agent runs with on that machine when asked for none; it is null while the list is unread and where the agent's CLI does not say.
-  `efforts` are the ones the agent takes, and `model_efforts` the ones each listed model takes (`takes`), where the CLI says.
+  `efforts` are the ones the agent takes, and `model_efforts` the ones each listed model takes (`takes`), where the CLI says; Codex's `persistent` among them is no higher effort (`hide mission help dependencies`).
   Name an agent's model from its list row's model, from `cli_default_model`, or from `models`.
 - The mission lives in its home, the folder chosen by your pane or bot thread (a Git repository or a plain folder), and each node works in a repository: its worktree, branch, pull requests, CI and destination are that repository's.
   A node works in the home unless its `repos` names another Git repository by a key (`hide mission help plan`): one that is a folder of that name below the home, or one the plan's top `repos` table gives a path, relative to the home or absolute, inside the home or outside it.

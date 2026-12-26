@@ -10,6 +10,9 @@ import { foldOverBox } from "./viewport";
 /** The conversation's share: all that is left, and before it gives any up, 30% of what the keyboard leaves of the screen. */
 export const TALK_SHARE = "min-h-0 grow shrink basis-[calc(var(--phone-viewport-height,100vh)*0.3)]";
 
+/** Marks the box a conversation, or a terminal's lines, scrolls in: with its words at their end it goes up and down on the apps' keyboard as the box under it does (`appKeyboard.ts`). */
+export const TALK = { "data-phone-talk": "" };
+
 /** Where what stands over the box goes, between the conversation and the box; no room at all while it holds nothing. */
 export function OverBox({ place, children }: { place?: Ref<HTMLDivElement>; children?: ReactNode }) {
   return <div ref={place} className="peer flex min-h-[calc(var(--size-touch-target)+var(--spacing-md)+var(--spacing-xxs))] shrink-[1000] flex-col border-t border-border bg-background px-lg pt-sm empty:hidden" data-phone-over-box="">{children}</div>;

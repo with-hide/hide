@@ -15,6 +15,7 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "appearance", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openWeb", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "tapFelt", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "ride", returnType: CAPPluginReturnPromise),
     ]
 
     private let inbox: PairLinkInbox
@@ -90,6 +91,22 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func tapFelt(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            call.resolve()
+        }
+    }
+
+    /// What goes with the keyboard if it comes or goes now, told as a finger comes down: `sheet`, or `from` and `under`; neither, nothing.
+    @objc func ride(_ call: CAPPluginCall) {
+        let riding: ShellViewController.Riding?
+        if call.getBool("sheet") == true {
+            riding = .sheet
+        } else if let under = call.getDouble("under"), let from = call.getDouble("from") {
+            riding = .foot(under: under, from: from)
+        } else {
+            riding = nil
+        }
+        DispatchQueue.main.async { [weak self] in
+            (self?.bridge?.viewController as? ShellViewController)?.riding = riding
             call.resolve()
         }
     }

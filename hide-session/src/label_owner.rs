@@ -4,7 +4,7 @@
 use crate::account::Accounts;
 use crate::source::FileIdentity;
 use crate::source::facts::{self, Wanted};
-use crate::{Agent, SESSION_INCREMENT_READ_LIMIT_BYTES};
+use crate::{Agent, ReadRefusal, SESSION_INCREMENT_READ_LIMIT_BYTES};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -271,20 +271,21 @@ fn confirm_metadata(
 /// Run a bounded archive/search read between the same native proofs. These
 /// consumers supply the native ID and checkout of the queued catalog row.
 /// A replacement cannot grant itself the requested owner's authority.
-/// No proof is persisted.
-pub fn read_session_file<T>(
+/// No proof is persisted. The refusal is `read`'s own error type, so a caller
+/// that names [`ReadRefusal`] is told when a proof met the agent writing.
+pub fn read_session_file<T, E: From<ReadRefusal>>(
     accounts: &Accounts,
     agent: Agent,
     path: &Path,
     expected: Option<&SessionReadScope>,
-    read: impl FnOnce() -> std::result::Result<T, String>,
-) -> std::result::Result<T, String> {
+    read: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
     if !agent.requires_native_file_proof() {
         return read();
     }
-    let expected = expected.ok_or_else(|| "label_session_scope_required".to_owned())?;
+    let expected = expected.ok_or_else(|| ReadRefusal::from("label_session_scope_required"))?;
     crate::inside_session_root(accounts, &[agent], path)
-        .map_err(|refusal| refusal.reason().to_owned())?;
+        .map_err(|refusal| ReadRefusal::from(refusal.reason()))?;
     let before = confirm_session_file(
         accounts,
         agent,
@@ -292,7 +293,7 @@ pub fn read_session_file<T>(
         Some(&expected.id),
         Some(&expected.cwd),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|error| ReadRefusal::of(&error))?;
     let stamp = crate::stamp::stamp_at(path);
     let result = read()?;
     let after = confirm_session_file(
@@ -302,9 +303,9 @@ pub fn read_session_file<T>(
         Some(&expected.id),
         Some(&expected.cwd),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|error| ReadRefusal::of(&error))?;
     if !same_read(path, &before, &after, stamp.as_deref()) {
-        return Err("label_session_read_changed".to_owned());
+        return Err(ReadRefusal::from("label_session_read_changed").into());
     }
     Ok(result)
 }

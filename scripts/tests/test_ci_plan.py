@@ -53,6 +53,20 @@ def plan(*paths, status="M"):
     return ci.select([(status, path) for path in paths], CRATES, ROOT)
 
 
+def agent_files():
+    """The files the fake model lane's agents are read from, by path, as this checkout holds them."""
+    paths = [ROOT / ci.AGENT_PINS, ROOT / ci.AGENT_CONTRACT, *ROOT.glob(ci.AGENT_DEFINITIONS)]
+    return {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in paths}
+
+
+def moved_pins(*kinds):
+    """The pin table with another version for each of these CLIs."""
+    table = json.loads((ROOT / ci.AGENT_PINS).read_text(encoding="utf-8"))
+    for kind in kinds:
+        table["clis"][kind]["version"] += "-next"
+    return json.dumps(table)
+
+
 def needs_for(result, **override):
     needs = {lane: {"result": "success" if lane in result["lanes"] else "skipped"} for lane in ci.LANES}
     needs["plan"] = {"result": "success", "outputs": {"lanes": json.dumps(result["lanes"])}}
@@ -733,11 +747,12 @@ class Selection(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         pull = PullRequest(directory.name)
-        pull.commit("main", "base", {"contracts/agent-clis.json": "{}\n", "docs/a.md": "a\n"})
+        pull.commit("main", "base", {**agent_files(), "docs/a.md": "a\n"})
         pull.git("checkout", "-qb", "agent-pins/main")
-        pull.commit("agent-pins/main", "pins", {"contracts/agent-clis.json": '{"format": 1}\n'})
+        pull.commit("agent-pins/main", "pins", {ci.AGENT_PINS: moved_pins("agy", "pi")})
         result = ci.plan("workflow_dispatch", "HEAD^1", "HEAD", pull.repo, CRATES, branch_commit=True)
-        self.assertEqual(result["lanes"], ["policy", "holder-restart", "agy-contract", "agent-clis"])
+        self.assertEqual(result["lanes"], ["policy", "holder-restart", "agy-contract", "agent-journey-fake", "agent-clis"])
+        self.assertEqual(result["journey_agents"], ["antigravity", "pi"])
         self.assertFalse(result["macos"]["runs"])
         # A dispatch is main's full run unless it is the pins job's.
         self.assertEqual(ci.plan("workflow_dispatch", "HEAD^1", "HEAD", pull.repo, CRATES)["lanes"], FULL)
@@ -1184,6 +1199,7 @@ def runner_jobs(block):
         return 2
     if "uses: ./.github/workflows/agent-journey.yml" in block:
         # Stand-ins run on each system but Windows; Windows has its forms job.
+        # The fake model lane runs one job on each system and no stand-in.
         systems = re.search(r"\n      systems: (.*)", block).group(1)
         systems = json.loads(evaluate(systems[3:-2], "true") if systems.startswith("${{") else systems.strip("'"))
         return len([system for system in systems if system != "windows"]) + ("windows" in systems)
@@ -1497,12 +1513,14 @@ class Workflows(unittest.TestCase):
             with self.subTest(lane=lane):
                 body = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
                 names_macos = bool(re.search(r"macos-\d+|\"macos\"|include-macos:", body))
-                self.assertEqual(names_macos, lane in MACOS_LANES)
+                # The fake model lane runs on every system for the agents it is
+                # planned for, whatever the plan says of the other macOS jobs.
+                self.assertEqual(names_macos, lane in MACOS_LANES | {ci.JOURNEY_FAKE_LANE})
 
     def test_the_most_a_pull_request_starts_is_the_count_testing_md_states(self):
         jobs = pr_jobs()
         # A merge group's own two checks never run on a pull request.
-        most = 2 + sum(runner_jobs(jobs[job]) for job in (*ci.PATH_LANES, *PREPARES))
+        most = 2 + sum(runner_jobs(jobs[job]) for job in (*ci.PATH_LANES, ci.JOURNEY_FAKE_LANE, *PREPARES))
         # The 2026-10-05 run started 23 jobs. Since then the macOS desktop
         # suite's second shard and the fifth and sixth web shards were added
         # because the suites outgrew their shards' step caps, which a smaller
@@ -1565,9 +1583,143 @@ class Workflows(unittest.TestCase):
         # builds are the compile; its second web shard, there since issue #3458,
         # is counted now (from 92 to 99).
         # Four practice chapters left with their journeys, so fifteen web shards end in time (98).
-        self.assertLessEqual(most, 98, "a run starts more jobs than the suites and native SDK contracts need")
+        # The real CLIs of the agents a pull request touches run on the fake model
+        # on each system, three jobs in about one pull request of twenty (101).
+        self.assertLessEqual(most, 101, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
+
+
+class JourneyAgents(unittest.TestCase):
+    """The agents whose real CLI a pull request runs on the journey's fake model."""
+
+    EVERY = ["antigravity", "claude-code", "codex", "grok", "omp", "pi"]
+
+    def planned(self, changes, base=None, delete=()):
+        """The plan of a pull request that writes `changes` over the agents' files and `base`."""
+        with tempfile.TemporaryDirectory() as directory:
+            pull = PullRequest(directory)
+            pull.commit("main", "base", {**agent_files(), "docs/a.md": "a\n", **(base or {})})
+            pull.git("checkout", "-qb", "topic")
+            for name in delete:
+                (pull.repo / name).unlink()
+            pull.commit("topic", "change", changes)
+            pull.check_out_merge()
+            return pull.plan(None)
+
+    def agents(self, *paths):
+        return list(ci.journey_agents([("M", path) for path in paths], None, ROOT))
+
+    def test_a_change_to_one_agent_plans_the_real_cli_of_that_agent_alone(self):
+        path = "hide-agent-adapter/agents/antigravity.toml"
+        result = self.planned({path: agent_files()[path] + "# another fact\n"})
+        self.assertIn("agent-journey-fake", result["lanes"])
+        self.assertEqual(result["journey_agents"], ["antigravity"])
+        self.assertIn(f"| agent-journey-fake | yes | antigravity: {path} |", ci.summary(result))
+        self.assertIn("`agent-journey-fake` runs on Linux, macOS and Windows: antigravity.", ci.summary(result))
+        # The lane is required once it is chosen, and refused when it was not.
+        ci.aggregate(needs_for(result))
+        for outcome in ("failure", "skipped", "cancelled"):
+            with self.assertRaisesRegex(ValueError, "agent-journey-fake: planned"):
+                ci.aggregate(needs_for(result, agent_journey_fake=outcome))
+
+    def test_each_agents_definition_hooks_reader_and_pin_name_it(self):
+        for path, agents in {
+            "hide-agent-adapter/agents/claude-code.toml": ["claude-code"],
+            "hide-agent-hooks/src/claude_account.rs": ["claude-code"],
+            "hide-session/src/claude_attachment.rs": ["claude-code"],
+            "hide-session/src/thread/claude.rs": ["claude-code"],
+            "hide-agent-hooks/src/codex_trust.rs": ["codex"],
+            "hide-kit/src/codex_trust.rs": ["codex"],
+            "hide-agent-hooks/src/antigravity.rs": ["antigravity"],
+            "hide-session/src/usage/grok.rs": ["grok"],
+            # What an agent's file is named for is not all it is for.
+            "hide-agent-hooks/src/basic.rs": ["grok"],
+            "hide-agent-hooks/src/pi_extension/extension.js": ["omp", "pi"],
+            "hide-session/src/thread/pi.rs": ["omp", "pi"],
+            "hide-session/src/sqlite.rs": ["antigravity"],
+            "hide-session/src/native_file.rs": ["antigravity", "grok", "omp", "pi"],
+        }.items():
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertEqual(self.agents(path), agents)
+        self.assertEqual(self.planned({ci.AGENT_PINS: moved_pins("agy", "claude")})["journey_agents"],
+                         ["antigravity", "claude-code"])
+        # A pin row an agent lost is a change to it too.
+        table = json.loads(agent_files()[ci.AGENT_PINS])
+        del table["clis"]["omp"]
+        self.assertEqual(self.planned({ci.AGENT_PINS: json.dumps(table)})["journey_agents"], ["omp"])
+
+    def test_a_new_agent_is_measured_by_the_pull_request_that_adds_it(self):
+        rows = json.loads(agent_files()[ci.AGENT_CONTRACT])
+        definition = ('schema = 1\nid = "new-agent"\nname = "New"\nexecutables = ["newcli"]\n'
+                      '[session]\nnative_proof = true\n')
+        # Its pin's name is the contract's, whatever its definition calls its program.
+        added = {"hide-agent-adapter/agents/new-agent.toml": definition,
+                 ci.AGENT_CONTRACT: json.dumps([*rows, {**rows[0], "id": "new-agent", "agent_cli": "newkind"}])}
+        self.assertEqual(self.planned(added)["journey_agents"], ["new-agent"])
+        table = json.loads(agent_files()[ci.AGENT_PINS])
+        table["clis"]["newkind"] = {"version": "1.0.0", "installer": "npm", "package": "newcli"}
+        self.assertEqual(self.planned({ci.AGENT_PINS: json.dumps(table)}, base=added)["journey_agents"], ["new-agent"])
+        # What its definition declares is read there, with no edit to the rule.
+        proof = self.planned({ci.AGENT_NATIVE_PROOF: "fn locate() {}\n"}, base=added)["journey_agents"]
+        self.assertEqual(proof, ["antigravity", "grok", "new-agent", "omp", "pi"])
+        # Its hook and its reader name it by its program from then on.
+        self.assertEqual(self.planned({"hide-session/src/thread/newcli.rs": "fn read() {}\n"}, base=added)["journey_agents"],
+                         ["new-agent"])
+
+    def test_an_agent_the_journey_does_not_measure_plans_nothing(self):
+        self.assertEqual(self.agents("hide-agent-adapter/agents/amp.toml", "hide-session/src/thread/cursor.rs"), [])
+        # Nor does an agent the pull request removes: there is no CLI left to run.
+        rows = [row for row in json.loads(agent_files()[ci.AGENT_CONTRACT]) if row["id"] != "pi"]
+        removed = self.planned({ci.AGENT_CONTRACT: json.dumps(rows)}, delete=["hide-agent-adapter/agents/pi.toml"])
+        self.assertNotIn("agent-journey-fake", removed["lanes"])
+
+    def test_what_the_agents_share_in_the_adapter_crate_measures_every_agent(self):
+        for path in ("hide-agent-adapter/src/definition/file.rs", "hide-agent-adapter/src/declarations.rs",
+                     "hide-agent-adapter/build.rs"):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertEqual(self.agents(path), self.EVERY)
+
+    def test_an_unrelated_pull_request_runs_no_real_cli(self):
+        for path in ("web/src/Overview.tsx", "hide-core/src/lib.rs", "hided/src/spawn.rs", "docs/TESTING.md",
+                     "hide-agent-hooks/src/delivery.rs", "hide-session/src/lib.rs", "hide-kit/src/lib.rs",
+                     "hide-agent-adapter/tests/it/contract.rs", "hide-session/tests/it/adapters.rs",
+                     "hide-kit/src/tests/codex_trust_cases.rs", "hide-ai/src/codex.rs", "scripts/agent_journey/cells.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.agents(path), [])
+        # Nor do a CI definition, main's push run and the nightly's call, which plan every other lane.
+        ci_change = self.planned({".github/workflows/agent-journey.yml": "name: x\n"})
+        for result in (ci_change, ci.plan("push", None, None, ROOT), ci.plan("schedule", None, None, ROOT)):
+            self.assertTrue(result["full"])
+            self.assertNotIn("agent-journey-fake", result["lanes"])
+            ci.aggregate(needs_for(result))
+
+    def test_the_files_listed_for_another_agent_exist_and_name_measured_agents(self):
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+        for pattern, agents in ci.AGENT_FILES:
+            with self.subTest(pattern=pattern):
+                self.assertTrue(any(fnmatchcase(name, pattern) for name in tracked), f"{pattern} names no file")
+                self.assertLessEqual(set(agents), set(self.EVERY))
+
+    def test_pr_yml_runs_the_named_agents_on_every_system_and_no_stand_in(self):
+        jobs = workflow_jobs("pr.yml")
+        self.assertEqual(jobs["agent-journey-fake"]["with"], {
+            "systems": '["linux","macos","windows"]', "stand-ins": False, "fake": True,
+            "agents": "${{ needs.plan.outputs.journey-agents }}"})
+        self.assertEqual(jobs["plan"]["outputs"]["journey-agents"], "${{ steps.plan.outputs.journey-agents }}")
+
+    def test_the_plan_writes_the_agents_pr_yml_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            result = ci.with_journey_agents(pr_plan("hide-agent-adapter/agents/pi.toml"), {"omp": ["a"], "pi": ["b"]})
+            with unittest.mock.patch.object(ci, "plan", lambda *_args, **_kwargs: result), \
+                    unittest.mock.patch.object(sys, "argv", ["ci-plan.py", "plan", "--event", "pull_request"]), \
+                    unittest.mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}, clear=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ci.main()
+            self.assertIn("journey-agents=omp,pi", output.read_text().splitlines())
 
 
 class RustLane(unittest.TestCase):
@@ -2228,7 +2380,7 @@ class WindowsOnPullRequests(unittest.TestCase):
             with self.subTest(lane=lane):
                 body = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
                 names_windows = bool(re.search(r"windows-latest|\"windows\"|include-windows:|wsl-device\.yml|windows-check\.yml|package\.yml", body))
-                self.assertEqual(names_windows, lane in set(ci.WINDOWS_LANES) | {"package"})
+                self.assertEqual(names_windows, lane in set(ci.WINDOWS_LANES) | {"package", ci.JOURNEY_FAKE_LANE})
 
     def test_pr_yml_runs_the_windows_legs_the_plan_names(self):
         jobs = pr_jobs()
