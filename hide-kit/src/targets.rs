@@ -1197,10 +1197,7 @@ fn pass(
     let mut wanted: BTreeMap<String, (Own, BTreeSet<ProfileId>, Option<&str>)> = BTreeMap::new();
     let mut waiting: Vec<ProfileReport> = Vec::new();
     for profile in &profiles.live {
-        let copy = profile
-            .id
-            .copy()
-            .and_then(|_| profile.program.as_deref());
+        let copy = profile.id.copy().and(profile.program.as_deref());
         let located = match &profile.account {
             None => Ok(Located::Default),
             Some(spelled) => locate(home, &profile.kind, spelled),

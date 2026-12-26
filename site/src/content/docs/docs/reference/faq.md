@@ -21,7 +21,7 @@ When you uninstall, these pieces stay and do nothing; the [install guide](https:
 
 ## Which agents work with it?
 
-Claude Code, Codex, Grok, Pi, omp and Antigravity, and [omo through Pi](#can-i-use-omo).
+Claude Code, Codex, Grok, Pi, omp and Antigravity, and [omo](#can-i-use-omo) from a file you add.
 Install the agent's CLI and sign in to it first; hide starts it, it does not sign in for you.
 Cursor is retired: you can still read its existing conversations, but hide does not start it.
 
@@ -33,25 +33,32 @@ Grok has three differences today:
 
 ## Can I use omo?
 
-Yes. omo (the `omo` command) is built on Pi, so hide runs it through a Pi profile: a name, omo's own folder and the program to run.
-You do this once per computer.
+Yes. omo (the `omo` command) is built on Pi, and hide starts a program built on an agent it knows from one short file.
+You do this once per computer, and you do not need Pi.
 
-1. [Install Pi](https://pi.dev/) if you do not have it, then open Settings > Agents and turn **Pi** on. hide adds its piece for Pi only where Pi is installed. You do not have to sign in to Pi or use it.
-2. Under Pi, choose **Add profile**. Enter `omo` as **Name**, `~/.omo/agent` as **Account folder** and `omo` as **Run instead**, then add it.
-3. Start an agent and pick **Pi · omo**.
+1. Run `omo` once in any terminal and sign in, so that it makes its own folder.
+2. Save this whole file as `~/.hide/agents/omo.toml` (on Windows, `.hide\agents\omo.toml` in your user folder):
 
-An agent in a hide pane can do steps 2 and 3 with commands instead, the second from inside a Git project:
+   ```toml
+   schema = 1
+   id = "omo"
+   name = "omo"
+   based_on = "pi"
+   executables = ["omo"]
+   home = "~/.omo/agent"
+   ```
 
-```sh
-hide agent profile add pi omo --account ~/.omo/agent --program omo
-hide agent spawn --kind pi --profile omo --repo "$PWD" --branch omo-try --name my-omo --intent my-omo
-```
+3. Open Settings > Agents. hide reads the file then, and **omo** is listed under **Added**.
+4. Start an agent and pick **omo**, or type `omo` in a pane.
 
-omo then starts with your prompt and model, takes hide's guidance and letters, sleeps, wakes and forks, and its conversations and usage show in hide. Pi started without the profile keeps its own folder and sign-in.
+omo then starts with your prompt and model, takes hide's guidance and letters, sleeps, wakes and forks, and its conversations and usage show in hide. Pi, if you have it, keeps its own folder and sign-in.
+An agent in a hide pane starts one with `hide agent spawn --kind omo`.
+An omo that was already open when you saved the file has to be started again.
+If you added omo as a Pi profile before, remove that profile: the file replaces it.
 
-If you type `omo` in a pane yourself, type `PI_CODING_AGENT_DIR=~/.omo/agent omo` (in PowerShell, set `$env:PI_CODING_AGENT_DIR = "$HOME\.omo\agent"` first).
-Without the folder's name hide looks for the conversation in Pi's folder, cannot read it, and the agent that sent a letter is told `label_session_outside_roots`.
-An omo that was already open when you added the profile has to be started again.
+If omo is not listed, its row under **Added** says what to correct: a file hide could not read is there with the reason, and so is a program hide does not find on the computer.
+To take omo out, choose **Remove** in the row's **⋯**, or delete the file.
+For a connected device, put the same file in the device's own `~/.hide/agents` too.
 
 What works differently from other agents:
 
@@ -59,7 +66,9 @@ What works differently from other agents:
 - **A question omo asks you does not show under Needs You.** Pi has no question of its own for hide to read, so the row stays on working until you answer in the pane.
 - **Commands omo runs show as `eval` cards.** omo runs them from a script, so the conversation has the script and not one card per command. hide's protections still check each command.
 
-This was checked with omo 5.1.193 on macOS. Windows and Linux use the same steps and have not been tried yet.
+The same file works for any other program built on Claude Code, Codex, Grok or Pi: change the names, the program, and `home` to the folder the program keeps its own files in.
+
+This was checked with omo 5.1.193 on macOS. Windows and Linux use the same file and have not been tried yet.
 The older omo, a plugin for OpenCode (`oh-my-opencode`), is not covered: hide does not run OpenCode.
 
 ## How do I connect my phone?
