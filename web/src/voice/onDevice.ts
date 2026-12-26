@@ -192,8 +192,9 @@ async function start(box: string, mode: VoiceMode, next = false): Promise<void> 
   capTimer = window.setTimeout(() => capped(id), CAP_MS);
   const now = hearing;
   if (!now) return;
-  // The system's own questions stood longer than the computer waits for a first sound: it is asked again, once.
-  if (now.computer === "gone" && now.why === "audio_stalled" && computer?.ready()) {
+  // The system's own questions stood longer than the computer waits for a first sound: where it is the only one hearing it is
+  // asked again, once. Beside the phone's recognizer it is not, since it would miss what was said before it took the sound.
+  if (now.alone && now.computer === "gone" && now.why === "audio_stalled" && computer?.ready()) {
     now.computer = "asked";
     computer.begin(id, (event) => computerTold(now, event));
   }
