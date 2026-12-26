@@ -152,9 +152,10 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         .await;
     assert_eq!(own, json!(pane), "a caller in its pane is the pane's");
 
-    // In a registered project's folder, by which a caller in no pane is judged.
+    // In no registered project's folder, by which a caller in no pane is
+    // judged: there any program is the project's.
     let mut server = playing(&exe, "server")
-        .current_dir(app.home.join("project"))
+        .current_dir(&app.home)
         .env("HOME", &app.home)
         .env("HIDE_STATE_DIR", &app.state)
         .env("HIDE_PROGRAM", app.program("hide"))
@@ -188,7 +189,10 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     drop(asks);
     server.wait().unwrap();
     assert_eq!(shown, json!(pane), "the pane that shows the conversation");
-    assert_eq!(unshown, Value::Null, "the project's, and no pane's");
+    assert!(
+        unshown["refused"].is_string(),
+        "no pane shows it: {unshown}"
+    );
     // What a terminal outside Hide may run, an agent's program may not, though
     // it runs in no pane.
     assert!(app.hide(&["bot", "list"]).status().unwrap().success());
