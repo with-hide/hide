@@ -1,3 +1,7 @@
+- Dictate, and the open computer writes the final words, with names like PR and build spelled right. The phone shows them as you speak. The computer needs Hide 1.5.4 too.
+- A short pause while you dictate no longer drops what you said before it. (iOS 26 or later)
+- The start sheet and the reply box move together with the keyboard.
+- Each model and effort is listed once, with a dot on the agent's own default.
 - Agent and bot conversations now read as one chat.
 - Start an agent with a file or by voice, and dictate into an agent's conversation with the mic button.
 - Follow a mission as one flow with its question on top.

@@ -2,6 +2,130 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.5.4",
+      "date": "2026-12-27",
+      "highlights": [],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Dictate on the phone and the open computer writes the words that go in the box, with names like PR and build spelled right. The phone still shows them as you speak. Needs phone app 1.5.4.",
+            "ko": "폰에서 말로 쓰면 열어 둔 컴퓨터가 입력창에 들어갈 글을 적어요. PR, 빌드 같은 말도 맞게 적혀요. 말하는 동안은 폰이 글자를 보여 줘요. 폰 앱 1.5.4부터 돼요.",
+            "zh-CN": "在手机上语音输入时，由打开的电脑写出最终放进输入框的文字，PR、build 这类词也能写对。说话时手机仍会实时显示文字。需要手机应用 1.5.4。",
+            "ja": "スマホで音声入力すると、開いているコンピュータが入力欄に入る文字を書きます。PR やビルドのような言葉も正しく書けます。話している間はスマホが文字を表示します。スマホアプリ 1.5.4 から使えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A pause while you dictate on an iPhone no longer drops what you said before it, on iOS 26 or later.",
+            "ko": "iPhone에서 말하다 쉬어도 앞에 한 말이 지워지지 않아요. iOS 26부터 돼요.",
+            "zh-CN": "在 iPhone 上语音输入时停顿一下，之前说的话不会再丢失。需要 iOS 26 或更高版本。",
+            "ja": "iPhone で音声入力中に間をあけても、その前に話した内容が消えなくなりました。iOS 26 以降で使えます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A new session starts with what you keep asking for: the requests you made in three or more sessions.",
+            "ko": "새 세션이 자주 하신 부탁을 알고 시작해요. 세션 세 곳 이상에서 하신 말이 맨 앞에 들어가요.",
+            "zh-CN": "新会话一开始就知道你常提的要求：在三个或更多会话里说过的话会放在最前面。",
+            "ja": "新しいセッションは、繰り返し頼まれたことを知った状態で始まります。3 つ以上のセッションで頼んだことが先頭に入ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Memory keeps your own sentence beside each memory, so you can check it even after the agent deletes its session file. It is kept only in Hide's Memory, with secrets masked.",
+            "ko": "Memory가 기억마다 그때 하신 말을 함께 남겨요. 에이전트가 대화 파일을 지운 뒤에도 확인할 수 있어요. Hide의 Memory에만 두고 비밀값은 가려요.",
+            "zh-CN": "Memory 会在每条记忆旁保留你当时说的原话，智能体删除会话文件后仍可核对。内容只保存在 Hide 的 Memory 中，机密值会被遮盖。",
+            "ja": "Memory が記憶ごとに、そのときのあなたの言葉を残します。エージェントがセッションファイルを消した後でも確かめられます。Hide の Memory だけに置き、秘密の値は隠します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Fewer unrelated memories reach an agent, and a short word like ok brings none.",
+            "ko": "에이전트에게 엉뚱한 기억이 덜 가요. 응 같은 짧은 말에는 아무것도 붙지 않아요.",
+            "zh-CN": "传给智能体的无关记忆变少了，像 ok 这样的短句不会带出任何记忆。",
+            "ja": "関係のない記憶がエージェントに渡ることが減りました。ok のような短い言葉では何も付きません。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Pickers list each model and effort once, with a dot on the agent's own default.",
+            "ko": "모델과 생각 깊이가 메뉴에 한 번씩만 나오고, 에이전트의 기본값에는 점이 찍혀요.",
+            "zh-CN": "选择菜单中每个模型和思考深度只出现一次，智能体自己的默认项带有圆点。",
+            "ja": "モデルと思考の深さはメニューに一度だけ並び、エージェントの既定には点が付きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Codex CLI's persistent effort can be picked for a model that takes it, and what it says in the middle of a turn shows in the conversation.",
+            "ko": "Codex CLI의 persistent 생각 깊이를 지원하는 모델에서 고를 수 있고, 일하는 중간에 한 말도 대화에 보여요.",
+            "zh-CN": "支持的模型可以选择 Codex CLI 的 persistent 思考深度，它在一轮工作中途说的话也会显示在对话里。",
+            "ja": "対応するモデルで Codex CLI の persistent を選べるようになり、作業の途中で話した内容も会話に表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot that waits on subagents says how many run, and opens to what each one does.",
+            "ko": "봇이 서브에이전트를 기다리면 몇이 도는지 보이고, 펼치면 각각 무엇을 하는지 나와요.",
+            "zh-CN": "机器人等待子智能体时会显示有几个在运行，展开可以看到每个在做什么。",
+            "ja": "ボットがサブエージェントを待っているとき、いくつ動いているかが分かり、開くとそれぞれの作業が見えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On the iPhone, the start sheet, the reply box and the keyboard move as one.",
+            "ko": "iPhone에서 시작 창과 답장 입력창이 키보드와 함께 한 몸처럼 움직여요.",
+            "zh-CN": "在 iPhone 上，启动面板、回复框和键盘现在会一起移动。",
+            "ja": "iPhone で、開始シートと返信欄がキーボードと一緒に動くようになりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A pane whose state was lost for a moment comes back by itself within seconds, and its letters ring again.",
+            "ko": "잠깐 상태를 놓친 패널이 몇 초 안에 스스로 돌아오고, 기다리던 편지도 다시 전해져요.",
+            "zh-CN": "一时失去状态的窗格会在几秒内自行恢复，等待中的信件也会再次送达。",
+            "ja": "一時的に状態が分からなくなったペインが数秒で自動的に戻り、待っていた手紙も届きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent is woken once for a letter, not twice.",
+            "ko": "에이전트가 편지 한 통에 두 번 깨어나지 않아요.",
+            "zh-CN": "一封信只会唤醒智能体一次，不再重复。",
+            "ja": "手紙一通でエージェントが二度起こされることがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A letter reaches omo and other agents run in Pi's place while they work.",
+            "ko": "Pi 자리에서 도는 omo 같은 에이전트도 일하는 중에 편지를 받아요.",
+            "zh-CN": "omo 等以 Pi 方式运行的智能体在工作时也能收到信件。",
+            "ja": "Pi として動く omo などのエージェントにも、作業中に手紙が届きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Memory reads a Pi or omp session file again only when it changed, not every minute.",
+            "ko": "Memory가 Pi와 omp 대화 파일을 1분마다 다시 읽지 않고, 바뀌었을 때만 읽어요.",
+            "zh-CN": "Memory 只在 Pi 或 omp 的会话文件变化时才重新读取，不再每分钟读一遍。",
+            "ja": "Memory が Pi と omp のセッションファイルを、毎分ではなく変わったときだけ読み直すようになりました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.5.3",
       "date": "2026-12-25",
       "highlights": [
