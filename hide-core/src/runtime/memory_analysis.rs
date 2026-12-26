@@ -3826,6 +3826,12 @@ mod tests {
         /// it whose first line is the operator's rule and whose second carries
         /// a prompt hook's signed receipt for that card.
         fn new() -> Self {
+            Self::with_state_in("")
+        }
+
+        /// The same with the state folder at `folder` of the fixture's own, so
+        /// the Project beside it is none of Hide's folders.
+        fn with_state_in(folder: &str) -> Self {
             // Keep learned words younger than the seed as real time passes.
             // Ten days also leaves room for the OMP fork's earlier history.
             let at = now_ms() - 10 * DAY_MS;
@@ -3842,7 +3848,7 @@ mod tests {
                 &root.to_string_lossy(),
             )
             .unwrap();
-            let state = temp.path().join("state");
+            let state = temp.path().join(folder);
             std::fs::create_dir_all(&state).unwrap();
             let database = hide_memory::database_path(&state);
             let mut store = MemoryStore::open(&database).unwrap();
@@ -7211,7 +7217,7 @@ mod tests {
     /// A scheduled `claude -p` in the Project is no one asking again.
     #[test]
     fn a_pass_drops_what_a_program_asked_for_and_keeps_what_was_typed() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::with_state_in("state");
         let state = fixture.database.parent().unwrap();
         let path = hide_kit::layout::links_store(state);
         drop(crate::links::store::LinkStore::open(&path).unwrap());
