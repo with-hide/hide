@@ -197,8 +197,8 @@ fn write(connection: &Connection, session: &str, role: &str, content: &str, extr
     connection
         .execute(
             "INSERT INTO messages (session_id, role, content, timestamp, tool_calls, tool_call_id, \
-             tool_name, finish_reason, display_metadata, display_kind) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             tool_name, finish_reason, display_metadata, display_kind, api_content) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 session,
                 role,
@@ -210,6 +210,7 @@ fn write(connection: &Connection, session: &str, role: &str, content: &str, extr
                 text("finish_reason"),
                 (role == "user").then_some(r#"{"presentation": "user"}"#),
                 text("display_kind"),
+                text("api_content"),
             ],
         )
         .unwrap();
@@ -267,6 +268,54 @@ fn a_session_reads_as_what_the_operator_and_the_agent_said_under_its_title() {
     assert!(!read.has_more);
     let turns = read.turns.unwrap();
     assert_eq!(turns.waiting(), Some(Waiting::Nothing));
+}
+
+/// Hermes keeps what a hook gave the model apart from what the operator typed,
+/// in the message as it was sent; a message with a picture has it as one more
+/// part. Both read as the operator's words and as context the hook gave, whose
+/// Memory receipt counts, and a receipt the operator types never does.
+#[test]
+fn what_a_hook_gave_the_model_is_its_context_and_never_the_operators_words() {
+    let laid = Laid::new("state.sql");
+    let gateway = laid.gateway();
+    let receipt = |item: &str| {
+        format!(r#"<hide-memory-receipt event="SessionStart" count="1" items="{item}" auth="a" />"#)
+    };
+    let reminder = |item: &str| {
+        format!(
+            "<system-reminder>\nLETTER\n{}\n</system-reminder>",
+            receipt(item)
+        )
+    };
+    let sent = |typed: &str, given: &str| json!({"api_content": format!("{typed}\n\n{given}")});
+    write(
+        &gateway,
+        NEW,
+        "user",
+        "버튼을 고쳐 줘",
+        sent("버튼을 고쳐 줘", &reminder("m1@1")),
+    );
+    let parts = json!([
+        {"type": "text", "text": "이 그림대로"},
+        {"type": "text", "text": reminder("m2@1")},
+    ]);
+    write(&gateway, NEW, "user", &format!("\0json:{parts}"), json!({}));
+    write(&gateway, NEW, "user", &reminder("m3@1"), json!({}));
+
+    let read = laid.label(NEW).unwrap();
+    let typed = said(&read, LabelEventKind::Human);
+    assert_eq!(typed[typed.len() - 2..], ["버튼을 고쳐 줘", "이 그림대로"]);
+    let receipts: Vec<&str> = read
+        .memory_receipts
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    assert_eq!(receipts, [receipt("m1@1"), receipt("m2@1")]);
+    let drawn = json!(laid.updates(NEW)).to_string();
+    assert!(
+        !drawn.contains("m1@1") && !drawn.contains("m2@1"),
+        "{drawn}"
+    );
 }
 
 /// `parent_session_id` names a parent for a subagent's session and a branched
