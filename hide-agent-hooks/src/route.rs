@@ -425,11 +425,11 @@ pub fn mark(install: &str) -> Option<String> {
 /// answer reads this process's environment and arguments and nothing else.
 ///
 /// A caller that speaks for a conversation
-/// ([`crate::pane::HIDE_CONVERSATION`]) runs in no pane, so every
+/// ([`crate::pane::HIDE_SESSION`]) runs in no pane, so every
 /// installation's entry asks its own daemon, and only the one whose pane
 /// shows the conversation is answered.
 pub fn foreign_pane() -> bool {
-    if crate::pane::conversation().is_some() {
+    if crate::pane::session().is_some() {
         return false;
     }
     foreign(
@@ -504,10 +504,19 @@ pub(crate) fn install_in_command(command: &str) -> Result<Option<String>, ()> {
 /// hook rather than silently contacting another daemon.
 pub fn state_dir(home: &Path) -> Result<PathBuf, &'static str> {
     let read = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
-    if let Some(state) = read(STATE_VARIABLE) {
-        return Ok(PathBuf::from(state));
+    let named = read(STATE_VARIABLE).map(PathBuf::from);
+    let installed = || installed().as_ref().map_err(|_| "record");
+    // A caller that speaks for a conversation carries another pane's
+    // variables, so its entry's own route comes first.
+    if crate::pane::session().is_some()
+        && let Some(route) = installed()?
+    {
+        return Ok(route.clone());
     }
-    if let Some(route) = installed().as_ref().map_err(|_| "record")? {
+    if let Some(state) = named {
+        return Ok(state);
+    }
+    if let Some(route) = installed()? {
         return Ok(route.clone());
     }
     Ok(crate::state_folder::state_dir(

@@ -75,10 +75,11 @@ pub struct PaneRequest {
     #[serde(default)]
     pub install: Option<String>,
     /// The conversation a caller from an agent's shared background process
-    /// speaks for ([`crate::pane::HIDE_CONVERSATION`]): the pane is then the
-    /// one that shows it, never `pane_id`.
+    /// speaks for ([`crate::pane::HIDE_SESSION`]): the pane is then the
+    /// one that shows it, never `pane_id`. From a caller that runs in
+    /// `pane_id` it is the conversation that pane shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation: Option<String>,
+    pub session: Option<String>,
     /// An external tool's ask (PRD hide-external-control), which only the
     /// core's own daemon answers; a device's node refuses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,7 +294,7 @@ mod tests {
     #[test]
     fn a_daemon_or_node_refuses_only_another_installations_pane() {
         let request = |install: Option<&str>| PaneRequest {
-            conversation: None,
+            session: None,
             access: None,
             device: None,
             phone: None,

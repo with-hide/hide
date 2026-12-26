@@ -1009,7 +1009,7 @@ fn connections(env: &Env) -> Result<Value, Refusal> {
 /// non-bot command immediately with `access_bot_talk_only` without touching a
 /// local daemon or the relay.
 pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
-    if env.pane_id.is_some() {
+    if env.pane_id.is_some() || env.session.is_some() {
         return Ok(None);
     }
     let folder = hide_kit::layout::access_keys(&env.home);
