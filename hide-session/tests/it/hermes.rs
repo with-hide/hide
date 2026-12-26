@@ -181,7 +181,8 @@ fn write(connection: &Connection, session: &str, role: &str, content: &str, extr
     connection
         .execute(
             "INSERT INTO messages (session_id, role, content, timestamp, tool_calls, tool_call_id, \
-             tool_name, finish_reason, display_metadata) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             tool_name, finish_reason, display_metadata, display_kind) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 session,
                 role,
@@ -192,6 +193,7 @@ fn write(connection: &Connection, session: &str, role: &str, content: &str, extr
                 text("tool_name"),
                 text("finish_reason"),
                 (role == "user").then_some(r#"{"presentation": "user"}"#),
+                text("display_kind"),
             ],
         )
         .unwrap();
@@ -332,6 +334,18 @@ fn a_session_without_a_folder_is_proven_by_its_id_and_another_folders_is_refused
         read_error(&laid, &elsewhere),
         ReadRefusal::from("label_session_cwd_mismatch")
     );
+    let unnamed = hide_session::confirm_session_file(
+        &laid.accounts(),
+        Agent::Hermes,
+        &laid.database.join(NEW),
+        None,
+        laid.cwd.to_str(),
+    );
+    assert_eq!(
+        unnamed.unwrap_err().to_string(),
+        "label_session_cwd_unconfirmed",
+        "no id was reported for it"
+    );
     assert_eq!(
         laid.label("local-none").unwrap_err(),
         ReadRefusal::from("session_file_missing")
@@ -415,6 +429,97 @@ fn messages_taken_back_start_the_read_over_and_make_an_old_cursor_stale() {
         &page.end,
     );
     assert_eq!(stale.unwrap_err(), ReadRefusal::from("thread_cursor_stale"));
+}
+
+/// How Hermes itself counts a change to a message it wrote (its schema,
+/// `persistence/sqlite/_schema_ddl.py`, 1.1.1).
+const REVISIONS: &str = "
+CREATE TRIGGER messages_transcript_revision_update
+AFTER UPDATE OF role, content, api_content, tool_calls, tool_call_id, tool_name, reasoning,
+    reasoning_content, reasoning_details ON messages
+BEGIN
+    UPDATE sessions SET transcript_revision = transcript_revision + 1 WHERE id = new.session_id;
+END;
+CREATE TRIGGER messages_display_revision_update
+AFTER UPDATE OF codex_reasoning_items, codex_message_items, display_kind, display_metadata ON messages
+BEGIN
+    UPDATE sessions SET transcript_revision = transcript_revision + 1 WHERE id = new.session_id;
+END;";
+
+/// Hermes changes messages a reader already read, each in the way its own
+/// store does: it rewrites one in place, shows a reply it held back,
+/// withdraws one alone, or writes the whole conversation anew. None of them
+/// adds a message, and the last moves no count of the session's.
+#[test]
+fn a_message_changed_after_it_was_read_is_read_again() {
+    let asked = "SELECT min(id) FROM messages WHERE session_id = ?1 AND role = 'user'";
+    for (change, statement, shown) in [
+        (
+            "rewritten",
+            "UPDATE messages SET content = '고쳐 쓴 말' WHERE id = ?1",
+            Some("고쳐 쓴 말"),
+        ),
+        (
+            "shown",
+            "UPDATE messages SET display_kind = NULL WHERE display_kind = 'hidden' AND id > ?1",
+            Some("붙잡아 둔 답"),
+        ),
+        (
+            "withdrawn",
+            "UPDATE messages SET active = 0 WHERE id = ?1",
+            None,
+        ),
+        (
+            "replaced",
+            "DELETE FROM messages WHERE id >= ?1",
+            Some("새로 쓴 대화"),
+        ),
+    ] {
+        let laid = Laid::new("state.sql");
+        let gateway = laid.gateway();
+        gateway.execute_batch(REVISIONS).unwrap();
+        write(
+            &gateway,
+            PLAYED,
+            "assistant",
+            "붙잡아 둔 답",
+            json!({"display_kind": "hidden"}),
+        );
+        let first: i64 = gateway
+            .query_row(asked, [PLAYED], |row| row.get(0))
+            .unwrap();
+        let request = laid.label(PLAYED).unwrap();
+        let page = laid.page(PLAYED).unwrap();
+        let old = said(&request, LabelEventKind::Human)[0].to_owned();
+        let on = laid.label_on(PLAYED, &request).unwrap();
+        assert_eq!(on.rescanned, None, "nothing changed yet");
+
+        gateway.execute(statement, [first]).unwrap();
+        if change == "replaced" {
+            write(&gateway, PLAYED, "user", "새로 쓴 대화", json!({}));
+        }
+        let again = laid.label_on(PLAYED, &request).unwrap();
+        assert_eq!(again.rescanned.as_deref(), Some("replaced"), "{change}");
+        let stale = read_thread_from(
+            &laid.accounts(),
+            Agent::Hermes,
+            Some(&laid.database.join(PLAYED)),
+            &laid.scope(PLAYED),
+            &page.end,
+        );
+        assert_eq!(
+            stale.unwrap_err(),
+            ReadRefusal::from("thread_cursor_stale"),
+            "{change}"
+        );
+        let drawn = serde_json::to_string(&laid.updates(PLAYED)).unwrap();
+        for text in [&said(&again, LabelEventKind::Human).join("\n"), &drawn] {
+            assert_eq!(text.contains(&old), change == "shown", "{change}: {text}");
+        }
+        if let Some(shown) = shown {
+            assert!(drawn.contains(shown), "{change}: {drawn}");
+        }
+    }
 }
 
 /// A conversation of 9 MiB: each read takes its share, the newest page comes
@@ -501,6 +606,13 @@ fn a_message_that_cannot_be_read_is_counted_and_loses_no_other() {
         json!({"tool_calls": "[{\"id\": \"call_1\", "}),
     );
     write(&gateway, PLAYED, "robot", "모르는 역할", json!({}));
+    write(
+        &gateway,
+        PLAYED,
+        "user",
+        "\u{0}json:[{\"type\": ",
+        json!({}),
+    );
     write(&gateway, PLAYED, "user", "그 뒤의 말", json!({}));
     drop(gateway);
     let read = laid.label_on(PLAYED, &first).unwrap();
@@ -510,10 +622,11 @@ fn a_message_that_cannot_be_read_is_counted_and_loses_no_other() {
     );
     assert_eq!(said(&read, LabelEventKind::Human), ["그 뒤의 말"]);
     assert_eq!(read.skipped_reasons["conversation_capacity"], 1);
-    assert_eq!(read.skipped_reasons["malformed_record"], 1);
+    assert_eq!(read.skipped_reasons["malformed_record"], 3);
 
     let page = laid.page(PLAYED).unwrap();
-    assert_eq!(page.skipped["hermes_record_malformed"], 1);
+    assert_eq!(page.skipped["hermes_record_malformed"], 2);
+    assert_eq!(page.skipped["hermes_role_unknown"], 1);
     let text = serde_json::to_string(&json_of(&page)).unwrap();
     assert!(text.contains("그 뒤의 말") && text.contains("깨진 호출 앞의 말"));
     assert!(

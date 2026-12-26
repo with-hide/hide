@@ -446,7 +446,7 @@ fn read_rows(
     };
     let page = crate::hermes::page(path, budget, THREAD_PAGE_BYTES as usize, |_| span)?;
     let incarnation = page.session.identity().incarnation();
-    if given.is_some_and(|cursor| cursor.incarnation != incarnation) {
+    if given.is_some_and(|cursor| !page.session.stands(&cursor.incarnation, cursor.position)) {
         return Err("thread_cursor_stale".into());
     }
     let mut thread = Thread::new(ends).at_home(home);

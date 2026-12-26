@@ -13,7 +13,7 @@ use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
     Origin, Outcome, Part, Step, Thread, TurnCut,
 };
-use crate::hermes::{QUESTION_TOOL, failed, person, result as result_object, said};
+use crate::hermes::{QUESTION_TOOL, failed, person, result as result_object, said, unreadable};
 
 /// Hermes's to-do list, whose result draws the plan.
 const TODO_TOOL: &str = "todo_list";
@@ -32,10 +32,11 @@ pub(super) fn record(id: u64, item: &Value, thread: &mut Thread) {
         return;
     }
     match item["role"].as_str() {
+        Some("user") if unreadable(item) => {}
         Some("user") => user(&id, item, thread),
         Some("assistant") => assistant(&id, item, thread),
         Some("tool") => result(item, thread),
-        _ => {}
+        _ => thread.skip("hermes_role_unknown"),
     }
 }
 
@@ -66,7 +67,8 @@ fn assistant(id: &str, item: &Value, thread: &mut Thread) {
     }
     match item["kind"].as_str() {
         Some("failed_turn") => return thread.turn_cut(TurnCut::Error, id),
-        Some(_) => {}
+        // Hermes's word about the turn, or a reply it holds back.
+        Some(_) => thread.skip("program_notice"),
         None => {
             thread.thought(Some(id), item["reasoning"].as_str().unwrap_or_default());
             let mut texts = Vec::new();

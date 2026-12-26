@@ -10,10 +10,12 @@
 //!
 //! A row becomes one record ([`Record`]) whose offset is the row's id, so
 //! the conversation, turn, tool, link and thread readers read it as they read
-//! a line of a session file. Ids only grow and are never used again, so a
-//! position is good while the session it was taken in is: [`Session::identity`]
-//! says so, and changes when Hermes takes messages back (`/undo`, its
-//! `rewind_count`), which reads the session from its start again.
+//! a line of a session file. Ids only grow and are never used again, but
+//! Hermes changes rows it wrote: it takes messages back (`/undo`), rewrites
+//! one in place (a prompt that names a file or a picture, a reply held back
+//! and then shown), withdraws one alone, and writes a whole conversation anew.
+//! [`Session::stands`] says whether a position still means what it did, and a
+//! session where it does not is read from its start again.
 //!
 //! What a session shows is what Hermes shows ([`SHOWN`]): the messages in
 //! use and those a compaction archived, never one that was taken back. A
@@ -24,7 +26,8 @@
 //! `schema_version`: Hermes adds columns without raising the number and
 //! raises it for changes of data alone (`persistence/sqlite/_schema_ddl.py`).
 //! A database without one of them is refused as [`SCHEMA_UNKNOWN`]. Read on
-//! version 35 (Hermes 1.1.0 and 1.1.1, 2026-12-26).
+//! version 35 (Hermes 1.1.0 and 1.1.1, 2026-12-26); the newest of the columns,
+//! `transcript_revision`, came with version 32.
 
 use std::path::{Path, PathBuf};
 
@@ -61,8 +64,11 @@ const TITLE_LIMIT_BYTES: i64 = 4 * 1024;
 const FOLDER_LIMIT_BYTES: i64 = 4 * 1024;
 /// The longest metadata a message row may carry to be read.
 const METADATA_LIMIT_BYTES: i64 = 64 * 1024;
-/// The newest sessions a search of a folder looks at.
-const SEARCH_ROWS: i64 = 256;
+/// The sessions a listing looks at, the ones Hermes last saw active first
+/// (its own index, `idx_sessions_effective_activity`), subagents' among them.
+/// An account keeps every session it ever ran, so an older one is left out of
+/// a listing rather than the listing refused; a read that names it answers.
+const LISTED_ROWS: i64 = 4096;
 
 /// The columns every read here needs, by table.
 const COLUMNS: [(&str, &[&str]); 3] = [
@@ -78,6 +84,8 @@ const COLUMNS: [(&str, &[&str]); 3] = [
             "title",
             "title_source",
             "rewind_count",
+            "transcript_revision",
+            "last_activity_at",
         ],
     ),
     (
@@ -206,7 +214,17 @@ pub(crate) struct Session {
     one_model: bool,
     delegated: bool,
     started_ms: u64,
+    /// How often Hermes took messages back.
     rewinds: u64,
+    /// How often Hermes rewrote a message in place, which its own readers key
+    /// on too (`messages_transcript_revision_update`,
+    /// `messages_display_revision_update`).
+    revision: u64,
+    /// The messages out of the conversation: neither in use nor archived. One
+    /// that Hermes withdraws alone moves neither count above.
+    withdrawn: u64,
+    /// The oldest message's id, `u64::MAX` with none.
+    first: u64,
     /// The id after the newest message's, 0 for a session with none.
     reach: u64,
     /// When the newest message was written, else when the session began.
@@ -214,14 +232,23 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    /// Which run of messages a position belongs to: the session's own row,
-    /// and how often messages were taken back from it.
+    /// What the messages already written say: it changes when Hermes changes
+    /// one of them, and stays as it is when Hermes adds one.
     pub(crate) fn identity(&self) -> FileIdentity {
+        let half = |count: u64| u64::from(u32::try_from(count).unwrap_or(u32::MAX));
         FileIdentity {
             first: self.started_ms,
-            second: self.rewinds,
-            high: 0,
+            second: self.revision,
+            high: half(self.rewinds) << 32 | half(self.withdrawn),
         }
+    }
+
+    /// Whether `position`, taken when the session was `incarnation`, still
+    /// stands after the messages read before it. Hermes writing the whole
+    /// conversation anew deletes every row and moves no count, but leaves no
+    /// message before the position.
+    pub(crate) fn stands(&self, incarnation: &str, position: u64) -> bool {
+        self.identity().incarnation() == incarnation && (position == 0 || self.first < position)
     }
 
     /// The title Hermes gave and the one the operator gave, the one that is
@@ -259,14 +286,18 @@ fn session(connection: &Connection, id: &str) -> rusqlite::Result<Option<Session
                  CASE WHEN octet_length(title) <= {TITLE_LIMIT_BYTES} THEN title END, \
                  title_source, model, {DELEGATED}, \
                  (SELECT count(DISTINCT model) = 1 AND min(model) = s.model \
-                  FROM session_model_usage WHERE session_id = s.id AND task = '') \
+                  FROM session_model_usage WHERE session_id = s.id AND task = ''), \
+                 transcript_revision, \
+                 (SELECT count(*) FROM messages \
+                  WHERE session_id = s.id AND active = 0 AND compacted = 0), \
+                 (SELECT min(id) FROM messages WHERE session_id = s.id) \
                  FROM {SESSIONS} s WHERE id = ?1"
             ),
             [id],
             |row| {
                 Ok(Session {
                     started_ms: milliseconds(row.get(0)?),
-                    rewinds: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                    rewinds: count(row.get(1)?),
                     cwd: row
                         .get::<_, Option<String>>(2)?
                         .filter(|cwd| !cwd.trim().is_empty()),
@@ -275,6 +306,9 @@ fn session(connection: &Connection, id: &str) -> rusqlite::Result<Option<Session
                     model: row.get(5)?,
                     delegated: row.get(6)?,
                     one_model: row.get::<_, Option<bool>>(7)?.unwrap_or(false),
+                    revision: count(row.get(8)?),
+                    withdrawn: count(row.get(9)?),
+                    first: row.get::<_, Option<i64>>(10)?.map_or(u64::MAX, count),
                     reach: 0,
                     written_ms: 0,
                 })
@@ -297,14 +331,15 @@ fn session(connection: &Connection, id: &str) -> rusqlite::Result<Option<Session
         )
         .optional()?;
     (session.reach, session.written_ms) = match newest {
-        Some((id, at)) => (offset(id) + 1, milliseconds(at)),
+        Some((id, at)) => (count(id) + 1, milliseconds(at)),
         None => (0, session.started_ms),
     };
     Ok(Some(session))
 }
 
-fn offset(id: i64) -> u64 {
-    u64::try_from(id).unwrap_or(0)
+/// A count or a row's id, neither of which is ever below 0.
+fn count(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
 }
 
 /// Hermes writes a time as seconds with a fraction.
@@ -347,6 +382,10 @@ pub(crate) fn proof(
     }
     let session = read_session(path).map_err(anyhow::Error::new)?;
     let cwd = cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?;
+    // Only the id its own pane reports proves a session that names no folder.
+    if session.cwd.is_none() && reported_id.is_none() {
+        return Err(anyhow!("label_session_cwd_unconfirmed"));
+    }
     if !session.runs_in(cwd) {
         return Err(anyhow!("label_session_cwd_mismatch"));
     }
@@ -386,56 +425,52 @@ pub(crate) fn locate(
         .ok_or(SessionError::SessionFileMissing)?
         .place;
     let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
-    let path = match identity {
-        Some(crate::SessionIdentity::Path(path)) => path.clone(),
-        Some(crate::SessionIdentity::Id(id)) if valid_native_id(id) => database.join(id),
+    let (path, reported_id) = match identity {
+        Some(crate::SessionIdentity::Path(path)) => (path.clone(), None),
+        Some(crate::SessionIdentity::Id(id)) if valid_native_id(id) => {
+            (database.join(id), Some(id.as_str()))
+        }
         Some(_) => return Err(SessionError::SessionFileMissing),
-        None => database.join(
-            newest_in(database, cwd)
+        None => {
+            let newest = newest_in(database, cwd)
                 .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?
-                .ok_or(SessionError::SessionFileMissing)?,
-        ),
+                .ok_or(SessionError::SessionFileMissing)?;
+            (database.join(newest), None)
+        }
     };
-    crate::confirm_session_file(accounts, Agent::Hermes, &path, None, Some(cwd))
+    crate::confirm_session_file(accounts, Agent::Hermes, &path, reported_id, Some(cwd))
         .map_err(|error| SessionError::unproven(&error))?;
     Ok(path)
 }
 
-/// One of the operator's sessions as a listing names it: how far it reaches
-/// and when it was last written.
+/// One of the operator's sessions as a listing names it.
 struct Listed {
     id: String,
     cwd: Option<String>,
-    reach: u64,
-    rewinds: u64,
+    /// When its newest message was written, else when it began.
     written_ms: u64,
 }
 
-/// The newest `limit` of the operator's sessions written from `since` to
-/// `until`, in milliseconds.
-fn listed(
-    connection: &Connection,
-    since: u64,
-    until: u64,
-    limit: i64,
-) -> rusqlite::Result<Vec<Listed>> {
+/// The operator's sessions written since `since`, in milliseconds, newest
+/// first and at most [`crate::sqlite::SEARCH_ROWS`], from the
+/// [`LISTED_ROWS`] a listing looks at.
+fn listed(connection: &Connection, since: u64) -> rusqlite::Result<Vec<Listed>> {
     connection
         .prepare(&format!(
             "SELECT id, CASE WHEN octet_length(cwd) <= {FOLDER_LIMIT_BYTES} THEN cwd END, \
-             rewind_count, \
-             coalesce((SELECT max(id) FROM messages WHERE session_id = s.id), 0), \
              coalesce((SELECT max(timestamp) FROM messages WHERE session_id = s.id), started_at) \
              AS written \
-             FROM {SESSIONS} s WHERE NOT {DELEGATED} \
-             AND written * 1000.0 BETWEEN ?2 AND ?3 ORDER BY written DESC, id LIMIT ?1"
+             FROM (SELECT * FROM {SESSIONS} \
+                   ORDER BY coalesce(last_activity_at, started_at) DESC, started_at DESC \
+                   LIMIT {LISTED_ROWS}) s \
+             WHERE NOT {DELEGATED} AND written * 1000.0 >= ?1 \
+             ORDER BY written DESC, id LIMIT ?2"
         ))?
-        .query_map(params![limit, since as f64, until as f64], |row| {
+        .query_map(params![since as f64, crate::sqlite::SEARCH_ROWS], |row| {
             Ok(Listed {
                 id: row.get(0)?,
                 cwd: row.get(1)?,
-                rewinds: u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
-                reach: offset(row.get(3)?),
-                written_ms: milliseconds(row.get(4)?),
+                written_ms: milliseconds(row.get(2)?),
             })
         })?
         .collect()
@@ -444,24 +479,22 @@ fn listed(
 fn newest_in(database: &Path, cwd: &str) -> std::result::Result<Option<String>, ReadRefusal> {
     let expected = hide_platform::fs::identity::canonical(Path::new(cwd))
         .map_err(|_| "session_cwd_unavailable")?;
-    Ok(with_read(database, |connection| {
-        listed(connection, 0, u64::MAX, SEARCH_ROWS)
-    })?
-    .into_iter()
-    .find(|session| {
-        valid_native_id(&session.id)
-            && session.cwd.as_deref().is_some_and(|own| {
-                hide_platform::fs::identity::canonical(Path::new(own))
-                    .is_ok_and(|own| own == expected)
-            })
-    })
-    .map(|session| session.id))
+    Ok(with_read(database, |connection| listed(connection, 0))?
+        .into_iter()
+        .find(|session| {
+            valid_native_id(&session.id)
+                && session.cwd.as_deref().is_some_and(|own| {
+                    hide_platform::fs::identity::canonical(Path::new(own))
+                        .is_ok_and(|own| own == expected)
+                })
+        })
+        .map(|session| session.id))
 }
 
 /// Whether the account's database keeps session `id`; `false` with no
 /// database there.
 pub(crate) fn keeps(database: &Path, id: &str) -> std::result::Result<bool, ReadRefusal> {
-    if absent(database) {
+    if crate::sqlite::absent(database) {
         return Ok(false);
     }
     with_read(database, |connection| {
@@ -472,54 +505,20 @@ pub(crate) fn keeps(database: &Path, id: &str) -> std::result::Result<bool, Read
     })
 }
 
-fn absent(database: &Path) -> bool {
-    std::fs::symlink_metadata(database)
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// The newest `limit` of the operator's sessions in `database` written from
-/// `since` to `until`, for the listing of sessions a link is read from; none
-/// with no database there.
-pub(crate) fn candidates(
-    database: &Path,
-    since: u64,
-    until: u64,
-    limit: usize,
-) -> std::result::Result<Vec<crate::links::Candidate>, ReadRefusal> {
-    if absent(database) {
-        return Ok(Vec::new());
-    }
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    Ok(with_read(database, |connection| {
-        listed(connection, since, until, limit)
-    })?
-    .into_iter()
-    .filter(|session| valid_native_id(&session.id))
-    .map(|session| crate::links::Candidate {
-        agent: Agent::Hermes,
-        path: database.join(&session.id).to_string_lossy().into_owned(),
-        stamp: format!("{}:{}", session.rewinds, session.reach),
-        modified_unix_ms: session.written_ms,
-    })
-    .collect())
-}
-
 /// The folders the operator's sessions in `database` worked in since `since`,
 /// each session's with when it was last written; none with no database there.
 pub(crate) fn worked_folders(
     database: &Path,
     since: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, ReadRefusal> {
-    if absent(database) {
+    if crate::sqlite::absent(database) {
         return Ok(Vec::new());
     }
-    Ok(with_read(database, |connection| {
-        listed(connection, since, u64::MAX, SEARCH_ROWS)
-    })?
-    .into_iter()
-    .filter_map(|session| Some((PathBuf::from(session.cwd?), session.written_ms)))
-    .filter(|(cwd, _)| cwd.is_absolute())
-    .collect())
+    Ok(with_read(database, |connection| listed(connection, since))?
+        .into_iter()
+        .filter_map(|session| Some((PathBuf::from(session.cwd?), session.written_ms)))
+        .filter(|(cwd, _)| cwd.is_absolute())
+        .collect())
 }
 
 /// How far the session reaches and when it was last written.
@@ -634,7 +633,7 @@ fn rows(
         }
         page.bytes += cost;
         page.records.push(Record {
-            id: offset(row.id),
+            id: count(row.id),
             value: shape(row, &page.session),
         });
     }
@@ -895,8 +894,9 @@ const STEER_OPEN: &str = "[OUT-OF-BAND USER MESSAGE";
 const STEER_CLOSE: &str = "[/OUT-OF-BAND USER MESSAGE]";
 
 /// The operator's words and pictures in `text` (`split_image_notes` and
-/// `steer_marker_text` in Hermes's own source).
-fn words(text: &str) -> Words<'_> {
+/// `steer_marker_text` in Hermes's own source); only a `steered` message is
+/// written between marks.
+fn words(text: &str, steered: bool) -> Words<'_> {
     let mut rest = text;
     let mut images = Vec::new();
     while IMAGE_NOTES.iter().any(|note| rest.starts_with(note)) {
@@ -923,7 +923,8 @@ fn words(text: &str) -> Words<'_> {
         );
         rest = &rest[..at];
     }
-    if let Some((_, marked)) = rest.split_once(STEER_OPEN)
+    if steered
+        && let Some((_, marked)) = rest.split_once(STEER_OPEN)
         && let Some((_, marked)) = marked.split_once(']')
         && let Some((steered, _)) = marked.split_once(STEER_CLOSE)
     {
@@ -972,7 +973,12 @@ pub(crate) fn person<T>(item: &Value, read: impl FnOnce(Words<'_>) -> T) -> Opti
     if presented.is_none() && OWN_MESSAGES.iter().any(|own| text.starts_with(own)) {
         return None;
     }
-    Some(read(words(&text)))
+    Some(read(words(&text, kind == Some("steer"))))
+}
+
+/// Whether a message's own content is one no reader can take.
+pub(crate) fn unreadable(item: &Value) -> bool {
+    item["broken"] == true && item["content"].is_null()
 }
 
 fn left_out(item: &Value, column: &str) -> bool {
@@ -1000,6 +1006,8 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
         });
     }
     match role {
+        // `turn` counts it.
+        "user" if unreadable(item) => LineResult::Ignore,
         "user" => {
             let typed = person(item, |words| {
                 (words.text.trim().to_owned(), words.images.len() as u32)
@@ -1031,8 +1039,9 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
                 text,
             ))
         }
+        "assistant" => LineResult::Ignore,
         "tool" => LineResult::Sightings(crate::sightings_in(&[&printed(item)], at)),
-        _ => LineResult::Ignore,
+        _ => LineResult::Skip(SkipReason::MalformedRecord),
     }
 }
 
@@ -1085,10 +1094,11 @@ mod tests {
     /// agent worked, and one of words alone.
     #[test]
     fn a_message_is_the_operators_words_without_what_hermes_wrote_around_them() {
-        let read = |text: &str| {
-            let words = words(text);
+        let read_as = |text: &str, steered| {
+            let words = words(text, steered);
             (words.text.to_owned(), words.images.join(" "))
         };
+        let read = |text: &str| read_as(text, false);
         let own = |text: &str, images: &str| (text.to_owned(), images.to_owned());
         assert_eq!(
             read(
@@ -1102,68 +1112,67 @@ mod tests {
             read("그림과 함께\n\n[Image attached at: /home/u/.hermes/upload.png]\n[screenshot]"),
             own("그림과 함께", "/home/u/.hermes/upload.png")
         );
-        assert_eq!(
-            read(
-                "[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at \
-                 this position; not tool output and not a new delivery when replayed from \
-                 conversation history]\n이름도 봐 줘\n[/OUT-OF-BAND USER MESSAGE]"
-            ),
-            own("이름도 봐 줘", "")
-        );
+        let steered = "[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once \
+                       at this position; not tool output and not a new delivery when replayed \
+                       from conversation history]\n이름도 봐 줘\n[/OUT-OF-BAND USER MESSAGE]";
+        assert_eq!(read_as(steered, true), own("이름도 봐 줘", ""));
+        assert_eq!(read(steered), own(steered, ""), "marks the operator quoted");
         let plain = "[대괄호]로 시작하는 말\n\n[Image attached 라는 말]은 그대로";
         assert_eq!(read(plain), own(plain, ""));
     }
 
+    const BRANCHED: &str = "local-e2f14f736a54e5d9a73b7843297068ecf7976aaab4c329cbb98579314138d38e";
+
     /// The operator's sessions as a listing names them: none of a subagent's,
-    /// the newest first, inside the time asked for.
+    /// the newest first, since the time asked for, and past the sessions a
+    /// listing looks at the newest are still answered.
     #[test]
-    fn a_listing_names_the_operators_sessions_newest_first() {
+    fn a_listing_names_the_operators_newest_sessions_however_many_the_account_keeps() {
         let home = tempfile::tempdir().unwrap();
         let folder = hide_platform::fs::identity::canonical(home.path()).unwrap();
         let database = folder.join("state.db");
-        assert!(candidates(&database, 0, u64::MAX, 10).unwrap().is_empty());
         assert!(worked_folders(&database, 0).unwrap().is_empty());
         assert!(!keeps(&database, "local-a").unwrap());
         let checkout = hide_platform::path::to_wire(&folder).unwrap();
-        Connection::open(&database)
-            .unwrap()
+        let gateway = Connection::open(&database).unwrap();
+        gateway
             .execute_batch(
                 &include_str!("../tests/fixtures/adapters/hermes-1.1.1/state.sql")
                     .replace("/work/app", &checkout),
             )
             .unwrap();
-        let listed = |since, until, limit| {
-            candidates(&database, since, until, limit)
-                .unwrap()
-                .into_iter()
-                .map(|candidate| {
-                    let id = split(Path::new(&candidate.path)).unwrap().1[..14].to_owned();
-                    (id, candidate.modified_unix_ms)
-                })
-                .collect::<Vec<_>>()
-        };
-        let all = [
-            ("local-2368a01d".to_owned(), 1_798_269_604_690),
-            ("local-e2f14f73".to_owned(), 1_798_269_520_666),
-            ("local-76373274".to_owned(), 1_798_269_484_996),
-        ];
-        assert_eq!(listed(0, u64::MAX, 10), all);
-        assert_eq!(listed(0, u64::MAX, 1), all[..1]);
-        assert_eq!(listed(1_798_269_500_000, 1_798_269_600_000, 10), all[1..2]);
         // The newest session names no folder, so it worked in none.
-        assert_eq!(
-            worked_folders(&database, 0)
+        let worked = |since| {
+            worked_folders(&database, since)
                 .unwrap()
                 .into_iter()
                 .map(|(_, at)| at)
-                .collect::<Vec<_>>(),
-            [all[1].1, all[2].1]
-        );
-        assert_eq!(
-            newest_in(&database, folder.to_str().unwrap()).unwrap(),
-            Some(
-                "local-e2f14f736a54e5d9a73b7843297068ecf7976aaab4c329cbb98579314138d38e".to_owned()
-            )
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(worked(0), [1_798_269_520_666, 1_798_269_484_996]);
+        assert_eq!(worked(1_798_269_500_000), [1_798_269_520_666]);
+
+        // Subagents fill what a listing looks at, but for its last two
+        // places: the session that names no folder and the branched one.
+        let newest = || newest_in(&database, folder.to_str().unwrap()).unwrap();
+        let ran = |from: i64, to: i64| {
+            gateway
+                .execute(
+                    "WITH RECURSIVE n(i) AS (SELECT ?1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2) \
+                     INSERT INTO sessions (id, source, created_source, model_config, started_at, cwd) \
+                     SELECT 'sub-' || i, 'subagent', 'subagent', '{}', 1900000000 + i, ?3 FROM n",
+                    params![from, to, checkout],
+                )
+                .unwrap()
+        };
+        ran(1, LISTED_ROWS - 2);
+        assert_eq!(newest().as_deref(), Some(BRANCHED));
+        ran(LISTED_ROWS - 1, LISTED_ROWS - 1);
+        assert_eq!(newest(), None, "older than the sessions a listing looks at");
+        assert!(worked(0).is_empty());
+        assert!(
+            read_session(&database.join(BRANCHED)).is_ok(),
+            "named, it answers"
         );
     }
 }

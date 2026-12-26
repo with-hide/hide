@@ -849,7 +849,9 @@ fn read_project_session(
     if let Some(Ok(before)) = pi_before {
         let after = crate::confirm_session_file(accounts, agent, &path, Some(&id), cwd.to_str());
         if !after
-            .map(|after| crate::label_owner::same_read(&path, &before, &after, stamp.as_deref()))
+            .map(|after| {
+                crate::label_owner::same_read(agent, &path, &before, &after, stamp.as_deref())
+            })
             .unwrap_or(false)
         {
             parsed = None;

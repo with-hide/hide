@@ -73,7 +73,7 @@ Prove it on the real agent first, before any code, and pin what you measure with
 Then add it in this order.
 Each line says what to add, where, and the check that fails while it is missing; "no check" marks what only a person can see.
 `python3 -m unittest scripts/tests/test_agent_journey_contract.py` reads every piece a script or a guide holds and names, in one verdict per agent, all it still lacks; the lines below call it the journey contract.
-An agent added over several pull requests keeps its row out of `ADAPTERS` until the last one, as Hermes's does (`declarations::HERMES`): every listing, picker, setting, contract and check that walks the supported agents then passes it by, and moving the row in turns them all on at once.
+An agent added over several pull requests keeps its row out of `ADAPTERS` until the last one, as Hermes's does (`declarations::HERMES`, which `AgentId::adapter` names in an arm of its own, its variant after the listed ones'): every listing, picker, setting, contract and check that walks the supported agents then passes it by, and moving the row in turns them all on at once.
 
 1. Vendor facts: the page that names the skills folder and the program the installer puts down, and a published mark (`docs/BRAND.md`), which `scripts/check-agent-logos.mjs` requires of every built-in agent; the page has no check, so the row's `doc_url` cites it.
    Note its ACP server too, from the registry or the CLI's help, in [ACP servers](#acp-servers); no check.

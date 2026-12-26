@@ -436,7 +436,7 @@ pub fn read(
         request.cwd.as_deref(),
     )
     .map_err(|error| ReadRefusal::of(&error))?;
-    if !crate::label_owner::same_read(&path, &before, &after, stamp.as_deref()) {
+    if !crate::label_owner::same_read(request.agent, &path, &before, &after, stamp.as_deref()) {
         return Err("label_session_read_changed".into());
     }
     let mut events = Vec::with_capacity(parsed.events.len());

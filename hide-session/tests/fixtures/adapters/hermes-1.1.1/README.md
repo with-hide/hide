@@ -1,6 +1,6 @@
 # Hermes Agent 1.1.1 samples
 
-Rows of `state.db` (schema version 35) that a real Hermes Agent 1.1.1 wrote on macOS on 2026-12-26, in a home of its own and against a stand-in model provider, read by `tests/it/hermes.rs` and by the unit tests of `src/hermes.rs`.
+Rows of `state.db` (schema version 35) that a real Hermes Agent 1.1.1 (build `canary.20261224T205128Z-v1.1.1`, commit `4f19896848`) wrote on macOS on 2026-12-26, in a home of its own and against a stand-in model provider, read by `tests/it/hermes.rs` and by the unit tests of `src/hermes.rs`.
 The conversation is invented, and the test's expected values are what these rows say, read by eye.
 
 | File | What was played |

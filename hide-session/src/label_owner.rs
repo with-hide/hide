@@ -304,13 +304,14 @@ pub fn read_session_file<T, E: From<ReadRefusal>>(
         Some(&expected.cwd),
     )
     .map_err(|error| ReadRefusal::of(&error))?;
-    if !same_read(path, &before, &after, stamp.as_deref()) {
+    if !same_read(agent, path, &before, &after, stamp.as_deref()) {
         return Err(ReadRefusal::from("label_session_read_changed").into());
     }
     Ok(result)
 }
 
 pub(crate) fn same_read(
+    agent: Agent,
     path: &Path,
     before: &ConfirmedLabelSession,
     after: &ConfirmedLabelSession,
@@ -322,7 +323,7 @@ pub(crate) fn same_read(
         && (after.bytes != before.bytes
             // Hermes's proof is read from the session's own row, so its
             // incarnation and reach say what a stamp says of a file.
-            || crate::hermes::split(path).is_some_and(|(store, _)| store.is_file())
+            || agent == Agent::Hermes
             || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp)))
 }
 

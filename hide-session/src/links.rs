@@ -876,18 +876,11 @@ pub fn candidates(
             // The conversations folder's own entries, each taken as its
             // transcript (`antigravity::listed`).
             crate::Agent::Antigravity => 0,
-            // Its database lists its own sessions.
-            crate::Agent::Hermes => {
-                for (_, root) in accounts.roots(agent) {
-                    found.extend(crate::hermes::candidates(
-                        &root.place,
-                        window.since,
-                        window.until,
-                        CANDIDATE_LIMIT,
-                    )?);
-                }
-                continue;
-            }
+            // Its sessions are rows of one database, whose refusal must not
+            // end this listing of every agent's: they are listed with the
+            // change that lists Hermes among the agents (`declarations::HERMES`),
+            // and until then no listing reaches here. A named one is read.
+            crate::Agent::Hermes => continue,
             // Its history has no link reader (`ReaderFeature::Links`).
             crate::Agent::Cursor => continue,
         };
@@ -1072,7 +1065,13 @@ fn read_one(accounts: &Accounts, request: &ReadRequest) -> ReadAnswer {
                     header.cwd.to_str(),
                 );
                 if !after.is_ok_and(|after| {
-                    crate::label_owner::same_read(&path, &before, &after, stamp.as_deref())
+                    crate::label_owner::same_read(
+                        request.agent,
+                        &path,
+                        &before,
+                        &after,
+                        stamp.as_deref(),
+                    )
                 }) {
                     answer.error = Some("label_session_read_changed".to_owned());
                     return answer;

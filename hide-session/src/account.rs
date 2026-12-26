@@ -33,8 +33,8 @@ fn adapter(agent: Agent) -> Option<&'static hide_agent_adapter::AgentAdapter> {
     Some(agent.adapter()).filter(|row| row.account_rule().is_some())
 }
 
-/// Where one account keeps one agent's sessions: `place`, a folder below
-/// `anchor`, the folder a reader proves the path down from with no link in
+/// Where one account keeps one agent's sessions: `place`, a folder (Hermes's
+/// one database) below `anchor`, the folder a reader proves the path down from with no link in
 /// between: the home, or the account folder a profile names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Root {
