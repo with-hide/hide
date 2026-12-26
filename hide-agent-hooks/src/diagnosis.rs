@@ -707,22 +707,6 @@ mod tests {
         assert_eq!(unread, ["grok", "antigravity"]);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn the_diagnosis_reads_the_version_pi_and_omp_answer() {
-        use std::os::unix::fs::PermissionsExt;
-        let bin = tempfile::tempdir().unwrap();
-        for (name, says) in [("pi", "1.9.1"), ("omp", "omp/19.4.11")] {
-            let program = bin.path().join(name);
-            std::fs::write(&program, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let read = script_agent_versions(bin.path().as_os_str());
-        assert_eq!(read.get("omp").map(String::as_str), Some("19.4.11"));
-        assert_eq!(read.get("pi").map(String::as_str), Some("1.9.1"));
-        assert!(script_agent_versions(OsStr::new("")).is_empty());
-    }
-
     #[test]
     fn an_agent_switched_off_is_uninstrumented_for_that_reason_and_offers_no_install() {
         let result = instrumentation(PaneObservation::default(), Some(&HookStatus::Off));

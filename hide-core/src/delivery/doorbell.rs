@@ -2765,7 +2765,6 @@ pub(crate) mod tests {
         answers: false,
     };
 
-    /// A pane at rest: idle for a minute, last keys and submit a minute ago.
     thread_local! {
         /// The kind this thread's test reads as one no bell rings for, which no
         /// agent Hide starts is.
@@ -2773,6 +2772,7 @@ pub(crate) mod tests {
             const { std::cell::Cell::new(None) };
     }
 
+    /// A pane at rest: idle for a minute, last keys and submit a minute ago.
     fn at_rest(kind: &str) -> Observation {
         Observation {
             actor: Actor {
