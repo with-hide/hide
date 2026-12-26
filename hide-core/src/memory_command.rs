@@ -998,12 +998,13 @@ fn card(item: &MemoryItem, owner: Option<&str>) -> Value {
 /// The most conversations a card names as where it was said.
 const SAID_IN_LIMIT: usize = 3;
 
-/// The conversations a card comes from, so an agent can read the words
-/// behind it with `hide session read <session> --at <at_unix_ms>`: one row a
-/// session with its newest source, the operator's before an agent's and the
-/// newest first, at most [`SAID_IN_LIMIT`]. Only a session `opens` says that
-/// command reads has a row, since an agent runtime deletes its old session
-/// files; `sessions` counts them all. A card added by hand has none.
+/// The conversations a card comes from: one row a session with its newest
+/// source, the operator's before an agent's and the newest first, at most
+/// [`SAID_IN_LIMIT`]. A row carries the operator's words Memory kept
+/// (`words`) and whether `hide session read <session> --at <at_unix_ms>`
+/// still `opens` them; a session with neither, which an agent runtime
+/// deleted before Memory kept words, is only counted (`sessions`). A card
+/// added by hand has none.
 fn said_in(
     sources: &[hide_memory::MemorySource],
     opens: impl Fn(&hide_memory::MemorySource) -> bool,
@@ -1019,17 +1020,21 @@ fn said_in(
         "sessions": rows.len(),
         "newest": rows
             .iter()
-            .filter_map(|source| Some((source, source.at_unix_ms?)))
-            .filter(|(source, _)| opens(source))
-            .take(SAID_IN_LIMIT)
-            .map(|(source, at_unix_ms)| {
-                json!({
-                    "agent": source.provider,
-                    "session_id": source.session_id,
-                    "at_unix_ms": at_unix_ms,
-                    "operator": source.human,
+            .filter_map(|source| {
+                let at_unix_ms = source.at_unix_ms?;
+                let opens = opens(source);
+                (opens || source.quote.is_some()).then(|| {
+                    json!({
+                        "agent": source.provider,
+                        "session_id": source.session_id,
+                        "at_unix_ms": at_unix_ms,
+                        "operator": source.human,
+                        "words": source.quote.as_deref().map(hide_memory::escape_markup),
+                        "opens": opens,
+                    })
                 })
             })
+            .take(SAID_IN_LIMIT)
             .collect::<Vec<_>>(),
     })
 }
@@ -2058,7 +2063,11 @@ mod tests {
             .unwrap()
             .unwrap()
             .id;
-        let said = |session: &str, provider: &str, human: bool, times: &[(u64, u64)]| {
+        let said_in_words = |session: &str,
+                             provider: &str,
+                             human: bool,
+                             times: &[(u64, u64)],
+                             words: Option<&str>| {
             let offsets = times.iter().map(|(offset, _)| *offset).collect::<Vec<_>>();
             fixture
                 .store()
@@ -2082,7 +2091,16 @@ mod tests {
                         human_offsets: if human { offsets.clone() } else { vec![] },
                         source_offsets: offsets,
                         source_times: times.iter().copied().collect(),
-                        source_words: Default::default(),
+                        source_words: words
+                            .map(|words| {
+                                let words = hide_memory::SourceWords {
+                                    digest: hide_memory::words_digest(words),
+                                    quote: Some(words.to_owned()),
+                                };
+                                (times[0].0, words)
+                            })
+                            .into_iter()
+                            .collect(),
                         cited_paths: vec![],
                         relation: CandidateRelation::Same {
                             target_id: target_id.clone(),
@@ -2090,6 +2108,9 @@ mod tests {
                     }],
                 )
                 .unwrap();
+        };
+        let said = |session: &str, provider: &str, human: bool, times: &[(u64, u64)]| {
+            said_in_words(session, provider, human, times, None)
         };
         // The session record beside the Memory store: `gone` was said last,
         // and its file is no longer known.
@@ -2131,6 +2152,7 @@ mod tests {
         let row = |agent: &str, session: &str, at: u64, operator: bool| {
             json!({
                 "agent": agent, "session_id": session, "at_unix_ms": at, "operator": operator,
+                "words": null, "opens": true,
             })
         };
         assert_eq!(
@@ -2149,6 +2171,21 @@ mod tests {
         assert_eq!(answer["sessions"], 6, "the ones left out are counted");
         assert_eq!(answer["newest"].as_array().unwrap().len(), SAID_IN_LIMIT);
         assert_eq!(answer["newest"][0]["session_id"], "newest");
+        // Words Memory kept outlive the session they were said in.
+        said_in_words(
+            "deleted",
+            "claude",
+            true,
+            &[(3, 9_000)],
+            Some("Only <b>this</b> once"),
+        );
+        assert_eq!(
+            shown()["newest"][0],
+            json!({
+                "agent": "claude", "session_id": "deleted", "at_unix_ms": 9_000, "operator": true,
+                "words": "Only \\u003cb\\u003ethis\\u003c/b\\u003e once", "opens": false,
+            })
+        );
     }
 
     #[test]

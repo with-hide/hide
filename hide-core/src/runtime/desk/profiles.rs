@@ -23,6 +23,7 @@ use hide_node_link::profiles::ProfileLogin;
 use crate::model::{DeskAgentProfileSnapshot, DeskProfileRefusal, ProfileSnapshot};
 
 use super::super::Runtime;
+use super::super::agent_catalog::{default_efforts, read_for};
 
 impl Runtime {
     /// The profiles of `agent` this machine lists besides its built-in one,
@@ -37,16 +38,24 @@ impl Runtime {
         if profiles.state == crate::model::ProfilesState::Unsupported {
             return Some(Vec::new());
         }
+        let provider = self.catalog_provider(agent.definition_id());
         let listed = profiles
             .profiles
             .iter()
             .filter(|profile| profile.kind == agent.definition_id())
-            .map(|profile| DeskAgentProfileSnapshot {
-                signed_in: profile.login == Some(ProfileLogin::SignedIn),
-                id: profile.id.clone(),
-                name: profile.name.clone(),
-                refused: refusal(agent, profile),
-                login_blocked: false,
+            .map(|profile| {
+                let read = provider.and_then(|row| read_for(row, &profile.id, profile.version));
+                DeskAgentProfileSnapshot {
+                    signed_in: profile.login == Some(ProfileLogin::SignedIn),
+                    id: profile.id.clone(),
+                    name: profile.name.clone(),
+                    refused: refusal(agent, profile),
+                    login_blocked: false,
+                    cli_default_model: read.and_then(|read| read.cli_default_model.clone()),
+                    default_efforts: read
+                        .map(|read| default_efforts(&read.model_efforts))
+                        .unwrap_or_default(),
+                }
             })
             .collect();
         Some(listed)
@@ -232,6 +241,73 @@ pub(in crate::runtime::desk) mod tests {
             .find(|row| row.id == id)
             .unwrap_or_else(|| panic!("{agent:?} lists no {id}"))
             .refused
+    }
+
+    /// A box on another profile marks what that profile's own account runs
+    /// by default. No screen asks for it: the core reads the list of a
+    /// profile it has not read, and again once the profile was edited.
+    #[test]
+    fn a_profile_s_own_default_is_read_unasked_and_again_after_an_edit() {
+        use crate::model::{BackgroundAiModelEfforts, BackgroundAiProfileModels};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        let agents: Vec<_> = hide_ai::PROVIDERS
+            .iter()
+            .map(|provider| (provider.agent(), "ready", true))
+            .collect();
+        runtime.ingest_background_ai(super::super::tests::read(&agents));
+        assert!(!runtime.ai_request().observing, "every list was read");
+
+        let work = profile(AdapterId::CLAUDE, "p-work", "work");
+        listed(&mut runtime, vec![work.clone()]);
+        assert!(runtime.ai_request().observing, "a new profile's was not");
+        let mut said = super::super::tests::read(&agents);
+        said.providers
+            .iter_mut()
+            .find(|row| row.agent == "claude-code")
+            .unwrap()
+            .profile_models = vec![BackgroundAiProfileModels {
+            profile: "p-work".into(),
+            version: 1,
+            models: vec!["opus".into(), "sonnet".into()],
+            cli_default_model: Some("sonnet".into()),
+            model_efforts: [(
+                "sonnet".to_owned(),
+                BackgroundAiModelEfforts {
+                    default: Some("high".into()),
+                    takes: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        }];
+        runtime.ingest_background_ai(said);
+        assert!(!runtime.ai_request().observing, "read once");
+        let default_of = |runtime: &Runtime| {
+            let desk = runtime.snapshot.desk.as_ref().unwrap();
+            let claude = desk.agents.iter().find(|row| row.id == AdapterId::CLAUDE);
+            let work = &claude.unwrap().profiles.as_ref().unwrap()[0];
+            (
+                work.cli_default_model.clone(),
+                work.default_efforts.get("sonnet").cloned(),
+            )
+        };
+        assert_eq!(
+            default_of(&runtime),
+            (Some("sonnet".to_owned()), Some("high".to_owned()))
+        );
+
+        listed(&mut runtime, vec![ListedProfile { version: 2, ..work }]);
+        assert!(
+            runtime.ai_request().observing,
+            "an edited one is read again"
+        );
+        assert_eq!(
+            default_of(&runtime),
+            (None, None),
+            "what it said before the edit is not its default"
+        );
     }
 
     /// with-hide/hide#3823, review round 1 (1): what the session a thread
