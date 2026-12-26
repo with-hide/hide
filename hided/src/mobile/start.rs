@@ -77,7 +77,7 @@ pub struct Target {
     /// lists none, when the sheet shows no account's usage, as the desktop's
     /// start menu does not.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub profiles: Option<BTreeMap<&'static str, String>>,
+    pub profiles: Option<BTreeMap<String, String>>,
 }
 
 /// Where a target id leads, kept on the Mac.
@@ -213,6 +213,18 @@ impl Catalog {
                 // takes no effort at its start.
                 "efforts": adapter.map_or(&[][..], |adapter| adapter.efforts()),
             }));
+        }
+        // A copy the definition folder adds takes its base's efforts; its
+        // models are its own profile's list (`agent_lists`).
+        for copy in array_of(rest.pointer("/status/agent_definitions/copies")) {
+            let id = str_of(copy, "id");
+            if str_of(copy, "start") == "starts"
+                && let Some(base) = hide_agent_adapter::adapter(str_of(copy, "based_on"))
+            {
+                catalog
+                    .kinds
+                    .push(json!({"id": id, "models": [], "efforts": base.efforts()}));
+            }
         }
         catalog
     }
@@ -366,14 +378,21 @@ fn agent_lists(rest: &Value, devices: &[Value], node: &str, targets: &[Target]) 
             }
             let adapter = hide_agent_adapter::adapter(str_of(row, "agent"))?;
             let kind = hide_agent_adapter::start_kind(adapter.engine_kind)?;
-            let used: HashSet<&str> = there
-                .filter_map(|target| target.profiles.as_ref()?.get(kind))
-                .map(String::as_str)
-                .collect();
             let listed = devices
                 .iter()
                 .find(|device| str_of(device, "id") == machine)
                 .and_then(|device| device.pointer("/kit/profiles/profiles"));
+            // The profile a start of this agent takes there, and each copy's
+            // own: a name no agent of its own is a copy's.
+            let used: HashSet<&str> = there
+                .filter_map(|target| target.profiles.as_ref())
+                .flat_map(|profiles| {
+                    profiles.iter().filter(|(of, _)| {
+                        **of == kind || hide_agent_adapter::builtin_adapter(of).is_none()
+                    })
+                })
+                .map(|(_, name)| name.as_str())
+                .collect();
             let profiles: Vec<Value> = array_of(row.get("profile_models"))
                 .iter()
                 .filter_map(|read| {
@@ -401,12 +420,13 @@ fn agent_lists(rest: &Value, devices: &[Value], node: &str, targets: &[Target]) 
 /// The profile a start of each kind in the project `workspace` runs with, by
 /// name: the core's own choice (`status.start_profiles`), which such a start
 /// takes since it names none, for that project on `device`. `None` while
-/// `device` lists no profile.
+/// `device` lists no profile. A copy `device` starts is listed with it, by its
+/// own name: a machine that does not name it does not have it.
 fn profile_names(
     rest: &Value,
     device: Option<&Value>,
     workspace: &str,
-) -> Option<BTreeMap<&'static str, String>> {
+) -> Option<BTreeMap<String, String>> {
     let listed = array_of(device.and_then(|device| device.pointer("/kit/profiles/profiles")));
     if listed.is_empty() {
         return None;
@@ -424,9 +444,21 @@ fn profile_names(
         let profile = listed
             .iter()
             .find(|profile| str_of(profile, "id") == id && str_of(profile, "kind") == agent)?;
-        Some((kind, str_of(profile, "name").to_owned()))
+        Some((kind.to_owned(), str_of(profile, "name").to_owned()))
     };
-    Some(KINDS.into_iter().filter_map(name).collect())
+    let copies = listed
+        .iter()
+        .filter(|profile| {
+            hide_agent_adapter::builtin_adapter(str_of(profile, "kind")).is_none()
+                && profile["startable"] == true
+        })
+        .map(|profile| {
+            (
+                str_of(profile, "kind").to_owned(),
+                str_of(profile, "name").to_owned(),
+            )
+        });
+    Some(KINDS.into_iter().filter_map(name).chain(copies).collect())
 }
 
 /// How the core answered one start request.
@@ -1234,6 +1266,38 @@ mod tests {
         value["navigator"]["devices"][0]["kit"]["profiles"]["profiles"][0]["version"] = json!(4);
         let edited = Catalog::of(&value, "local").frame();
         assert_eq!(edited["agents"][0]["profile_models"], json!([]));
+    }
+
+    /// A copy the core's definition folder adds is one more kind, with the
+    /// copied agent's efforts, offered on the targets whose machine has it,
+    /// by its name there, and its models are the ones read in its own folder;
+    /// a copy Hide does not start is no kind.
+    #[test]
+    fn a_copy_is_a_kind_of_its_own_on_the_machines_that_have_it() {
+        let mut value = rest();
+        value["status"]["agent_definitions"] = json!({"copies": [
+            {"id": "mine", "name": "Mine", "based_on": "claude-code", "start": "starts"},
+            {"id": "plain", "name": "Plain", "based_on": "claude-code", "start": "no_folder"},
+        ]});
+        value["navigator"]["devices"][0]["kit"] = json!({"profiles": {
+            "state": "listed", "defaults": {},
+            "profiles": [{"id": "file-mine", "kind": "mine", "name": "Mine", "version": 5, "startable": true}],
+        }});
+        value["navigator"]["devices"][1]["kit"] =
+            json!({"profiles": {"state": "listed", "defaults": {}, "profiles": []}});
+        value["status"]["background_ai"]["providers"][0]["profile_models"] =
+            json!([{"profile": "file-mine", "version": 5, "models": ["own"]}]);
+        let frame = Catalog::of(&value, "local").frame();
+        let kinds = frame["kinds"].as_array().unwrap();
+        let mine = kinds.iter().find(|kind| kind["id"] == "mine").unwrap();
+        assert_eq!(mine["efforts"], kinds[0]["efforts"]);
+        assert!(!kinds.iter().any(|kind| kind["id"] == "plain"), "{frame}");
+        assert_eq!(frame["targets"][0]["profiles"], json!({"mine": "Mine"}));
+        assert!(frame["targets"][3].get("profiles").is_none());
+        assert_eq!(
+            frame["agents"][0]["profile_models"],
+            json!([{"profile": "Mine", "models": ["own"]}])
+        );
     }
 
     fn request<'a>(target: &'a str, model: Option<&'a str>) -> Request<'a> {

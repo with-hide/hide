@@ -2294,7 +2294,7 @@ mod tests {
         let mut target = hide_kit::kept_elsewhere_target(home.path(), Default::default());
         target.profiles = Some(hide_kit::ProfileSource::fixed(hide_kit::KitProfiles {
             live: vec![work.clone(), unmade.clone()],
-            going: Vec::new(),
+            ..Default::default()
         }));
         let listed = |profile: &hide_agent_adapter::Profile| {
             let Some(hide_agent_adapter::AccountRef::Folder(folder)) = &profile.account else {

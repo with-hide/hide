@@ -472,7 +472,22 @@ impl Detection {
     /// Whether the program `name` is found on the search the agents were
     /// looked for on.
     pub(crate) fn finds(&self, name: &str) -> bool {
-        Program::find(&self.search, name).is_some()
+        self.find(name).is_some()
+    }
+
+    /// The program `name` on that search.
+    pub(crate) fn find(&self, name: &str) -> Option<Program> {
+        Program::find(&self.search, name)
+    }
+
+    /// This search with no agent's program on it: what an account is judged
+    /// by whose program is not the agent's own, so the agent's installed
+    /// version says nothing of it ([`too_old`]).
+    pub(crate) fn of_another_program(&self) -> Self {
+        Self {
+            rows: Vec::new(),
+            search: self.search.clone(),
+        }
     }
 
     /// Whether the agent is installed here: one of its programs is found.

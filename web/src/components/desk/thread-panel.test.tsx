@@ -20,6 +20,7 @@ import { useUiStore } from "../../ui";
 import { configureVoice, receiveVoiceFrame, useVoiceStore } from "../../voice/dictation";
 import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
+import { setAgentCopies } from "../../agentAdapters";
 import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
 import { ROW_FACE, ThreadAsks } from "./thread-asks";
@@ -142,6 +143,27 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { hande
   const enter = (composing = false) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: composing })); });
   return { actions, container, root, box, type, enter, redraw, answered };
 }
+
+it("names a copy a definition file starts by its own name under the box, with the models of its own account (mission-187)", async () => {
+  setAgentCopies([{ id: "mine", name: "Mine", based_on: "pi", start: "starts" }]);
+  try {
+    const profiles = { version: 1, support: "listed", defaults: {}, profiles: [{ id: "file-mine", kind: "mine", name: "Mine", version: 7 }] };
+    useShellStore.setState({
+      rest: {
+        navigator: { devices: [{ id: "mac", kind: "local", kit: { profiles } }] },
+        status: { background_ai: { providers: [{ agent: "pi", state: "ready", models: ["base"], profile_models: [{ profile: "file-mine", version: 7, models: ["own-model"] }] }] } },
+      } as unknown as SnapshotRest,
+    });
+    const { container } = await mount();
+    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] }, agents: [{ pane_id: "w1:p2", device_id: "mac", agent_kind: "mine", state: { working: false, asking: false } } as AgentRow] }));
+    expect(container.querySelector('[data-session-bar="agent"]')!.textContent).toBe("Mine");
+    await act(async () => container.querySelector<HTMLElement>('[data-session-bar="model"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(document.body.textContent).toContain("own-model");
+    expect(document.body.textContent).not.toContain("base");
+  } finally {
+    setAgentCopies(undefined);
+  }
+});
 
 it("opens its pane's thread while shown, draws what the core read, and closes it after", async () => {
   const { actions, container, root } = await mount();

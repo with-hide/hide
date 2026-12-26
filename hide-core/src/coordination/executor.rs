@@ -1648,6 +1648,12 @@ fn spawn(
     {
         *machine = None;
     }
+    // One spelling of a copy too: every later check compares its id.
+    if let Command::Spawn { kind, .. } = &mut command
+        && let Some((id, _)) = hide_agent_adapter::started_copy(kind)
+    {
+        *kind = id;
+    }
     // The caller waits this long for the answer, besides the hook's wait
     // below; the new shell's wait and every wait after the start (the agent
     // taking input, its session) end inside it, so a stopped shell or a slow

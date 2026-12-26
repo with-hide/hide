@@ -125,7 +125,12 @@ function profileItem(row: AiProvider, profile: string, lists: ProfileLists, miss
 
 /** Every item on every machine's row: each agent's built-in default first, then its profiles in the machine's order. */
 export function aiItems(ai: BackgroundAi, lists: ProfileLists): AiItem[] {
-  return ai.providers.flatMap((row) => [builtIn(row), ...(row.profile_models ?? []).map((entry) => profileItem(row, entry.profile, lists))]);
+  // A copy's own profile is read beside its base's for its start menu, and is no agent Hide AI asks.
+  const copied = (row: AiProvider, id: string) => {
+    const kind = lists(row.device_id ?? null)?.profiles.find((profile) => profile.id === id)?.kind;
+    return kind !== undefined && kind !== row.agent;
+  };
+  return ai.providers.flatMap((row) => [builtIn(row), ...(row.profile_models ?? []).filter((entry) => !copied(row, entry.profile)).map((entry) => profileItem(row, entry.profile, lists))]);
 }
 
 /** The order: Runs on (null before one is chosen), then the fallback list, each with the machine it runs on. */

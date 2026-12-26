@@ -71,7 +71,11 @@ impl LaunchProfile {
 /// after its agent (`Claude · work`): `hide agent list`, `show` and the start
 /// line say it so; a row carries the name alone, for the mark beside its logo.
 pub(crate) fn shown(kind: &str, name: &str) -> String {
-    format!("{} · {name}", label(kind))
+    match hide_agent_adapter::copy_name(kind) {
+        // A copy's one profile is the copy itself.
+        Some(copy) if copy == name => copy,
+        _ => format!("{} · {name}", label(kind)),
+    }
 }
 
 /// What a start asks for before its machine is asked: the agent and the
@@ -91,8 +95,22 @@ pub(crate) struct Request {
 impl Request {
     /// A start of `kind` with the profile `profile`, by id with its name;
     /// `None`, or the built-in default's id, for the built-in default.
+    ///
+    /// A copy the operator's definition folder gives a folder of its own has
+    /// one way to run, its own profile (`hide_agent_adapter::started_copy`),
+    /// so every start of it names that one; and a profile that is a copy's
+    /// starts the copy, whichever agent the session it holds was listed under.
     pub(crate) fn new(kind: &str, profile: Option<(ProfileId, String)>) -> Self {
-        let profile = profile.filter(|(id, _)| !id.is_default());
+        let (copy, profile) = match hide_agent_adapter::started_copy(kind) {
+            Some((copy, own)) => (Some(copy), Some(own)),
+            None => (
+                profile
+                    .as_ref()
+                    .and_then(|(id, _)| id.copy().map(str::to_owned)),
+                profile.filter(|(id, _)| !id.is_default()),
+            ),
+        };
+        let kind = copy.as_deref().unwrap_or(kind);
         Self {
             target: LaunchTarget {
                 kind: kind.to_owned(),
@@ -429,6 +447,16 @@ fn profile_start(
 ) -> Result<ProfileStart, Refusal> {
     let agent = label(kind);
     let refused = |code, detail: String| Refusal { code, detail };
+    // A session of a copy whose file only its machine holds, or none does any
+    // more: with no file here nothing says how the copy is started.
+    if id.copy().is_some() && hide_agent_adapter::started_copy(kind).is_none() {
+        return Err(refused(
+            PROFILE_GONE,
+            format!(
+                "{name} was not started: this computer has no file for it in ~/.hide/agents; put the file there and start it again"
+            ),
+        ));
+    }
     let node = node.ok_or_else(|| {
         refused(
             PROFILE_UNANSWERED,
@@ -440,13 +468,20 @@ fn profile_start(
     let answer = crate::node_access::call_as::<ProfileLaunch>(
         node,
         hide_node_link::protocol::Call::ProfileLaunch {
-            kind: kind.to_owned(),
+            // The node keeps a copy's profile under the agent it copies.
+            kind: hide_agent_adapter::runtime_kind(kind).to_owned(),
             profile: id.clone(),
         },
         timeout,
     );
     match answer {
         Ok(ProfileLaunch::Ready(start)) => Ok(start),
+        Ok(ProfileLaunch::Gone) if id.copy().is_some() => Err(refused(
+            PROFILE_GONE,
+            format!(
+                "{agent} was not started: the machine that runs its pane has no file for it in ~/.hide/agents; put the file there and start it again"
+            ),
+        )),
         Ok(ProfileLaunch::Gone) => Err(refused(
             PROFILE_GONE,
             format!(

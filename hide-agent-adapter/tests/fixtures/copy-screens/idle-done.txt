@@ -1,0 +1,34 @@
+
+ Cache hit 20.0%, 0.0s
+
+
+ HOLD 6 please
+
+
+ REPLY to: HOLD 6 please
+
+ Cache hit 20.0%, 0.0s
+
+
+ CALL eval {"language":"js","summary":"s","code":"await tool.bash({command:sleep 4})"}
+
+
+
+ ╶─ ✓ s · eval js (bun 1.5.0, ~/.omo/binary-runtime/5.1.193/omo) done · 1 call · 0.23 calls/s · 4s
+
+   $ sleep 4
+   ✓ 4s
+
+
+ REPLY to: "summary":"s","code":"await tool.bash({command:sleep 4})"}
+
+ Cache hit 20.0%, 0.0s
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work • main • CH20.0% • $0.000+? • 1.1K/128K (0.8%) (auto)                               omo-model
+(😺 OmO Native by Q Kim) done
+
+
+

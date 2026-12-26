@@ -4877,7 +4877,7 @@ fn resume_arguments(conversation: &Conversation) -> Option<Vec<String>> {
     if !hide_session::valid_native_id(&conversation.id) {
         return None;
     }
-    let start = hide_agent_adapter::builtin_adapter(&conversation.kind)?.start?;
+    let start = hide_agent_adapter::start_adapter(&conversation.kind)?.start?;
     Some(start.resume_arguments(&conversation.id))
 }
 

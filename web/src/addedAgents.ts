@@ -5,12 +5,14 @@
 import type { TFunction } from "i18next";
 import { useMemo } from "react";
 import { useInterfaceTranslation } from "./i18n/client";
-import type { AddedAgent, AgentDefinitions } from "./snapshot";
+import { agentProductName } from "./agentAdapters";
+import { kitWhyText } from "./kitWhy";
+import type { AddedAgent, AgentCopy, AgentDefinitions, MachineAgentProfiles } from "./snapshot";
 import { useShellStore } from "./store";
 
 /** One row of the 직접 추가 group: an agent a file adds, or a file Hide left out, in the same shape. */
 export type AddedRow =
-  | { kind: "agent"; agent: AddedAgent; state: AddedState }
+  | { kind: "agent"; agent: AddedAgent; state: AddedState; /** What keeps Hide from starting a copy, or from talking to one it starts; null with nothing to say. */ start: string | null }
   | { kind: "left_out"; file: string; path: string | null; reason: string };
 
 /**
@@ -42,11 +44,25 @@ export function addedState(agent: AddedAgent, t: TFunction<"translation">): Adde
   }
 }
 
-/** The group's rows: each agent in the catalog's order, then each file Hide left out. */
-export function addedRows(definitions: AgentDefinitions | null | undefined, t: TFunction<"translation">): AddedRow[] {
+/**
+ * What a copy's row says of its start: why Hide only recognizes it, with what its file would add, or, for one Hide starts, why
+ * its hook is not in its folder yet (its program is not on this machine, or has not made the folder). Null for a copy that is
+ * ready and for an agent that is no copy.
+ */
+function copyStart(copy: AgentCopy | undefined, profiles: MachineAgentProfiles | null, t: TFunction<"translation">): string | null {
+  if (!copy) return null;
+  const base = agentProductName(copy.based_on);
+  if (copy.start === "no_folder") return t("agents.added.copy.no_folder", { base });
+  if (copy.start === "base_unsupported") return t("agents.added.copy.base_unsupported", { base });
+  const hook = profiles?.profiles.find((profile) => profile.kind === copy.id)?.hook;
+  return hook && hook.state !== "installed" ? kitWhyText(hook.why, t) : null;
+}
+
+/** The group's rows: each agent in the catalog's order, then each file Hide left out; `profiles` is the core's machine's list, which holds each copy it starts. */
+export function addedRows(definitions: AgentDefinitions | null | undefined, profiles: MachineAgentProfiles | null, t: TFunction<"translation">): AddedRow[] {
   if (!definitions) return [];
   return [
-    ...(definitions.added ?? []).map((agent): AddedRow => ({ kind: "agent", agent, state: addedState(agent, t) })),
+    ...(definitions.added ?? []).map((agent): AddedRow => ({ kind: "agent", agent, state: addedState(agent, t), start: copyStart(definitions.copies?.find((copy) => copy.id === agent.id), profiles, t) })),
     ...definitions.rejected.map((rejected): AddedRow => ({ kind: "left_out", file: rejected.file, path: rejected.path ?? null, reason: rejected.reason })),
   ];
 }

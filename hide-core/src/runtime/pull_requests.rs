@@ -854,7 +854,7 @@ impl Runtime {
             );
             return true;
         };
-        payload.provider = provider.to_owned();
+        payload.provider = provider;
         let (machine, workspace, pull_request) =
             match self.open_pull_request(&payload.workspace_id, payload.pr_number) {
                 Ok(target) => target,

@@ -5,7 +5,7 @@
 
 import type { TFunction } from "i18next";
 import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
-import { PROVIDER_KINDS, catalogFor, takesModel, type AgentKind, type ModelCatalog, type ProfileItem, type ProviderKind } from "./agentPicker";
+import { PROVIDER_KINDS, catalogFor, startKinds, takesModel, type AgentKind, type ModelCatalog, type ProfileItem, type ProviderKind } from "./agentPicker";
 import type { AgentProfilesView, ProfileAccountWay, ProfileDraft, ProfileInstall, ProfileRefusal, ProfileView, ProfilesMachine, ProjectProfileChoice } from "./components/agent-profiles";
 import type { AgentUsage, LimitCell } from "./generated/hided-ws";
 import { catalogWorkspaces, localDeviceId, type AgentProfileAnswer, type AgentProfileWire, type Device, type MachineAgentProfiles, type SnapshotRest } from "./snapshot";
@@ -263,8 +263,23 @@ export function missingItemName(t: TFunction<"translation">, agentLabel: string)
 /** One item of an agent's list on a machine (D-01): `profile` is its id, `default` for the built-in one, and `name` the profile's name, null for the built-in one. */
 export type AgentItem = { kind: ProviderKind; profile: string; name: string | null };
 
-/** The items of `kind` in a machine's profile list: the built-in one first, then the profiles it holds, in order; the built-in one alone where there is no list. */
+/**
+ * The one profile the copy `kind` runs as on a machine: the machine lists it while its own agent folder holds the copy's file,
+ * and it is the copy itself, never a profile of the agent it copies. Null for a built-in agent, and where the machine lists none.
+ */
+function copyProfile(listed: MachineAgentProfiles | null, kind: string): AgentProfileWire | null {
+  return (builtinAgentAdapter(kind) ? null : listed?.profiles.find((profile) => profile.kind === kind)) ?? null;
+}
+
+/**
+ * The items of `kind` in a machine's profile list: the built-in one first, then the profiles it holds, in order; the built-in one
+ * alone where there is no list. A copy is one item, named as itself, on a machine that has it.
+ */
 function itemsOf(listed: MachineAgentProfiles | null, kind: ProviderKind): AgentItem[] {
+  if (!builtinAgentAdapter(kind)) {
+    const own = copyProfile(listed, kind);
+    return own ? [{ kind, profile: own.id, name: null }] : [];
+  }
   const adapter = agentAdapter(kind);
   const view = adapter && listed ? agentProfilesView(listed, adapter.id, adapter.label) : null;
   if (!view) return [{ kind, profile: BUILT_IN_PROFILE, name: null }];
@@ -306,7 +321,7 @@ export function startItems(rest: SnapshotRest | null, deviceId: string, usage: {
   const note: StartItemsNote | null = !connected ? "offline" : remote && kept === null ? "unsupported" : null;
   // The usage read is this machine's alone: a device's items have no figure.
   const own = usage?.nodes[0]?.node === deviceId ? usage : null;
-  const items = PROVIDER_KINDS.flatMap((kind): StartItem[] => {
+  const items = startKinds().flatMap((kind): StartItem[] => {
     const row = own ? ownAgentUsage(own, kind) : null;
     return itemsOf(listed, kind).map((item) => ({
       ...item,
@@ -325,7 +340,9 @@ export function profileItem(items: readonly StartItem[], kind: string, profile: 
 
 /** The profile a start of `kind` in the project `workspaceId` preselects: the core's one answer (D-03), `default` where it gave none. */
 export function preselectedProfile(rest: SnapshotRest | null, deviceId: string, workspaceId: string, kind: string): string {
-  const adapter = agentAdapter(kind);
+  const own = copyProfile(listedProfiles(rest?.navigator?.devices?.find((row) => row.id === deviceId)), kind);
+  if (own) return own.id;
+  const adapter = builtinAgentAdapter(kind);
   const selection = rest?.status?.start_profiles?.[workspaceId];
   return (adapter && selection?.device_id === deviceId ? selection.profiles[adapter.id] : undefined) ?? BUILT_IN_PROFILE;
 }
@@ -339,7 +356,7 @@ export function preselectedProfile(rest: SnapshotRest | null, deviceId: string, 
 export function startCatalog(rest: SnapshotRest | null, kind: AgentKind, place: { deviceId: string; workspaceId: string }, profile = preselectedProfile(rest, place.deviceId, place.workspaceId, kind)): ModelCatalog | null {
   if (kind === "terminal" || !takesModel(kind)) return null;
   const listed = listedProfiles(rest?.navigator?.devices?.find((row) => row.id === place.deviceId));
-  const row = listed?.profiles.find((one) => one.id === profile);
+  const row = copyProfile(listed, kind) ?? listed?.profiles.find((one) => one.id === profile);
   return catalogFor(rest?.status?.background_ai, kind, row ? { id: row.id, version: row.version } : null, place.deviceId === localDeviceId(rest) ? null : place.deviceId);
 }
 

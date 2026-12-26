@@ -149,6 +149,10 @@ export type AgentStatusCode =
   | "unfinished"
   | "stopped"
   | "attached";
+/**
+ * Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`]).
+ */
+export type CopyStart = "starts" | "no_folder" | "base_unsupported";
 export type Cause =
   ("parent_blocked" | "draft" | "child_blocked" | "observer_unconfirmed") | "input_unconfirmed" | "human_turn";
 /**
@@ -3836,6 +3840,7 @@ export interface SnapshotTypes {
   CopiedSettings?: CopiedSettings;
   CopiedSleepAfter?: CopiedSleepAfter;
   CopiedStoreItem?: CopiedStoreItem;
+  CopyStart?: CopyStart;
   CoreDiagnostic?: CoreDiagnostic;
   DeclaredHumanTurn?: DeclaredHumanTurn;
   DeletionBlock?: DeletionBlock;
@@ -4833,6 +4838,10 @@ export interface AgentCopy {
    * model switch and its session reader (ADR 0018).
    */
   based_on: string;
+  /**
+   * Whether Hide starts it, and what its file lacks when Hide does not.
+   */
+  start: CopyStart;
 }
 /**
  * What the last read of the operator's agent definition folder left out.

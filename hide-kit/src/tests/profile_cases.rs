@@ -20,6 +20,7 @@ fn with_profiles(fixture: &mut Fixture, live: &[&Profile], going: &[&Profile]) {
     fixture.target.profiles = Some(crate::ProfileSource::fixed(KitProfiles {
         live: live.iter().map(|profile| (*profile).clone()).collect(),
         going: going.iter().map(|profile| (*profile).clone()).collect(),
+        copies_unread: false,
     }));
 }
 
@@ -447,6 +448,7 @@ impl ProfileFile {
         *self.0.lock().unwrap() = KitProfiles {
             live: live.iter().map(|profile| (*profile).clone()).collect(),
             going: going.iter().map(|profile| (*profile).clone()).collect(),
+            copies_unread: false,
         };
     }
 
@@ -1057,4 +1059,116 @@ fn a_profile_account_whose_trust_file_leads_out_of_it_is_refused_a_trust() {
 
     assert!(refused.contains(".claude.json"), "{refused}");
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "{}\n");
+}
+
+/// A copy's account is the copy's own: the hook goes in with the copied agent
+/// switched off and none of its programs here, once the copy's own program is
+/// found and has made its folder, and Hide makes that folder never. It leaves
+/// with the copy's file, and the agent's switch does not reach it.
+#[test]
+fn a_copy_gets_its_hook_by_its_own_program_and_folder_whatever_the_copied_agent_is() {
+    let mut fixture = Fixture::new();
+    let folder = fixture.home().join(".mine");
+    let copy = Profile {
+        id: ProfileId::of_copy("mine"),
+        program: Some("mine".to_owned()),
+        ..claude("mine", &folder.display().to_string())
+    };
+    with_profiles(&mut fixture, &[&copy], &[]);
+    std::fs::remove_file(program_file(&fixture.programs(), "claude")).unwrap();
+    let off = Scope::agents([], ["claude-code"]);
+    let why = |reports: &[ProfileReport]| match place(reports, &copy.id.0) {
+        ProfilePlace::Own {
+            hook: Some(hook), ..
+        } => hook.why.as_ref().map(|why| why.cause),
+        other => panic!("the copy has no hook of its own: {other:?}"),
+    };
+
+    let missing = apply(&fixture.target, &off);
+    assert_eq!(
+        why(&missing.profiles),
+        Some(crate::PartCause::ProgramMissing)
+    );
+    installed(&fixture.programs(), "mine");
+    let unmade = apply(&fixture.target, &Scope::automatic());
+    assert_eq!(why(&unmade.profiles), Some(crate::PartCause::NotCreatedYet));
+    assert!(!folder.exists(), "Hide makes no folder for a copy");
+
+    hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    let put = apply(&fixture.target, &Scope::automatic());
+    assert_eq!(
+        hook_state(&put.profiles, &copy.id.0),
+        ComponentState::Installed
+    );
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+    // Taken out by hand, it goes back in: the copy's file is its one switch.
+    std::fs::write(folder.join("settings.json"), "{}").unwrap();
+    let again = apply(&fixture.target, &off);
+    assert_eq!(
+        hook_state(&again.profiles, &copy.id.0),
+        ComponentState::Installed
+    );
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+
+    // A definition folder that cannot be read says nothing of the copy.
+    fixture.target.profiles = Some(crate::ProfileSource::fixed(KitProfiles {
+        copies_unread: true,
+        ..Default::default()
+    }));
+    apply(&fixture.target, &Scope::automatic());
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+
+    with_profiles(&mut fixture, &[], &[]);
+    apply(&fixture.target, &Scope::automatic());
+    assert_eq!(hide_hooks(&folder.join("settings.json")), 0);
+    assert_eq!(recorded_targets(&fixture), Value::Null);
+}
+
+/// Codex trusts a hook only once its program was asked to, and a copy's
+/// account is trusted by the copy's program, with no Codex on the machine.
+#[test]
+fn a_copy_of_codex_has_its_hook_trusted_by_its_own_program() {
+    let mut fixture = Fixture::new();
+    let folder = fixture.home().join(".mine");
+    hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    let copy = Profile {
+        id: ProfileId::of_copy("mine"),
+        name: "mine".to_owned(),
+        account: Some(AccountRef::Folder(folder.display().to_string())),
+        program: Some("mine".to_owned()),
+        version: 1,
+        ..Profile::builtin_default("codex")
+    };
+    with_profiles(&mut fixture, &[&copy], &[]);
+    let answers = trust_codex();
+    let file = program_file(&fixture.programs(), "mine");
+    // A fixture's search holds its own programs alone, and the stand-in runs
+    // on the machine's Python.
+    let search = hide_platform::programs::cli_path_with(fixture.home(), None).unwrap();
+    let search = search.to_str().unwrap();
+    #[cfg(unix)]
+    program(
+        &file,
+        &format!(
+            "#!/bin/sh\nPATH='{search}' exec '{}' \"$@\"\n",
+            answers.display()
+        ),
+    );
+    #[cfg(windows)]
+    {
+        std::fs::create_dir_all(fixture.programs()).unwrap();
+        let run = format!(
+            "@set \"PATH={search}\"\r\n@call \"{}\" %*\r\n",
+            answers.display()
+        );
+        std::fs::write(&file, run).unwrap();
+    }
+
+    let put = apply(&fixture.target, &Scope::automatic());
+
+    assert_eq!(
+        hook_state(&put.profiles, &copy.id.0),
+        ComponentState::Installed
+    );
+    assert_eq!(trust_writes(&folder), 1);
 }

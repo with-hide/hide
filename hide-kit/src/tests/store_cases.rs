@@ -178,7 +178,7 @@ fn claude_profile(fixture: &mut Fixture) -> PathBuf {
     prepare_account(fixture.home(), &profile).unwrap();
     fixture.target.profiles = Some(ProfileSource::fixed(KitProfiles {
         live: vec![profile],
-        going: Vec::new(),
+        ..Default::default()
     }));
     folder.join("skills")
 }

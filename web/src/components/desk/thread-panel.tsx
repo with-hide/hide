@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentAdapter } from "../../agentAdapters";
+import { agentAdapter, agentShortName, builtinAgentAdapter, startAdapter } from "../../agentAdapters";
 import { catalogFor, type ProviderKind } from "../../agentPicker";
+import { startCatalog } from "../../agentProfiles";
 import type { Actions } from "../../actions";
 import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
 import { signedOutOnCore } from "../../hideAi";
@@ -217,6 +218,9 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   ) : null;
   const kind = row?.agent_kind ?? null;
   const adapter = kind ? agentAdapter(kind) : undefined;
+  // An agent of its own that a definition file starts (`startedCopies`): it speaks its base's adapter under its own name and model list.
+  const copy = kind && startAdapter(kind) && !builtinAgentAdapter(kind) ? kind : null;
+  const agentName = kind ? agentShortName(kind) : "";
   const commandSection = useShellStore((s) => s.deskCommands);
   const deskMentions = useShellStore((s) => s.deskMentions);
   const rest = useShellStore((s) => s.rest);
@@ -250,7 +254,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const menus = useComposerMenus({
     text,
     caret,
-    commands: adapter ? { agent: adapter.picker_label, list: commandSection?.lists[adapter.agent_cli as DeskAgentId] ?? null, unread: commandSection?.unread[adapter.agent_cli as DeskAgentId] ?? null } : null,
+    commands: adapter ? { agent: agentName, list: commandSection?.lists[adapter.agent_cli as DeskAgentId] ?? null, unread: commandSection?.unread[adapter.agent_cli as DeskAgentId] ?? null } : null,
     // Only an agent Desk reads lists for: one the section names, with its list or why it has none.
     onCommandsOpen: adapter && commandSection && (adapter.agent_cli in commandSection.lists || adapter.agent_cli in commandSection.unread) ? () => actions.deskCommandsCheck(adapter.agent_cli as DeskAgentId) : undefined,
     mentions: named,
@@ -270,9 +274,9 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const ai = useShellStore((s) => s.rest?.status?.background_ai);
   const startable = adapter?.can_start === true;
   useEffect(() => (startable ? actions.observeCatalog() : undefined), [actions, startable]);
-  const catalog = adapter && startable ? catalogFor(ai, adapter.agent_cli as ProviderKind) : null;
+  const catalog = copy ? startCatalog(rest, copy, { deviceId: row?.device_id ?? here, workspaceId: "" }) : adapter && startable ? catalogFor(ai, adapter.agent_cli as ProviderKind) : null;
   const choice = thread?.choice ?? NO_CHOICE;
-  const slots = adapter ? sessionBarSlots(adapter.agent_cli, choice, catalog, signedOutOnCore(ai, adapter.id), t) : null;
+  const slots = adapter ? sessionBarSlots(kind ?? adapter.agent_cli, choice, catalog, copy === null && signedOutOnCore(ai, adapter.id), t) : null;
   const change = (to: { model: string } | { effort: string }) => {
     if (!thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain || ask !== null) return;
     if (!canSend()) return;
@@ -337,7 +341,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   ) : null;
   const bar = adapter && slots && !foot && !sleep ? (
     <SessionAgentBar
-      agent={{ kind: adapter.agent_cli, label: adapter.picker_label }}
+      agent={{ kind: kind ?? adapter.agent_cli, label: agentName }}
       model={slots.model}
       effort={slots.effort}
       switchHint={{ model: switchCommand(adapter.switch?.model), effort: switchCommand(adapter.switch?.effort) }}

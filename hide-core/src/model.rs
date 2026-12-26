@@ -1687,6 +1687,27 @@ pub enum ProfileInstall {
 }
 
 impl ProfileSnapshot {
+    /// Whether an agent of `kind` (any spelling) runs with it: the profile
+    /// is of the same runtime, a copy's included.
+    pub(crate) fn runs(&self, kind: &str) -> bool {
+        runtime_id(&self.kind) == runtime_id(kind)
+    }
+
+    /// The profile is a copy's own (`ProfileId::copy`), so the screens list
+    /// it as the agent it is and never among a built-in agent's profiles.
+    pub(crate) fn copy(&self) -> bool {
+        hide_agent_adapter::ProfileId(self.id.clone())
+            .copy()
+            .is_some()
+    }
+
+    /// Whether its account's pieces found the program they are for; none
+    /// before the kit judged them.
+    pub(crate) fn program_found(&self) -> Option<bool> {
+        let piece = self.hook.as_ref()?;
+        Some(piece.why.as_ref().map(|why| why.cause) != Some(hide_kit::PartCause::ProgramMissing))
+    }
+
     /// The pieces the kit judged in its account, each named as a row names
     /// it.
     fn pieces(&self) -> impl Iterator<Item = (&'static str, &KitPieceSnapshot)> {
@@ -1715,7 +1736,9 @@ impl ProfilesSnapshot {
                 .iter()
                 .map(|profile| ProfileSnapshot {
                     id: profile.id.0.clone(),
-                    kind: profile.kind.clone(),
+                    // A copy's profile is the copy's own, never one of the
+                    // agent it copies.
+                    kind: profile.id.copy().unwrap_or(&profile.kind).to_owned(),
                     name: profile.name.clone(),
                     account: profile.account.as_ref().map(|account| match account {
                         hide_agent_adapter::AccountRef::Folder(text)
@@ -1809,10 +1832,16 @@ impl ProfilesSnapshot {
     /// is refused (`launch::chosen_id`); one an agent's record names is asked
     /// of its machine, which refuses it by name (`launch::resolve`).
     pub(crate) fn startable(&self, kind: &str, id: &str) -> Option<&ProfileSnapshot> {
-        let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+        self.listed(kind, id).filter(|profile| profile.startable)
+    }
+
+    /// The profile `id` as this list holds it, when the agent `kind` (any
+    /// spelling) runs with it: one of its own, or a copy's of the same agent,
+    /// which a session of that copy's account resumes with.
+    pub(crate) fn listed(&self, kind: &str, id: &str) -> Option<&ProfileSnapshot> {
         self.profiles
             .iter()
-            .find(|profile| profile.kind == agent && profile.id == id && profile.startable)
+            .find(|profile| profile.id == id && profile.runs(kind))
     }
 
     /// The profiles of the agent `kind` (any spelling) a new start may take
@@ -1825,20 +1854,26 @@ impl ProfilesSnapshot {
         kind: &str,
         key: &hide_agent_adapter::AccountKey,
     ) -> Vec<&'a ProfileSnapshot> {
-        let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+        let agent = runtime_id(kind);
         let default = self.defaults.get(agent);
         let mut found: Vec<&ProfileSnapshot> = self
             .profiles
             .iter()
             .filter(|profile| {
-                profile.kind == agent
-                    && profile.startable
-                    && profile.account_key.as_ref() == Some(key)
+                profile.runs(kind) && profile.startable && profile.account_key.as_ref() == Some(key)
             })
             .collect();
-        found.sort_by_key(|profile| Some(&profile.id) != default);
+        // The account of a copy is the copy's, whatever profile of the
+        // copied agent an operator put in it too.
+        found.sort_by_key(|profile| (!profile.copy(), Some(&profile.id) != default));
         found
     }
+}
+
+/// The id of the agent whose runtime `kind` (any spelling) speaks, `kind`
+/// itself where this machine knows none.
+fn runtime_id(kind: &str) -> &str {
+    hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id)
 }
 
 /// Why a machine's kit pass stopped, as the screen words it (`hide_kit::KitRefusal`
@@ -9870,6 +9905,8 @@ pub struct CopiedDefinitionSnapshot {
     /// The built-in agent it copies, whose runtime it speaks: its mark, its
     /// model switch and its session reader (ADR 0018).
     pub based_on: String,
+    /// Whether Hide starts it, and what its file lacks when Hide does not.
+    pub start: hide_agent_adapter::definition::CopyStart,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

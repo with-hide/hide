@@ -82,7 +82,7 @@ pub(crate) fn choice_arguments(
     if choice.is_default() {
         return Ok(Vec::new());
     }
-    hide_agent_adapter::builtin_adapter(kind)
+    hide_agent_adapter::start_adapter(kind)
         .and_then(|row| row.start)
         .ok_or_else(|| format!("{kind} takes no model or effort"))?
         .choice_arguments(choice)
@@ -295,7 +295,12 @@ impl Runtime {
             let launch = crate::model::PaneLaunch {
                 pending: false,
                 start: order,
-                kind: hide_agent_adapter::canonical_kind(kind).to_owned(),
+                // A copy's profile says which agent runs, whatever name the
+                // session it resumed was listed under.
+                kind: profile
+                    .and_then(|profile| profile.id.copy())
+                    .unwrap_or_else(|| hide_agent_adapter::canonical_kind(kind))
+                    .to_owned(),
                 name: name.to_owned(),
                 choice: choice.clone(),
                 session: session.map(str::to_owned),
@@ -724,7 +729,11 @@ impl Runtime {
             if shared {
                 continue;
             }
-            if let Some(profile) = self.launch_profile_of(agent) {
+            // A copy's own profile is the copy, which the row is named by.
+            if let Some(profile) = self
+                .launch_profile_of(agent)
+                .filter(|profile| profile.id.copy().is_none())
+            {
                 agent.profile = Some(profile.name);
             }
         }
@@ -744,14 +753,14 @@ impl Runtime {
         };
         let choice = &mut self.snapshot.ui_state.agent_start;
         let before = choice.clone();
-        choice.kind = Some(kind.to_owned());
+        choice.kind = Some(kind.clone());
         for (kept, named) in [
             (&mut choice.models, &launch.model),
             (&mut choice.efforts, &launch.effort),
         ] {
             match named {
-                Some(named) => kept.insert(kind.to_owned(), named.clone()),
-                None => kept.remove(kind),
+                Some(named) => kept.insert(kind.clone(), named.clone()),
+                None => kept.remove(&kind),
             };
         }
         if *choice != before {

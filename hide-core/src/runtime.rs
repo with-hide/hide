@@ -220,7 +220,7 @@ use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 
 use crate::agent_state::ReadRecordScope;
 use crate::checkout_owner::{OwnerOpen, TabHost};
-use crate::fork::{ForkRequest, fork_name, forkable, is_forkable};
+use crate::fork::{ForkRequest, fork_kind, fork_name, forkable, is_forkable};
 use crate::handle::ChangeNotifier;
 use crate::live::{
     LiveContext, PaneControlAction, PaneControlOutcome, PaneResizeDirection, PaneSplitDirection,
