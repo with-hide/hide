@@ -55,6 +55,12 @@ pub enum PaneShell {
     Fixed(Vec<OsString>),
 }
 
+/// The variable a program knows its terminal by where the terminal has no
+/// device to name, as on Windows: an agent there records the conversation a
+/// pane shows under this name (`hide_host::shared_process`). It is the pane's
+/// id, so two panes never share one.
+const TERMINAL_NAME_VARIABLE: &str = "TERM_SESSION_ID";
+
 impl PaneShell {
     fn launch(&self) -> Result<ShellLaunch, HolderError> {
         match self {
@@ -188,10 +194,13 @@ impl LocalPanes {
                     .iter()
                     .map(|(name, value)| (OsString::from(name), OsString::from(value))),
             )
-            .chain([(
-                OsString::from(hide_node_link::holders::PANE_ID_VARIABLE),
-                OsString::from(&start.pane),
-            )])
+            .chain(
+                [
+                    hide_node_link::holders::PANE_ID_VARIABLE,
+                    TERMINAL_NAME_VARIABLE,
+                ]
+                .map(|name| (OsString::from(name), OsString::from(&start.pane))),
+            )
             .chain(self.install.iter().flat_map(PaneInstall::variables))
             .collect();
         // The pane finds by name what the spawn's probe found, not what this

@@ -304,6 +304,7 @@ fn bootstrap_pane(env: &Env, one_shot: bool) -> Result<PathBuf, String> {
         one_shot,
         hook: None,
         install: env.install.clone(),
+        conversation: env.conversation.clone(),
         access: None,
         device: None,
         phone: None,
@@ -444,6 +445,7 @@ fn operator_ask(
         one_shot: false,
         hook: None,
         install: None,
+        conversation: env.conversation.clone(),
         // A bot's ask carries its key, so the daemon judges it by the bot's
         // mode rather than as the operator at a terminal.
         access: crate::access_cli::tool_key(env)?.map(|key| AccessAsk::Use { key, folder: None }),
@@ -493,6 +495,7 @@ pub fn carrier(env: &Env, over_ssh: bool) -> Result<LocalStream, NoCarrier> {
         one_shot: false,
         hook: None,
         install: None,
+        conversation: env.conversation.clone(),
         access: None,
         device: Some(match over_ssh {
             true => serde_json::json!({ "verb": "carry", "over": "ssh" }),
@@ -545,6 +548,7 @@ fn access_request(ask: AccessAsk, one_shot: bool) -> Result<Value, String> {
         one_shot,
         hook: None,
         install: None,
+        conversation: None,
         access: Some(ask),
         device: None,
         phone: None,
@@ -1472,6 +1476,7 @@ fn hook_request(
         state_dir: &env.state_dir,
         pane_id: env.pane_id.as_deref(),
         install: env.install.as_deref(),
+        conversation: env.conversation.as_deref(),
         named: named.as_deref().map(Path::new),
     };
     let sent = send(&caller, &request_id, command, deadline);

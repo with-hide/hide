@@ -100,8 +100,10 @@ pub(crate) fn answer(
     // Only what its caller may ask runs; the dispatch reads nothing else.
     let result = admitted(cap, &request.command).and_then(|command| match command {
         HookCommand::WorkspaceInfo {} => workspace_info(core, cap, screens),
-        // The caller's proof admitted it to a registered checkout.
-        HookCommand::Registration {} => Ok(json!({})),
+        // The caller's proof admitted it to a registered checkout. The pane
+        // it was proved for is named as the pane names itself, for a caller
+        // that runs in none and does not know it.
+        HookCommand::Registration {} => Ok(json!({ "pane_id": cap.own_pane() })),
         HookCommand::LetterPull {
             prompt_digest,
             session,

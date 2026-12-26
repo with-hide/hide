@@ -159,6 +159,7 @@ impl Machine {
             state_dir: &self.state,
             pane_id: None,
             install: Some(install),
+            conversation: None,
             named: None,
         };
         let sent = send(

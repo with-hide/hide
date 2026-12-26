@@ -145,6 +145,41 @@ pub fn live_holders(state_dir: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// A pane that runs, as its record names it: what [`running_panes`] answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunningPane {
+    /// The pane as the core names it.
+    pub pane: String,
+    /// The program the pane runs, its shell.
+    pub shell: u32,
+}
+
+/// The panes `state_dir` records whose program still runs, read without the
+/// records lock as [`live_holders`] reads them. A record names its program
+/// with the start the system gave it, so a pid another process took since is
+/// no pane's.
+pub fn running_panes(state_dir: &Path) -> Vec<RunningPane> {
+    let Ok(entries) = std::fs::read_dir(layout::pane_records(state_dir)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
+        .take(MAX_RECORD_FILES)
+        .filter_map(|entry| record::read(&entry.path()).ok().flatten())
+        .filter(|record| record.phase == Phase::Running && record.end.is_none())
+        .filter_map(|record| {
+            let program = record.program?;
+            (hide_platform::process::start_time(program.pid).ok()? == program.started).then(|| {
+                RunningPane {
+                    pane: core_pane(&record.pane),
+                    shell: program.pid,
+                }
+            })
+        })
+        .collect()
+}
+
 /// The id a pane's holder record, socket and log carry for the pane a core
 /// names `pane`. The core's own engine names its panes `<workspace>:p<n>`
 /// (PRD engine-bundle-3-core-owns D-4), and no Windows file name holds a
