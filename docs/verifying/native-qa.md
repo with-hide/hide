@@ -125,16 +125,17 @@ A zombie prior guardian has ended supervision; an unavailable prior guardian gra
 A final group probe denied for a zombie-only group continues bounded absence polling, because zombies remain present until reaped.
 Guardian and cleanup failures end the measurement as failures rather than being reported as scene timeouts.
 Per-scene integration observation and workspace close are attempted independently; their failures are reported beside any original scene failure without replacing it.
-Group metadata and RSS enforce the process and memory caps; a partial host-wide resource summary never proves cleanup.
+Group metadata and each process's memory enforce the process and memory caps; a partial host-wide resource summary never proves cleanup.
+A process's memory is its physical footprint on macOS (`proc_pid_rusage`), what the system charges it, since a page a process freed stays in its resident size until macOS wants it back; on Linux it is the resident size (RSS).
 Past the memory cap the guardian ends the one process holding the most, after a fresh birth check, and goes on guarding when that process is not the child itself, such as an agent the journey's daemon started in a pane (`processes.over_memory_cap`); it writes `guardian_ended:` and the cap's reason, naming the process it ended, to the child's stderr, which is no failure of the guardian.
 When the child holds the most itself, or the process it ended is still there four seconds later, it ends the whole tree as before: an agent's memory ends that agent's process, not the daemon the next agents are measured on, and the daemon's own memory still ends the run.
-If Darwin's RSS read fails, one fresh BSD identity read distinguishes a vanished or replaced subject, a zombie and a still-live unreadable process.
-An observed replacement in the owned group retains unknown RSS; a host-wide replacement requires its own ownership proof, and a replacement outside the sampled group never inherits the old identity's ownership.
-RSS measures resource use independently of ownership; a missing sample never removes a live identity from process counts, signalling or cleanup.
-Vanished subjects and zombies need no RSS sample.
+If Darwin's memory read fails, one fresh BSD identity read distinguishes a vanished or replaced subject, a zombie and a still-live unreadable process.
+An observed replacement in the owned group retains unknown memory; a host-wide replacement requires its own ownership proof, and a replacement outside the sampled group never inherits the old identity's ownership.
+Memory measures resource use independently of ownership; a missing sample never removes a live identity from process counts, signalling or cleanup.
+Vanished subjects and zombies need no memory sample.
 A still-live unreadable PID and birth counts as a missed sample and is measured again on the existing next polling cycle.
 Three consecutive missed samples of that same live identity fail; a successful read, disappearance, zombie or replacement birth resets its streak.
-Available samples still enforce the unchanged RSS cap immediately, and an incomplete sum is explicitly marked as such in the resource summary.
+Available samples still enforce the unchanged memory cap immediately, and an incomplete sum is explicitly marked as such in the resource summary.
 Guardian receipts and the final report record total missed samples, the largest consecutive streak and its fixed limit of three.
 The final report separates controller and guardian observations and also totals them, including the last failed observation when resource sampling raises.
 If receipt validation fails, cleanup still fails and the resource report retains known controller counters while marking guardian and combined totals unavailable.
@@ -155,7 +156,7 @@ Linux fixture supervision uses a child subreaper and validates its procfs namesp
 The subreaper reaps an adopted process that ended as a zombie on each poll of the run (`reap_adopted`), as a desktop's init reaps the same process at once, so the final cleanup's reap pass (at most 129 children) only meets what ended in the cleanup itself.
 The native root is the exception: it is only looked at (`WNOWAIT`) and stays unreaped until the cleanup's own wait, because it reserves the run's process group.
 On Windows each child starts suspended and joins a job object of its own before it runs, so everything it starts is in the job (`scripts/agent_live_check/windows.py`, after hide-platform's `process`).
-The job holds the same caps, measured as Linux and macOS measure them: 128 processes, which the job itself refuses, and 2 GiB of resident memory, the working set of every process in the job summed every 0.1 s as a guardian sums RSS, so the three systems judge a run by one measure.
+The job holds the same caps: 128 processes, which the job itself refuses, and 2 GiB of resident memory, the working set of every process in the job summed every 0.1 s as a guardian sums its processes' memory.
 Past that cap the job keeps the guardian's rule (`job_over_budget`): a process other than the child that holds the most is ended alone, once Windows confirms it is still in the job, and the line naming it is kept on the job (`OwnedProcesses.ended`) instead of a stderr Windows has no guardian to write.
 This replaces the committed memory #1327 capped on Windows: Windows counts every page a process committed, touched or not, so that cap ended a run Linux and macOS pass within theirs.
 Between two samples the sum can pass 2 GiB by what the job's processes touch in 0.1 s; the job's own limit on committed memory stays behind it as the hard stop, at twice the cap (4 GiB), which Windows applies to each allocation, so a runaway ends there whatever a sample saw.

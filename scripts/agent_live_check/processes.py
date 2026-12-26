@@ -76,10 +76,12 @@ class ProcessError(RuntimeError):
 @dataclass(frozen=True)
 class Limits:
     """What one owned child's tree may hold: how many processes, and their
-    resident memory summed. The defaults fit an agent and its servers; a
-    build of Hide's binaries runs a dozen compilers at once and passes them
-    (scripts/agent_journey/daily.py), and the journey's daemon holds an
-    agent twice, a fork beside its source (scripts/agent_journey/cli.py)."""
+    memory summed: what macOS charges it (its physical footprint, without the
+    pages it freed), its resident size on Linux and Windows. The defaults fit
+    an agent and its servers; a build of Hide's binaries runs a dozen
+    compilers at once and passes them (scripts/agent_journey/daily.py), and
+    the journey's daemon holds an agent twice, a fork beside its source
+    (scripts/agent_journey/cli.py)."""
     descendants: int = MAX_DESCENDANTS
     rss_bytes: int = MAX_RSS_BYTES
     committed_bytes: int = MAX_COMMITTED_BYTES
