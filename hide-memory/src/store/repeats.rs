@@ -383,15 +383,21 @@ mod tests {
 
     /// `asks` are what the operator asked for, each a meaning, a session, the
     /// words' digest and whether it is a procedure, all said by the card
-    /// `target`; `vehicle` is another card the batches rest on.
-    fn ask(store: &mut MemoryStore, vehicle: u64, target: u64, asks: &[(&str, &str, &str, bool)]) {
+    /// `target`, or by none; `vehicle` is another card the batches rest on.
+    fn ask(
+        store: &mut MemoryStore,
+        vehicle: u64,
+        target: impl Into<Option<u64>>,
+        asks: &[(&str, &str, &str, bool)],
+    ) {
+        let target = target.into().map(|number| id_of(store, number));
         for (index, (meaning, session, words, procedure)) in asks.iter().enumerate() {
             let options = ApplyOptions {
                 repeats: vec![RepeatRequest {
                     meaning: (*meaning).into(),
                     scope: RepeatScope::Project,
                     procedure: *procedure,
-                    target_id: Some(id_of(store, target)),
+                    target_id: target.clone(),
                     line: format!("{meaning} 하고 묻지 않는다."),
                     sources: vec![(7, now_ms(), Some((*words).into()))],
                 }],
@@ -400,6 +406,154 @@ mod tests {
             let batch = format!("{meaning}-{session}-{index}");
             said_again(store, &batch, session, vehicle, 1, &[], &options);
         }
+    }
+
+    /// Gives a card another text, checked, written at `at`.
+    fn correct(store: &MemoryStore, number: u64, at: u64) {
+        let id = id_of(store, number);
+        store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id,title,verified_at_ms) VALUES('r2-{number}','{id}',2,'머지는 내가 한다','rule','active',{at},'r2','머지는 운영자',1); UPDATE memory_items SET current_revision=2 WHERE id='{id}'; UPDATE memory_fts SET body='머지는 내가 한다' WHERE item_id='{id}';"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_correction_ends_what_was_asked_of_that_card() {
+        let (_dir, mut store) = store();
+        let mut cards = Vec::new();
+        for title in ["Lint first", "머지 시점", "머지 승인"] {
+            let rule = CandidateKind::Rule;
+            cards.push(card(&mut store, title, "s0", rule, title, now_ms()));
+        }
+        let [lint, kept, changed] = cards[..] else {
+            panic!("{cards:?}")
+        };
+        let first = |store: &MemoryStore| {
+            let query = RetrievalQuery::session_start("p");
+            let item = store.retrieve(&query).unwrap().items.remove(0);
+            (item.number, item.asked)
+        };
+        let asks = |store: &mut MemoryStore, card: Option<u64>, sessions: &[&str]| {
+            for session in sessions {
+                let words = format!("words of {session}");
+                ask(
+                    store,
+                    lint,
+                    card,
+                    &[("통과하면 머지", session, &words, false)],
+                );
+            }
+        };
+        asks(&mut store, Some(kept), &["s1"]);
+        asks(&mut store, None, &["s2", "s3"]);
+        asks(&mut store, Some(changed), &["s4", "s5", "s6"]);
+        assert_eq!(first(&store), (changed, Some(6)));
+        // Reversed there, the old line does not come back on the one ask of
+        // the other card and the two that named none.
+        correct(&store, changed, now_ms() + 1);
+        assert_eq!(first(&store).1, None);
+        // Asked of the other card again, it is what the operator wants still.
+        asks(&mut store, Some(kept), &["s7", "s8"]);
+        assert_eq!(first(&store), (kept, Some(5)));
+    }
+
+    #[test]
+    fn a_request_outlives_a_change_of_a_card_it_names() {
+        let (_dir, mut store) = store();
+        let mut cards = Vec::new();
+        for title in ["Lint first", "머지 시점", "머지 승인", "머지 순서"] {
+            cards.push(card(
+                &mut store,
+                title,
+                "s0",
+                CandidateKind::Rule,
+                title,
+                now_ms(),
+            ));
+        }
+        let [lint, first, second, third] = cards[..] else {
+            panic!("{cards:?}")
+        };
+        let start = |store: &MemoryStore, asked: bool| {
+            let query = RetrievalQuery {
+                asked,
+                ..RetrievalQuery::session_start("p")
+            };
+            let items = store.retrieve(&query).unwrap().items;
+            items
+                .into_iter()
+                .map(|item| (item.number, item.asked))
+                .collect::<Vec<_>>()
+        };
+        let say = |store: &mut MemoryStore, card: u64, session: &str| {
+            let words = format!("words of {session}");
+            ask(
+                store,
+                lint,
+                card,
+                &[("통과하면 머지", session, &words, false)],
+            );
+        };
+        for session in ["s1", "s2", "s3"] {
+            say(&mut store, first, session);
+        }
+        // The next session's words were found to say the same as another card,
+        // one corrected in between: nothing the first three asked of theirs
+        // changed.
+        correct(&store, second, now_ms());
+        say(&mut store, second, "s4");
+        assert_eq!(start(&store, true)[0], (second, Some(4)));
+
+        // Waiting to be checked again, a card is no line of its own, but what
+        // was asked for still is.
+        for (number, revision) in [(second, 2), (third, 1)] {
+            let id = id_of(&store, number);
+            assert!(store.mark_unverified(&id, revision).unwrap());
+        }
+        let listed = start(&store, true);
+        assert_eq!(listed[0], (second, Some(4)));
+        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert!(listed.iter().all(|(number, _)| *number != third));
+        assert_eq!(start(&store, false).len(), 2);
+        // Not of a card someone said is wrong or out of date.
+        let id = id_of(&store, second);
+        for doubt in ["recheck_at_ms", "outdated_reason"] {
+            let set = |value: &str| {
+                let sql = format!("UPDATE memory_items SET {doubt}={value} WHERE id='{id}'");
+                store.connection.execute(&sql, []).unwrap();
+            };
+            set("1");
+            assert!(start(&store, true).iter().all(|(_, asked)| asked.is_none()));
+            set("NULL");
+        }
+
+        // Folded into a card corrected before that, which it was found to say
+        // the same as by then.
+        store
+            .connection
+            .execute("UPDATE memory_revisions SET verified_at_ms=1", [])
+            .unwrap();
+        let corrected = now_ms() + 1_000;
+        correct(&store, third, corrected);
+        let options = ApplyOptions {
+            merges: vec![Merge {
+                keep_id: id_of(&store, third),
+                absorbed_ids: vec![id],
+            }],
+            ..ApplyOptions::default()
+        };
+        let folded = said_again(&mut store, "fold", "s9", lint, 1, &[], &options);
+        assert_eq!(folded.merged, [third]);
+        store
+            .connection
+            .execute(
+                "UPDATE card_changes SET at_ms=?1 WHERE kind='merge'",
+                [corrected + 1],
+            )
+            .unwrap();
+        assert_eq!(start(&store, true)[0], (third, Some(4)));
     }
 
     #[test]
@@ -523,14 +677,7 @@ mod tests {
 
         // Corrected, the card says something else, and only what is asked from
         // then on is asked of it.
-        let id = id_of(&store, twice);
-        store
-            .connection
-            .execute_batch(&format!(
-                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id,title,verified_at_ms) VALUES('r2','{id}',2,'머지는 내가 한다','rule','active',{},'r2','머지는 운영자',1); UPDATE memory_items SET current_revision=2 WHERE id='{id}';",
-                now_ms() + 1
-            ))
-            .unwrap();
+        correct(&store, twice, now_ms() + 1);
         let asked = reinforcement::asked(&store.connection, "p", &|| false).unwrap();
         assert!(asked.unwrap().is_empty());
         // Nor of the card a corrected one is folded into.

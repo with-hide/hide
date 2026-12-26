@@ -3982,21 +3982,21 @@ impl MemoryStore {
         &self,
         project_id: &str,
         limit: usize,
-        asked: bool,
+        wants_asked: bool,
         expired: &dyn Fn() -> bool,
     ) -> Result<Option<Vec<InjectedItem>>, MemoryError> {
         let now = now_ms();
         let mut statement = self.connection.prepare(&format!(
-            "SELECT i.id,i.number,r.revision,r.title,p.target_path,p.pr_number,p.repository,i.salience,i.confidence,i.updated_at_ms,r.created_at_ms FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+            "SELECT i.id,i.number,r.revision,r.title,p.target_path,p.pr_number,p.repository,i.salience,i.confidence,i.updated_at_ms,r.created_at_ms,r.verified_at_ms IS NOT NULL OR p.item_id IS NOT NULL AS checked FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
              LEFT JOIN card_promotions p ON p.item_id=i.id AND p.revision=i.current_revision AND p.state='merged' \
-             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND r.kind IN ('rule','decision','lesson','preference') AND NOT {} AND NOT EXISTS(SELECT 1 FROM card_comparisons c WHERE c.item_id=i.id AND c.revision=i.current_revision AND p.item_id IS NULL AND json_extract(c.data,'$.authority')!='card_newer') AND (r.verified_at_ms IS NOT NULL OR p.item_id IS NOT NULL)",
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND r.kind IN ('rule','decision','lesson','preference') AND NOT {} AND NOT EXISTS(SELECT 1 FROM card_comparisons c WHERE c.item_id=i.id AND c.revision=i.current_revision AND p.item_id IS NULL AND json_extract(c.data,'$.authority')!='card_newer') AND (checked OR (?3 AND i.recheck_at_ms IS NULL AND i.outdated_reason IS NULL))",
             hold::held(2)
         ))?;
         let Some(support) = reinforcement::support(&self.connection, project_id, None, expired)?
         else {
             return Ok(None);
         };
-        let mut asked = if asked {
+        let mut asked = if wants_asked {
             match reinforcement::asked(&self.connection, project_id, expired)? {
                 Some(asked) => asked,
                 None => return Ok(None),
@@ -4004,13 +4004,18 @@ impl MemoryStore {
         } else {
             Default::default()
         };
+        // Cards waiting for their check, read only for what was asked for.
+        let mut unchecked = HashSet::new();
         let mut lines = statement
-            .query_map(params![project_id, now], |row| {
+            .query_map(params![project_id, now, wants_asked], |row| {
                 let title: String = row.get(3)?;
                 let path: Option<String> = row.get(4)?;
                 let pull_request: Option<u64> = row.get(5)?;
                 let repository: Option<String> = row.get(6)?;
                 let id: String = row.get(0)?;
+                if !row.get::<_, bool>(11)? {
+                    unchecked.insert(id.clone());
+                }
                 let salience: f64 = row.get(7)?;
                 let support = support.get(&id).copied().unwrap_or_default();
                 let weighted = salience * reinforcement::weight(support, row.get(10)?, now);
@@ -4068,7 +4073,12 @@ impl MemoryStore {
                 Some(item)
             })
             .collect::<Vec<_>>();
-        index.extend(lines.into_iter().map(|(_, item)| item));
+        index.extend(
+            lines
+                .into_iter()
+                .map(|(_, item)| item)
+                .filter(|item| !unchecked.contains(&item.id)),
+        );
         index.truncate(limit);
         Ok(Some(index))
     }
