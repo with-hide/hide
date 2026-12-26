@@ -1054,6 +1054,9 @@ fn pass_own(
             && match &observed {
                 Observed::Stale(_) => true,
                 Observed::Edited(_) => restore,
+                // A copy's file is its one switch, so a hook gone from its
+                // folder goes back in for as long as the file is there.
+                Observed::Missing if copy.is_some() => true,
                 Observed::Missing | Observed::Taken => restore || !recorded,
                 Observed::Current
                 | Observed::Blocked(_)

@@ -627,3 +627,18 @@ fn a_bot_seat_takes_the_profile_its_machine_answered_as_a_pane_s_start_does() {
         Ok(None)
     );
 }
+
+/// A machine without a copy's file has no profile for it: its start names
+/// the file to put there, and never a profile to choose instead.
+#[test]
+fn a_copy_its_machine_has_no_file_for_is_refused_by_the_file_to_put_there() {
+    let request = Request::new("pi", Some((ProfileId::of_copy("mine"), "Mine".to_owned())));
+    assert_eq!(request.kind(), "mine");
+    let node = Node::answering(Ok(serde_json::to_value(ProfileLaunch::Gone).unwrap()));
+    let refusal = resolve(Some(&node), &request).unwrap_err();
+    assert_eq!(refusal.code, PROFILE_GONE);
+    assert!(
+        refusal.detail.contains("~/.hide/agents") && !refusal.detail.contains("--profile"),
+        "{refusal:?}"
+    );
+}

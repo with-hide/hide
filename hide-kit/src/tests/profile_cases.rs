@@ -1093,6 +1093,8 @@ fn a_copy_gets_its_hook_by_its_own_program_and_folder_whatever_the_copied_agent_
     let put = apply(&fixture.target, &Scope::automatic());
     assert_eq!(hook_state(&put.profiles, &copy.id.0), ComponentState::Installed);
     assert!(hide_hooks(&folder.join("settings.json")) > 0);
+    // Taken out by hand, it goes back in: the copy's file is its one switch.
+    std::fs::write(folder.join("settings.json"), "{}").unwrap();
     let again = apply(&fixture.target, &off);
     assert_eq!(hook_state(&again.profiles, &copy.id.0), ComponentState::Installed);
     assert!(hide_hooks(&folder.join("settings.json")) > 0);
