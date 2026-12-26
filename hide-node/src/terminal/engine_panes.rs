@@ -55,18 +55,13 @@ pub enum PaneShell {
     Fixed(Vec<OsString>),
 }
 
-/// The variable a program knows its terminal by where the terminal has no
-/// device to name, as on Windows, with the pane's id, so no two panes share
-/// one: Hermes keeps under it which conversation a terminal last opened, which
-/// Hide's plugin in a pane's chat reads (`docs/agent-hooks/hermes.md`).
-const TERMINAL_NAME_VARIABLE: &str = "TERM_SESSION_ID";
-
-/// The variables that name `pane` to its programs.
+/// The variables that name `pane` to its programs: its own id, and on Windows
+/// its terminal's name too, the same id, so no two panes share one
+/// ([`hide_platform::host::terminal_name_variable`]).
 fn pane_names(pane: &str) -> impl Iterator<Item = (OsString, OsString)> {
-    let terminal = cfg!(windows).then_some(TERMINAL_NAME_VARIABLE);
     [hide_node_link::holders::PANE_ID_VARIABLE]
         .into_iter()
-        .chain(terminal)
+        .chain(hide_platform::host::terminal_name_variable())
         .map(move |name| (OsString::from(name), OsString::from(pane)))
 }
 

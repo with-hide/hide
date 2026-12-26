@@ -4,8 +4,8 @@
 //! It reads the two shapes such a list is written in, `list:` with one
 //! `- name` per line and `list: [a, b]` on one line, inside a top-level
 //! section written as a block. Anything else (an anchor, a list over several
-//! lines, a section twice, a tab) is refused with what to do by hand, never
-//! guessed at. What an addition had to make, the list's line or the section's,
+//! lines, an item over several, a key in quotes, a section twice, a tab) is
+//! refused with what to do by hand, never guessed at. What an addition had to make, the list's line or the section's,
 //! says so in a comment, so the removal takes out exactly those lines.
 
 /// The comment of a line this module made where the settings had none.
@@ -55,7 +55,17 @@ pub fn add(text: &str, at: ListAt, name: &str) -> Result<String, String> {
                 Some((last, _)) => (*last, indent(&lines[*last])),
                 None => (line, section.map_or(4, |section| section.indent + 2)),
             };
-            insert(&mut lines, after + 1, format!("{:indent$}- {name}", ""));
+            // Alone under a key that said nothing, which the removal gives back.
+            let made = if items.is_empty() {
+                format!("  {MADE}")
+            } else {
+                String::new()
+            };
+            insert(
+                &mut lines,
+                after + 1,
+                format!("{:indent$}- {name}{made}", ""),
+            );
         }
         (None, Some(section)) => {
             let made = format!(
@@ -91,8 +101,17 @@ pub fn remove(text: &str, at: ListAt, name: &str) -> Result<String, String> {
     let found = find(text, at)?;
     let mut lines = found.lines;
     match found.list {
-        Some(List::Block { items, .. }) => {
-            for (line, _) in items.iter().rev().filter(|(_, item)| item == name) {
+        Some(List::Block { line, items }) => {
+            let (own, left): (Vec<_>, Vec<_>) = items.iter().partition(|(_, item)| item == name);
+            let blank = own
+                .iter()
+                .any(|(line, _)| lines[*line].trim_end().ends_with(MADE));
+            if !own.is_empty() && left.is_empty() && !blank {
+                // A key with nothing under it reads as never set, which is
+                // not the empty list this leaves.
+                lines[line] = emptied(&lines[line], at.list);
+            }
+            for (line, _) in own.iter().rev() {
                 lines.remove(*line);
             }
         }
@@ -161,7 +180,7 @@ fn find(text: &str, at: ListAt) -> Result<Found, String> {
         // A document in braces, or a key in quotes, may still name it.
         let elsewhere = lines.iter().any(|line| {
             let line = line.trim_start();
-            line.starts_with('{') || line.starts_with(&format!("\"{}\"", at.section))
+            line.starts_with('{') || quoted_key(line, at.section)
         });
         return if elsewhere {
             Err(refused())
@@ -190,6 +209,12 @@ fn find(text: &str, at: ListAt) -> Result<Found, String> {
         indent: body.first().map_or(2, |line| indent(&lines[*line])),
         last: body.last().copied().unwrap_or(head),
     };
+    if body
+        .iter()
+        .any(|line| quoted_key(lines[*line].trim_start(), at.list))
+    {
+        return Err(refused());
+    }
     let mut keys = body.iter().enumerate().filter_map(|(at_body, line)| {
         Some((
             at_body,
@@ -201,17 +226,20 @@ fn find(text: &str, at: ListAt) -> Result<Found, String> {
         (None, _) => None,
         (Some(_), Some(_)) => return Err(refused()),
         (Some((at_body, line, said)), None) if said.is_empty() => {
-            let mut items = Vec::new();
+            let mut items: Vec<(usize, String)> = Vec::new();
             for line in &body[at_body + 1..] {
                 let text = &lines[*line];
-                // Items stand as far in as their key or further.
-                let Some(item) = text.trim_start().strip_prefix("- ") else {
-                    if indent(text) <= section.indent {
-                        break;
-                    }
-                    // More of an item that is no plain name.
-                    continue;
-                };
+                // Items stand as far in as their key or further, each as far
+                // as the first.
+                let first = items.first().map(|(first, _)| indent(&lines[*first]));
+                let item = text.trim_start().strip_prefix("- ");
+                if item.is_none() && indent(text) <= section.indent {
+                    break;
+                }
+                let item = item
+                    .filter(|_| first.is_none_or(|first| first == indent(text)))
+                    // An item over several lines, or one that holds a list.
+                    .ok_or_else(refused)?;
                 items.push((*line, scalar(item)));
             }
             Some(List::Block { line, items })
@@ -237,6 +265,23 @@ fn find(text: &str, at: ListAt) -> Result<Found, String> {
         section: Some(section),
         list,
     })
+}
+
+/// Whether `line` starts with `key` in quotes, which YAML takes for the same
+/// key.
+fn quoted_key(line: &str, key: &str) -> bool {
+    ['"', '\''].iter().any(|quote| {
+        line.strip_prefix(*quote)
+            .and_then(|line| line.strip_prefix(key))
+            .is_some_and(|line| line.starts_with(*quote))
+    })
+}
+
+/// The line of `key:` that begins a list, with the empty list on it and its
+/// comment kept.
+fn emptied(line: &str, key: &str) -> String {
+    let end = line.len() - line.trim_start().len() + key.len() + 1;
+    format!("{} []{}", &line[..end], &line[end..])
 }
 
 /// What stands after `key:` on `line` at `depth`, without its comment;
@@ -326,7 +371,7 @@ mod tests {
             ),
             (
                 "plugins:\n  enabled:\nmodel: x\n".to_owned(),
-                "plugins:\n  enabled:\n    - hide\nmodel: x\n".to_owned(),
+                "plugins:\n  enabled:\n    - hide  # added by Hide\nmodel: x\n".to_owned(),
             ),
             (
                 "plugins:\n  isolation: host\n\n# next\nmodel: x\n".to_owned(),
@@ -354,10 +399,21 @@ mod tests {
     /// The operator and the agent change the list too, and only `hide` goes.
     #[test]
     fn a_removal_takes_the_name_alone_wherever_it_now_stands() {
-        let text = "plugins:\n  enabled:\n    - a\n    - \"hide\" # theirs\n    - hide-other\n    - name: b\n      at: hide\n";
+        let text = "plugins:\n  enabled:\n    - a\n    - \"hide\" # theirs\n    - hide-other\n";
         assert_eq!(
             remove(text, ON, "hide").unwrap(),
-            "plugins:\n  enabled:\n    - a\n    - hide-other\n    - name: b\n      at: hide\n"
+            "plugins:\n  enabled:\n    - a\n    - hide-other\n"
+        );
+        // The last of a list the operator wrote leaves the empty list, not a
+        // key with no value, which reads as never set.
+        assert_eq!(
+            remove(
+                "plugins:\n  enabled:  # mine\n    - hide\n  x: 1\n",
+                ON,
+                "hide"
+            )
+            .unwrap(),
+            "plugins:\n  enabled: []  # mine\n  x: 1\n"
         );
         // A name was added to the line Hide made: the line is theirs now.
         assert_eq!(
@@ -384,6 +440,11 @@ mod tests {
             "plugins:\n  enabled: ['a, b']\n",
             "plugins:\n  enabled: null\n",
             "plugins:\n\tenabled: []\n",
+            "'plugins':\n  enabled: []\n",
+            "plugins:\n  'enabled': []\n",
+            "plugins:\n  enabled:\n    - name: b\n      at: hide\n",
+            "plugins:\n  enabled:\n    - a\n    - >\n      hide\n",
+            "plugins:\n  enabled:\n    - a\n      - hide\n",
         ] {
             assert!(add(text, ON, "hide").is_err(), "{text}");
             assert!(remove(text, ON, "hide").is_err(), "{text}");

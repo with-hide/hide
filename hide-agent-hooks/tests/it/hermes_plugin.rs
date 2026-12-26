@@ -209,6 +209,23 @@ mod answers {
                 );
             }
             assert_eq!(call("read_file", "a.txt").get("deny"), None);
+            // A patch that names its files in its text alone, and a write the
+            // plugin could not read.
+            for (args, refused) in [
+                (
+                    json!({"patch": "*** Begin Patch\n*** Update File: .env"}),
+                    true,
+                ),
+                (
+                    json!({"patch": "*** Begin Patch\n*** Add File: a.txt"}),
+                    false,
+                ),
+                (json!({}), true),
+            ] {
+                let more = json!({"tool": "patch", "args": args, "cwd": project});
+                let answer = ask(&machine, "tool", conversation, more);
+                assert_eq!(answer["deny"].is_string(), refused, "{args}: {answer}");
+            }
         }
     }
 
@@ -228,6 +245,28 @@ mod answers {
             ask(&machine, "tool", "elsewhere", open),
             json!({"pane": null})
         );
+    }
+
+    /// The plugin in a pane's chat that cannot tell which conversation the
+    /// pane shows says so, and Settings and `doctor` show it as the hook's
+    /// failure until a report arrives.
+    #[test]
+    fn a_chat_that_cannot_name_its_conversation_is_the_hooks_failure() {
+        let machine = Machine::new();
+        let input = json!({"session_id": "", "version": VERSION,
+            "unnamed": "ImportError: no module"});
+        let answer = machine.run_as("hermes", "session", &input, Who::Pane);
+        assert_eq!(answer["reported"], false);
+        let failure = || hide_agent_hooks::report::last_failure_at(&machine.records()).unwrap();
+        let kept = failure().expect("the failure is kept");
+        assert_eq!(
+            (kept.agent.as_str(), kept.event.as_str()),
+            ("hermes", "session start")
+        );
+        assert!(kept.message().contains("ImportError"), "{}", kept.message());
+        let named = json!({"session_id": "one", "version": VERSION});
+        machine.run_as("hermes", "session", &named, Who::Pane);
+        assert_eq!(failure(), None);
     }
 
     #[test]
