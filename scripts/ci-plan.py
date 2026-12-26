@@ -1943,6 +1943,10 @@ def summary(result, runs_url=None):
         why = "; ".join(system["why"][:3]) + (f" (+{len(system['why']) - 3} more)" if len(system["why"]) > 3 else "")
         lines.append("")
         lines.append(f"{label} jobs: {'run' if system['runs'] else 'skipped'}: {why}.")
+    if result.get("journey_agents"):
+        lines.append("")
+        lines.append(f"Whatever the two lines above say, `{JOURNEY_FAKE_LANE}` runs on Linux, macOS and Windows: "
+                     f"{', '.join(result['journey_agents'])}.")
     if result.get("body_only"):
         lines.append("")
         lines.append(f"`policy` runs only the checks that read the body: {result['body_only']}.")

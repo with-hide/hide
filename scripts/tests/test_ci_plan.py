@@ -1616,6 +1616,7 @@ class JourneyAgents(unittest.TestCase):
         self.assertIn("agent-journey-fake", result["lanes"])
         self.assertEqual(result["journey_agents"], ["antigravity"])
         self.assertIn(f"| agent-journey-fake | yes | antigravity: {path} |", ci.summary(result))
+        self.assertIn("`agent-journey-fake` runs on Linux, macOS and Windows: antigravity.", ci.summary(result))
         # The lane is required once it is chosen, and refused when it was not.
         ci.aggregate(needs_for(result))
         for outcome in ("failure", "skipped", "cancelled"):
