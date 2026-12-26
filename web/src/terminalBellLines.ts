@@ -28,7 +28,7 @@
 import type { IBufferLine, IDecoration, IMarker, Terminal } from "@xterm/xterm";
 import { AGENT_ADAPTERS } from "./agentAdapters";
 
-/** The echo each agent that types the line declares (`hide-agent-adapter`, `BellEcho`). */
+/** The echo each agent that types the line declares (`hide-agent-adapter`, `Bell`): no prompt glyph is an agent that draws the owl first. */
 export type BellEchoShape = { prompt: readonly string[]; chrome: readonly string[] };
 
 const escaped = (glyphs: readonly string[]) => glyphs.map((glyph) => glyph.replace(/[\\\]^-]/g, "\\$&")).join("");
@@ -37,14 +37,18 @@ const escaped = (glyphs: readonly string[]) => glyphs.map((glyph) => glyph.repla
  * What the scan reads, built from the declared echoes: a row begins with one
  * of the prompt glyphs, an owl and a space; group 1 is what stands before the
  * owl (Grok leaves a margin before the glyph), whose width is the indent each
- * row the line wraps onto carries. A row that begins with a prompt glyph or
- * with one of the agents' own output glyphs never carries the line on.
+ * row the line wraps onto carries. An agent that repeats no glyph (Pi,
+ * omp) draws the owl first, so there the line is told by its own shape too, a writer, a
+ * kind and a colon, and a bell whose letter has no first line stays bright.
+ * A row that begins with a prompt glyph or with one of the agents' own output
+ * glyphs never carries the line on.
  */
 export function bellScan(echoes: readonly BellEchoShape[]): { bellRow: RegExp; chrome: RegExp } {
   const prompts = echoes.flatMap((echo) => echo.prompt);
+  const bare = echoes.some((echo) => echo.prompt.length === 0) ? "|^(\\s*)🦉\\s\\S[^:]*\\s[^\\s:]+:\\s" : "";
   const chrome = [...prompts, ...echoes.flatMap((echo) => echo.chrome)];
   return {
-    bellRow: new RegExp(`^(\\s*[${escaped(prompts)}]\\s*)🦉\\s`, "u"),
+    bellRow: new RegExp(`^(\\s*[${escaped(prompts)}]\\s*)🦉\\s${bare}`, "u"),
     chrome: new RegExp(`[\\s${escaped(chrome)}]`, "u"),
   };
 }
@@ -76,7 +80,7 @@ export function bellRows(rows: readonly ScreenRow[], cols: number, scan = declar
     const bell = row.text.includes("🦉") ? scan.bellRow.exec(row.text) : null;
     if (!bell) continue;
     found.push(at);
-    const indent = " ".repeat(bell[1]!.length);
+    const indent = " ".repeat((bell[1] ?? bell[2])!.length);
     let last = row;
     for (let extra = 1; extra < MAX_ROWS; extra += 1) {
       const next = rows[at + extra];
@@ -118,9 +122,8 @@ function readRows(term: Terminal): ScreenRow[] {
       rows.push({ text: "", used: 0 });
       continue;
     }
-    const text = line.translateToString(true);
     // Only a bell line or a row carrying one on is asked how wide it runs.
-    rows.push({ text, used: text.includes("🦉") || text.startsWith("  ") ? usedCells(line, term.cols) : 0 });
+    rows.push({ text: line.translateToString(true), get used() { return usedCells(line, term.cols); } });
   }
   return rows;
 }

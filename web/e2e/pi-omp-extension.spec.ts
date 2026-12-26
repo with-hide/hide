@@ -1,7 +1,7 @@
 // Hide's extension for Pi and omp on an isolated engine, either engine, and a hided that runs the install kit (PRD pi-omp-extension
 // B1, B3, B5, B7, B9, B16, D-11): the kit writes the extension into the fixture HOME's Pi and omp folders, and a Pi
-// stand-in and an omp stand-in (`pi-omp-host.ts`) load it from there in the two panes. A letter from one reaches the
-// other's next prompt as a hidden message and is confirmed only once the host wrote that prompt and its reply, a shell
+// stand-in and an omp stand-in (`pi-omp-host.ts`) load it from there in the two panes. A letter from one is rung in the
+// other's empty prompt, reaches that prompt as a hidden message and is confirmed only once the host wrote it and its reply, a shell
 // call that hands a result to the system opener is refused with the opener guard's reason, and omp's subagents move the pane's
 // counts without taking the pane's letters.
 
@@ -84,7 +84,7 @@ async function hide(host: Host, ...args: string[]): Promise<{ ok?: boolean; valu
 
 type Hidden = { customType: string; content: string; display: boolean; details: { hide: string } };
 
-test("a letter rides each agent's next prompt as a hidden message and is confirmed only once the host wrote it", async ({ page }) => {
+test("a letter's bell brings it to each resting agent as a hidden message, confirmed only once the host wrote it", async ({ page }) => {
   const stack = await start("pi-omp-letter");
   try {
     await page.goto(`${stack.daemon.origin}/#token=${stack.daemon.token}`);
@@ -94,12 +94,18 @@ test("a letter rides each agent's next prompt as a hidden message and is confirm
 
     for (const [sender, recipient, pane] of [[stack.pi, stack.omp, stack.fixture.panes[1]], [stack.omp, stack.pi, stack.fixture.panes[0]]] as const) {
       const body = `E2E-LETTER-TO-${recipient.agent.toUpperCase()}`;
-      const sent = await hide(sender, "request", "send", pane, "--intent", `e2e-${recipient.agent}-letter`, "--body", body);
+      const sent = await hide(sender, "request", "send", pane, "--intent", `e2e-${recipient.agent}-letter`, "--body", `${recipient.agent} letter\n${body}`, "--force");
       expect(sent.ok, JSON.stringify(sent)).toBe(true);
       const id = String(sent.value?.id);
 
-      // B3: the next prompt carries the letter in Hide's hidden message, which the host keeps off the screen.
-      const prompted = (await recipient.send({ op: "prompt", text: "Fix the failing parser test" })).message as Hidden | null;
+      // The operator's own prompt is told of the letter and not given it.
+      const own = (await recipient.send({ op: "prompt", text: "Fix the failing parser test" })).message as Hidden | null;
+      expect(own?.content ?? "", recipient.agent).not.toContain(body);
+
+      // The bell's line, typed into the empty prompt, opens the turn whose hidden message carries the letter (B3).
+      const rung = await recipient.send({ op: "typed" });
+      expect(rung.text, recipient.agent).toMatch(/^🦉 .*letter · hide inbox$/u);
+      const prompted = rung.message as Hidden | null;
       expect(prompted, recipient.agent).not.toBeNull();
       expect(prompted!.customType).toBe("hide");
       expect(prompted!.display).toBe(false);
@@ -164,9 +170,9 @@ test("omp's subagents move the pane's counts in the snapshot, and their prompts 
     await stack.omp.send({ op: "sub", id: "MassMoth", step: "end" });
     await expect.poll(counts, { message: "the subagent finished", timeout: 20_000 }).toEqual({ working: 0, done: 1 });
 
-    // The letter waited for the pane's own next prompt.
+    // The letter still waits for its bell: the pane's own prompt is told of it.
     const prompted = (await stack.omp.send({ op: "prompt", text: "What did it find?" })).message as Hidden | null;
-    expect(prompted?.content ?? "").toContain("E2E-LETTER-FOR-THE-PANE");
+    expect(prompted?.content ?? "").toContain("Hide letters waiting: 1");
   } finally {
     stop(stack);
   }

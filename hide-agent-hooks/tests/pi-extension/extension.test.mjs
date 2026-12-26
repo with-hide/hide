@@ -232,7 +232,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start"].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
@@ -258,7 +258,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 18 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 19 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -496,6 +496,32 @@ test("the pane's session reports its turn: working from a run's start, done once
   assert.equal(turns.at(-1).input.turn, "idle");
 });
 
+// A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a
+// letter's bell out of it (Pi's `ui_prompt_start`, `ui_prompt_end`).
+test("an open dialog is reported as waiting for the person, and its close brings back the turn under it", async () => {
+  const dialog = (host, open) => host.emit(open ? "ui_prompt_start" : "ui_prompt_end", { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  const settle = (host) => host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
+  const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  for (const [what, steps, turns] of [
+    ["at rest", [[dialog, true], [dialog, false]], ["waiting", "idle"]],
+    ["in a run", [[start], [dialog, true], [dialog, false]], ["working", "waiting", "working"]],
+    ["over a run that settles", [[start], [dialog, true], [settle], [dialog, false]], ["working", "waiting", "done"]],
+    ["kept open into a run", [[dialog, true], [start], [dialog, false]], ["waiting", "working"]],
+  ]) {
+    const host = await extension();
+    answer({ turn: { reported: true } });
+    let at = 0;
+    for (const [step, open] of steps) {
+      await step(host, open);
+      // A newer turn replaces one still waiting, so each step's own report is awaited before the next.
+      if (step !== settle && made("turn").length <= at && at < turns.length) await until("turn", at + 1);
+      at = made("turn").length;
+    }
+    await settled(host);
+    assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
+  }
+});
+
 test("a turn that ends before any reply leaves its letters pending in Hide", async () => {
   const host = await extension();
   await started(host, "");
@@ -654,7 +680,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 18 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 19 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -679,7 +705,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 18 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 19 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

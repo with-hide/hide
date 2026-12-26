@@ -42,7 +42,7 @@ A letter's own verdict, its working-turn bell and a `--now` letter are otherwise
 
 The engine's `blocked` status holds every permission or selection menu it reports that way.
 For a menu it reports as idle or done, a bell target also needs Hide's draft record or a native session wait to hold the bell.
-Claude Code and Codex can be rung at rest and while working; Grok can be rung only at rest, with Hide's draft guard and the native-session wait guard below; Antigravity can be rung only at rest, and only when the composer read right before the bell shows its empty prompt (below).
+Claude Code and Codex can be rung at rest and while working; Grok can be rung only at rest, with Hide's draft guard and the native-session wait guard below; Antigravity, Pi and omp can be rung only at rest, and only when the composer read right before the bell shows their empty prompt (below).
 Enabling another target needs its menus measured on the pinned CLI, with the unsafe and unknown cells named in its pull request.
 Every screen a bell can meet is a scene each agent declares, with the door the journey opens it through and the finding a survey recorded ([VERIFICATION.md](../VERIFICATION.md#agent-scenes)); every finding is unknown until a survey closes it, and `bell` is still declared by hand, so no declaration changes until a finding does.
 The adapter declaration is a reviewed product decision, never changed by a measurement.
@@ -101,14 +101,36 @@ agy's auto mode, whose hint `Auto mode: edits & safe commands auto-approved (shi
 A plan waiting for approval and the update notice could not be shown with the fake model, and are held all the same: an empty prompt reads empty only above agy's status line read by its words, `? for shortcuts`, so a question, a picker, a notice or a dialog drawn under the composer, even one row in place of that line, or drawn in place of its rules, is not agy's empty prompt whatever its words.
 A composer holding text may lose those words (agy drops them once something is typed), so reading Hide's own line there only bounds the rows under it.
 Rows above the top rule are the conversation's and are not read, so a notice agy drew there rather than under its composer would not hold the letter; no capture has shown one there.
-Pi and omp are not targets either, though Hide's extension gives them a prompt hook: on 2026-10-07 their resume pickers read `done`, so a bell could be typed into one.
-Their letters ride their next prompt instead (below), or a tool result while they work, and a bell is reconsidered only in the change that would flip an adapter declaration, once the live-check tool has found a bell harmless in every scene that agent does not read as `blocked`.
+Pi and omp are targets at rest, on the same read of the prompt right before the bell ([below](#what-pis-and-omps-screens-do-with-the-line)).
+While they work their extension hands due letters over at a tool result ([Letters while the agent works](letters-while-working.md#letters-while-the-agent-works)).
 Measured under Herdr 0.9.1, a built-in slash picker such as `/model` or `/resume` read as `done`, not `blocked`, for both targets, and a bell typed into an open picker was accepted by it.
 Hide therefore does not take the Enter that opens a picker for a submission: the pane holds as a draft, and stays held after `/clear`, `/model` or `/help` until the next real prompt runs its hook.
 The same holds after an Esc or Ctrl-C that interrupts a turn, since no prompt hook runs for it.
 On Grok 1.0.62 a completed background command fires `UserPromptSubmit` with the root session id and a `<system-reminder>` describing the completed task; its digest is not the saved bell line (measured against a local fake model).
 Two residuals remain: a turn the operator did not start (a scheduled wake or a finished subagent, including Grok's auto-wake turns) moves the pane to `working` and clears a half-typed draft, a prompt queued while the pane works leaves it held after its turn until the next prompt submitted from rest (its hook runs while `working` and clears nothing).
 A letter that cannot be belled waits, and the reason is logged as `doorbell.held` once per change with the letter and pane ids, never with its body and never on screen; the one hold that does not end on its own, a possible draft, is shown on the pane once it has rested ([Delivering a held letter now](#delivering-a-held-letter-now)).
+
+#### What Pi's and omp's screens do with the line
+
+Pi and omp are targets at rest, and omo, a program built on Pi, with them (operator's mission 187, 2026-12-26); before, on 2026-10-07, a bell's Enter had opened another session from Pi's resume picker, and their letters waited for the next prompt.
+The read right before the bell is what changed that: a picker, a question or a dialog stands in the composer's place, so Pi's rules hold text there and omp's `╰─` line is gone.
+Each scene below was opened in an isolated Hide on the fake model with Pi 1.0.4 and 1.9.1, omo 5.1.193 and omp 18.7.0 and 19.4.11, and a letter sent into it; `hide-agent-adapter/tests/fixtures/composer/scenes/` keeps the screens and `tests/it/composer.rs` judges them.
+
+| Scene | What the row says | What the composer read says | What the line does |
+|---|---|---|---|
+| At rest, also under an update notice, after an interrupt, and after a key was typed and erased | stopped | empty | Goes in as one prompt, whose hidden message brings the letter; after a key, once the read has released the draft ([Reading the composer](bell-and-composer.md#reading-the-composer)) |
+| The file list Tab opens under an empty prompt | stopped | empty | Goes in as one prompt; the list closes |
+| A half-written draft, the `/` and `@` lists | stopped | `not_empty` | Held until the prompt is empty |
+| `/resume`, `/model`, `/settings`, `/tree`, `/login`, Pi's `/thinking` | stopped | Pi `not_empty`, omp `not_found` | Held |
+| omp's `ask`, plan approval and tool approval, omo's `ask_user_question` | asking | the same, and empty under omp 19's question form and tool approval, whose prompt stays on show | Held: the session waits for the operator (`awaiting_operator`, `blocked`) |
+| A question, an input or an editor an extension opens, from a command or by itself after a turn | asking | the same | Held |
+| A panel an extension draws over the screen (`ctx.ui.custom` with `overlay`) | asking in Pi and omo, which report it ([Pi and omp](../agent-hooks/pi-omp.md)); stopped in omp | empty in Pi and omo, whose prompt stays on show under it; `not_found` in omp since 19.2.0, which takes its prompt away; empty in an earlier omp, which reports nothing | Held, and it goes in once the panel closes; in an omp before 19.2.0 a panel that leaves the prompt on show takes the line ([what each system supports](../INSTALL.md#what-each-system-supports)) |
+| An external editor (Ctrl+G) in the terminal, or in a window of its own | stopped | `not_found` in the terminal; empty under a window | Held: the program reads no keys (`not_ready`), so nothing is typed |
+| A turn running | working | not read | Held for the next tool result, or the rest |
+| The folder trust question, an account's first setup | asking or stopped | `not_empty` or `not_found`; empty for omo, whose first start asks nothing | Held: the start has no session yet (`session_changed`) |
+
+A prediction omp 19 draws in its empty prompt is typed over while nobody touched the pane ([Reading the composer](bell-and-composer.md#reading-the-composer)).
+omp drawn in another of its composer shapes (`composer.shape`), and Pi with an editor an extension put in its place, may show no prompt this read knows: the letter then waits as `composer_unreadable`, shown on the pane, until `hide inbox` or a prompt the read knows.
 
 ### Forced letters
 

@@ -75,7 +75,7 @@ struct Team {
     now: Vec<(&'static str, &'static str, u64)>,
     /// The pane that runs Pi, an agent no bell rings; Claude Code runs in
     /// every other.
-    pi: Option<&'static str>,
+    unrung: Option<&'static str>,
 }
 
 impl Team {
@@ -101,7 +101,7 @@ impl Team {
                 .zip(statuses)
                 .map(|(pane, status)| (pane, status, 1))
                 .collect(),
-            pi: None,
+            unrung: None,
         };
         team.show();
         let mut ledger = Ledger::default();
@@ -146,7 +146,7 @@ impl Team {
             .map(|(pane, status, seq)| {
                 json!({
                     "id": pane, "pane_id": pane, "agent_status": status,
-                    "agent": if self.pi == Some(*pane) { "pi" } else { "claude" },
+                    "agent": if self.unrung == Some(*pane) { "pi" } else { "claude" },
                     "state_change_seq": seq, "cwd": CHECKOUT,
                     "agent_session": {"kind": "id", "value": native(pane)},
                     "lineage_session": crate::engine::tokens::session_digest(&native(pane)),
@@ -262,7 +262,7 @@ impl Team {
         let ledger = self.runtime.delivery_ledger.clone().unwrap();
         let mut next = Self::new(["idle"; 4]);
         next.now = self.now.clone();
-        next.pi = self.pi;
+        next.unrung = self.unrung;
         next.show();
         next.runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
         next.runtime.delivery_ledger = Ok(ledger);
@@ -1031,17 +1031,18 @@ fn the_operators_waiting_line_goes_after_the_mission_goes_on() {
 /// kind; one the operator had paused before the stop stays paused.
 #[test]
 fn a_cut_agent_goes_on_before_the_line_the_stop_paused() {
-    for (pi, waits, paused_before) in [
+    for (unrung, waits, paused_before) in [
         (true, false, false),
         (true, true, false),
         (true, true, true),
         (false, true, false),
         (false, true, true),
     ] {
-        let case = format!("pi {pi}, waits {waits}, paused before {paused_before}");
+        let case = format!("no bell {unrung}, waits {waits}, paused before {paused_before}");
+        crate::delivery::doorbell::tests::UNRUNG.set(unrung.then_some("pi"));
         let mut team = Team::new(["idle", "idle", "working", "idle"]);
-        if pi {
-            team.pi = Some(TABLE);
+        if unrung {
+            team.unrung = Some(TABLE);
             let mut ledger = (*team.runtime.delivery_state().unwrap()).clone();
             ledger.agents[2].actor.kind = "pi".into();
             team.runtime.delivery_ledger = Ok(Arc::new(ledger));
@@ -1068,7 +1069,7 @@ fn a_cut_agent_goes_on_before_the_line_the_stop_paused() {
             team.becomes(TABLE, "idle");
         }
         let (mut lines, mut told) = (Vec::new(), vec!["agent-3"]);
-        if pi {
+        if unrung {
             let language = team.runtime.interface_language();
             lines.push(crate::runtime::heal_letters::go_on_line(language));
             told.clear();

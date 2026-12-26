@@ -66,8 +66,8 @@ pub struct WebSwitch {
 }
 
 /// The echo of the doorbell's line: `prompt` is what the agent's composer
-/// begins with, which the echo repeats before the owl, and `chrome` what its
-/// own output rows begin with.
+/// begins with, which the echo repeats before the owl, or nothing for an agent
+/// that draws the owl first, and `chrome` what its own output rows begin with.
 #[derive(serde::Serialize)]
 pub struct WebBellEcho {
     pub prompt: &'static [&'static str],
@@ -111,12 +111,13 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             .start
             .and(super::definition::builtin_account(row.id))
             .map(|rule| rule.by),
-        bell_echo: row.bell_echo.map(|echo| WebBellEcho {
+        bell_echo: row.bell.map(|bell| WebBellEcho {
             prompt: row
                 .composer
                 .supported()
+                .filter(|_| bell.echoes_glyph)
                 .map_or(&[], |composer| composer.marker),
-            chrome: echo.chrome,
+            chrome: bell.chrome,
         }),
         switch: super::definition::builtin(row.id)
             .map(|definition| &definition.switch)

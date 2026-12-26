@@ -293,16 +293,11 @@ fn keep_plan(mut intake: Intake, session: Option<&str>) -> Option<Intake> {
     (!intake.ids.is_empty() || !intake.context.is_empty()).then_some(intake)
 }
 
-/// The letters due while the agent works, asked by a plugin or extension at
-/// one of its tool results for the native session `session` (PRD
-/// letters-to-busy-agents D-02): the bodies a prompt's pull would hand over,
-/// once each letter's wait is over. A resting agent, a letter still waiting
-/// and a session that is not the pane's own get nothing.
-pub fn pull_at_tool(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, None, session, PullPoint::Tool)
-}
-
-/// A pull at a tool call or a turn's end. `prompt_digest` names the turn's
+/// A pull at a tool call or a turn's end for the native session `session`:
+/// the letters due while the agent works, the bodies a prompt's pull would
+/// hand over, once each letter's wait is over (PRD letters-to-busy-agents
+/// D-02). A resting agent, a letter still waiting and a session that is not
+/// the pane's own get nothing. `prompt_digest` names the turn's
 /// prompt when that prompt's own hook ended before it could ask
 /// ([`crate::turn_letters`]): the letters of the bell the prompt was come too.
 pub(crate) fn pull_at_gap(

@@ -203,10 +203,15 @@ fn a_prompt_takes_the_panes_letters_for_this_session_and_confirms_nothing() {
     // Memory and the letters are asked at once.
     let mut calls = machine.calls();
     calls.sort();
+    // The pull names the prompt, by which the core knows a bell's.
+    let pull = format!(
+        "hook letter_pull --prompt-digest {} --session ses_root",
+        hide_agent_hooks::delivery::prompt_digest("Fix it")
+    );
     assert_eq!(
         calls,
         [
-            "hook letter_pull --session ses_root",
+            pull.as_str(),
             "hook memory --event SessionStart --runtime omp --session ses_root",
             "hook memory --event UserPromptSubmit --runtime omp --session ses_root",
         ]

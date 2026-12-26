@@ -1427,21 +1427,19 @@ fn claude_code_and_codex_do_everything_pi_omp_and_antigravity_collaborate_and_gr
     // the same to its hook features and Grok stays Basic.
     // pi-omp-extension D-08, D-09, D-10: Pi and omp take letters and Memory
     // and are refused a launch through Hide's extension; only omp runs
-    // subagents, and no bell rings for either. Their session readers add sleep, fork and titles.
-    let pi = [Skill, Guidance, Letters, Memory, Sleep, Fork, Start, Titles];
-    let omp = [Skill, Guidance, Letters, Memory, Sleep, Fork, Start, Titles];
-    // with-hide/hide#2580: agy is rung at rest, once the screen read shows its
-    // empty prompt, beside omp's features.
-    let antigravity = [
+    // subagents. Their session readers add sleep, fork and titles. They and
+    // agy (with-hide/hide#2580) are rung at rest, once the screen read shows
+    // their empty prompt.
+    let rung = [
         Skill, Guidance, Letters, Bell, Memory, Sleep, Fork, Start, Titles,
     ];
     let expected: [(&str, &[Feature], bool); 6] = [
         ("claude-code", &Feature::ALL, false),
         ("codex", &Feature::ALL, false),
         ("grok", &[Skill, Bell, Sleep, Fork, Start, Titles], true),
-        ("pi", &pi, false),
-        ("omp", &omp, false),
-        ("antigravity", &antigravity, false),
+        ("pi", &rung, false),
+        ("omp", &rung, false),
+        ("antigravity", &rung, false),
     ];
     assert_eq!(
         ADAPTERS.iter().map(|row| row.id).collect::<Vec<_>>(),

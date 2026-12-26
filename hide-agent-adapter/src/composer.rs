@@ -22,7 +22,9 @@ pub struct Composer {
     pub region: Region,
     /// What the composer's first line begins with, after its border and
     /// indentation: the first of these it begins with, since an agent may
-    /// draw another glyph on another terminal. A region whose first line
+    /// draw another glyph on another terminal. A glyph stands alone, with a
+    /// blank or nothing after it, so omp's `╰─` is not the bottom border of a
+    /// dialog. A region whose first line
     /// begins with none of them is not the composer; an empty one, last,
     /// takes a composer with no glyph, and none declared means the region
     /// alone places it.
@@ -317,6 +319,15 @@ impl Reading {
 }
 
 impl Composer {
+    /// Whether text the composer is read to hold is certainly in it, because
+    /// a glyph or a border of its own marks it. Where rules alone may bound it
+    /// (Pi), a menu, a question or a dialog the agent draws in its place reads
+    /// as text in it too, so who put that text there is not known from who
+    /// typed into the pane.
+    pub fn marks_itself(&self) -> bool {
+        !self.marker.contains(&"")
+    }
+
     /// Judges a screen read with styling (`pane.read`, format `ansi`,
     /// rows separated by newlines).
     pub fn judge(&self, screen: &str) -> Verdict {
@@ -528,24 +539,26 @@ impl Composer {
             let first = region.first_mut().ok_or(Miss::NoMarker)?;
             let start = first.iter().take_while(|(c, _)| c.is_whitespace()).count();
             let text: String = first[start..].iter().map(|(c, _)| *c).collect();
-            let marker = self
-                .marker
-                .iter()
-                .find(|marker| text.starts_with(**marker))
-                .ok_or(Miss::NoMarker)?;
+            let marker = self.marker_of(&text).ok_or(Miss::NoMarker)?;
             first.drain(..start + marker.chars().count());
         }
         Ok((region, under))
     }
 
+    /// The declared marker `text` begins with, standing alone.
+    fn marker_of(&self, text: &str) -> Option<&'static str> {
+        self.marker.iter().copied().find(|marker| {
+            marker.is_empty()
+                || text
+                    .strip_prefix(marker)
+                    .is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace))
+        })
+    }
+
     /// The composer's lines and the index of the first row under it, past
     /// its closing rule or border.
     fn region(&self, lines: &[Cells]) -> Result<(Vec<Cells>, usize), Miss> {
-        let marked = |line: &Cells| {
-            let text = visible(line);
-            let text = text.trim_start();
-            self.marker.iter().any(|marker| text.starts_with(marker))
-        };
+        let marked = |line: &Cells| self.marker_of(visible(line).trim_start()).is_some();
         match self.region {
             Region::BetweenRules => {
                 let bottom = lines.iter().rposition(rule).ok_or(Miss::NoRule)?;

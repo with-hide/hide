@@ -297,12 +297,12 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::ClaudeCode),
         subagent_counts: Some(HookDialect::ClaudeCode),
         memory: Support::Supported(ContextRoute::NativeHook(HookDialect::ClaudeCode)),
-        bell: true,
-        scenes: scene_declarations::CLAUDE_CODE,
-        bell_names_inbox: false,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            names_inbox: false,
+            echoes_glyph: true,
             chrome: &['⏺', '⎿'],
         }),
+        scenes: scene_declarations::CLAUDE_CODE,
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Claude),
@@ -402,12 +402,12 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::Codex),
         subagent_counts: Some(HookDialect::Codex),
         memory: Support::Supported(ContextRoute::NativeHook(HookDialect::Codex)),
-        bell: true,
-        scenes: scene_declarations::CODEX,
-        bell_names_inbox: true,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            names_inbox: true,
+            echoes_glyph: true,
             chrome: &['•', '└', '├', '│'],
         }),
+        scenes: scene_declarations::CODEX,
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Codex),
@@ -499,12 +499,12 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::Grok),
         subagent_counts: Some(HookDialect::Grok),
         memory: Support::Unsupported(GROK_CONTEXT_ABSENCE),
-        bell: true,
-        scenes: scene_declarations::GROK,
-        bell_names_inbox: true,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            names_inbox: true,
+            echoes_glyph: true,
             chrome: &['◆', '◈', '┃'],
         }),
+        scenes: scene_declarations::GROK,
         turn_end_letters: Some(HookDialect::Grok),
         tool_letters: Some(HookDialect::Grok),
         session: Some(SessionFormat::Grok),
@@ -617,14 +617,19 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // Pi runs no subagents.
         subagent_counts: None,
         memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Pi)),
-        // Pi's previous-session picker reads `done` and a bell's Enter there
-        // resumes another session; its trust dialog reads `idle` and Enter
-        // picks the highlighted item (measured 2026-10-07). Letters reach it on
-        // its next prompt instead.
-        bell: false,
+        // Rung at rest, once the screen read right before the bell shows its
+        // empty prompt: its pickers, questions and dialogs stand in the
+        // composer's place and read as text there, and a panel an extension
+        // draws over the screen is reported as waiting for the person
+        // (`docs/agent-hooks/pi-omp.md`). A Pi that ran across an update of
+        // Hide keeps the extension it loaded, which the new helper does not
+        // answer, so the line names `hide inbox`.
+        bell: Some(Bell {
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &[],
+        }),
         scenes: scene_declarations::PI,
-        bell_names_inbox: false,
-        bell_echo: None,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Pi),
         session: Some(SessionFormat::Pi),
@@ -636,9 +641,9 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         }),
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
-            // Pi draws no glyph of its own; a program built on it, which a
-            // profile runs in its place, may (omo 5.1.193 draws `❯`,
-            // `tests/fixtures/composer/omo-5.1.193-0-empty.ansi`).
+            // Pi draws no glyph of its own; a program built on it, which runs
+            // in its place, may draw `❯`
+            // (`tests/fixtures/composer/omo-5.1.193-0-empty.ansi`).
             marker: &["❯", ""],
             under: None,
             empty: &[],
@@ -726,13 +731,14 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::Omp),
         subagent_counts: Some(HookDialect::Omp),
         memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Omp)),
-        // omp's previous-session picker reads `done` and a bell's Enter there
-        // resumes another session (measured 2026-10-07). Letters reach it on
-        // its next prompt instead.
-        bell: false,
+        // Rung at rest as Pi is: its pickers and dialogs replace the composer,
+        // so no composer is read there (`docs/agent-hooks/pi-omp.md`).
+        bell: Some(Bell {
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &[],
+        }),
         scenes: scene_declarations::OMP,
-        bell_names_inbox: false,
-        bell_echo: None,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Omp),
         session: Some(SessionFormat::Omp),
@@ -853,12 +859,12 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // letters reach it on a later model call of the turn, which its
         // `PreInvocation` hook runs before and Hide answers with the letters
         // due as an injected system message (`tool_letters`).
-        bell: true,
-        scenes: scene_declarations::ANTIGRAVITY,
-        bell_names_inbox: false,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            names_inbox: false,
+            echoes_glyph: true,
             chrome: &['●', '⎿', '┃'],
         }),
+        scenes: scene_declarations::ANTIGRAVITY,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Antigravity),
         session: Some(SessionFormat::Antigravity),
@@ -976,10 +982,8 @@ pub(super) const HERMES: AgentAdapter = {
         guard: None,
         subagent_counts: None,
         memory: Support::Unsupported(HERMES_READ_ONLY),
-        bell: false,
+        bell: None,
         scenes: no_scenes(HERMES_READ_ONLY),
-        bell_names_inbox: false,
-        bell_echo: None,
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Hermes),
@@ -1041,10 +1045,8 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     guard: None,
     subagent_counts: None,
     memory: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
-    bell: false,
+    bell: None,
     scenes: no_scenes(RETIRED_CONTEXT_ABSENCE),
-    bell_names_inbox: false,
-    bell_echo: None,
     turn_end_letters: None,
     tool_letters: None,
     session: Some(SessionFormat::Cursor),

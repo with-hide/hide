@@ -2048,7 +2048,7 @@ impl Runtime {
     /// the machine its pane is on read it from the installed runtime's
     /// `--version`: this machine's own, or a registered device's that its
     /// coordinator read ([`Runtime::ingest_device_hook_diagnosis`]). An agent
-    /// with no hook runtime, a device not read yet, or a read that found no
+    /// with neither a hook runtime nor a script of Hide's, a device not read yet, or a read that found no
     /// version has none known.
     fn composer_version(&self, actor: &Actor) -> Option<String> {
         use hide_agent_hooks::MemoryCompatibility;
@@ -2058,6 +2058,10 @@ impl Runtime {
             self.device_hook_diagnoses.get(actor.device_id.as_str())
         }?;
         let id = hide_agent_adapter::adapter(&actor.kind)?.id;
+        if let Some(version) = diagnosis.versions.get(id) {
+            return Some(version.clone())
+                .filter(|version| crate::composer_checks::valid_version(version));
+        }
         let row = diagnosis
             .runtimes
             .iter()
@@ -6598,7 +6602,9 @@ pub(crate) mod tests {
     fn a_later_hook_that_names_the_bell_gets_its_letter() {
         use hide_node_link::panes::PullPoint;
         const LINE: &str = "🦉 sender request: read this";
-        let belled = hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell);
+        let belled = hide_agent_adapter::ADAPTERS
+            .iter()
+            .filter(|row| row.bell.is_some());
         for (row, point) in
             belled.flat_map(|row| [(row, PullPoint::Tool), (row, PullPoint::TurnEnd)])
         {
@@ -8789,6 +8795,7 @@ pub(crate) mod tests {
                 },
             }],
             last_report_failure: None,
+            versions: Default::default(),
             records_error: None,
         }
     }
@@ -8822,6 +8829,42 @@ pub(crate) mod tests {
             .delivery_observations
             .insert(actor.pane_id.clone(), observation);
         actor
+    }
+
+    /// Pi and omp have no hook runtime: the version their draft is read by is
+    /// the one the diagnosis carries beside the runtimes', and like any other
+    /// it is read by once its check passed.
+    #[test]
+    fn a_draft_in_pi_is_read_by_the_version_the_diagnosis_carries_for_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ..) = fixture(root.path());
+        let mut runtime = runtime.lock().unwrap();
+        register_device(&mut runtime, "mini");
+        let actor = draft_on_device(&mut runtime, "mini");
+        let actor = {
+            let pane = runtime
+                .delivery_observations
+                .get_mut(&actor.pane_id)
+                .unwrap();
+            pane.actor.kind = "pi".into();
+            pane.actor.clone()
+        };
+        let now = unix_milliseconds();
+        let due = |runtime: &Runtime| {
+            runtime
+                .composer_release_due(&actor, now)
+                .map(|(_, read)| read.map(|read| read.version))
+        };
+        assert!(runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.319")));
+        assert_eq!(due(&runtime), Some(Err("version_unknown")));
+        let diagnosis = hide_agent_hooks::Diagnosis {
+            versions: [("pi".to_owned(), "1.9.1".to_owned())].into(),
+            ..claude_at("2.1.319")
+        };
+        assert!(runtime.ingest_device_hook_diagnosis("mini", diagnosis));
+        assert_eq!(due(&runtime), Some(Err("version_unchecked")));
+        runtime.record_composer_check("pi", "1.9.1", None, now);
+        assert_eq!(due(&runtime), Some(Ok("1.9.1".to_owned())));
     }
 
     /// A pane on a device is read by the agent version its own machine

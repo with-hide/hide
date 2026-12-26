@@ -601,19 +601,27 @@ pub struct AiProvider {
     pub id: &'static str,
 }
 
-/// What an agent's transcript draws around the line the doorbell types.
-///
-/// The agent echoes the line as a prompt row: the glyph its composer begins
-/// with (`composer.marker`), the owl, then the words, wrapped onto rows
-/// indented as far as the glyph. What the shell cannot read off the echo
-/// itself is what ends it: the rows of the agent's own output that may follow
-/// at that indent.
+/// How a letter's bell rings for an agent: the doorbell types one line into
+/// its empty prompt, and its prompt hook hands the turn that line opens the
+/// letters (`docs/delivery.md`, The bell line). An agent whose [`Self`] is
+/// declared is rung, and one with none takes its letters on its next prompt.
+/// What else a bell asks of an agent is not declared but held by a test that
+/// runs every rung agent's own hook (`hide-agent-hooks/tests/it/turn_letters.rs`)
+/// and by the adapter contract's (`tests/it/contract.rs`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BellEcho {
-    /// What a row of the agent's own output begins with, after its
-    /// indentation: Claude Code's `⏺` and `⎿`, Codex's `•` and `└`, Grok's
-    /// `◆`. A row that begins with one is never the wrapped rest of a bell
-    /// line; the agent's prompt glyphs are chrome too and are not repeated here.
+pub struct Bell {
+    /// The line ends with `hide inbox`, for an agent whose bell turn can
+    /// arrive with neither the letter nor Hide's guidance.
+    pub names_inbox: bool,
+    /// The agent's transcript repeats the glyph its composer begins with
+    /// (`composer.marker`) before the line, as Claude Code's `❯ 🦉 …`; Pi and
+    /// omp draw the owl first.
+    pub echoes_glyph: bool,
+    /// What ends the line in that transcript, so the web shell dims it and
+    /// nothing after it: the words wrap onto rows indented as far as the owl,
+    /// and these are what a row of the agent's own output may begin with at
+    /// that indent, Claude Code's `⏺` and `⎿`, Codex's `•` and `└`, Grok's `◆`.
+    /// The agent's prompt glyphs are chrome too and are not repeated here.
     pub chrome: &'static [char],
 }
 
@@ -777,17 +785,13 @@ pub struct AgentAdapter {
     pub subagent_counts: Option<HookDialect>,
     /// Automatic model-context injection, not the Memory store or extraction.
     pub memory: Capability<ContextRoute>,
-    pub bell: bool,
+    /// The bell a letter rings for the agent at its empty prompt, or none.
+    pub bell: Option<Bell>,
     /// Every screen a letter's bell can meet, each with the door the journey
     /// opens it through and what a survey found (`docs/VERIFICATION.md#agent-scenes`).
     /// `bell` is still declared by hand: it follows the findings once the
     /// surveys have closed them ([`scene::SceneDeclaration::bell_from_findings`]).
     pub scenes: scene::SceneDeclaration,
-    pub bell_names_inbox: bool,
-    /// How the agent shows the doorbell's line in its own transcript, so the
-    /// web shell can dim it (`docs/delivery.md`, The bell line); every agent
-    /// whose `bell` types the line declares one, and no other does.
-    pub bell_echo: Option<BellEcho>,
     pub turn_end_letters: Option<HookDialect>,
     /// The dialect whose hook, plugin or extension hands letters over at a
     /// tool event while the agent works (PRD letters-to-busy-agents D-02),
@@ -992,7 +996,7 @@ impl AgentAdapter {
             Feature::Skill => true,
             Feature::Guidance => self.guidance.is_some(),
             Feature::Letters => matches!(self.prompt_hook, Some(PromptHook { context: true, .. })),
-            Feature::Bell => self.bell,
+            Feature::Bell => self.bell.is_some(),
             Feature::Memory => self.memory.is_some(),
             Feature::Sleep | Feature::Fork | Feature::Start => self.start.is_some(),
             // A label reader alone is not the session features offered by

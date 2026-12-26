@@ -12,14 +12,14 @@ use hide_platform::programs::Program;
 
 const NAME: &str = "hide-fixture-agent";
 
-/// The program `NAME` in `folder`, answering `answer` to `--version` and
+/// The program `name` in `folder`, answering `answer` to `--version` and
 /// adding a line to `runs.log` beside it each time it runs, started once so
 /// the system's first-start check of a new file does not count against the
 /// version probe's bound.
-fn agent(folder: &Path, answer: &str) -> PathBuf {
+fn agent(folder: &Path, name: &str, answer: &str) -> PathBuf {
     #[cfg(windows)]
     let path = {
-        let path = folder.join(format!("{NAME}.cmd"));
+        let path = folder.join(format!("{name}.cmd"));
         std::fs::write(
             &path,
             format!("@echo off\r\necho x>>\"%~dp0runs.log\"\r\necho {answer}\r\n"),
@@ -30,7 +30,7 @@ fn agent(folder: &Path, answer: &str) -> PathBuf {
     #[cfg(unix)]
     let path = {
         use std::os::unix::fs::PermissionsExt;
-        let path = folder.join(NAME);
+        let path = folder.join(name);
         std::fs::write(
             &path,
             // A builtin only: the probe runs it with the search it was found
@@ -55,7 +55,7 @@ fn runs(folder: &Path) -> usize {
 #[test]
 fn an_agent_cli_is_asked_its_version_once_per_version_of_its_file_on_every_system() {
     let folder = tempfile::tempdir().unwrap();
-    agent(folder.path(), "pi 1.0.4");
+    agent(folder.path(), NAME, "pi 1.0.4");
     let program = Program::find(folder.path().as_os_str(), NAME).unwrap();
 
     assert_eq!(program_version(&program).as_deref(), Some("1.0.4"));
@@ -64,7 +64,31 @@ fn an_agent_cli_is_asked_its_version_once_per_version_of_its_file_on_every_syste
     assert_eq!(runs(folder.path()), 2);
 
     // An update rewrites the file, and the next probe asks the new one.
-    agent(folder.path(), "pi 1.0.10");
+    agent(folder.path(), NAME, "pi 1.0.10");
     assert_eq!(program_version(&program).as_deref(), Some("1.0.10"));
     assert_eq!(runs(folder.path()), 4);
+}
+
+/// A letter held on a draft typed into Pi or omp is read for by the version
+/// the diagnosis carries for it, which each program answers in its own words.
+#[test]
+fn the_diagnosis_carries_the_version_pi_and_omp_answer_on_every_system() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    agent(folder.path(), "pi", "1.9.1");
+    agent(folder.path(), "omp", "omp/19.4.11");
+    let read = |search: &Path| {
+        let records = Ok(home.path().join("records"));
+        hide_agent_hooks::Diagnosis::read_at(home.path(), search.as_os_str(), records).versions
+    };
+    let versions = read(folder.path());
+    let expected = [("omp", "19.4.11"), ("pi", "1.9.1")];
+    assert!(
+        versions
+            .iter()
+            .map(|(agent, version)| (agent.as_str(), version.as_str()))
+            .eq(expected),
+        "{versions:?}"
+    );
+    assert!(read(home.path()).is_empty(), "no program, no version");
 }

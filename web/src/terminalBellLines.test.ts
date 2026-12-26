@@ -36,6 +36,14 @@ describe("bellRows", () => {
     expect(bellRows(rows, 100)).toEqual([]);
   });
 
+  // Pi 1.9.1's and omp 19.4.11's own rows (2026-12-26): their transcript draws the owl first, one cell in.
+  it("finds a line whose agent draws no glyph before the owl, by the line's own shape", () => {
+    const rows = screen([" 🦉 journey-controller request: SCENE tab · hide inbox", "", " REPLY to: the letter", " 🦉 an owl of the agent's own"]);
+    expect(bellRows(rows, 120)).toEqual([0]);
+    // An agent that repeats its glyph alone asks for that glyph.
+    expect(bellRows(rows, 120, bellScan([{ prompt: ["❯"], chrome: [] }]))).toEqual([]);
+  });
+
   // Accepted limits (PR review): the scan reads the row's shape, never who typed it.
   it("also dims a line a person typed in the same shape, such as a composer draft", () => {
     expect(bellRows(screen(["❯ 🦉 hello", "› 🦉 hello"]), 100)).toEqual([0, 1]);
@@ -92,15 +100,14 @@ describe("bellRows", () => {
   });
 });
 
-// What each agent declares about its echo (`hide-agent-adapter`, `BellEcho`)
+// What each agent declares about its echo (`hide-agent-adapter`, `Bell`)
 // is what the scan reads, so a declaration that does not fit the rows the agent
-// draws fails here, and an agent that types the line without declaring one
-// fails the Rust contract test (`bell_echo`).
+// draws fails here.
 describe("the echo each agent declares", () => {
   const echoes = AGENT_ADAPTERS.flatMap((adapter) => (adapter.bell_echo ? [{ id: adapter.id, ...adapter.bell_echo }] : []));
 
   it("is declared by the agents that type the line", () => {
-    expect(echoes.map((echo) => echo.id).sort()).toEqual(["antigravity", "claude-code", "codex", "grok"]);
+    expect(echoes.map((echo) => echo.id).sort()).toEqual(["antigravity", "claude-code", "codex", "grok", "omp", "pi"]);
   });
 
   for (const echo of echoes) {

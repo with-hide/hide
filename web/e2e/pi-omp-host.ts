@@ -55,7 +55,26 @@ function bind(module) {
 
 let calls = 0;
 let prepared = null;
+
+// The empty prompt each host draws, which Hide reads before it types a letter's line there, and what is typed into it.
+const rule = "\u2500".repeat(40);
+const composer = agent === "omp" ? "\u2570\u2500 " : rule + "\r\n\r\n" + rule;
+const typed = [];
+let line = "";
+process.stdin.setRawMode(true);
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (data) => {
+  for (const key of data.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "")) {
+    if (key === "\r") { typed.push(line); line = ""; } else line += key;
+  }
+});
 const run = {
+  // The prompt somebody typed into the pane, submitted as the host submits it, once its Enter came.
+  async typed(emit) {
+    while (typed.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+    const text = typed.shift();
+    return { text, ...(await run.prompt(emit, { text })) };
+  },
   // The host prepares the submission: Hide's hidden message, if any, is what before_agent_start returned.
   async prompt(emit, { text }) {
     const result = await emit("before_agent_start", { prompt: text, systemPrompt: "[omitted]" }, main);
@@ -109,7 +128,7 @@ let extension;
   await emit("session_start", { reason: "startup" }, main);
   fs.writeFileSync(path.join(folder, "ready.json.part"), JSON.stringify({ agent, session }));
   fs.renameSync(path.join(folder, "ready.json.part"), path.join(folder, "ready.json"));
-  process.stdout.write(agent + " stand-in ready\n");
+  process.stdout.write(agent + " stand-in ready\r\n" + composer);
   for (let next = 1; ; ) {
     const command = path.join(folder, "command-" + next + ".json");
     if (!fs.existsSync(command)) { await new Promise((resolve) => setTimeout(resolve, 25)); continue; }
@@ -136,6 +155,7 @@ export function installPiOmpHosts(bin: string, config: HostConfig): void {
 
 export type HostCommand =
   | { op: "prompt"; text: string }
+  | { op: "typed" }
   | { op: "written" }
   | { op: "tool"; tool: string; input: Record<string, unknown> }
   | { op: "spawn"; id: string }

@@ -6,12 +6,14 @@
 //! that matches is the one shown; nothing falls through to an empty value or
 //! an invented cause (PRD B21, B32, D-64).
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use hide_agent_adapter::HookInstall;
 use hide_platform::process::run_to_end;
 use hide_platform::programs::Program;
 use serde::{Deserialize, Serialize};
@@ -261,6 +263,13 @@ impl RuntimeDiagnosis {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Diagnosis {
     pub runtimes: Vec<RuntimeDiagnosis>,
+    /// The version of each agent that loads Hide's own script (Pi, omp), by
+    /// its adapter id, as its program answers it: what a draft in its prompt
+    /// is read by (`docs/delivery/bell-and-composer.md`, Catching an agent's
+    /// screen change). Grok and agy are left out: what their pickers read as
+    /// was not measured against that read. Absent from an older helper.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versions: BTreeMap<String, String>,
     /// The last hook report that did not reach the core, if the most recent
     /// one failed. An installed hook whose reports are refused looks exactly
     /// like a session that predates the install, and this is what tells the
@@ -287,11 +296,7 @@ impl Diagnosis {
     /// name the state folder and the installation they own and call
     /// [`read_at`](Self::read_at).
     pub fn read(home: &Path, search: &OsStr) -> Self {
-        Self::read_toward(
-            home,
-            |runtime| runtime_compatibility(runtime, search),
-            crate::route::pane_records(home),
-        )
+        Self::read_at(home, search, crate::route::pane_records(home))
     }
 
     /// [`read`](Self::read) for a daemon whose hook records are `records`,
@@ -302,11 +307,14 @@ impl Diagnosis {
     /// The resolution itself may fail, and that failure is kept as
     /// `records_error` rather than refusing the whole diagnosis.
     pub fn read_at(home: &Path, search: &OsStr, records: std::io::Result<PathBuf>) -> Self {
-        Self::read_toward(
-            home,
-            |runtime| runtime_compatibility(runtime, search),
-            records,
-        )
+        Self {
+            versions: script_agent_versions(search),
+            ..Self::read_toward(
+                home,
+                |runtime| runtime_compatibility(runtime, search),
+                records,
+            )
+        }
     }
 
     fn read_toward(
@@ -346,6 +354,7 @@ impl Diagnosis {
                     memory_compatibility: probe(runtime),
                 })
                 .collect(),
+            versions: BTreeMap::new(),
             last_report_failure,
             records_error,
         }
@@ -391,6 +400,23 @@ impl Diagnosis {
 }
 
 const RUNTIME_VERSION_PROBE_TIMEOUT: Duration = Duration::from_millis(750);
+
+/// [`Diagnosis::versions`]: each program's `--version`, asked once per version
+/// of its file ([`program_version`]). One that is not found or answers no
+/// version is left out.
+fn script_agent_versions(search: &OsStr) -> BTreeMap<String, String> {
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .filter(|row| matches!(row.hook, HookInstall::Plugin(_)))
+        .filter_map(|row| {
+            let program = row
+                .executables
+                .iter()
+                .find_map(|name| Program::find(search, name))?;
+            Some((row.id.to_owned(), program_version(&program)?))
+        })
+        .collect()
+}
 
 /// Whether the runtime found on `search` is new enough for the hook Hide
 /// writes, read from its `--version` within a short bound.
@@ -658,6 +684,27 @@ mod tests {
             assert_eq!(result.reason, None);
             assert_eq!((result.working, result.done), (Some(2), Some(3)));
         }
+    }
+
+    /// A letter held on a possible draft is read for only on a version Hide
+    /// knows, so an agent that is rung with no version here keeps such a
+    /// letter until its next prompt. Grok and agy do, whose pickers were not
+    /// measured against that read; the next agent joins the diagnosis or this
+    /// list, with its reason.
+    #[test]
+    fn every_agent_a_bell_rings_for_has_its_version_read_but_the_two_not_measured() {
+        let unread: Vec<_> = hide_agent_adapter::ADAPTERS
+            .iter()
+            .filter(|row| row.bell.is_some())
+            .filter(|row| {
+                !matches!(row.hook, HookInstall::Plugin(_))
+                    && !AgentRuntime::ALL
+                        .iter()
+                        .any(|runtime| runtime.id() == row.id)
+            })
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(unread, ["grok", "antigravity"]);
     }
 
     #[test]
