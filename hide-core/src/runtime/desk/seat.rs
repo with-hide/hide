@@ -690,7 +690,6 @@ impl SeatMemory {
                 event: hide_memory::hook::HookEvent::SessionStart,
                 session_id,
                 prompt: None,
-                task_context: None,
                 card_owner: Some(&self.bot),
             },
             move || now() >= until,
