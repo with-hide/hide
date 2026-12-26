@@ -1,4 +1,4 @@
-// hide-extension@19 sha256=9afdacf2fd06c370703b90026fae7e3ce74661ebd62852728fa6cfc48fd0e890
+// hide-extension@19 sha256=31334c9b63c5a93d401cf440b7339beeadb93d8dc6dcbd16b0748de87dcdab43
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -25,6 +25,7 @@ const TOOL_BUDGET_MS = 2500;
 const START_BUDGET_MS = 8000;
 const CONFIRM_BUDGET_MS = 2000;
 const COUNT_BUDGET_MS = 2000;
+const TURN_TRIES = 3;
 // A tool result's letters: the helper's budget, and how often the pane's agent asks while it works. A burst of tool
 // calls asks once per interval, so the cost per tool stays bounded, and a letter that is due waits at most this
 // much longer.
@@ -344,23 +345,30 @@ function publishCounts(state, force) {
 }
 
 /**
- * Sends the pane's own session's turn when it moved: working, done, or idle after an abort (PRD engine-bundle-1
- * D-10). It carries the pane's counts. One report runs at a time and only the newest waiting one follows it.
+ * Sends the pane's own session's turn when what Hide was told last no longer says it: working, done, or idle after an
+ * abort (PRD engine-bundle-1 D-10), and waiting for as long as a dialog stands over it. It carries the pane's counts.
+ * One report runs at a time, after the session's start, and only the newest waiting one follows it.
  */
-function publishTurn(state, ctx, turn) {
+function tellTurn(state, ctx) {
   const session = sessionFile(ctx);
-  if (!session || (turn === state.turn && session === state.turnSession)) return;
-  state.turn = turn;
-  state.turnSession = session;
-  state.nextTurn = { session, turn };
+  const turn = state.dialog && !state.beside ? "waiting" : (state.turn ?? "idle");
+  if (!session || (turn === state.told?.turn && session === state.told.session)) return;
+  state.told = { session, turn };
+  state.nextTurn = state.told;
   state.turning ??= (async () => {
     try {
+      await state.starting;
       while (state.nextTurn) {
         const next = state.nextTurn;
         state.nextTurn = null;
-        const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn }, COUNT_BUDGET_MS);
+        let taken = false;
+        // A report that was lost is made again: nothing after a dialog's opening or its close would name it.
+        for (let tries = 0; !taken && tries < TURN_TRIES && !state.nextTurn; tries += 1) {
+          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn }, COUNT_BUDGET_MS);
+          taken = answer?.reported === true;
+        }
         // A turn the core did not take is sent again with the next event that names it.
-        if (answer?.reported !== true && state.turn === next.turn) state.turn = null;
+        if (!taken && state.told === next) state.told = null;
       }
     } finally {
       state.turning = null;
@@ -368,20 +376,22 @@ function publishTurn(state, ctx, turn) {
   })();
 }
 
+/** The pane's own turn moved. A run that starts under an open dialog works beside it, and rests under it again. */
+function setTurn(state, ctx, turn) {
+  state.turn = turn;
+  state.beside = state.dialog && turn === "working";
+  tellTurn(state, ctx);
+}
+
 /**
  * An extension's dialog or panel waits for the person (`ui_prompt_start`, `ui_prompt_end`, which Pi has and omp does
  * not). It takes the keys, and one drawn over the screen leaves the empty composer on show under it, so only this
- * event tells a letter's bell that the line would go into it. Once it closes the turn is what it was, and a run that
- * settled meanwhile is told done then.
+ * event tells a letter's bell that the line would go into it. Its close brings back the turn as it is by then.
  */
 function onDialog(state, ctx, open) {
-  if (open) {
-    if (state.turn === "waiting") return;
-    state.underDialog = state.turn === "working" ? "working" : "idle";
-    publishTurn(state, ctx, "waiting");
-  } else if (state.turn === "waiting") {
-    publishTurn(state, ctx, state.underDialog);
-  }
+  state.dialog = open;
+  state.beside = false;
+  tellTurn(state, ctx);
 }
 
 /** Whether the run `agent_end` closes was aborted: the host ends it with an assistant message that says so. */
@@ -660,7 +670,12 @@ function onSessionStart(state, ctx) {
   shared.rootSession = sessionFile(ctx);
   state.guidance ??= startGuidance(state, ctx);
   // The pane's session from its start, so letters and the inbox reach it before its first turn.
-  if (shared.rootSession) void helper(state, "session", { session_id: shared.rootSession }, COUNT_BUDGET_MS);
+  if (shared.rootSession) {
+    state.starting = helper(state, "session", { session_id: shared.rootSession }, COUNT_BUDGET_MS);
+    // A start clears the turn Hide keeps, so a dialog another extension opened as the session started is told after it.
+    state.told = null;
+    if (state.dialog) tellTurn(state, ctx);
+  }
   if (AGENT === "omp") {
     // A new session in the pane starts its counts at zero, as Claude Code's SessionStart does.
     shared.children.clear();
@@ -706,10 +721,12 @@ export default function hide(pi) {
     published: null,
     counting: null,
     nextCount: null,
+    // The session's own turn, whether a dialog stands over it or it runs beside one, and what Hide was last told.
     turn: null,
-    turnSession: null,
-    // The turn an open dialog stands over.
-    underDialog: "idle",
+    dialog: false,
+    beside: false,
+    told: null,
+    starting: null,
     nextTurn: null,
     turning: null,
   };
@@ -740,7 +757,7 @@ export default function hide(pi) {
   });
   on("agent_start", (_event, ctx) => {
     if (subagent(ctx)) setChild(ctx.agent.id, true, ctx.agent.name);
-    else if (root(ctx)) publishTurn(state, ctx, "working");
+    else if (root(ctx)) setTurn(state, ctx, "working");
   });
   on("agent_end", (event, ctx) => {
     if (subagent(ctx)) {
@@ -752,15 +769,14 @@ export default function hide(pi) {
     state.written = [];
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
-    if (aborted(event)) publishTurn(state, ctx, "idle");
-    else if (AGENT === "omp") publishTurn(state, ctx, "done");
+    if (aborted(event)) setTurn(state, ctx, "idle");
+    else if (AGENT === "omp") setTurn(state, ctx, "done");
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (AGENT === "omp") void publishCounts(state, true);
   });
   on("agent_settled", (_event, ctx) => {
     if (!root(ctx)) return;
-    if (state.turn === "working") publishTurn(state, ctx, "done");
-    else if (state.turn === "waiting" && state.underDialog === "working") state.underDialog = "done";
+    if (state.turn === "working") setTurn(state, ctx, "done");
   });
   on("ui_prompt_start", (_event, ctx) => {
     if (root(ctx)) onDialog(state, ctx, true);

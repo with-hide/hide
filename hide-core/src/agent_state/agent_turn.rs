@@ -361,6 +361,9 @@ pub struct Hook {
     /// (`agent_hooks::facts::follow_question`): skipped, or answered before
     /// the read that says so.
     question_settled: bool,
+    /// The wait stands over an agent at rest: a panel opened after its turn
+    /// ended, or before any ran, which begins no turn of its own.
+    over_rest: bool,
 }
 
 impl Hook {
@@ -372,6 +375,15 @@ impl Hook {
             question,
             background: 0,
             question_settled: false,
+            over_rest: false,
+        }
+    }
+
+    /// The same report, with whether its wait stands over an agent at rest.
+    pub(crate) fn over_rest(self, over_rest: bool) -> Self {
+        Self {
+            over_rest: over_rest && self.turn == Some(HookTurn::Waiting),
+            ..self
         }
     }
 
@@ -1366,8 +1378,11 @@ enum Moment {
 }
 
 impl Moment {
-    fn of(phase: TurnPhase) -> Self {
+    /// The moment of `agent`'s own `phase`. A panel over a rested agent asks
+    /// the operator while the turn stays over.
+    fn of(agent: &SessionAgentPayload, phase: TurnPhase) -> Self {
         match phase {
+            TurnPhase::Asking if agent.hook.over_rest => Self::Resting,
             TurnPhase::Working => Self::Working,
             TurnPhase::Resting | TurnPhase::Waiting => Self::Resting,
             TurnPhase::Asking | TurnPhase::Unknown => Self::Held,
@@ -1542,7 +1557,7 @@ impl Turns {
                             .started_at
                             .map_or(Kept::Unseen, |at| Kept::Seen { at, rested: None }),
                     },
-                    None => Kept::first(Moment::of(turn.shown.phase), now_unix_ms),
+                    None => Kept::first(Moment::of(agent, turn.shown.phase), now_unix_ms),
                 };
                 Pane {
                     who,
@@ -1583,7 +1598,7 @@ impl Turns {
                 };
                 // An unreadable pass proves no new work. In particular a
                 // pane restored at rest can first be listed as unknown.
-                let moment = Moment::of(turn.shown.phase);
+                let moment = Moment::of(agent, turn.shown.phase);
                 let before = kept.kept;
                 let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
                     (kept.kept, false)

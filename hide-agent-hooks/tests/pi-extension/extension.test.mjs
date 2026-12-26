@@ -499,27 +499,45 @@ test("the pane's session reports its turn: working from a run's start, done once
 // A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a
 // letter's bell out of it (Pi's `ui_prompt_start`, `ui_prompt_end`).
 test("an open dialog is reported as waiting for the person, and its close brings back the turn under it", async () => {
-  const dialog = (host, open) => host.emit(open ? "ui_prompt_start" : "ui_prompt_end", { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  const dialog = (name) => (host) => host.emit(name, { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  const [open, close] = [dialog("ui_prompt_start"), dialog("ui_prompt_end")];
   const settle = (host) => host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
   const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
-  for (const [what, steps, turns] of [
-    ["at rest", [[dialog, true], [dialog, false]], ["waiting", "idle"]],
-    ["in a run", [[start], [dialog, true], [dialog, false]], ["working", "waiting", "working"]],
-    ["over a run that settles", [[start], [dialog, true], [settle], [dialog, false]], ["working", "waiting", "done"]],
-    ["kept open into a run", [[dialog, true], [start], [dialog, false]], ["waiting", "working"]],
+  // Each step with the turn it reports, if any: a newer turn replaces one still waiting, so each is awaited in place.
+  for (const [what, steps] of [
+    ["at rest", [[open, "waiting"], [close, "idle"]]],
+    ["in a run", [[start, "working"], [open, "waiting"], [close, "working"]]],
+    ["over a run that settles", [[start, "working"], [open, "waiting"], [settle], [close, "done"]]],
+    // Not idle, which Hide reads as a turn somebody interrupted.
+    ["over a finished turn", [[start, "working"], [settle, "done"], [open, "waiting"], [close, "done"]]],
+    ["kept open into a run", [[open, "waiting"], [start, "working"], [close]]],
+    // It takes the keys again once the run ends.
+    ["kept open past a run", [[open, "waiting"], [start, "working"], [settle, "waiting"], [close, "done"]]],
   ]) {
     const host = await extension();
     answer({ turn: { reported: true } });
-    let at = 0;
-    for (const [step, open] of steps) {
-      await step(host, open);
-      // A newer turn replaces one still waiting, so each step's own report is awaited before the next.
-      if (step !== settle && made("turn").length <= at && at < turns.length) await until("turn", at + 1);
-      at = made("turn").length;
+    const turns = [];
+    for (const [step, turn] of steps) {
+      await step(host);
+      if (turn) await until("turn", turns.push(turn));
     }
     await settled(host);
     assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
   }
+});
+
+test("a report Hide did not take is made again, since nothing else would say a dialog opened", async () => {
+  const host = await extension();
+  answer({ turn: { exit: 1 } });
+  const dialog = (open) => host.emit(open ? "ui_prompt_start" : "ui_prompt_end", { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  await dialog(true);
+  await until("turn", 1);
+  answer({ turn: { reported: true } });
+  await until("turn", 2);
+  await dialog(false);
+  await until("turn", 1, (input) => input.turn === "idle");
+  await settled(host);
+  assert.deepEqual(new Set(made("turn").map((call) => call.input.turn)), new Set(["waiting", "idle"]));
 });
 
 test("a turn that ends before any reply leaves its letters pending in Hide", async () => {

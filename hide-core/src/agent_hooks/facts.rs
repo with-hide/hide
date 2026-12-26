@@ -91,6 +91,11 @@ struct SessionFact {
     /// interruption, which sends neither `Stop` nor always `idle_prompt`).
     #[serde(skip)]
     turn_seq: Option<Laid>,
+    /// The turn the hook's `waiting` came over, which the wait's end brings
+    /// back for a hook that reports that end (`Hooks::ends_waits`): a
+    /// finished one, or none, when a panel opened at rest.
+    #[serde(skip)]
+    under_wait: Option<HookTurn>,
     /// The calls whose permission the operator has not answered yet, as the
     /// hook last said them: the session waits on the operator while any is
     /// open, whatever `turn` says (a background subagent's dialog outlives
@@ -490,6 +495,7 @@ impl HookFacts {
                 background: 0,
                 busy: false,
                 turn_seq: None,
+                under_wait: None,
                 waiting: Vec::new(),
                 asked: None,
                 waiting_seq: None,
@@ -540,6 +546,13 @@ impl HookFacts {
         fact.turn = match (report.turn, fact.turn) {
             // A prompt that waits after a finished turn is that turn's rest.
             (Some(HookTurn::Idle), Some(HookTurn::Done)) => Some(HookTurn::Done),
+            // A panel that opened before any turn ran and closed again leaves
+            // the session as it was, with no turn to call interrupted.
+            (Some(HookTurn::Idle), Some(HookTurn::Waiting))
+                if ends_waits(&fact) && fact.under_wait.is_none() =>
+            {
+                None
+            }
             (Some(turn), _) => Some(turn),
             (None, kept) => kept,
         };
@@ -554,6 +567,7 @@ impl HookFacts {
             fact.turn_seq = None;
             if fact.turn == Some(HookTurn::Waiting) {
                 fact.dialog = Dialog::Unseen;
+                fact.under_wait = turn_before;
             }
         }
         // A refusal is the ended turn's: a turn that ends again without one
@@ -701,8 +715,9 @@ impl HookFacts {
             // turn that waited on it going on. One no read has shown is not
             // the operator's while the screen of an agent that would show it
             // reads the agent at work: its own reviewer has the request.
+            let own_end = ends_waits(fact);
             let asks = match fact.dialog {
-                Dialog::Answered => false,
+                Dialog::Answered => own_end,
                 Dialog::Shown => true,
                 Dialog::Unseen => {
                     !asks_on_screen
@@ -740,6 +755,7 @@ impl HookFacts {
                 0
             };
             agent.hook = Hook::reported(turn, question)
+                .over_rest(own_end && fact.under_wait != Some(HookTurn::Working))
                 .background(left)
                 .question_settled(fact.question == Dialog::Answered);
             agent.hook_refused = fact
@@ -862,9 +878,14 @@ fn engine_session(agent: &SessionAgentPayload) -> Option<&str> {
 /// the session's last turn ended while the engine reads the agent at rest
 /// (`agent_turn::read_ends_hook_turn`). The turn stands until the session's
 /// next hook event or that read; how it ended is the turn's to say
-/// (`agent_turn`, from the same read).
+/// (`agent_turn`, from the same read). A wait whose hook reports its own end
+/// (`Hooks::ends_waits`) may stand over that finished turn, so a read of the
+/// turn's end says nothing of it.
 fn end_by_session_read(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     close_answered_waits(fact, agent);
+    if fact.turn == Some(HookTurn::Waiting) && ends_waits(fact) {
+        return;
+    }
     if fact.turn.is_some() && fact.turn_seq.is_none() {
         fact.turn_seq = agent.state_change_seq.map(Laid::At);
     }
@@ -929,6 +950,13 @@ fn follow_dialog(fact: &mut SessionFact, agent: &SessionAgentPayload) {
 fn asks_on_screen(fact: &SessionFact) -> bool {
     hide_agent_adapter::definition::builtin_hooks(&fact.runtime)
         .is_some_and(hide_agent_adapter::definition::Hooks::asks_on_screen)
+}
+
+/// Whether the session's hook reports the end of a wait it reported
+/// (`Hooks::ends_waits`).
+fn ends_waits(fact: &SessionFact) -> bool {
+    hide_agent_adapter::definition::builtin_hooks(&fact.runtime)
+        .is_some_and(hide_agent_adapter::definition::Hooks::ends_waits)
 }
 
 /// Follows the question a running turn asks beside its work (Codex's
