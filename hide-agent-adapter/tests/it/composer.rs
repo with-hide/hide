@@ -820,61 +820,61 @@ fn a_composer_names_a_suggestion_typed_text_and_an_author_it_cannot_tell() {
 /// (built on Pi) and omp 18.7.0 and 19.4.11, the oldest supported and the
 /// pinned versions, each opened in an isolated Hide on the fake model at 120
 /// columns on 2026-12-26 (the last 26 rows, trailing blanks and the machine's
-/// paths taken out). Only the agent's own empty prompt takes the line: every
-/// other screen reads as holding text or as no composer, and none as text the
-/// agent may have drawn itself, which a letter is typed over while nobody
-/// touched the pane (`Composer::marks_itself`). Before that, a question an
-/// extension opened after a turn was answered by a forced letter in both.
+/// paths taken out). Which of them read empty is listed whole, so a screen
+/// that starts to, or a new capture that does, is looked at here.
 #[test]
 fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet() {
     // The empty prompt itself: after a key was typed and erased, while a turn
     // runs, after one was interrupted, and with the file list Tab opens under
     // it, where the line goes in as one prompt.
-    const EMPTY: [&str; 4] = ["rest", "working", "interrupted", "files_under_empty_prompt"];
-    // Drawn over the screen with the empty prompt still on show under it: the
-    // turn the extension reports holds the letter, never this read.
-    const OVER_IT: [&str; 2] = ["extension_overlay", "overlay_after_turn"];
-    // Typed by the person: text in a composer that marks itself.
-    const TYPED: [&str; 3] = ["rest_draft", "popup_commands", "popup_files"];
-    for (program, agent) in [
-        ("pi-1.0.4", AgentId::Pi),
-        ("pi-1.9.1", AgentId::Pi),
-        ("omo-5.1.193", AgentId::Pi),
-        ("omp-18.7.0", AgentId::Omp),
-        ("omp-19.4.11", AgentId::Omp),
+    const PROMPT: [&str; 4] = ["rest", "working", "interrupted", "files_under_empty_prompt"];
+    // The prompt still on show while something else takes the keys, which
+    // another fact holds the letter for: an editor in a window of its own
+    // (the program reads no keys), omp 19's question form (the session waits
+    // for the operator), and a panel an extension draws over the screen (Pi
+    // reports it; omp before 19.2 does not, `docs/install/systems.md`).
+    const EDITOR: &str = "editor_in_a_window";
+    const PANELS: [&str; 2] = ["extension_overlay", "overlay_after_turn"];
+    for (program, agent, on_show) in [
+        ("pi-1.0.4", AgentId::Pi, [&[EDITOR][..], &PANELS].concat()),
+        ("pi-1.9.1", AgentId::Pi, [&[EDITOR][..], &PANELS].concat()),
+        (
+            "omo-5.1.193",
+            AgentId::Pi,
+            [&[EDITOR][..], &PANELS].concat(),
+        ),
+        ("omp-18.7.0", AgentId::Omp, vec!["extension_overlay"]),
+        ("omp-19.4.11", AgentId::Omp, vec![EDITOR, "question"]),
     ] {
         let composer = agent.adapter().composer.supported().unwrap();
-        let path = format!(
-            "{}/tests/fixtures/composer/scenes/{program}.json",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/composer/scenes/{program}.json"));
         let scenes: std::collections::BTreeMap<String, String> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        for needed in [
-            "rest",
-            "rest_draft",
+        let mut expected = [&PROMPT[..], &on_show].concat();
+        expected.sort_unstable();
+        let empty: Vec<&str> = scenes
+            .iter()
+            .filter(|(_, screen)| composer.judge(screen) == Verdict::Empty)
+            .map(|(scene, _)| scene.as_str())
+            .collect();
+        assert_eq!(empty, expected, "{program}");
+        // While nobody touched the pane, text in a composer that marks itself
+        // is the agent's own and a letter is typed over it, so no picker,
+        // question or dialog may read as such text: a question an extension
+        // opened after a turn did, and a forced letter answered it.
+        for scene in [
             "session_picker",
             "model_picker",
+            "settings",
             "select_after_turn",
         ] {
-            assert!(scenes.contains_key(needed), "{program}: {needed}");
-        }
-        for (scene, screen) in &scenes {
-            let read = composer.judge(screen);
-            let what = format!("{program} {scene}: {:?}", composer.explain(screen));
-            if EMPTY.contains(&scene.as_str())
-                || (OVER_IT.contains(&scene.as_str()) && agent == AgentId::Pi)
-            {
-                assert_eq!(read, Verdict::Empty, "{what}");
-            } else if TYPED.contains(&scene.as_str()) {
-                assert_ne!(read, Verdict::Empty, "{what}");
-            } else {
-                assert!(
-                    read == Verdict::NotFound
-                        || (read == Verdict::Holds && !composer.marks_itself()),
-                    "{what}"
-                );
-            }
+            let screen = &scenes[scene];
+            assert!(
+                composer.judge(screen) == Verdict::NotFound || !composer.marks_itself(),
+                "{program} {scene}: {:?}",
+                composer.explain(screen)
+            );
         }
     }
 }

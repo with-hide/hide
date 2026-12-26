@@ -3450,6 +3450,7 @@ mod tests {
                     },
                 }],
                 last_report_failure: None,
+                versions: Default::default(),
                 records_error: None,
             });
             if let Some(passed) = checked {

@@ -105,6 +105,7 @@ pub(super) fn diagnosis(claude: HookStatus, codex: HookStatus) -> hide_agent_hoo
             row(AgentRuntime::Codex, codex),
         ],
         last_report_failure: None,
+        versions: Default::default(),
         records_error: None,
     }
 }
@@ -2006,6 +2007,7 @@ fn turns_a_hook_reports_ask_for_one_read_of_each_open_pane() {
 fn a_hook_diagnosis_whose_records_folder_did_not_read_is_logged_once() {
     let mut runtime = runtime();
     let unreadable = hide_agent_hooks::Diagnosis {
+        versions: Default::default(),
         records_error: Some(
             "the hooks' records folder could not be read: \
              the hooks' state folder /nowhere does not exist"
