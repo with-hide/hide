@@ -27,6 +27,7 @@ import { usePhoneChecks } from "./botChecks";
 import { usePhoneAutomationCards } from "./botAutomations";
 import { boxKey, clearStart, pageItems, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
+import { TALK } from "./TalkRoom";
 import { FindRow, rowHeadState, TalkHead, TopicRow } from "./TalkHead";
 import { useFinding } from "./FindBar";
 import { ConnectionLine } from "./OfflineText";
@@ -233,7 +234,7 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <RoomHead bot={bot} />
       <ConnectionLine />
-      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div ref={scroller} {...TALK} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         <StaleRows room={room} />
         {posts.length === 0 && room.reading ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>

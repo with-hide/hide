@@ -91,6 +91,19 @@ export function followPulledSheets(): void {
   document.addEventListener(SHEET_PULLED, tapFelt);
 }
 
+/**
+ * What goes up or down with the keyboard: all from `from` down, passing under what stands above `under`, in the page's pixels from its
+ * top; or a sheet, which stands on the web view's foot (`"sheet"`).
+ */
+export type Riding = { under: number; from: number } | "sheet";
+
+/** Tells the iPhone's app what goes with its keyboard, should that come or go now; the app carries it, as the page is not drawn anew in time. */
+export function tellRiding(riding: Riding | null): void {
+  if (!appTakes("ride")) return;
+  const said = riding === "sheet" ? { sheet: true } : { ...riding };
+  void bridge().nativePromise("HideApp", "ride", said).catch((error: unknown) => console.warn("phone.ride_untold", nativeCode(error)));
+}
+
 /** Whether the app asks to be told if there is anything to go back from (`tellBack`): the Android app, whose system back leaves it otherwise. */
 export const canTellBack = (): boolean => appTakes("back");
 

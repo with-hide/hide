@@ -18,6 +18,7 @@ The organization runs 60 jobs at once and five of them on macOS, shared by every
 
 Such a pull request runs the macOS jobs its paths plan, as before: the macOS-only lanes `desktop-e2e` and `os-contract-macos` (`MACOS_ONLY_LANES`), and the macOS legs of `vt`, `holder-restart`, `omp-contract` and `package` (`MACOS_LEG_LANES`), which `pr.yml` adds through the plan's `macos` output.
 Every other pull request plans neither: the plan leaves the macOS-only lanes out, `verify` requires them skipped as it does any unplanned lane, and the others run their Linux and Windows legs.
+One lane takes a macOS and a Windows runner without such a path: `agent-journey-fake`, which runs the real CLI of each agent the pull request touches on all three systems ([VERIFICATION.md: The CI lanes](../VERIFICATION.md#the-ci-lanes)).
 A web shell change, a desktop change outside the files above, a crate change and a desktop e2e spec therefore start no macOS job.
 A plan that cannot list the changed paths, or meets a change that is not an add, modify or delete, runs the macOS jobs, since it cannot show they are not needed.
 Main's push run and the nightly's `verify` call plan every lane with every macOS leg; the nightly also runs the macOS web `@platform` tests, the remote mailbox lane on macOS and the performance lane, which no `pr.yml` run starts.

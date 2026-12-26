@@ -41,7 +41,7 @@ import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
 import type { DeskSessionRef, ThreadLine } from "../desk";
 import { AskCardView } from "./AskCard";
-import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
+import { BoxFoot, OverBox, TALK, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
 import { drawnTalk } from "./keptTalk";
 import { firstNewLine } from "./newWords";
@@ -341,7 +341,7 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
     if (more) loadMore();
   });
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-scrollback={lines} onScroll={onScroll}>
+    <div ref={scroller} {...TALK} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-scrollback={lines} onScroll={onScroll}>
       {more ? <p className="pb-sm text-center text-body text-muted-foreground">{t("mobile.pullOlder")}</p> : null}
       {alternateScreen && !more ? (
         conversation ? (
@@ -448,7 +448,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
     if (target) openDetail(target);
   }, [agents, key, keys]);
   return (
-    <div className={cn(TALK_SHARE, "flex flex-col bg-background")} data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
+    <div {...TALK} className={cn(TALK_SHARE, "flex flex-col bg-background")} data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
       {capped ? <p className="shrink-0 px-lg py-xs text-center text-body text-muted-foreground" data-phone-message-limit={MAX_MESSAGES}>{t("mobile.messageLimit", { limit: MAX_MESSAGES })}</p> : null}
       <ThreadView
         job={null}

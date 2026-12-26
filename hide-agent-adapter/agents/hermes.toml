@@ -8,12 +8,46 @@ schema = 1
 id = "hermes"
 name = "Hermes"
 executables = ["hermes", "hermes-agent"]
+home = "~/.hermes"
 hooks = "none"
 
 # Hermes Agent 0.21.5 answers `initialize`, `session/new` and a prompt over
 # `hermes acp` (measured 2026-12-17 on macOS).
 [acp]
 run = ["hermes", "acp"]
+
+# How Hide reads its conversations and what they prove
+# (docs/adr/0018-agent-definition-files.md), measured on Hermes Agent 1.1.0
+# and 1.1.1 (2026-12-26): one SQLite database, `state.db`, of every session.
+[session]
+jsonl = false
+turns = true
+tool_failures = true
+native_proof = true
+proof_reference = "id"
+reports_path = false
+# A subagent and a background command end in a message Hermes writes itself.
+background_ends = true
+
+# Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
+# accounts), read from Hermes Agent 1.1.1's `hermes_constants.py`.
+[account]
+by = "folder"
+
+[account.vars]
+HERMES_HOME = { default = "~/.hermes", windows_default = "~/AppData/Local/hermes", profile = "{account}" }
+
+[account.paths]
+hooks = false
+hook_trust = false
+plugins = "{HERMES_HOME}/plugins"
+skills = "{HERMES_HOME}/skills"
+folder_trust = false
+sessions = "{HERMES_HOME}/state.db"
+login = false
+state = "{HERMES_HOME}"
+usage = false
+mcp = false
 
 [screen]
 version = "2026.07.24.1"

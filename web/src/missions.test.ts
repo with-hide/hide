@@ -112,7 +112,7 @@ describe("the numbers and words", () => {
   });
 
   it("names what runs from the pane's launch alone, and the plan's words marked planned before a launch (B29)", () => {
-    const words = { auto: "auto", defaultModel: "default model" };
+    const words = { auto: "auto" };
     const plan = { model: "gpt-6-astra", effort: "high", effort_auto: false };
     const launch = (launch_model: string | null, launch_effort: string | null) => ({ device_id: "mac", pane_id: "p9", session_digest: "d", launch_model, launch_effort });
     // Before Hide recorded a launch: the plan's words, marked planned; `auto` for an effort the Conductor chooses; never the agent.
@@ -122,18 +122,18 @@ describe("the numbers and words", () => {
     expect(runWords(null, null, words)).toBeNull();
     // A launch speaks alone: its effort over a different planned one, its model over the plan's.
     expect(runWords(launch("gpt-6-sol", "low"), plan, words)).toEqual({ words: "gpt-6-sol·low", planned: false, profile: null });
-    // A launch that set no effort shows none, and one that set no model ran the CLI's default; the plan fills neither.
+    // A launch that set no effort shows none, and one that set no model names none; the plan fills neither.
     expect(runWords(launch("gpt-6-sol", null), plan, words)).toEqual({ words: "gpt-6-sol", planned: false, profile: null });
-    expect(runWords(launch(null, "low"), plan, words)).toEqual({ words: "default model·low", planned: false, profile: null });
+    expect(runWords(launch(null, "low"), plan, words)).toEqual({ words: "low", planned: false, profile: null });
     // A session with neither value carries no proven launch: the plan's words stay marked planned.
     expect(runWords(launch(null, null), plan, words)).toEqual({ words: "gpt-6-astra·high", planned: true, profile: null });
   });
 
   it("names the item a worker started with or is planned as, its profile before its model, and the built-in default as before (agent-profiles-phase2 B1, B12, B23)", () => {
-    const words = { auto: "auto", defaultModel: "default model" };
+    const words = { auto: "auto" };
     const launch = (profile: string | null, launch_model: string | null) => ({ launch_model, launch_effort: null, profile });
     expect(runWords(launch("work", "opus"), null, words)).toEqual({ words: "work · opus", planned: false, profile: "work" });
-    expect(runWords(launch("work", null), { model: "opus", effort: null, effort_auto: false }, words)).toEqual({ words: "work · default model", planned: false, profile: "work" });
+    expect(runWords(launch("work", null), { model: "opus", effort: null, effort_auto: false }, words)).toEqual({ words: "work", planned: false, profile: "work" });
     expect(runWords(launch(null, "opus"), null, words)).toEqual({ words: "opus", planned: false, profile: null });
     // A planned item reads as a launched one does, marked planned.
     expect(runWords(null, { model: "deepseek-v4", effort: "high", profileName: "gateway", effort_auto: false }, words)).toEqual({ words: "gateway · deepseek-v4·high", planned: true, profile: "gateway" });

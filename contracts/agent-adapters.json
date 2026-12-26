@@ -179,7 +179,8 @@
       "high",
       "xhigh",
       "max",
-      "ultra"
+      "ultra",
+      "persistent"
     ],
     "can_pick_model": true,
     "program": "codex",
@@ -214,7 +215,8 @@
         "high",
         "xhigh",
         "max",
-        "ultra"
+        "ultra",
+        "persistent"
       ],
       "model_resets_effort": true
     },

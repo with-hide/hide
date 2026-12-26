@@ -3415,10 +3415,10 @@ export type RemovalStop =
  */
 export type SessionsProviderFilter = "all" | SessionFormat;
 /**
- * The local agent session formats supported by Hide, each a file per
- * session.
+ * The local agent session formats Hide reads, each a file per session but
+ * Hermes's, one database of every session.
  */
-export type SessionFormat = "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity";
+export type SessionFormat = "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes";
 /**
  * The right panel's persisted sections. AgentSessions never opens Memory.
  */
@@ -9617,6 +9617,17 @@ export interface DeskChoice {
    * composed and never kept, as a session offers none.
    */
   runs?: string;
+  /**
+   * The model the agent runs with when nothing names one, as its CLI says
+   * of its built-in account on this machine (`cli_default_model`); added
+   * as `runs` is.
+   */
+  cli_default?: boolean;
+  /**
+   * The effort this model runs at when nothing names one, as the CLI says
+   * (`model_efforts`); added as `runs` is.
+   */
+  default_effort?: string;
 }
 /**
  * One profile of an agent as a bot's box lists it (mission-132): what the

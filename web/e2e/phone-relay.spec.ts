@@ -505,8 +505,8 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   await expect(page.locator("[data-phone-sleep]")).toHaveCount(0);
   await page.locator("[data-phone-back]").click();
   await page.locator("[data-phone-start]").click();
-  // The computer is one from before its lists, its efforts and a start's files: a bare default, no effort to send and no `+`.
-  await expect(page.locator("[data-phone-start-agent]")).toHaveText("Default");
+  // The computer is one from before its lists, its efforts and a start's files: the agent's name alone, no effort to send and no `+`.
+  await expect(page.locator("[data-phone-start-agent]")).toHaveText("Claude");
   await expect(page.locator("[data-phone-start-sheet] [data-phone-attach]")).toHaveCount(0);
   await page.locator("[data-phone-start-text]").fill("Start the next task");
   await page.locator("[data-phone-start-submit]").click();
@@ -536,7 +536,7 @@ test.describe("the start sheet", () => {
     await text.fill("Start the next task");
     await agent.tap();
     await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
-    await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+    await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Opus 5.6", "Sonnet 5.6"]);
     await page.locator('[data-phone-start-model-option="sonnet"]').tap();
     await expect(page.locator('[data-phone-start-effort-option="high"]')).toHaveAttribute("aria-checked", "true");
     await page.locator('[data-phone-start-effort-option="max"]').tap();

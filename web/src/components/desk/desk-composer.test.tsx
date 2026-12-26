@@ -268,8 +268,8 @@ it("marks the chosen profile a bot cannot take beside the bar with its reason, a
 });
 
 // A Hide Bot thread's bar shows its model and effort by a session bar's rule. Records name
-// `claude-opus-5-5`, which the box's `opus` runs as: once a reply ran with it, the bar says `Default · Opus 5.5` and
-// marks that row `Default`; a name no reply has run with yet is the default alone; a pick reads alone.
+// `claude-opus-5-5`, which the box's `opus` runs as: once a reply ran with it, the bar says `Opus 5.5` and
+// marks that row as the default; a name no reply has run with yet is not said; a pick reads alone.
 const CLAUDE: DeskAgent = {
   id: "claude",
   label: "Claude Code",
@@ -298,15 +298,16 @@ async function threadBar(props: Partial<Parameters<typeof DeskAgentBar>[0]>) {
 const bar = (slot: "model" | "effort") => document.body.querySelector(`[data-desk-bar='${slot}']`)?.textContent;
 const row = (id: string) => document.body.querySelector<HTMLElement>(`[data-bar-choice='${id}']`);
 
-it("shows a thread's model and effort by a session bar's rule: a reply's beside the default, a recorded one as the default, a pick alone", async () => {
+it("shows a thread's model and effort by a session bar's rule: a reply's as the default's, a recorded one unnamed, a pick alone", async () => {
   const onModel = vi.fn();
   let unmount = await threadBar({ open: "model", onModel, choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "xhigh", from: "recorded" } } });
-  expect(bar("model")).toContain("Default · Opus 5.5");
-  expect(bar("effort")).toContain("Default");
-  expect(bar("effort")).not.toContain("Xhigh");
+  expect(bar("model")).toBe("Opus 5.5");
+  expect(bar("effort")).toBe("Effort");
   expect(row("opus")?.getAttribute("data-state")).toBe("checked");
-  expect(row("opus")?.querySelector("[data-bar-default]")?.textContent).toBe("Default");
-  expect(row("sonnet")?.querySelector("[data-bar-default]")).toBeNull();
+  expect(row("opus")?.querySelector("[data-default-mark]")?.getAttribute("aria-label")).toBe("Default");
+  // The agent's own entry for its default is that row now, not one beside it.
+  expect(row("default")).toBeNull();
+  expect(row("sonnet")?.querySelector("[data-default-mark]")).toBeNull();
   expect(row("claude-opus-5-5")).toBeNull();
   // The row it already runs with changes nothing; another is the thread's pick.
   await act(async () => row("opus")!.click());
@@ -320,16 +321,34 @@ it("shows a thread's model and effort by a session bar's rule: a reply's beside 
   unmount = await threadBar({ open: "model", selection: { agent: "claude", model: "sonnet", effort: null }, choice: { model: { value: "sonnet", from: "picked" } } });
   expect(bar("model")).toContain("Sonnet 5.5");
   expect(bar("model")).not.toContain("Default");
-  expect(document.body.querySelector("[data-bar-default]")).toBeNull();
+  expect(document.body.querySelector("[data-default-mark]")).toBeNull();
   await unmount();
 
   // A model no entry runs as reads as written; a box with no choice (a room's, an older computer's) reads its pick.
   unmount = await threadBar({ choice: { model: { value: "claude-fable-9", from: "replied" } } });
-  expect(bar("model")).toContain("Default · claude-fable-9");
+  expect(bar("model")).toBe("claude-fable-9");
   await unmount();
   unmount = await threadBar({ fixed: false, selection: { agent: "claude", model: "opus", effort: null } });
   expect(bar("model")).toContain("Opus 5.5");
   expect(bar("model")).not.toContain("Default");
+  await unmount();
+});
+
+it("keeps the default its agent's CLI says marked after a pick, sends the agent's own entry to go back, and marks nothing in another profile", async () => {
+  const says: DeskAgent = { ...CLAUDE, models: CLAUDE.models.map((one) => (one.id === "opus" ? { ...one, cli_default: true, default_effort: "xhigh" } : one.id === "sonnet" ? { ...one, default_effort: "high" } : one)) };
+  const onModel = vi.fn();
+  const marks = () => [...document.body.querySelectorAll("[data-default-mark]")].map((mark) => mark.closest<HTMLElement>("[data-bar-choice]")!.dataset.barChoice);
+  let unmount = await threadBar({ open: "model", agents: [says], onModel, selection: { agent: "claude", model: "sonnet", effort: null } });
+  expect([bar("model"), marks()]).toEqual(["Sonnet 5.5", ["opus"]]);
+  await act(async () => row("opus")!.click());
+  expect(onModel).toHaveBeenCalledWith("default");
+  await unmount();
+  // Left to the agent, the box names the model that runs; the effort's default follows the model.
+  unmount = await threadBar({ open: "effort", agents: [says], selection: { agent: "claude", model: "default", effort: "high" } });
+  expect([bar("model"), bar("effort"), marks()]).toEqual(["Opus 5.5", "High", ["xhigh"]]);
+  await unmount();
+  unmount = await threadBar({ open: "model", agents: [says], selection: { agent: "claude", model: "sonnet", effort: null, profile: "p-work" } });
+  expect(marks()).toEqual([]);
   await unmount();
 });
 

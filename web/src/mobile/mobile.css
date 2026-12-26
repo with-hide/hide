@@ -15,6 +15,28 @@ body,
   -webkit-text-size-adjust: 100%;
 }
 
+/* In the apps, under a sheet whose field has the keyboard, the page stands as it was, clear of the home bar the keyboard covers (`appKeyboard.ts`). */
+#root {
+  height: var(--phone-page-height, var(--phone-viewport-height, 100%));
+  --phone-inset-bottom: var(--phone-page-inset, env(safe-area-inset-bottom));
+}
+
+/*
+ * Such a sheet as it rises: laid out over the keyboard that comes with it, and down behind it to the foot of the screen, so nothing shows
+ * between the two whichever is first. Once the keyboard is there the web view ends at it, and the sheet stands on that again.
+ */
+html[data-phone-keyboard-comes] .sheet-rise {
+  top: var(--phone-page-height);
+  bottom: auto;
+  max-height: calc(var(--phone-page-height) - env(safe-area-inset-top) - var(--size-touch-target));
+  padding-bottom: var(--phone-keyboard-height);
+  translate: 0 -100%;
+}
+
+html[data-phone-keyboard-comes] .sheet-rise .phone-safe-bottom {
+  padding-bottom: var(--phone-foot);
+}
+
 .phone-safe-top {
   padding-top: env(safe-area-inset-top);
 }
@@ -88,7 +110,7 @@ html[data-phone-demo] .phone-safe-top {
 
 /* What stands at the foot of the screen keeps a little room under it, and the home bar's inset with it: a phone with none has no button on its edge. `--phone-foot` is a place's own room. */
 .phone-safe-bottom {
-  padding-bottom: calc(var(--phone-foot, var(--spacing-sm)) + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--phone-foot, var(--spacing-sm)) + var(--phone-inset-bottom, env(safe-area-inset-bottom)));
 }
 
 /*

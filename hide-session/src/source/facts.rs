@@ -213,6 +213,9 @@ pub(crate) fn header_budgeted(
         // The index row, not the transcript, names the conversation's checkout.
         return crate::antigravity::header(path);
     }
+    if agent == Agent::Hermes {
+        return crate::hermes::header(path);
+    }
     if *remaining == 0 {
         return Err(anyhow!("session_discovery_read_capacity"));
     }

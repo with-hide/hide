@@ -80,7 +80,7 @@ const START_LISTS: NonNullable<StartCatalog["agents"]> = [
 const CATALOG = {
   targets: [],
   core_platform: "macos aarch64",
-  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "codex", models: ["gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] }],
+  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "codex", models: ["gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }],
   agents: START_LISTS,
   remembered: { kind: "claude", models: {} },
 };
@@ -116,9 +116,9 @@ const BOT_PAGE: PhoneThreadPage = {
 
 /**
  * A thread on a computer that takes picks from the phone, whose session ran with the agent's default (`phone-bot-model`):
- * its bar says `기본 · Opus 5.5` by the desktop's rule, the records' `claude-opus-5-5` read as the entry that runs as it;
+ * its bar says `Opus 5.5` by the desktop's rule, the records' `claude-opus-5-5` read as the entry that runs as it;
  * `phone-bot-model-long` a model no entry runs as, which reads as written and is cut on one line; `phone-bot-model-older`
- * a computer that sends no choice, whose bar says the pick or `기본` alone; `phone-bot-model-sheet` its chip pressed open.
+ * a computer that sends no choice, whose bar says the pick or the agent's name alone; `phone-bot-model-sheet` its chip pressed open.
  */
 const BOT_AGENTS: DeskAgent[] = [{
   id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login",

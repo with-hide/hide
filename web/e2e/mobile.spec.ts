@@ -869,15 +869,16 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await projects.locator("[data-phone-start-option]", { hasText: "fixture" }).first().tap();
     await expect(sheet.locator('[data-phone-sheet-side="words"]')).toBeVisible();
     const agent = sheet.locator("[data-phone-start-agent]");
-    // What the default runs, and on its page the desktop's names in the desktop's order, the default first.
+    // What the default runs, and on its page the desktop's names in the desktop's order, each once.
     await expect(agent).toHaveText("Opus 5.5· high", { timeout: 20_000 });
     await agent.tap();
-    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
-    await phone.locator('[data-phone-start-model-option="opus"]').tap();
+    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Opus 5.5", "Sonnet 5.5"]);
+    // The CLI's default is pressed as nothing chosen, so another model is what a start names and remembers.
+    await phone.locator('[data-phone-start-model-option="sonnet"]').tap();
     // The effort stands under the models, and what is chosen is what the desktop's and every phone's next start opens on.
     await phone.locator('[data-phone-start-effort-option="low"]').tap();
     await phone.locator("[data-phone-sheet-back]").tap();
-    await expect(agent).toHaveText("Opus 5.5· low");
+    await expect(agent).toHaveText("Sonnet 5.5· low");
     const rows = phone.locator("[data-phone-agent]");
     const listed = await rows.count();
     await sheet.locator('[data-phone-start-submit="true"]').tap();
@@ -889,7 +890,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     // B44: the text was spent by the start; the remembered model is now the sheet's; offline keeps a new draft.
     await phone.locator('[data-phone-start="true"]').tap();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("");
-    await expect(agent).toHaveAttribute("data-model", "opus", { timeout: 20_000 });
+    await expect(agent).toHaveAttribute("data-model", "sonnet", { timeout: 20_000 });
     await expect(agent).toHaveAttribute("data-effort", "low");
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);

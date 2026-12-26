@@ -3,6 +3,8 @@
 
 use std::fmt::{self, Display, Formatter};
 
+use crate::SessionError;
+
 /// Why a read produced nothing; its reason is a stable code, never a path or
 /// record text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +52,27 @@ impl From<String> for ReadRefusal {
 impl From<&str> for ReadRefusal {
     fn from(reason: &str) -> Self {
         Self::Refused(reason.to_owned())
+    }
+}
+
+/// Why a session could not be located or read, by its cause, so a session the
+/// reader cannot confirm says in the log which step refused it: no folder
+/// to look in, a kind the locator does not read, a proof the session's
+/// records refused, or a file operation that failed (named, without the
+/// path or the system's words).
+impl From<SessionError> for ReadRefusal {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::SessionFileMissing => "session_file_missing".into(),
+            SessionError::Capacity { resource, limit } => {
+                format!("session_capacity:{resource}:{limit}").into()
+            }
+            SessionError::InMotion(reason) => Self::InMotion(reason),
+            SessionError::CwdUnavailable => "session_cwd_unavailable".into(),
+            SessionError::UnsupportedSessionKind => "session_kind_unsupported".into(),
+            SessionError::Checkpoint(reason) => reason.into(),
+            SessionError::Io { operation, .. } => format!("session_{operation}_failed").into(),
+        }
     }
 }
 

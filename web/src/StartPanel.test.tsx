@@ -375,7 +375,7 @@ it("opens a profile item on its own default model when the remembered model is n
     expect(model!.hasAttribute("disabled")).toBe(false);
     model!.focus();
     await act(async () => { model!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    expect([...document.querySelectorAll("[data-agent-model-option]")].map((row) => row.getAttribute("data-agent-model-option"))).toEqual(["", "deepseek-v4", "glm-5"]);
+    expect([...document.querySelectorAll("[data-agent-model-option]")].map((row) => row.getAttribute("data-agent-model-option"))).toEqual(["deepseek-v4", "glm-5"]);
     expect(q('[data-agent-model-option="deepseek-v4"]')?.textContent).toBe("DeepSeek V4");
     const option = q('[data-agent-model-option="deepseek-v4"]')!;
     option.focus();
@@ -393,7 +393,7 @@ it("opens a profile item on its own default model when the remembered model is n
 });
 
 
-it("shows what the default runs and sends the effort chosen, by the remembered choice of each agent (S2-S4)", async () => {
+it("names what the default runs, marks it in the menu, and a press on it chooses nothing again, by the remembered choice of each agent (S2-S4)", async () => {
   await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {
     const rest = profileSnapshot({ state: "listed", version: 2, profiles: [], defaults: {} }, {}) as unknown as { ui_state: { agent_start: unknown }; status: Record<string, unknown> };
     rest.ui_state.agent_start = { kind: "claude", models: {}, efforts: { claude: "low" } };
@@ -409,15 +409,38 @@ it("shows what the default runs and sends the effort chosen, by the remembered c
       await act(async () => { option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
       return words;
     };
-    expect(q("[data-agent-model]")?.textContent).toBe("Default · Opus 5.6");
+    // Each row once, with the default's marked, whatever is chosen.
+    const menu = async (name: string) => {
+      q(`[data-agent-${name}]`)!.focus();
+      await act(async () => { q(`[data-agent-${name}]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      const rows = [...document.querySelectorAll(`[data-agent-${name}-option]`)].map((row) => [row.textContent, row.querySelector("[data-default-mark]")?.getAttribute("aria-label") ?? null, row.getAttribute("data-state")]);
+      await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      return rows;
+    };
+    expect(q("[data-agent-model]")?.textContent).toBe("Opus 5.6");
+    expect(await menu("model")).toEqual([["Opus 5.6", "Default", "checked"], ["Sonnet 5.6", null, "unchecked"]]);
     expect(q("[data-agent-effort]")?.textContent).toBe("low");
-    expect(await pick("effort", "")).toBe("Default · xhigh");
+    expect((await menu("effort")).filter((row) => row[1] !== null || row[2] === "checked")).toEqual([["low", null, "checked"], ["xhigh", "Default", "unchecked"]]);
+    await pick("effort", "xhigh");
+    expect(q("[data-agent-effort]")?.getAttribute("data-agent-effort")).toBe("");
+    expect(q("[data-agent-effort]")?.textContent).toBe("xhigh");
     // The effort's default follows the model chosen.
     await pick("model", "sonnet");
-    expect(q("[data-agent-effort]")?.textContent).toBe("Default · high");
+    expect(q("[data-agent-effort]")?.textContent).toBe("high");
+    expect((await menu("model")).map((row) => row.slice(1))).toEqual([["Default", "unchecked"], [null, "checked"]]);
     await pick("effort", "max");
     await act(async () => q("[data-start-submit]")!.click());
     expect(started().at(-1)).toMatchObject({ provider: "claude", model: "sonnet", effort: "max" });
+    // A model remembered from before that is the default itself goes back to nothing chosen by the same press.
+    await act(async () => root.render(<></>));
+    rest.ui_state.agent_start = { kind: "claude", models: { claude: "opus" } };
+    await render({ ...rest } as unknown as SnapshotRest);
+    await pick("model", "opus");
+    await act(async () => q("[data-start-submit]")!.click());
+    // A start that names neither leaves both out, so the checkout's own settings decide.
+    expect(started()).toHaveLength(2);
+    expect(started().at(-1)).not.toHaveProperty("model");
+    expect(started().at(-1)).not.toHaveProperty("effort");
     // An agent whose start takes no effort has no menu for one, and is sent none.
     await act(async () => root.render(<></>));
     await render(rest as unknown as SnapshotRest);

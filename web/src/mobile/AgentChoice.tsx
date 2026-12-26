@@ -9,11 +9,11 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowUpIcon, Loader2Icon } from "lucide-react";
 import { AgentMark } from "../AgentMark";
 import { AgentChip as ChipFace, ChoiceHead, ChoiceRow, EffortStrip } from "../components/agent-chip";
-import { DefaultWords, agentItemName, itemLeftWord } from "../components/agent-picker";
+import { agentItemName, itemLeftWord } from "../components/agent-picker";
 import { useMinuteClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
-import { defaultEffort, defaultModel, modelLabel, type ProviderKind } from "../agentPicker";
+import { defaultEffort, defaultModel, defaultModelId, modelLabel, pickedChoice, type ProviderKind } from "../agentPicker";
 import { itemName } from "../agentProfiles";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { SheetPageHead } from "./SheetPages";
@@ -53,8 +53,8 @@ export function AgentRow({ selection, pending, ready, lead, trail, onOpen, onSen
 }
 
 /**
- * The agent, its model and its effort as a start runs them, the default by what it runs as, or `기본` where the agent's CLI does not
- * say. An agent whose start takes no model stands by its name, and one that takes no effort says none. Short of room the model's name
+ * The agent, its model and its effort as a start runs them, the default by what it runs as. Where the agent's CLI does not say what it
+ * runs, and for an agent whose start takes no model, the agent's name stands, and an effort nobody named is left out. Short of room the model's name
  * is cut and the effort stays.
  */
 function AgentChip({ selection, disabled, onOpen, name }: { selection: StartSelection; disabled: boolean; onOpen: () => void; name: SheetName }) {
@@ -62,19 +62,16 @@ function AgentChip({ selection, disabled, onOpen, name }: { selection: StartSele
   const { kind, model, effort, efforts, catalog } = selection;
   const agent = useAgents(selection).find((row) => row.id === kind);
   const called = agent ? itemName(t, agent.label, agent.profile) : kind;
-  const byDefault = t("desk.bar.default");
-  const modelWord = catalog ? (model ? modelLabel(catalog, model) : defaultModel(catalog)) : called;
+  const modelWord = catalog ? (model ? modelLabel(catalog, model) : defaultModel(catalog)) : null;
   const effortWord = efforts.length > 0 ? (effort ?? defaultEffort({ kind, model }, catalog)) : null;
-  // Neither known, one `기본` stands for both.
-  const says = effortWord ?? (efforts.length > 0 && modelWord !== null ? byDefault : null);
-  const spoken = [called, ...(catalog ? [`${t("common.model")}: ${modelWord ?? byDefault}`] : []), ...(efforts.length > 0 ? [`${t("desk.bar.effort")}: ${effortWord ?? byDefault}`] : [])].join(", ");
-  return <ChipFace kind={kind} profile={agent?.profile ?? null} model={modelWord ?? byDefault} effort={says} label={spoken} disabled={disabled} onOpen={onOpen} {...{ [`data-phone-${name}-agent`]: kind, "data-model": model ?? "", "data-effort": effort ?? "" }} />;
+  const spoken = [called, modelWord ? `${t("common.model")}: ${modelWord}` : null, effortWord ? `${t("desk.bar.effort")}: ${effortWord}` : null].filter(Boolean).join(", ");
+  return <ChipFace kind={kind} profile={agent?.profile ?? null} model={modelWord ?? called} effort={effortWord} label={spoken} disabled={disabled} onOpen={onOpen} {...{ [`data-phone-${name}-agent`]: kind, "data-model": model ?? "", "data-effort": effort ?? "" }} />;
 }
 
 /**
  * The page a sheet turns to for who starts: the agents in a row that scrolls sideways, with whose account a start here runs in and how
- * much of its week is left where the machine lists profiles; the chosen agent's models, `기본` first with what it runs; and its efforts
- * as one strip. The default effort is the lit one until another is chosen, and a press on what is lit goes back to it. A press applies
+ * much of its week is left where the machine lists profiles; the chosen agent's models, each once; and its efforts
+ * as one strip. The default of each wears its dot and is the chosen one until another is, and a press on it chooses nothing again. A press applies
  * at once and the page stays; `‹` is the one way back.
  */
 export function AgentPage({ selection, choice, onChange, onBack, name }: { selection: StartSelection; choice: StartChoice; onChange: (choice: StartChoice) => void; onBack: () => void; name: SheetName }) {
@@ -90,6 +87,7 @@ export function AgentPage({ selection, choice, onChange, onBack, name }: { selec
   const listed = catalog?.state === "ready" ? catalog.models : [];
   // A remembered model the list does not have stays the one sent, so it is listed too.
   const models = model !== null && !listed.includes(model) ? [...listed, model] : listed;
+  const modelDefault = defaultModelId(catalog);
   const effortDefault = defaultEffort({ kind, model }, catalog);
   const mark = (what: string, id: string) => ({ [`data-phone-${name}-${what}-option`]: id });
   const title = t("common.agent");
@@ -109,17 +107,13 @@ export function AgentPage({ selection, choice, onChange, onBack, name }: { selec
         {catalog ? (
           <div className="shrink-0" role="radiogroup" aria-label={t("common.model")}>
             <ChoiceHead>{t("common.model")}</ChoiceHead>
-            <ChoiceRow chosen={model === null} onPick={() => onChange({ ...choice, model: "" })} {...mark("model", "")}><DefaultWords value={defaultModel(catalog)} /></ChoiceRow>
-            {models.map((id) => <ChoiceRow key={id} chosen={id === model} onPick={() => onChange({ ...choice, model: id })} {...mark("model", id)}>{modelLabel(catalog, id)}</ChoiceRow>)}
+            {models.map((id) => <ChoiceRow key={id} chosen={id === (model ?? modelDefault)} byDefault={id === modelDefault} onPick={() => onChange({ ...choice, model: pickedChoice(id, model, modelDefault) ?? "" })} {...mark("model", id)}>{modelLabel(catalog, id)}</ChoiceRow>)}
           </div>
         ) : null}
         {efforts.length > 0 ? (
           <div className="flex shrink-0 flex-col gap-xs">
-            <ChoiceHead>
-              {t("desk.bar.effort")}
-              {` · ${effortDefault === null ? t("desk.bar.default") : t("mobile.start.effortDefault", { value: effortDefault })}`}
-            </ChoiceHead>
-            <EffortStrip efforts={efforts.map((id) => ({ id, label: id }))} value={effort ?? effortDefault ?? ""} label={t("desk.bar.effort")} onPick={(id) => onChange({ ...choice, effort: id === effortDefault ? "" : id })} mark={(id) => mark("effort", id)} />
+            <ChoiceHead>{t("desk.bar.effort")}</ChoiceHead>
+            <EffortStrip efforts={efforts.map((id) => ({ id, label: id }))} value={effort ?? effortDefault ?? ""} byDefault={effortDefault} label={t("desk.bar.effort")} onPick={(id) => onChange({ ...choice, effort: id === effortDefault ? "" : id })} mark={(id) => mark("effort", id)} />
           </div>
         ) : null}
       </div>

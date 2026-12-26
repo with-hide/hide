@@ -1589,6 +1589,9 @@ pub struct AccountVar {
     /// built-in default profile reads, never set into its environment.
     /// `None` for a variable whose absence is the agent's default.
     pub default: Option<Template>,
+    /// [`Self::default`] on Windows, for an agent that keeps its folder in
+    /// another place there (Hermes, in the local application data).
+    pub windows_default: Option<Template>,
     /// The value a profile sets, from its account.
     pub profile: Template,
     /// Set to [`Self::default`] below a home a node makes for itself
@@ -1687,6 +1690,8 @@ pub struct AccountFile {
 struct VarFile {
     #[serde(default)]
     default: Option<String>,
+    #[serde(default)]
+    windows_default: Option<String>,
     profile: String,
     #[serde(default)]
     isolated_home: bool,
@@ -1773,17 +1778,25 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             )));
         }
         let at = format!(".vars.{var}");
-        let default = spec
-            .default
-            .as_deref()
-            .map(|text| template(text, &[], Side::Default, file.by))
-            .transpose()
-            .map_err(|why| fail(format!("{at}.default {why}")))?;
-        if default
-            .as_ref()
-            .is_some_and(|default| default.base != Base::Home)
-        {
-            return Err(fail(format!("{at}.default starts at ~")));
+        let below_home = |key: &str, written: Option<&str>| {
+            let default = written
+                .map(|text| template(text, &[], Side::Default, file.by))
+                .transpose()
+                .map_err(|why| fail(format!("{at}.{key} {why}")))?;
+            if default
+                .as_ref()
+                .is_some_and(|default| default.base != Base::Home)
+            {
+                return Err(fail(format!("{at}.{key} starts at ~")));
+            }
+            Ok(default)
+        };
+        let default = below_home("default", spec.default.as_deref())?;
+        let windows_default = below_home("windows_default", spec.windows_default.as_deref())?;
+        if windows_default.is_some() && default.is_none() {
+            return Err(fail(format!(
+                "{at}.windows_default needs the default of the other systems"
+            )));
         }
         if spec.isolated_home && default.is_none() {
             return Err(fail(format!(
@@ -1807,6 +1820,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         vars.push(AccountVar {
             name: var,
             default,
+            windows_default,
             profile,
             isolated_home: spec.isolated_home,
         });

@@ -7,7 +7,7 @@
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
 import { agentAdapter } from "./agentAdapters";
-import { effortsTaken, modelLabel, type ModelCatalog } from "./agentPicker";
+import { defaultEffort, defaultModelId, effortsTaken, modelLabel, type AgentKind, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
@@ -79,8 +79,9 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
   const can = agentSwitch(kind);
   const listed = catalog?.state === "ready" ? catalog.models : [];
   const runs = catalog?.state === "ready" ? catalog.runs : undefined;
-  const model = shownValue(choice.model, listed.map((id) => ({ id, runs: runs?.[id] })), (id) => modelLabel(catalog, id), t);
-  const effort = shownValue(choice.effort, [], (id) => id, t);
+  const model = shownValue(choice.model, listed.map((id) => ({ id, runs: runs?.[id] })), (id) => modelLabel(catalog, id), defaultModelId(catalog));
+  // A model the session does not name is not taken for the default one, so its effort's default is not known either.
+  const effort = shownValue(choice.effort, [], (id) => id, model.value === null ? null : defaultEffort({ kind: kind as AgentKind, model: model.value }, catalog));
   const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const models: DeskChoice[] = missing ? [] : [...listed, ...(model.value && !listed.includes(model.value) ? [model.value] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
   // A model the session does not name is not taken for the default one.

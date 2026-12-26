@@ -340,7 +340,7 @@ impl SessionCatalog {
             Agent::Pi | Agent::Omp | Agent::Grok | Agent::Cursor => {
                 crate::native_file::roots(&self.accounts, agent)
             }
-            Agent::Antigravity => Vec::new(),
+            Agent::Antigravity | Agent::Hermes => Vec::new(),
         }
     }
 
@@ -364,7 +364,7 @@ impl SessionCatalog {
                 Agent::Codex => collect_jsonl(&root, agent, 4, &mut files, &mut walk)?,
                 Agent::Pi | Agent::Omp => collect_jsonl(&root, agent, 1, &mut files, &mut walk)?,
                 Agent::Grok => collect_grok(&root, &mut files, &mut walk)?,
-                Agent::Antigravity => {}
+                Agent::Antigravity | Agent::Hermes => {}
             }
         }
         if files.len() <= self.limit {
@@ -405,7 +405,8 @@ impl SessionCatalog {
     /// The folders agents worked in on this machine since `since_unix_ms`,
     /// each agent's folder once with when its newest session there last
     /// changed, read from the same walk as [`Self::project_sessions`] plus
-    /// the store that keeps no file per session (Antigravity's index). Only a session file changed since then is
+    /// the stores that keep no file per session (Antigravity's index and
+    /// Hermes's database). Only a session file changed since then is
     /// opened. Each agent is read on its own, its newest sessions up to
     /// [`SESSION_DISCOVERY_LIMIT`]: one whose store cannot be listed, or
     /// whose session files cannot be read, is a refusal beside what the
@@ -494,6 +495,24 @@ impl SessionCatalog {
                 }
             }
             Err(reason) => refuse(Agent::Antigravity, reason),
+        }
+        if Agent::supported().any(|agent| agent == Agent::Hermes) {
+            for (_, root) in self.accounts.roots(Agent::Hermes) {
+                let rows = if late() {
+                    Err(LATE.to_owned())
+                } else {
+                    crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
+                };
+                match rows {
+                    Ok(rows) => {
+                        for (cwd, at) in rows {
+                            let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
+                            *entry = (*entry).max(at);
+                        }
+                    }
+                    Err(reason) => refuse(Agent::Hermes, reason),
+                }
+            }
         }
         let mut folders = newest
             .into_iter()
@@ -681,7 +700,7 @@ pub(crate) enum HeaderError {
 fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError> {
     let unreadable = |error: &dyn Display| HeaderError::Unreadable(error.to_string());
     match agent {
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity => {
+        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity | Agent::Hermes => {
             crate::source::facts::header(agent, path)
                 .map(|header| Some(header.cwd))
                 .map_err(|error| {
@@ -830,7 +849,9 @@ fn read_project_session(
     if let Some(Ok(before)) = pi_before {
         let after = crate::confirm_session_file(accounts, agent, &path, Some(&id), cwd.to_str());
         if !after
-            .map(|after| crate::label_owner::same_read(&path, &before, &after, stamp.as_deref()))
+            .map(|after| {
+                crate::label_owner::same_read(agent, &path, &before, &after, stamp.as_deref())
+            })
             .unwrap_or(false)
         {
             parsed = None;

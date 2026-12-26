@@ -87,7 +87,9 @@ impl Session {
                     hide_session::antigravity::transcript(native.home.path(), adapters::AGY_ID);
                 (native.home, path, native.request)
             }
-            Agent::Cursor => unreachable!("Cursor keeps a graph, not a file of records"),
+            Agent::Cursor | Agent::Hermes => {
+                unreachable!("a store, not a file of records")
+            }
         };
         Self {
             agent,
@@ -291,7 +293,7 @@ fn paste_into_first_message(session: &Session) {
                     json!(format!("<USER_REQUEST>\n{}\n</USER_REQUEST>", screenshot()));
             },
         ),
-        Agent::Cursor => unreachable!(),
+        Agent::Cursor | Agent::Hermes => unreachable!(),
     }
 }
 

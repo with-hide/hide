@@ -2170,7 +2170,7 @@ it("shows the session's model and effort with its agent fixed, and a change type
   expect(bar.querySelector('[data-session-bar="agent"]')?.textContent).toContain("Claude");
   expect(bar.querySelector('[data-session-bar="agent"]')?.tagName).toBe("SPAN");
   expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toContain("opus");
-  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toContain("Default");
+  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("Effort");
   const effort = bar.querySelector<HTMLButtonElement>('[data-session-bar="effort"]')!;
   await act(async () => {
     effort.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
@@ -2180,9 +2180,9 @@ it("shows the session's model and effort with its agent fixed, and a change type
   expect(actions.switchThread).toHaveBeenCalledWith(4, "w1:p2", { effort: "high" });
 });
 
-// the bar names the model and effort a reply ran with beside the default, and the menu marks
+// the bar names the model and effort a reply ran with, and the menu marks
 // the row of its list that model is, even where the list names it by an alias.
-it("shows what the default ran beside it and marks that model's row in the menu", async () => {
+it("names what the default ran and marks that model's row in the menu", async () => {
   // The agents' lists are kept for the page's life; this one is not the next test's.
   onTestFinished(forgetCatalogs);
   const { container } = await mount();
@@ -2193,16 +2193,16 @@ it("shows what the default ran beside it and marks that model's row in the menu"
     agents: [claudeRow],
   }));
   const bar = container.querySelector<HTMLElement>('[data-session-agent-bar="claude"]')!;
-  expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toBe("Default · Opus 5.5");
-  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("Default · xhigh");
+  expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toBe("Opus 5.5");
+  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("xhigh");
   const model = bar.querySelector<HTMLButtonElement>('[data-session-bar="model"]')!;
   await act(async () => {
     model.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   });
   const opus = document.body.querySelector<HTMLElement>('[data-bar-choice="opus"]')!;
   expect(opus.getAttribute("aria-checked")).toBe("true");
-  expect(opus.querySelector("[data-bar-default]")?.textContent).toBe("Default");
-  expect(document.body.querySelector('[data-bar-choice="sonnet"] [data-bar-default]')).toBeNull();
+  expect(opus.querySelector("[data-default-mark]")?.getAttribute("aria-label")).toBe("Default");
+  expect(document.body.querySelector('[data-bar-choice="sonnet"] [data-default-mark]')).toBeNull();
   expect(document.body.querySelector('[data-bar-choice="claude-opus-5-5"]')).toBeNull();
 });
 

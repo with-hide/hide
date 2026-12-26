@@ -144,9 +144,24 @@ export function modelLabel(catalog: ModelCatalog | null, model: string): string 
   return (catalog?.state === "ready" && catalog.labels?.[model]) || model;
 }
 
-/** The name of the model a start that names none runs, as the menu shows it; null where the agent's CLI does not say. */
+/** The listed model a start that names none runs, which a menu marks; null where the agent's CLI does not say. */
+export function defaultModelId(catalog: ModelCatalog | null): string | null {
+  return (catalog?.state === "ready" && catalog.runsDefault) || null;
+}
+
+/** That model by the name the menu shows. */
 export function defaultModel(catalog: ModelCatalog | null): string | null {
-  return catalog?.state === "ready" && catalog.runsDefault ? modelLabel(catalog, catalog.runsDefault) : null;
+  const id = defaultModelId(catalog);
+  return id === null ? null : modelLabel(catalog, id);
+}
+
+/**
+ * What a press on `id` chooses while `chosen` is (null for nothing chosen): the default goes back to nothing chosen, so
+ * a checkout's own settings win again, and so does the chosen one where the CLI does not say its default, since no row
+ * is marked to go back by.
+ */
+export function pickedChoice(id: string, chosen: string | null, byDefault: string | null): string | null {
+  return id === byDefault || (byDefault === null && id === chosen) ? null : id;
 }
 
 /** What the CLI says of the efforts of the model a start of `model` runs, the default one where it names none. */

@@ -212,12 +212,13 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
         (AgentId::Pi, Hooks::Pi),
         (AgentId::Omp, Hooks::Omp),
         (AgentId::Antigravity, Hooks::Agy),
+        (AgentId::Hermes, Hooks::None),
         (AgentId::Cursor, Hooks::None),
     ];
     assert_eq!(
         dialects.len(),
-        ADAPTERS.len() + 1,
-        "every adapter and retired Cursor"
+        ADAPTERS.len() + 2,
+        "every adapter, Hermes and retired Cursor"
     );
     for (key, hooks) in dialects {
         let adapter = key.adapter();
@@ -240,14 +241,18 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
             assert!(definition.account.is_none());
             continue;
         }
-        assert_eq!(
-            definition.home,
-            definition.account.as_ref().and_then(|rule| {
-                hide_agent_adapter::default_folder(rule, hide_agent_adapter::AccountPath::State)
-            }),
-            "{}",
-            adapter.id
-        );
+        // On Windows Hermes keeps its folder in another place, which its
+        // account alone says (`windows_default`).
+        if !(cfg!(windows) && key == AgentId::Hermes) {
+            assert_eq!(
+                definition.home,
+                definition.account.as_ref().and_then(|rule| {
+                    hide_agent_adapter::default_folder(rule, hide_agent_adapter::AccountPath::State)
+                }),
+                "{}",
+                adapter.id
+            );
+        }
         if let Some(start) = adapter.start {
             let session = definition
                 .resume_session

@@ -55,6 +55,9 @@ async function extension() {
     await sleep(1000);
   }
   const tool = { ...sample("tool_result.bash").event, content: [{ type: "text", text: "RESULT" }] };
+  // The model's message that makes the call, which the host finishes first: only such a call's result asks for letters.
+  const calling = { type: "message_end", message: { role: "assistant", content: [{ type: "toolCall", id: tool.toolCallId, name: "bash", arguments: {} }] } };
+  await emit("message_end", calling, context("message_end.assistant"));
   const result = await emit("tool_result", tool, context("tool_result.bash"));
   await emit("session_shutdown", sample("session_shutdown").event, context("session_shutdown"));
   // The extension answers nothing for a result it leaves as it is.

@@ -1812,8 +1812,8 @@ it("keeps a thread's agent in its box's bar and sends a model pick for that thre
 
 // The phone's thread bar is the desktop's, so it shows what the thread's session ran with by the
 // same rule: the computer's page says where each value came from, and a model its records name reads as the entry that
-// runs as it, beside the default, its row marked `Default`.
-it("shows the model a thread's session ran with beside the default, as the desktop's bar does", async () => {
+// runs as it, its row marked as the default.
+it("shows the model a thread's session ran with and marks it as the default, as the desktop's bar does", async () => {
   const { q, serve, click, answer, unmount } = await connect();
   try {
     await serve(PICKING);
@@ -1821,9 +1821,9 @@ it("shows the model a thread's session ran with beside the default, as the deskt
     const selection = { agent: "claude" as const, model: null, effort: null, profile: null };
     await answer({ ok: true, value: { ...page(), selection, choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "high", from: "recorded" } } } satisfies PhoneThreadPage });
     const chip = q('[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"] [data-desk-bar="agent"]')!;
-    expect(chip.textContent).toBe("Default · Opus 5.5· Default");
+    expect(chip.textContent).toBe("Opus 5.5");
     const { sheet } = await openAgentSheet(chip);
-    expect([...sheet.querySelectorAll<HTMLElement>("[data-bar-choice]")].map((row) => [row.dataset.barChoice, row.querySelector("[data-bar-default]")?.textContent ?? null])).toEqual([["opus", "Default"], ["sonnet", null], ["high", null]]);
+    expect([...sheet.querySelectorAll<HTMLElement>("[data-bar-choice]")].map((row) => [row.dataset.barChoice, row.querySelector("[data-default-mark]")?.getAttribute("aria-label") ?? null])).toEqual([["opus", "Default"], ["sonnet", null], ["high", null]]);
   } finally {
     await unmount();
   }

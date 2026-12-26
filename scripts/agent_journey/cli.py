@@ -640,12 +640,6 @@ def main(argv=None):
                                                 markers=(fake_key, fake_key[-20:], *urls.values()))
             watch.check(watch.result(watch.before))
         report["package"] = str(package(runtime))
-        # Codex's and Claude's sessions belong in their private folders, never
-        # the operator's: each writes them there in every mode.
-        for relative in (".codex/sessions", ".claude/projects"):
-            sessions = runtime.home / relative
-            if sessions.is_symlink():
-                sessions.unlink()
         launcher(runtime.bin / "hide", [runtime.hide])
         root = measured_clone(runtime, checkout, commit)
         report["measured_repository"] = str(root)
