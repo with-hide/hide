@@ -1142,15 +1142,26 @@ fn a_copy_of_codex_has_its_hook_trusted_by_its_own_program() {
     with_profiles(&mut fixture, &[&copy], &[]);
     let answers = trust_codex();
     let file = program_file(&fixture.programs(), "mine");
+    // A fixture's search holds its own programs alone, and the stand-in runs
+    // on the machine's Python.
+    let search = hide_platform::programs::cli_path_with(fixture.home(), None).unwrap();
+    let search = search.to_str().unwrap();
     #[cfg(unix)]
     program(
         &file,
-        &format!("#!/bin/sh\nexec '{}' \"$@\"\n", answers.display()),
+        &format!(
+            "#!/bin/sh\nPATH='{search}' exec '{}' \"$@\"\n",
+            answers.display()
+        ),
     );
     #[cfg(windows)]
     {
         std::fs::create_dir_all(fixture.programs()).unwrap();
-        std::fs::write(&file, format!("@call \"{}\" %*\r\n", answers.display())).unwrap();
+        let run = format!(
+            "@set \"PATH={search}\"\r\n@call \"{}\" %*\r\n",
+            answers.display()
+        );
+        std::fs::write(&file, run).unwrap();
     }
 
     let put = apply(&fixture.target, &Scope::automatic());
