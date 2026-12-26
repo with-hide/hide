@@ -184,7 +184,7 @@ Over an LTE link a recording's last words came back 0.6 to 1.3 seconds after its
 On an iPhone one microphone tap feeds both.
 From iOS 26 its words come from the system's newer recognition (`LongDictation`, `SpeechAnalyzer`), one run however long the dictation, whose settled sentences never change again.
 Apple's older recognizer starts its text over after a pause and so keeps only what was said after the last one (reproduced on macOS 15 with a three-sentence recording, 2026-12-26); it writes the words on an iPhone before iOS 26, in a talk, and until the newer model for the language is on the phone.
-The app asks the system for that model once, at the first dictation that finds it missing and only on a network that is not metered; the system keeps it for every app.
+The app asks the system for that model at a dictation that finds it missing, and only on a network that is not metered; the system keeps it for every app.
 The newer recognition writes a little behind the speech (its first word at about 1.2 seconds on a Mac, the older one's at 0.6 to 0.8) and settles its last words within 0.1 seconds of the end.
 On Android the phone's own recognizer reads a sound the app gives it from Android 13, so there the app holds the microphone (`PhoneSound`) and both hear it; before that, and where only the phone's recognition service can write the language, the recognizer holds the microphone, so the computer hears alone once it took the session within a second, and otherwise the phone does.
 

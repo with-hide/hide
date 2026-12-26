@@ -79,8 +79,8 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     private var task: SFSpeechRecognitionTask?
     /// The session's one long run while it has one (`LongDictation`): how it ends with its last words, and without.
     private var long: (finish: () async -> Void, cancel: () -> Void)?
-    /// The languages whose newer model this app asked the system for.
-    private var fetched = Set<String>()
+    /// The languages whose newer model the system is bringing for this app now.
+    private var fetching = Set<String>()
     private var runStarted = Date()
     private var language = ""
     /// The session the microphone's sound goes to; nil while none listens.
@@ -229,17 +229,23 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         feed.give { run.append($0) }
     }
 
-    /// Asks the system for a language's newer model once an app's life, and only on a network that costs nothing by the
-    /// megabyte: it is some hundred megabytes, kept by the system for every app.
+    /// Asks the system for a language's newer model, one request at a time, and only on a network that costs nothing by the
+    /// megabyte: it is some hundred megabytes, kept by the system for every app. A dictation that still finds it missing, on
+    /// such a network later or after a failure, asks again.
     @available(iOS 26.0, *)
     private func fetch(_ locale: Locale, _ language: String) {
-        guard fetched.insert(language).inserted else { return }
+        guard fetching.insert(language).inserted else { return }
         let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { [log] path in
+        monitor.pathUpdateHandler = { [log, weak self] path in
+            // Once: the first answer, on the main queue.
             monitor.cancel()
-            guard path.status == .satisfied, !path.isExpensive, !path.isConstrained else { return }
+            guard path.status == .satisfied, !path.isExpensive, !path.isConstrained else {
+                self?.fetching.remove(language)
+                return
+            }
             Task.detached(priority: .utility) {
                 do { try await LongDictation.fetch(locale) } catch { log.error("speech model: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)") }
+                DispatchQueue.main.async { self?.fetching.remove(language) }
             }
         }
         monitor.start(queue: .main)
