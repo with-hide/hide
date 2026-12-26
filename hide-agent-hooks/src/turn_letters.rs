@@ -84,8 +84,14 @@ impl Turn {
     /// The letters this turn gets at `point`: what its owed prompt brings, and
     /// what is due for an agent that takes letters there while it works. A
     /// turn that owes nothing, nearly every one, of an agent that takes none
-    /// there reads the pane's record and asks nothing.
-    pub fn pull(&self, point: PullPoint, deadline: Instant) -> Option<Later> {
+    /// there reads the pane's record and asks nothing. `answer` puts the
+    /// letters in the shape the agent reads at that point.
+    pub fn pull(
+        &self,
+        point: PullPoint,
+        deadline: Instant,
+        answer: impl FnOnce(PullPoint, &str) -> Option<String>,
+    ) -> Option<Later> {
         let prompt = if self.owes() {
             counters::take_prompt_owed(&self.home, &self.pane, self.who()).unwrap_or_else(|_| {
                 delivery::diagnose(&self.home, "prompt_owed_record");
@@ -104,9 +110,9 @@ impl Turn {
         }
         match delivery::pull_at_gap(deadline, prompt.clone(), &self.session, point) {
             Ok(intake) => {
-                let intake = intake?;
+                let intake = intake.filter(|intake| !intake.context.is_empty())?;
                 Some(Later {
-                    answer: self.answer(point, &intake.context)?,
+                    answer: answer(point, &intake.context)?,
                     intake,
                     prompt,
                 })
@@ -115,23 +121,6 @@ impl Turn {
                 self.missed(&failure, prompt.as_deref());
                 None
             }
-        }
-    }
-
-    /// `letters` as the agent takes them at `point`: beside the tool call, or
-    /// as why it goes on where its turn would end.
-    fn answer(&self, point: PullPoint, letters: &str) -> Option<String> {
-        if letters.is_empty() {
-            return None;
-        }
-        let goes_on = |decision: &str| {
-            serde_json::json!({ "decision": decision, "reason": letters }).to_string()
-        };
-        match (point, self.dialect) {
-            (PullPoint::TurnEnd, HookDialect::Antigravity) => Some(goes_on("continue")),
-            (PullPoint::TurnEnd, _) => Some(goes_on("block")),
-            (_, HookDialect::Antigravity) => crate::antigravity::inject(letters),
-            (_, dialect) => Some(crate::basic::context_answer(dialect, letters)),
         }
     }
 

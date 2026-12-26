@@ -22,6 +22,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::hook_request::PullPoint;
 use crate::runtime::HookEvent;
 
 /// Cursor's answer that lets the action proceed.
@@ -122,6 +123,22 @@ pub fn context_answer(dialect: hide_agent_adapter::HookDialect, context: &str) -
             }
         })
         .to_string(),
+    }
+}
+
+/// The letters a turn still gets after its prompt, in Claude Code's envelopes,
+/// which Codex and Grok read too: beside the tool call ([`context_answer`]),
+/// or as why the agent goes on where its turn would end.
+pub fn later_answer(
+    dialect: hide_agent_adapter::HookDialect,
+) -> impl FnOnce(PullPoint, &str) -> Option<String> {
+    move |point, letters| {
+        Some(match point {
+            PullPoint::TurnEnd => {
+                serde_json::json!({ "decision": "block", "reason": letters }).to_string()
+            }
+            PullPoint::Tool | PullPoint::Prompt => context_answer(dialect, letters),
+        })
     }
 }
 

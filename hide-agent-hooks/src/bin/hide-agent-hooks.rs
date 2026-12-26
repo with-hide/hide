@@ -378,7 +378,7 @@ fn basic_turn_event(
                 }
             ) =>
         {
-            let later = turn.pull(PullPoint::TurnEnd, deadline)?;
+            let later = turn.pull(PullPoint::TurnEnd, deadline, basic::later_answer(dialect))?;
             Some((turn, later))
         }
         _ => None,
@@ -417,7 +417,7 @@ fn basic_tool_call(
             None
         })?;
         let turn = Turn::of(&home, dialect, &session)?;
-        let later = turn.pull(PullPoint::Tool, deadline)?;
+        let later = turn.pull(PullPoint::Tool, deadline, basic::later_answer(dialect))?;
         Some((turn, later))
     });
     (None, later)
@@ -734,8 +734,14 @@ fn antigravity_later(
     point: PullPoint,
     started: Instant,
 ) -> bool {
-    Turn::of(home, HookDialect::Antigravity, conversation)
-        .is_some_and(|turn| give_later_letters(&turn, point, started + INTAKE_BUDGET))
+    Turn::of(home, HookDialect::Antigravity, conversation).is_some_and(|turn| {
+        give_later_letters(
+            &turn,
+            point,
+            started + INTAKE_BUDGET,
+            antigravity::later_answer,
+        )
+    })
 }
 
 /// Memory's context for agy's `event` in `conversation`, the session agy's
@@ -888,7 +894,12 @@ fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)>
         && let Some(session) = counters::session_named(&payload, truncated)
         && let Some(turn) = Turn::of(&home, runtime.dialect(), &session)
     {
-        give_later_letters(&turn, PullPoint::Tool, started + GUARD_BUDGET);
+        give_later_letters(
+            &turn,
+            PullPoint::Tool,
+            started + GUARD_BUDGET,
+            basic::later_answer(runtime.dialect()),
+        );
     }
     Some((payload, truncated))
 }
@@ -1072,8 +1083,13 @@ fn keep_prompt_owed(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, ask
 
 /// Answers a tool call that runs, or the turn's end, with the letters the turn
 /// still gets there ([`Turn::pull`]); whether the agent was given any.
-fn give_later_letters(turn: &Turn, point: PullPoint, deadline: Instant) -> bool {
-    turn.pull(point, deadline).is_some_and(|later| {
+fn give_later_letters(
+    turn: &Turn,
+    point: PullPoint,
+    deadline: Instant,
+    answer: impl FnOnce(PullPoint, &str) -> Option<String>,
+) -> bool {
+    turn.pull(point, deadline, answer).is_some_and(|later| {
         let printed = print_line(&later.answer);
         turn.given(&later, printed, deadline);
         printed
@@ -1402,8 +1418,17 @@ fn run_hook(arguments: &[String], started: Instant) -> bool {
         && takes_letters
         && runtime
             .zip(input.session.as_deref())
-            .and_then(|(runtime, session)| Turn::of(&home, runtime.dialect(), session))
-            .is_some_and(|turn| give_later_letters(&turn, PullPoint::TurnEnd, delivery_deadline));
+            .and_then(|(runtime, session)| {
+                let turn = Turn::of(&home, runtime.dialect(), session)?;
+                let answer = basic::later_answer(runtime.dialect());
+                Some(give_later_letters(
+                    &turn,
+                    PullPoint::TurnEnd,
+                    delivery_deadline,
+                    answer,
+                ))
+            })
+            .unwrap_or_default();
     let turn = if goes_on {
         Some(HookTurn::Working)
     } else {

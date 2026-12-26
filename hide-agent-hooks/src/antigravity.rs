@@ -56,6 +56,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::hook_request::PullPoint;
+
 /// agy's answer that leaves a tool call to agy's own permission rules.
 pub const ASK: &str = r#"{"decision":"ask"}"#;
 
@@ -83,6 +85,17 @@ pub fn inject(text: &str) -> Option<String> {
     }
     let text = &text[..end];
     Some(json!({ "injectSteps": [{ "systemMessage": { "systemMessage": text } }] }).to_string())
+}
+
+/// The letters a turn still gets after its prompt, as agy takes them: before
+/// its next model call, or as why it goes on where its turn would end.
+pub fn later_answer(point: PullPoint, letters: &str) -> Option<String> {
+    match point {
+        PullPoint::TurnEnd => {
+            Some(json!({ "decision": "continue", "reason": letters }).to_string())
+        }
+        PullPoint::Tool | PullPoint::Prompt => inject(letters),
+    }
 }
 
 /// The facts of one agy hook event Hide reads.
