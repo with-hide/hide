@@ -9,7 +9,7 @@
 //! the runtime lock; the files come from the node, the operator's own
 //! instruction files from the account this process runs as.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use hide_agent_adapter::{AccountPath, AgentId};
@@ -1021,12 +1021,41 @@ pub(super) fn source_event(
     session_id: &str,
     event_offset: u64,
 ) -> Option<hide_session::ConversationEvent> {
-    let source = store
+    source_events(
+        store,
+        node,
+        project_id,
+        (provider, session_id),
+        &BTreeSet::from([event_offset]),
+    )
+    .ok()?
+    .remove(&event_offset)
+}
+
+/// The conversation events at `offsets` of one `session` (its provider and
+/// id), in one read of its file from the start to the last of them. An event
+/// that is not there has no entry: its file is gone, was rewritten, or passes
+/// the bytes or the time one read may take. `Err` is a node that could not be
+/// asked now, whose answer may differ later.
+fn source_events(
+    store: &MemoryStore,
+    node: &dyn NodeLink,
+    project_id: &str,
+    (provider, session_id): (&str, &str),
+    offsets: &BTreeSet<u64>,
+) -> Result<BTreeMap<u64, hide_session::ConversationEvent>, String> {
+    let mut found = BTreeMap::new();
+    let Some(source) = store
         .list_session_sources(project_id)
-        .ok()?
+        .map_err(|error| error.to_string())?
         .into_iter()
-        .find(|source| source.id == session_id && source.provider == provider)?;
-    let agent = hide_session::Agent::from_kind(&source.provider)?;
+        .find(|source| source.id == session_id && source.provider == provider)
+    else {
+        return Ok(found);
+    };
+    let Some(agent) = hide_session::Agent::from_kind(&source.provider) else {
+        return Ok(found);
+    };
     let scope = hide_session::SessionReadScope {
         id: source.id,
         cwd: source.checkout_path,
@@ -1035,7 +1064,10 @@ pub(super) fn source_event(
     let mut consumed = 0u64;
     let deadline = std::time::Instant::now() + super::memory::SESSION_CALL_TIMEOUT;
     for _ in 0..hide_session::cursor::ARCHIVE_PAGE_LIMIT {
-        let read: hide_session::ConversationRead = hide_node_link::link::call_as_reader(
+        let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            return Ok(found);
+        };
+        let read: hide_session::ConversationRead = match hide_node_link::link::call_as_reader(
             node,
             agent,
             hide_node_link::sessions::ReaderFeature::Conversation,
@@ -1045,28 +1077,29 @@ pub(super) fn source_event(
                 scope: scope.clone(),
                 checkpoint: checkpoint.clone(),
             },
-            deadline.checked_duration_since(std::time::Instant::now())?,
-        )
-        .ok()?;
-        consumed = consumed.checked_add(read.read_bytes)?;
+            left,
+        ) {
+            Ok(read) => read,
+            Err(hide_node_link::LinkError::Refused(_)) => return Ok(found),
+            Err(error) => return Err(error.to_string()),
+        };
+        consumed = consumed.saturating_add(read.read_bytes);
         if read.rescanned
             || consumed > hide_session::SESSION_READ_LIMIT_BYTES
             || read.events.len() != read.event_offsets.len()
         {
-            return None;
+            return Ok(found);
         }
         let next = read.checkpoint.clone();
         let more = read.has_more;
-        let found = read
-            .events
-            .into_iter()
-            .zip(read.event_offsets)
-            .find(|(_, offset)| *offset == event_offset)
-            .map(|(event, _)| event);
-        if found.is_some() {
-            return found;
-        }
-        if !more
+        found.extend(
+            read.event_offsets
+                .into_iter()
+                .zip(read.events)
+                .filter(|(offset, _)| offsets.contains(offset)),
+        );
+        if found.len() == offsets.len()
+            || !more
             || read.read_bytes == 0
             || checkpoint
                 .as_ref()
@@ -1074,11 +1107,76 @@ pub(super) fn source_event(
                     next.offset() <= previous.offset()
                 })
         {
-            return None;
+            return Ok(found);
         }
         checkpoint = Some(next);
     }
-    None
+    Ok(found)
+}
+
+/// The most sessions one pass reads for the words behind older cards.
+const QUOTE_SESSIONS_PER_PASS: usize = 4;
+
+/// Keeps the operator's words behind the cards made before Memory kept them
+/// (`hide_memory::store::quotes`), a few sessions a pass, the ones said
+/// longest ago first, since the agent runtimes delete those first. A source
+/// whose words cannot be read any more is not asked about again, so this ends
+/// by itself; a node that cannot be asked now ends the pass and leaves the
+/// rest to the next one.
+pub(super) fn keep_words(
+    store: &mut MemoryStore,
+    node: &dyn NodeLink,
+    project_id: &str,
+) -> Result<(), String> {
+    let (mut sessions, mut sources, mut kept) = (0, 0, 0);
+    let mut result = Ok(());
+    while sessions < QUOTE_SESSIONS_PER_PASS {
+        let Some(session) = store
+            .unquoted_session(project_id)
+            .map_err(|error| error.to_string())?
+        else {
+            break;
+        };
+        let offsets = session
+            .sources
+            .iter()
+            .map(|source| source.event_offset)
+            .collect();
+        let events = match source_events(
+            store,
+            node,
+            project_id,
+            (&session.provider, &session.session_id),
+            &offsets,
+        ) {
+            Ok(events) => events,
+            Err(message) => {
+                result = Err(message);
+                break;
+            }
+        };
+        kept += store
+            .keep_quotes(&session, |offset| {
+                events
+                    .get(&offset)
+                    .filter(|event| event.from_operator())
+                    .map(|event| event.text.clone())
+            })
+            .map_err(|error| error.to_string())?;
+        sessions += 1;
+        sources += session.sources.len();
+    }
+    if sessions > 0 {
+        crate::diagnostic!(json!({
+            "component": "memory",
+            "kind": "quotes.kept",
+            "project_id": project_id,
+            "sessions": sessions,
+            "sources": sources,
+            "kept": kept,
+        }));
+    }
+    result
 }
 
 /// The most rechecked cards whose sources one pass reads again, and the most
@@ -1199,6 +1297,7 @@ mod tests {
             available: true,
             human: true,
             at_unix_ms: None,
+            quote: None,
         };
         let node = hide_node::Local::new(Some(temp.path().to_path_buf()));
         let before = std::fs::read(&path).unwrap();
@@ -1219,6 +1318,124 @@ mod tests {
         std::fs::remove_file(path.with_file_name("meta.json")).unwrap();
         assert!(original_words(&store, &node, "project", &human).is_none());
         assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    /// A card made before Memory kept words takes them from its session's
+    /// file while that is there; a Hide letter's are not the operator's, and
+    /// a deleted file's are given up, so no later pass reads for them.
+    #[test]
+    fn a_pass_keeps_the_words_behind_older_cards_and_ends_by_itself() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let folder = temp.path().join("home/.claude/projects/-project");
+        std::fs::create_dir_all(&folder).unwrap();
+        let cwd = root.to_str().unwrap();
+        let id = "a1b2c3d4-0000-4000-8000-000000000002";
+        let path = folder.join(format!("{id}.jsonl"));
+        let line = |text: &str| {
+            json!({"type": "user", "sessionId": id, "cwd": cwd,
+                "timestamp": "2026-12-12T06:04:29.653Z", "origin": {"kind": "human"},
+                "message": {"role": "user", "content": text}})
+            .to_string()
+        };
+        std::fs::write(
+            &path,
+            [
+                line("이번 미션만, 머지는 내가 확인할게"),
+                line("🦉 lead 보고: 머지했습니다 · hide inbox"),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let node = hide_node::Local::new(Some(temp.path().join("home")));
+        let agent = hide_session::Agent::from_kind("claude").unwrap();
+        let read: hide_session::ConversationRead = hide_node_link::link::call_as_reader(
+            &node,
+            agent,
+            hide_node_link::sessions::ReaderFeature::Conversation,
+            hide_node_link::protocol::Call::SessionConversation {
+                agent,
+                path: path.to_str().unwrap().into(),
+                scope: hide_session::SessionReadScope {
+                    id: id.into(),
+                    cwd: cwd.into(),
+                },
+                checkpoint: None,
+            },
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(read.event_offsets.len(), 2);
+
+        let mut store = MemoryStore::open(&temp.path().join("memory.sqlite3")).unwrap();
+        store.ensure_project("project", &root, "local").unwrap();
+        store.set_enabled("project", true, true).unwrap();
+        let gone = "a1b2c3d4-0000-4000-8000-000000000003";
+        for (session, offsets) in [(id, read.event_offsets.clone()), (gone, vec![1])] {
+            store
+                .upsert_session_source(&hide_memory::SessionSourceRecord {
+                    id: session.into(),
+                    project_id: "project".into(),
+                    provider: "claude".into(),
+                    locator: folder
+                        .join(format!("{session}.jsonl"))
+                        .to_str()
+                        .unwrap()
+                        .into(),
+                    checkout_path: cwd.into(),
+                    started_at_unix_ms: None,
+                    updated_at_unix_ms: 1,
+                    unavailable_reason: None,
+                })
+                .unwrap();
+            store
+                .apply_candidates(
+                    &hide_memory::AnalysisBatch {
+                        id: session.into(),
+                        project_id: "project".into(),
+                        provider: "claude".into(),
+                        analysis_provider: "claude".into(),
+                        session_id: session.into(),
+                        content_hash: session.into(),
+                        created_at_unix_ms: 1,
+                    },
+                    &[hide_memory::Candidate {
+                        title: format!("Card of {session}"),
+                        text: format!("머지는 운영자가 정한다 {session}"),
+                        aliases: Vec::new(),
+                        kind: hide_memory::CandidateKind::Rule,
+                        confidence: 1.0,
+                        salience: 1.0,
+                        human_offsets: offsets.clone(),
+                        source_times: offsets.iter().map(|offset| (*offset, 100)).collect(),
+                        source_offsets: offsets,
+                        source_words: Default::default(),
+                        cited_paths: Vec::new(),
+                        relation: hide_memory::CandidateRelation::New,
+                    }],
+                )
+                .unwrap();
+        }
+
+        keep_words(&mut store, &node, "project").unwrap();
+
+        let words = |number| {
+            let item = store.item_by_number("project", number).unwrap().unwrap();
+            let mut words = store
+                .detail("project", &item.id)
+                .unwrap()
+                .sources
+                .into_iter()
+                .filter_map(|source| source.quote)
+                .collect::<Vec<_>>();
+            words.sort();
+            words
+        };
+        assert_eq!(words(1), ["이번 미션만, 머지는 내가 확인할게"]);
+        assert!(words(2).is_empty());
+        assert_eq!(store.unquoted_session("project").unwrap(), None);
     }
 
     #[test]

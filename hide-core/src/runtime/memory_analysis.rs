@@ -1552,6 +1552,16 @@ fn walk_project(
             "message": message,
         })),
     }
+    // The words behind the cards from before Memory kept them, while their
+    // session files are there; no model is asked either.
+    if let Err(message) = super::memory_verify::keep_words(store, sessions_node, project_id) {
+        crate::diagnostic!(json!({
+            "component": "memory",
+            "kind": "quotes.keep_failed",
+            "project_id": project_id,
+            "message": message,
+        }));
+    }
     let mut facts = CheckoutFacts::new(sessions_node, root);
     match check_evidence(store, &mut facts, project_id, now_ms()) {
         Ok(moved) => tally.checked |= moved > 0,
@@ -3382,7 +3392,8 @@ fn comparison_text(group: &[Value]) -> String {
 /// outside the group is left out, and the operator's own words are the
 /// sources whose event is `human`, which the store needs to let a correction
 /// replace a card (D-14), each with a digest of its text, so the same words a
-/// forked session copied count once. Answers how many were left out.
+/// forked session copied count once, and the sentences of it the card comes
+/// from, which outlive the session file. Answers how many were left out.
 pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Value]) -> usize {
     let offsets = events
         .iter()
@@ -3407,12 +3418,7 @@ pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Val
         .collect::<HashMap<_, _>>();
     let words = events
         .iter()
-        .filter_map(|event| {
-            Some((
-                event.get("offset")?.as_u64()?,
-                hide_memory::words_digest(event.get("text")?.as_str()?),
-            ))
-        })
+        .filter_map(|event| Some((event.get("offset")?.as_u64()?, event.get("text")?.as_str()?)))
         .collect::<HashMap<_, _>>();
     let before = candidates.len();
     candidates.retain(|candidate| {
@@ -3436,7 +3442,14 @@ pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Val
         candidate.source_words = candidate
             .human_offsets
             .iter()
-            .filter_map(|offset| Some((*offset, words.get(offset)?.clone())))
+            .filter_map(|offset| {
+                let said = words.get(offset)?;
+                let words = hide_memory::SourceWords {
+                    digest: hide_memory::words_digest(said),
+                    quote: Some(hide_memory::quote(said, &candidate.title, &candidate.text)),
+                };
+                Some((*offset, words))
+            })
             .collect();
     }
     before - candidates.len()
@@ -6563,7 +6576,7 @@ mod tests {
             source_offsets: vec![1],
             human_offsets: vec![1],
             source_times: [(1, 10)].into(),
-            source_words: [(1, hide_memory::words_digest("한국어로 답해"))].into(),
+            source_words: [(1, hide_memory::words_digest("한국어로 답해").into())].into(),
             cited_paths: Vec::new(),
             relation,
         };
@@ -6589,7 +6602,7 @@ mod tests {
                     source_offsets: vec![4],
                     human_offsets: vec![4],
                     source_times: [(4, 20)].into(),
-                    source_words: [(4, "again".to_owned())].into(),
+                    source_words: [(4, "again".to_owned().into())].into(),
                     ..candidate(CandidateRelation::Same {
                         target_id: card.id.clone(),
                     })
@@ -6663,7 +6676,7 @@ mod tests {
                     source_offsets: vec![7],
                     human_offsets: vec![7],
                     source_times: [(7, 30)].into(),
-                    source_words: [(7, "nextest".to_owned())].into(),
+                    source_words: [(7, "nextest".to_owned().into())].into(),
                     ..candidate(CandidateRelation::New)
                 }],
                 &options,
@@ -7147,6 +7160,12 @@ mod tests {
         assert!(checked[1].human_offsets.is_empty());
         assert_eq!(checked[0].source_times, [(1, 10)].into());
         assert_eq!(checked[1].source_times, [(2, 20)].into());
+        // The operator's words go with the card, an agent's never do.
+        assert_eq!(
+            checked[0].source_words[&1].quote.as_deref(),
+            Some("Use yarn now")
+        );
+        assert!(checked[1].source_words.is_empty());
         assert_eq!(checked.len(), 2);
     }
 
@@ -7190,7 +7209,7 @@ mod tests {
                         source_offsets: vec![1],
                         human_offsets: vec![1],
                         source_times: [(1, forked_at)].into(),
-                        source_words: [(1, hide_memory::words_digest(&words))].into(),
+                        source_words: [(1, hide_memory::words_digest(&words).into())].into(),
                         cited_paths: Vec::new(),
                         relation,
                     }],
@@ -7395,7 +7414,8 @@ mod tests {
                     source_offsets: vec![1],
                     human_offsets: vec![1],
                     source_times: [(1, rival_at)].into(),
-                    source_words: [(1, hide_memory::words_digest("Keep commits small"))].into(),
+                    source_words: [(1, hide_memory::words_digest("Keep commits small").into())]
+                        .into(),
                     cited_paths: Vec::new(),
                     relation: CandidateRelation::New,
                 }],

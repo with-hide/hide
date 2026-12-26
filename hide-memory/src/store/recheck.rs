@@ -201,7 +201,7 @@ impl MemoryStore {
         let before = human_sources(&transaction, &id, revision)?;
         for letter in &verdicts.letters {
             transaction.execute(
-                "UPDATE memory_sources SET human=0 WHERE item_id=?1 AND provider=?2 AND session_id=?3 AND event_offset=?4 AND content_hash=?5",
+                "UPDATE memory_sources SET human=0,quote=NULL WHERE item_id=?1 AND provider=?2 AND session_id=?3 AND event_offset=?4 AND content_hash=?5",
                 params![id, letter.provider, letter.session_id, letter.event_offset, letter.content_hash],
             )?;
         }

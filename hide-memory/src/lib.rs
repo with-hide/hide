@@ -50,9 +50,10 @@ pub mod store_limits {
     pub use crate::store::repeats_limits::{LINE_CHARS, MEANING_CHARS, REPEATS_PER_ANSWER};
 }
 pub use store::{
-    Aging, AgingReport, CHANGE_LIMIT, CardChange, CardMiss, ChangeKind, Merge, Miss, RECHECK_LIMIT,
-    RepeatRequest, RepeatScope, RepeatSource, Requester, SourceRef, SourceVerdicts, SourcesOutcome,
-    instruction_line,
+    Aging, AgingReport, CHANGE_LIMIT, CardChange, CardMiss, ChangeKind, Merge, Miss,
+    QUOTE_LIMIT_CHARS, RECHECK_LIMIT, RepeatRequest, RepeatScope, RepeatSource, Requester,
+    SourceRef, SourceVerdicts, SourceWords, SourcesOutcome, UnquotedSession, UnquotedSource,
+    instruction_line, quote,
 };
 pub use verify::{
     Correction, DOCUMENT_EXCERPT_BYTES, DOCUMENT_LIMIT, EXCERPT_SOURCE_BYTES, Excerpt,

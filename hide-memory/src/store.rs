@@ -22,6 +22,7 @@ mod merges;
 mod misses;
 mod pace;
 mod progress;
+mod quotes;
 mod recheck;
 mod reinforcement;
 mod repeats;
@@ -35,12 +36,13 @@ pub(crate) mod repeats_limits {
 }
 pub use misses::{CardMiss, Miss};
 pub use progress::{CorrectionCheck, InputFailure};
+pub use quotes::{QUOTE_LIMIT_CHARS, SourceWords, UnquotedSession, UnquotedSource, quote};
 pub use recheck::{RECHECK_LIMIT, Requester, SourceRef, SourceVerdicts, SourcesOutcome};
 pub use reinforcement::words_digest;
 pub use repeats::{RepeatRequest, RepeatScope, RepeatSource, instruction_line};
 pub use upkeep::{Aging, AgingReport, CHANGE_LIMIT, CardChange, ChangeKind};
 
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 /// Version 2 names where analysis can go: the agent Hide AI runs on and any
 /// agent the operator added under its fallback list (PRD settings-cleanup
 /// D-26), which now includes vendors other than the two it was limited to.
@@ -144,7 +146,7 @@ pub struct Candidate {
     /// ([`words_digest`]), so a forked session's copy of them is not counted
     /// as the operator saying them again.
     #[serde(default)]
-    pub source_words: BTreeMap<u64, String>,
+    pub source_words: BTreeMap<u64, SourceWords>,
     /// Repository-relative files the card rests on, already checked by the
     /// caller to exist inside the checkout (D-26).
     pub cited_paths: Vec<String>,
@@ -375,6 +377,11 @@ pub struct MemorySource {
     /// When the cited words were said; `None` for a source written before
     /// Hide kept the time.
     pub at_unix_ms: Option<u64>,
+    /// The operator's sentences the card comes from ([`crate::quote`]);
+    /// `None` for an agent's source, and for one whose session could no
+    /// longer be read when Memory began to keep them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
 }
 
 /// Where a card stands on its way into the repository's own files (PRD
@@ -2627,14 +2634,14 @@ impl MemoryStore {
         project_id: &str,
         number: u64,
     ) -> Result<Option<MemorySource>, MemoryError> {
-        self.connection.query_row("SELECT s.provider,s.session_id,s.event_offset,s.content_hash,s.available,s.at_ms FROM memory_sources s JOIN memory_items i ON i.id=s.item_id AND i.current_revision=s.revision WHERE i.project_id=?1 AND i.number=?2 AND s.human=1 ORDER BY COALESCE(s.at_ms,0) DESC,s.event_offset DESC LIMIT 1", params![project_id, number], |row| Ok(MemorySource { provider:row.get(0)?, session_id:row.get(1)?, event_offset:row.get(2)?, content_hash:row.get(3)?, available:row.get(4)?, human:true, at_unix_ms:row.get(5)? })).optional().map_err(Into::into)
+        self.connection.query_row("SELECT s.provider,s.session_id,s.event_offset,s.content_hash,s.available,s.at_ms,NULLIF(s.quote,'') FROM memory_sources s JOIN memory_items i ON i.id=s.item_id AND i.current_revision=s.revision WHERE i.project_id=?1 AND i.number=?2 AND s.human=1 ORDER BY COALESCE(s.at_ms,0) DESC,s.event_offset DESC LIMIT 1", params![project_id, number], |row| Ok(MemorySource { provider:row.get(0)?, session_id:row.get(1)?, event_offset:row.get(2)?, content_hash:row.get(3)?, available:row.get(4)?, human:true, at_unix_ms:row.get(5)?, quote:row.get(6)? })).optional().map_err(Into::into)
     }
 
     pub fn detail(&self, project_id: &str, item_id: &str) -> Result<MemoryDetail, MemoryError> {
         let item = self
             .item(project_id, item_id)?
             .ok_or(MemoryError::MemoryMissing)?;
-        let mut source_statement = self.connection.prepare("SELECT provider,session_id,event_offset,content_hash,available,human,at_ms FROM memory_sources WHERE item_id=?1 ORDER BY COALESCE(at_ms,0) DESC,provider,session_id,event_offset")?;
+        let mut source_statement = self.connection.prepare("SELECT provider,session_id,event_offset,content_hash,available,human,at_ms,NULLIF(quote,'') FROM memory_sources WHERE item_id=?1 ORDER BY COALESCE(at_ms,0) DESC,provider,session_id,event_offset")?;
         let sources = source_statement
             .query_map([item_id], |row| {
                 Ok(MemorySource {
@@ -2645,6 +2652,7 @@ impl MemoryStore {
                     available: row.get::<_, i64>(4)? != 0,
                     human: row.get::<_, i64>(5)? != 0,
                     at_unix_ms: row.get(6)?,
+                    quote: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -4567,6 +4575,7 @@ fn migrate(
             .and_then(|_| connection.execute_batch(upkeep::TABLES))
             .and_then(|_| connection.execute_batch(recheck::TRIGGERS))
             .and_then(|_| connection.execute_batch(pace::TABLES))
+            .and_then(|_| connection.execute_batch(quotes::INDEX))
             .and_then(|_| enable_fts_secure_delete(connection))
             .and_then(|_| connection.pragma_update(None, "user_version", SCHEMA_VERSION))
         {
@@ -4748,6 +4757,14 @@ COMMIT;"#,
     // an index is added, so there is nothing a backup would restore.
     if version == 25 {
         migrate_version_twenty_five(connection)?;
+        version = 26;
+    }
+    // Version 27 keeps the operator's words a card comes from, since the
+    // agent runtimes delete the sessions they were said in (`quotes`). Only
+    // an empty column and its index are added, so there is nothing a backup
+    // would restore.
+    if version == 26 {
+        quotes::migrate_version_twenty_six(connection)?;
         version = SCHEMA_VERSION;
     }
     if version != SCHEMA_VERSION {
@@ -4844,7 +4861,7 @@ fn migrate_version_twenty_five(connection: &Connection) -> Result<(), MemoryErro
             25 => Ok(connection.execute_batch(
                 "CREATE INDEX IF NOT EXISTS injection_receipt_items_item ON injection_receipt_items(item_id,receipt_id); PRAGMA user_version=26;",
             )?),
-            SCHEMA_VERSION => Ok(()),
+            26..=SCHEMA_VERSION => Ok(()),
             found => Err(MemoryError::WrongSchema {
                 found,
                 expected: SCHEMA_VERSION,
@@ -5591,7 +5608,7 @@ CREATE INDEX memory_items_project_state ON memory_items(project_id,lifecycle,upd
 CREATE UNIQUE INDEX memory_items_project_number ON memory_items(project_id,number);
 CREATE TABLE memory_revisions(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,revision INTEGER NOT NULL,body TEXT NOT NULL,kind TEXT NOT NULL,lifecycle TEXT NOT NULL,created_at_ms INTEGER NOT NULL,batch_id TEXT NOT NULL,title TEXT NOT NULL DEFAULT '',aliases TEXT NOT NULL DEFAULT '[]',cited_paths TEXT NOT NULL DEFAULT '[]',verified_at_ms INTEGER,docs_compared INTEGER NOT NULL DEFAULT 1 CHECK(docs_compared IN (0,1)),UNIQUE(item_id,revision));
 CREATE TABLE memory_evidence(item_id TEXT NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,revision INTEGER NOT NULL,kind TEXT NOT NULL CHECK(kind IN('file','path','command')),value TEXT NOT NULL,fingerprint TEXT,present INTEGER NOT NULL,PRIMARY KEY(item_id,revision,kind,value));
-CREATE TABLE memory_sources(item_id TEXT NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,revision INTEGER NOT NULL,provider TEXT NOT NULL,session_id TEXT NOT NULL,event_offset INTEGER NOT NULL,content_hash TEXT NOT NULL,available INTEGER NOT NULL DEFAULT 1,human INTEGER NOT NULL DEFAULT 0,at_ms INTEGER,words TEXT,PRIMARY KEY(item_id,provider,session_id,event_offset,content_hash));
+CREATE TABLE memory_sources(item_id TEXT NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,revision INTEGER NOT NULL,provider TEXT NOT NULL,session_id TEXT NOT NULL,event_offset INTEGER NOT NULL,content_hash TEXT NOT NULL,available INTEGER NOT NULL DEFAULT 1,human INTEGER NOT NULL DEFAULT 0,at_ms INTEGER,words TEXT,quote TEXT,PRIMARY KEY(item_id,provider,session_id,event_offset,content_hash));
 CREATE TABLE batch_changes(batch_id TEXT NOT NULL,item_id TEXT NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,previous_lifecycle TEXT,previous_revision INTEGER,PRIMARY KEY(batch_id,item_id));
 CREATE TABLE injection_receipts(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,runtime TEXT NOT NULL,session_id TEXT NOT NULL,turn_id TEXT,outcome TEXT NOT NULL,created_at_ms INTEGER NOT NULL);
 CREATE INDEX injection_receipts_session ON injection_receipts(runtime,session_id,project_id);
@@ -5972,7 +5989,7 @@ fn attach_sources(
         }
         let at = candidate.source_times.get(offset);
         let words = candidate.source_words.get(offset).filter(|_| human);
-        let added = transaction.execute("INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8,?9)",params![item_id,revision,batch.provider,batch.session_id,offset,batch.content_hash,human as i64,at,words])?;
+        let added = transaction.execute("INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words,quote) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8,?9,?10)",params![item_id,revision,batch.provider,batch.session_id,offset,batch.content_hash,human as i64,at,words.map(|words| &words.digest),words.and_then(|words| words.quote.as_ref())])?;
         if human {
             room -= added;
         }
@@ -9996,7 +10013,7 @@ PRAGMA user_version=14;"#,
                 &[Candidate {
                     salience: card.err().unwrap_or(0.8),
                     source_times: BTreeMap::from([(7, at)]),
-                    source_words: BTreeMap::from([(7, words_digest(words))]),
+                    source_words: BTreeMap::from([(7, words_digest(words).into())]),
                     ..candidate(&format!("Card first said as {words}"), relation)
                 }],
             )

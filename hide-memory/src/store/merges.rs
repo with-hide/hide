@@ -167,8 +167,8 @@ pub(super) fn apply(
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         transaction.execute(
-            "INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words) \
-             SELECT ?1,?2,provider,session_id,event_offset,content_hash,available,human,at_ms,words FROM memory_sources WHERE item_id=?3 AND revision=?4",
+            "INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words,quote) \
+             SELECT ?1,?2,provider,session_id,event_offset,content_hash,available,human,at_ms,words,quote FROM memory_sources WHERE item_id=?3 AND revision=?4",
             params![keep, keep_revision, card, revision],
         )?;
         for source in sources {
