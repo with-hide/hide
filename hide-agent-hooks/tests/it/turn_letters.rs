@@ -35,7 +35,7 @@ struct Agent {
 }
 
 /// Every agent a bell rings for: one whose adapter declares the bell joins
-/// this table, and gets the later hand-over with no code of its own.
+/// this table, and gets the later hand-over by the path the others take.
 fn belled_agents() -> Vec<Agent> {
     let beside = json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "additionalContext": "LETTER-BODY"}});

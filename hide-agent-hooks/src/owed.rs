@@ -166,7 +166,10 @@ pub fn owe_in(
 }
 
 /// Whether `pane` owes the confirmation of letters a hook of its gave to the
-/// agent of `session`.
+/// agent of `session`. The core collects that record once the pane rests
+/// ([`take`]), so one found as a bell's turn begins is that turn's own, except
+/// where the pane's machine could not be asked meanwhile: the turn then asks
+/// for nothing more and its letters come with the next bell.
 pub fn owes(home: &Path, pane: &str, session: &str) -> bool {
     folder(home).is_ok_and(|folder| {
         matches!(read(&path(&folder, pane)), Ok(Some(record)) if record.session == session)

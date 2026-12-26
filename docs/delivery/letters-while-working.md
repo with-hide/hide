@@ -152,11 +152,12 @@ Typing the bell a second time was the only way the letter had left: in the real-
 
 So the prompt stays owed to its own turn instead (`hide_agent_hooks::turn_letters`, `prompt_owed` in the pane's record of the session): a prompt hook that ended before the core was asked and its answer given, or that cannot add context at all (Grok), keeps the prompt's digest, and the next prompt ends what an earlier one owed.
 The turn's next hook takes that digest and names the prompt in its pull (`tool` or `turn_end`), and the core gives the bell's letters at once when the digest is the bell line of a letter still pending for that session (`mailbox::gap_pull`), so a turn the operator opened gets no letter body, and no draft is cleared, since nothing was submitted.
+One case is left: a turn cut before any hook of it ran, followed by a prompt whose text its hook could not read, still owes the earlier bell, and the letter then comes once in the operator's turn.
 The letter then says which turn it went into (`Letter::bell_turn`), and each such handover is counted, at most three to a bell (`mailbox::TOOL_HANDOVERS`).
 The letters are confirmed as a prompt's are, so they come once, whether the core never heard the first ask or had answered it too late; an ask that failed again leaves the prompt owed for the turn's next hook.
 A turn whose prompt hook asked in time, nearly every one, reads the pane's record and asks nothing more than before.
 
-An agent gets this by what its adapter declares, a `bell` and a `prompt_hook`, with no code of its own; only where its hooks run and the shape of their answer are its own:
+An agent gets this by what its adapter declares, a `bell` and a `prompt_hook`, with no path of its own: its prompt hook says what became of the prompt (`Turn::prompted`), its later hooks ask (`Turn::pull`, then `Turn::given`), and only where those hooks run and the shape of their answer are its own:
 
 | Agent | At a tool | At the turn's end |
 | --- | --- | --- |
@@ -170,7 +171,10 @@ Pi and omp have no bell: a letter their prompt missed rides their next tool resu
 
 While that turn works the bell is not typed again (`in_bell_turn`): the newest message in a person's place in the agent's session file is the bell's line, which is the agent's own word that it is in that turn (`Runtime::in_the_bells_turn`).
 The bell is typed again as before once that turn rests without the letter, into the work of a prompt that came after it, and into a turn whose session file never recorded the line.
-Where no hook of the turn can bring the letter (a prompt whose input its hook could not read, a device whose helper is older, an agent whose hooks do not run), the letter so waits for the turn's rest, or for one bell round of its work (`BELL_ROUND_MS`, half an hour), where a `--now` letter used to be rung again after 30 seconds; the agent that saw the line can read it with `hide inbox` meanwhile.
+A helper older than the core, as on a device whose account keeps its own app, names no prompt after the prompt's own hook.
+Grok, whose prompt hook hands nothing over, still gets the letter at that turn's next tool call or end, because the core notes at the prompt which letters the turn was rung for (`mailbox::note_bell_turn`, a transition path for such helpers); Claude Code, Codex and Antigravity get it with the prompt, or, when that hook was late, with the next bell.
+
+Where no hook of the turn can bring the letter (a prompt whose input its hook could not read, an older helper whose prompt hook was late, an agent whose hooks do not run), the letter so waits for the turn's rest, or for one bell round of its work (`BELL_ROUND_MS`, half an hour), where a `--now` letter used to be rung again after 30 seconds; the agent that saw the line can read it with `hide inbox` meanwhile.
 
 ### A confirmation that missed its hook
 

@@ -765,8 +765,7 @@ pub fn apply_in(
         } => Ok(json!(Intake::default())),
         // A bell's own turn, or any prompt of an agent no bell rings for,
         // whoever typed it: no turn of Hide's own will ever bring that one its
-        // letters. An agent whose prompt hook cannot add context (Grok) gets
-        // nothing here and its letters at the turn's next hook (`gap_pull`).
+        // letters.
         Command::Pull { prompt_digest, .. }
             if next_prompt_letters(&actor.kind)
                 || prompt_digest
@@ -780,6 +779,19 @@ pub fn apply_in(
             // printed and flushed the letter to the agent.
             note_pull_handover(ledger, &intake, now);
             Ok(json!(intake))
+        }
+        // An agent whose prompt hook cannot add context (Grok) gets nothing
+        // here and its letters at the turn's next hook (`gap_pull`).
+        Command::Pull {
+            prompt_digest,
+            session,
+            ..
+        } if hide_agent_adapter::adapter(&actor.kind)
+            .and_then(|row| row.prompt_hook)
+            .is_some_and(|hook| !hook.context) =>
+        {
+            note_bell_turn(ledger, actor, session.as_deref(), prompt_digest.as_deref());
+            Ok(json!(Intake::default()))
         }
         Command::Pull { prompt_digest, .. } => {
             if prompt_digest.is_none() {
@@ -1066,22 +1078,60 @@ pub(crate) fn next_prompt_letters(kind: &str) -> bool {
 /// letter before typing it. Text a person typed, a bell line copied into
 /// another pane or a line whose letter was already taken in is not.
 fn rang(ledger: &Ledger, actor: &Actor, digest: &str) -> bool {
-    rung(ledger, actor, digest).next().is_some()
+    ledger
+        .letters
+        .iter()
+        .any(|letter| rung(letter, actor, digest))
 }
 
-/// The caller's pending letters whose bell line is the submitted prompt.
-fn rung<'a>(
-    ledger: &'a Ledger,
-    actor: &'a Actor,
-    digest: &'a str,
-) -> impl Iterator<Item = &'a Letter> {
-    ledger.letters.iter().filter(move |letter| {
+/// Whether `letter` is the caller's, pending, and rung with the submitted
+/// prompt.
+fn rung(letter: &Letter, actor: &Actor, digest: &str) -> bool {
+    letter.state == State::Pending
+        && letter.recipient.same_identity(actor)
+        && letter
+            .bell_line
+            .as_deref()
+            .is_some_and(|line| hide_agent_hooks::delivery::matches_prompt_digest(line, digest))
+}
+
+/// Transition path for a helper older than this core, as a device whose
+/// account keeps its own app has: its hooks after the prompt name no prompt,
+/// and a prompt hook that cannot add context hands nothing over either, so no
+/// turn would ever bring a rung letter. The prompt's own pull says here which
+/// letters its turn was rung for, and [`gap_pull`] reads it for a pull that
+/// names none. Remove both once no such helper is met.
+fn note_bell_turn(ledger: &mut Ledger, actor: &Actor, session: Option<&str>, digest: Option<&str>) {
+    let session = session.and_then(crate::engine::tokens::session_digest);
+    if session.is_none() || session != actor.session {
+        return;
+    }
+    for letter in ledger
+        .letters
+        .iter_mut()
+        .filter(|letter| letter.recipient.same_identity(actor) && letter.awaiting_intake())
+    {
+        letter.bell_turn = digest
+            .filter(|digest| rung(letter, actor, digest))
+            .zip(session.clone())
+            .map(|(digest, session)| super::ledger::BellTurn {
+                session,
+                digest: digest.to_owned(),
+            });
+    }
+}
+
+/// Whether the caller runs in a turn [`note_bell_turn`] noted, whose letter
+/// none of its hooks was handed yet.
+fn in_noted_turn(ledger: &Ledger, actor: &Actor) -> bool {
+    ledger.letters.iter().any(|letter| {
         letter.state == State::Pending
+            && letter.tool_handovers == 0
             && letter.recipient.same_identity(actor)
             && letter
-                .bell_line
-                .as_deref()
-                .is_some_and(|line| hide_agent_hooks::delivery::matches_prompt_digest(line, digest))
+                .bell_turn
+                .as_ref()
+                .is_some_and(|turn| actor.session.as_ref() == Some(&turn.session))
     })
 }
 
@@ -1202,7 +1252,10 @@ pub(crate) fn gap_pull(
         PullPoint::TurnEnd => row.turn_end_letters.is_some(),
         PullPoint::Prompt => false,
     });
-    let bell = prompt.is_some_and(|digest| rang(ledger, actor, digest));
+    let bell = prompt.map_or_else(
+        || in_noted_turn(ledger, actor),
+        |digest| rang(ledger, actor, digest),
+    );
     if !supported && !bell {
         return Ok(Intake::default());
     }
@@ -2363,13 +2416,23 @@ mod tests {
 
     /// What the prompt hook receives when `prompt` was submitted.
     fn pull_for(ledger: &mut Ledger, recipient: &Actor, prompt: &str) -> Intake {
+        pull_in_session(ledger, recipient, prompt, None)
+    }
+
+    /// [`pull_for`] from a hook that names its native `session`.
+    fn pull_in_session(
+        ledger: &mut Ledger,
+        recipient: &Actor,
+        prompt: &str,
+        session: Option<&str>,
+    ) -> Intake {
         let answer = apply(
             ledger,
             recipient,
             None,
             &Command::Pull {
                 prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
-                session: None,
+                session: session.map(str::to_owned),
                 point: hide_node_link::panes::PullPoint::Prompt,
                 bundle: true,
             },
@@ -2468,8 +2531,11 @@ mod tests {
         }
     }
 
-    /// A prompt hook that cannot add context is handed nothing at the prompt,
-    /// and a due letter still travels at either gap.
+    /// A prompt hook that cannot add context is handed nothing at the prompt.
+    /// A helper older than the core names no prompt at the turn's later hooks:
+    /// the bell's turn gets its letter there once, the operator's turn none,
+    /// nor a turn another session submitted, and a due letter travels at
+    /// either gap.
     #[test]
     fn an_agent_whose_prompt_hook_adds_no_context_gets_its_letters_at_the_gaps() {
         for point in [PullPoint::Tool, PullPoint::TurnEnd] {
@@ -2479,10 +2545,20 @@ mod tests {
             recipient.session = crate::engine::tokens::session_digest("native-session");
             let ids = pending_for(&mut ledger, &recipient, 1);
             ring(&mut ledger, 0, LINE);
-            for prompt in [LINE, "the operator's own prompt"] {
-                let intake = pull_for(&mut ledger, &recipient, prompt);
+            let own = "native-session";
+            for (session, prompt, brings) in [
+                ("another-session", LINE, 0),
+                (own, LINE, 1),
+                (own, "the operator's own prompt", 0),
+                (own, LINE, 1),
+            ] {
+                let intake = pull_in_session(&mut ledger, &recipient, prompt, Some(session));
                 assert_eq!((intake.context.as_str(), intake.ids.len()), ("", 0));
+                let later = gap_for(&ledger, &recipient, point, None);
+                assert_eq!(later.ids.len(), brings, "{prompt} {point:?}");
             }
+            let given = gap_for(&ledger, &recipient, point, None);
+            record_tool_handover(&mut ledger, &recipient, None, &given, 103);
             assert!(gap_for(&ledger, &recipient, point, None).ids.is_empty());
             ledger.letters[0].immediate = true;
             assert_eq!(gap_for(&ledger, &recipient, point, None).ids, ids);
