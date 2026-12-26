@@ -364,6 +364,9 @@ pub struct Hook {
     /// The wait stands over an agent at rest: a panel opened after its turn
     /// ended, or before any ran, which begins no turn of its own.
     over_rest: bool,
+    /// The hook tells when something covers the agent's prompt
+    /// (`HookStatusReport::tells_cover`).
+    tells_cover: bool,
 }
 
 impl Hook {
@@ -376,6 +379,16 @@ impl Hook {
             background: 0,
             question_settled: false,
             over_rest: false,
+            tells_cover: false,
+        }
+    }
+
+    /// The same report, with whether the hook tells when something covers
+    /// the prompt.
+    pub(crate) fn tells_cover(self, tells_cover: bool) -> Self {
+        Self {
+            tells_cover,
+            ..self
         }
     }
 
@@ -906,6 +919,10 @@ pub(crate) struct TurnProjection {
     /// terminal or Hide's ■, as its hook or its session record says (PRD
     /// desk-queue D-08): the operator's waiting words stop with it.
     pub interrupted: bool,
+    /// The agent's hook tells when something covers its prompt
+    /// (`Hook::tells_cover`), which a bell asks of an agent whose screen
+    /// cannot show it (`doorbell::rings`).
+    pub tells_cover: bool,
 }
 
 pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
@@ -916,6 +933,7 @@ pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
         operator_wait: native_question(agent) || session_wait(agent),
         reported: !reports_nothing(agent) && hook_turn(agent).is_some(),
         interrupted: activity == AgentActivity::Stopped && turn_interrupted(agent),
+        tells_cover: agent.hook.tells_cover,
     }
 }
 

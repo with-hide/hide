@@ -720,6 +720,11 @@ impl Runtime {
         if let Some(labels) = labels {
             labels.apply(&mut laid);
         }
+        // Such a test rings by the kind alone, so the word some kinds need of
+        // their hook first is given.
+        for agent in &mut laid.agents {
+            agent.hook = agent.hook.tells_cover(true);
+        }
         self.lay_delivery_turns(device, pass, delivery_turns(&laid));
     }
 
@@ -3103,13 +3108,9 @@ impl Runtime {
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
             Command::Send { .. } if core_target.is_some() => core_target,
-            // A tool event's ask is judged by the caller's own pane: whether
-            // it works, and since when.
-            Command::Pull {
-                point:
-                    hide_node_link::panes::PullPoint::Tool | hide_node_link::panes::PullPoint::TurnEnd,
-                ..
-            } => self.delivery_observations.get(actor_pane).cloned(),
+            // A hook's ask is judged by the caller's own pane: whether the
+            // bell rings there, whether it works, and since when.
+            Command::Pull { .. } => self.delivery_observations.get(actor_pane).cloned(),
             // No letter reaches an agent that moved its conversation to its
             // own background session: it is refused at once with why, never
             // stored to be typed into whatever its pane shows (#4066).
@@ -6590,6 +6591,78 @@ pub(crate) mod tests {
         }
         drop(guard);
         drop(worker);
+    }
+
+    /// No turn of Hide's own brings the letters of a pane the bell does not
+    /// ring, such as an older omp's or one whose extension is older than the
+    /// word, so the prompt the operator types there does. Where the bell rings
+    /// that prompt only hears that letters wait.
+    #[test]
+    fn a_prompt_in_a_pane_no_bell_rings_for_brings_its_letters() {
+        for (kind, tells_cover, brought) in [
+            ("pi", false, true),
+            ("omp", false, true),
+            ("pi", true, false),
+            ("claude", false, false),
+        ] {
+            let what = format!("{kind} {tells_cover}");
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, sender, _, path) = fixture(root.path());
+            let (worker, client) =
+                Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+            let mut guard = runtime.lock().unwrap();
+            guard.install_delivery_client(client);
+            let own = crate::engine::tokens::session_digest("hook-session");
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+                {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                {"id":"recipient","pane_id":"recipient","agent":kind,"agent_status":"idle","state_change_seq":2,"lineage_session":own},
+            ]})).unwrap();
+            guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+            let observation = guard.delivery_observations.get_mut("recipient").unwrap();
+            observation.projected.as_mut().unwrap().turn.tells_cover = tells_cover;
+            let recipient = observation.actor.clone();
+            let ask = |guard: std::sync::MutexGuard<'_, Runtime>, caller: &Actor, command| {
+                let mut guard = guard;
+                let prepared = guard
+                    .prepare_delivery(
+                        crate::node::TEST_NODE,
+                        &caller.pane_id,
+                        &authority(caller).context,
+                        None,
+                        command,
+                    )
+                    .unwrap();
+                drop(guard);
+                prepared.run(Duration::from_secs(5)).unwrap()
+            };
+            let send = Command::Send {
+                target: "recipient".into(),
+                intent: "read".into(),
+                body: "read this".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            };
+            let letter = ask(guard, &sender, send);
+            let digest = hide_agent_hooks::delivery::prompt_digest("the operator's own words");
+            let pull = Command::Pull {
+                prompt_digest: Some(digest),
+                session: Some("hook-session".into()),
+                point: hide_node_link::panes::PullPoint::Prompt,
+                bundle: true,
+            };
+            let given = ask(runtime.lock().unwrap(), &recipient, pull);
+            let context = given["context"].as_str().unwrap();
+            assert_eq!(context.contains("read this"), brought, "{what}: {given}");
+            assert_eq!(context.contains("letters waiting"), !brought, "{what}");
+            let ids = if brought {
+                json!([letter["id"]])
+            } else {
+                json!([])
+            };
+            assert_eq!(given["ids"], ids, "{what}");
+            drop(worker);
+        }
     }
 
     /// A bell's turn whose prompt hook ran out of time asks again at its next

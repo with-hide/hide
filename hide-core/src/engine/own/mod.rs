@@ -7307,6 +7307,7 @@ mod tests {
                 refused: None,
                 asked: None,
                 background: None,
+                tells_cover: None,
             };
             facts.record(&pane, &report, 0).unwrap();
             engine

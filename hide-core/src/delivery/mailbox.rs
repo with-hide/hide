@@ -1,4 +1,3 @@
-use hide_agent_adapter::{AgentAdapter, HookInstall};
 pub use hide_node_link::panes::PullPoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -777,22 +776,15 @@ pub fn apply_in(
             note_bell_turn(ledger, actor, session.as_deref(), prompt_digest.as_deref());
             Ok(json!(Intake::default()))
         }
-        // A bell's own turn, or any prompt that has to bring the letters
-        // whoever typed it (`next_prompt_letters`).
+        // A bell's own turn; the worker answers a prompt in a pane no bell
+        // rings for before this one.
         Command::Pull { prompt_digest, .. }
-            if hide_agent_adapter::adapter(&actor.kind)
-                .is_some_and(|row| next_prompt_letters(row, prompt_digest.as_deref()))
-                || prompt_digest
-                    .as_deref()
-                    .is_some_and(|digest| rang(ledger, actor, digest)) =>
+            if prompt_digest
+                .as_deref()
+                .is_some_and(|digest| rang(ledger, actor, digest)) =>
         {
-            let intake = pull_in(ledger, actor, language, Bundling::of(command))?;
-            // Record only when the hook pulled so `Doorbell` knows to check
-            // `OwedConfirmations` before ringing again or at rest; delivery is
-            // recorded only when confirmation arrives after the hook actually
-            // printed and flushed the letter to the agent.
-            note_pull_handover(ledger, &intake, now);
-            Ok(json!(intake))
+            handed_pull(ledger, actor, language, Bundling::of(command), now)
+                .map(|intake| json!(intake))
         }
         Command::Pull { prompt_digest, .. } => {
             if prompt_digest.is_none() {
@@ -1067,15 +1059,21 @@ pub(crate) fn prompt_hook(kind: &str) -> bool {
         .is_some_and(|row| row.prompt_hook.is_some_and(|hook| hook.context))
 }
 
-/// Whether the prompt a hook pulls for brings the letters whoever typed it:
-/// the kind is never belled, so no turn of Hide's own will ever bring them, or
-/// the helper beside its extension is older than its bell, as on a device
-/// whose account keeps its own app, and names no prompt. An extension always
-/// holds its prompt's text, so only such a helper sends no `digest`. Remove
-/// that half once no kit older than the bell can run.
-fn next_prompt_letters(row: &AgentAdapter, digest: Option<&str>) -> bool {
-    let older_helper = digest.is_none() && matches!(row.hook, HookInstall::Plugin(_));
-    row.prompt_hook.is_some_and(|hook| hook.context) && (row.bell.is_none() || older_helper)
+/// Hands the waiting letters to the prompt a hook pulls for.
+pub(crate) fn handed_pull(
+    ledger: &mut Ledger,
+    actor: &Actor,
+    language: InterfaceLanguage,
+    bundling: Bundling,
+    now: u64,
+) -> Result<Intake, String> {
+    let intake = pull_in(ledger, actor, language, bundling)?;
+    // Record only when the hook pulled so `Doorbell` knows to check
+    // `OwedConfirmations` before ringing again or at rest; delivery is
+    // recorded only when confirmation arrives after the hook actually
+    // printed and flushed the letter to the agent.
+    note_pull_handover(ledger, &intake, now);
+    Ok(intake)
 }
 
 /// Whether the submitted prompt, as its digest, is the line the doorbell
@@ -3187,68 +3185,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer, json!(Intake::default()));
-    }
-
-    /// An agent with a prompt hook and no bell, which no built-in agent is
-    /// today, gets its letters on whatever prompt comes: no turn of Hide's own
-    /// brings them. One with a bell gets them on a prompt its hook named only
-    /// when that is the bell's.
-    #[test]
-    fn a_prompt_brings_the_letters_of_an_agent_no_bell_rings_for() {
-        let rung = hide_agent_adapter::adapter("pi").unwrap();
-        let unrung = AgentAdapter {
-            bell: None,
-            ..*rung
-        };
-        for digest in [None, Some("named")] {
-            assert!(next_prompt_letters(&unrung, digest));
-        }
-        assert!(!next_prompt_letters(rung, Some("named")));
-    }
-
-    /// An extension's helper older than its bell, on a device whose kit is not
-    /// yet this build's, names no prompt: its letters keep riding whatever
-    /// prompt comes, the bell's or the operator's, as before the bell. A
-    /// helper that names the operator's prompt gets only the waiting line.
-    #[test]
-    fn an_extensions_older_helper_gets_its_letters_on_any_prompt_and_confirms_them_later() {
-        for kind in ["pi", "omp"] {
-            older_helper_rides_any_prompt(kind);
-        }
-    }
-
-    fn older_helper_rides_any_prompt(kind: &str) {
-        let mut ledger = Ledger::default();
-        let mut recipient = actor("recipient");
-        recipient.kind = kind.into();
-        let ids = pending_for(&mut ledger, &recipient, 2);
-        let named = pull_for(&mut ledger, &recipient, "operator");
-        assert!(named.ids.is_empty(), "{kind}");
-        assert!(named.context.contains("letters waiting: 2"), "{kind}");
-        for _ in ["the operator's", "the bell's"] {
-            let intake = pull_unnamed(&mut ledger, &recipient);
-            assert_eq!(intake.ids, ids, "{kind}");
-            assert!(intake.context.contains("body-0") && intake.context.contains("body-1"));
-            assert!(!intake.context.contains("letters waiting"));
-        }
-        // A pull is not a receipt: the extension confirms after Pi stored
-        // the prompt, and a prompt lost before that leaves them pending.
-        assert!(
-            ledger
-                .letters
-                .iter()
-                .all(|letter| !letter.intake_confirmed())
-        );
-        apply(
-            &mut ledger,
-            &recipient,
-            None,
-            &Command::Confirm { ids: ids.clone() },
-            101,
-        )
-        .unwrap();
-        assert!(ledger.letters.iter().all(Letter::intake_confirmed));
-        assert!(pull_unnamed(&mut ledger, &recipient).ids.is_empty());
     }
 
     #[test]

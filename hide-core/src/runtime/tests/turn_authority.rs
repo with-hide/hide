@@ -172,6 +172,25 @@ fn hook_reports(runtime: &mut Runtime, kind: &str, turn: HookTurn) {
 /// The same, with the tasks other than subagents the agent's list at the
 /// turn's end says still run (`HookStatusReport::background`).
 fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left: Option<u32>) {
+    // As this build's hook of an agent whose prompt can be covered unseen says.
+    let tells_cover = hide_agent_adapter::adapter(kind)
+        .and_then(|row| row.bell)
+        .and_then(|bell| bell.covered_unseen.then_some(true));
+    let report = HookReport {
+        turn: Some(turn),
+        background: left,
+        tells_cover,
+    };
+    hook_says(runtime, kind, report);
+}
+
+struct HookReport {
+    turn: Option<HookTurn>,
+    background: Option<u32>,
+    tells_cover: Option<bool>,
+}
+
+fn hook_says(runtime: &mut Runtime, kind: &str, said: HookReport) {
     let report = hide_node_link::panes::HookStatusReport {
         runtime: hide_agent_adapter::adapter(kind)
             .expect("a known agent")
@@ -179,7 +198,7 @@ fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left:
             .to_owned(),
         version: hide_agent_hooks::HOOK_VERSION,
         session: Some(NATIVE.to_owned()),
-        turn: Some(turn),
+        turn: said.turn,
         counts: None,
         subagents: None,
         session_start: false,
@@ -187,7 +206,8 @@ fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left:
         account: None,
         refused: None,
         asked: None,
-        background: left,
+        background: said.background,
+        tells_cover: said.tells_cover,
     };
     runtime
         .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
@@ -660,6 +680,46 @@ fn a_wait_whose_hook_sends_its_own_end_outlives_the_read_of_the_turn_under_it() 
     let seen = next_pass(&mut runtime, &actor, &rested, 7);
     assert!(!seen.blocked);
     assert_eq!(seen.waited, Ok(()));
+}
+
+/// The bell rings Pi and omp only in a pane whose hook said it tells when
+/// something covers the prompt: not one that never said so (an extension from
+/// before the word, an omp before 19.2.0, a pane after Hide restarted), nor
+/// one whose hook takes it back (an update under a running agent). Every
+/// other rung agent is asked for no such word.
+#[test]
+fn an_agent_whose_prompt_can_be_covered_unseen_is_rung_only_where_its_hook_tells() {
+    for row in hide_agent_adapter::ADAPTERS {
+        let Some(bell) = row.bell else { continue };
+        let covered = matches!(row.id, "pi" | "omp");
+        assert_eq!(bell.covered_unseen, covered, "{}", row.id);
+        let rested = Witnesses {
+            kind: row.id,
+            engine_status: "idle",
+            hook: None,
+            session: &[Read::Finished],
+        };
+        let (mut runtime, actor) = synced(&rested);
+        let mut said = |turn, tells_cover| {
+            let report = HookReport {
+                turn,
+                background: None,
+                tells_cover,
+            };
+            hook_says(&mut runtime, row.id, report);
+            next_pass(&mut runtime, &actor, &rested, 4).waited
+        };
+        let untold = if covered {
+            Err(Hold::CoverUntold)
+        } else {
+            Ok(())
+        };
+        assert_eq!(said(Some(HookTurn::Done), None), untold, "{}", row.id);
+        assert_eq!(said(None, Some(true)), Ok(()), "{}", row.id);
+        // A report that says nothing of it takes nothing back.
+        assert_eq!(said(Some(HookTurn::Done), None), Ok(()), "{}", row.id);
+        assert_eq!(said(None, Some(false)), untold, "{}", row.id);
+    }
 }
 
 /// The other hooks send nothing when their wait ends (a refusal, an Esc), so

@@ -1391,6 +1391,15 @@ fn apply(
             mailbox::record_tool_handover(ledger, actor, prompt_digest.as_deref(), &intake, now);
             return Ok((json!(intake), false));
         }
+        // No turn of Hide's own brings the letters of a pane the bell does
+        // not ring, so whatever prompt comes there does, whoever typed it.
+        Command::Pull { .. }
+            if mailbox::prompt_hook(&actor.kind)
+                && !super::doorbell::rings(&actor.kind, target.as_deref()) =>
+        {
+            mailbox::handed_pull(ledger, actor, language, mailbox::Bundling::of(command), now)
+                .map(|intake| (json!(intake), true))
+        }
         command => mailbox::apply_in(
             ledger,
             actor,

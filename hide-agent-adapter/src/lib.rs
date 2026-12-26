@@ -610,6 +610,13 @@ pub struct AiProvider {
 /// and by the adapter contract's (`tests/it/contract.rs`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Bell {
+    /// Something can cover the agent's empty prompt and take its keys while
+    /// the prompt stays on show, so no read of the screen can tell: a panel
+    /// an extension draws over Pi's screen. Such an agent is rung only in a
+    /// pane whose own hook said it tells when that happens
+    /// (`HookStatusReport::tells_cover`); in any other its letters ride the
+    /// next prompt, as those of an agent with no bell.
+    pub covered_unseen: bool,
     /// The line ends with `hide inbox`, for an agent whose bell turn can
     /// arrive with neither the letter nor Hide's guidance.
     pub names_inbox: bool,

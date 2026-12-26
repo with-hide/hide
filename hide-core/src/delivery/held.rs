@@ -250,6 +250,7 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
         | Hold::Session
         | Hold::Exhausted
         | Hold::Kind
+        | Hold::CoverUntold
         | Hold::Working
         | Hold::SessionUnread
         | Hold::Status

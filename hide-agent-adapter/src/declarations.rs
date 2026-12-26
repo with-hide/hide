@@ -298,6 +298,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         subagent_counts: Some(HookDialect::ClaudeCode),
         memory: Support::Supported(ContextRoute::NativeHook(HookDialect::ClaudeCode)),
         bell: Some(Bell {
+            covered_unseen: false,
             names_inbox: false,
             echoes_glyph: true,
             chrome: &['⏺', '⎿'],
@@ -403,6 +404,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         subagent_counts: Some(HookDialect::Codex),
         memory: Support::Supported(ContextRoute::NativeHook(HookDialect::Codex)),
         bell: Some(Bell {
+            covered_unseen: false,
             names_inbox: true,
             echoes_glyph: true,
             chrome: &['•', '└', '├', '│'],
@@ -500,6 +502,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         subagent_counts: Some(HookDialect::Grok),
         memory: Support::Unsupported(GROK_CONTEXT_ABSENCE),
         bell: Some(Bell {
+            covered_unseen: false,
             names_inbox: true,
             echoes_glyph: true,
             chrome: &['◆', '◈', '┃'],
@@ -625,6 +628,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // Hide keeps the extension it loaded, which the new helper does not
         // answer, so the line names `hide inbox`.
         bell: Some(Bell {
+            covered_unseen: true,
             names_inbox: true,
             echoes_glyph: false,
             chrome: &[],
@@ -734,6 +738,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // Rung at rest as Pi is: its pickers and dialogs replace the composer,
         // so no composer is read there (`docs/agent-hooks/pi-omp.md`).
         bell: Some(Bell {
+            covered_unseen: true,
             names_inbox: true,
             echoes_glyph: false,
             chrome: &[],
@@ -860,6 +865,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // `PreInvocation` hook runs before and Hide answers with the letters
         // due as an injected system message (`tool_letters`).
         bell: Some(Bell {
+            covered_unseen: false,
             names_inbox: false,
             echoes_glyph: true,
             chrome: &['●', '⎿', '┃'],

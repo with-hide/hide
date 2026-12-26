@@ -1039,7 +1039,6 @@ fn a_cut_agent_goes_on_before_the_line_the_stop_paused() {
         (false, true, true),
     ] {
         let case = format!("no bell {unrung}, waits {waits}, paused before {paused_before}");
-        crate::delivery::doorbell::tests::UNRUNG.set(unrung.then_some("pi"));
         let mut team = Team::new(["idle", "idle", "working", "idle"]);
         if unrung {
             team.unrung = Some(TABLE);

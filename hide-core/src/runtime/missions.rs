@@ -5336,7 +5336,10 @@ impl Runtime {
     /// into, the last step that writes into a pane.
     pub(crate) fn conductor_takes_answers(&self, actor: &Actor) -> bool {
         self.conductor_thread(actor).is_some()
-            || crate::delivery::doorbell::bell_target(&actor.kind)
+            || crate::delivery::doorbell::rings(
+                &actor.kind,
+                self.delivery_observations.get(&actor.pane_id),
+            )
     }
 
     /// An open mission whose Conductor's pane is gone and whose Conductor's

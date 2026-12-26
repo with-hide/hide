@@ -66,6 +66,10 @@ pub(crate) const WAITING_MARK_REST_MS: u64 = 120_000;
 pub(crate) enum Hold {
     /// The agent kind is not one whose menus were seen to read `blocked`.
     Kind,
+    /// Something can cover the agent's prompt unseen, and the pane's hook has
+    /// not said it tells when that happens ([`rings`]): the letter rides the
+    /// next prompt.
+    CoverUntold,
     /// No positive native session, or the pane now hosts another one.
     Session,
     /// The pane or its device is not observed.
@@ -171,6 +175,7 @@ impl Hold {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Kind => "kind_not_belled",
+            Self::CoverUntold => "cover_untold",
             Self::Session => "session_changed",
             Self::Absent => "pane_unavailable",
             Self::Working => "working",
@@ -207,11 +212,22 @@ impl Hold {
 /// `docs/delivery.md` records the observed menu states and the residual
 /// for input that bypasses Hide.
 pub(crate) fn bell_target(kind: &str) -> bool {
-    #[cfg(test)]
-    if tests::UNRUNG.get() == Some(kind) {
-        return false;
-    }
     hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell.is_some())
+}
+
+/// Whether the bell rings for an agent of `kind` in `pane`, the pane as last
+/// observed: a kind the adapter rings, and, where something can cover its
+/// prompt unseen (`Bell::covered_unseen`), a pane whose hook tells of it. A
+/// pane it does not ring gets its letters with whatever prompt comes next.
+pub(crate) fn rings(kind: &str, pane: Option<&Observation>) -> bool {
+    hide_agent_adapter::adapter(kind)
+        .and_then(|row| row.bell)
+        .is_some_and(|bell| {
+            !bell.covered_unseen
+                || pane
+                    .and_then(|pane| pane.projected)
+                    .is_some_and(|projected| projected.turn.tells_cover)
+        })
 }
 
 /// Whether the agent's session read settled the engine's current state (PRD
@@ -349,6 +365,9 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
         }
         Err(hold) => return Err(hold),
     };
+    if letter.is_some() && !forced && !rings(&observation.actor.kind, Some(observation)) {
+        return Err(Hold::CoverUntold);
+    }
     // A turn that waits on work of its own (a background task, children,
     // subagents) leaves the agent's prompt free: it is not working.
     match phase {
@@ -2764,13 +2783,6 @@ pub(crate) mod tests {
         forced: false,
         answers: false,
     };
-
-    thread_local! {
-        /// The kind this thread's test reads as one no bell rings for, which no
-        /// agent Hide starts is.
-        pub(crate) static UNRUNG: std::cell::Cell<Option<&'static str>> =
-            const { std::cell::Cell::new(None) };
-    }
 
     /// A pane at rest: idle for a minute, last keys and submit a minute ago.
     fn at_rest(kind: &str) -> Observation {

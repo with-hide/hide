@@ -115,9 +115,10 @@ function context(name, overrides = {}) {
 let loads = 0;
 
 /** One binding of the extension: the API one session hands the factory, and its handlers. */
-function bind(module) {
+function bind(module, host = {}) {
   const handlers = new Map();
   module.default({
+    ...host,
     on(name, handler) {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(handler);
@@ -138,7 +139,7 @@ function bind(module) {
 }
 
 /** Loads the extension as the host does, in a process whose environment is `env` for the pane's variable. */
-async function extension(env = PANE) {
+async function extension(env = PANE, host = {}) {
   rmSync(LOG, { force: true });
   answers = {};
   answer({});
@@ -146,7 +147,7 @@ async function extension(env = PANE) {
   Object.assign(process.env, env);
   // A fresh module per test: omp shares the module between its sessions, and a test must not.
   loads += 1;
-  return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`));
+  return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`), host);
 }
 
 /** Starts the root session, whose guidance read the next prompt waits for within its budget. */
@@ -523,6 +524,22 @@ test("an open dialog is reported as waiting for the person, and its close brings
     }
     await settled(host);
     assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
+  }
+});
+
+// Hide types a letter's line only where it hears of what can cover the prompt. Pi says when a panel opens and closes;
+// omp says nothing, and its extensions can leave the prompt on show under one before 19.2.0.
+test("the session and each turn say whether Hide would hear of something over the prompt", async () => {
+  const versions = [["18.7.0", false], ["19.1.9", false], ["19.2.0", true], ["19.4.11", true], ["20.0.0", true], [undefined, false]];
+  for (const [version, tells] of versions) {
+    const host = await extension(PANE, { pi: { VERSION: version } });
+    answer({ session: { reported: true }, turn: { reported: true } });
+    await host.emit("session_start", sample("session_start").event, context("session_start"));
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    const [session] = await until("session");
+    const [turn] = await until("turn");
+    const expected = AGENT === "omp" ? tells : true;
+    assert.deepEqual([session.input.tells_cover, turn.input.tells_cover], [expected, expected], `${AGENT} ${version}`);
   }
 });
 

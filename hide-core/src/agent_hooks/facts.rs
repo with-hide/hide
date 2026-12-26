@@ -96,6 +96,12 @@ struct SessionFact {
     /// finished one, or none, when a panel opened at rest.
     #[serde(skip)]
     under_wait: Option<HookTurn>,
+    /// The session's hook tells when something covers its prompt
+    /// (`HookStatusReport::tells_cover`). Memory only, and gone with a
+    /// device's link: what opened while no report could reach the core is
+    /// not known, so the pane is not rung until its hook speaks again.
+    #[serde(skip)]
+    tells_cover: bool,
     /// The calls whose permission the operator has not answered yet, as the
     /// hook last said them: the session waits on the operator while any is
     /// open, whatever `turn` says (a background subagent's dialog outlives
@@ -496,6 +502,7 @@ impl HookFacts {
                 busy: false,
                 turn_seq: None,
                 under_wait: None,
+                tells_cover: false,
                 waiting: Vec::new(),
                 asked: None,
                 waiting_seq: None,
@@ -509,6 +516,9 @@ impl HookFacts {
         facts.reported_since_engine = true;
         let turn_before = fact.turn;
         fact.version = report.version;
+        if let Some(tells) = report.tells_cover {
+            fact.tells_cover = tells;
+        }
         if report.session.is_some() {
             fact.session.clone_from(&report.session);
         }
@@ -757,6 +767,7 @@ impl HookFacts {
             agent.hook = Hook::reported(turn, question)
                 .over_rest(own_end && fact.under_wait != Some(HookTurn::Working))
                 .background(left)
+                .tells_cover(fact.tells_cover)
                 .question_settled(fact.question == Dialog::Answered);
             agent.hook_refused = fact
                 .refused
@@ -825,6 +836,7 @@ impl HookFacts {
                 self.cut.insert(pane.clone());
             }
             for fact in &mut facts.sessions {
+                fact.tells_cover = false;
                 if fact.turn.is_some() {
                     fact.turn_seq = Some(Laid::BeforeThisEngine);
                 }
@@ -1108,6 +1120,7 @@ mod tests {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         }
     }
 
@@ -1140,6 +1153,36 @@ mod tests {
         payload: &mut SessionSnapshotPayload,
     ) -> BTreeMap<String, PaneHookTokens> {
         facts.lay(payload, str::to_owned, |pane| !pane.starts_with("remote:"))
+    }
+
+    /// Whatever covered the prompt while no report could reach the core is
+    /// not known to it, so neither a restart nor a device's lost link keeps
+    /// the hook's word that it tells.
+    #[test]
+    fn a_restart_and_a_lost_link_forget_that_the_hook_tells_what_covers_the_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("facts.json");
+        let tells = |facts: &mut HookFacts| {
+            let mut laid = payload("s-1");
+            lay(facts, &mut laid);
+            laid.agents[0].hook == Hook::reported(None, false).tells_cover(true)
+        };
+        let told = HookStatusReport {
+            tells_cover: Some(true),
+            ..report(Some("s-1"), None)
+        };
+        {
+            let mut facts = HookFacts::restore(path.clone(), Vec::new);
+            facts.record("w1:p1", &told, 1).unwrap();
+            assert!(tells(&mut facts));
+            facts.engine_ended(|_| true);
+            assert!(!tells(&mut facts));
+            facts.record("w1:p1", &told, 2).unwrap();
+            assert!(tells(&mut facts));
+        }
+        let mut facts = HookFacts::restore(path, || unreachable!("saved above"));
+        assert_eq!(facts.heard("w1:p1"), Heard::Session);
+        assert!(!tells(&mut facts));
     }
 
     fn laid_turn(facts: &mut HookFacts, session: &str) -> Option<HookTurn> {

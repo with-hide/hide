@@ -1,4 +1,4 @@
-// hide-extension@19 sha256=31334c9b63c5a93d401cf440b7339beeadb93d8dc6dcbd16b0748de87dcdab43
+// hide-extension@19 sha256=29437282583a1e406e0cc91edb3231b2b813f148bfd744cfa6747a5b63d2c1f6
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -26,6 +26,9 @@ const START_BUDGET_MS = 8000;
 const CONFIRM_BUDGET_MS = 2000;
 const COUNT_BUDGET_MS = 2000;
 const TURN_TRIES = 3;
+// The first omp whose extensions cannot leave its empty prompt on show under a panel of theirs (`ctx.ui.custom`): omp
+// reports no dialog or panel, so an earlier one's would take a letter's line.
+const OMP_COVERS = [19, 2, 0];
 // A tool result's letters: the helper's budget, and how often the pane's agent asks while it works. A burst of tool
 // calls asks once per interval, so the cost per tool stays bounded, and a letter that is due waits at most this
 // much longer.
@@ -364,8 +367,10 @@ function tellTurn(state, ctx) {
         let taken = false;
         // A report that was lost is made again: nothing after a dialog's opening or its close would name it.
         for (let tries = 0; !taken && tries < TURN_TRIES && !state.nextTurn; tries += 1) {
-          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn }, COUNT_BUDGET_MS);
+          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn, tells_cover: state.tellsCover }, COUNT_BUDGET_MS);
           taken = answer?.reported === true;
+          // A helper that took no part in it, such as a later build's, answers nothing however often it is asked.
+          if (answer && answer.reported === undefined) break;
         }
         // A turn the core did not take is sent again with the next event that names it.
         if (!taken && state.told === next) state.told = null;
@@ -374,6 +379,19 @@ function tellTurn(state, ctx) {
       state.turning = null;
     }
   })();
+}
+
+/**
+ * Whether Hide hears of everything that can cover the prompt while it stays on show, which it asks before it types a
+ * letter's line there: Pi says when a dialog or panel opens and closes, and omp has none that does since 19.2.0. An
+ * omp that names no version has not said so.
+ */
+function tellsCover(pi) {
+  if (AGENT !== "omp") return true;
+  const version = /^(\d+)\.(\d+)\.(\d+)/.exec(String(pi?.pi?.VERSION ?? ""));
+  if (!version) return false;
+  const at = OMP_COVERS.findIndex((part, index) => Number(version[index + 1]) !== part);
+  return at < 0 || Number(version[at + 1]) > OMP_COVERS[at];
 }
 
 /** The pane's own turn moved. A run that starts under an open dialog works beside it, and rests under it again. */
@@ -671,7 +689,7 @@ function onSessionStart(state, ctx) {
   state.guidance ??= startGuidance(state, ctx);
   // The pane's session from its start, so letters and the inbox reach it before its first turn.
   if (shared.rootSession) {
-    state.starting = helper(state, "session", { session_id: shared.rootSession }, COUNT_BUDGET_MS);
+    state.starting = helper(state, "session", { session_id: shared.rootSession, tells_cover: state.tellsCover }, COUNT_BUDGET_MS);
     // A start clears the turn Hide keeps, so a dialog another extension opened as the session started is told after it.
     state.told = null;
     if (state.dialog) tellTurn(state, ctx);
@@ -727,6 +745,7 @@ export default function hide(pi) {
     beside: false,
     told: null,
     starting: null,
+    tellsCover: tellsCover(pi),
     nextTurn: null,
     turning: null,
   };

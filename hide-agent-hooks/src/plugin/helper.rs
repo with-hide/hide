@@ -67,6 +67,10 @@ struct Input {
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
+    /// The script tells, with a waiting turn, when something covers the
+    /// agent's prompt and when it goes (`HookStatusReport::tells_cover`, the
+    /// `session` and `turn` operations).
+    tells_cover: bool,
     /// Helper calls the script skipped at its cap or gave up on since its last
     /// call: recorded here, since the script has no log of its own.
     lost: u32,
@@ -145,10 +149,17 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     if input.lost > 0 {
         delivery::diagnose(&home, "plugin");
     }
-    let Some(agent) = Agent::parse(agent).filter(|agent| agent.current(input.version)) else {
+    let Some(agent) = Agent::parse(agent) else {
         answer(&json!({}));
         return;
     };
+    if !agent.current(input.version) {
+        if operation == Some("turn") {
+            untold(&agent, &input, started);
+        }
+        answer(&json!({}));
+        return;
+    }
     let output = match operation {
         Some("start") => start(),
         Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
@@ -451,6 +462,7 @@ fn subagents(home: &Path, agent: &Agent, input: Input, started: Instant) -> Valu
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         },
         started + report::REPORT_TIMEOUT,
     );
@@ -507,6 +519,7 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: Some(input.tells_cover),
         },
         started + report::REPORT_TIMEOUT,
     );
@@ -517,6 +530,36 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
     let outcome = report::outcome(record_error, reported);
     report::record_and_say(home, &pane, agent.runtime(), "turn", &outcome);
     json!({ "reported": outcome.is_ok() })
+}
+
+/// A turn from a script this build no longer writes, which still runs in an
+/// agent an update found open: none of its turns is taken, so nothing says
+/// any more when its prompt is covered, and the core stops ringing the pane.
+fn untold(agent: &Agent, input: &Input, started: Instant) {
+    let Some(pane) = pane().filter(|_| !input.guard_only) else {
+        return;
+    };
+    let outcome = report::report(
+        &report::HookStatusReport {
+            runtime: agent.runtime().to_owned(),
+            version: hide_agent_hooks::HOOK_VERSION,
+            session: reporter(agent, input).session.map(str::to_owned),
+            turn: None,
+            counts: None,
+            subagents: None,
+            session_start: false,
+            waiting: None,
+            account: None,
+            refused: None,
+            asked: None,
+            background: None,
+            tells_cover: Some(false),
+        },
+        started + report::REPORT_TIMEOUT,
+    );
+    if let Ok(home) = hide_platform::host::home_dir() {
+        report::record_and_say(&home, &pane, agent.runtime(), "older script", &outcome);
+    }
 }
 
 /// The session the pane's agent started or was switched to, reported as a
@@ -562,6 +605,7 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
             refused: None,
             asked: None,
             background: None,
+            tells_cover: Some(input.tells_cover),
         },
         started + report::REPORT_TIMEOUT,
     );
