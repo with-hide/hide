@@ -7,9 +7,9 @@
 //!
 //! The core reads each model list once without being asked
 //! ([`Runtime::model_lists_unread`]), and again while a screen that chooses a
-//! model shows. A catalog asked before that first read landed says
-//! `models_read_pending`; the daemon asks again until the read landed or its
-//! wait ran out, and then the answer carries `models_read_timeout`.
+//! model shows. A catalog asked before that first read landed asks for it and
+//! says `models_read_pending`; the daemon asks again until the read landed or
+//! its wait ran out, and then the answer carries `models_read_timeout`.
 //!
 //! `cli_default_model` is the listed model the agent runs with there when a
 //! start names none, as its own CLI said in that read. It is null until the
@@ -200,6 +200,11 @@ impl Runtime {
             .map(|item| self.catalog_row(item, machine, on_core, timed_out))
             .collect();
         drop(catalog_items);
+        // The caller waits for that read, so it is made now, also while the
+        // core's own would wait for the kit (`Runtime::kit_holds_agent_files`).
+        if pending {
+            self.ask_ai_catalog_read();
+        }
         // The core's own machine also lists every agent definition: where
         // each came from and which screen rules it reads (PRD
         // engine-bundle-3-core-owns B21). Before the first read of them
