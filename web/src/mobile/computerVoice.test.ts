@@ -64,4 +64,5 @@ it("is told of a lost link by the send that found it, and by the connection's en
 it("keeps no more sound than the longest recording for a computer that never took it", () => {
   for (let at = 0; at <= HELD_BYTES; at += 64_000) computerVoice.sound("a", new Uint8Array(64_000));
   expect(sent.at(-1)).toEqual({ type: "voice_cancel", session: "a" });
+  expect(told).toEqual([{ kind: "failed", reason: "held" }]);
 });

@@ -82,6 +82,8 @@ public class HideSpeechPlugin extends Plugin {
     /** A language whose words the phone could write once its speech data is downloaded; the system asks after the session. */
     private String wantsData;
     private final Set<String> askedData = new HashSet<>();
+    /** The recognizer that asked for the data, kept for the next session: ending one at once drops what it asked. */
+    private SpeechRecognizer asker;
     private boolean onDevice;
     private SpeechRuns runs = new SpeechRuns();
     private long runStarted;
@@ -179,7 +181,12 @@ public class HideSpeechPlugin extends Plugin {
             call.resolve(answer);
             return;
         }
-        recognizer = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext()) : SpeechRecognizer.createSpeechRecognizer(getContext());
+        if (onDevice && asker != null) {
+            recognizer = asker;
+            asker = null;
+        } else {
+            recognizer = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext()) : SpeechRecognizer.createSpeechRecognizer(getContext());
+        }
         recognizer.setRecognitionListener(new Listener());
         startRun();
         JSObject answer = new JSObject();
@@ -445,7 +452,15 @@ public class HideSpeechPlugin extends Plugin {
     public void cancel(PluginCall call) {
         String id = call.getString("session");
         main.post(() -> {
-            if (session != null && (id == null || id.equals(session))) teardown();
+            // A stop still waiting for its last words is answered with what there is, and the next press finds the microphone free.
+            if (session != null && (id == null || id.equals(session))) {
+                if (stopCall != null) {
+                    runs.close();
+                    finish();
+                } else {
+                    teardown();
+                }
+            }
             call.resolve();
         });
     }
@@ -481,9 +496,8 @@ public class HideSpeechPlugin extends Plugin {
         String lang = wantsData;
         wantsData = null;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
-        SpeechRecognizer asker = SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext());
+        if (asker == null) asker = SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext());
         asker.triggerModelDownload(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang));
-        asker.destroy();
         // Once it is there the phone's own recognizer is tried again.
         offDevice.remove(lang);
     }
@@ -565,15 +579,17 @@ public class HideSpeechPlugin extends Plugin {
             .setAudioAttributes(attributes())
             .setOnAudioFocusChangeListener((change) -> main.post(() -> {
                 if (change == AudioManager.AUDIOFOCUS_LOSS) stopReading();
-                // A call or another recorder took the sound from the app's own microphone, which would hear silence.
-                if (sound != null && (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)) endAll("interrupted");
+                // A call takes the app's own microphone, which would hear silence. The recognizer may take the audio for itself as
+                // its run starts, which is no reason to stop.
+                if (sound != null && change != AudioManager.AUDIOFOCUS_GAIN && audio.getMode() != AudioManager.MODE_NORMAL) endAll("interrupted");
             }))
             .build();
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.i(TAG, "audio focus not granted: the reading goes on");
     }
 
     private void releaseFocus() {
-        if (focus == null) return;
+        // A reading that ends leaves the audio with the app's own microphone while that is open.
+        if (focus == null || sound != null) return;
         AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
         if (audio != null) audio.abandonAudioFocusRequest(focus);
         focus = null;
@@ -636,6 +652,8 @@ public class HideSpeechPlugin extends Plugin {
     protected void handleOnDestroy() {
         main.post(() -> {
             endAll("background");
+            if (asker != null) asker.destroy();
+            asker = null;
             if (voice != null) voice.shutdown();
             voice = null;
             // A read waiting for the service is refused rather than left unanswered.

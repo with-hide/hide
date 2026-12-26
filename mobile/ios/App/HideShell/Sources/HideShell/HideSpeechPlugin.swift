@@ -330,7 +330,15 @@ open class HideSpeechPlugin: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     @objc func cancel(_ call: CAPPluginCall) {
         let id = call.getString("session")
         DispatchQueue.main.async { [weak self] in
-            if let self, self.session != nil, id == nil || self.session == id { self.teardown() }
+            // A stop still waiting for its last words is answered with what there is, and the next press finds the microphone free.
+            if let self, self.session != nil, id == nil || self.session == id {
+                if self.stopCall != nil {
+                    self.runs.close()
+                    self.finish()
+                } else {
+                    self.teardown()
+                }
+            }
             call.resolve()
         }
     }
