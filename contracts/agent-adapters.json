@@ -421,7 +421,10 @@
     "full_access": [],
     "hook_kind": "extension",
     "account_by": "folder",
-    "bell_echo": null,
+    "bell_echo": {
+      "prompt": [],
+      "chrome": []
+    },
     "switch": {
       "model": "/model {model}",
       "effort": "/thinking {effort}",
@@ -526,7 +529,10 @@
     ],
     "hook_kind": "extension",
     "account_by": "name",
-    "bell_echo": null,
+    "bell_echo": {
+      "prompt": [],
+      "chrome": []
+    },
     "switch": {
       "model": null,
       "effort": "/effort {effort}",

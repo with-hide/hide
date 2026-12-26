@@ -52,12 +52,12 @@ fn declarations_match_independent_support_samples() {
             );
         }
         assert!(
-            !row.bell || row.prompt_hook.is_some(),
+            row.bell.is_none() || row.prompt_hook.is_some(),
             "{}: bell requires a verified prompt hook",
             row.id
         );
         assert!(
-            !row.bell
+            row.bell.is_none()
                 || row.prompt_hook.is_some_and(|hook| hook.context)
                 || row.turn_end_letters.is_some(),
             "{}: a bell turn must receive letters even without a tool",
@@ -73,25 +73,23 @@ fn declarations_match_independent_support_samples() {
                 row.id
             );
         }
-        assert_eq!(
-            row.bell_echo.is_some(),
-            row.bell,
-            "{}: an agent whose bell types the owl line declares how its transcript echoes it (`bell_echo`), and an agent with no bell declares none",
-            row.id
-        );
-        if let Some(echo) = row.bell_echo {
+        if let Some(bell) = row.bell {
+            assert!(
+                row.composer.is_some(),
+                "{}: a bell types only into a prompt its composer reads empty",
+                row.id
+            );
             let prompt = row.composer.supported().map_or(&[][..], |c| c.marker);
             assert!(
-                !prompt.is_empty() && prompt.iter().all(|glyph| glyph.chars().count() == 1),
-                "{}: the echo repeats the composer's prompt glyph, so the composer declares one single-character marker",
+                !bell.echoes_glyph
+                    || !prompt.is_empty() && prompt.iter().all(|glyph| glyph.chars().count() == 1),
+                "{}: an echo that repeats the composer's glyph needs single-character markers",
                 row.id
             );
             assert!(
-                !echo.chrome.is_empty()
-                    && echo
-                        .chrome
-                        .iter()
-                        .all(|c| !c.is_whitespace() && !prompt.iter().any(|g| g.starts_with(*c))),
+                bell.chrome
+                    .iter()
+                    .all(|c| !c.is_whitespace() && !prompt.iter().any(|g| g.starts_with(*c))),
                 "{}: chrome names the agent's own output glyphs, never a space or a prompt glyph",
                 row.id
             );

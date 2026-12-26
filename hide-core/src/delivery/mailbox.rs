@@ -776,22 +776,15 @@ pub fn apply_in(
             note_bell_turn(ledger, actor, session.as_deref(), prompt_digest.as_deref());
             Ok(json!(Intake::default()))
         }
-        // A bell's own turn, or any prompt of an agent no bell rings for,
-        // whoever typed it: no turn of Hide's own will ever bring that one its
-        // letters.
+        // A bell's own turn; the worker answers a prompt in a pane no bell
+        // rings for before this one.
         Command::Pull { prompt_digest, .. }
-            if next_prompt_letters(&actor.kind)
-                || prompt_digest
-                    .as_deref()
-                    .is_some_and(|digest| rang(ledger, actor, digest)) =>
+            if prompt_digest
+                .as_deref()
+                .is_some_and(|digest| rang(ledger, actor, digest)) =>
         {
-            let intake = pull_in(ledger, actor, language, Bundling::of(command))?;
-            // Record only when the hook pulled so `Doorbell` knows to check
-            // `OwedConfirmations` before ringing again or at rest; delivery is
-            // recorded only when confirmation arrives after the hook actually
-            // printed and flushed the letter to the agent.
-            note_pull_handover(ledger, &intake, now);
-            Ok(json!(intake))
+            handed_pull(ledger, actor, language, Bundling::of(command), now)
+                .map(|intake| json!(intake))
         }
         Command::Pull { prompt_digest, .. } => {
             if prompt_digest.is_none() {
@@ -1066,11 +1059,21 @@ pub(crate) fn prompt_hook(kind: &str) -> bool {
         .is_some_and(|row| row.prompt_hook.is_some_and(|hook| hook.context))
 }
 
-/// Whether the kind's prompt hook hands letters over on any prompt: it has one
-/// and is never belled (Pi and omp, whose extension confirms them only after
-/// the agent stored the prompt that carries them).
-pub(crate) fn next_prompt_letters(kind: &str) -> bool {
-    prompt_hook(kind) && !super::doorbell::bell_target(kind)
+/// Hands the waiting letters to the prompt a hook pulls for.
+pub(crate) fn handed_pull(
+    ledger: &mut Ledger,
+    actor: &Actor,
+    language: InterfaceLanguage,
+    bundling: Bundling,
+    now: u64,
+) -> Result<Intake, String> {
+    let intake = pull_in(ledger, actor, language, bundling)?;
+    // Record only when the hook pulled so `Doorbell` knows to check
+    // `OwedConfirmations` before ringing again or at rest; delivery is
+    // recorded only when confirmation arrives after the hook actually
+    // printed and flushed the letter to the agent.
+    note_pull_handover(ledger, &intake, now);
+    Ok(intake)
 }
 
 /// Whether the submitted prompt, as its digest, is the line the doorbell
@@ -2426,12 +2429,22 @@ mod tests {
         prompt: &str,
         session: Option<&str>,
     ) -> Intake {
+        let digest = hide_agent_hooks::delivery::prompt_digest(prompt);
+        prompt_pull(ledger, recipient, Some(digest), session)
+    }
+
+    fn prompt_pull(
+        ledger: &mut Ledger,
+        recipient: &Actor,
+        prompt_digest: Option<String>,
+        session: Option<&str>,
+    ) -> Intake {
         let answer = apply(
             ledger,
             recipient,
             None,
             &Command::Pull {
-                prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                prompt_digest,
                 session: session.map(str::to_owned),
                 point: hide_node_link::panes::PullPoint::Prompt,
                 bundle: true,
@@ -2478,7 +2491,9 @@ mod tests {
     /// once it confirmed them. Any other prompt, or none, brings nothing.
     #[test]
     fn a_bell_turns_later_hook_gets_the_letters_its_prompt_hook_did_not_bring() {
-        let belled = hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell);
+        let belled = hide_agent_adapter::ADAPTERS
+            .iter()
+            .filter(|row| row.bell.is_some());
         for (row, point) in
             belled.flat_map(|row| [(row, PullPoint::Tool), (row, PullPoint::TurnEnd)])
         {
@@ -3165,38 +3180,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer, json!(Intake::default()));
-    }
-
-    #[test]
-    fn an_agent_no_bell_rings_for_gets_its_letters_on_any_prompt_and_confirms_them_later() {
-        let mut ledger = Ledger::default();
-        let mut recipient = actor("recipient");
-        recipient.kind = "pi".into();
-        let ids = pending_for(&mut ledger, &recipient, 2);
-        for prompt in ["operator", LINE] {
-            let intake = pull_for(&mut ledger, &recipient, prompt);
-            assert_eq!(intake.ids, ids, "{prompt}");
-            assert!(intake.context.contains("body-0") && intake.context.contains("body-1"));
-            assert!(!intake.context.contains("letters waiting"));
-        }
-        // A pull is not a receipt: the extension confirms after Pi stored
-        // the prompt, and a prompt lost before that leaves them pending.
-        assert!(
-            ledger
-                .letters
-                .iter()
-                .all(|letter| !letter.intake_confirmed())
-        );
-        apply(
-            &mut ledger,
-            &recipient,
-            None,
-            &Command::Confirm { ids: ids.clone() },
-            101,
-        )
-        .unwrap();
-        assert!(ledger.letters.iter().all(Letter::intake_confirmed));
-        assert!(pull_for(&mut ledger, &recipient, LINE).ids.is_empty());
     }
 
     #[test]

@@ -41,6 +41,14 @@ pub struct Later {
     prompt: Option<String>,
 }
 
+impl Later {
+    /// The letters in [`Self::answer`], for an agent whose script confirms them
+    /// itself once its host stored the message that carries them.
+    pub fn ids(&self) -> &[String] {
+        &self.intake.ids
+    }
+}
+
 impl Turn {
     /// `None` outside a pane Hide manages.
     pub fn of(home: &Path, dialect: HookDialect, session: &str) -> Option<Self> {
@@ -65,7 +73,7 @@ impl Turn {
 
     /// Whether a prompt of this agent's can be a bell its hook has to ask for.
     fn owes(&self) -> bool {
-        self.agent().bell && self.agent().prompt_hook.is_some()
+        self.agent().bell.is_some() && self.agent().prompt_hook.is_some()
     }
 
     /// Tells the turn what became of its prompt's own hook: whether it asked

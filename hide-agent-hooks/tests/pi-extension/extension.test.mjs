@@ -115,9 +115,10 @@ function context(name, overrides = {}) {
 let loads = 0;
 
 /** One binding of the extension: the API one session hands the factory, and its handlers. */
-function bind(module) {
+function bind(module, host = {}) {
   const handlers = new Map();
   module.default({
+    ...host,
     on(name, handler) {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(handler);
@@ -138,7 +139,7 @@ function bind(module) {
 }
 
 /** Loads the extension as the host does, in a process whose environment is `env` for the pane's variable. */
-async function extension(env = PANE) {
+async function extension(env = PANE, host = {}) {
   rmSync(LOG, { force: true });
   answers = {};
   answer({});
@@ -146,7 +147,7 @@ async function extension(env = PANE) {
   Object.assign(process.env, env);
   // A fresh module per test: omp shares the module between its sessions, and a test must not.
   loads += 1;
-  return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`));
+  return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`), host);
 }
 
 /** Starts the root session, whose guidance read the next prompt waits for within its budget. */
@@ -232,7 +233,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start"].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
@@ -258,7 +259,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 18 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 19 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -496,6 +497,66 @@ test("the pane's session reports its turn: working from a run's start, done once
   assert.equal(turns.at(-1).input.turn, "idle");
 });
 
+// A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a
+// letter's bell out of it (Pi's `ui_prompt_start`, `ui_prompt_end`).
+test("an open dialog is reported as waiting for the person, and its close brings back the turn under it", async () => {
+  const dialog = (name) => (host) => host.emit(name, { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  const [open, close] = [dialog("ui_prompt_start"), dialog("ui_prompt_end")];
+  const settle = (host) => host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
+  const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  // Each step with the turn it reports, if any: a newer turn replaces one still waiting, so each is awaited in place.
+  for (const [what, steps] of [
+    ["at rest", [[open, "waiting"], [close, "idle"]]],
+    ["in a run", [[start, "working"], [open, "waiting"], [close, "working"]]],
+    ["over a run that settles", [[start, "working"], [open, "waiting"], [settle], [close, "done"]]],
+    // Not idle, which Hide reads as a turn somebody interrupted.
+    ["over a finished turn", [[start, "working"], [settle, "done"], [open, "waiting"], [close, "done"]]],
+    ["kept open into a run", [[open, "waiting"], [start, "working"], [close]]],
+    // It takes the keys again once the run ends.
+    ["kept open past a run", [[open, "waiting"], [start, "working"], [settle, "waiting"], [close, "done"]]],
+  ]) {
+    const host = await extension();
+    answer({ turn: { reported: true } });
+    const turns = [];
+    for (const [step, turn] of steps) {
+      await step(host);
+      if (turn) await until("turn", turns.push(turn));
+    }
+    await settled(host);
+    assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
+  }
+});
+
+// Hide types a letter's line only where it hears of what can cover the prompt. Pi says when a panel opens and closes;
+// omp says nothing, and its extensions can leave the prompt on show under one before 19.2.0.
+test("the session and each turn say whether Hide would hear of something over the prompt", async () => {
+  const versions = [["18.7.0", false], ["19.1.9", false], ["19.2.0", true], ["19.4.11", true], ["20.0.0", true], [undefined, false]];
+  for (const [version, tells] of versions) {
+    const host = await extension(PANE, { pi: { VERSION: version } });
+    answer({ session: { reported: true }, turn: { reported: true } });
+    await host.emit("session_start", sample("session_start").event, context("session_start"));
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    const [session] = await until("session");
+    const [turn] = await until("turn");
+    const expected = AGENT === "omp" ? tells : true;
+    assert.deepEqual([session.input.tells_cover, turn.input.tells_cover], [expected, expected], `${AGENT} ${version}`);
+  }
+});
+
+test("a report Hide did not take is made again, since nothing else would say a dialog opened", async () => {
+  const host = await extension();
+  answer({ turn: { exit: 1 } });
+  const dialog = (open) => host.emit(open ? "ui_prompt_start" : "ui_prompt_end", { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  await dialog(true);
+  await until("turn", 1);
+  answer({ turn: { reported: true } });
+  await until("turn", 2);
+  await dialog(false);
+  await until("turn", 1, (input) => input.turn === "idle");
+  await settled(host);
+  assert.deepEqual(new Set(made("turn").map((call) => call.input.turn)), new Set(["waiting", "idle"]));
+});
+
 test("a turn that ends before any reply leaves its letters pending in Hide", async () => {
   const host = await extension();
   await started(host, "");
@@ -654,7 +715,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 18 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 19 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -679,7 +740,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 18 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 19 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

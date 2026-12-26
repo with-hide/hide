@@ -308,7 +308,10 @@ pub(crate) fn clear(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(), &
 /// reach a screen in a pen the declaration does not name
 /// (with-hide/hide#4054). What an agent draws there itself goes once text
 /// is typed or pasted over it, as each agent's captures show, so the letter
-/// is never joined to it. `untouched` is asked only for text there; any
+/// is never joined to it. That holds only for a composer its own mark
+/// proves (`Composer::marks_itself`): between Pi's bare rules a dialog that
+/// opened by itself after the turn reads as text too, and it would take the
+/// keys. `untouched` is asked only for text there; any
 /// other read stands, and each text taken is logged as
 /// `composer.agents_own`, without the text.
 pub(crate) fn unless_agents_own(
@@ -317,7 +320,10 @@ pub(crate) fn unless_agents_own(
     untouched: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
     match read {
-        Err(NOT_EMPTY) if untouched() => {
+        Err(NOT_EMPTY)
+            if declaration(&recipient.kind).is_some_and(|composer| composer.marks_itself())
+                && untouched() =>
+        {
             crate::diagnostic!(json!({"component":"delivery","kind":"composer.agents_own",
                 "pane_id":recipient.pane_id,"agent":recipient.kind}));
             Ok(())

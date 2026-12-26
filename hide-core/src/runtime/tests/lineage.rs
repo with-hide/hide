@@ -2016,6 +2016,7 @@ fn the_settings_diagnosis_reports_each_runtime_and_the_sessions_that_predate_the
             },
         ],
         last_report_failure: None,
+        versions: Default::default(),
         records_error: None,
     }));
 
@@ -2446,6 +2447,7 @@ fn a_delegation_session_projects_every_state_the_operator_has_to_tell_apart() {
             },
         ],
         last_report_failure: None,
+        versions: Default::default(),
         records_error: None,
     });
 

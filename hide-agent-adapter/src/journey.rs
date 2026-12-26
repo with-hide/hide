@@ -296,7 +296,7 @@ fn context_cell(row: &super::AgentAdapter) -> bool {
 
 fn busy_letter_paths(row: &super::AgentAdapter) -> Vec<&'static str> {
     let mut paths = Vec::new();
-    if row.bell {
+    if row.bell.is_some() {
         // The bell's turn takes the letter in its prompt hook when that hook
         // can carry context (Claude Code, Codex, Antigravity), and at its next
         // hook when that one had no time, or cannot (Grok).
@@ -339,7 +339,7 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             reply: start && row.conversation.is_some(),
             integration: start,
             guidance_memory: context_cell(row),
-            letter: start && (row.bell || row.tool_letters.is_some()),
+            letter: start && (row.bell.is_some() || row.tool_letters.is_some()),
             letter_busy: start && !busy_letter_paths(row).is_empty(),
             scene_rest_draft: scene_cell(row, Scene::RestDraft),
             scene_interrupted: scene_cell(row, Scene::Interrupted),
@@ -393,7 +393,7 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
         .count() as u32
             + release_checked_scenes(row);
         let letter = cells.letter.then(|| {
-            if row.bell {
+            if row.bell.is_some() {
                 JourneyLetter::Bell
             } else if row.prompt_hook.is_some() {
                 JourneyLetter::NextPrompt
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(busy_letter_paths(&row), ["bell", "bell_hook", "turn_end"]);
         row.prompt_hook = AgentId::Grok.adapter().prompt_hook;
         assert_eq!(busy_letter_paths(&row), ["bell_hook", "turn_end"]);
-        row.bell = false;
+        row.bell = None;
         assert_eq!(busy_letter_paths(&row), ["turn_end"]);
         row.turn_end_letters = None;
         assert!(busy_letter_paths(&row).is_empty());
