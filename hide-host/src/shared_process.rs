@@ -12,10 +12,14 @@
 //!   it, so a program anywhere else that names a conversation is nobody;
 //! - the account's own file for the pane's terminal, which the kernel names,
 //!   says the terminal shows the conversation;
-//! - the program in front of that terminal runs the same program file as the
-//!   process and had started when the record was written, so what an earlier
-//!   program left there, in this pane or in one that had the terminal before,
-//!   says nothing.
+//! - the program in front of that terminal is the agent's: known as it, or,
+//!   known as no agent's, run from the same program file as the process. One
+//!   known as another agent never is, so whatever these files say, no other
+//!   agent's pane is ever spoken for;
+//! - it had started when the record was written, as the process had when its
+//!   file was, so what an earlier program left there, in this pane or in one
+//!   that had the terminal before, and a pid the system gave another program,
+//!   say nothing.
 //!
 //! The conversation is all the caller is asked for: a pane or a terminal it
 //! names is not read, and a caller that names no conversation is judged as
@@ -23,15 +27,23 @@
 //! the later record, the pane it was opened in last, since a client in either
 //! takes the next prompt and nothing says which. Anything that cannot be read
 //! or does not agree places the caller nowhere.
+//!
+//! What it costs: a caller that names no conversation, nothing. One that does
+//! reads one small file of each account of such an agent, and, once found
+//! under a process, the node's pane records (at most
+//! `hide_kit::panes::MAX_RECORD_FILES`), with a file and a few asks of the
+//! system for each pane that runs.
 
 use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::AccountPath;
-use hide_agent_adapter::definition::{SHARED_TERMINAL, Shared, builtin};
+use hide_agent_adapter::definition::{
+    Definition, SHARED_TERMINAL, Shared, builtin, builtins, run_as,
+};
 use hide_kit::panes::RunningPane;
-use hide_platform::process;
+use hide_platform::{process, program};
 use serde::Deserialize;
 
 /// The most of an agent's record that is read; each is one short line.
@@ -40,9 +52,12 @@ const RECORD_BYTES: u64 = 64 * 1024;
 /// one: Linux counts in hundredths of a second.
 const START_SLACK: Duration = Duration::from_millis(50);
 
+/// The most characters of a terminal's name an agent's record carries.
+const TERMINAL_CHARACTERS: usize = 120;
+
 /// What a caller is to the shared processes of a machine's accounts.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Caller {
+enum Caller {
     /// Under none of them: what it runs in decides, as for every caller.
     Outside,
     /// Under one, for the conversation this pane shows, by the name the core
@@ -52,27 +67,42 @@ pub enum Caller {
     Nowhere,
 }
 
-/// Judges the process `peer`, which speaks for `conversation`, against the
-/// accounts of the node whose state folder is `state`. `panes` answers the
-/// panes the node runs, asked only for a caller under such a process: a
-/// device's node keeps them apart from the account's own Hide, so the folder
-/// `state` does not say. `shell` is the shell
-/// of the pane the caller is already known to run in, if any: a caller there
-/// is that pane's unless the shared process runs in the pane too, so a Hide
-/// started from such an agent keeps its own panes' callers.
-pub fn caller(
-    state: Option<&Path>,
-    home: &Path,
+/// The node a caller asks: its home, the state folder its accounts' profiles
+/// are kept in, and the panes it runs, asked only for a caller under a shared
+/// process. A device's node keeps its panes apart from the account's own
+/// Hide, so the folder does not say which they are.
+pub struct Node<'a, P> {
+    pub home: &'a Path,
+    pub state: Option<&'a Path>,
+    pub panes: P,
+}
+
+/// The pane `peer` speaks for, the one decision of the daemon and of a
+/// device's node. `named` is the pane the caller names and runs in by the
+/// kernel's word, or why not, and `shell` that pane's shell. It is the answer
+/// for a caller that names no `conversation` and for one under no shared
+/// process; a caller in the pane it names is also that pane's unless the
+/// shared process runs in the pane too, so a Hide started from such an agent
+/// serves its own panes. Any other caller is `inspect`'s answer for the pane
+/// that shows the conversation, or refused.
+pub fn place<T>(
+    node: Node<'_, impl FnOnce() -> Vec<RunningPane>>,
     peer: i32,
-    shell: Option<i32>,
     conversation: Option<&str>,
-    panes: impl FnOnce() -> Vec<RunningPane>,
-) -> Caller {
+    named: Result<T, &'static str>,
+    shell: impl FnOnce(&T) -> Option<i32>,
+    inspect: impl FnOnce(String) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
     let Some(conversation) = conversation.filter(|named| !named.is_empty()) else {
-        return Caller::Outside;
+        return named;
     };
-    let accounts = crate::profiles::session_accounts(state, home);
-    judge(&accounts, peer, shell, conversation, panes)
+    let accounts = crate::profiles::session_accounts(node.state, node.home);
+    let shell = named.as_ref().ok().and_then(shell);
+    match judge(&accounts, peer, shell, conversation, node.panes) {
+        Caller::Outside => named,
+        Caller::Nowhere => Err("caller_not_in_pane"),
+        Caller::Pane(pane) => inspect(pane),
+    }
 }
 
 /// Whether an agent runs `peer` from its shared process, whatever `peer`
@@ -83,13 +113,27 @@ pub fn serves(state: Option<&Path>, home: &Path, peer: i32) -> bool {
 }
 
 /// The shared process `peer` descends from, with the account it serves.
-fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<(&'static Shared, &Path, u32)> {
+fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served<'_>> {
     accounts.resolved().find_map(|(agent, account)| {
-        let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
+        let agent = builtin(agent.adapter().id)?;
+        let shared = agent.shared.as_ref()?;
         let folder = account.path(AccountPath::State)?;
         let process = serving(&folder.join(&shared.process))?;
-        process::descends_from(peer, process).then_some((shared, folder, process))
+        process::descends_from(peer, process).then_some(Served {
+            agent,
+            shared,
+            folder,
+            process,
+        })
     })
+}
+
+/// An account's shared process, the agent it runs and the account's folder.
+struct Served<'a> {
+    agent: &'static Definition,
+    shared: &'static Shared,
+    folder: &'a Path,
+    process: u32,
 }
 
 fn judge(
@@ -102,20 +146,17 @@ fn judge(
     let Ok(peer) = u32::try_from(peer) else {
         return Caller::Outside;
     };
-    let Some((shared, folder, process)) = served(accounts, peer) else {
+    let Some(served) = served(accounts, peer) else {
         return Caller::Outside;
     };
     let shell = shell.and_then(|shell| u32::try_from(shell).ok());
-    if shell.is_some_and(|shell| !process::descends_from(process, shell)) {
+    if shell.is_some_and(|shell| !process::descends_from(served.process, shell)) {
         return Caller::Outside;
     }
-    let Ok(program) = process::image_path(process) else {
-        return Caller::Nowhere;
-    };
     panes()
         .into_iter()
         .filter_map(|pane| {
-            let shown = shown_at(shared, folder, &pane, &program, conversation)?;
+            let shown = shown_at(&served, &pane, conversation)?;
             Some((shown, pane.pane))
         })
         .max()
@@ -123,47 +164,57 @@ fn judge(
 }
 
 /// The live process `file` names as its account's shared one, when it is
-/// this account's own.
+/// this user's own and had started when the file was written: the file
+/// outlives its process, and the system gives a pid to another program.
 fn serving(file: &Path) -> Option<u32> {
     #[derive(Deserialize)]
     struct Holder {
         pid: u32,
     }
-    let pid = read::<Holder>(file)?.pid;
-    process::same_account(pid).ok()?.then_some(pid)
+    let (Holder { pid }, written) = read(file)?;
+    (process::same_account(pid).ok()? && started_by(pid, written)?).then_some(pid)
+}
+
+/// Whether the process `pid` had started at `written`.
+fn started_by(pid: u32, written: SystemTime) -> Option<bool> {
+    let running = process::start_time(pid).ok()?;
+    let started = process::started_at(pid).ok()?;
+    // Both reads are of one process, not of one that took its pid between.
+    let held = process::start_time(pid).ok()? == running;
+    Some(held && started <= written.checked_add(START_SLACK)?)
+}
+
+/// Whether the program `front` is one of the agent `served` runs: known as
+/// it, or, known as no agent, run from the shared process's own file, as a
+/// runtime running code handed to it is (`python -c`).
+fn is_its_own(served: &Served<'_>, front: u32) -> Option<bool> {
+    let system_name = process::name_of(front).ok()?;
+    let argv = process::argv_of(front).unwrap_or_default();
+    let name = program::name(&system_name, &argv);
+    let package = program::package(&system_name, &argv);
+    Some(match run_as(builtins(), &name, package.as_deref()) {
+        Some(agent) => agent.id == served.agent.id,
+        None => process::image_path(front).ok()? == process::image_path(served.process).ok()?,
+    })
 }
 
 /// When `pane` last came to show `conversation`, while it still does: the
 /// time of its terminal's record, which the program now in front of the
-/// terminal, one of `program`, could have written.
-fn shown_at(
-    shared: &Shared,
-    folder: &Path,
-    pane: &RunningPane,
-    program: &Path,
-    conversation: &str,
-) -> Option<SystemTime> {
+/// terminal, one of the agent's, could have written.
+fn shown_at(served: &Served<'_>, pane: &RunningPane, conversation: &str) -> Option<SystemTime> {
     #[derive(Deserialize)]
     struct Shows {
         session_id: String,
         ts: f64,
     }
-    let record: Shows = read(&folder.join(record_name(shared, pane)?))?;
+    let (record, _): (Shows, _) = read(&served.folder.join(record_name(served.shared, pane)?))?;
     if record.session_id != conversation {
         return None;
     }
     let written = UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(record.ts).ok()?)?;
     let front = process::front_of(pane.shell).ok()?;
-    if front == pane.shell {
-        return None;
-    }
-    let running = process::start_time(front).ok()?;
-    let started = process::started_at(front).ok()?;
-    let same = process::image_path(front).ok()? == program;
-    // The reads are of one process: a pid that changed hands in between is
-    // another program's.
-    let held = process::start_time(front).ok()? == running;
-    (same && held && started <= written + START_SLACK).then_some(written)
+    (front != pane.shell && is_its_own(served, front)? && started_by(front, written)?)
+        .then_some(written)
 }
 
 /// The file `pane`'s terminal is recorded in, below the account's folder.
@@ -175,8 +226,10 @@ fn record_name(shared: &Shared, pane: &RunningPane) -> Option<String> {
         (&shared.terminal, device.to_str()?.to_owned())
     };
     let terminal: String = terminal
-        .trim_start_matches('/')
+        .trim()
+        .trim_matches('/')
         .chars()
+        .take(TERMINAL_CHARACTERS)
         .map(|each| {
             if each.is_ascii_alphanumeric() || matches!(each, '.' | '_' | '-') {
                 each
@@ -188,19 +241,17 @@ fn record_name(shared: &Shared, pane: &RunningPane) -> Option<String> {
     Some(file.replace(SHARED_TERMINAL, &terminal))
 }
 
-/// The JSON `file` holds. One that is missing, is no file, is longer than a
-/// record or does not read says nothing.
-fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Option<T> {
+/// The JSON `file` holds and when it was last written. One that is missing,
+/// is no file, is longer than a record or does not read says nothing.
+fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Option<(T, SystemTime)> {
     if !std::fs::metadata(file).ok()?.is_file() {
         return None;
     }
+    let file = std::fs::File::open(file).ok()?;
     let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .ok()?
-        .take(RECORD_BYTES)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
+    (&file).take(RECORD_BYTES).read_to_end(&mut bytes).ok()?;
+    let written = file.metadata().ok()?.modified().ok()?;
+    Some((serde_json::from_slice(&bytes).ok()?, written))
 }
 
 #[cfg(test)]

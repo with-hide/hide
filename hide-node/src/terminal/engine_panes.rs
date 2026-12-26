@@ -617,12 +617,8 @@ impl PaneHolders for LocalPanes {
         }))
     }
 
-    fn running(&self) -> Vec<(String, u32)> {
-        self.holders
-            .running_panes()
-            .into_iter()
-            .map(|pane| (pane.pane, pane.shell))
-            .collect()
+    fn running(&self) -> Vec<hide_kit::panes::RunningPane> {
+        self.holders.running_panes()
     }
 
     fn proof(&self, pane: &str) -> Result<HolderProof, HolderError> {

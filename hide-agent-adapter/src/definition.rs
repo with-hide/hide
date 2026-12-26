@@ -359,6 +359,25 @@ impl Switch {
     }
 }
 
+/// The definition of the agent a program is, by the name it is known by
+/// (`hide_platform::program::name`) and, after every name, by the package
+/// its script was installed from. Both come from the definitions alone.
+pub fn run_as<'a>(
+    definitions: &'a [Definition],
+    name: &str,
+    package: Option<&str>,
+) -> Option<&'a Definition> {
+    let by = |names: fn(&Definition) -> &[String], known: &str| {
+        definitions.iter().find(|definition| {
+            names(definition)
+                .iter()
+                .any(|one| one.eq_ignore_ascii_case(known))
+        })
+    };
+    by(|definition| &definition.executables, name)
+        .or_else(|| by(|definition| &definition.packages, package?))
+}
+
 /// The definition among `definitions` that `kind` names, by its id or one of
 /// its aliases, ignoring case: the one rule every caller reads a kind by.
 pub fn find<'a>(definitions: &'a [Definition], kind: &str) -> Option<&'a Definition> {

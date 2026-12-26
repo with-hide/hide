@@ -50,10 +50,10 @@ fn kill(pid: u32) {
 }
 
 /// An app of its own in a home of its own, whose bot is the stand-in agent.
-struct App {
+pub(crate) struct App {
     app: PathBuf,
-    home: PathBuf,
-    state: PathBuf,
+    pub(crate) home: PathBuf,
+    pub(crate) state: PathBuf,
     agent: PathBuf,
     /// `HIDE_IDLE_SECS`.
     idle_secs: u64,
@@ -61,15 +61,15 @@ struct App {
 }
 
 /// The daemon that runs, and a window of it.
-struct Daemon {
+pub(crate) struct Daemon {
     port: u16,
     pid: u32,
     started: u64,
-    window: Window,
+    pub(crate) window: Window,
 }
 
 impl App {
-    fn new(idle_secs: u64) -> Self {
+    pub(crate) fn new(idle_secs: u64) -> Self {
         // Short, since a room's socket is a path under the state folder.
         let mut dir = tempfile::Builder::new();
         dir.prefix("hb");
@@ -104,19 +104,19 @@ impl App {
         assert!(self.hide(words).status().unwrap().success(), "{words:?}");
     }
 
-    fn program(&self, name: &str) -> PathBuf {
+    pub(crate) fn program(&self, name: &str) -> PathBuf {
         let suffix = std::env::consts::EXE_SUFFIX;
         self.app.join(format!("{name}{suffix}"))
     }
 
-    fn hide(&self, args: &[&str]) -> std::process::Command {
+    pub(crate) fn hide(&self, args: &[&str]) -> std::process::Command {
         let mut hide = isolated_program(self.program("hide"), &self.home, &self.state);
         hide.args(args);
         hide
     }
 
     /// Starts the daemon and opens a window of it once its bot can be asked.
-    async fn start(&self) -> Daemon {
+    pub(crate) async fn start(&self) -> Daemon {
         let mut connect = self.hide(&["connect"]);
         connect.env("HIDE_IDLE_SECS", self.idle_secs.to_string());
         let (ok, connected) = answered(&mut connect);
@@ -180,7 +180,7 @@ impl App {
         .await
     }
 
-    async fn wait<T>(&self, what: &str, mut seen: impl FnMut() -> Option<T>) -> T {
+    pub(crate) async fn wait<T>(&self, what: &str, mut seen: impl FnMut() -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(seen) = seen() {

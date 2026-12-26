@@ -557,8 +557,8 @@ pub struct Caller<'a> {
     pub pane_id: Option<&'a str>,
     pub install: Option<&'a str>,
     /// The conversation the caller speaks for from outside every pane
-    /// (`HIDE_CONVERSATION`).
-    pub conversation: Option<&'a str>,
+    /// (`HIDE_SESSION`).
+    pub session: Option<&'a str>,
     pub named: Option<&'a Path>,
 }
 
@@ -717,7 +717,7 @@ pub fn send(
                 one_shot,
                 hook: Some(hook),
                 install: caller.install.map(str::to_owned),
-                conversation: caller.conversation.map(str::to_owned),
+                session: caller.session.map(str::to_owned),
             };
             let line = serde_json::to_string(&request).map_err(|_| "invalid_request")?;
             if line.len() < HOOK_REQUEST_LIMIT {
@@ -863,7 +863,7 @@ mod tests {
             state_dir: state.path(),
             pane_id: None,
             install: None,
-            conversation: None,
+            session: None,
             named: None,
         };
         let sent = send(
