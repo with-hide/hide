@@ -3,7 +3,7 @@
 //! proof that the file is that session's.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hide_session::{Agent, ProjectSession, SessionAvailability, SessionCatalog};
 
@@ -65,13 +65,13 @@ impl Store {
         fs::read_to_string(&self.path).unwrap()
     }
 
-    /// Other words of the same length written in place, with the time of the
-    /// last write put back: a change only a read of the bytes can see.
-    fn rewrite_unseen(&self) {
+    /// Writes `other` over `words`, as many bytes, in place, with the time of
+    /// the last write put back: a change only a read of the bytes can see.
+    fn rewrite_unseen(&self, words: &str, other: &str) {
         let modified = fs::metadata(&self.path).unwrap().modified().unwrap();
-        assert_eq!(REQUEST.len(), OTHER_REQUEST.len());
-        let body = self.body().replace(REQUEST, OTHER_REQUEST);
-        assert!(body.contains(OTHER_REQUEST));
+        assert_eq!(words.len(), other.len());
+        let body = self.body().replace(words, other);
+        assert!(body.contains(other));
         fs::write(&self.path, body).unwrap();
         fs::OpenOptions::new()
             .write(true)
@@ -98,7 +98,7 @@ fn an_unchanged_session_is_not_read_again_and_a_changed_one_is() {
     for store in stores() {
         let first = store.shown();
         assert!(first.1);
-        store.rewrite_unseen();
+        store.rewrite_unseen(REQUEST, OTHER_REQUEST);
         assert_eq!(store.shown(), first, "{:?} was read again", store.agent);
 
         // One more record moves the stamp, and the whole file is read again.
@@ -162,24 +162,22 @@ fn a_kept_session_whose_file_gained_a_second_name_is_refused_until_it_lost_it() 
     }
 }
 
-#[cfg(unix)]
+/// The file keeps its length and the time of its last write, so its stamp
+/// says it is unchanged while its header names another session.
 #[test]
-fn a_kept_session_reached_through_a_link_is_not_listed() {
+fn a_file_whose_header_names_another_session_is_never_listed_as_the_kept_one() {
     for store in stores() {
-        store.shown();
-        // The same file at the same path, its folder now a link to elsewhere.
-        let folder = store.path.parent().unwrap();
-        let moved = store.home.path().join("moved");
-        fs::rename(folder, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, folder).unwrap();
-        assert!(Path::new(&store.path).is_file());
-        assert!(store.list().is_empty(), "{:?}", store.agent);
+        let (id, ..) = store.shown();
+        let other = id.replace("native-a", "native-b");
+        assert_eq!(id.len(), other.len());
+        store.rewrite_unseen(&id, &other);
+        assert_eq!(store.shown().0, other, "{:?}", store.agent);
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn a_kept_session_that_can_no_longer_be_opened_is_refused() {
+fn a_kept_session_that_can_no_longer_be_opened_is_not_listed() {
     use std::os::unix::fs::PermissionsExt;
     for store in stores() {
         store.shown();
@@ -188,13 +186,6 @@ fn a_kept_session_that_can_no_longer_be_opened_is_refused() {
         if fs::File::open(&store.path).is_ok() {
             continue;
         }
-        let listed = store.list();
-        assert!(
-            listed
-                .iter()
-                .all(|session| session.availability != SessionAvailability::Available),
-            "{:?}: {listed:?}",
-            store.agent
-        );
+        assert!(store.list().is_empty(), "{:?}", store.agent);
     }
 }

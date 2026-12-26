@@ -123,7 +123,7 @@ pub fn confirm_label_session(
     path: &Path,
     reported_id: Option<&str>,
 ) -> Result<ConfirmedLabelSession> {
-    confirm_metadata(agent, path, reported_id, None, None, None)
+    confirm_metadata(agent, path, reported_id, None, None)
 }
 
 /// Shared file proof for consumers, including idle/paged reads. Pi, omp and
@@ -138,41 +138,15 @@ pub fn confirm_session_file(
 ) -> Result<ConfirmedLabelSession> {
     crate::inside_session_root(accounts, &[agent], path)
         .map_err(|refusal| anyhow!(refusal.reason()))?;
-    confirm_metadata(agent, path, reported_id, cwd, Some(accounts), None)
+    confirm_metadata(agent, path, reported_id, cwd, Some(accounts))
 }
 
-/// [`confirm_session_file`] for a Pi or omp file whose header was read
-/// before and whose bytes have not changed since: `header` is what it named,
-/// so every other part of the proof is made on the file as it is now and no
-/// byte of it is read.
-pub(crate) fn confirm_read_header(
-    accounts: &Accounts,
-    agent: Agent,
-    path: &Path,
-    header: facts::Header,
-) -> Result<ConfirmedLabelSession> {
-    crate::inside_session_root(accounts, &[agent], path)
-        .map_err(|refusal| anyhow!(refusal.reason()))?;
-    let cwd = header.cwd.clone();
-    confirm_metadata(
-        agent,
-        path,
-        None,
-        cwd.to_str(),
-        Some(accounts),
-        Some(header),
-    )
-}
-
-/// `read_header` stands in for the header of a Pi or omp file that was read
-/// before ([`confirm_read_header`]).
 fn confirm_metadata(
     agent: Agent,
     path: &Path,
     reported_id: Option<&str>,
     cwd: Option<&str>,
     accounts: Option<&Accounts>,
-    read_header: Option<facts::Header>,
 ) -> Result<ConfirmedLabelSession> {
     if agent == Agent::Cursor {
         return crate::cursor::proof(
@@ -209,9 +183,7 @@ fn confirm_metadata(
         FileIdentity::of(&file).map_err(|_| anyhow!("label_session_identity_unavailable"))?;
     let native_id = if agent.requires_native_file_proof() {
         let mut remaining = SESSION_INCREMENT_READ_LIMIT_BYTES;
-        let header = if let Some(header) = read_header {
-            header
-        } else if matches!(agent, Agent::Grok | Agent::Antigravity) {
+        let header = if matches!(agent, Agent::Grok | Agent::Antigravity) {
             facts::header(agent, path)?
         } else {
             facts::native_header(agent, &file, &mut remaining)?

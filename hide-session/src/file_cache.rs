@@ -6,12 +6,12 @@
 //! opened and parsed again every time. A Claude or Codex file whose stamp
 //! moved is read on from where its last read stopped (`catalog::Transcript`),
 //! a Pi or omp file is read whole again; a file whose stamp cannot be read is
-//! read whole and nothing is kept. What does not follow from a file's bytes,
-//! whether a Pi or omp file may still be listed as the session it names, is
-//! never kept: the caller proves it each time ([`session`]'s `holds`).
-//! Entries whose file
-//! left the listing of their home are dropped, so a home holds no more files
-//! than that listing's own `SESSION_DISCOVERY_LIMIT` cap admits per store.
+//! read whole and nothing is kept. Whether a Pi or omp file is still the
+//! session its kept facts name is never kept: the caller proves it on each
+//! listing, from the file's header and place ([`session`]'s `holds`).
+//! Entries whose file left the listing of their home are dropped, so a home
+//! holds no more files than that listing's own `SESSION_DISCOVERY_LIMIT` cap
+//! admits per store.
 
 use crate::Agent;
 use crate::catalog::{HeaderError, ProjectSession, SessionAvailability, Transcript};
@@ -58,10 +58,11 @@ pub(crate) fn header_cwd(
 
 /// The listed facts of a session file, kept while `path` holds `stamp`, or
 /// `None` when `read` lists no session. Kept facts answer only while `holds`
-/// says they may; otherwise the file is read again. When the stamp moved, `read` is handed what the file's last read kept, so
-/// it reads on from there. Only facts derived from bytes that were read are
-/// kept: an `Unavailable` answer from a failed open, read or metadata call is
-/// read again, from the start, on the next listing.
+/// says they may; otherwise the file is read again. `read` is handed what the
+/// file's last read kept, so it can read on from there. Only facts derived
+/// from bytes that were read are kept: an `Unavailable` answer from a failed
+/// open, read or metadata call is read again, from the start, on the next
+/// listing.
 pub(crate) fn session(
     path: &Path,
     stamp: Option<String>,
