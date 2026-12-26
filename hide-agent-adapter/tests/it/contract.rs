@@ -12,17 +12,23 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
+/// Every agent that declares what Hide does with it: the ones Hide offers,
+/// and Hermes, whose sessions Hide reads and nothing more yet.
+fn declared() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
+    ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
+}
+
 #[test]
 fn declarations_match_independent_support_samples() {
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
     assert_eq!(
-        ADAPTERS.len(),
+        declared().count(),
         fixtures.len(),
-        "every adapter needs a support fixture"
+        "every declared agent needs a support fixture"
     );
     let mut names = BTreeSet::new();
-    for row in ADAPTERS {
+    for row in declared() {
         let fixture = fixtures
             .iter()
             .find(|fixture| fixture["id"] == row.id)
@@ -40,10 +46,9 @@ fn declarations_match_independent_support_samples() {
                 row.id
             );
             assert_eq!(
-                adapter(&format!(" {} ", name.to_ascii_uppercase()))
-                    .unwrap()
-                    .id,
-                row.id
+                adapter(&format!(" {} ", name.to_ascii_uppercase())).map(|found| found.id),
+                (row.key != AgentId::Hermes).then_some(row.id),
+                "a name finds an agent Hide offers and no other"
             );
         }
         assert!(
@@ -286,10 +291,7 @@ fn context_and_title_support_require_matching_routes_or_documented_absences() {
 
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
-    for row in ADAPTERS
-        .iter()
-        .chain(std::iter::once(AgentId::Cursor.adapter()))
-    {
+    for row in declared().chain(std::iter::once(AgentId::Cursor.adapter())) {
         let fixture = fixtures.iter().find(|value| value["id"] == row.id);
         for (name, support) in [("guidance", row.guidance), ("memory", row.memory)] {
             let actual = match support {
@@ -428,7 +430,7 @@ fn every_usage_cell_has_an_independent_declaration_and_unshipped_absences() {
     };
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
-    for row in ADAPTERS {
+    for row in declared() {
         let fixture = fixtures.iter().find(|value| value["id"] == row.id).unwrap();
         assert_eq!(
             fixture["usage"].as_object().unwrap().len(),
@@ -531,9 +533,33 @@ fn launch(id: AgentId) -> hide_agent_adapter::Launch {
 /// the Memory hook read, is the one it serializes as.
 #[test]
 fn every_session_format_is_named_as_it_serializes() {
-    for format in hide_agent_adapter::SessionFormat::supported() {
+    use hide_agent_adapter::SessionFormat;
+    assert!(SessionFormat::supported().all(|format| SessionFormat::ALL.contains(&format)));
+    for format in SessionFormat::ALL {
         assert_eq!(serde_json::json!(format), format.name());
     }
+}
+
+/// Hermes's sessions are read and the agent is offered nowhere: no kind
+/// names it, nothing starts it, and neither the web shell's contract nor the
+/// journey's lists it. The change that lets Hide start it moves its row into
+/// `ADAPTERS`, and this test goes with it.
+#[test]
+fn hermes_is_declared_and_offered_nowhere_yet() {
+    use hide_agent_adapter::{START_KINDS, SessionFormat, canonical_kind, start_kind};
+    let row = AgentId::Hermes.adapter();
+    assert_eq!(
+        (row.id, row.session),
+        ("hermes", Some(SessionFormat::Hermes))
+    );
+    assert_eq!(SessionFormat::Hermes.adapter().id, row.id);
+    assert!(row.start.is_none() && adapter("hermes").is_none());
+    assert_eq!(start_kind("hermes"), None);
+    assert!(!START_KINDS.contains(&"hermes"));
+    assert_eq!(canonical_kind("hermes"), "hermes");
+    assert!(ADAPTERS.iter().all(|row| row.id != "hermes"));
+    assert!(SessionFormat::supported().all(|format| format != SessionFormat::Hermes));
+    assert!(hide_agent_adapter::web_contract().all(|row| row.id != "hermes"));
 }
 
 #[test]

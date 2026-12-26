@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use crate::turns::TurnTracker;
 use crate::{
     Agent, ConfirmedLabelSession, ConversationCheckpoint, ConversationCursor, EventKind,
-    ReadRefusal, SessionError, SessionIdentity, SessionLocator,
+    ReadRefusal, SessionIdentity, SessionLocator,
 };
 
 /// What the caller knows about the pane's conversation.
@@ -163,7 +163,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
             .cloned()
             .unwrap_or_default();
         request.checkpoint = Some(
-            ConversationCheckpoint::for_turn(&path, turn.offset)
+            ConversationCheckpoint::for_turn(turn.agent, &path, turn.offset)
                 .map_err(|_| "work_turn_offset_invalid")?,
         );
     }
@@ -419,16 +419,7 @@ pub fn read(
     } else {
         cursor.read(request.agent, &path)
     };
-    let parsed = read.map_err(|error| match error {
-        SessionError::Capacity { resource, limit } => {
-            format!("session_capacity:{resource}:{limit}")
-        }
-        SessionError::SessionFileMissing => "session_file_missing".to_owned(),
-        // A stable code the reader refused with, such as a Grok state file
-        // over its cap; the reason, not a generic failure, reaches the log.
-        SessionError::Checkpoint(reason) => reason,
-        _ => "label_session_read_failed".to_owned(),
-    })?;
+    let parsed = read?;
     for reason in [
         crate::SkipReason::UserTurnCapacity,
         crate::SkipReason::UserTurnInvalid,
@@ -445,7 +436,7 @@ pub fn read(
         request.cwd.as_deref(),
     )
     .map_err(|error| ReadRefusal::of(&error))?;
-    if !crate::label_owner::same_read(&path, &before, &after, stamp.as_deref()) {
+    if !crate::label_owner::same_read(request.agent, &path, &before, &after, stamp.as_deref()) {
         return Err("label_session_read_changed".into());
     }
     let mut events = Vec::with_capacity(parsed.events.len());
@@ -527,7 +518,9 @@ pub fn read(
         Agent::Cursor => None,
         // agy keeps a conversation's title in its index, not its transcript.
         Agent::Antigravity => crate::antigravity::title(&path),
-        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp => parsed.title.clone(),
+        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp | Agent::Hermes => {
+            parsed.title.clone()
+        }
     };
     let anchor = events
         .iter()

@@ -39,12 +39,14 @@ pub enum AgentId {
     Pi,
     Omp,
     Antigravity,
+    Hermes,
     Cursor,
 }
 
 impl AgentId {
     pub const fn adapter(self) -> &'static AgentAdapter {
         match self {
+            Self::Hermes => &declarations::HERMES,
             Self::Cursor => &declarations::RETIRED_CURSOR,
             _ => &ADAPTERS[self as usize],
         }
@@ -55,7 +57,9 @@ impl AgentId {
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
 /// own folder (Pi's and omp's extension), which calls the
-/// same helper, and Grok's own hook file. Cursor's dialect remains for legacy cleanup.
+/// same helper, and Grok's own hook file. Cursor's dialect remains for legacy
+/// cleanup, and Hermes's names the shell its session records were run in: Hide
+/// installs no hook in it yet.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
     ClaudeCode,
@@ -65,6 +69,7 @@ pub enum HookDialect {
     Pi,
     Omp,
     Antigravity,
+    Hermes,
 }
 
 impl HookDialect {
@@ -86,6 +91,7 @@ impl HookDialect {
             Self::Pi => AgentId::Pi.adapter(),
             Self::Omp => AgentId::Omp.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
+            Self::Hermes => AgentId::Hermes.adapter(),
         }
     }
 }
@@ -198,8 +204,8 @@ impl ThreadReading {
     }
 }
 
-/// The local agent session formats supported by Hide, each a file per
-/// session.
+/// The local agent session formats Hide reads, each a file per session but
+/// Hermes's, one database of every session.
 // `hide_session::Agent` is this type: which reader reads an agent's records.
 // The variant names are the wire and store names, in the order the generated
 // contract lists them.
@@ -215,9 +221,23 @@ pub enum SessionFormat {
     Omp,
     Cursor,
     Antigravity,
+    Hermes,
 }
 
 impl SessionFormat {
+    /// Every format with a reader, the ones no listing walks yet included
+    /// ([`Self::supported`]).
+    pub const ALL: [Self; 8] = [
+        Self::Codex,
+        Self::Claude,
+        Self::Grok,
+        Self::Pi,
+        Self::Omp,
+        Self::Cursor,
+        Self::Antigravity,
+        Self::Hermes,
+    ];
+
     pub const fn adapter(self) -> &'static AgentAdapter {
         match self {
             Self::Claude => AgentId::ClaudeCode.adapter(),
@@ -227,11 +247,14 @@ impl SessionFormat {
             Self::Omp => AgentId::Omp.adapter(),
             Self::Cursor => AgentId::Cursor.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
+            Self::Hermes => AgentId::Hermes.adapter(),
         }
     }
 
-    /// The readable session formats, including retained history for retired
-    /// agents, independent of active launch, hook or provider support.
+    /// The session formats Hide reads for the operator, including retained
+    /// history for retired agents, independent of active launch, hook or
+    /// provider support. Every listing walks this list, so a format whose row
+    /// is not in [`ADAPTERS`] yet (Hermes's) shows on no screen.
     pub fn supported() -> impl Iterator<Item = Self> {
         ADAPTERS
             .iter()
@@ -258,6 +281,7 @@ impl SessionFormat {
             Self::Omp => "omp",
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
+            Self::Hermes => "hermes",
         }
     }
 
@@ -298,6 +322,12 @@ impl SessionFormat {
     }
     pub const fn is_jsonl(self) -> bool {
         self.records().jsonl
+    }
+    /// The records are read on in order from where a reader stopped: JSON
+    /// lines from an offset, Hermes's rows from a row. Cursor's graph keeps no
+    /// such order.
+    pub const fn reads_on(self) -> bool {
+        !matches!(self, Self::Cursor)
     }
     pub const fn requires_native_file_proof(self) -> bool {
         self.records().native_proof
@@ -556,6 +586,9 @@ pub enum SkillLocation {
     /// documented `~/.gemini/antigravity-cli/skills` is listed by `/skills`
     /// but not given to the model).
     Antigravity,
+    /// `skills` in Hermes's own folder: Hermes 1.1.0 reads no shared folder
+    /// unless its settings name one.
+    Hermes,
 }
 
 /// The agent as a Hide AI provider (`hide-ai`, registry). Every provider's
@@ -718,8 +751,8 @@ pub struct AgentAdapter {
     pub sidebar_label: Option<&'static str>,
     pub aliases: &'static [&'static str],
     pub executables: &'static [&'static str],
-    /// Every supported agent declares one; only a retired agent, for which
-    /// Hide installs nothing, has none.
+    /// Every supported agent declares one; only an agent outside
+    /// [`ADAPTERS`], for which Hide installs nothing, has none.
     pub minimum: Option<MinimumVersion>,
     pub skill_location: SkillLocation,
     /// Other skill folders the agent reads besides its own, as measured in
@@ -773,8 +806,8 @@ pub struct AgentAdapter {
     /// ([`InputRung`]); every agent declares one, ending with `Typed`.
     pub input: &'static [InputRung],
     /// How Hide starts the agent and, with it, puts it to sleep, wakes it and
-    /// forks it (`[launch]`): an agent Hide starts does all four, and a
-    /// retired one none.
+    /// forks it (`[launch]`): an agent Hide starts does all four, and one
+    /// outside [`ADAPTERS`] none.
     pub start: Option<Launch>,
     /// Safety declaration for keyless journeys only; never changes a real login HOME.
     pub fake_home: journey::FakeHome,
@@ -782,8 +815,8 @@ pub struct AgentAdapter {
     pub doc_url: &'static str,
     pub install_url: &'static str,
     /// Each documented way of installing the CLI that Hide can tell from
-    /// the program's path, with its update command; empty for a retired
-    /// agent.
+    /// the program's path, with its update command; empty for an agent
+    /// outside [`ADAPTERS`].
     pub updates: &'static [UpdateRoute],
     pub logo_id: &'static str,
 }

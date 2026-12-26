@@ -34,7 +34,8 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         {
             Syntax::PowerShell
         }
-        // Pi's and omp's bash tool runs a POSIX shell, Git Bash on Windows.
+        // Pi's and omp's bash tool and Hermes's terminal run a POSIX shell,
+        // Git Bash on Windows (Hermes needs it there, its installation guide).
         _ => Syntax::Posix,
     }
 }
@@ -94,6 +95,7 @@ mod tests {
             ),
             (Pi, "bash", Syntax::Posix, Syntax::Posix),
             (Omp, "bash", Syntax::Posix, Syntax::Posix),
+            (Hermes, "terminal", Syntax::Posix, Syntax::Posix),
         ];
         for (dialect, tool, elsewhere, windows) in table {
             assert_eq!(

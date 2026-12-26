@@ -17,7 +17,7 @@ use super::build::{
     BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff, Origin,
     Outcome, Part, Step, Thread, TurnCut,
 };
-use super::{Lines, Session};
+use super::{Lines, Session, absolute};
 
 pub(super) const LINES: Lines = Lines {
     header: Some(|record| record["type"] == "session"),
@@ -409,16 +409,6 @@ fn todos(details: &Value) -> Vec<Step> {
             },
         })
         .collect()
-}
-
-/// A tool's path in the checkout's terms: a relative path is the session
-/// checkout's.
-fn absolute(path: &str, cwd: &str) -> String {
-    if Path::new(path).is_absolute() || cwd.is_empty() {
-        path.to_owned()
-    } else {
-        Path::new(cwd).join(path).to_string_lossy().into_owned()
-    }
 }
 
 #[cfg(test)]

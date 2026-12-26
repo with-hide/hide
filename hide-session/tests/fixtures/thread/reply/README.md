@@ -16,5 +16,6 @@ Every sample is cut from a real record and redacted the same way:
 | `codex-0.174.0` | Codex CLI 0.174.0, a paginated rollout | the scene, run on 2026-12-09 |
 | `grok-1.0.106` | Grok 1.0.106, `updates.jsonl` and `summary.json` | the scene, run on 2026-12-09 |
 | `antigravity-1.5.27` | Antigravity CLI 1.5.27 | the scene, run on 2026-12-09 |
+| `hermes-1.1.1` | Hermes Agent 1.1.1, rows of `state.db` | the scene, run on 2026-12-26 against a stand-in model provider (`../../adapters/hermes-1.1.1/README.md`) |
 | `pi-1.0.4` | Pi 1.0.4 | one finished turn of a session of 2026-11-26, its prompt and reply replaced by the scene's: the scene on 2026-12-09 failed sign-in (401), which writes the chosen model on a failed reply and proves nothing |
 | `omp-18.7.0` | omp 18.7.0 | one finished turn of a session of 2026-11-26, as Pi's: the scene on 2026-12-09 failed its provider's key check (400) |

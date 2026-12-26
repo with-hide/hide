@@ -17,6 +17,10 @@ use crate::{Accounts, Agent, ReadRefusal, RootRefusal};
 /// which account holds it is not known.
 pub const UNPROVEN: &str = "session_account_unproven";
 
+/// Two accounts' databases both keep the session (a folder copied whole), so
+/// no one account can be named for it.
+pub const AMBIGUOUS: &str = "session_account_ambiguous";
+
 /// The session a resume names: its file (`path`) or, for an agent that keeps
 /// no file per session, its id (`id`), as the agent's proof reference kind.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,7 +35,7 @@ pub struct SessionAccountRequest {
 /// A file is proven where every read of it is ([`crate::inside_session_root`],
 /// D-36) and belongs to the innermost account that holds it. An id of an
 /// agent that keeps no profile account (agy, retired Cursor) is the default
-/// account's.
+/// account's, and an id of Hermes's is the account's whose database keeps it.
 ///
 /// A Claude Code or Codex id with no file is the start these agents always
 /// had, which their own command finds and resumes: it keeps the default
@@ -53,8 +57,33 @@ pub fn read(
         // agy's sessions stay in the default account (it keeps no profile
         // account), as do retired Cursor's.
         Agent::Antigravity | Agent::Cursor => Ok(AccountKey::Default),
+        Agent::Hermes => hermes(accounts, &request.reference_value),
         agent => file(accounts, agent, Path::new(&request.reference_value)),
     }
+}
+
+/// The account whose database of Hermes's keeps session `id`, each database
+/// asked once however many accounts name it. One that is not there keeps
+/// none; one that cannot be read refuses the answer rather than naming
+/// another account.
+fn hermes(accounts: &Accounts, id: &str) -> Result<AccountKey, ReadRefusal> {
+    if !crate::valid_native_id(id) {
+        return Err("session_id_invalid".into());
+    }
+    let mut asked = Vec::new();
+    let mut holding = None;
+    for (key, root) in accounts.roots(Agent::Hermes) {
+        let database = hide_platform::fs::identity::canonical(&root.place)
+            .unwrap_or_else(|_| root.place.clone());
+        if asked.contains(&database) {
+            continue;
+        }
+        if crate::hermes::keeps(&database, id)? && holding.replace(key.clone()).is_some() {
+            return Err(AMBIGUOUS.into());
+        }
+        asked.push(database);
+    }
+    holding.ok_or_else(|| RootRefusal::Missing.reason().into())
 }
 
 fn default_alone(accounts: &Accounts, agent: Agent, id: &str) -> Result<AccountKey, ReadRefusal> {

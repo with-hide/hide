@@ -40,6 +40,7 @@ mod envelope;
 pub mod environment;
 mod file_cache;
 mod grok;
+pub mod hermes;
 pub mod hosts;
 mod label_owner;
 pub mod label_transcript;
@@ -804,7 +805,12 @@ impl SessionLocator {
             SessionIdentity::Id(id) => match agent {
                 Agent::Claude => self.claude_path_for_id(cwd, id, budget),
                 Agent::Codex => self.codex_path_for_id(id, budget),
-                Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+                Agent::Grok
+                | Agent::Pi
+                | Agent::Omp
+                | Agent::Cursor
+                | Agent::Antigravity
+                | Agent::Hermes => {
                     native_file::locate(&self.accounts, agent, Some(identity), cwd, budget)
                 }
             },
@@ -868,7 +874,12 @@ impl SessionLocator {
                 budget,
             )?)),
             Agent::Codex => self.newest_codex_session(cwd, budget),
-            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+            Agent::Grok
+            | Agent::Pi
+            | Agent::Omp
+            | Agent::Cursor
+            | Agent::Antigravity
+            | Agent::Hermes => {
                 native_file::locate(&self.accounts, agent, None, Some(cwd), budget).map(Some)
             }
         }
@@ -1254,6 +1265,22 @@ pub(crate) fn parse_record_followed(
     parsed
 }
 
+/// [`parse_record_followed`] for records that are values already, a
+/// database's rows, each with its offset, into one result.
+pub(crate) fn parse_values<'a>(
+    agent: Agent,
+    records: impl IntoIterator<Item = (u64, &'a Value)>,
+    found: &mut links::LinkAccumulator,
+) -> ParsedSession {
+    let mut parsed = ParsedSession::default();
+    if let Some(format) = Format::of(agent) {
+        for (offset, value) in records {
+            parse_value(&format, value, offset, &[], None, found, &mut parsed);
+        }
+    }
+    parsed
+}
+
 /// How one format's records read.
 struct Format {
     extract: fn(&Value, &dyn Fn() -> CommandReply) -> LineResult,
@@ -1335,6 +1362,17 @@ impl Format {
                     replies: false,
                 },
             },
+            Agent::Hermes => Format {
+                extract: |item, _| hermes::parse_line(item),
+                link: links::hermes_line,
+                turns: Turns {
+                    parser: Some(hermes::turn),
+                    wake: None,
+                    tools: Some(tools::hermes as tools::Parser),
+                    human_starts_turn: true,
+                    replies: false,
+                },
+            },
             Agent::Cursor => return None,
         })
     }
@@ -1369,6 +1407,29 @@ fn parse_record(
     found: &mut links::LinkAccumulator,
     parsed: &mut ParsedSession,
 ) -> bool {
+    let line = record.trim_end_matches(['\n', '\r']);
+    if line.trim().is_empty() {
+        return false;
+    }
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) => parse_value(format, &value, line_offset, after, following, found, parsed),
+        Err(_) => {
+            parsed.skipped(SkipReason::MalformedJson);
+            false
+        }
+    }
+}
+
+/// [`parse_record`] once the record is JSON.
+fn parse_value(
+    format: &Format,
+    value: &Value,
+    line_offset: u64,
+    after: &[u8],
+    following: Option<&[u8]>,
+    found: &mut links::LinkAccumulator,
+    parsed: &mut ParsedSession,
+) -> bool {
     let Format {
         extract,
         link,
@@ -1381,41 +1442,30 @@ fn parse_record(
                 replies,
             },
     } = *format;
-    let line = record.trim_end_matches(['\n', '\r']);
-    if line.trim().is_empty() {
-        return false;
-    }
-    let value = match serde_json::from_str::<Value>(line) {
-        Ok(value) => value,
-        Err(_) => {
-            parsed.skipped(SkipReason::MalformedJson);
-            return false;
-        }
-    };
     found.begin_record();
-    link(&value, line_offset, found);
+    link(value, line_offset, found);
     if let Some(turn) = turn {
-        match turn(&value) {
+        match turn(value) {
             Ok(Some(mark)) => parsed.turn_marks.push((line_offset, mark)),
             Err(reason) => parsed.skipped(reason),
             Ok(None) => {}
         }
     }
     if let Some(wake) = wake {
-        match wake(&value) {
+        match wake(value) {
             Ok(Some(mark)) => parsed.turn_marks.push((line_offset, mark)),
             Err(reason) => parsed.skipped(reason),
             Ok(None) => {}
         }
     }
     if let Some(tools) = tools {
-        let steps = tools(&value);
+        let steps = tools(value);
         if !steps.is_empty() {
             let at = timestamp_ms(value.get("timestamp")).unwrap_or(0);
             parsed.tool_steps.push((line_offset, at, steps));
         }
     }
-    match extract(&value, &|| CommandReply::after(after, following)) {
+    match extract(value, &|| CommandReply::after(after, following)) {
         LineResult::Ignore => {}
         LineResult::Held => {
             parsed.held_command = true;

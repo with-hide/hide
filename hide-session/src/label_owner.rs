@@ -159,6 +159,9 @@ fn confirm_metadata(
         )
         .map_err(|error| anyhow!(error.to_string()));
     }
+    if agent == Agent::Hermes {
+        return crate::hermes::proof(path, reported_id, cwd);
+    }
     if !std::fs::metadata(path)
         .map_err(|_| anyhow!("label_session_file_unavailable"))?
         .is_file()
@@ -301,13 +304,14 @@ pub fn read_session_file<T, E: From<ReadRefusal>>(
         Some(&expected.cwd),
     )
     .map_err(|error| ReadRefusal::of(&error))?;
-    if !same_read(path, &before, &after, stamp.as_deref()) {
+    if !same_read(agent, path, &before, &after, stamp.as_deref()) {
         return Err(ReadRefusal::from("label_session_read_changed").into());
     }
     Ok(result)
 }
 
 pub(crate) fn same_read(
+    agent: Agent,
     path: &Path,
     before: &ConfirmedLabelSession,
     after: &ConfirmedLabelSession,
@@ -317,6 +321,9 @@ pub(crate) fn same_read(
         && after.incarnation == before.incarnation
         && after.bytes >= before.bytes
         && (after.bytes != before.bytes
+            // Hermes's proof is read from the session's own row, so its
+            // incarnation and reach say what a stamp says of a file.
+            || agent == Agent::Hermes
             || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp)))
 }
 
@@ -347,7 +354,12 @@ mod tests {
                 Agent::Claude => {
                     serde_json::json!({"type":"user","sessionId":"native-a","message":{"role":"user","content":"content must not identify the owner"}})
                 }
-                Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+                Agent::Grok
+                | Agent::Pi
+                | Agent::Omp
+                | Agent::Cursor
+                | Agent::Antigravity
+                | Agent::Hermes => {
                     unreachable!("legacy metadata fixtures")
                 }
             };

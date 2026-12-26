@@ -33,8 +33,8 @@ fn adapter(agent: Agent) -> Option<&'static hide_agent_adapter::AgentAdapter> {
     Some(agent.adapter()).filter(|row| row.account_rule().is_some())
 }
 
-/// Where one account keeps one agent's sessions: `place`, a folder below
-/// `anchor`, the folder a reader proves the path down from with no link in
+/// Where one account keeps one agent's sessions: `place`, a folder (Hermes's
+/// one database) below `anchor`, the folder a reader proves the path down from with no link in
 /// between: the home, or the account folder a profile names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Root {
@@ -78,7 +78,9 @@ impl Accounts {
     /// with no profile file reads.
     pub fn new(home: &Path) -> Self {
         let mut registered = Vec::new();
-        for agent in Agent::supported() {
+        // Every format with a reader, so a read that names a session finds
+        // its place whether or not Hide lists the agent's sessions yet.
+        for agent in Agent::ALL {
             let Some(adapter) = adapter(agent) else {
                 continue;
             };

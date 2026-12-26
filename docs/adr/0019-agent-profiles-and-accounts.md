@@ -28,6 +28,7 @@ A definition's `[account]` table says how its accounts are told apart and where 
 
 - `by`: `folder` (variables name a folder), `name` (omp's `OMP_PROFILE`), or `none` with a `reason` (agy, which only a different `HOME` moves).
 - `[account.vars]`: each variable that moves the account, with `default` (where the agent puts the folder when the variable is unset, `~/…`) and `profile` (`{account}`, or a folder below it; the name itself for `by = "name"`).
+  `windows_default` is that default on Windows for an agent that puts the folder elsewhere there (Hermes, `~/AppData/Local/hermes`).
   `isolated_home = true` marks a variable a node with a home of its own sets to its default below that home (`hide_host::serve::agent_home_variables`; today `CODEX_HOME`).
 - `[account.paths]`: every place of the closed list `AccountPath::ALL` (`hooks`, `hook_trust`, `plugins`, `skills`, `folder_trust`, `sessions`, `login`, `state`, `usage`), each a template (`~/…` or `{VARIABLE}/…`), a `{ default, profile }` pair, `false` for a place the agent does not have, or `"shared"` for skills every agent reads (`~/.agents/skills`), which no profile owns.
   `state` is the agent's own folder, whose presence says the agent is set up.
