@@ -3288,7 +3288,7 @@ fn a_terminals_device_and_the_program_in_front_of_it_are_the_kernels_word() {
             Instant::now() < until,
             "the shell's program never came to the front"
         );
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20)); // wait-ok: the kernel tells nobody when a program comes to the front
     };
     assert!(descends_from(front, shell.id()));
     // Linux counts a start in hundredths of a second.

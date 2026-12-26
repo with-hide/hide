@@ -27,11 +27,11 @@ fn plays_a_role() {
     if role == "server" {
         let mut caller = player("client").stdout(Stdio::null()).spawn().unwrap();
         println!("caller {}", caller.id());
-        std::thread::sleep(ROLE_LIFE);
+        std::thread::sleep(ROLE_LIFE); // wait-ok: played until the test ends it
         let _ = caller.kill();
         let _ = caller.wait();
     } else {
-        std::thread::sleep(ROLE_LIFE);
+        std::thread::sleep(ROLE_LIFE); // wait-ok: played until the test ends it
     }
 }
 
@@ -82,7 +82,7 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
             return value;
         }
         assert!(Instant::now() < until, "{what} never came");
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20)); // wait-ok: the kernel tells nobody when a program comes to the front
     }
 }
 
