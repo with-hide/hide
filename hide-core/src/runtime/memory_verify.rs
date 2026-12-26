@@ -1029,43 +1029,44 @@ pub(super) fn source_event(
         &BTreeSet::from([event_offset]),
     )
     .ok()?
+    .0
     .remove(&event_offset)
 }
 
 /// The conversation events at `offsets` of one `session` (its provider and
 /// id), in one read of its file from the start to the last of them. An event
 /// that is not there has no entry: its file is gone, was rewritten, or passes
-/// the bytes or the time one read may take. `Err` is a node that could not be
-/// asked now, whose answer may differ later.
+/// the bytes or the time one read may take. Beside them, the bytes it read.
+/// `Err` is a node that could not be asked now, whose answer may differ later.
 fn source_events(
     store: &MemoryStore,
     node: &dyn NodeLink,
     project_id: &str,
     (provider, session_id): (&str, &str),
     offsets: &BTreeSet<u64>,
-) -> Result<BTreeMap<u64, hide_session::ConversationEvent>, String> {
+) -> Result<(BTreeMap<u64, hide_session::ConversationEvent>, u64), String> {
     let mut found = BTreeMap::new();
+    let mut consumed = 0u64;
     let Some(source) = store
         .list_session_sources(project_id)
         .map_err(|error| error.to_string())?
         .into_iter()
         .find(|source| source.id == session_id && source.provider == provider)
     else {
-        return Ok(found);
+        return Ok((found, consumed));
     };
     let Some(agent) = hide_session::Agent::from_kind(&source.provider) else {
-        return Ok(found);
+        return Ok((found, consumed));
     };
     let scope = hide_session::SessionReadScope {
         id: source.id,
         cwd: source.checkout_path,
     };
     let mut checkpoint = None;
-    let mut consumed = 0u64;
     let deadline = std::time::Instant::now() + super::memory::SESSION_CALL_TIMEOUT;
     for _ in 0..hide_session::cursor::ARCHIVE_PAGE_LIMIT {
         let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
-            return Ok(found);
+            return Ok((found, consumed));
         };
         let read: hide_session::ConversationRead = match hide_node_link::link::call_as_reader(
             node,
@@ -1080,7 +1081,7 @@ fn source_events(
             left,
         ) {
             Ok(read) => read,
-            Err(hide_node_link::LinkError::Refused(_)) => return Ok(found),
+            Err(hide_node_link::LinkError::Refused(_)) => return Ok((found, consumed)),
             Err(error) => return Err(error.to_string()),
         };
         consumed = consumed.saturating_add(read.read_bytes);
@@ -1088,7 +1089,7 @@ fn source_events(
             || consumed > hide_session::SESSION_READ_LIMIT_BYTES
             || read.events.len() != read.event_offsets.len()
         {
-            return Ok(found);
+            return Ok((found, consumed));
         }
         let next = read.checkpoint.clone();
         let more = read.has_more;
@@ -1107,15 +1108,18 @@ fn source_events(
                     next.offset() <= previous.offset()
                 })
         {
-            return Ok(found);
+            return Ok((found, consumed));
         }
         checkpoint = Some(next);
     }
-    Ok(found)
+    Ok((found, consumed))
 }
 
-/// The most sessions one pass reads for the words behind older cards.
-const QUOTE_SESSIONS_PER_PASS: usize = 4;
+/// The most sessions one pass reads for the words behind older cards, and the
+/// most it looks at: most of the oldest are deleted already, which costs one
+/// refused call, so they do not take the place of one that can be read.
+const QUOTE_READS_PER_PASS: usize = 4;
+const QUOTE_SESSIONS_PER_PASS: usize = 64;
 
 /// Keeps the operator's words behind the cards made before Memory kept them
 /// (`hide_memory::store::quotes`), a few sessions a pass, the ones said
@@ -1133,9 +1137,9 @@ pub(super) fn keep_words(
             readers.supports(agent, hide_node_link::sessions::ReaderFeature::Conversation)
         })
     };
-    let (mut sessions, mut sources, mut kept) = (0, 0, 0);
+    let (mut sessions, mut read, mut sources, mut kept) = (0, 0, 0, 0);
     let mut result = Ok(());
-    while sessions < QUOTE_SESSIONS_PER_PASS {
+    while sessions < QUOTE_SESSIONS_PER_PASS && read < QUOTE_READS_PER_PASS {
         let Some(session) = store
             .unquoted_session(project_id, reads)
             .map_err(|error| error.to_string())?
@@ -1147,14 +1151,14 @@ pub(super) fn keep_words(
             .iter()
             .map(|source| source.event_offset)
             .collect();
-        let events = match source_events(
+        let (events, bytes) = match source_events(
             store,
             node,
             project_id,
             (&session.provider, &session.session_id),
             &offsets,
         ) {
-            Ok(events) => events,
+            Ok(read) => read,
             Err(message) => {
                 result = Err(message);
                 break;
@@ -1169,6 +1173,7 @@ pub(super) fn keep_words(
             })
             .map_err(|error| error.to_string())?;
         sessions += 1;
+        read += usize::from(bytes > 0);
         sources += session.sources.len();
     }
     if sessions > 0 {
@@ -1177,6 +1182,7 @@ pub(super) fn keep_words(
             "kind": "quotes.kept",
             "project_id": project_id,
             "sessions": sessions,
+            "read": read,
             "sources": sources,
             "kept": kept,
         }));
@@ -1377,11 +1383,22 @@ mod tests {
         let mut store = MemoryStore::open(&temp.path().join("memory.sqlite3")).unwrap();
         store.ensure_project("project", &root, "local").unwrap();
         store.set_enabled("project", true, true).unwrap();
-        let gone = "a1b2c3d4-0000-4000-8000-000000000003";
-        for (session, offsets) in [(id, read.event_offsets.clone()), (gone, vec![1])] {
+        // More deleted sessions, said earlier, than one pass reads: they do
+        // not take the place of the one still there.
+        let gone = (0..=QUOTE_READS_PER_PASS).map(|n| {
+            (
+                format!("a1b2c3d4-0000-4000-8000-00000000010{n}"),
+                vec![1],
+                50,
+            )
+        });
+        let sessions = std::iter::once((id.to_owned(), read.event_offsets.clone(), 100))
+            .chain(gone)
+            .collect::<Vec<_>>();
+        for (session, offsets, at) in &sessions {
             store
                 .upsert_session_source(&hide_memory::SessionSourceRecord {
-                    id: session.into(),
+                    id: session.clone(),
                     project_id: "project".into(),
                     provider: "claude".into(),
                     locator: folder
@@ -1398,12 +1415,12 @@ mod tests {
             store
                 .apply_candidates(
                     &hide_memory::AnalysisBatch {
-                        id: session.into(),
+                        id: session.clone(),
                         project_id: "project".into(),
                         provider: "claude".into(),
                         analysis_provider: "claude".into(),
-                        session_id: session.into(),
-                        content_hash: session.into(),
+                        session_id: session.clone(),
+                        content_hash: session.clone(),
                         created_at_unix_ms: 1,
                     },
                     &[hide_memory::Candidate {
@@ -1414,8 +1431,8 @@ mod tests {
                         confidence: 1.0,
                         salience: 1.0,
                         human_offsets: offsets.clone(),
-                        source_times: offsets.iter().map(|offset| (*offset, 100)).collect(),
-                        source_offsets: offsets,
+                        source_times: offsets.iter().map(|offset| (*offset, *at)).collect(),
+                        source_offsets: offsets.clone(),
                         source_words: Default::default(),
                         cited_paths: Vec::new(),
                         relation: hide_memory::CandidateRelation::New,
