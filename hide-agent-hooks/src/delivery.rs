@@ -300,21 +300,35 @@ fn keep_plan(mut intake: Intake, session: Option<&str>) -> Option<Intake> {
 /// agent, a letter still waiting and a session that is not the pane's own
 /// get nothing.
 pub fn pull_at_tool(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, session, PullPoint::Tool)
+    pull_at_gap(deadline, None, session, PullPoint::Tool)
 }
 
 pub fn pull_at_turn_end(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, session, PullPoint::TurnEnd)
+    pull_at_gap(deadline, None, session, PullPoint::TurnEnd)
+}
+
+/// What the turn's prompt brings, asked at a tool call or at the turn's end
+/// because the prompt's own hook ended before it could ask
+/// ([`crate::counters::owe_prompt`]): the letters of the bell the prompt was,
+/// and nothing for any other prompt.
+pub fn pull_owed_prompt(
+    deadline: Instant,
+    digest: String,
+    session: &str,
+    point: PullPoint,
+) -> Result<Option<Intake>, Failure> {
+    pull_at_gap(deadline, Some(digest), session, point)
 }
 
 fn pull_at_gap(
     deadline: Instant,
+    prompt_digest: Option<String>,
     session: &str,
     point: PullPoint,
 ) -> Result<Option<Intake>, Failure> {
     let Some(answer) = pull_answer(
         HookCommand::LetterPull {
-            prompt_digest: None,
+            prompt_digest,
             session: Some(session.to_owned()),
             point,
             bundle: true,
@@ -619,7 +633,7 @@ pub struct Stages {
 /// `guardrails_failed`: the hook failed or ran out of time before it judged a
 /// call), the plan record's two, and an owed confirmation's two
 /// (`crate::owed`: its record could not be written, or too many panes owe).
-const CAUSES: [&str; 31] = [
+const CAUSES: [&str; 32] = [
     "session_conflict",
     "cli",
     "deadline",
@@ -651,6 +665,7 @@ const CAUSES: [&str; 31] = [
     "plan_context_format",
     "owed_record",
     "owed_capacity",
+    "prompt_owed_record",
 ];
 
 /// Fixed causes ([`CAUSES`]), private storage and a nonblocking cross-process lock.

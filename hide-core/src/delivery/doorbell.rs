@@ -3769,6 +3769,57 @@ mod tests {
         assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
     }
 
+    /// The bell opened a turn whose prompt hook ended before it could ask for
+    /// the letter, as on a loaded machine, and the agent's session file says
+    /// the agent took the line. While that turn works the line is not typed a
+    /// second time, `--now` letter or not: the turn's own hooks ask again. A
+    /// line the agent never took is typed again into the same work, and one it
+    /// took without the letter once it rests.
+    #[test]
+    fn a_bell_the_agent_took_is_not_typed_again_while_its_turn_works() {
+        for (taken, typed_while_working) in [(true, 1), (false, 2)] {
+            let bell = Bell::start(json!({}));
+            bell.runtime
+                .lock()
+                .unwrap()
+                .install_delivery_client(bell.client.clone());
+            bell.ack(&bell.letter);
+            let urgent = bell.send_another("urgent", true);
+            let mut doorbell = Doorbell::default();
+            let start = now();
+            bell.pass(&mut doorbell, start);
+            assert_eq!(bell.typed().len(), 1);
+            let line = {
+                let guard = bell.runtime.lock().unwrap();
+                let ledger = guard.delivery_state().unwrap();
+                let letter = ledger.letters.iter().find(|letter| letter.id == urgent);
+                letter.unwrap().bell_line.clone().unwrap()
+            };
+            crate::runtime::typed_input::tests::record_request(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                "codex",
+                if taken { &line } else { "another prompt" },
+                now(),
+            );
+            // Its turn has worked past the quiet period, dated in the past so
+            // the store's own clock reads it so too.
+            bell.working_since(start - 60_000);
+            bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
+            assert_eq!(bell.typed().len(), typed_while_working, "{taken}");
+            if taken {
+                *bell.flags.lock().unwrap() = json!({});
+                crate::runtime::delivery::tests::observe_turn_ended(
+                    &mut bell.runtime.lock().unwrap(),
+                    "recipient",
+                    start - 50_000,
+                );
+                bell.pass(&mut doorbell, start + 2 * RETRY_LIMIT_MS);
+                assert_eq!(bell.typed().len(), 2, "the turn rested without the letter");
+            }
+        }
+    }
+
     /// Even if the recipient's pane never changes episode after an unconfirmed
     /// pull (as in the reviewer's probe), the letter still rings again after
     /// `BELL_ROUND_MS` instead of staying silent forever.

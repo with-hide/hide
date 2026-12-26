@@ -758,11 +758,20 @@ pub fn apply_in(
         Command::Inbox { bundle: true } => Ok(json!(inbox(ledger, actor))),
         Command::Inbox { bundle: false } => Ok(legacy_inbox(ledger, actor)),
         // A tool event's ask is answered by the worker with the pane's own
-        // observation (`tool_pull`); with none, nothing is due.
+        // observation (`tool_pull`); with none, nothing is due. One that names
+        // the turn's prompt asks what that prompt's own hook could not: a
+        // bell's gets the bell's letters below, any other prompt's nothing.
         Command::Pull {
             point: PullPoint::Tool | PullPoint::TurnEnd,
+            prompt_digest,
             ..
-        } => Ok(json!(Intake::default())),
+        } if !(prompt_hook(&actor.kind)
+            && prompt_digest
+                .as_deref()
+                .is_some_and(|digest| rang(ledger, actor, digest))) =>
+        {
+            Ok(json!(Intake::default()))
+        }
         Command::Pull {
             prompt_digest,
             session,
@@ -2411,6 +2420,48 @@ mod tests {
     /// The doorbell typing `line` for the letter at `index`.
     fn ring(ledger: &mut Ledger, index: usize, line: &str) {
         ledger.letters[index].reserve_bell(line.into()).unwrap();
+    }
+
+    /// The prompt hook of a bell's turn ended before it asked, so a tool call
+    /// or the end of that turn asks for the same prompt: a bell's gets the
+    /// bell's letters, whatever the agent's mid-turn wait, and any other
+    /// prompt's, or an ask that names none, gets nothing.
+    #[test]
+    fn a_bell_turns_later_hook_gets_the_letters_its_prompt_hook_could_not_ask_for() {
+        for kind in ["claude", "codex"] {
+            for point in [PullPoint::Tool, PullPoint::TurnEnd] {
+                let mut ledger = Ledger::default();
+                let mut recipient = actor("recipient");
+                recipient.kind = kind.into();
+                recipient.session = crate::engine::tokens::session_digest("native-session");
+                let ids = pending_for(&mut ledger, &recipient, 2);
+                ring(&mut ledger, 0, LINE);
+                let mut ask = |prompt: Option<&str>| {
+                    let answer = apply(
+                        &mut ledger,
+                        &recipient,
+                        None,
+                        &Command::Pull {
+                            prompt_digest: prompt.map(hide_agent_hooks::delivery::prompt_digest),
+                            session: Some("native-session".into()),
+                            point,
+                            bundle: true,
+                        },
+                        100,
+                    )
+                    .unwrap();
+                    serde_json::from_value::<Intake>(answer).unwrap()
+                };
+                for other in [None, Some("please run the tests")] {
+                    let nothing = ask(other);
+                    assert_eq!((nothing.context.as_str(), nothing.ids.len()), ("", 0));
+                }
+                let intake = ask(Some(LINE));
+                assert_eq!(intake.ids, ids, "{kind} {point:?}");
+                assert!(intake.context.contains("body-0"), "{}", intake.context);
+                assert_eq!(ledger.letters[0].state, State::Pending, "only a receipt delivers");
+            }
+        }
     }
 
     #[test]

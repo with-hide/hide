@@ -1361,6 +1361,7 @@ fn apply(
             point:
                 point @ (hide_node_link::panes::PullPoint::Tool
                 | hide_node_link::panes::PullPoint::TurnEnd),
+            prompt_digest: None,
             ..
         } => {
             let observed = target.as_ref().ok_or("agent_pane_required")?;

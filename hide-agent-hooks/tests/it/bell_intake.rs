@@ -437,3 +437,121 @@ fn a_confirmed_handover_clears_its_owed_confirmation() {
         .as_millis() as u64;
     assert_eq!(hide_agent_hooks::owed::take(&folder, "w1:p1", now), None);
 }
+
+/// A stand-in `hide` for a loaded machine: it answers no letter pull before
+/// the hook gives up while the file `<FAKE_HIDE_LOG>.late` exists, and the
+/// bell's with its letter afterwards, at whatever point of the turn it is
+/// asked. It keeps every report it is sent.
+fn loaded_hide() -> String {
+    format!(
+        r#"#!/bin/sh
+case "$*" in
+  "hook status"*) cat >> "$FAKE_HIDE_LOG.status"; echo >> "$FAKE_HIDE_LOG.status"; echo '{{"ok":true,"result":{{"recorded":true}}}}'; exit ;;
+esac
+echo "$@" >> "$FAKE_HIDE_LOG"
+case "$*" in
+  "hook letter_pull"*)
+    if [ -e "$FAKE_HIDE_LOG.late" ]; then echo '{{"ok":false,"reason":"request_timeout"}}'; exit; fi ;;
+esac
+case "$*" in
+  "hook letter_pull"*"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
+  "hook letter_pull"*) echo '{{"ok":true,"result":{{"context":"","ids":[],"remaining":0}}}}' ;;
+  "hook letter_confirm letter-1") echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
+  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
+esac
+"#
+    )
+}
+
+/// A bell's turn whose prompt hook could not ask for the letter in time
+/// (the mini's journey of 2026-12-24, whose machine was building) still gets
+/// it, at its first tool call or at its end, and gets it once: the bell that
+/// opened the turn has not to be typed a second time.
+#[test]
+fn a_letter_the_prompt_hook_could_not_ask_for_comes_at_the_turns_next_hook_once() {
+    for (event, other) in [("PreToolUse", "Stop"), ("Stop", "PreToolUse")] {
+        let kit = Kit::answering(&loaded_hide());
+        let late = kit.log().with_extension("log.late");
+        std::fs::write(&late, "").unwrap();
+        let pane = [("HIDE_PANE_ID", "w1:p1")];
+        let payload = |event: &str| {
+            let mut payload = serde_json::json!({
+                "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+                "hook_event_name": event,
+            });
+            match event {
+                "UserPromptSubmit" => payload["prompt"] = LINE.into(),
+                "Stop" => payload["stop_hook_active"] = false.into(),
+                _ => {
+                    payload["tool_name"] = "Bash".into();
+                    payload["tool_input"] = serde_json::json!({"command": "ls"});
+                }
+            }
+            payload
+        };
+        let run = |event: &str| kit.hook(event, &payload(event), &pane);
+        assert_eq!(run("UserPromptSubmit"), "", "{event}: nothing in time");
+        // Still loaded: what is owed stays owed.
+        assert_eq!(run(event), "", "{event}");
+        // A subagent's call shares the session and is not the turn's own.
+        let mut subagent = payload("PreToolUse");
+        subagent["agent_id"] = "agent-1".into();
+        std::fs::remove_file(&late).unwrap();
+        assert_eq!(kit.hook("PreToolUse", &subagent, &pane), "", "{event}");
+        let answer: serde_json::Value = serde_json::from_str(&run(event)).unwrap();
+        let given = if event == "Stop" {
+            serde_json::json!({"decision": "block", "reason": "LETTER-BODY"})
+        } else {
+            serde_json::json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "additionalContext": "LETTER-BODY"}})
+        };
+        assert_eq!(answer, given);
+        // The end that gave the letter has the agent go on: its turn works.
+        let reported = || {
+            let reports =
+                std::fs::read_to_string(kit.log().with_extension("log.status")).unwrap();
+            let last: serde_json::Value =
+                serde_json::from_str(reports.lines().last().unwrap()).unwrap();
+            last["turn"].clone()
+        };
+        assert_eq!(reported(), "working", "{event}");
+        let asked = kit.asked();
+        assert!(
+            asked.contains(&"hook letter_confirm letter-1".to_owned()),
+            "{asked:?}"
+        );
+        for event in [event, other] {
+            assert_eq!(run(event), "", "{event}: given once");
+            if event == "Stop" {
+                assert_eq!(reported(), "done");
+            }
+        }
+        assert_eq!(kit.asked(), asked, "nothing owed, nothing asked");
+    }
+}
+
+/// A prompt whose hook asked in time owes its turn nothing, whatever the
+/// last prompt still owed.
+#[test]
+fn a_prompt_that_was_asked_for_ends_what_an_earlier_one_owed() {
+    let kit = Kit::answering(&loaded_hide());
+    let late = kit.log().with_extension("log.late");
+    std::fs::write(&late, "").unwrap();
+    let pane = [("HIDE_PANE_ID", "w1:p1")];
+    let prompt = |prompt: &str| {
+        serde_json::json!({
+            "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+            "hook_event_name": "UserPromptSubmit", "prompt": prompt,
+        })
+    };
+    kit.hook("UserPromptSubmit", &prompt(LINE), &pane);
+    std::fs::remove_file(&late).unwrap();
+    kit.hook("UserPromptSubmit", &prompt("please run the tests"), &pane);
+    let asked = kit.asked();
+    let stop = serde_json::json!({
+        "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
+        "hook_event_name": "Stop", "stop_hook_active": false,
+    });
+    assert_eq!(kit.hook("Stop", &stop, &pane), "");
+    assert_eq!(kit.asked(), asked);
+}

@@ -104,8 +104,9 @@ fn names_subagent(kind: Option<&Value>) -> bool {
 }
 
 /// The answer that lets a tool call run and hands the agent `context` with
-/// its result: Grok reads Claude Code's `additionalContext` (its guide says
-/// a `PreToolUse` one travels with the batch's tool results), Cursor its own
+/// its result: Claude Code's and Codex's `additionalContext`, which Grok reads
+/// too (its guide says a `PreToolUse` one travels with the batch's tool
+/// results), Cursor its own
 /// `additional_context` beside the permission.
 pub fn context_answer(dialect: hide_agent_adapter::HookDialect, context: &str) -> String {
     match dialect {

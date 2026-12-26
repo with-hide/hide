@@ -156,8 +156,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("hook-inner") if owner_watch.is_some() => {
-            run_hook(&arguments, started);
-            ExitCode::SUCCESS
+            // The outer hook reads whether the prompt was asked for
+            // (`run_prompt_inner`); no agent sees this code.
+            if run_hook(&arguments, started) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         // An internal operation must never bypass its parent deadline.
         Some("hook-inner") => ExitCode::from(2),
@@ -930,6 +935,17 @@ fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)>
         truncated,
     ) {
         print_line(&hide_agent_hooks::pre_tool::deny_output(&reason));
+    } else if !counters::ToolCall::read(&payload, truncated).subagent
+        && let Some(home) = home_directory()
+    {
+        give_owed_letters(
+            &home,
+            runtime,
+            counters::session_named(&payload, truncated).as_deref(),
+            hide_agent_hooks::hook_request::PullPoint::Tool,
+            started + GUARD_BUDGET,
+            |letters| basic::context_answer(runtime.dialect(), letters),
+        );
     }
     Some((payload, truncated))
 }
@@ -1071,14 +1087,110 @@ fn run_prompt_hook(arguments: &[String], started: Instant) {
             .spawn_scoped(scope, || {
                 report_recorded_turn(arguments, payload.as_ref(), started)
             });
-        run_prompt_inner(arguments, payload.as_ref(), deadline);
+        let asked = run_prompt_inner(arguments, payload.as_ref(), deadline);
         match reporting {
             Ok(reporting) => {
                 let _ = reporting.join();
             }
             Err(_) => report_recorded_turn(arguments, payload.as_ref(), started),
         }
+        keep_prompt_owed(arguments, payload.as_ref(), asked);
     });
+}
+
+/// Keeps the prompt whose inner hook ended before it `asked` what the prompt
+/// brings, so the turn's next tool call or its end asks it ([`give_owed_letters`])
+/// and the bell that opened the turn is not typed a second time; a prompt that
+/// was asked for ends what an earlier one owed.
+///
+/// An inner hook ended right after it printed the letters owes only their
+/// confirmation ([`hide_agent_hooks::owed`]) and asks for nothing again.
+fn keep_prompt_owed(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, asked: bool) {
+    let Some((bytes, truncated)) = payload else {
+        return;
+    };
+    let Some(runtime) =
+        argument_value("--runtime", arguments).and_then(|value| AgentRuntime::parse(&value))
+    else {
+        return;
+    };
+    let (Some(home), Some(pane)) = (home_directory(), hide_agent_hooks::pane::from_env()) else {
+        return;
+    };
+    if SubagentInput::read(bytes, *truncated).subagent.is_some() {
+        return;
+    }
+    let Ok(prompt) = hide_agent_hooks::delivery::read_prompt(bytes, *truncated) else {
+        return;
+    };
+    let Some(session) = prompt.session.as_deref() else {
+        return;
+    };
+    let owed = (!asked && !hide_agent_hooks::owed::owes(&home, &pane, session))
+        .then_some(prompt.digest)
+        .flatten();
+    let who = Reporter {
+        agent: Some(runtime.id()),
+        session: Some(session),
+    };
+    if counters::owe_prompt(&home, &pane, who, owed.as_deref()).is_err() {
+        hide_agent_hooks::delivery::diagnose(&home, "prompt_owed_record");
+    }
+}
+
+/// Prints the letters the turn's prompt should have brought and its hook could
+/// not ask for ([`keep_prompt_owed`]), in the envelope `wrap` gives the event,
+/// and confirms them; whether the agent was given any. A turn whose prompt
+/// hook asked, nearly every one, reads the pane's record and asks nothing.
+fn give_owed_letters(
+    home: &std::path::Path,
+    runtime: AgentRuntime,
+    session: Option<&str>,
+    point: hide_agent_hooks::hook_request::PullPoint,
+    deadline: Instant,
+    wrap: impl FnOnce(&str) -> String,
+) -> bool {
+    use hide_agent_hooks::delivery;
+    let (Some(session), Some(pane)) = (session, hide_agent_hooks::pane::from_env()) else {
+        return false;
+    };
+    let who = Reporter {
+        agent: Some(runtime.id()),
+        session: Some(session),
+    };
+    let keep = |digest: &str| {
+        if counters::owe_prompt(home, &pane, who, Some(digest)).is_err() {
+            delivery::diagnose(home, "prompt_owed_record");
+        }
+    };
+    let digest = match counters::take_prompt_owed(home, &pane, who) {
+        Ok(Some(digest)) => digest,
+        Ok(None) => return false,
+        Err(_) => {
+            delivery::diagnose(home, "prompt_owed_record");
+            return false;
+        }
+    };
+    let intake = match delivery::pull_owed_prompt(deadline, digest.clone(), session, point) {
+        Ok(Some(intake)) if !intake.context.is_empty() => intake,
+        Ok(_) => return false,
+        Err(failure) => {
+            delivery::diagnose_failure(home, &failure);
+            if failure.transient() {
+                keep(&digest);
+            }
+            return false;
+        }
+    };
+    if !print_line(&wrap(&intake.context)) {
+        delivery::diagnose(home, "stdout");
+        keep(&digest);
+        return false;
+    }
+    if !intake.ids.is_empty() {
+        let _ = delivery::confirm_or_owe(home, &intake.ids, Some(session), deadline);
+    }
+    true
 }
 
 fn now_unix_ms() -> u64 {
@@ -1089,9 +1201,15 @@ fn now_unix_ms() -> u64 {
         })
 }
 
-fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, deadline: Instant) {
+/// Whether the inner hook ended by itself with the core asked what the prompt
+/// brings and the answer given to the agent ([`run_hook`]).
+fn run_prompt_inner(
+    arguments: &[String],
+    payload: Option<&(Vec<u8>, bool)>,
+    deadline: Instant,
+) -> bool {
     let Ok(executable) = std::env::current_exe() else {
-        return;
+        return false;
     };
     let mut command = Command::new(executable);
     command.arg("hook-inner").args(&arguments[1..]);
@@ -1117,7 +1235,10 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
         // Buffering and re-emitting here would acknowledge undelivered output.
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    if let Ok(mut child) = OwnedChild::spawn_guarded(command, deadline) {
+    // No stream write follows the deadline. A hook that ended there keeps
+    // the prompt as owed (`keep_prompt_owed`); diagnostics run inside the
+    // supervised operation.
+    OwnedChild::spawn_guarded(command, deadline).is_ok_and(|mut child| {
         let input = child.take_stdin();
         std::thread::scope(|scope| {
             // The inner hook reads its input as it starts; a write it never
@@ -1128,22 +1249,27 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
                     let _ = input.write_all(bytes);
                 });
             }
-            let _ = child.capture_until(deadline, 64 * 1024);
-        });
-    }
-    // No filesystem or stream write follows the deadline. Failure keeps the
-    // manual-inbox fallback; diagnostics run inside the supervised operation.
+            child
+                .capture_until(deadline, 64 * 1024)
+                .is_ok_and(|ended| ended.status.success())
+        })
+    })
 }
 
-fn run_hook(arguments: &[String], started: Instant) {
+/// Runs one event's hook; `false` for a prompt that has to be asked for again:
+/// the core was not asked what the prompt brings in time, or its answer did
+/// not reach the agent.
+fn run_hook(arguments: &[String], started: Instant) -> bool {
     let Some(event) =
         argument_value("--event", arguments).and_then(|value| HookEvent::parse(&value))
     else {
-        return;
+        return true;
     };
     let runtime =
         argument_value("--runtime", arguments).and_then(|value| AgentRuntime::parse(&value));
-    let Some(home) = home_directory() else { return };
+    let Some(home) = home_directory() else {
+        return true;
+    };
     // Memory and the letters are asked of the core at once, each by its own
     // hook request, and both answers are in before the one write; Memory ends
     // no later than `delivery_deadline - CONFIRM_RESERVE` so it never pushes
@@ -1211,7 +1337,7 @@ fn run_hook(arguments: &[String], started: Instant) {
     // pane's: it takes no letter, no Memory and no guidance. The outer
     // prompt hook counts it (`report_recorded_turn`).
     if event == HookEvent::UserPromptSubmit && input.subagent.is_some() {
-        return;
+        return true;
     }
     let who = Reporter {
         agent: runtime.map(AgentRuntime::id),
@@ -1224,7 +1350,7 @@ fn run_hook(arguments: &[String], started: Instant) {
                 Ok(prompt) => prompt,
                 Err(failure) => {
                     hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
-                    return;
+                    return true;
                 }
             }
         }
@@ -1254,6 +1380,8 @@ fn run_hook(arguments: &[String], started: Instant) {
             payload.as_ref(),
         )
     };
+    // A prompt this hook could not name is answered as the operator's.
+    let mut asked = !pulls || prompt.digest.is_some();
     let (memory, intake, workspace) = std::thread::scope(|scope| {
         let asking = memory_runtime.map(|runtime| {
             std::thread::Builder::new()
@@ -1276,6 +1404,7 @@ fn run_hook(arguments: &[String], started: Instant) {
                 Ok(intake) => intake,
                 Err(failure) => {
                     hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
+                    asked &= !failure.transient();
                     None
                 }
             }
@@ -1354,6 +1483,7 @@ fn run_hook(arguments: &[String], started: Instant) {
             );
         } else {
             hide_agent_hooks::delivery::diagnose(&home, "stdout");
+            asked = false;
         }
     }
     // What the session's start owes it from here: a start says it by its own
@@ -1376,8 +1506,31 @@ fn run_hook(arguments: &[String], started: Instant) {
         }
     }
     if event == HookEvent::UserPromptSubmit {
-        return;
+        return asked;
     }
+    // The turn's own end is the last moment its prompt's letters still reach
+    // it: given them, the agent goes on, so the turn has not ended.
+    let goes_on = event == HookEvent::Stop
+        && input.subagent.is_none()
+        && prompt_hook
+        && takes_letters
+        && runtime.is_some_and(|runtime| {
+            give_owed_letters(
+                &home,
+                runtime,
+                input.session.as_deref(),
+                hide_agent_hooks::hook_request::PullPoint::TurnEnd,
+                delivery_deadline,
+                |letters| {
+                    serde_json::json!({"decision": "block", "reason": letters}).to_string()
+                },
+            )
+        });
+    let turn = if goes_on {
+        Some(HookTurn::Working)
+    } else {
+        turn
+    };
     // A turn end whose stops could not be read keeps the counts, and says
     // why in the pane's report failure.
     let (stopped, unread) = match counted.then(|| input.stopped(runtime, event)).flatten() {
@@ -1467,6 +1620,7 @@ fn run_hook(arguments: &[String], started: Instant) {
             report::deadline(started, runtime, event)
         }),
     );
+    true
 }
 
 /// What one event said of its session ([`counters::Said`]), the session

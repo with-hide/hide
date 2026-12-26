@@ -165,6 +165,14 @@ pub fn owe_in(
     .map_err(|_| "owed_record")
 }
 
+/// Whether `pane` owes the confirmation of letters a hook of its gave to the
+/// agent of `session`.
+pub fn owes(home: &Path, pane: &str, session: &str) -> bool {
+    folder(home).is_ok_and(|folder| {
+        matches!(read(&path(&folder, pane)), Ok(Some(record)) if record.session == session)
+    })
+}
+
 /// Removes `ids` from what `pane` owes for `session` once the hook's direct
 /// confirmation succeeded or received a permanent core refusal. Another
 /// session's record or a record this build cannot read is left untouched.

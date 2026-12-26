@@ -106,6 +106,11 @@ struct Record {
     /// asks for the index again with each prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_owed: Option<StartOwed>,
+    /// The digest of the session's last prompt while its hook could not ask
+    /// what the prompt brings: the turn's next tool call or its end asks it
+    /// again ([`take_prompt_owed`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_owed: Option<String>,
 }
 
 /// A subagent the main agent asked for that has not started yet: the kind it
@@ -716,6 +721,8 @@ pub struct SessionState {
     pub waiting: Vec<String>,
     /// What its start still owes it ([`owe_start`]).
     pub start_owed: Option<StartOwed>,
+    /// The prompt whose hook could not ask what it brings ([`owe_prompt`]).
+    pub prompt_owed: Option<String>,
 }
 
 pub fn session_state(home: &Path, pane_id: &str, who: Reporter<'_>) -> Option<SessionState> {
@@ -726,6 +733,7 @@ pub fn session_state(home: &Path, pane_id: &str, who: Reporter<'_>) -> Option<Se
         turn: record.turn,
         waiting: record.waiting.clone(),
         start_owed: record.start_owed,
+        prompt_owed: record.prompt_owed.clone(),
     })
 }
 
@@ -749,11 +757,74 @@ pub fn owe_start_in(
     who: Reporter<'_>,
     owed: Option<StartOwed>,
 ) -> io::Result<()> {
+    keep_in(records, pane_id, who, owed.is_some(), |record| {
+        std::mem::replace(&mut record.start_owed, owed) != owed
+    })
+}
+
+/// Keeps `digest`, the prompt `who`'s session just submitted whose hook ended
+/// before it asked what the prompt brings, or with `None` that the last one
+/// was asked, so an earlier prompt's is never asked in this one's turn.
+pub fn owe_prompt(
+    home: &Path,
+    pane_id: &str,
+    who: Reporter<'_>,
+    digest: Option<&str>,
+) -> io::Result<()> {
+    keep_in(
+        &crate::route::pane_records(home)?,
+        pane_id,
+        who,
+        digest.is_some(),
+        |record| {
+            let moved = record.prompt_owed.as_deref() != digest;
+            record.prompt_owed = digest.map(str::to_owned);
+            moved
+        },
+    )
+}
+
+/// Takes what [`owe_prompt`] kept for `who`'s session, so of the hooks of one
+/// batch of tool calls a single one asks. A session that owes nothing, nearly
+/// every one, costs one read of the pane's file and no lock.
+pub fn take_prompt_owed(
+    home: &Path,
+    pane_id: &str,
+    who: Reporter<'_>,
+) -> io::Result<Option<String>> {
+    if session_state(home, pane_id, who).is_none_or(|state| state.prompt_owed.is_none()) {
+        return Ok(None);
+    }
+    let mut taken = None;
+    keep_in(
+        &crate::route::pane_records(home)?,
+        pane_id,
+        who,
+        false,
+        |record| {
+            taken = record.prompt_owed.take();
+            taken.is_some()
+        },
+    )?;
+    Ok(taken)
+}
+
+/// Changes what `who`'s session is owed in its record of the pane's file,
+/// under the lock every change holds; `keep` says whether it moved anything,
+/// and `owes` whether something is owed now. A session that names none has no
+/// record to keep it in, and one with nothing owed and no record gets none.
+fn keep_in(
+    records: &Path,
+    pane_id: &str,
+    who: Reporter<'_>,
+    owes: bool,
+    keep: impl FnOnce(&mut Record) -> bool,
+) -> io::Result<()> {
     if who.session.is_none() {
         return Ok(());
     }
     let path = record_path_in(records, pane_id);
-    if owed.is_none() && !path.is_file() {
+    if !owes && !path.is_file() {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
@@ -761,24 +832,26 @@ pub fn owe_start_in(
     }
     let held = hold_in(records, hide_platform::fs::lock::Mode::Exclusive)?;
     let mut file = read_lenient(&path);
-    match file.sessions.iter_mut().rfind(|record| record.is(who)) {
-        Some(record) if record.start_owed == owed => return Ok(()),
-        Some(record) => record.start_owed = owed,
-        None if owed.is_none() => return Ok(()),
-        // The start's own report makes the session's record after this; the
-        // one written here is that record, found by the session it names.
-        None => {
+    let at = file
+        .sessions
+        .iter()
+        .rposition(|record| record.is(who))
+        .unwrap_or_else(|| {
+            // The event's own report makes the session's record after this;
+            // the one written here is that record, found by its session.
             file.sessions.push(Record {
                 version: Some(HOOK_VERSION),
                 agent: who.agent.map(str::to_owned),
                 session: who.session.map(str::to_owned),
-                start_owed: owed,
                 ..Record::default()
             });
-            if file.sessions.len() > SESSIONS_PER_PANE {
-                file.sessions.remove(0);
-            }
-        }
+            file.sessions.len() - 1
+        });
+    if !keep(&mut file.sessions[at]) {
+        return Ok(());
+    }
+    if file.sessions.len() > SESSIONS_PER_PANE {
+        file.sessions.remove(0);
     }
     write_file(&path, &file)?;
     drop(held);

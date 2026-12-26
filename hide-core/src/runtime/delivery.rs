@@ -3866,8 +3866,22 @@ impl Runtime {
         if !letter.rings() && !patience.answers {
             return Err(crate::delivery::doorbell::Hold::Rides);
         }
-        self.delivery_bell_verdict(&letter.recipient, patience, now)
-            .map(|observed| (observed, patience.answers))
+        let observed = self.delivery_bell_verdict(&letter.recipient, patience, now)?;
+        // The agent's own record says it took the bell, and it still works: its
+        // hooks bring the letter in that turn, whose tool calls and end ask
+        // again for what the prompt's hook missed. A rest without the letter
+        // has the bell typed again, and so has a round of work without it, as
+        // any bell its agent did not take (B6).
+        if observed
+            .projected_turn()
+            .is_some_and(ProjectedTurn::working)
+            && now.saturating_sub(letter.last_bell_at())
+                < crate::delivery::ledger::BELL_ROUND_MS
+            && self.bell_line_recorded(letter)
+        {
+            return Err(crate::delivery::doorbell::Hold::Announced);
+        }
+        Ok((observed, patience.answers))
     }
 
     /// Whether a bell may be typed into the recipient's pane now for a letter
