@@ -522,21 +522,22 @@ pub fn answer_of(
         Err(cause) => return (Err(cause.into()), Timing::default()),
     };
     let pane_id = crate::pane::from_env();
-    // A caller that speaks for a conversation runs in no pane that could
-    // name its installation: it asks the one that wrote its entry.
-    let conversation = crate::pane::conversation();
-    let install = crate::route::pane_install().or_else(|| {
-        conversation
-            .is_some()
-            .then(crate::route::entry_install)
-            .flatten()
-    });
-    let named = std::env::var_os(CAP_REF_VARIABLE).map(PathBuf::from);
+    // What a caller that speaks for a conversation finds in its environment
+    // is of the pane that started its agent's shared process first: it asks
+    // the installation that wrote its entry, with no pane's credential.
+    let session = crate::pane::session();
+    let (install, named) = match session {
+        Some(_) => (crate::route::entry_install(), None),
+        None => (
+            crate::route::pane_install(),
+            std::env::var_os(CAP_REF_VARIABLE).map(PathBuf::from),
+        ),
+    };
     let caller = Caller {
         state_dir: &state_dir,
         pane_id: pane_id.as_deref(),
         install: install.as_deref(),
-        conversation: conversation.as_deref(),
+        session: session.as_deref(),
         named: named.as_deref(),
     };
     let request_id = match crate::hook_request::fresh_request_id() {

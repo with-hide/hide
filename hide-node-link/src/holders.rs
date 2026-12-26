@@ -616,8 +616,13 @@ pub trait PaneHolders: Send + Sync {
     /// read from the records alone as [`Self::proof`] is: where a node looks
     /// for the pane of a caller that runs in none. A link asks the node on
     /// its other end instead, and names none itself.
-    fn running(&self) -> Vec<(String, u32)> {
+    fn running(&self) -> Vec<hide_kit::panes::RunningPane> {
         Vec::new()
+    }
+    /// Keeps what a program in `pane` said the pane shows, for
+    /// [`Self::running`] to name.
+    fn note_shown(&self, _pane: &str, _shown: &hide_kit::panes::Shown) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
     /// Types `input` into the pane through the connection that holds its
     /// screen, in order with every other key typed there; a pane whose

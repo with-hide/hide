@@ -364,19 +364,32 @@ fn a_device_of_the_own_engine_runs_no_herdr_and_its_pane_outlives_the_node() -> 
 }
 
 /// An agent whose conversations all run in one background process of its
-/// account, played by Python: `SERVER` stands for that process, in no pane,
-/// and asks the node for the conversation named on each line it is given.
-const SERVER: &str = r#"
-import json, socket, subprocess, sys
-ASK = """
-import json, socket, sys
-s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
-s.sendall((json.dumps({"pane_id": sys.argv[3], "conversation": sys.argv[2], "nonce": "a" * 32, "one_shot": True}) + chr(10)).encode())
-print(bool(json.loads(s.makefile().readline()).get("ok")))
-"""
-for line in sys.stdin:
-    asked = [sys.executable, "-c", ASK, sys.argv[1], *line.rstrip(chr(10)).split(" ")]
-    print(subprocess.run(asked, stdout=subprocess.PIPE, check=True, text=True).stdout.strip(), flush=True)
+/// account, played by Python: `client` stands in front of a pane, says which
+/// conversation the pane shows and stays; `server` stands for that process,
+/// in no pane, and asks what each line it is given names, a pane and a
+/// conversation, from a program under it.
+const AGENT: &str = r#"
+import json, secrets, socket, subprocess, sys, time
+
+def ask(pane, conversation):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(sys.argv[1])
+    said = {"pane_id": pane, "session": conversation, "nonce": secrets.token_hex(16), "one_shot": True}
+    s.sendall((json.dumps(said) + "\n").encode())
+    return bool(json.loads(s.makefile().readline()).get("ok"))
+
+def client():
+    ask(sys.argv[2], sys.argv[3])
+    time.sleep(600)
+
+def server():
+    for line in sys.stdin:
+        words = line.rstrip("\n").split(" ")
+        asked = subprocess.run([sys.executable, __file__, sys.argv[1], *words], stdout=subprocess.PIPE, check=True)
+        print(asked.stdout.decode().strip(), flush=True)
+
+if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[0] == __file__:
+    print(ask(sys.argv[2], sys.argv[3]))
 "#;
 
 /// A caller from an agent's shared process on a device speaks for the
@@ -395,68 +408,85 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
     panes
         .recovered(Duration::from_secs(10))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    // One Python plays both programs, by its own path: a pane's shell may find
-    // another by that name.
+    let shared = hide_agent_adapter::definition::builtin("hermes")
+        .and_then(|definition| definition.shared.as_ref())
+        .context("the agent's shared process")?;
+    let module = shared.module.as_deref().context("the agent's module")?;
+    let agent = device.environment.home.join("agent.py");
+    std::fs::write(&agent, AGENT)?;
+    // Code handed to `-c` that names the agent's module, as its own launcher
+    // hands it, by which Hide knows both programs.
+    let code = |role: &str| {
+        let agent = agent.display();
+        format!(
+            "import runpy; runpy.run_path(\"{agent}\", {{\"__file__\": \"{agent}\"}})[\"{role}\"]() # {module}"
+        )
+    };
+    let socket = device.pane_socket()?;
+    // By its own path: a pane's shell may find another by that name.
     let python = std::process::Command::new("python3")
         .args(["-c", "import sys; print(sys.executable)"])
         .output()?;
     let python = String::from_utf8(python.stdout)?.trim().to_owned();
-    let client = format!("set -m; '{python}' -c 'import time; time.sleep(600)' 2>/dev/null; :");
-    let shows = device.start_pane(&panes, PANE, client.clone())?;
-    device.start_pane(&panes, ASKER, client)?;
-
-    let shared = hide_agent_adapter::definition::builtin("hermes")
-        .and_then(|definition| definition.shared.as_ref())
-        .context("the agent's shared process")?;
-    let folder = device.environment.home.join(".hermes");
-    let write = |name: &str, said: serde_json::Value| -> Result<()> {
-        let file = folder.join(name);
-        std::fs::create_dir_all(file.parent().context("a folder")?)?;
-        Ok(std::fs::write(file, said.to_string())?)
+    let client = |pane: &str, conversation: &str| {
+        let (code, socket) = (code("client"), socket.display());
+        format!("set -m; '{python}' -c '{code}' '{socket}' {pane} {conversation}; :")
     };
+    let shows = device.start_pane(&panes, PANE, client(PANE, "one"))?;
+    device.start_pane(&panes, ASKER, client(ASKER, "three"))?;
+    // What the node judged of each caller; that a credential ended is no word.
+    let judged = || -> Vec<NodeEvent> {
+        let heard = device.events.heard.lock().unwrap();
+        let judged = heard.iter().filter(|event| {
+            matches!(
+                event,
+                NodeEvent::PaneProof { .. } | NodeEvent::Refused { .. }
+            )
+        });
+        judged.cloned().collect()
+    };
+    wait_for("each client's word", || {
+        Ok((judged().len() == 2).then_some(()))
+    })
+    .with_context(|| {
+        let screen = Device::screen(&panes, PANE);
+        format!("{:?}, the client's screen: {screen:?}", judged())
+    })?;
+
     let mut server = std::process::Command::new(&python)
-        .args(["-c", SERVER])
-        .arg(device.pane_socket()?)
+        .args(["-c", &code("server")])
+        .arg(&socket)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()?;
+    let holder = device
+        .environment
+        .home
+        .join(".hermes")
+        .join(&shared.process);
+    std::fs::create_dir_all(holder.parent().context("a folder")?)?;
+    std::fs::write(
+        holder,
+        serde_json::json!({ "pid": server.id() }).to_string(),
+    )?;
     let mut asks = server.stdin.take().context("the shared process's input")?;
     let mut answers = std::io::BufReader::new(server.stdout.take().context("its output")?).lines();
     let mut ask = |line: &str| -> Result<bool> {
         writeln!(asks, "{line}")?;
         Ok(answers.next().context("no answer")?? == "True")
     };
-    write(&shared.process, serde_json::json!({ "pid": server.id() }))?;
-    wait_for("the client in front of its pane", || {
-        let front = hide_platform::process::front_of(shows.program)?;
-        Ok((front != shows.program
-            && hide_platform::process::image_path(front)?
-                == hide_platform::process::image_path(server.id())?)
-        .then_some(()))
-    })?;
-    let terminal = hide_platform::process::controlling_terminal(shows.program)?;
-    let terminal = terminal.to_str().context("the terminal's name")?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-    write(
-        &shared.terminal.replace(
-            hide_agent_adapter::definition::SHARED_TERMINAL,
-            &terminal.trim_start_matches('/').replace('/', "-"),
-        ),
-        serde_json::json!({ "session_id": "one", "ts": now.as_secs_f64() }),
-    )?;
-
-    let shown = ask(&format!("one {ASKER}"));
-    let unshown = ask(&format!("two {ASKER}"));
-    let unnamed = ask(&format!(" {PANE}"));
+    let own = ask(&format!("{ASKER} one"));
+    let unshown = ask(&format!("{ASKER} two"));
+    let unnamed = ask(&format!("{PANE} "));
     drop(asks);
     server.wait()?;
-    ensure!(shown?, "the pane that shows the conversation was refused");
+    ensure!(own?, "the pane that shows the conversation was refused");
     ensure!(!unshown?, "a conversation no pane shows was given one");
     ensure!(!unnamed?, "a caller in no pane was given the one it names");
-    let heard = device.events.heard.lock().unwrap().clone();
+    let heard = judged();
     ensure!(
         matches!(
-            &heard[..],
+            &heard[2..],
             [
                 NodeEvent::PaneProof { pane_id, identity, .. },
                 NodeEvent::Refused { reason: unshown, .. },

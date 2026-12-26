@@ -407,8 +407,7 @@ pub fn run(env: &Env, command: Delivery) -> Result<(), String> {
     let command = with_wire_paths(command)?;
     let result = (|| {
         let mut credential = crate::workspace_cli::Credential::acquire(env)?;
-        let hint = env.pane_id.clone();
-        crate::workspace_cli::request_delivery(&mut credential, command, hint.as_deref())
+        crate::workspace_cli::request_delivery(&mut credential, command, env.caller_pane())
     })();
     print_answer(result)
 }
