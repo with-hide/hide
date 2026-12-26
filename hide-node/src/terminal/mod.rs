@@ -107,8 +107,8 @@ pub const KEYS_NOT_SENT: [&str; 3] = [
     "terminal.input_overflow",
 ];
 
-/// Seconds between a failed control attach and its next attempt, and between
-/// a pane's lost facts watch and its (`holder::watch`).
+/// Seconds between a failed control attach and its next attempt, and before
+/// each attempt to open a pane's lost facts watch again (`holder::watch`).
 const RETRY_SECONDS: [u64; 4] = [5, 10, 20, 30];
 /// How long a close waits for the attach children it ended to exit. Each
 /// one's reaper ends its child within about a second and a quarter (the

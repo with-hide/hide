@@ -44,7 +44,7 @@ The watch's own thread then opens it again after 5, 10, 20 and 30 s, the waits o
 | `unsupported_holder_version`, or a holder that sends no facts | no | The same holder answers the same |
 | `program_exited`, `terminated` | no | The pane is gone (below) |
 
-Before each attempt the pane's record is read (`holder_now`): a holder it says ended, or one confirmed gone, is not opened again, and a program that exited while no watch could hear it is told to the end watch as one the watch heard.
+Before each attempt the pane's record is read (`holder_now`): a holder it says ended, or one confirmed gone, is not opened again, and a program that exited by itself while no watch could hear it, by the same reading of the record a node's start makes (`exited_unasked`), is told to the end watch as one the watch heard.
 A start, a renewal or a close of the pane ends the wait at once, and with the node's `Holders` gone the next attempt is not made, so none outlives the pane or its node.
 A watch that ends because its pane's program exited (`program_exited`) forgets the pane and tells the engine's end watch (`Holders::watch_ends`), deduplicated with the screen connection so a pane whose screen is attached is still told once; a `terminated` close or a `Holders::terminate` forgets the pane without telling the end watch.
 

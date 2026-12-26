@@ -143,7 +143,6 @@ fn a_node_that_stopped_reading_follows_the_panes_whose_holders_live_again() {
     wait_diagnostic("pane_holder.watch_not_followed_again", |record| {
         record["pane_id"] == **killed && record["reason"] == "holder_ended"
     });
-    assert_eq!(*ended.lock().unwrap(), std::slice::from_ref(exits));
     let left = told.wait(killed, "its watch lost", lost);
     assert!(left.title.is_some(), "{left:?}");
     for pane in &panes {
@@ -159,4 +158,5 @@ fn a_node_that_stopped_reading_follows_the_panes_whose_holders_live_again() {
     node.holders()
         .terminate(node.owner(), &node.service, lives)
         .unwrap();
+    assert_eq!(*ended.lock().unwrap(), std::slice::from_ref(exits));
 }

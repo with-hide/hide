@@ -57,12 +57,13 @@ pub(super) enum HolderNow {
     Runs,
     /// The pane's program exited on its own while no watch heard it.
     ProgramExited,
-    /// It ended any other way, or the node that followed it is gone.
+    /// It ended any other way.
     Ended,
 }
 
-/// Reads [`HolderNow`] of a pane.
-type HolderRead = Box<dyn Fn(&str) -> HolderNow + Send + Sync>;
+/// Reads [`HolderNow`] of a pane; `None` once the node that follows it is
+/// gone.
+type HolderRead = Box<dyn Fn(&str) -> Option<HolderNow> + Send + Sync>;
 
 /// The watches of a node's holder panes, one entry per pane started, found
 /// running or found too old, so no more than the holders the node keeps.
@@ -127,7 +128,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Watches {
     pub(super) fn new(
         ends: Arc<Ends>,
-        holder: impl Fn(&str) -> HolderNow + Send + Sync + 'static,
+        holder: impl Fn(&str) -> Option<HolderNow> + Send + Sync + 'static,
     ) -> Self {
         Self {
             panes: Mutex::default(),
@@ -317,7 +318,15 @@ impl Watches {
             if !again || !self.wait_to_follow_again(pane, generation) {
                 return;
             }
-            let ended = match (self.holder)(pane) {
+            let Some(holder) = (self.holder)(pane) else {
+                return;
+            };
+            // Taken up only now, so a watch of the pane that began while its
+            // record was read is never replaced by this one.
+            if !self.take_up(pane, generation) {
+                return;
+            }
+            let ended = match holder {
                 HolderNow::Runs => continue,
                 HolderNow::ProgramExited => Ended::ProgramExited,
                 HolderNow::Ended => Ended::Told,
@@ -328,11 +337,25 @@ impl Watches {
         }
     }
 
-    /// Waits out the next of the waits before the pane's lost watch is
-    /// opened again. Answers whether this thread, whose watch is
-    /// `generation`, follows the pane again: not past the last wait, and not
-    /// once the pane was forgotten or a later watch of it began, which ends
-    /// the wait at once.
+    /// The thread of the pane's lost watch `generation` follows it again,
+    /// unless the pane was forgotten or a later watch of it began.
+    fn take_up(&self, pane: &str, generation: u64) -> bool {
+        let mut panes = locked(&self.panes);
+        let Some(watched) = panes
+            .get_mut(pane)
+            .filter(|watched| watched.generation == generation)
+        else {
+            return false;
+        };
+        watched.following = true;
+        watched.tries += 1;
+        true
+    }
+
+    /// Waits out the next of the waits before the pane's lost watch, of
+    /// `generation`, is opened again. Answers whether it may be: not past the
+    /// last wait, and not once the pane was forgotten or a later watch of it
+    /// began, which ends the wait at once.
     fn wait_to_follow_again(&self, pane: &str, generation: u64) -> bool {
         let of_pane = |panes: &BTreeMap<String, Watched>| {
             panes
@@ -349,19 +372,11 @@ impl Watches {
             not_followed_again(pane, "retries_exhausted");
             return false;
         };
-        let (mut panes, _) = self
-            .replaced
+        self.replaced
             .wait_timeout_while(panes, *wait, |panes| of_pane(panes).is_some())
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(watched) = panes
-            .get_mut(pane)
-            .filter(|watched| watched.generation == generation)
-        else {
-            return false;
-        };
-        watched.following = true;
-        watched.tries += 1;
-        true
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
+            .timed_out()
     }
 
     /// What the end of the pane's watch of `generation` means for the pane;
@@ -759,7 +774,7 @@ mod tests {
     /// its rules, and tells the sink nothing.
     #[test]
     fn an_earlier_watch_that_ends_late_leaves_the_next_watch_of_its_pane_alone() {
-        let watches = Watches::new(Arc::default(), |_| HolderNow::Runs);
+        let watches = Watches::new(Arc::default(), |_| Some(HolderNow::Runs));
         let told = Arc::new(Mutex::new(Vec::<String>::new()));
         watches.set_sink(Arc::new({
             let told = Arc::clone(&told);
@@ -940,7 +955,7 @@ mod tests {
             let ended = Arc::clone(&ended);
             move |pane: &str| locked(&ended).push(pane.to_owned())
         }));
-        let mut watches = Watches::new(ends, move |_| holder);
+        let mut watches = Watches::new(ends, move |_| Some(holder));
         watches.waits = [Duration::from_millis(1); RETRY_SECONDS.len()];
         watches.set_sink(told.sink());
         let generation = watches.begin("w1:p1").expect("a watch begins");
@@ -1016,34 +1031,62 @@ mod tests {
         }
     }
 
-    /// A pane forgotten, or started again, while its lost watch waits to be
-    /// opened again ends that wait at once: nothing of the wait outlives the
-    /// pane, and the start's watch is not held up by it.
+    /// A pane forgotten, renewed or started again while its lost watch waits
+    /// to be opened again ends that wait at once: nothing of the wait
+    /// outlives the pane, and the next watch is not held up by it.
     #[test]
-    fn a_pane_forgotten_or_started_again_ends_the_wait_of_its_lost_watch() {
-        let mut watches = Watches::new(Arc::default(), |_| HolderNow::Runs);
+    fn a_pane_forgotten_renewed_or_started_again_ends_the_wait_of_its_lost_watch() {
+        let mut watches = Watches::new(Arc::default(), |_| Some(HolderNow::Runs));
         watches.waits = [Duration::from_secs(60); RETRY_SECONDS.len()];
-        for forgets in [true, false] {
+        let next: [fn(&Watches); 3] = [
+            |watches| watches.retire("w1:p1"),
+            |watches| assert!(watches.begin("w1:p1").is_some(), "its start waits"),
+            |watches| watches.forget("w1:p1"),
+        ];
+        for next in next {
+            watches.forget("w1:p1");
             let told = Arc::new(Told::default());
             watches.set_sink(told.sink());
             let generation = watches.begin("w1:p1").expect("a watch begins");
             let folder = tempfile::tempdir().unwrap();
             let nobody = folder.path().join("h");
             thread::scope(|scope| {
-                let following = scope.spawn(|| watches.follow("w1:p1", &nobody, generation));
+                let (done, finished) = std::sync::mpsc::channel();
+                let watches = &watches;
+                scope.spawn(move || {
+                    watches.follow("w1:p1", &nobody, generation);
+                    let _ = done.send(());
+                });
                 told.wait("lost");
-                if forgets {
-                    watches.forget("w1:p1");
-                } else {
-                    assert!(watches.begin("w1:p1").is_some(), "its start waits");
-                }
-                let deadline = Instant::now() + Duration::from_secs(30);
-                while !following.is_finished() {
-                    assert!(Instant::now() < deadline, "the wait went on");
-                    thread::yield_now();
-                }
+                next(watches);
+                finished
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("the wait went on");
             });
         }
+    }
+
+    /// A watch of the pane that begins while the record is read before an
+    /// attempt is the pane's: the earlier thread opens nothing over it.
+    #[test]
+    fn a_watch_begun_while_the_record_is_read_is_not_replaced() {
+        let told = Arc::new(Told::default());
+        let fake = FakeHolder::start(vec![Opens::Breaks; 2], Arc::clone(&told));
+        let watches = Arc::new_cyclic(|own: &std::sync::Weak<Watches>| {
+            let own = own.clone();
+            let mut watches = Watches::new(Arc::default(), move |pane: &str| {
+                own.upgrade()?.begin(pane).expect("a start begins a watch");
+                Some(HolderNow::Runs)
+            });
+            watches.waits = [Duration::from_millis(1); RETRY_SECONDS.len()];
+            watches
+        });
+        watches.set_sink(told.sink());
+        let generation = watches.begin("w1:p1").expect("a watch begins");
+        watches.set_rules("w1:p1", None).unwrap();
+        watches.follow("w1:p1", &fake.socket, generation);
+        assert_eq!(told.said(), ["1", "lost"]);
+        assert_eq!(fake.given().len(), 1);
     }
 
     #[test]
@@ -1078,7 +1121,7 @@ mod tests {
             let told = Arc::clone(&told);
             move |pane: &str| locked(&told).push(pane.to_owned())
         }));
-        let watches = Watches::new(Arc::clone(&ends), |_| HolderNow::Runs);
+        let watches = Watches::new(Arc::clone(&ends), |_| Some(HolderNow::Runs));
 
         // Active watch ending with ProgramExited removes the pane and tells Ends once.
         ends.track("w1:p1");
