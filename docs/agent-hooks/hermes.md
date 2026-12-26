@@ -46,6 +46,8 @@ For at most a quarter of a second and that call after a move, Hide still takes t
 A gateway, a run for one question (`-q`, `-z`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing.
 
 A chat that opened before Hide was turned on for Hermes never loads the plugin, so its pane is given nothing until it is opened again.
+On a loaded machine Hermes can load the plugin in the chat well after the chat takes prompts (34 seconds, seen once): a prompt sent before that goes as typed, and the next one brings the guidance and the letters that waited, so they are late and never lost.
+A chat that ends or is killed says nothing; Hide sees that its program is no longer in front, so the word it left counts for nothing and the pane's row has no agent.
 A conversation the chat runs itself, with no gateway, is the pane's by the chat's own place under the pane's shell, and nothing of the above is asked for it.
 
 A conversation no pane shows gets nothing, and Hermes's log says once that Hide found no pane for it; it is asked again at its next event.
