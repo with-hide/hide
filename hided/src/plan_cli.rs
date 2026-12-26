@@ -263,6 +263,17 @@ fn refuse(reason: &str, next: &str) -> Result<(), String> {
     Err(reason.to_owned())
 }
 
+/// The pane whose record the summary goes in: the caller's own or, for one
+/// that names a conversation of an agent's shared process (ADR 0009), the pane
+/// the core found to show it.
+fn record_pane(own: Option<String>, names_conversation: bool, result: &Value) -> Option<String> {
+    own.or_else(|| {
+        names_conversation
+            .then(|| result["pane_id"].as_str().map(str::to_owned))
+            .flatten()
+    })
+}
+
 /// Writes the answer's summary into this pane's record, so the hook's next
 /// refusal and hint read it (D-30). A failed write is said on stderr and
 /// the command still answers: the next prompt writes the record again.
@@ -278,7 +289,11 @@ fn keep_context(result: &Value) {
     else {
         return;
     };
-    let Some(pane) = hide_agent_hooks::pane::from_env() else {
+    let Some(pane) = record_pane(
+        hide_agent_hooks::pane::from_env(),
+        hide_agent_hooks::pane::session().is_some(),
+        result,
+    ) else {
         return;
     };
     let written = hide_platform::host::home_dir()
@@ -360,6 +375,19 @@ mod tests {
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    /// A Hermes pane's `hide task` ran with no pane of its own and wrote no
+    /// record, so a plan put up or approved in the middle of a turn counted
+    /// only from the next prompt (real Hermes 1.1.1, 2026-12-27).
+    #[test]
+    fn a_conversations_plan_is_kept_for_the_pane_the_core_found() {
+        let answer = json!({"pane_id": "h3:p1"});
+        let own = Some("h1:p2".to_owned());
+        assert_eq!(record_pane(own.clone(), false, &answer), own);
+        assert_eq!(record_pane(None, true, &answer).as_deref(), Some("h3:p1"));
+        // A session in the background that belongs to no pane keeps none.
+        assert_eq!(record_pane(None, false, &answer), None);
     }
 
     #[test]
