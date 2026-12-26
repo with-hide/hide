@@ -1718,19 +1718,29 @@ fn memory_text(
                     }
                     _ => "Said in:".to_owned(),
                 });
-                lines.extend(rows.iter().map(|row| {
+                for row in rows {
                     let at = row["at_unix_ms"].as_u64().unwrap_or_default();
-                    format!(
-                        "  {} by {} · hide session read {} --at {at}",
+                    let open = if row["opens"] == true {
+                        format!(
+                            " · hide session read {} --at {at}",
+                            text(&row["session_id"])
+                        )
+                    } else {
+                        String::new()
+                    };
+                    lines.push(format!(
+                        "  {} by {}{open}",
                         hide_core::automations::local_minute(at, zone),
                         if row["operator"] == true {
                             "the operator"
                         } else {
                             "an agent"
                         },
-                        text(&row["session_id"]),
-                    )
-                }));
+                    ));
+                    if let Some(words) = row["words"].as_str() {
+                        lines.push(format!("    \"{words}\""));
+                    }
+                }
             }
             let hold = &result["hold"];
             if hold.is_object() {
@@ -5417,7 +5427,8 @@ mod tests {
         assert!(dated(1_796_893_200_000, 1_796_893_200_000).starts_with(
             "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
         ));
-        // Where it was said, with the command that opens those words.
+        // Where it was said, with the words Memory kept and the command
+        // that opens them while the session is there.
         let said = memory_text(
             &MemoryCommand::Show {
                 number: 4,
@@ -5427,15 +5438,15 @@ mod tests {
                 "card": "m4", "title": "Merge", "kind": "rule", "state": "active",
                 "body": "Merge on green.", "sources": 5, "operator_sources": 4,
                 "said_in": {"sessions": 3, "newest": [
-                    {"agent": "claude", "session_id": "s-2", "at_unix_ms": 1_797_445_800_000_u64, "operator": true},
-                    {"agent": "codex", "session_id": "s-1", "at_unix_ms": 1_796_893_200_000_u64, "operator": false},
+                    {"agent": "claude", "session_id": "s-2", "at_unix_ms": 1_797_445_800_000_u64, "operator": true, "words": "Merge it when it is green.", "opens": true},
+                    {"agent": "codex", "session_id": "s-1", "at_unix_ms": 1_796_893_200_000_u64, "operator": true, "words": "Only this one.", "opens": false},
                 ]},
             }),
             &jiff::tz::TimeZone::UTC,
         );
         assert!(
             said.ends_with(
-                "Merge on green.\nSaid in (2 of its 3 sessions):\n  2026-12-16 18:30 by the operator · hide session read s-2 --at 1797445800000\n  2026-12-10 09:00 by an agent · hide session read s-1 --at 1796893200000\n"
+                "Merge on green.\nSaid in (2 of its 3 sessions):\n  2026-12-16 18:30 by the operator · hide session read s-2 --at 1797445800000\n    \"Merge it when it is green.\"\n  2026-12-10 09:00 by the operator\n    \"Only this one.\"\n"
             ),
             "{said}"
         );

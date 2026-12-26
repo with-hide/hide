@@ -167,8 +167,8 @@ pub(super) fn apply(
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         transaction.execute(
-            "INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words) \
-             SELECT ?1,?2,provider,session_id,event_offset,content_hash,available,human,at_ms,words FROM memory_sources WHERE item_id=?3 AND revision=?4",
+            "INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words,quote) \
+             SELECT ?1,?2,provider,session_id,event_offset,content_hash,available,human,at_ms,words,quote FROM memory_sources WHERE item_id=?3 AND revision=?4",
             params![keep, keep_revision, card, revision],
         )?;
         for source in sources {
@@ -355,10 +355,23 @@ mod tests {
             "Reply in Korean",
             999 * DAY,
         );
+        store
+            .connection
+            .execute(
+                "UPDATE memory_sources SET quote='한국어로 답해' WHERE session_id='s2'",
+                [],
+            )
+            .unwrap();
         let summary = merge(&mut store, "m1", keep, absorbed);
         assert_eq!(summary.merged, [keep]);
         assert_eq!(state(&store, absorbed), "superseded");
         assert_eq!(human_sessions(&store, keep), 2);
+        let kept = store.detail("p", &id_of(&store, keep)).unwrap().sources;
+        assert!(
+            kept.iter()
+                .any(|source| source.quote.as_deref() == Some("한국어로 답해")),
+            "the folded card's words come with its source"
+        );
         // A source the kept card gets after the merge stays through a split.
         said_again(
             &mut store,
