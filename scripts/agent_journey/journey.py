@@ -38,8 +38,8 @@ ATTACH_SECONDS = 30
 LIMIT_OFFER_LINES = 30
 LIMIT_OFFER_SECONDS = 10
 TURN_POLL_SECONDS = 1
-# One read's cap, and how long a read that met the agent writing is made
-# again: the exit code `journey_conversation` gives that refusal alone
+# The cap of a read of the session, made again within it when it met the
+# agent writing: the exit code `journey_conversation` gives that refusal alone
 # (`ReadRefusal::InMotion`, hide-session/examples/journey_conversation.rs).
 READ_SECONDS = 15
 MET_WRITING = 75
@@ -431,8 +431,9 @@ class Journey:
 
     def conversation(self):
         """The whole conversation of the native session, as Hide's reader reads
-        it. A read that met the agent writing is made again for READ_SECONDS,
-        as the product makes it again; any other refusal is the answer. Run
+        it. A read that met the agent writing is made again within
+        READ_SECONDS, as Hide's Fork makes its own again, and the running step
+        keeps how often and for how long; any other refusal is the answer. Run
         51603627403 failed a healthy agy's composer cell on one such read."""
         reference = self.reference or {}
         kind = reference.get("kind") or "id"
@@ -440,15 +441,27 @@ class Journey:
         if not value:
             return {"error": "Herdr reported no native session reference"}
         account = [self.profile["reader"]] if self.profile else []
-        end = time.monotonic() + READ_SECONDS
+        start = time.monotonic()
+        end, met, code = start + READ_SECONDS, 0, None
         while True:
-            code, out, err = self.runtime.owner.run(
-                [str(self.reader), str(self.sessions), self.kind, kind, value, str(self.checkout), *account],
-                env={**self.runtime.env}, check=False, seconds=READ_SECONDS)
-            if code != MET_WRITING or time.monotonic() > end:
+            try:
+                code, out, err = self.runtime.owner.run(
+                    [str(self.reader), str(self.sessions), self.kind, kind, value, str(self.checkout), *account],
+                    env={**self.runtime.env}, check=False, seconds=READ_SECONDS, deadline=end)
+            except ProcessError:
+                # The bound cut a read made again: what the read before it met stands.
+                if code is None or time.monotonic() < end:
+                    raise
+                break
+            if code != MET_WRITING:
+                break
+            met += 1
+            if time.monotonic() + TURN_POLL_SECONDS >= end:
                 break
             if self.runtime.owner.cancelled.wait(TURN_POLL_SECONDS):
                 raise Cancelled("run_cancelled")
+        if met:
+            self.keep_met_writing(met, time.monotonic() - start, unread=code == MET_WRITING)
         if code:
             reason = err.strip()[:300] or f"reader exit {code}"
             return {"error": reason + (f" (on every read for {READ_SECONDS} s)" if code == MET_WRITING else "")}
@@ -468,6 +481,17 @@ class Journey:
         # one reported in the pane, as a fork's is.
         return {"session": (self.session or value) if kind == "path" else value, "path": answer["path"],
                 "events": answer["events"]}
+
+    def keep_met_writing(self, reads, seconds, unread):
+        """Adds to the running step how many of its reads met the agent
+        writing, the seconds those conversations took and how many stayed
+        unread, so a reader that is often in motion shows in the report of a
+        cell that passed."""
+        kept = (self.running[0] if self.running else self.record).setdefault(
+            "met_writing", {"reads": 0, "seconds": 0.0, "unread": 0})
+        kept["reads"] += reads
+        kept["seconds"] = round(kept["seconds"] + seconds, 1)
+        kept["unread"] += unread
 
     def wait_turn(self, since, value, after=lambda events: 0, seconds=TURN_SECONDS, trace=None):
         """Until the turn ended (cells.turn_verdict): Hide's reader has the

@@ -19,7 +19,7 @@
 
 use std::path::Path;
 
-use hide_session::{ReadRefusal, SessionError};
+use hide_session::ReadRefusal;
 
 /// The pages one read takes before the answer is refused as too long; a
 /// journey session holds a few short turns.
@@ -62,14 +62,6 @@ fn main() {
                 ReadRefusal::Refused(_) => 1,
             });
         }
-    }
-}
-
-/// `error` as the refusal it is, a final one naming the step that failed.
-fn refused(step: &str, error: SessionError) -> ReadRefusal {
-    match error {
-        SessionError::InMotion(reason) => ReadRefusal::InMotion(reason),
-        error => ReadRefusal::Refused(format!("{step}: {error}")),
     }
 }
 
@@ -121,9 +113,12 @@ fn read(
         "path" => hide_session::SessionIdentity::path(reference),
         _ => return Err("reference_kind_unknown".into()),
     };
-    let path = hide_session::SessionLocator::new(accounts)
-        .locate("journey", agent, Some(&identity), Some(cwd))
-        .map_err(|error| refused("session_locate_failed", error))?;
+    let path = hide_session::SessionLocator::new(accounts).locate(
+        "journey",
+        agent,
+        Some(&identity),
+        Some(cwd),
+    )?;
     let id = match &identity {
         hide_session::SessionIdentity::Id(id) => id.clone(),
         // The id the file itself names, as Hide's own reads prove it in the
@@ -147,7 +142,7 @@ fn read(
     for _ in 0..MAX_PAGES {
         let page = hide_session::read_session_file(accounts, agent, &path, Some(&scope), || {
             hide_session::read_conversation(home, agent, &path, &scope, checkpoint.take())
-                .map_err(|error| refused("session_conversation_read_failed", error))
+                .map_err(ReadRefusal::from)
         })?;
         events.extend(page.events.into_iter().map(
             |event| serde_json::json!({"role": event.role, "kind": event.kind, "text": event.text, "at": event.at_unix_ms}),

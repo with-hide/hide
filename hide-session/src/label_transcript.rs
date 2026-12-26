@@ -608,25 +608,6 @@ fn fold_tools(
     (Some(tools), ended)
 }
 
-/// Why a session could not be located, by its cause, so a session the
-/// reader cannot confirm says in the log which step refused it: no folder
-/// to look in, a kind the locator does not read, a proof the session's
-/// records refused, or a file operation that failed (named, without the
-/// path or the system's words).
-fn location_refusal(error: SessionError) -> ReadRefusal {
-    match error {
-        SessionError::SessionFileMissing => "session_file_missing".into(),
-        SessionError::Capacity { resource, limit } => {
-            format!("session_capacity:{resource}:{limit}").into()
-        }
-        SessionError::InMotion(reason) => ReadRefusal::InMotion(reason),
-        SessionError::CwdUnavailable => "session_cwd_unavailable".into(),
-        SessionError::UnsupportedSessionKind => "session_kind_unsupported".into(),
-        SessionError::Checkpoint(reason) => reason.into(),
-        SessionError::Io { operation, .. } => format!("session_{operation}_failed").into(),
-    }
-}
-
 /// Shared location and native ownership proof for conversation and activity
 /// readers. Neither reader may use cwd as ownership evidence or leave the
 /// provider's transcript root through a reported path or a link.
@@ -648,9 +629,7 @@ pub(crate) fn locate_confirmed(
     if reference_kind == "id" && !is_session_id(reference_value) {
         return Err("label_session_id_invalid".into());
     }
-    let located = SessionLocator::new(accounts)
-        .locate("label", agent, Some(&identity), cwd)
-        .map_err(location_refusal)?;
+    let located = SessionLocator::new(accounts).locate("label", agent, Some(&identity), cwd)?;
     let path = inside_agent_root(accounts, agent, &located)?;
     let reported_id = (reference_kind == "id").then_some(reference_value);
     let confirmed = crate::confirm_session_file(accounts, agent, &path, reported_id, cwd)
@@ -812,7 +791,7 @@ mod tests {
                 source: anyhow::anyhow!("permission denied for /home/me"),
             },
         ]
-        .map(|error| location_refusal(error).reason().to_owned());
+        .map(|error| ReadRefusal::from(error).reason().to_owned());
         assert_eq!(
             reasons,
             [
