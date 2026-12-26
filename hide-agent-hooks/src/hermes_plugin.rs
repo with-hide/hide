@@ -76,8 +76,8 @@ mod tests {
             Some(format!("# {SOURCE_NAME}@{VERSION} sha256={pinned}").as_str())
         );
         assert!(module.contains(&format!("\nVERSION = {VERSION}\n")));
-        let state = std::path::Path::new("/state");
-        let device = crate::route::HookTarget::new(helper, state)
+        let state = std::env::temp_dir();
+        let device = crate::route::HookTarget::new(helper, &state)
             .unwrap()
             .of_install("root:/device")
             .unwrap();
