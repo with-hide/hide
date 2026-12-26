@@ -141,6 +141,8 @@ export type OwnVoice = {
   cancel(): void;
   closeTalk(): void;
   hide(): void;
+  /** A box that dictates took the keyboard: what a press will need gets ready. */
+  warm(): void;
 };
 
 let link: VoiceLink | null = null;
@@ -255,8 +257,9 @@ export function prewarmLiveSpeech(): void {
  * sessions and repeated calls.
  */
 export function prewarmVoice(): void {
+  if (own) return own.warm();
   prewarmLiveSpeech();
-  if (!own) link?.events.voiceModelWarm();
+  link?.events.voiceModelWarm();
 }
 
 function startLive(sessionId: string): void {

@@ -8,6 +8,12 @@
 // still change (`tentative`). It says nothing at a pause: a talk turn ends after `PAUSE_MS` with no new word, the
 // engine's end of utterance. And it keeps listening while the phone reads aloud: what it heard of the reading is cut from
 // the front of the turn (`echoWords`) by talk's own echo test, and the person's first words stop the reading.
+//
+// A dictation is heard twice where it can be: the phone's recognizer writes the words while the person speaks, and the
+// open computer's engine (`Computer`), which hears the same sound, writes the ones that go in the box. ✓ waits
+// `COMPUTER_WAIT_MS` for the computer's while the phone has words of its own; a computer that is off, busy, without its
+// model or late leaves the phone's. A phone that cannot do both at once, or whose recognizer cannot run, gives the
+// microphone to the computer alone, and the words then come phrase by phrase.
 
 import { useShellStore } from "../store";
 import { LEVELS, setOwnVoice, talkHooksNow, useVoiceStore, type VoiceLineKind, type VoiceMode, type VoiceSession, type VoiceState } from "./dictation";
@@ -16,16 +22,44 @@ import { LEVELS, setOwnVoice, talkHooksNow, useVoiceStore, type VoiceLineKind, t
 export type RecognizerEvent =
   | { kind: "heard"; session: string; text: string }
   | { kind: "level"; session: string; level: number }
+  /** The microphone's sound for the computer, 16 kHz mono 16-bit samples; `last` once, as the microphone closed on a stop. */
+  | { kind: "sound"; session: string; bytes: Uint8Array; last: boolean }
+  /** The recognizer gave up beside a computer that hears: the sound goes on without its words. */
+  | { kind: "wordless"; session: string; reason: string }
   | { kind: "ended"; session: string; reason: string; text: string };
+
+/**
+ * Who hears a session's microphone: the phone's recognizer (`phone`), the computer too (`both`), or the computer alone
+ * (`computer`).
+ */
+export type Hears = "phone" | "both" | "computer";
 
 /** The device's recognizer (`HideSpeech` in the phone app, `appBridge.ts`); a test's stand-in. Rejections carry a code. */
 export type Recognizer = {
   /** Which phone's: its settings are named in the lines under the box. */
   system: "ios" | "android";
-  start(session: string, language: string, talk: boolean): Promise<{ onDevice: boolean }>;
+  /** Whether one microphone feeds this phone's recognizer for `language` and the computer at once. */
+  both(language: string): Promise<boolean>;
+  start(session: string, language: string, talk: boolean, hears: Hears): Promise<{ onDevice: boolean }>;
   stop(session: string): Promise<string>;
   cancel(session: string): Promise<void>;
   listen(callback: (event: RecognizerEvent) => void): () => void;
+};
+
+/** What the computer's engine tells of a session: it took it, a phrase, its last words, or why it hears no more. */
+export type ComputerEvent = { kind: "started" } | { kind: "phrase"; index: number; text: string } | { kind: "final"; text: string } | { kind: "failed"; reason: string };
+
+/** The open computer's engine (`computerVoice.ts` in the phone app). Each session ends with one `final` or `failed`, or a cancel. */
+export type Computer = {
+  /** Whether the computer is connected and turns a phone's sound into text. */
+  ready(): boolean;
+  /** Has it load its model ahead of a press. */
+  warm(): void;
+  begin(session: string, tell: (event: ComputerEvent) => void): void;
+  sound(session: string, bytes: Uint8Array): void;
+  /** Every sound was given: its last words are wanted. */
+  stop(session: string): void;
+  cancel(session: string): void;
 };
 
 /** Which phone's recognizer listens here, for the lines that name its settings; null without one. */
@@ -37,6 +71,14 @@ export function ownVoiceSystem(): Recognizer["system"] | null {
 export const PAUSE_MS = 1200;
 /** One recording at most, as the engine's. */
 export const CAP_MS = 120_000;
+/** How long ✓ waits for the computer's words while the phone has its own: over an LTE link they came 0.6 to 1.3 s after it. */
+export const COMPUTER_WAIT_MS = 1500;
+/** How long it waits where the phone has none: a processor without a GPU is slower than that, and its words are the only ones. */
+export const COMPUTER_ALONE_WAIT_MS = 15_000;
+/** How long a press waits for the computer to take the session before a phone that cannot do both keeps the microphone. */
+export const COMPUTER_TAKES_MS = 1000;
+/** The codes of a phone's recognizer that cannot run, where the computer can hear alone. */
+const WORDLESS = new Set(["recognition_denied", "unavailable", "offline"]);
 
 /** The line each of the recognizer's codes leaves under the box; none for one the person cannot act on (said in the log). */
 const LINES: Record<string, VoiceLineKind | null> = {
@@ -57,6 +99,14 @@ const log = (message: string) => useShellStore.getState().noteDiagnostic(`voice:
 const words = (text: string) => text.split(/\s+/u).filter(Boolean);
 
 let recognizer: Recognizer | null = null;
+let computer: Computer | null = null;
+/**
+ * The dictation's two hearers: the phone's own words so far, and the computer's place in it, `asked` until it takes the
+ * session, with its phrases and, last, its whole text. A recognizer that gave up on the way (`wordless`) left the start of
+ * what was said, which stands only if the computer has nothing. `settle` wakes a ✓ or a start that waits on the computer.
+ */
+type Hearing = { id: string; phone: string; wordless: boolean; alone: boolean; computer: "asked" | "hears" | "done" | "gone"; phrases: string[]; final: string; settle: () => void };
+let hearing: Hearing | null = null;
 let language: () => string = () => "en-US";
 /** This talk turn: how many words at the front of its transcript were the reading heard back, and whether the person spoke. */
 let turn = { echoWords: 0, person: false };
@@ -65,18 +115,19 @@ let capTimer: number | undefined;
 let filledCount = 0;
 
 /**
- * Puts recognizer `next` in the engine's place, recognizing in the language `speaks` names now (`ko-KR`); answers the way to
- * take it back.
+ * Puts recognizer `next` in the engine's place, recognizing in the language `speaks` names now (`ko-KR`), with the computer
+ * `beside` hearing its dictations too; answers the way to take it back.
  */
-export function installOwnVoice(next: Recognizer, speaks: () => string): () => void {
+export function installOwnVoice(next: Recognizer, speaks: () => string, beside: Computer | null = null): () => void {
   recognizer = next;
+  computer = beside;
   language = speaks;
   const unlisten = next.listen(heardEvent);
-  setOwnVoice({ press, stop, stopTurn, cancel, closeTalk, hide });
+  setOwnVoice({ press, stop, stopTurn, cancel, closeTalk, hide, warm: () => computer?.warm() });
   return () => {
     unlisten();
     setOwnVoice(null);
-    if (recognizer === next) recognizer = null;
+    if (recognizer === next) recognizer = computer = null;
   };
 }
 
@@ -109,8 +160,18 @@ async function start(box: string, mode: VoiceMode, next = false): Promise<void> 
   set({ session: { id, box, mode, phase: "opening", phrases: [], startedAt: Date.now() }, ...(next ? {} : { line: null, filled: null, levels: QUIET }) });
   let onDevice: boolean;
   try {
+    const hears = mode === "dictate" ? await hearersOf(id, own) : "phone";
+    // Ended while the computer was asked.
+    if (state().session?.id !== id) return;
     // The microphone and recognition are asked here, on the first press, by the system's own prompts.
-    ({ onDevice } = await own.start(id, language(), mode === "talk"));
+    ({ onDevice } = await own.start(id, language(), mode === "talk", hears).catch((error: unknown) => {
+      // The phone's own recognition cannot run, but the computer hears: it takes the microphone alone.
+      const now = hearing;
+      if (hears !== "both" || !WORDLESS.has(codeOf(error)) || now?.id !== id || now.computer === "gone") throw error;
+      log(`recognizer did not start, the computer hears alone: ${codeOf(error)}`);
+      now.alone = true;
+      return own.start(id, language(), false, "computer");
+    }));
   } catch (error) {
     if (state().session?.id !== id) return;
     const code = codeOf(error);
@@ -129,6 +190,86 @@ async function start(box: string, mode: VoiceMode, next = false): Promise<void> 
   set({ session: { ...current, phase: "listening", startedAt: Date.now() }, ...(onDevice ? {} : { line: { box, kind: "off_device" as const } }) });
   window.clearTimeout(capTimer);
   capTimer = window.setTimeout(() => capped(id), CAP_MS);
+  // The computer that was to hear alone went while the microphone opened.
+  if (hearing) unheard(hearing, null);
+}
+
+/**
+ * Who hears dictation `id`: the computer is asked at once, so the sound finds it taken, beside the phone's recognizer where
+ * one microphone feeds both, else alone once it took the session, since the phone would then write nothing.
+ */
+async function hearersOf(id: string, own: Recognizer): Promise<Hears> {
+  if (!computer?.ready()) return "phone";
+  const now: Hearing = { id, phone: "", wordless: false, alone: false, computer: "asked", phrases: [], final: "", settle: () => undefined };
+  hearing = now;
+  computer.begin(id, (event) => computerTold(now, event));
+  if (await own.both(language())) return "both";
+  await settled(now, COMPUTER_TAKES_MS, () => now.computer !== "asked");
+  if (now.computer === "hears") {
+    now.alone = true;
+    return "computer";
+  }
+  letComputerGo();
+  return "phone";
+}
+
+/** Whether the phone's own words are the whole of what was said, so they can stand in for the computer's. */
+const hasOwnWords = (now: Hearing) => now.phone !== "" && !now.wordless;
+
+function computerTold(now: Hearing, event: ComputerEvent): void {
+  if (hearing !== now) return;
+  switch (event.kind) {
+    case "started":
+      now.computer = "hears";
+      break;
+    case "phrase": {
+      now.phrases[event.index] = event.text;
+      const current = state().session;
+      // The phone's own words are ahead of these: the computer's phrases show only where it has none.
+      if (current?.id === now.id && !hasOwnWords(now)) set({ session: { ...current, phrases: now.phrases.filter(Boolean), tentative: false } });
+      break;
+    }
+    case "final":
+      now.computer = "done";
+      now.final = event.text.trim();
+      break;
+    case "failed":
+      log(`computer stopped hearing: ${event.reason}`);
+      now.computer = "gone";
+      unheard(now, null);
+      break;
+  }
+  now.settle();
+}
+
+/** Nobody hears any more, the computer gone and the phone writing nothing: what was heard fills the box, and the line says why. */
+function unheard(now: Hearing, reason: string | null): void {
+  const current = state().session;
+  if (current?.id !== now.id || current.phase !== "listening" || now.computer !== "gone" || !(now.alone || now.wordless)) return;
+  void recognizer?.cancel(now.id).catch(() => undefined);
+  fill(current.box, now.phrases.filter(Boolean).join(" ") || now.phone, (reason && LINES[reason]) || "unfinished");
+}
+
+/** Resolves once `is` holds, asked again at each thing a hearer tells, or after `ms`; whether it held. */
+function settled(now: Hearing, ms: number, is: () => boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    const finish = () => {
+      window.clearTimeout(timer);
+      now.settle = () => undefined;
+      resolve(is());
+    };
+    const timer = window.setTimeout(finish, ms);
+    now.settle = () => void (is() && finish());
+    now.settle();
+  });
+}
+
+/** The computer hears this dictation no more, and what it still answers changes nothing. */
+function letComputerGo(): void {
+  const now = hearing;
+  hearing = null;
+  if (now && (now.computer === "asked" || now.computer === "hears")) computer?.cancel(now.id);
+  now?.settle();
 }
 
 function codeOf(error: unknown): string {
@@ -146,6 +287,16 @@ function heardEvent(event: RecognizerEvent): void {
       return;
     case "heard":
       return heard(current, event.text);
+    case "sound":
+      if (event.bytes.length > 0) computer?.sound(event.session, event.bytes);
+      if (event.last) computer?.stop(event.session);
+      return;
+    case "wordless":
+      log(`recognizer gave up, the computer hears on: ${event.reason}`);
+      if (!hearing) return;
+      hearing.wordless = true;
+      unheard(hearing, event.reason);
+      return;
     case "ended":
       return endedByItself(current, event.reason, event.text);
   }
@@ -154,7 +305,9 @@ function heardEvent(event: RecognizerEvent): void {
 function heard(current: VoiceSession, text: string): void {
   if (current.phase !== "listening") return;
   if (current.mode === "dictate") {
-    if (text.trim()) set({ session: { ...current, phrases: [text.trim()], tentative: true } });
+    if (!text.trim()) return;
+    if (hearing) hearing.phone = text.trim();
+    set({ session: { ...current, phrases: [text.trim()], tentative: true } });
     return;
   }
   const all = words(text);
@@ -200,15 +353,33 @@ function stop(): void {
 async function finishDictation(current: VoiceSession, line: VoiceLineKind | null): Promise<void> {
   set({ session: { ...current, phase: "finishing" } });
   clearTimers();
-  let text: string;
-  try {
-    text = (await recognizer!.stop(current.id)).trim();
-  } catch (error) {
-    log(`no last words: ${codeOf(error)}`);
-    text = "";
+  const now = hearing;
+  const from = Date.now();
+  const phone = recognizer!.stop(current.id).then(
+    (text) => {
+      if (now && text.trim()) now.phone = text.trim();
+      return text.trim();
+    },
+    (error: unknown) => {
+      log(`no last words: ${codeOf(error)}`);
+      return "";
+    },
+  );
+  let text = "";
+  if (now) {
+    const over = () => now.computer === "done" || now.computer === "gone";
+    // While the phone has words of its own the wait is short; without them the computer's are the only ones.
+    let came = await settled(now, COMPUTER_WAIT_MS, over);
+    if (!came && !hasOwnWords(now)) came = await settled(now, COMPUTER_ALONE_WAIT_MS - COMPUTER_WAIT_MS, over);
+    if (state().session?.id !== current.id) return;
+    if (now.final) log(`computer's words ${Date.now() - from} ms after the stop`);
+    else if (!came) log("the computer was late");
+    // The phone's last words are waited for only where they were not given the computer's time already.
+    text = now.final || (came ? "" : now.phone);
   }
+  text ||= (await phone) || now?.phone || (state().session?.phrases ?? []).join(" ");
   if (state().session?.id !== current.id) return;
-  fill(current.box, text || current.phrases.join(" "), line);
+  fill(current.box, text, line ?? (text || !now ? null : "unfinished"));
 }
 
 /** The words go into box `box` once (`filled`), unsent, and the session ends. */
@@ -291,6 +462,7 @@ function clearTimers(): void {
 function end(tell = true): void {
   const ended = state().session;
   clearTimers();
+  letComputerGo();
   if (ended !== null) set({ session: null, levels: QUIET });
   if (tell && ended?.mode === "talk") talkHooksNow()?.ended(ended.box);
 }

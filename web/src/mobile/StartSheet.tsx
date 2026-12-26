@@ -87,6 +87,7 @@ function StartForm({ field }: { field: RefObject<HTMLTextAreaElement | null> }) 
               bare
               rows={4}
               value={sheet.text}
+              onFocus={dictation?.warm}
               onChange={(event) => {
                 dictation?.typed();
                 editStartSheet({ text: event.target.value });

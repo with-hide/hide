@@ -65,6 +65,7 @@ import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPus
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, botWay, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
+import { bindComputerVoice, computerVoiceConnected, computerVoiceLost, onVoiceFrame } from "./computerVoice";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
 import { answered, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
@@ -289,6 +290,7 @@ function felt(message: PhoneMessage): boolean {
   }
 }
 bindUploads(send);
+bindComputerVoice((message) => send(message, false));
 bindBotThreads(send, () => newRequestId(), tapFelt);
 bindBoxes(keptBy, (requestId) => { notKept(requestId, agentWay); notKept(requestId, botWay); });
 followBars();
@@ -412,6 +414,7 @@ function connect(): void {
       // Something from before this connection stands: the answer says when all of it has been said anew or is gone.
       if (usePhone.getState().unheard.length > 0) send({ type: "ping", id: FIRST_LISTS_PING });
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
+      computerVoiceConnected(frame.dictation === true);
       if (frame.attachments === true) uploadsConnected();
       else dropFiles();
       reopenDetail();
@@ -439,6 +442,10 @@ function connect(): void {
     if (frame.type === "queue_result") {
       // Handed to the core, the next `queue` frame shows what it did; refused, nothing moved and the line says why.
       if (!frame.ok) patch({ inputError: inputFailure(frame.reason) });
+      return;
+    }
+    if (frame.type === "voice_started" || frame.type === "voice_taken" || frame.type === "voice_phrase" || frame.type === "voice_final" || frame.type === "voice_error") {
+      onVoiceFrame(frame);
       return;
     }
     if (frame.type === "attach_ack") {
@@ -534,6 +541,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   failPendingSleep();
   failLoadingLook();
   uploadsLost(null);
+  computerVoiceLost();
   answerWaiting();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });

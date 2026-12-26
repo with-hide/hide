@@ -4,11 +4,11 @@
 // run here as they do in the app.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hideVoice, pressVoice, releaseVoiceBox, stopVoice, cancelVoice, useVoiceStore } from "./dictation";
-import { CAP_MS, installOwnVoice, PAUSE_MS, recognitionLanguage, type Recognizer, type RecognizerEvent } from "./onDevice";
+import { CAP_MS, COMPUTER_ALONE_WAIT_MS, COMPUTER_TAKES_MS, COMPUTER_WAIT_MS, installOwnVoice, PAUSE_MS, recognitionLanguage, type Computer, type ComputerEvent, type Recognizer, type RecognizerEvent } from "./onDevice";
 import { configureSpeech, type SpeechHost } from "./speech";
 import { endTalk, openTalkPort, startTalk, talkAnswered, talkPhase, useTalkStore } from "./talk";
 
-type Call = { kind: "start" | "stop" | "cancel"; session: string; language?: string; talk?: boolean };
+type Call = { kind: "start" | "stop" | "cancel"; session: string; language?: string; talk?: boolean; hears?: string };
 let calls: Call[];
 let emit: (event: RecognizerEvent) => void;
 /** How the next start answers: on the phone, or refused with a code. */
@@ -19,10 +19,14 @@ let posted: string[];
 let uninstall: () => void;
 let closePort: () => void;
 
+/** Whether the phone feeds one microphone to its recognizer and the computer. */
+let both: boolean;
+
 const recognizer: Recognizer = {
   system: "ios",
-  start: async (session, language, talk) => {
-    calls.push({ kind: "start", session, language, talk });
+  both: async () => both,
+  start: async (session, language, talk, hears) => {
+    calls.push({ kind: "start", session, language, talk, hears });
     if ("refuse" in starts) throw Object.assign(new Error(starts.refuse), { code: starts.refuse });
     return starts;
   },
@@ -62,6 +66,7 @@ beforeEach(() => {
   calls = [];
   posted = [];
   starts = { onDevice: true };
+  both = true;
   last = "";
   Object.assign(voice, { queue: [], cancelled: 0 });
   useVoiceStore.setState({ session: null, line: null, filled: null });
@@ -86,7 +91,7 @@ describe("dictation with the phone's recognizer", () => {
     pressVoice("room");
     expect(session()?.phase).toBe("opening");
     await flush();
-    expect(calls).toEqual([{ kind: "start", session: session()!.id, language: "ko-KR", talk: false }]);
+    expect(calls).toEqual([{ kind: "start", session: session()!.id, language: "ko-KR", talk: false, hears: "phone" }]);
     expect(session()?.phase).toBe("listening");
     heard("지금 리뷰");
     expect(session()).toMatchObject({ phrases: ["지금 리뷰"], tentative: true });
@@ -270,5 +275,155 @@ describe("the recognizer's language", () => {
     expect(recognitionLanguage("en", ["ko-KR"])).toBe("en-US");
     expect(recognitionLanguage("ja", [])).toBe("ja-JP");
     expect(recognitionLanguage("zh-CN", ["zh-TW"])).toBe("zh-CN");
+  });
+});
+
+describe("dictation the open computer hears too", () => {
+  /** What the computer was asked, in order, and the way it answers. */
+  let asked: string[];
+  let sounds: number;
+  let ready: boolean;
+  let answer: (event: ComputerEvent) => void;
+  const computer: Computer = {
+    ready: () => ready,
+    warm: () => void asked.push("warm"),
+    begin: (_id, tell) => {
+      asked.push("begin");
+      answer = tell;
+    },
+    sound: (_id, bytes) => void (sounds += bytes.length),
+    stop: () => void asked.push("stop"),
+    cancel: () => void asked.push("cancel"),
+  };
+  const filled = () => useVoiceStore.getState().filled;
+  const sound = (bytes: number, last = false) => emit({ kind: "sound", session: session()!.id, bytes: new Uint8Array(bytes), last });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    asked = [];
+    sounds = 0;
+    ready = true;
+    uninstall();
+    uninstall = installOwnVoice(recognizer, () => "ko-KR", computer);
+  });
+
+  /** A dictation both hear, whose phone wrote `words`. */
+  async function said(words: string): Promise<void> {
+    pressVoice("room");
+    await flush();
+    answer({ kind: "started" });
+    if (words) heard(words);
+    sound(8_000);
+  }
+
+  it("shows the phone's words while speaking, and fills the box with the computer's on ✓", async () => {
+    await said("피아 올리기 전에");
+    expect(calls[0]).toMatchObject({ hears: "both" });
+    // A phrase of the computer's comes behind the phone's own words, which stay.
+    answer({ kind: "phrase", index: 0, text: "PR 올리기" });
+    expect(session()!.phrases).toEqual(["피아 올리기 전에"]);
+    last = "피아 올리기 전에 확인해 줘";
+    stopVoice();
+    sound(100, true);
+    expect(asked).toEqual(["begin", "stop"]);
+    expect(sounds).toBe(8_100);
+    await vi.advanceTimersByTimeAsync(COMPUTER_WAIT_MS - 100);
+    expect(filled()).toBeNull();
+    answer({ kind: "final", text: "PR 올리기 전에 확인해 줘" });
+    await flush();
+    expect(filled()).toMatchObject({ box: "room", text: "PR 올리기 전에 확인해 줘" });
+    expect(line()).toBeNull();
+    expect(asked).not.toContain("cancel");
+  });
+
+  it("keeps the phone's last words when the computer is late, and drops what it still answers", async () => {
+    await said("하나 둘");
+    last = "하나 둘 셋";
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(COMPUTER_WAIT_MS);
+    expect(filled()).toMatchObject({ text: "하나 둘 셋" });
+    expect(asked).toEqual(["begin", "cancel"]);
+    answer({ kind: "final", text: "늦은 글" });
+    await flush();
+    expect(filled()).toMatchObject({ text: "하나 둘 셋" });
+  });
+
+  it("does not wait for a computer that refused or went away, and waits for the phone's last words then", async () => {
+    await said("하나 둘");
+    answer({ kind: "failed", reason: "busy" });
+    expect(session()?.phase).toBe("listening");
+    last = "하나 둘 셋";
+    stopVoice();
+    await flush();
+    expect(filled()).toMatchObject({ text: "하나 둘 셋" });
+    expect(line()).toBeNull();
+  });
+
+  it("goes on with the computer's phrases when the phone's recognizer gives up, and waits for its last words", async () => {
+    await said("앞의 말");
+    emit({ kind: "wordless", session: session()!.id, reason: "left_device" });
+    answer({ kind: "phrase", index: 0, text: "앞의 말 그리고" });
+    expect(session()).toMatchObject({ phase: "listening", phrases: ["앞의 말 그리고"], tentative: false });
+    last = "앞의 말";
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(COMPUTER_WAIT_MS * 3);
+    expect(filled()).toBeNull();
+    answer({ kind: "final", text: "앞의 말 그리고 뒤의 말" });
+    await flush();
+    expect(filled()).toMatchObject({ text: "앞의 말 그리고 뒤의 말" });
+  });
+
+  it("gives the microphone to the computer alone where the phone's recognition is refused or cannot share it", async () => {
+    starts = { refuse: "recognition_denied" };
+    pressVoice("room");
+    await flush();
+    expect(calls.map((one) => one.hears)).toEqual(["both", "computer"]);
+    cancelVoice();
+    calls = [];
+    starts = { onDevice: true };
+    both = false;
+    pressVoice("room");
+    await flush();
+    // Not before the computer took it: the phone would then write nothing.
+    expect(calls).toEqual([]);
+    answer({ kind: "started" });
+    await flush();
+    expect(calls.map((one) => one.hears)).toEqual(["computer"]);
+    // The computer goes: what it heard fills the box, and the line says the rest is not there.
+    answer({ kind: "phrase", index: 0, text: "여기까지" });
+    answer({ kind: "failed", reason: "lost" });
+    await flush();
+    expect(filled()).toMatchObject({ text: "여기까지" });
+    expect(line()).toEqual({ box: "room", kind: "unfinished" });
+  });
+
+  it("keeps the phone's own recognizer where the computer does not take the microphone in time or is not there", async () => {
+    both = false;
+    pressVoice("room");
+    await vi.advanceTimersByTimeAsync(COMPUTER_TAKES_MS + 1);
+    expect(calls.map((one) => one.hears)).toEqual(["phone"]);
+    expect(asked).toEqual(["begin", "cancel"]);
+    cancelVoice();
+    calls = [];
+    asked = [];
+    ready = false;
+    pressVoice("room");
+    await flush();
+    expect(calls.map((one) => one.hears)).toEqual(["phone"]);
+    expect(asked).toEqual([]);
+  });
+
+  it("says so when the only hearer never answers, and a talk is the phone's alone", async () => {
+    await said("");
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(COMPUTER_ALONE_WAIT_MS);
+    expect(line()).toEqual({ box: "room", kind: "unfinished" });
+    expect(session()).toBeNull();
+    calls = [];
+    asked = [];
+    startTalk("room");
+    await flush();
+    expect(calls.map((one) => one.hears)).toEqual(["phone"]);
+    expect(asked).toEqual([]);
   });
 });
