@@ -155,7 +155,7 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     };
     if !agent.current(input.version) {
         if operation == Some("turn") {
-            untold(&agent, &input, started);
+            untold(&home, &agent, &input, started);
         }
         answer(&json!({}));
         return;
@@ -535,7 +535,7 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
 /// A turn from a script this build no longer writes, which still runs in an
 /// agent an update found open: none of its turns is taken, so nothing says
 /// any more when its prompt is covered, and the core stops ringing the pane.
-fn untold(agent: &Agent, input: &Input, started: Instant) {
+fn untold(home: &Path, agent: &Agent, input: &Input, started: Instant) {
     let Some(pane) = pane().filter(|_| !input.guard_only) else {
         return;
     };
@@ -557,9 +557,8 @@ fn untold(agent: &Agent, input: &Input, started: Instant) {
         },
         started + report::REPORT_TIMEOUT,
     );
-    if let Ok(home) = hide_platform::host::home_dir() {
-        report::record_and_say(&home, &pane, agent.runtime(), "older script", &outcome);
-    }
+    let outcome = report::outcome(Ok(()), outcome);
+    report::record_and_say(home, &pane, agent.runtime(), "older script", &outcome);
 }
 
 /// The session the pane's agent started or was switched to, reported as a

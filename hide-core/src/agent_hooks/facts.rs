@@ -1047,6 +1047,8 @@ fn seeded_facts(records: Vec<hide_agent_hooks::counters::SessionRecord>) -> Pane
             background: 0,
             busy: matches!(record.turn, Some(HookTurn::Working | HookTurn::Waiting)),
             turn_seq: None,
+            under_wait: None,
+            tells_cover: false,
             waiting: Vec::new(),
             asked: None,
             waiting_seq: None,
