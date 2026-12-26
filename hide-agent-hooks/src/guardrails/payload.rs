@@ -31,10 +31,12 @@ pub struct ToolCall {
 }
 
 /// The shell tools by name, across runtimes; Claude Code's `PowerShell`
-/// carries the `Bash` tool's fields.
-const SHELL_TOOLS: [&str; 7] = [
+/// carries the `Bash` tool's fields, and so does Pi's `powershell`, off unless
+/// a start names it and handed on under that name (Pi 1.9.1 on Windows).
+const SHELL_TOOLS: [&str; 8] = [
     "Bash",
     "PowerShell",
+    "powershell",
     "run_terminal_command",
     "Shell",
     "bash",
@@ -102,6 +104,11 @@ pub(crate) fn script_tools() -> Value {
         "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "lists": PATH_LIST_KEYS, "patch": PATCH_KEYS},
         "read": {"tools": READ_TOOLS, "keys": PATH_KEYS, "lists": [], "patch": []},
     })
+}
+
+/// Whether `tool` runs a shell command, by whichever runtime's name.
+pub fn is_shell(tool: &str) -> bool {
+    SHELL_TOOLS.contains(&tool)
 }
 
 /// The pre-tool payload of a command hook (Claude Code, Codex, Cursor,

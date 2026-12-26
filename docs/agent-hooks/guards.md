@@ -115,7 +115,7 @@ The payload each runtime sends, observed on the versions Hide installs into (`hi
 | Claude Code 2.1.300 | `Read` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (`file_path`, `notebook_path`) | `Bash`, `PowerShell` |
 | Codex 0.162.1 | no read tool; the shell words only | `apply_patch` (the patch's file lines) | `Bash` |
 | Grok 1.0.52 | `read_file`, `Read` | `search_replace`, `write`, `Edit`, `Write` | `Bash` |
-| Pi 1.0.4, omp 18.7.0 | `read` | `edit`, `write` (`path`; omp lists several files of one `edit` in `paths`, and its patch form's file lines are in `input`), omp's `ast_edit` (`paths`) | `bash` |
+| Pi 1.0.4, omp 18.7.0 | `read` | `edit`, `write` (`path`; omp lists several files of one `edit` in `paths`, and its patch form's file lines are in `input`), omp's `ast_edit` (`paths`) | `bash`, and `powershell` where a start names it (read as PowerShell) |
 
 A key another version renames reads as no path, and the call runs.
 Claude Code's and Codex's hooks select the file tools from matcher version eight (`hide-subagents@8`) and Grok's from `hide-guidance@5` (from `@6` their entries carry no matcher at all, so every tool call reaches the hook for the letters due while the agent works); the Pi and omp extension sends a call of the guards' own list (`guardrails::payload::script_tools`) to the helper only while some project of the machine has a protection on, read again when the policy file changes, or the pane's plan bounds it ([The pane's plan record](#the-panes-plan-record)), so a machine with neither starts no helper for a file tool (B27); a write whose file it cannot read is judged as one Hide could not read; a missing or unreadable policy sends the call in a pane, where the helper records why, and starts nothing outside one.

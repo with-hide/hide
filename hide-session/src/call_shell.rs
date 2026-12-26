@@ -24,6 +24,9 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         // `PowerShell` in PowerShell on every system (tools reference,
         // "PowerShell tool").
         HookDialect::ClaudeCode if tool == "PowerShell" => Syntax::PowerShell,
+        // Pi names its two the same way, `bash` and, for Windows,
+        // `powershell`; omp and omo hand the second on from their `eval`.
+        HookDialect::Pi | HookDialect::Omp if tool == "powershell" => Syntax::PowerShell,
         HookDialect::ClaudeCode => Syntax::Posix,
         // Codex runs every command in the session's shell, PowerShell on
         // Windows (codex-rs shell_detect `default_user_shell`); Grok in pwsh or
@@ -94,6 +97,7 @@ mod tests {
                 Syntax::PowerShell,
             ),
             (Pi, "bash", Syntax::Posix, Syntax::Posix),
+            (Pi, "powershell", Syntax::PowerShell, Syntax::PowerShell),
             (Omp, "bash", Syntax::Posix, Syntax::Posix),
             (Hermes, "terminal", Syntax::Posix, Syntax::Posix),
         ];

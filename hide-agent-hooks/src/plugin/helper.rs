@@ -475,7 +475,7 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
         return json!({});
     };
     match input.tool.as_deref() {
-        Some(tool @ ("bash" | "shell" | "terminal")) => {
+        Some(tool) if guardrails::payload::is_shell(tool) => {
             let Some(command) = input.command.as_deref() else {
                 return json!({});
             };

@@ -1,4 +1,4 @@
-// hide-extension@20 sha256=82dd2b5b0aba63ff902510b8e9f52c1515300f8959bc16bfd090268150b82783
+// hide-extension@20 sha256=883fa67b223e4aa306d24c6eb82a9b133785f32456da8d992eb2650a4465403d
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -53,7 +53,7 @@ const POLICY = path.join(homedir(), ".hide", "agent-hooks", "guardrails.json");
 const GLOBAL_INSTRUCTION = "global-instruction.md";
 // The tools the guards judge, by what each does, and the arguments that say to what: the guards' own list
 // (`guardrails::payload::script_tools`). The rest of a write (its content) is not sent.
-const GUARDED = {"shell":{"tools":["Bash","PowerShell","run_terminal_command","Shell","bash","run_command","terminal"],"keys":["command","CommandLine"],"lists":[],"patch":[]},"write":{"tools":["Edit","Write","MultiEdit","NotebookEdit","apply_patch","search_replace","write","edit","StrReplace","Delete","EditNotebook","write_to_file","replace_file_content","multi_replace_file_content","write_file","patch","ast_edit"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":["paths"],"patch":["command","patch","input"]},"read":{"tools":["Read","read_file","read","view_file"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":[],"patch":[]}};
+const GUARDED = {"shell":{"tools":["Bash","PowerShell","powershell","run_terminal_command","Shell","bash","run_command","terminal"],"keys":["command","CommandLine"],"lists":[],"patch":[]},"write":{"tools":["Edit","Write","MultiEdit","NotebookEdit","apply_patch","search_replace","write","edit","StrReplace","Delete","EditNotebook","write_to_file","replace_file_content","multi_replace_file_content","write_file","patch","ast_edit"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":["paths"],"patch":["command","patch","input"]},"read":{"tools":["Read","read_file","read","view_file"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"lists":[],"patch":[]}};
 const policy = {};
 
 // The state folders the helper's guard knows: the one Hide installed this file for, `HIDE_STATE_DIR`,

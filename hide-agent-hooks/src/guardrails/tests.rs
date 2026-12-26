@@ -955,6 +955,16 @@ fn a_powershell_call_is_judged_as_powershell_reads_it() {
     for command in [r"Get-Content .\.env.example", r"Get-Content .\a.txt", "ls"] {
         assert_eq!(powershell(repo, command), None, "{command}");
     }
+    // Pi's own `powershell` tool, as it hands a call to its extension on
+    // Windows (1.9.1, 2026-12-27): the same command by its `bash` is POSIX.
+    let pi = |tool: &str, command: &str| {
+        let call = serde_json::json!({ "command": command });
+        let action = payload::action(HookDialect::Pi, tool, &call).unwrap();
+        refused(fixture.decide_in(repo, action, Some(false)))
+    };
+    let writes = r"Set-Content .\.env KEY=x";
+    assert_eq!(pi("powershell", writes), Some(Rule::Files));
+    assert_eq!(pi("bash", writes), None);
     // Git Bash reads `.\.env` as `..env`, and `a.txt,.env` as one name,
     // files that are not there.
     assert_eq!(fixture.shell(repo, r"cat .\.env"), None);

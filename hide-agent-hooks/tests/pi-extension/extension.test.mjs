@@ -281,7 +281,8 @@ test("a plan that waits for review has each write and command asked about, from 
     assert.deepEqual(await call(tool, input), refused, tool);
     assert.deepEqual(made("tool").at(-1).input.args, args, "the files and none of the content");
   }
-  assert.deepEqual(await call("bash", { command: "git commit -m x" }), refused);
+  // `powershell` is Pi's on Windows, under that name.
+  for (const shell of ["bash", "powershell"]) assert.deepEqual(await call(shell, { command: "git commit -m x" }), refused, shell);
   const bounded = made("tool").length;
   assert.equal(await call("read", { path: "a.txt" }), undefined);
   assert.equal(await call("grep", { pattern: "x", path: "." }), undefined);
