@@ -45,7 +45,7 @@ import { drawnItems } from "./keptTalk";
 import { firstNewItem } from "./newWords";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
-import { TALK_SHARE } from "./TalkRoom";
+import { TALK, TALK_SHARE } from "./TalkRoom";
 import { foldOverBox, useOverBoxFold } from "./viewport";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
@@ -303,7 +303,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {onFindClose && thread !== null ? <ThreadFindBar thread={thread} onClose={onFindClose} /> : null}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
-      <div ref={scroller} className={cn(TALK_SHARE, "overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div ref={scroller} {...TALK} className={cn(TALK_SHARE, "overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null || !page || page.state === "reading" || page.state === "failed" || !held ? (
           // Words said while a conversation is read stand at the foot, where its last message will be, and those it begins with at its top.
           <div key="reading" className={cn("flex flex-col", atFoot && "min-h-full justify-end")} data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>
