@@ -257,6 +257,7 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
         | Hold::NotReady
         | Hold::Unprojected
         | Hold::Announced
+        | Hold::InBellTurn
         | Hold::Launching
         | Hold::Identity
         | Hold::Moved

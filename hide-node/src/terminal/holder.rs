@@ -52,8 +52,8 @@ mod turns;
 mod watch;
 
 use turns::{TurnRefused, Turns};
-use watch::Watches;
 pub(super) use watch::too_old;
+use watch::{HolderNow, Watches};
 
 /// How long opening a holder's connection may take: its connect and its
 /// hello's answer, a screen's or a watch's (`watch.rs`).
@@ -834,7 +834,7 @@ struct Ending {
 
 /// A state folder's holder panes, as a node runs them.
 pub struct Holders {
-    panes: Panes,
+    panes: Arc<Panes>,
     source: Source,
     home: PathBuf,
     state_dir: PathBuf,
@@ -908,10 +908,26 @@ impl Holders {
         source: Source,
         reports: Arc<dyn ReportSink>,
     ) -> Result<Self, String> {
-        let panes = Panes::open(folders.home, folders.state_dir, crate::diagnostics::emit)?;
+        let panes = Arc::new(Panes::open(
+            folders.home,
+            folders.state_dir,
+            crate::diagnostics::emit,
+        )?);
         let known = Arc::new(Known::default());
         let ends = Arc::new(Ends::new(Arc::clone(&known)));
-        let watches = Arc::new(Watches::new(Arc::clone(&ends)));
+        let records = Arc::downgrade(&panes);
+        let watches = Arc::new(Watches::new(Arc::clone(&ends), move |pane| {
+            // None once these holders are gone, and with them whoever the
+            // pane's facts were for.
+            let panes = records.upgrade()?;
+            let holder = holder_pane(pane);
+            Some(match panes.record(&holder) {
+                Ok(record) => holder_now(record.as_ref(), || panes.holder_gone(&holder)),
+                // A record that cannot be read proves nothing: its holder is
+                // asked itself.
+                Err(_) => HolderNow::Runs,
+            })
+        }));
         Ok(Self {
             panes,
             source,
@@ -1968,6 +1984,16 @@ fn exited_unasked(record: &PaneRecord) -> bool {
         })
 }
 
+/// What a pane's `record` says of its holder now; `gone` answers whether the
+/// holder of a record that names no end is confirmed gone.
+fn holder_now(record: Option<&PaneRecord>, gone: impl FnOnce() -> bool) -> HolderNow {
+    match record {
+        Some(record) if exited_unasked(record) => HolderNow::ProgramExited,
+        Some(record) if record.phase != Phase::Ended && !gone() => HolderNow::Runs,
+        _ => HolderNow::Ended,
+    }
+}
+
 /// Whether `record` names a holder that runs its pane now: the state a
 /// renewal ends a holder from, and the one a close that never took the pane
 /// leaves.
@@ -2184,6 +2210,68 @@ mod tests {
         ] {
             assert_eq!(finished(reason), closes, "{reason:?}");
         }
+    }
+
+    /// A lost watch is opened again by what the pane's record says: a
+    /// program that exited by itself ended the pane, also when a process it
+    /// left outlived the holder's end, as a node's start reads it; any other
+    /// end and a holder confirmed gone are only not opened again.
+    #[test]
+    fn a_record_says_whether_a_lost_watch_may_be_opened_again() {
+        use hide_holder_protocol::record::{self, End};
+        let record = |phase: Phase, end: Option<EndReason>| PaneRecord {
+            format: record::LEGACY_RECORD_FORMAT,
+            pane: "p1".to_owned(),
+            owner: "1:2".to_owned(),
+            incarnation: 1,
+            phase,
+            protocol: hide_holder_protocol::PROTOCOL_VERSION,
+            version_folder: String::new(),
+            spec: String::new(),
+            reservation: None,
+            reserved_at_unix_ms: 0,
+            boot: None,
+            holder: None,
+            program: None,
+            end: end.map(|reason| End::new(reason, "")),
+        };
+        for (phase, end, gone, now) in [
+            (Phase::Running, None, false, HolderNow::Runs),
+            (Phase::Closing, None, false, HolderNow::Runs),
+            (Phase::Running, None, true, HolderNow::Ended),
+            (
+                Phase::Ended,
+                Some(EndReason::ProgramExited),
+                false,
+                HolderNow::ProgramExited,
+            ),
+            (
+                Phase::Ended,
+                Some(EndReason::TreeEndUnconfirmed),
+                false,
+                HolderNow::ProgramExited,
+            ),
+            (
+                Phase::Ended,
+                Some(EndReason::Terminated),
+                false,
+                HolderNow::Ended,
+            ),
+            (
+                Phase::Ended,
+                Some(EndReason::HolderLost),
+                false,
+                HolderNow::Ended,
+            ),
+        ] {
+            let record = record(phase, end);
+            assert_eq!(
+                holder_now(Some(&record), || gone),
+                now,
+                "{phase:?} {end:?} gone: {gone}"
+            );
+        }
+        assert_eq!(holder_now(None, || false), HolderNow::Ended);
     }
 
     /// After a reboot a loaded machine held the records' lock past its wait

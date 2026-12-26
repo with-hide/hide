@@ -3866,8 +3866,21 @@ impl Runtime {
         if !letter.rings() && !patience.answers {
             return Err(crate::delivery::doorbell::Hold::Rides);
         }
-        self.delivery_bell_verdict(&letter.recipient, patience, now)
-            .map(|observed| (observed, patience.answers))
+        let observed = self.delivery_bell_verdict(&letter.recipient, patience, now)?;
+        // The agent works in the turn its bell opened or went into, by its own
+        // record: that turn's hooks bring the letter, asking again for what the
+        // prompt's hook missed. A rest without it has the bell typed again, and
+        // so has another prompt's turn, or a round of work without the letter,
+        // as any bell its agent did not take (B6).
+        if observed
+            .projected_turn()
+            .is_some_and(ProjectedTurn::working)
+            && now.saturating_sub(letter.last_bell_at()) < crate::delivery::ledger::BELL_ROUND_MS
+            && self.in_the_bells_turn(letter)
+        {
+            return Err(crate::delivery::doorbell::Hold::InBellTurn);
+        }
+        Ok((observed, patience.answers))
     }
 
     /// Whether a bell may be typed into the recipient's pane now for a letter
@@ -6573,6 +6586,99 @@ pub(crate) mod tests {
         }
         drop(guard);
         drop(worker);
+    }
+
+    /// A bell's turn whose prompt hook ran out of time asks again at its next
+    /// tool call or its end, naming that prompt: through the core's own
+    /// command, every agent a bell rings for gets the bell's letter, whatever
+    /// its mid-turn wait. Another session's ask is refused, a stopped mission's
+    /// agent and a prompt that was no bell get nothing, and nothing counts as
+    /// submitted.
+    #[test]
+    fn a_later_hook_that_names_the_bell_gets_its_letter() {
+        use hide_node_link::panes::PullPoint;
+        const LINE: &str = "🦉 sender request: read this";
+        let belled = hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell);
+        for (row, point) in
+            belled.flat_map(|row| [(row, PullPoint::Tool), (row, PullPoint::TurnEnd)])
+        {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, sender, _, path) = fixture(root.path());
+            let (worker, client) =
+                Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+            let mut guard = runtime.lock().unwrap();
+            guard.install_delivery_client(client);
+            let own = crate::engine::tokens::session_digest("hook-session");
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+                {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                {"id":"recipient","pane_id":"recipient","agent":row.engine_kind,"agent_status":"working","state_change_seq":2,"lineage_session":own},
+            ]})).unwrap();
+            guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+            let recipient = guard.delivery_observations["recipient"].actor.clone();
+            let sent = guard
+                .prepare_delivery(
+                    crate::node::TEST_NODE,
+                    "sender",
+                    &authority(&sender).context,
+                    None,
+                    Command::Send {
+                        target: "recipient".into(),
+                        intent: "read".into(),
+                        body: "read this".into(),
+                        kind: "request".into(),
+                        now: false,
+                        force: false,
+                    },
+                )
+                .unwrap();
+            drop(guard);
+            let letter = sent.run(Duration::from_secs(5)).unwrap();
+            let mut guard = runtime.lock().unwrap();
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger.letters[0].reserve_bell(LINE.into()).unwrap();
+            guard.publish_delivery(Arc::new(ledger), false);
+            clocks(&mut guard, "recipient", true);
+            guard.stopped_mission_for_test(&recipient);
+            drop(guard);
+            let ask = |prompt: &str, session: &str| {
+                let prepared = runtime.lock().unwrap().prepare_delivery(
+                    crate::node::TEST_NODE,
+                    "recipient",
+                    &authority(&recipient).context,
+                    None,
+                    Command::Pull {
+                        prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                        session: Some(session.into()),
+                        point,
+                        bundle: true,
+                    },
+                )?;
+                prepared.run(Duration::from_secs(5))
+            };
+            let none =
+                |answer: &serde_json::Value| answer["ids"].as_array().is_none_or(Vec::is_empty);
+            let what = format!("{} {point:?}", row.id);
+            assert!(none(&ask(LINE, "hook-session").unwrap()), "{what}: stopped");
+            runtime.lock().unwrap().missions.book.missions.clear();
+            assert_eq!(
+                ask(LINE, "another-session").unwrap_err(),
+                "session_mismatch",
+                "{what}"
+            );
+            assert!(
+                none(&ask("please run the tests", "hook-session").unwrap()),
+                "{what}"
+            );
+            let given = ask(LINE, "hook-session").unwrap();
+            assert_eq!(given["ids"], json!([letter["id"]]), "{what}");
+            assert!(
+                given["context"].as_str().unwrap().contains("read this"),
+                "{what}: {given}"
+            );
+            let (_, submitted, _) = clocks(&mut runtime.lock().unwrap(), "recipient", false);
+            assert_eq!(submitted, 0, "{what}: nothing submitted");
+            drop(worker);
+        }
     }
 
     /// PRD letters-to-busy-agents D-02, D-05, D-09: a tool event's ask from

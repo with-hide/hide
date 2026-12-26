@@ -11,7 +11,7 @@
 //! | `SessionStart` (the first prompt of a conversation, never a resume) | the guidance and the Memory index, as an injected system message |
 //! | `PreInvocation` (every model call; `invocationNum` 0 is a prompt's first) | the prompt's Memory cards and the pane's letters, the same way; a subagent's counts it working |
 //! | `PreToolUse` | `{"decision":"deny","reason"}` for a refused call, `{"decision":"ask"}` on every other path |
-//! | `Stop` (one per turn of each conversation) | nothing; a subagent's own stop counts it done |
+//! | `Stop` (one per turn of each conversation) | nothing, or the letter the prompt's hook had no time for ([`crate::turn_letters`]); a subagent's own stop counts it done |
 //!
 //! agy refuses a tool call whose `PreToolUse` hook fails (a nonzero exit,
 //! output that is not its JSON, a timeout, a missing program), unlike every
@@ -56,6 +56,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::hook_request::PullPoint;
+
 /// agy's answer that leaves a tool call to agy's own permission rules.
 pub const ASK: &str = r#"{"decision":"ask"}"#;
 
@@ -85,6 +87,17 @@ pub fn inject(text: &str) -> Option<String> {
     Some(json!({ "injectSteps": [{ "systemMessage": { "systemMessage": text } }] }).to_string())
 }
 
+/// The letters a turn still gets after its prompt, as agy takes them: before
+/// its next model call, or as why it goes on where its turn would end.
+pub fn later_answer(point: PullPoint, letters: &str) -> Option<String> {
+    match point {
+        PullPoint::TurnEnd => {
+            Some(json!({ "decision": "continue", "reason": letters }).to_string())
+        }
+        PullPoint::Tool | PullPoint::Prompt => inject(letters),
+    }
+}
+
 /// The facts of one agy hook event Hide reads.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Event {
@@ -105,6 +118,10 @@ pub struct Event {
     /// it started in and each a later agy opened it from. `None` from an agy
     /// that sends no such field.
     pub workspaces: Option<Vec<String>>,
+    /// Whether a `Stop` ends a turn that finished by itself
+    /// (`terminationReason` `NO_TOOL_CALL`), rather than one the operator, an
+    /// error or a limit cut.
+    pub finished: bool,
 }
 
 impl Event {
@@ -117,6 +134,7 @@ impl Event {
             invocation_num: Option<u64>,
             last_user_input: Option<String>,
             workspace_paths: Option<Value>,
+            termination_reason: Option<String>,
         }
         let Some(input) = (!truncated)
             .then(|| serde_json::from_slice::<Input>(payload).ok())
@@ -127,6 +145,7 @@ impl Event {
         Self {
             conversation: input.conversation_id.filter(|id| valid_conversation(id)),
             invocation: input.invocation_num,
+            finished: input.termination_reason.as_deref() == Some("NO_TOOL_CALL"),
             prompted: input
                 .last_user_input
                 .as_ref()

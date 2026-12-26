@@ -61,14 +61,21 @@ function boxSlot(listed: readonly DeskChoice[], choice: ThreadChoiceValue | unde
 }
 
 /**
- * The model and effort slots of a bot box's bar. What the CLI says of its
- * defaults is its built-in account's (`cli_default`, `default_effort`), so a
- * box on another profile marks only what a reply ran with.
+ * The model and effort slots of a bot box's bar. The defaults it marks are
+ * what the agent's CLI says of the account the box runs in: the built-in
+ * one's stand on the lists' own rows, another profile's on that profile.
  */
-export function boxSlots(agent: Pick<DeskAgent, "models" | "efforts">, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
-  const own = profile === null;
-  const model = boxSlot(agent.models, choice.model, (own && agent.models.find((one) => one.cli_default && one.id !== DEFAULT_ENTRY)?.id) || null);
-  const runs = agent.models.find((one) => one.id === model.value);
-  const effort = own ? runs?.default_effort : undefined;
-  return { model, effort: boxSlot(agent.efforts, choice.effort, agent.efforts.some((one) => one.id === effort) ? effort! : null) };
+export function boxSlots(agent: Pick<DeskAgent, "models" | "efforts" | "profiles">, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
+  const other = profile === null ? null : agent.profiles?.find((one) => one.id === profile);
+  const said = other === null ? agent.models.find((one) => one.cli_default)?.id : other?.cli_default_model;
+  const model = boxSlot(agent.models, choice.model, offered(agent.models, said));
+  // A slot that names no model yet has none picked, so the default runs, at that model's own effort.
+  const runs = model.value ?? model.byDefault;
+  const effort = runs === null ? undefined : other === null ? agent.models.find((one) => one.id === runs)?.default_effort : other?.default_efforts?.[runs];
+  return { model, effort: boxSlot(agent.efforts, choice.effort, offered(agent.efforts, effort)) };
+}
+
+/** `said` where the list holds a row for it, which the agent's own entry for its default is not. */
+function offered(listed: readonly DeskChoice[], said: string | undefined): string | null {
+  return said !== undefined && said !== DEFAULT_ENTRY && listed.some((one) => one.id === said) ? said : null;
 }
