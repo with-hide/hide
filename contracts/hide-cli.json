@@ -2282,7 +2282,7 @@
                     "type": "object"
                 },
                 "BellTurn": {
-                    "description": "The native session and submitted bell digest that own this intake.",
+                    "description": "The turn a bell opened whose hooks bring the letter after its prompt: its native session and the bell's digest.",
                     "properties": {
                         "digest": {
                             "type": "string"
@@ -2829,7 +2829,7 @@
                     "type": "object"
                 },
                 "BellTurn": {
-                    "description": "The native session and submitted bell digest that own this intake.",
+                    "description": "The turn a bell opened whose hooks bring the letter after its prompt: its native session and the bell's digest.",
                     "properties": {
                         "digest": {
                             "type": "string"
@@ -15556,7 +15556,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5ccc8a608ba1b8ea2f93675d9961f7ca67d43f369485ea207020afdbf2fccfa5",
+    "digest": "sha256:b60a085f61251aefa7b121115d3a022f16f17fba388a9fd0089a441c7942e8c9",
     "envelopes": {
         "access": {
             "answer": "value",
