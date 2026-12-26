@@ -325,8 +325,12 @@
           "description": "The built-in agent it copies, whose runtime it speaks: its mark, its\nmodel switch and its session reader (ADR 0018)."
         },
         "start": {
-          "$ref": "#/$defs/CopyStart",
-          "description": "Whether Hide starts it, and what its file lacks when Hide does not."
+          "description": "Whether Hide starts it, and what its file lacks when Hide does not.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CopyStart"
+            }
+          ]
         }
       },
       "required": [
