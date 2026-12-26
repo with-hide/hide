@@ -159,7 +159,8 @@ Each machine reads its own folder, so the copy is on the machines that hold its 
 | this computer only | started by name | not in the start list there; `hide agent spawn --kind <id> --device` is refused and says the file is not there; a pane where its program was typed is still named by this computer's file |
 | the device only | not known | not in the start list, since this computer's files name the agents; its program typed in a pane there reads as the copied agent, whose hook in its folder reports it |
 
-A file taken away while its agent runs ends nothing: the program goes on in its pane, which reads as a plain terminal from the next read of the folder, Hide's hook leaves its folder on the pass that read queues, and a sleeping one is not woken until the file is back.
+A file taken away while its agent runs ends nothing (checked on omo, 2026-12-26): the program goes on in its pane under the name it had, Hide's hook leaves its folder on the pass the next read of the folder queues, and from then Hide reads nothing of that pane's session.
+A sleeping one keeps its row, its wake is refused, and it wakes into its own conversation once the file is back.
 
 #### Changing a machine's profiles
 
