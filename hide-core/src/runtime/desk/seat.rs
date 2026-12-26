@@ -212,6 +212,12 @@ pub(super) enum SeatReport {
         tag: u64,
         step: Option<hide_desk::permission::Step>,
     },
+    /// The subagents the calls of turn `tag` run, oldest first, sent each
+    /// time they move ([`Running::note_subagent`]).
+    Waited {
+        tag: u64,
+        subagents: Vec<crate::model::SubagentRowSnapshot>,
+    },
     /// A tool call the running turn made, announced or moved, as its line
     /// keeps it (`crate::desk::kept_call`, cut here off the lock).
     Call {
@@ -823,7 +829,7 @@ fn running_work(
     unlisted: super::record::Unlisted,
     announced: &HashMap<String, Value>,
 ) -> crate::model::DeskRunningWork {
-    use hide_agent_hooks::report::{SUBAGENT_KIND_LIMIT, SUBAGENT_TASK_LIMIT, subagent_words};
+    use hide_agent_hooks::report::{SUBAGENT_TASK_LIMIT, subagent_words};
     // What the record counts and lists nowhere is counted here too, named
     // by no row.
     let mut named = crate::model::DeskRunningWork {
@@ -841,32 +847,18 @@ fn running_work(
             .and_then(|call| call.get("title"))
             .and_then(Value::as_str);
         let subagent = started.kind.as_deref() == Some("subagent");
-        let words = if subagent {
-            [
-                input("description"),
-                started.description.as_deref(),
-                input("prompt"),
-                title,
-            ]
-        } else {
-            [
-                input("command"),
-                started.description.as_deref(),
-                input("description"),
-                title,
-            ]
-        };
-        let row = crate::model::SubagentRowSnapshot {
-            id: started.id.clone(),
-            kind: subagent
-                .then(|| input("subagent_type"))
-                .flatten()
-                .and_then(|kind| subagent_words(kind, SUBAGENT_KIND_LIMIT)),
-            task: words
-                .into_iter()
-                .flatten()
-                .find_map(|text| subagent_words(text, SUBAGENT_TASK_LIMIT)),
-            started_unix_ms: started.at_ms,
+        let said = started.description.as_deref();
+        let row = match subagent {
+            true => subagent_row(&started.id, call, said, started.at_ms),
+            false => crate::model::SubagentRowSnapshot {
+                id: started.id.clone(),
+                kind: None,
+                task: [input("command"), said, input("description"), title]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|text| subagent_words(text, SUBAGENT_TASK_LIMIT)),
+                started_unix_ms: started.at_ms,
+            },
         };
         let (count, rows) = if subagent {
             (&mut named.subagents, &mut named.subagent_rows)
@@ -879,6 +871,55 @@ fn running_work(
         }
     }
     named
+}
+
+/// A subagent as a pane row names one, by `call`, the call that started it:
+/// what it was asked to do and the agent's name for its kind, else what the
+/// record said of it.
+fn subagent_row(
+    id: &str,
+    call: Option<&Value>,
+    said: Option<&str>,
+    at: Option<u64>,
+) -> crate::model::SubagentRowSnapshot {
+    use hide_agent_hooks::report::{SUBAGENT_KIND_LIMIT, SUBAGENT_TASK_LIMIT, subagent_words};
+    let word = |pointer: &str| {
+        call.and_then(|call| call.pointer(pointer))
+            .and_then(Value::as_str)
+    };
+    crate::model::SubagentRowSnapshot {
+        id: id.to_owned(),
+        kind: word("/rawInput/subagent_type")
+            .and_then(|kind| subagent_words(kind, SUBAGENT_KIND_LIMIT)),
+        task: [
+            word("/rawInput/description"),
+            said,
+            word("/rawInput/prompt"),
+            word("/title"),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|text| subagent_words(text, SUBAGENT_TASK_LIMIT)),
+        started_unix_ms: at,
+    }
+}
+
+/// `work` with the subagents the running turn's own calls run beside what the
+/// record lists ([`Running::note_subagent`]): each counted, and named oldest
+/// first up to [`MAX_NAMED_RUNNING`].
+pub(super) fn with_waited(
+    mut work: crate::model::DeskRunningWork,
+    waited: &[crate::model::SubagentRowSnapshot],
+) -> crate::model::DeskRunningWork {
+    if !waited.is_empty() {
+        work.subagents = work
+            .subagents
+            .saturating_add(u32::try_from(waited.len()).unwrap_or(u32::MAX));
+        work.subagent_rows.extend_from_slice(waited);
+        work.subagent_rows.sort_by_key(|row| row.started_unix_ms);
+        work.subagent_rows.truncate(MAX_NAMED_RUNNING);
+    }
+    work
 }
 
 /// An open the agent refused, as Desk reads it: one from an agent that
@@ -949,6 +990,25 @@ struct Running {
     /// the agent writing forgets it, so the next call is told even when it
     /// does the same kind of thing.
     now: Option<Now>,
+    /// The subagents the running turn's calls run.
+    waited: Waited,
+}
+
+/// The subagents the calls of turn `tag` run, oldest first, each named by its
+/// call's id ([`Running::note_subagent`]).
+#[derive(Debug, Default)]
+struct Waited {
+    tag: u64,
+    subagents: Vec<crate::model::SubagentRowSnapshot>,
+}
+
+/// What [`Running::note_subagent`] answers: the turn's list, and whether the
+/// call that moved it left its subagent running behind it.
+#[derive(Debug, PartialEq)]
+struct WaitedMoved {
+    tag: u64,
+    subagents: Vec<crate::model::SubagentRowSnapshot>,
+    left: bool,
 }
 
 /// The call the line under Desk's reply speaks of, and what it was told.
@@ -1059,6 +1119,15 @@ impl SeatWorker {
                 else {
                     return true;
                 };
+                // A subagent the record lists now is its own to end.
+                let waited = running.waited.subagents.len();
+                running.waited.subagents.retain(|row| {
+                    !work
+                        .iter()
+                        .any(|started| started.call.as_deref() == Some(row.id.as_str()))
+                });
+                let waited = (running.waited.subagents.len() != waited)
+                    .then(|| (running.waited.tag, running.waited.subagents.clone()));
                 let work = running_work(&work, unlisted, &running.announced);
                 let named = match work.named() {
                     true => work.clone(),
@@ -1069,6 +1138,10 @@ impl SeatWorker {
                     running.noted(self.seat);
                 }
                 self.tell(SeatReport::Running { grant, work, idle });
+                // Told after the list it moved to, so it is never in neither.
+                if let Some((tag, subagents)) = waited {
+                    self.tell(SeatReport::Waited { tag, subagents });
+                }
             }
             SeatOrder::Choice { grant, choice } => {
                 // A choice of a process the seat already ended is no one's.
@@ -1517,6 +1590,7 @@ impl SeatWorker {
                 node: None,
                 since_ms: 0,
                 now: None,
+                waited: Waited::default(),
                 work,
             },
             opened.resume_failed,
@@ -1646,6 +1720,7 @@ impl SeatWorker {
                     Update::Tool { id, call } => {
                         let first = !running.announced.contains_key(&id);
                         let step = running.note_step(&id, call);
+                        let waited = running.note_subagent(&id, seen);
                         // Stamped now: the turn's line keeps the first stamp it got.
                         let line = running
                             .turn
@@ -1667,8 +1742,17 @@ impl SeatWorker {
                         }
                         // A new call means the agent went on: what its
                         // record wrote before it is read now, not only at
-                        // the turn's end.
-                        if let Some(tag) = made.filter(|_| first) {
+                        // the turn's end. A subagent left running is the
+                        // record's to list from here.
+                        let mut read = made.filter(|_| first);
+                        if let Some(moved) = waited {
+                            read = read.or(moved.left.then_some(moved.tag));
+                            self.tell(SeatReport::Waited {
+                                tag: moved.tag,
+                                subagents: moved.subagents,
+                            });
+                        }
+                        if let Some(tag) = read {
                             self.read_record(tag);
                         }
                     }
@@ -2135,6 +2219,7 @@ impl SeatWorker {
             node: Some(over.node),
             since_ms: over.since_ms,
             now: None,
+            waited: Waited::default(),
             work,
             session_id,
             note,
@@ -2430,6 +2515,66 @@ impl Running {
             step,
         });
         (!told).then_some((tag, step))
+    }
+
+    /// Keeps the subagent the call `id` runs, when the running turn made it
+    /// and it runs one ([`AdapterId::subagent_call`]), and answers the turn's
+    /// whole list when it moved. A subagent joins once its call says what it
+    /// was asked, and leaves as its call ends; one the agent does not wait on
+    /// stays until the record lists it, so a row never blinks between the
+    /// two, but not one read back from before this Hide (`seen` none): it may
+    /// have ended since, which only the record says. Past [`MAX_ANNOUNCED`],
+    /// the calls the session remembers, one more is not listed. The next turn
+    /// starts with none.
+    fn note_subagent(&mut self, id: &str, seen: Option<u64>) -> Option<WaitedMoved> {
+        let rule = self.adapter.subagent_call()?;
+        let tag = self.turn.running()?;
+        if self.waited.tag != tag {
+            self.waited = Waited {
+                tag,
+                subagents: Vec::new(),
+            };
+        }
+        let call = self.announced.get(id)?;
+        let ended = matches!(call["status"].as_str(), Some("completed" | "failed"));
+        // The input comes piece by piece after the call is announced.
+        let asked = call["rawInput"]
+            .as_object()
+            .is_some_and(|input| !input.is_empty());
+        let held = &mut self.waited.subagents;
+        let mut left = false;
+        match held.iter().position(|row| row.id == id) {
+            Some(at) if ended => {
+                left = seen.is_some() && rule.left(call) && call["status"] == "completed";
+                if !left {
+                    held.remove(at);
+                }
+            }
+            Some(at) if asked => {
+                let row = subagent_row(id, Some(call), None, held[at].started_unix_ms);
+                if held[at] == row {
+                    return None;
+                }
+                held[at] = row;
+            }
+            Some(_) => return None,
+            None => {
+                if ended
+                    || !asked
+                    || held.len() >= MAX_ANNOUNCED
+                    || !self.turn.made(id)
+                    || !rule.runs(call)
+                {
+                    return None;
+                }
+                held.push(subagent_row(id, Some(call), None, seen));
+            }
+        }
+        Some(WaitedMoved {
+            tag,
+            subagents: held.clone(),
+            left,
+        })
     }
 
     /// The agent wrote in turn `tag`: the call it spoke of is behind it, so
@@ -2807,6 +2952,7 @@ pub(super) mod tests {
                 node: None,
                 since_ms: 0,
                 now: None,
+                waited: Waited::default(),
                 work: PathBuf::new(),
             }),
         }
@@ -3779,6 +3925,125 @@ pub(super) mod tests {
         );
         worker.incoming(107, done("d"));
         assert_eq!(step(&runtime), None);
+        worker.end_process();
+    }
+
+    /// The subagents a turn waits on are its thread's running work, as the
+    /// ones it left in the background are, from when their call says what
+    /// they do until it ends. Calls as claude-agent-acp 0.99.1 sent them to
+    /// a bot on 2026-12-26: named `Task` with no input, then the input piece
+    /// by piece, then progress whose `_meta` alone moves. One left in the
+    /// background stays one line until the record lists it, and none outlives
+    /// its turn.
+    #[test]
+    fn the_subagents_a_turn_waits_on_are_its_thread_s_running_work_until_their_calls_end() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
+        let line = std::cell::Cell::new(100);
+        let update = |worker: &mut SeatWorker, id: &str, fields: Value| {
+            line.set(line.get() + 1);
+            let mut update = json!({"sessionUpdate": "tool_call_update", "toolCallId": id,
+                "_meta": {"claudeCode": {"toolName": "Agent"}}});
+            session::merge_tool(&mut update, &fields);
+            worker.incoming(
+                line.get(),
+                Incoming::Notification {
+                    method: "session/update".into(),
+                    params: json!({"sessionId": "s1", "update": update}),
+                },
+            );
+        };
+        let work = || {
+            let mut runtime = runtime.lock().unwrap();
+            runtime.snapshot_delta_payload(0);
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            section.rows.last().unwrap().work.clone()
+        };
+        let named = |work: crate::model::DeskRunningWork| {
+            assert_eq!(work.subagents as usize, work.subagent_rows.len());
+            work.subagent_rows
+                .into_iter()
+                .map(|row| (row.kind.unwrap_or_default(), row.task.unwrap_or_default()))
+                .collect::<Vec<_>>()
+        };
+        let row = |kind: &str, task: &str| (kind.to_owned(), task.to_owned());
+        let announced = json!({"sessionUpdate": "tool_call", "title": "Task", "kind": "think", "status": "pending", "rawInput": {}});
+
+        update(&mut worker, "a", announced.clone());
+        assert!(work().is_empty(), "nothing says what it does yet");
+        update(
+            &mut worker,
+            "a",
+            json!({"title": "Mac prices", "rawInput": {"description": "Mac prices", "run_in_background": false}}),
+        );
+        update(&mut worker, "b", announced.clone());
+        update(
+            &mut worker,
+            "b",
+            json!({"rawInput": {"description": "Owner opinions", "subagent_type": "Explore", "prompt": "Read"}}),
+        );
+        // Another tool of the turn is no subagent.
+        update(
+            &mut worker,
+            "c",
+            json!({"sessionUpdate": "tool_call", "status": "pending", "rawInput": {"command": "ls"},
+                "_meta": {"claudeCode": {"toolName": "Bash"}}}),
+        );
+        update(
+            &mut worker,
+            "a",
+            json!({"status": "in_progress", "_meta": {"claudeCode": {"toolResponse": {"elapsedTimeSeconds": 30}}}}),
+        );
+        assert_eq!(
+            named(work()),
+            [row("", "Mac prices"), row("Explore", "Owner opinions")]
+        );
+        update(&mut worker, "a", json!({"status": "completed"}));
+        assert_eq!(named(work()), [row("Explore", "Owner opinions")]);
+        update(&mut worker, "b", json!({"status": "failed"}));
+        assert!(work().is_empty());
+
+        update(&mut worker, "d", announced.clone());
+        update(
+            &mut worker,
+            "d",
+            json!({"rawInput": {"description": "Watch the build", "run_in_background": true}}),
+        );
+        update(&mut worker, "d", json!({"status": "completed"}));
+        assert_eq!(named(work()), [row("", "Watch the build")]);
+        let grant = worker.running.as_ref().unwrap().grant;
+        let listed = super::super::record::Started {
+            id: "bg:a1".into(),
+            kind: Some("subagent".into()),
+            description: None,
+            call: Some("d".into()),
+            at_ms: Some(1),
+        };
+        worker.handle(SeatOrder::Running {
+            grant,
+            work: vec![listed],
+            unlisted: super::super::record::Unlisted::default(),
+            idle: false,
+        });
+        assert_eq!(work().subagent_rows[0].id, "bg:a1");
+        assert_eq!(named(work()), [row("", "Watch the build")]);
+
+        update(&mut worker, "e", announced);
+        update(
+            &mut worker,
+            "e",
+            json!({"rawInput": {"description": "Cut short"}}),
+        );
+        assert_eq!(work().subagents, 2);
+        runtime
+            .lock()
+            .unwrap()
+            .test_seat_report(SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Cancelled,
+            });
+        assert_eq!(named(work()), [row("", "Watch the build")]);
         worker.end_process();
     }
 

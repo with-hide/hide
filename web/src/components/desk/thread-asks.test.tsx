@@ -215,6 +215,14 @@ it("draws one counted and unnamed piece of work as its count with nothing to unf
   expect(one.querySelector("[data-tray-end]")?.getAttribute("data-tray-end")).toBe("empty");
 });
 
+// Operator 2026-12-26: a lone subagent's words alone read as a session's.
+it("says that a lone running subagent is one, before what it was asked", async () => {
+  const { element, root } = host();
+  const asked = { id: "s1", kind: "subagent" as const, since: 600, subagent: { id: "s1", kind: "web-fetch", task: "Fetch Mac prices", started_unix_ms: 600 } };
+  await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} views={null} running={{ ...RUNNING, work: { sessions: 0, subagents: 1, background: 0, since: 600, items: [asked] } }} /></TooltipProvider>));
+  expect(element.querySelector('[data-running-tray="one"] [data-tray-head-words]')?.textContent).toBe("Subagent · Fetch Mac prices");
+});
+
 it("offers 답하기 on a question the box answers, and none on one answered where it stands", async () => {
   const onAnswer = vi.fn();
   const { element, root } = host();
