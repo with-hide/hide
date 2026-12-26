@@ -3258,7 +3258,7 @@ pub(crate) mod pi {
             Some(&expected),
             || {
                 called.set(true);
-                Ok(())
+                Ok::<_, String>(())
             },
         );
         assert_eq!(result.unwrap_err(), "label_session_id_mismatch");
@@ -3269,7 +3269,7 @@ pub(crate) mod pi {
                 Agent::Pi,
                 &native.path,
                 None,
-                || Ok(())
+                || Ok::<_, String>(())
             )
             .is_err()
         );
@@ -3354,7 +3354,7 @@ pub(crate) mod pi {
             Agent::Pi,
             &native.path,
             Some(&expected),
-            || Ok(()),
+            || Ok::<_, String>(()),
         );
         assert_eq!(result.unwrap_err(), "label_session_cwd_mismatch");
     }
@@ -4887,6 +4887,49 @@ pub(crate) mod antigravity {
         );
         fs::remove_file(&journal).unwrap();
         native.route(AGY_ID, &native.cwd).unwrap();
+    }
+
+    /// A read of a session's file says which of its refusals met agy writing,
+    /// so a caller reads again on those alone: the agent journey failed a
+    /// healthy agy on one it could not tell from a refusal that stands.
+    #[test]
+    fn a_file_read_tells_a_proof_that_met_agy_writing_from_one_that_refused() {
+        let native = Native::new();
+        let accounts = hide_session::Accounts::new(native.home.path());
+        let path = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let journal = native
+            .home
+            .path()
+            .join(".gemini/antigravity-cli/conversation_summaries.db-journal");
+        let read = |cwd: &Path, during: &dyn Fn()| {
+            hide_session::read_session_file(
+                &accounts,
+                Agent::Antigravity,
+                &path,
+                Some(&hide_session::SessionReadScope {
+                    id: AGY_ID.to_owned(),
+                    cwd: cwd.display().to_string(),
+                }),
+                || {
+                    during();
+                    Ok::<_, hide_session::ReadRefusal>(())
+                },
+            )
+        };
+        let writes = || fs::write(&journal, b"agy writing its index").unwrap();
+        let busy = Err(hide_session::ReadRefusal::InMotion("antigravity_db_busy"));
+
+        assert_eq!(read(&native.cwd, &writes), busy, "met by the second proof");
+        assert_eq!(read(&native.cwd, &|| ()), busy, "met by the first");
+        fs::remove_file(&journal).unwrap();
+        assert_eq!(read(&native.cwd, &|| ()), Ok(()));
+
+        assert_eq!(
+            read(native.home.path(), &|| ()),
+            Err(hide_session::ReadRefusal::Refused(
+                "label_session_cwd_mismatch".into()
+            ))
+        );
     }
 
     #[test]

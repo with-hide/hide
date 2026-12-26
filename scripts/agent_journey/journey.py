@@ -38,6 +38,11 @@ ATTACH_SECONDS = 30
 LIMIT_OFFER_LINES = 30
 LIMIT_OFFER_SECONDS = 10
 TURN_POLL_SECONDS = 1
+# One read's cap, and how long a read that met the agent writing is made
+# again: the exit code `journey_conversation` gives that refusal alone
+# (`ReadRefusal::InMotion`, hide-session/examples/journey_conversation.rs).
+READ_SECONDS = 15
+MET_WRITING = 75
 # The moments a turn's trace keeps: each change of the row's activity, up to
 # this many, with the screen and the engine's reading at that change.
 TURN_TRACE_CAP = 8
@@ -425,18 +430,28 @@ class Journey:
         return moment
 
     def conversation(self):
-        """The whole conversation of the native session, as Hide's reader reads it."""
+        """The whole conversation of the native session, as Hide's reader reads
+        it. A read that met the agent writing is made again for READ_SECONDS,
+        as the product makes it again; any other refusal is the answer. Run
+        51603627403 failed a healthy agy's composer cell on one such read."""
         reference = self.reference or {}
         kind = reference.get("kind") or "id"
         value = reference.get("value")
         if not value:
             return {"error": "Herdr reported no native session reference"}
         account = [self.profile["reader"]] if self.profile else []
-        code, out, err = self.runtime.owner.run(
-            [str(self.reader), str(self.sessions), self.kind, kind, value, str(self.checkout), *account],
-            env={**self.runtime.env}, check=False, seconds=15)
+        end = time.monotonic() + READ_SECONDS
+        while True:
+            code, out, err = self.runtime.owner.run(
+                [str(self.reader), str(self.sessions), self.kind, kind, value, str(self.checkout), *account],
+                env={**self.runtime.env}, check=False, seconds=READ_SECONDS)
+            if code != MET_WRITING or time.monotonic() > end:
+                break
+            if self.runtime.owner.cancelled.wait(TURN_POLL_SECONDS):
+                raise Cancelled("run_cancelled")
         if code:
-            return {"error": err.strip()[:300] or f"reader exit {code}"}
+            reason = err.strip()[:300] or f"reader exit {code}"
+            return {"error": reason + (f" (on every read for {READ_SECONDS} s)" if code == MET_WRITING else "")}
         try:
             answer = json.loads(out)
         except ValueError:
