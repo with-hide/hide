@@ -60,17 +60,18 @@ TASK_LIMIT = 400
 # The tools whose calls the guards judge, by what they do, and the arguments that say it: the guards' own list
 # (`hide_agent_hooks::guardrails::payload`). A write's content is not sent, and a patch's text only by its file lines.
 GUARDED = __HIDE_GUARDED__
-# The project guardrails' policy, which Hide's core writes for this machine (`guardrails::policy_path`).
-POLICY = os.path.join(os.path.expanduser("~"), ".hide", "agent-hooks", "guardrails.json")
-RULES = ("worktree_folder", "base_branch", "git_commands", "files")
+# The project guardrails' policy, which Hide's core writes for this machine, and the keys any of which is a protection
+# (`hide_agent_hooks::guardrails`).
+PROTECTIONS = __HIDE_POLICY__
+POLICY = os.path.join(os.path.expanduser("~"), *PROTECTIONS["path"])
 # Whether a shell command can hand a result to the system opener: a word of an opener and a target Hide's View shows,
-# the helper's own byte test (`opener_guard::may_hold_opening`), whose reading of the call decides.
+# the helper's own test from its own lists (`opener_guard::may_hold_opening`), whose reading of the call decides.
+OPENERS = __HIDE_OPENERS__
 OPENER_WORD = re.compile(
-    r"open|start|saps|invoke-item|explorer|browser|wslview|(?:^|[^a-z0-9])ii(?![a-z0-9])", re.IGNORECASE | re.ASCII
+    "|".join(map(re.escape, OPENERS["words"])) + r"|(?<![a-z0-9])ii(?![a-z0-9])", re.IGNORECASE | re.ASCII
 )
 VIEWABLE = re.compile(
-    r"https?:|file:|"
-    r"\.(?:html?|png|jpe?g|gif|webp|bmp|avif|svg|ico|pdf|md|markdown|mdx|txt|log|csv|json|ya?ml|mp4|webm|mov)(?![a-z0-9])",
+    "|".join(map(re.escape, OPENERS["schemes"])) + r"|\.(?:" + "|".join(OPENERS["extensions"]) + r")(?![a-z0-9])",
     re.IGNORECASE | re.ASCII,
 )
 # How a Memory index a session started with is marked (`hide-session/src/label_transcript.rs`).
@@ -127,7 +128,7 @@ class Policy:
                     kept = json.load(file)
                 on = None
                 if kept["version"] == 1:
-                    on = any(project["rules"].get(rule) for project in kept["projects"] for rule in RULES)
+                    on = any(project["rules"].get(rule) for project in kept["projects"] for rule in PROTECTIONS["protections"])
             except (OSError, ValueError, LookupError, TypeError, AttributeError):
                 on = None
             self.seen, self.on = (stat.st_mtime_ns, stat.st_size), on
@@ -136,7 +137,7 @@ class Policy:
 
 def file_lines(patch):
     """The lines of a patch that name its files, and none of its content."""
-    return "\n".join(line for line in patch.splitlines() if line.startswith("***"))
+    return "\n".join(line for line in patch.split("\n") if line.startswith("***"))
 
 
 def present():
@@ -200,8 +201,11 @@ class Conversation:
         self.key = key
         self.lock = threading.Lock()
         self.pane = None
-        # Hide answered that no pane shows it: nothing but its prompts and the guards every session has asks again.
+        # Hide answered that no pane shows it: nothing but its prompts and the guards every session has asks again, and
+        # one of a terminal, whose chat may not have told Hide yet, at a tool's result now and then.
         self.outside = False
+        self.terminal = False
+        self.asked_again = None
         self.guidance = None
         self.reading = None
         # Hide gave its Memory's start and the Project has no card yet, so no receipt of it stands in the history.
@@ -389,7 +393,8 @@ class Plugin:
         with conversation.lock:
             conversation.children.clear()
         # Only a chat in a terminal stands in a pane.
-        if platform == "cli":
+        conversation.terminal = platform == "cli"
+        if conversation.terminal:
             threading.Thread(target=quiet(self.introduce), args=(conversation, self.cwd()), daemon=True).start()
 
     def introduce(self, conversation, folder):
@@ -424,6 +429,7 @@ class Plugin:
                 self.adopt(session_id, parent_session_id)
             return None
         deadline = time.monotonic() + PROMPT_BUDGET
+        conversation.terminal, conversation.asked_again = platform == "cli", None
         folder = self.cwd()
         # The conversation has its guidance and its Memory index while its history holds them, whichever gateway gave
         # them: a compaction or a message taken back ends that, and a gateway that started anew does not.
@@ -496,7 +502,10 @@ class Plugin:
     def result(self, session_id=None, result=None, **_):
         """The letters due while the conversation works, after the tool's own words."""
         conversation = self.own(session_id)
-        if conversation is None or conversation.outside or not isinstance(result, str):
+        if conversation is None or not isinstance(result, str):
+            return None
+        outside = conversation.outside
+        if outside and not self.asks_again(conversation):
             return None
         with conversation.lock:
             # Letters handed over and not yet answered to are not added twice, nor asked for by a parallel tool.
@@ -506,6 +515,10 @@ class Plugin:
             conversation.asking = True
         try:
             answer = self.ask("letters", conversation, {}, LETTERS_BUDGET)
+            if outside and not conversation.outside:
+                # The pane's chat told Hide after the prompt had been answered: the turn is the pane's from here.
+                self.report(conversation, "turn", {"turn": "working"})
+                self.count(conversation)
             if answer is None or not isinstance(answer.get("context"), str) or not answer["context"]:
                 return None
             letters = strings(answer.get("letters"))
@@ -518,6 +531,18 @@ class Plugin:
         finally:
             with conversation.lock:
                 conversation.asking = False
+
+    @staticmethod
+    def asks_again(conversation):
+        """Whether a terminal's conversation no pane showed at its prompt asks once more: at the turn's first result, and
+        then at one result in `SAY_AGAIN` seconds at most."""
+        now = time.monotonic()
+        with conversation.lock:
+            before = conversation.asked_again
+            if not conversation.terminal or (before is not None and now - before < SAY_AGAIN):
+                return False
+            conversation.asked_again = now
+            return True
 
     # What a conversation received.
 

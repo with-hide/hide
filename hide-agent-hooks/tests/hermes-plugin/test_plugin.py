@@ -504,7 +504,7 @@ class Giving(Case):
 
 class Guarding(Case):
     BLOCKED = {"action": "block", "message": "NOT HERE"}
-    PATCH = "*** Begin Patch\n*** Update File: .env\n@@\n-secret\n+other\n***Move File: a.txt -> b.txt\n*** End Patch\n"
+    PATCH = "*** Begin Patch\n***\x1cUpdate File: .env\n@@\n-secret\n+other\n***Move File: a.txt -> b.txt\n*** End Patch\n"
 
     def test_a_refused_call_is_blocked_with_hides_reason_and_a_write_sends_no_content(self):
         self.policy(files=True)
@@ -524,7 +524,7 @@ class Guarding(Case):
         self.assertEqual((shell["tool"], shell["command"], shell["cwd"]), ("terminal", "rm -rf /", "/elsewhere"))
         self.assertEqual((write["args"], write["cwd"]), ({"path": "a.txt"}, FOLDER))
         self.assertEqual((replaced["args"], read["args"], unread["args"]), ({"path": ".env"}, {"path": ".env"}, {}))
-        lines = "*** Begin Patch\n*** Update File: .env\n***Move File: a.txt -> b.txt\n*** End Patch"
+        lines = "*** Begin Patch\n***\x1cUpdate File: .env\n***Move File: a.txt -> b.txt\n*** End Patch"
         self.assertEqual(patched["args"], {"patch": lines})
         self.assertNotIn("secret", json.dumps(questions))
         # A tool the guards do not judge asks nothing.
@@ -546,6 +546,15 @@ class Guarding(Case):
             self.assertFalse(asked(name, args), name)
         self.assertEqual(self.calls("tool"), [])
         self.assertTrue(asked("terminal", opening))
+        for command, opens in {
+            "OPEN a.HTML": True,
+            "ii shot.png": True,
+            "Start-Process https://hide.dev": True,
+            "echo radii shot.png": False,
+            "open notes.htmlx": False,
+            "open .": False,
+        }.items():
+            self.assertEqual(asked("terminal", {"command": command}), opens, command)
         # The name of the global instruction in any argument, in any conversation.
         name = self.module.GLOBAL_INSTRUCTION
         self.assertTrue(asked("write_file", {"path": f"/x/{name.upper()}"}))
@@ -578,7 +587,7 @@ class Guarding(Case):
 
     def test_a_conversation_in_no_pane_starts_the_helper_for_its_prompts_alone(self):
         self.answer({"prompt": {"pane": None}, "start": {"pane": None}})
-        self.prompt()
+        self.prompt(platform="telegram")
         self.assertIsNone(self.result())
         self.fire("subagent_start", parent_session_id=ONE, child_session_id="child-z", child_goal="x")
         self.end()
@@ -634,6 +643,23 @@ class Reporting(Case):
         # Hermes tells of the end of all at once, later.
         self.fire("subagent_stop", parent_session_id=ONE, child_session_id="child-b", child_status="completed")
         self.last("subagents", lambda question: (question["working"], question["done"]) == (0, 3))
+
+
+    def test_a_chat_that_told_hide_after_its_prompt_has_the_turn_from_the_next_result(self):
+        self.answer({"prompt": {"pane": None}, "start": {"pane": None}, "letters": {"pane": None}})
+        self.prompt()
+        self.fire("subagent_start", parent_session_id=ONE, child_session_id="child-z", child_goal="x")
+        # The turn's first result asks, and the next only after a while.
+        self.assertIsNone(self.result())
+        self.assertIsNone(self.result(call="call_2"))
+        self.assertEqual((len(self.calls("letters")), self.calls("turn")), (1, []))
+        self.module.SAY_AGAIN = 0
+        self.answer({"letters": {"pane": "w1:p1", "context": "LATE", "letters": ["l"]}, "tool": {"deny": "NOT HERE"}})
+        self.assertIn("LATE", self.result(call="call_3"))
+        told = self.wait("the turn", lambda: self.calls("turn"))
+        self.assertEqual([call["question"]["turn"] for call in told], ["working"])
+        self.assertEqual(self.wait("the count", lambda: self.calls("subagents"))[0]["question"]["working"], 1)
+        self.assertEqual(self.tool("terminal", {"command": "open report.html"}), Guarding.BLOCKED)
 
 
 class Limiting(Case):

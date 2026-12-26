@@ -1421,11 +1421,11 @@ fn the_scripts_tools_read_as_their_actions() {
         Action::Write(vec![".env".into()])
     );
     let text = "*** Begin Patch\n*** Update File: a.txt\n@@\n-*** x\n***Add  File:b.txt\n+c\n\
-                *** Move File: c.txt -> .env\n*** Delete File: d e.txt\r\n*** Move to: f\n*** End Patch";
+                *** Move File: c.txt -> .env\n*** Delete File: d e.txt\r\n*** Move to: f\n***\x1cUpdate File: g\n*** End Patch";
     assert_eq!(
         patch(serde_json::json!({ "patch": text })),
         Action::Write(
-            ["a.txt", "b.txt", "c.txt", ".env", "d e.txt", "f"]
+            ["a.txt", "b.txt", "c.txt", ".env", "d e.txt", "f", "g"]
                 .map(Into::into)
                 .into()
         )

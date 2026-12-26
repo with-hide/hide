@@ -25,7 +25,7 @@ A link to them stays a link.
 With no `config.yaml` the row reads not installed yet, as it does for an agent that never ran; Hide never makes the file.
 
 `hermes plugins disable hide` moves the name to `plugins.disabled`: the row reads edited, a pass leaves it, and Reinstall puts it back.
-A switch-off takes the name out and then the two files; with an edited file everything stays, the name too, so the edited plugin goes on being loaded until the operator takes it out.
+A switch-off takes the name out and then the two files; with an edited file both files stay and the name alone goes, so Hermes loads the plugin no more.
 A name `hide` with none of Hide's files stays as well: it is another plugin's.
 
 A running gateway reads its plugins once, when it starts, and an edit of the file reaches it at its next start.
@@ -58,7 +58,7 @@ A conversation the chat runs itself, with no gateway, is the pane's by the chat'
 A conversation no pane shows gets nothing, and Hermes's log says once that Hide found no pane for it; it is asked again at its next event.
 That holds for a conversation of Hermes outside Hide, one of the gateway's own (a chat platform, a scheduled job), one whose pane went on to another, one shown by `hermes --tui`, which loads no plugin, and one whose chat loaded none.
 With `session.terminal_continue: false` Hermes keeps no record, so a chat says nothing until its first `/new`, `/resume` or `/branch`.
-Its next prompt asks again, and nothing else of it starts a program meanwhile.
+Its next prompt asks again, and a conversation of a terminal, whose chat may not have told Hide yet, at its turn's first tool result and then once in 15 seconds at most; nothing else of it starts a program meanwhile.
 The project guardrails and the guard of the Hide global instruction are the exception: they hold in every session, so they judge every conversation's tools.
 
 A conversation's own commands get the pane's `HIDE_PANE_ID` and the conversation's id (`register_session_env`), so a `hide` command the model runs speaks for the pane it is in, by the same proof.
@@ -81,7 +81,7 @@ Hermes takes a variable's name from one plugin alone, so where two installations
   The session reader reads it as context the provider injected, where the Memory pass finds its receipt.
 - A guard could refuse a call that names the Hide global instruction, any call while some project has a protection on, a write or a command while the pane's plan waits for review or a mission bounds it, and a command that can hand a result to the system opener.
   Every other call starts no program and costs Hermes 0.1 to 0.2 milliseconds; one the helper judges costs about 27.
-  In a pane each tool's result costs about 27 more for the letters that are due, and a prompt about 40; outside every pane a result costs nothing to speak of and a prompt about 28 (measured on macOS on 2026-12-27, one chat at a time).
+  In a pane each tool's result costs about 27 more for the letters that are due, and a prompt about 40; outside every pane a result costs nothing to speak of unless it asks again, and a prompt about 28 (measured on macOS on 2026-12-27, one chat at a time).
 - The guidance and the Memory index are given while the conversation's history does not hold them, so a compaction that dropped them or a message taken back brings them again, and a plain next prompt, a resume in another pane or a gateway that started anew does not.
 - A subagent is a conversation of its own that belongs to the pane of the one that asked for it: its tools are judged and its end is counted there, and it is given no letters.
   Work Hermes runs beside a turn (`fork_origin`) is given nothing.
