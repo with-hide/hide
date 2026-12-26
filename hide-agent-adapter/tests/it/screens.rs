@@ -89,6 +89,60 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
     assert!(checked >= 12, "the captured screens were found");
 }
 
+/// The whole file the user docs give for a program built on Pi (FAQ, Can I
+/// use omo?) is one Hide starts, and its rules read that program's own screens
+/// as a person sees them: its question and its folder trust question stop on
+/// the operator (`tests/fixtures/copy-screens/`, omo 5.1.194 on a fake model,
+/// 2026-12-26).
+#[test]
+fn the_definition_file_the_user_docs_give_is_started_and_reads_its_programs_screens() {
+    use hide_agent_adapter::definition::{Catalog, CopyStart, UserFile};
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let faq = std::fs::read_to_string(
+        crate_dir.join("../site/src/content/docs/docs/reference/faq.md"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let file = faq
+        .split("```toml\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("the FAQ gives the file");
+    let read = Catalog::read(vec![UserFile::Text {
+        name: "copy.toml".to_owned(),
+        text: file.to_owned(),
+    }]);
+    assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+    let copy = read.definitions.last().unwrap();
+    assert_eq!(copy.copy_start(), Some(CopyStart::Starts));
+    let rules = &copy.screen.as_ref().unwrap().rules;
+    for (name, state, asks) in [
+        ("blocked-question", State::Blocked, None),
+        ("blocked-question-narrow", State::Blocked, None),
+        (
+            "blocked-trust-folder",
+            State::Blocked,
+            Some(hide_screen_rules::Asks::FolderTrust),
+        ),
+        ("working-turn", State::Working, None),
+        ("idle-done", State::Idle, None),
+    ] {
+        let text = std::fs::read_to_string(
+            crate_dir.join(format!("tests/fixtures/copy-screens/{name}.txt")),
+        )
+        .unwrap();
+        let read = rules.evaluate(Input::screen(&text));
+        let rule = read.as_ref().map(|read| read.rule.to_owned());
+        assert_eq!(read.map_or(State::Idle, |read| read.state), state, "{name}");
+        let said = rules
+            .rules()
+            .iter()
+            .find(|each| Some(&each.id) == rule.as_ref())
+            .and_then(|each| each.asks);
+        assert_eq!(said, asks, "{name}");
+    }
+}
+
 /// An agent whose start waits for a ready screen (`[start] ready`) shows it
 /// in every idle capture but the ones taken before it takes a line, named
 /// `idle-loading-<what>`: a Claude Code fork's pane before it drew its

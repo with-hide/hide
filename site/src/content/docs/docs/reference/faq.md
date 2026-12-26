@@ -46,6 +46,36 @@ You do this once per computer, and you do not need Pi.
    based_on = "pi"
    executables = ["omo"]
    home = "~/.omo/agent"
+
+   # What omo's screen shows, so its questions reach Needs You.
+   [screen]
+   version = "1"
+   min_engine_version = 1
+
+   [[screen.rules]]
+   id = "trust_folder"
+   state = "blocked"
+   asks = "folder_trust"
+   priority = 300
+   region = "bottom_non_empty_lines(24)"
+   visible_blocker = true
+   line_regex = ['^\s*Trust project folder\?\s*$', '^\s*(→\s*)?Do not trust\s*$']
+   regex = ['enter select[^\n]*\n[─\s]*\z']
+
+   [[screen.rules]]
+   id = "asks_you"
+   state = "blocked"
+   priority = 200
+   region = "bottom_non_empty_lines(1)"
+   visible_blocker = true
+   contains = ["waiting_human"]
+
+   [[screen.rules]]
+   id = "working"
+   state = "working"
+   priority = 100
+   region = "bottom_non_empty_lines(1)"
+   line_regex = ['\) running$']
    ```
 
 3. Open Settings > Agents. hide reads the file then, and **omo** is listed under **Added**.
@@ -63,7 +93,7 @@ For a connected device, put the same file in the device's own `~/.hide/agents` t
 What works differently from other agents:
 
 - **A letter to an omo that is resting waits for its next prompt.** hide does not type into a resting Pi, and omo is the same: the letter goes in with whatever you or another agent types there next. To put it in now, the sender adds `--force`. While omo works, a letter goes in at its next tool call, after five minutes of work or at once with `--now`.
-- **A question omo asks you does not show under Needs You.** Pi has no question of its own for hide to read, so the row stays on working until you answer in the pane.
+- **You answer omo's questions in its pane.** The row shows under Needs You; the buttons on hide's own card and on the phone do not press omo's choices yet.
 - **Commands omo runs show as `eval` cards.** omo runs them from a script, so the conversation has the script and not one card per command. hide's protections still check each command.
 
 The same file works for any other program built on Claude Code, Codex, Grok or Pi: change the names, the program, and `home` to the folder the program keeps its own files in.
