@@ -29,6 +29,7 @@ const HANG_GUARD: Duration = Duration::from_secs(60);
 /// it reads; and that asker, which asks for a conversation or, given none, as
 /// a terminal's `hide`.
 #[test]
+#[allow(clippy::disallowed_methods)] // a process the test kills later: it sleeps to stay alive
 fn plays_a_role() {
     let Ok(role) = std::env::var(ROLE) else {
         return;

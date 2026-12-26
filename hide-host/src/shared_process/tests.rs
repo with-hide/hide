@@ -21,6 +21,7 @@ const HANG_LIMIT: Duration = Duration::from_secs(60);
 /// Not a test of its own: a client in front of a pane or the shared process,
 /// each of which starts one program under it and names it.
 #[test]
+#[allow(clippy::disallowed_methods)] // a process the test kills later: it sleeps to stay alive
 fn plays_a_role() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
@@ -82,6 +83,7 @@ impl Drop for Tree {
     }
 }
 
+#[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
 fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
     let until = Instant::now() + HANG_LIMIT;
     loop {
