@@ -245,6 +245,15 @@ impl Accounts {
             .map(|known| (&known.key, &known.root))
     }
 
+    /// Every account the node registered and could resolve, with its agent:
+    /// what a node looks through for a fact an agent keeps in its account's
+    /// folder.
+    pub fn resolved(&self) -> impl Iterator<Item = (Agent, &Account)> {
+        self.registered
+            .iter()
+            .filter_map(|known| Some((known.agent, known.places.as_ref()?)))
+    }
+
     /// Each account `agent` keeps sessions in, as the accounts a read of it
     /// in that account alone sees ([`Self::reading`]), the default first:
     /// what a listing of a store kept per account reads one by one.

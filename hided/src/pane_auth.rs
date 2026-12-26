@@ -167,6 +167,16 @@ impl Capability {
         }
     }
 
+    /// The pane a pane-bound credential was proved for, by the name the
+    /// pane's own environment has for it (`HIDE_PANE_ID`): a device's pane
+    /// knows nothing of its device's name here.
+    pub(crate) fn own_pane(&self) -> Option<&str> {
+        self.pane_terminal().map(|_| match &self.remote {
+            Some(remote) => remote.source_pane_id.as_str(),
+            None => self.pane_id.as_str(),
+        })
+    }
+
     /// Only a pane-bound credential carries an attested terminal identity.
     pub(crate) fn pane_terminal(&self) -> Option<&str> {
         match &self.binding {
@@ -936,9 +946,52 @@ impl Attestation {
     }
 }
 
+/// The pane `peer` speaks for by the kernel's word: the one it names and
+/// runs in, or, for a caller under an agent's shared background process,
+/// which runs in none, the one that shows the conversation it names
+/// (`hide_host::shared_process`). A pane such a caller names is not read: it
+/// is of the environment the shared process started with.
+fn attest_pane(
+    peer: i32,
+    request: &PaneRequest,
+    engine: Option<&EngineHandle>,
+    core: &CoreHandle,
+) -> Result<Attestation, &'static str> {
+    use hide_host::shared_process::{Caller, caller};
+    let named = if request.pane_id.is_empty() {
+        Err("pane_not_connected")
+    } else {
+        match engine {
+            Some(engine) => attest_local(peer, &request.pane_id, engine, core),
+            None => Err("pane_unavailable"),
+        }
+    };
+    let shell = named
+        .as_ref()
+        .ok()
+        .and_then(|attestation| match &attestation.binding {
+            Binding::Pane { shell_pid, .. } => Some(*shell_pid),
+            _ => None,
+        });
+    let judged = caller(
+        Some(core.state_dir()),
+        core.home(),
+        peer,
+        shell,
+        request.conversation.as_deref(),
+        || hide_kit::panes::running_panes(core.state_dir()),
+    );
+    match (judged, engine) {
+        (Caller::Outside, _) => named,
+        (Caller::Nowhere, _) => Err("caller_not_in_pane"),
+        (Caller::Pane(_), None) => Err("pane_unavailable"),
+        (Caller::Pane(pane), Some(engine)) => inspect_pane(&pane, engine, core),
+    }
+}
+
 /// The bootstrap's attestation: a request ([`PaneRequest`]) has no authority
-/// until the kernel peer PID is shown to be a descendant of the shell the
-/// engine owns for its pane, or, failing that, to have its working directory
+/// until the kernel peer PID is shown to speak for a pane ([`attest_pane`]),
+/// or, failing that, to have its working directory
 /// inside a registered checkout. The pane path runs unchanged first; any
 /// pane failure, including an engine hided never had, hands the caller
 /// to the checkout fallback, whose reason is the bootstrap's answer when it
@@ -963,14 +1016,7 @@ fn attest_bootstrap(
         return Err("invalid_request".into());
     }
     install::refuse_other(request, own)?;
-    let pane = if request.pane_id.is_empty() {
-        Err("pane_not_connected")
-    } else {
-        match engine {
-            Some(engine) => attest_local(peer, &request.pane_id, engine, core),
-            None => Err("pane_unavailable"),
-        }
-    };
+    let pane = attest_pane(peer, request, engine, core);
     // A pane of the Herdr save that is not moved yet is no pane of this
     // core's, and its caller is not handed to its checkout either: it runs
     // in Herdr, beside the engine (PRD engine-bundle-4-herdr-removal D-7,
@@ -2791,6 +2837,7 @@ mod tests {
             one_shot: true,
             hook: None,
             install: None,
+            conversation: None,
         };
         // A stale pane id with no engine used to answer pane_unavailable
         // before the fallback ran; the fallback's own answer is the proof it ran

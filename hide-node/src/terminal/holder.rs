@@ -1584,6 +1584,11 @@ impl Holders {
             .map_err(|why| why.to_string())
     }
 
+    /// The panes of these holders' own records whose program runs.
+    pub fn running_panes(&self) -> Vec<hide_kit::panes::RunningPane> {
+        hide_kit::panes::running_panes(&self.state_dir)
+    }
+
     /// Asks in the version the pane's record says its holder speaks, so a
     /// newer node still reads an older holder.
     fn ask(&self, pane: &str, ask: Ask) -> Result<Answer, OpenError> {

@@ -66,7 +66,8 @@ struct IssuedReference {
 
 /// What the node proved about a caller.
 enum Proved {
-    Pane(PaneIdentity),
+    /// The pane, as the core names it, and its shell.
+    Pane(String, PaneIdentity),
     /// The wire spelling of the caller's canonical working directory.
     Checkout(String),
 }
@@ -148,6 +149,8 @@ pub struct Panes {
     /// its answers name.
     install: crate::kit::Installation,
     opens: ProjectOpenLimit,
+    /// The node's home and state folder ([`Self::with_accounts`]).
+    accounts: Option<(PathBuf, Option<PathBuf>)>,
 }
 
 /// A `hide <path>` from a plain shell, as its `hide` sends it.
@@ -183,6 +186,52 @@ impl Panes {
             checkout_callers: false,
             install: crate::kit::Installation::default(),
             opens: ProjectOpenLimit::default(),
+            accounts: None,
+        }
+    }
+
+    /// Answers a caller from an agent's shared background process for the
+    /// pane that shows its conversation, by the records of the accounts under
+    /// `home`, whose profiles the state folder `state` keeps
+    /// ([`crate::shared_process`]).
+    pub fn with_accounts(mut self, home: PathBuf, state: Option<PathBuf>) -> Self {
+        self.accounts = Some((home, state));
+        self
+    }
+
+    /// The pane `peer` speaks for by this machine's word, and its shell: the
+    /// one it names and runs in ([`prove_caller`]), or the one that shows the
+    /// conversation it names.
+    fn prove(
+        &self,
+        slot: &crate::pane_holders::PaneSlot,
+        request: &install::PaneRequest,
+        peer: i32,
+    ) -> Result<(String, PaneIdentity), &'static str> {
+        use crate::shared_process::Caller;
+        let named = prove_caller(slot, &request.pane_id, peer);
+        let judged = match &self.accounts {
+            Some((home, state)) => crate::shared_process::caller(
+                state.as_deref(),
+                home,
+                peer,
+                named.as_ref().ok().map(|identity| identity.shell_pid),
+                request.conversation.as_deref(),
+                || {
+                    slot.holders()
+                        .map(|holders| holders.running())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(pane, shell)| hide_kit::panes::RunningPane { pane, shell })
+                        .collect()
+                },
+            ),
+            None => Caller::Outside,
+        };
+        match judged {
+            Caller::Outside => named.map(|identity| (request.pane_id.clone(), identity)),
+            Caller::Nowhere => Err("caller_not_in_pane"),
+            Caller::Pane(pane) => inspect_holder(slot, &pane).map(|identity| (pane, identity)),
         }
     }
 
@@ -501,9 +550,8 @@ impl Panes {
             {
                 return Err("invalid_request".to_owned());
             }
-            let pane = prove_caller(&started.holders, &request.pane_id, peer);
-            let proved = match pane {
-                Ok(identity) => Proved::Pane(identity),
+            let proved = match self.prove(&started.holders, &request, peer) {
+                Ok((pane, identity)) => Proved::Pane(pane, identity),
                 Err(_) if self.checkout_callers => {
                     Proved::Checkout(caller_directory(peer).ok_or("caller_unavailable")?)
                 }
@@ -521,7 +569,7 @@ impl Panes {
             // executor, as this machine's kernel names the caller.
             let executor = match (&proved, request.hook.as_ref().map(|hook| &hook.command)) {
                 (
-                    Proved::Pane(_),
+                    Proved::Pane(..),
                     Some(hide_node_link::panes::HookCommand::AgentExec { attempt, .. }),
                 ) => Some(hide_agent_hooks::hook_request::executor_process(
                     peer as u32,
@@ -533,7 +581,7 @@ impl Panes {
             // sender and the pane's shell (`Engine::hook_session`).
             let lineage = match (&proved, request.hook.as_ref().map(|hook| &hook.command)) {
                 (
-                    Proved::Pane(identity),
+                    Proved::Pane(_, identity),
                     Some(hide_node_link::panes::HookCommand::Status { .. }),
                 ) => pane_peer::lineage(peer, identity.shell_pid),
                 _ => None,
@@ -544,9 +592,9 @@ impl Panes {
             let (waiting, answer) = mpsc::sync_channel(1);
             lock(&self.proofs).insert(id, waiting);
             let event = match &proved {
-                Proved::Pane(identity) => NodeEvent::PaneProof {
+                Proved::Pane(pane, identity) => NodeEvent::PaneProof {
                     request: id,
-                    pane_id: request.pane_id.clone(),
+                    pane_id: pane.clone(),
                     identity: identity.clone(),
                     nonce: request.nonce.clone(),
                     one_shot: request.one_shot,
@@ -657,13 +705,13 @@ impl Panes {
                     created: Instant::now(),
                     holder,
                     shell: match &proved {
-                        Proved::Pane(identity) => {
+                        Proved::Pane(_, identity) => {
                             Some((identity.shell_pid, identity.shell_started))
                         }
                         Proved::Checkout(_) => None,
                     },
                     pane_id: match &proved {
-                        Proved::Pane(_) => Some(request.pane_id.clone()),
+                        Proved::Pane(pane, _) => Some(pane.clone()),
                         Proved::Checkout(_) => None,
                     },
                 },

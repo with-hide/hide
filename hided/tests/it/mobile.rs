@@ -60,6 +60,7 @@ fn env(dir: &Path, tailscale: &Path, relay_port: u16) -> Env {
         voice_test_model: None,
         search_path: None,
         install: None,
+        conversation: None,
         access: None,
     }
 }
