@@ -446,6 +446,17 @@ describe("dictation the open computer hears too", () => {
     expect(line()).toEqual({ box: "room", kind: "unfinished" });
   });
 
+  it("never takes the start a recognizer left for the whole when the computer is late", async () => {
+    await said("앞의 말");
+    emit({ kind: "wordless", session: session()!.id, reason: "failed" });
+    answer({ kind: "phrase", index: 0, text: "앞의 말 그리고 뒤의 말" });
+    last = "앞의 말";
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(COMPUTER_ALONE_WAIT_MS);
+    expect(filled()).toMatchObject({ text: "앞의 말 그리고 뒤의 말" });
+    expect(line()).toEqual({ box: "room", kind: "unfinished" });
+  });
+
   it("frees the microphone's session for the next press once the computer's words filled the box", async () => {
     await said("하나 둘");
     stopVoice();
