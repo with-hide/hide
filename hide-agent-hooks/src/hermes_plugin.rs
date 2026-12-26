@@ -70,7 +70,7 @@ mod tests {
         let module = MODULE.text(helper);
         // The module as this version writes it. Another text is another version:
         // raise `VERSION` with it, or a copy this one wrote reads as edited.
-        let pinned = "e126cf990878e43334bf7af68f1b63d2ea5348ee046b1c0d0b56f0688c71b460";
+        let pinned = "3874c3f699292ebb267f5ca8385cb740e57295c10e202d70ae6d1f1f1d176794";
         assert_eq!(
             module.lines().next(),
             Some(format!("# {SOURCE_NAME}@{VERSION} sha256={pinned}").as_str())

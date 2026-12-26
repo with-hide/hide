@@ -47,7 +47,7 @@ case "$1 $2" in
   "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
   "workspace bootstrap")
     case "${HIDE_SESSION-none}" in
-      none) echo '{"ok":true}' ;;
+      none) printf '{"ok":true,"result":{"pane_id":"%s"}}\n' "${HIDE_PANE_ID-}" ;;
       shown*) echo '{"ok":true,"result":{"pane_id":"w1:p7"}}' ;;
       *) echo '{"ok":true,"result":{"pane_id":null}}' ;;
     esac ;;

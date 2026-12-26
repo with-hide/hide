@@ -18,6 +18,7 @@ PLUGIN = os.environ["HIDE_TEST_PLUGIN"]
 HELPER = os.environ["HIDE_TEST_HELPER"]
 FOLDER = os.path.dirname(HELPER)
 CALLS = os.path.join(FOLDER, "calls")
+CORPUS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "global-guard-corpus.json")
 ROUTE = json.loads(os.environ["HIDE_TEST_ROUTE"])
 ONE, TWO = "local-one", "local-two"
 # The pane that started the gateway first, whose environment every conversation's hooks would inherit.
@@ -55,6 +56,7 @@ class Case(unittest.TestCase):
             if os.path.exists(os.path.join(FOLDER, name)):
                 os.remove(os.path.join(FOLDER, name))
         shutil.rmtree(CALLS, ignore_errors=True)
+        self.policy()
         self.answer({})
         started = mock.patch.object(sys, "argv", ["hermes", "gateway", "run", "--quiet"])
         started.start()
@@ -69,7 +71,7 @@ class Case(unittest.TestCase):
         spec.loader.exec_module(self.module)
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, PATIENCE)
-        for name, value in constants.items():
+        for name, value in {"POLICY": os.path.join(FOLDER, "guardrails.json"), **constants}.items():
             setattr(self.module, name, value)
         made, plugin = [], self.module.Plugin
         self.module.Plugin = lambda context: made.append(plugin(context)) or made[-1]
@@ -100,6 +102,17 @@ class Case(unittest.TestCase):
         with open(os.path.join(FOLDER, "answers.new"), "w", encoding="utf-8") as file:
             json.dump(kept, file)
         os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))
+
+    def policy(self, **rules):
+        """The guardrails policy the core writes, with `rules` on one project; none on, as at its start."""
+        kept = {"version": 1, "projects": [{"root": "/project", "rules": {"files": False, "agent_merge": False, **rules}}]}
+        with open(os.path.join(FOLDER, "guardrails.json"), "w", encoding="utf-8") as file:
+            json.dump(kept, file)
+
+    def looked(self, times=3):
+        """Waits until the chat looked `times` more, so what it did not do by then it did not mean to."""
+        begun = self.looks
+        self.wait(f"{times} looks", lambda: self.looks >= begun + times)
 
     def calls(self, operation=None):
         calls = []
@@ -226,34 +239,42 @@ class Placing(Case):
         self.assertIn("GUIDE", self.prompt(turn="t3")["context"])
         self.assertEqual(self.context.resolver(ONE)["HIDE_PANE_ID"], "w1:p9")
 
-    def test_an_opened_conversation_is_told_to_hide_until_a_pane_shows_it(self):
-        self.answer({"session": {"pane": None}})
-        opening = threading.Thread(
-            target=self.fire, args=("on_session_open",), kwargs={"session_id": ONE, "platform": "cli", "reason": "create"}
-        )
-        opening.start()
-        self.wait("a first try", lambda: self.calls("session"))
-        self.answer({"session": {"pane": "w1:p1", "reported": True}, "start": {"pane": "w1:p1", "context": "GUIDE"}})
-        opening.join()
-        self.assertGreater(len(self.calls("session")), 1)
-        # The guidance was read then, so the first prompt waits for none.
+    def test_the_open_callback_holds_no_turn_and_the_guidance_is_read_ahead(self):
+        self.module.OPEN_WAITS = (0.0, 0.05)
+        self.answer({"start": {"pane": None, "hold": 1}})
+        asked, sleeping, sleep = threading.Event(), threading.Event(), time.sleep
+
+        def held(seconds):
+            """Whatever has to wait does on a thread of the plugin's own."""
+            if threading.current_thread() is threading.main_thread():
+                return sleep(seconds)
+            asked.set()
+            sleeping.wait(PATIENCE)
+
+        with mock.patch.object(time, "sleep", held):
+            self.fire("on_session_open", session_id=ONE, platform="cli", reason="create")
+            self.wait("the reading thread", asked.is_set)
+            self.assertEqual(self.calls(), [])
+            self.answer({"start": {"pane": "w1:p1", "context": "GUIDE"}})
+            sleeping.set()
+            self.wait("the guidance", lambda: self.plugin.conversation(ONE).guidance)
         self.answer({"prompt": {"pane": "w1:p1"}})
         self.assertIn("GUIDE", self.prompt()["context"])
         self.assertEqual(len(self.calls("start")), 1)
-        # No other conversation's first turn waits for a pane that never comes.
-        self.answer({TWO: {"session": {"pane": None}}})
+        # A conversation of no terminal stands in no pane, so nothing is read ahead for it.
         self.fire("on_session_open", session_id=TWO, platform="telegram")
-        self.assertEqual(len([call for call in self.calls("session") if call["question"]["session_id"] == TWO]), 1)
+        self.assertEqual([call for call in self.calls() if call["question"]["session_id"] == TWO], [])
 
 
 class Showing(Case):
     """The chat in front of a pane, whose own process names the conversation it goes to in `HERMES_SESSION_ID`."""
 
-    def chat(self, terminal=True, screen=True, argv=("hermes", "chat"), opened=ONE, recorded=1.0, shown=None, **pane):
+    def chat(self, terminal=True, screen=True, argv=("hermes", "chat"), opened=ONE, recorded=1.0, shown=None, gone=False, **pane):
         """The plugin in a chat whose terminal is recorded, `recorded` seconds after it started, to show `opened`."""
         kept, system = types.ModuleType("hermes_cli.terminal_breadcrumbs"), types.ModuleType("psutil")
         started = time.time()
-        kept.read_breadcrumb = lambda: {"session_id": opened, "ts": started + recorded} if opened else None
+        if not gone:
+            kept.read_breadcrumb = lambda: {"session_id": opened, "ts": started + recorded} if opened else None
         system.Process = lambda: types.SimpleNamespace(create_time=lambda: started)
         modules = {"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.terminal_breadcrumbs": kept, "psutil": system}
         for each in (
@@ -267,7 +288,18 @@ class Showing(Case):
             self.addCleanup(each.stop)
         if not shown:
             os.environ.pop("HERMES_SESSION_ID", None)
-        self.start(LOOK_EVERY=0.01, SAY_AGAIN=0.05)
+        self.looks = 0
+        # An earlier test's chat still looks, at a pace of its own.
+        type(self).pace = pace = getattr(self, "pace", 0.01) + 0.0001
+
+        def look(seconds, sleep=time.sleep):
+            self.looks += seconds == pace
+            sleep(seconds)
+
+        clock = mock.patch.object(time, "sleep", look)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.start(LOOK_EVERY=pace, SAY_AGAIN=0.05)
         module = self.module
         # The chat ends with its test.
         self.addCleanup(lambda: setattr(module, "present", lambda: False))
@@ -285,7 +317,7 @@ class Showing(Case):
             os.environ["HERMES_SESSION_ID"] = key
             self.assertEqual(self.said(count)[-1], key)
         # Once for each: a later word would take a conversation from another pane that shows it.
-        time.sleep(0.2)
+        self.looked()
         self.assertEqual(self.said(3), [ONE, TWO, ONE])
         for call in self.calls("session"):
             self.assertEqual(call["hide"]["HIDE_PANE_ID"], "w1:p1")
@@ -305,7 +337,7 @@ class Showing(Case):
     def test_what_an_earlier_chat_left_in_the_terminal_is_not_what_this_one_shows(self):
         self.answer({"session": {"pane": "w1:p1"}})
         self.chat(recorded=-60)
-        time.sleep(0.1)
+        self.looked()
         self.assertEqual(self.calls(), [])
         os.environ["HERMES_SESSION_ID"] = TWO
         self.assertEqual(self.said(1), [TWO])
@@ -328,10 +360,23 @@ class Showing(Case):
         ):
             with self.subTest(other):
                 self.chat(**other)
-                os.environ["HERMES_SESSION_ID"] = TWO
-                time.sleep(0.1)
-                self.assertEqual(self.calls(), [])
-                del os.environ["HERMES_SESSION_ID"]
+                self.assertFalse(self.plugin.chat)
+                self.assertEqual((self.looks, self.calls()), (0, []))
+
+    def test_a_hermes_that_no_longer_names_its_conversation_is_told_of_once(self):
+        self.answer({"session": {"pane": "w1:p1"}})
+        with self.assertLogs("hermes_plugins_hide", "WARNING") as warned:
+            self.chat(gone=True)
+            told = self.wait("a word to Hide", lambda: self.calls("session"))
+            self.looked()
+        self.assertEqual((len(warned.records), len(self.calls("session"))), (1, 1))
+        self.assertIn("ImportError", told[0]["question"]["unnamed"])
+        # The pane is named, and no conversation as the one it shows.
+        self.assertEqual(told[0]["hide"]["HIDE_PANE_ID"], "w1:p1")
+        self.assertNotIn("HIDE_SESSION", told[0]["hide"])
+        # What the chat goes to is named elsewhere, and is still said.
+        os.environ["HERMES_SESSION_ID"] = TWO
+        self.assertEqual(self.said(2)[-1], TWO)
 
     def test_a_turn_a_chat_runs_itself_is_its_panes_own(self):
         self.answer({**Giving.ANSWERS, "session": {"pane": "w1:p1"}})
@@ -372,12 +417,42 @@ class Giving(Case):
             again = self.prompt(turn=f"t{turn}", conversation_history=history)["context"]
             self.assertEqual(again, "<system-reminder>\nLETTER\n</system-reminder>")
             question = self.calls("prompt")[-1]["question"]
-            self.assertEqual((question["first"], question["memory_first"]), (False, False))
+            # That gateway asks before it has read the guidance, and compares when it has.
+            self.assertEqual((question["first"], question["memory_first"]), (turn == 4, False))
         # A compaction leaves a summary in its place, and a message taken back leaves nothing.
         compacted = [{"role": "user", "content": "A summary of the work"}]
         self.assertIn("GUIDE", self.prompt(turn="t5", conversation_history=compacted)["context"])
         question = self.calls("prompt")[-1]["question"]
         self.assertEqual((question["first"], question["memory_first"]), (True, True))
+
+    def test_an_empty_memory_is_asked_for_its_start_once(self):
+        """A Project with no card yet answers its start with nothing, so no receipt ever stands in the history."""
+        self.answer({"prompt": {"pane": "w1:p1", "context": "GLOBAL", "memory_start": True}, "start": {"pane": "w1:p1"}})
+        given = self.prompt()["context"]
+        history = [{"role": "user", "content": "Fix it", "api_content": "Fix it\n\n" + given}]
+        self.prompt(turn="t2", conversation_history=history)
+        self.prompt(turn="t3", conversation_history=[{"role": "user", "content": "A summary"}])
+        self.assertEqual([call["question"]["memory_first"] for call in self.calls("prompt")], [True, False, False])
+        # Memory that did not answer is asked again.
+        self.answer({"prompt": {"pane": "w1:p1", "context": "", "memory_start": False}})
+        self.prompt(TWO)
+        self.prompt(TWO, turn="t2")
+        self.assertEqual([call["question"]["memory_first"] for call in self.calls("prompt")[3:]], [True, True])
+
+    def test_a_guidance_that_is_slow_to_read_costs_a_prompt_no_letter(self):
+        self.answer({"prompt": {"pane": "w1:p1", "context": "LETTER"}, "start": {"pane": "w1:p1", "context": "GUIDE"}})
+        reading = threading.Event()
+        guide = self.plugin.guide
+        self.plugin.guide = lambda *asked: (reading.wait(PATIENCE), guide(*asked))
+        self.module.PROMPT_BUDGET = 3
+        self.context.session_cwd = lambda: FOLDER if threading.current_thread() is threading.main_thread() else None
+        history = [{"role": "user", "content": "earlier"}]
+        self.assertEqual(self.prompt(conversation_history=history)["context"], "<system-reminder>\nLETTER\n</system-reminder>")
+        # The read goes on, in the session's own folder, and the next prompt has it.
+        reading.set()
+        self.wait("the guidance", lambda: self.plugin.conversation(ONE).guidance)
+        self.assertEqual(self.calls("start")[0]["question"]["cwd"], FOLDER)
+        self.assertIn("GUIDE", self.prompt(turn="t2", conversation_history=history)["context"])
 
     def test_letters_are_confirmed_once_the_model_answered_a_request_that_carried_them(self):
         self.answer(self.ANSWERS)
@@ -428,24 +503,90 @@ class Giving(Case):
 
 
 class Guarding(Case):
+    BLOCKED = {"action": "block", "message": "NOT HERE"}
+    PATCH = "*** Begin Patch\n*** Update File: .env\n@@\n-secret\n+other\n***Move File: a.txt -> b.txt\n*** End Patch\n"
+
     def test_a_refused_call_is_blocked_with_hides_reason_and_a_write_sends_no_content(self):
+        self.policy(files=True)
         self.answer({"tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
-        blocked = {"action": "block", "message": "NOT HERE"}
-        self.assertEqual(self.tool("terminal", {"command": "rm -rf /", "workdir": "/elsewhere", "timeout": 5}), blocked)
-        self.assertEqual(self.tool("write_file", {"path": "a.txt", "content": "secret"}), blocked)
-        shell, write = (call["question"] for call in self.calls("tool"))
+        for name, args in (
+            ("terminal", {"command": "rm -rf /", "workdir": "/elsewhere", "timeout": 5}),
+            ("write_file", {"path": "a.txt", "content": "secret"}),
+            ("patch", {"path": ".env", "old_string": "secret", "new_string": "other"}),
+            ("patch", {"patch": self.PATCH}),
+            # A shape this file does not know is asked about with what it has.
+            ("patch", {"edits": ["secret"]}),
+            ("read_file", {"path": ".env"}),
+        ):
+            self.assertEqual(self.tool(name, args), self.BLOCKED, (name, args))
+        questions = [call["question"] for call in self.calls("tool")]
+        shell, write, replaced, patched, unread, read = questions
         self.assertEqual((shell["tool"], shell["command"], shell["cwd"]), ("terminal", "rm -rf /", "/elsewhere"))
         self.assertEqual((write["args"], write["cwd"]), ({"path": "a.txt"}, FOLDER))
-        self.assertNotIn("secret", json.dumps(write))
+        self.assertEqual((replaced["args"], read["args"], unread["args"]), ({"path": ".env"}, {"path": ".env"}, {}))
+        lines = "*** Begin Patch\n*** Update File: .env\n***Move File: a.txt -> b.txt\n*** End Patch"
+        self.assertEqual(patched["args"], {"patch": lines})
+        self.assertNotIn("secret", json.dumps(questions))
         # A tool the guards do not judge asks nothing.
         self.assertIsNone(self.tool("web_search", {"query": "x"}))
-        self.assertIsNone(self.tool("terminal", {"command": None}))
-        self.assertEqual(len(self.calls("tool")), 2)
+        self.assertEqual(len(self.calls("tool")), 6)
 
     def test_a_call_hide_does_not_refuse_runs(self):
+        self.policy(files=True)
         for answer in ({"pane": "w1:p1"}, {"pane": None}, {"deny": ""}, {"deny": 1}):
             self.answer({"tool": answer})
             self.assertIsNone(self.tool("terminal", {"command": "ls"}), answer)
+
+    def test_only_a_call_a_guard_could_refuse_starts_the_helper(self):
+        self.answer({"prompt": {"pane": "w1:p1"}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        asked = lambda name, args: self.tool(name, args) == self.BLOCKED
+        opening = {"command": "open report.html"}
+        self.prompt()
+        for name, args in (("terminal", {"command": "ls -la"}), ("read_file", {"path": ".env"}), ("patch", {"path": "a"})):
+            self.assertFalse(asked(name, args), name)
+        self.assertEqual(self.calls("tool"), [])
+        self.assertTrue(asked("terminal", opening))
+        # The name of the global instruction in any argument, in any conversation.
+        name = self.module.GLOBAL_INSTRUCTION
+        self.assertTrue(asked("write_file", {"path": f"/x/{name.upper()}"}))
+        self.assertTrue(asked("patch", {"patch": f"*** Update File: {name}"}))
+        # A plan that waits for review bounds writes and commands, and no read.
+        self.answer({"prompt": {"pane": "w1:p1", "plan": True}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        self.prompt(turn="t2")
+        self.assertTrue(asked("terminal", {"command": "ls"}) and asked("write_file", {"path": "a.txt"}))
+        self.assertFalse(asked("read_file", {"path": "a.txt"}))
+        # Outside every pane only the guards of any session are asked, and one protection anywhere asks for each call.
+        self.answer({"prompt": {"pane": None}, "tool": {"pane": None, "deny": "NOT HERE"}})
+        self.prompt(turn="t3")
+        self.assertFalse(asked("terminal", opening))
+        self.assertTrue(asked("write_file", {"path": name}))
+        self.policy(git_commands=True)
+        self.assertTrue(asked("read_file", {"path": "a.txt"}))
+        # A policy that does not read is asked about where the helper can record why.
+        os.remove(os.path.join(FOLDER, "guardrails.json"))
+        self.assertFalse(asked("terminal", {"command": "ls"}))
+        self.answer({"prompt": {"pane": "w1:p1"}, "tool": {"deny": "NOT HERE"}})
+        self.prompt(turn="t4")
+        self.assertTrue(asked("terminal", {"command": "ls"}))
+
+    def test_every_call_the_global_instructions_guard_names_is_asked_about(self):
+        state = os.path.join(os.path.expanduser("~"), ".hide", "state")
+        with open(CORPUS, encoding="utf-8") as file:
+            for case in json.load(file)["cases"]:
+                text = case["text"].replace("{state}", state)
+                self.assertEqual(self.module.names_global(text), case["named"], text)
+
+    def test_a_conversation_in_no_pane_starts_the_helper_for_its_prompts_alone(self):
+        self.answer({"prompt": {"pane": None}, "start": {"pane": None}})
+        self.prompt()
+        self.assertIsNone(self.result())
+        self.fire("subagent_start", parent_session_id=ONE, child_session_id="child-z", child_goal="x")
+        self.end()
+        self.rest(self.plugin)
+        self.assertEqual({call["operation"] for call in self.calls()}, {"prompt", "start"})
+        self.answer({"prompt": {"pane": "w1:p1"}, "letters": {"pane": "w1:p1", "context": "LATE", "letters": ["l"]}})
+        self.prompt(turn="t2")
+        self.assertIn("LATE", self.result())
 
 
 class Reporting(Case):
@@ -481,6 +622,7 @@ class Reporting(Case):
         self.assertIsNone(self.result(conversation="child-a"))
         self.assertEqual((self.calls("prompt"), self.calls("letters")), ([], []))
         # Its calls are guarded as the conversation's.
+        self.policy(files=True)
         self.tool("terminal", {"command": "ls"}, "child-c")
         self.assertEqual(self.calls("tool")[0]["question"]["session_id"], ONE)
         self.assertEqual(self.calls("turn"), [])
@@ -492,6 +634,67 @@ class Reporting(Case):
         # Hermes tells of the end of all at once, later.
         self.fire("subagent_stop", parent_session_id=ONE, child_session_id="child-b", child_status="completed")
         self.last("subagents", lambda question: (question["working"], question["done"]) == (0, 3))
+
+
+class Limiting(Case):
+    """What is dropped at each cap: what is finished and oldest, and what nothing waits for."""
+
+    def test_a_question_past_the_most_at_once_is_lost_and_counted_and_the_call_runs(self):
+        self.policy(files=True)
+        self.answer({"tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        self.plugin.running = self.module.RUNNING_LIMIT
+        self.assertIsNone(self.tool("terminal", {"command": "ls"}))
+        self.assertIsNone(self.prompt())
+        self.assertEqual(self.calls(), [])
+        self.plugin.running = 0
+        self.assertIsNotNone(self.tool("terminal", {"command": "ls"}))
+        self.assertGreaterEqual(self.calls("tool")[0]["question"]["lost"], 2)
+
+    def test_the_oldest_conversation_nothing_waits_for_is_forgotten_first(self):
+        self.start(CONVERSATION_LIMIT=3)
+        self.answer({"subagents": {"pane": "w1:p1"}})
+        self.fire("subagent_start", parent_session_id="local-0", child_session_id="child-0", child_goal="x")
+        for number in range(1, 6):
+            self.plugin.conversation(f"local-{number}")
+        self.rest(self.plugin)
+        self.assertEqual(list(self.plugin.conversations), ["local-0", "local-4", "local-5"])
+        self.assertEqual(self.plugin.parents, {"child-0": "local-0"})
+        for number in range(5):
+            self.plugin.adopt(f"child-{number}", "local-0")
+        self.assertEqual(list(self.plugin.parents), ["child-2", "child-3", "child-4"])
+
+    def test_a_finished_subagent_makes_room_and_one_at_work_never_does(self):
+        self.start(CHILD_LIMIT=2)
+        begin = lambda child: self.fire(
+            "subagent_start", parent_session_id=ONE, child_session_id=child, child_goal="x" * 5000
+        )
+        begin("child-a")
+        begin("child-b")
+        self.fire("subagent_stop", child_session_id="child-a")
+        begin("child-c")
+        begin("child-d")
+        children = self.plugin.conversation(ONE).children
+        self.assertEqual(list(children), ["child-b", "child-c"])
+        self.assertEqual(len(children["child-b"]["task"]), self.module.TASK_LIMIT)
+
+    def test_the_newest_letters_are_waited_for_and_remembered(self):
+        self.start(HANDOVER_LIMIT=2, CONFIRMED_LIMIT=2)
+        conversation = self.plugin.conversation(ONE)
+        for number in range(3):
+            self.plugin.hand(conversation, self.module.Handover(f"text {number}", [f"l{number}"]))
+        self.assertEqual([each.letters for each in conversation.handovers], [["l1"], ["l2"]])
+        self.answer({"confirm": {"pane": "w1:p1", "confirmed": ["l0", "l1", "l2"]}})
+        self.plugin.report(conversation, "confirm", {"letters": ["l0", "l1", "l2"]})
+        self.wait("the confirmation", lambda: list(conversation.confirmed) == ["l1", "l2"])
+
+    def test_a_report_whose_thread_could_not_start_is_told_by_the_next(self):
+        self.answer({"turn": {"pane": "w1:p1"}})
+        conversation = self.plugin.conversation(ONE)
+        with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            self.assertRaises(RuntimeError, self.plugin.report, conversation, "turn", {"turn": "working"})
+        self.assertEqual(self.plugin.running, 0)
+        self.plugin.report(conversation, "turn", {"turn": "done"})
+        self.wait("the turn", lambda: [call["question"]["turn"] for call in self.calls("turn")] == ["done"])
 
 
 class Failing(Case):
@@ -509,7 +712,6 @@ class Failing(Case):
         return time.monotonic() - begun
 
     def test_a_helper_that_fails_or_says_nothing_usable_leaves_the_turn_as_it_is(self):
-        self.module.OPEN_WAITS = (0.0,)
         whole = json.dumps({"pane": "w1:p1", "context": "LETTER", "deny": "NO"})
         for what, answer in {
             "nothing said": {"said": ""},
@@ -524,12 +726,10 @@ class Failing(Case):
             with self.subTest(what):
                 self.answer(dict.fromkeys(("session", "start", "prompt", "tool", "letters", "turn", "confirm"), answer))
                 self.start()
-                self.module.OPEN_WAITS = (0.0,)
                 self.goes_on(what)
 
     def test_a_helper_that_hangs_is_given_up_on_in_its_limit(self):
         self.answer(dict.fromkeys(("session", "start", "prompt", "tool", "letters", "turn"), {"said": "{}", "hold": 25}))
-        self.module.OPEN_WAITS = (0.0,)
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, 0.3)
         # Far below the 30 seconds after which Hermes blocks every tool, and the stand-in's own 25.
@@ -552,7 +752,6 @@ class Failing(Case):
             self.assertEqual(context.hooks, {})
             shutil.copy(__file__, HELPER)
             os.chmod(HELPER, stat.S_IRUSR)
-            self.module.OPEN_WAITS = (0.0,)
             self.goes_on("a helper that cannot run")
         finally:
             if os.path.exists(HELPER):
@@ -584,7 +783,6 @@ class Failing(Case):
 
     def test_no_callback_raises_whatever_it_is_handed(self):
         self.answer({"prompt": {"pane": "w1:p1", "context": "LETTER"}, "letters": {"context": "L", "letters": ["l"]}})
-        self.module.OPEN_WAITS = (0.0,)
         strange = [None, 7, "", [], {}, ["x"], {"content": 5}, object(), "\ud800"]
         for event, callback in self.context.hooks.items():
             self.assertIsNone(callback(), event)

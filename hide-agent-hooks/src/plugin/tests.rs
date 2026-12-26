@@ -427,6 +427,29 @@ fn a_plugin_the_settings_turn_on_is_added_to_them_and_taken_out_with_every_other
 
 /// The operator turned the plugin off with the agent's own command, or took
 /// its line out: that is theirs until Reinstall, as an edit is.
+/// A name in the settings with none of Hide's files is somebody's plugin from
+/// elsewhere, and a name whose files could not be written goes with them.
+#[test]
+fn a_name_goes_out_of_the_settings_only_with_hides_files() {
+    for plugin in PLUGINS
+        .into_iter()
+        .filter(|plugin| plugin.listing.is_some())
+    {
+        let fixture = Fixture::new(plugin);
+        let settings = fixture.settings().unwrap();
+        let theirs = SETTINGS.replace("    - theirs", "    - hide\n    - theirs");
+        fs::write(&settings, &theirs).unwrap();
+        assert_eq!(fixture.remove(), Ok(false));
+        assert_eq!(fs::read_to_string(&settings).unwrap(), theirs);
+
+        fs::write(&settings, SETTINGS).unwrap();
+        // A file where the agent's plugins folder goes keeps Hide's out.
+        fs::write(fixture.folder(), "in the way").unwrap();
+        assert!(fixture.install().is_err());
+        assert_eq!(fs::read_to_string(&settings).unwrap(), SETTINGS);
+    }
+}
+
 #[test]
 fn a_plugin_the_operator_turned_off_in_the_settings_stays_off_until_reinstall() {
     for plugin in PLUGINS

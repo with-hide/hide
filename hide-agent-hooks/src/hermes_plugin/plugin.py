@@ -42,9 +42,8 @@ SAY_AGAIN = 15.0
 # How far a program's start as the system tells it can lie from its real one: Linux keeps the boot in whole seconds.
 START_SLACK = 1.0
 ONE_QUESTION = {"-q", "--query", "-z", "--oneshot"}
-# Hermes says a conversation opened just before the pane's chat comes to it; its next turn waits for this callback up to
-# five seconds.
-OPEN_WAITS = (0.0, 0.3, 0.7, 1.0, 1.5)
+# When the guidance is read ahead for a conversation that opened: the pane's chat comes to it just after Hermes says so.
+OPEN_WAITS = (0.5, 1.5)
 OUTPUT_LIMIT = 64 * 1024
 # Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
 PROMPT_LIMIT = 32 * 1024
@@ -55,15 +54,89 @@ CHILD_LIMIT = 64
 HANDOVER_LIMIT = 16
 HANDOVER_AGE = 600.0
 CONFIRMED_LIMIT = 512
+# The helper keeps the first line's worth of a subagent's task.
+TASK_LIMIT = 400
 
-# The tools whose calls the guards judge, and the arguments that say what a call does. A write's content is not sent.
-GUARDED = {"terminal": ("command",), "read_file": ("path",), "write_file": ("path",), "patch": ("path",)}
+# The tools whose calls the guards judge, by what they do, and the arguments that say it: the guards' own list
+# (`hide_agent_hooks::guardrails::payload`). A write's content is not sent, and a patch's text only by its file lines.
+GUARDED = __HIDE_GUARDED__
+# The project guardrails' policy, which Hide's core writes for this machine (`guardrails::policy_path`).
+POLICY = os.path.join(os.path.expanduser("~"), ".hide", "agent-hooks", "guardrails.json")
+RULES = ("worktree_folder", "base_branch", "git_commands", "files")
+# Whether a shell command can hand a result to the system opener: a word of an opener and a target Hide's View shows,
+# the helper's own byte test (`opener_guard::may_hold_opening`), whose reading of the call decides.
+OPENER_WORD = re.compile(
+    r"open|start|saps|invoke-item|explorer|browser|wslview|(?:^|[^a-z0-9])ii(?![a-z0-9])", re.IGNORECASE | re.ASCII
+)
+VIEWABLE = re.compile(
+    r"https?:|file:|"
+    r"\.(?:html?|png|jpe?g|gif|webp|bmp|avif|svg|ico|pdf|md|markdown|mdx|txt|log|csv|json|ya?ml|mp4|webm|mov)(?![a-z0-9])",
+    re.IGNORECASE | re.ASCII,
+)
 # How a Memory index a session started with is marked (`hide-session/src/label_transcript.rs`).
 MEMORY_START = '<hide-memory-receipt event="SessionStart"'
 # Any spelling of the reminder tag the model reads as one, opening or closing.
 REMINDER_TAG = re.compile(r"<(\s*/?\s*system-reminder)", re.IGNORECASE)
 
 log = logging.getLogger(__name__)
+
+
+def installed_state():
+    """The state folder of the Hide that wrote this file, where its route names one."""
+    if "--state-dir-b64" not in ROUTE:
+        return ""
+    state = ROUTE[ROUTE.index("--state-dir-b64") + 1]
+    return base64.urlsafe_b64decode(state + "=" * (-len(state) % 4)).decode()
+
+
+# The Hide global instruction, which no agent writes, and the state folders it can stand in, as the helper's guard knows
+# them (`hide_agent_hooks::global_guard`).
+GLOBAL_INSTRUCTION = __HIDE_GLOBAL_INSTRUCTION__
+STATE_DIRS = [folder for folder in __HIDE_STATE_DIRS__ if folder]
+
+
+def names_global(text):
+    """Whether `text` can name the Hide global instruction, or the file a link at it points to."""
+    text = text.lower()
+    if GLOBAL_INSTRUCTION in text:
+        return True
+    for folder in STATE_DIRS:
+        try:
+            name = os.path.basename(os.readlink(os.path.join(folder, GLOBAL_INSTRUCTION))).lower()
+        except (OSError, ValueError):
+            continue
+        if name and name in text:
+            return True
+    return False
+
+
+class Policy:
+    """Whether some project has a protection on, read again when the core's file changes; None when it does not read."""
+
+    def __init__(self):
+        self.seen, self.on = None, None
+
+    def guards(self):
+        try:
+            stat = os.stat(POLICY)
+        except OSError:
+            return None
+        if self.seen != (stat.st_mtime_ns, stat.st_size):
+            try:
+                with open(POLICY, encoding="utf-8") as file:
+                    kept = json.load(file)
+                on = None
+                if kept["version"] == 1:
+                    on = any(project["rules"].get(rule) for project in kept["projects"] for rule in RULES)
+            except (OSError, ValueError, LookupError, TypeError, AttributeError):
+                on = None
+            self.seen, self.on = (stat.st_mtime_ns, stat.st_size), on
+        return self.on
+
+
+def file_lines(patch):
+    """The lines of a patch that name its files, and none of its content."""
+    return "\n".join(line for line in patch.splitlines() if line.startswith("***"))
 
 
 def present():
@@ -127,8 +200,14 @@ class Conversation:
         self.key = key
         self.lock = threading.Lock()
         self.pane = None
-        self.missed = False
+        # Hide answered that no pane shows it: nothing but its prompts and the guards every session has asks again.
+        self.outside = False
         self.guidance = None
+        self.reading = None
+        # Hide gave its Memory's start and the Project has no card yet, so no receipt of it stands in the history.
+        self.memory_empty = False
+        # A plan of the pane's waits for review, or a mission bounds what it may write.
+        self.plan = False
         self.asking = False
         self.handovers = []
         self.confirmed = OrderedDict()
@@ -136,6 +215,10 @@ class Conversation:
         # The newest report of each kind still to be sent, and whether a thread sends them.
         self.reports = OrderedDict()
         self.reporting = False
+
+    def busy(self):
+        """Whether forgetting it would lose something: a subagent at work, letters on their way, a report to send."""
+        return self.reporting or bool(self.handovers) or any(child["busy"] for child in self.children.values())
 
 
 class Plugin:
@@ -147,6 +230,7 @@ class Plugin:
         self.parents = OrderedDict()
         self.running = 0
         self.lost = 0
+        self.policy = Policy()
         # In a pane's own chat, which runs in the pane: a conversation it runs without a gateway is the pane's by that.
         self.chat = quiet(in_a_panes_chat)() is True
 
@@ -235,10 +319,13 @@ class Plugin:
         if "pane" not in answer:
             return
         pane = answer["pane"] if isinstance(answer["pane"], str) and answer["pane"] else None
+        # The guidance read ahead can be answered after the prompt that found the pane.
+        if pane is None and operation == "start":
+            return
         with conversation.lock:
             conversation.pane = pane
-            missed, conversation.missed = conversation.missed, pane is None
-        if pane is None and not missed and operation != "session":
+            known, conversation.outside = conversation.outside, pane is None
+        if pane is None and not known:
             log.info("Hide shows conversation %s in no pane of its own; it gets no letters", conversation.key)
 
     # Whose conversation a callback is about.
@@ -248,8 +335,10 @@ class Plugin:
             found = self.conversations.get(key)
             if found is None:
                 found = self.conversations[key] = Conversation(key)
-                while len(self.conversations) > CONVERSATION_LIMIT:
-                    self.conversations.popitem(last=False)
+                if len(self.conversations) > CONVERSATION_LIMIT:
+                    others = [each for each in self.conversations if each != key]
+                    idle = (each for each in others if not self.conversations[each].busy())
+                    del self.conversations[next(idle, others[0])]
             else:
                 self.conversations.move_to_end(key)
             return found
@@ -292,27 +381,39 @@ class Plugin:
     # What a conversation is given.
 
     def opened(self, session_id=None, platform=None, **_):
-        """Hide hears of the conversation before its first turn, so letters and the inbox reach it from the start."""
+        """The guidance is read ahead of the first turn. Hermes holds that turn for this callback, so nothing here
+        waits: a run for one question and a chat outside Hide's panes open here too."""
         conversation = self.own(session_id, platform)
         if conversation is None:
             return
         with conversation.lock:
             conversation.children.clear()
-        # Only a chat in a terminal says what its pane shows; no other conversation waits for it.
-        for wait in OPEN_WAITS if platform == "cli" else OPEN_WAITS[:1]:
+        # Only a chat in a terminal stands in a pane.
+        if platform == "cli":
+            threading.Thread(target=quiet(self.introduce), args=(conversation, self.cwd()), daemon=True).start()
+
+    def introduce(self, conversation, folder):
+        for wait in OPEN_WAITS:
             time.sleep(wait)
-            answer = self.ask("session", conversation, {}, REPORT_BUDGET)
-            if answer is not None and answer.get("pane"):
-                self.guide(conversation, START_BUDGET)
+            if conversation.guidance is not None or self.guide(conversation, folder) is not None:
                 return
 
-    def guide(self, conversation, budget):
+    def guide(self, conversation, folder):
         """The guidance a session starts with, read once; a read that failed is made again when it is needed."""
-        if conversation.guidance is None:
-            answer = self.ask("start", conversation, {"cwd": self.cwd()}, budget)
-            if answer is not None and isinstance(answer.get("context"), str) and answer["context"]:
-                conversation.guidance = answer["context"]
+        answer = self.ask("start", conversation, {"cwd": folder}, START_BUDGET)
+        if answer is not None and isinstance(answer.get("context"), str) and answer["context"]:
+            conversation.guidance = answer["context"]
         return conversation.guidance
+
+    def reading(self, conversation, folder):
+        """The one read of the guidance under way, on a thread of its own; it outlives the prompt that began it."""
+        with conversation.lock:
+            if conversation.reading is None or not conversation.reading.is_alive():
+                conversation.reading = threading.Thread(
+                    target=quiet(self.guide), args=(conversation, folder), daemon=True
+                )
+                conversation.reading.start()
+            return conversation.reading
 
     def prompt(
         self, session_id=None, platform=None, user_message=None, conversation_history=None, parent_session_id=None, **_
@@ -323,26 +424,33 @@ class Plugin:
                 self.adopt(session_id, parent_session_id)
             return None
         deadline = time.monotonic() + PROMPT_BUDGET
+        folder = self.cwd()
         # The conversation has its guidance and its Memory index while its history holds them, whichever gateway gave
         # them: a compaction or a message taken back ends that, and a gateway that started anew does not.
         history = list(said(conversation_history))
-        reading = None
-        if conversation.guidance is None:
-            reading = threading.Thread(target=quiet(self.guide), args=(conversation, PROMPT_BUDGET), daemon=True)
-            reading.start()
-            if history:
-                reading.join(max(0.0, deadline - time.monotonic()))
-        first = conversation.guidance is None or not any(safe(conversation.guidance) in text for text in history)
-        memory_first = not any(MEMORY_START in text for text in history)
-        question = {"prompt": words(user_message), "cwd": self.cwd(), "first": first, "memory_first": memory_first}
+
+        def held():
+            return conversation.guidance is not None and any(safe(conversation.guidance) in text for text in history)
+
+        reading = self.reading(conversation, folder) if conversation.guidance is None else None
+        memory_first = not conversation.memory_empty and not any(MEMORY_START in text for text in history)
+        question = {"prompt": words(user_message), "cwd": folder, "first": not held(), "memory_first": memory_first}
+        # Asked while the guidance is read, so a slow read costs the prompt no letter.
         answer = self.ask("prompt", conversation, question, deadline - time.monotonic())
-        self.report(conversation, "turn", {"turn": "working"})
         if answer is None:
+            self.report(conversation, "turn", {"turn": "working"})
             return None
-        if reading is not None:
-            reading.join(max(0.0, deadline - time.monotonic()))
-        guidance = conversation.guidance if first and answer.get("pane") else None
-        sections = [text for text in (guidance, answer.get("context")) if isinstance(text, str) and text]
+        conversation.plan = answer.get("plan") is True
+        context = answer.get("context") if isinstance(answer.get("context"), str) else ""
+        if memory_first and answer.get("memory_start") is True and MEMORY_START not in context:
+            conversation.memory_empty = True
+        self.report(conversation, "turn", {"turn": "working"})
+        guidance = None
+        if answer.get("pane"):
+            if reading is not None:
+                reading.join(max(0.0, deadline - time.monotonic()))
+            guidance = None if held() else conversation.guidance
+        sections = [text for text in (guidance, context) if text]
         if not sections:
             return None
         text = reminder("\n\n".join(sections))
@@ -351,27 +459,44 @@ class Plugin:
 
     def tool(self, tool_name=None, args=None, session_id=None, **_):
         """The guards' refusal of a call; every other outcome lets it run."""
-        named = GUARDED.get(tool_name)
-        if named is None or not isinstance(args, dict) or not isinstance(session_id, str) or not session_id:
+        does = next((does for does, named in GUARDED.items() if tool_name in named["tools"]), None)
+        if does is None or not isinstance(args, dict) or not isinstance(session_id, str) or not session_id:
             return None
-        given = {name: args[name] for name in named if isinstance(args.get(name), str)}
-        if not given:
+        named = GUARDED[does]
+        given = {key: args[key] for key in named["keys"] if isinstance(args.get(key), str)}
+        given.update({key: file_lines(args[key]) for key in named["patch"] if isinstance(args.get(key), str)})
+        conversation = self.conversation(self.root(session_id))
+        if not self.guarded(conversation, does, given):
             return None
         folder = args.get("workdir")
         question = {
             "tool": tool_name,
             "args": given,
-            "command": given.get("command"),
+            "command": given.get("command") if does == "shell" else None,
             "cwd": folder if isinstance(folder, str) and folder else self.cwd(),
         }
-        answer = self.ask("tool", self.conversation(self.root(session_id)), question, TOOL_BUDGET)
+        answer = self.ask("tool", conversation, question, TOOL_BUDGET)
         reason = answer.get("deny") if answer is not None else None
         return {"action": "block", "message": reason} if isinstance(reason, str) and reason else None
+
+    def guarded(self, conversation, does, given):
+        """Whether a guard could refuse the call, so nearly every call starts no program: the global instruction and the
+        project guardrails in any conversation, the plan and the system opener in the pane's own."""
+        named = "\n".join(given.values())
+        if names_global(named):
+            return True
+        inside = not conversation.outside
+        guards = self.policy.guards()
+        # A policy that cannot be read is asked about in a pane, where the helper records why.
+        if guards or (guards is None and inside):
+            return True
+        opens = does == "shell" and OPENER_WORD.search(named) and VIEWABLE.search(named)
+        return bool(inside and does != "read" and (conversation.plan or opens))
 
     def result(self, session_id=None, result=None, **_):
         """The letters due while the conversation works, after the tool's own words."""
         conversation = self.own(session_id)
-        if conversation is None or not isinstance(result, str):
+        if conversation is None or conversation.outside or not isinstance(result, str):
             return None
         with conversation.lock:
             # Letters handed over and not yet answered to are not added twice, nor asked for by a parallel tool.
@@ -455,7 +580,7 @@ class Plugin:
                 return
             conversation.children[child_session_id] = {
                 "busy": True,
-                "task": words(child_goal),
+                "task": words(child_goal)[:TASK_LIMIT],
                 # Every subagent is a `leaf` unless it may start more itself.
                 "kind": child_role if isinstance(child_role, str) and child_role != "leaf" else None,
                 "started": int(time.time() * 1000),
@@ -508,13 +633,22 @@ class Plugin:
         """Tells Hide off the turn's own time: one report of a conversation runs at a time, and only the newest of a
         kind follows it; letters to confirm are all kept."""
         with conversation.lock:
+            if conversation.outside:
+                conversation.reports.clear()
+                return
             if operation == "confirm" and operation in conversation.reports:
                 question = {"letters": conversation.reports[operation]["letters"] + question["letters"]}
             conversation.reports[operation] = question
             if conversation.reporting:
                 return
             conversation.reporting = True
-        threading.Thread(target=self.send, args=(conversation,), daemon=True).start()
+        try:
+            threading.Thread(target=self.send, args=(conversation,), daemon=True).start()
+        except Exception:
+            # The next report begins the thread this one could not.
+            with conversation.lock:
+                conversation.reporting = False
+            raise
 
     def send(self, conversation):
         while True:
@@ -539,12 +673,11 @@ class Plugin:
             return {}
         conversation = self.known(self.root(session_id))
         pane = conversation.pane if conversation is not None else None
-        state = ROUTE[ROUTE.index("--state-dir-b64") + 1] if "--state-dir-b64" in ROUTE else None
         return {
             **dict.fromkeys(PANE_NAMES),
             "HIDE_PANE_ID": pane,
             "HIDE_SESSION": conversation.key if pane else None,
-            "HIDE_STATE_DIR": base64.urlsafe_b64decode(state + "=" * (-len(state) % 4)).decode() if state else None,
+            "HIDE_STATE_DIR": installed_state() or None,
         }
 
 
@@ -565,11 +698,13 @@ def in_a_panes_chat():
     )
 
 
-def opened_with(started):
+def opened_with():
     """The conversation the chat opened with, which only Hermes's own record of the terminal names; one written before
     this chat started is an earlier one's."""
+    import psutil
     from hermes_cli.terminal_breadcrumbs import read_breadcrumb
 
+    started = psutil.Process().create_time()
     record = read_breadcrumb() or {}
     written = record.get("ts")
     return record.get("session_id") if isinstance(written, (int, float)) and written >= started - START_SLACK else None
@@ -580,12 +715,19 @@ def say_what_it_shows(plugin):
     shows, each time the chat comes to one: the gateway runs them all and does not know the pane, and Hermes tells no
     plugin. The chat's own process names the one it went to by /new, /resume and /branch in `HERMES_SESSION_ID`, the
     variable Hermes gives the commands of a conversation. Hide's answer names the pane once it took the word."""
-    import psutil
-
-    started = psutil.Process().create_time()
-    told, wait = None, LOOK_EVERY
+    told, wait, blind = None, LOOK_EVERY, False
     while True:
-        shown = os.environ.get("HERMES_SESSION_ID") or (told is None and opened_with(started)) or told
+        shown = os.environ.get("HERMES_SESSION_ID")
+        if not shown and told is None and not blind:
+            try:
+                shown = opened_with()
+            except Exception as error:
+                # Hermes promises a plugin neither of the two; without them the pane gets nothing until its chat moves.
+                blind = True
+                why = f"{type(error).__name__}: {error}"
+                log.warning("Hide cannot tell which conversation this pane shows: %s", why)
+                plugin.ask("session", Conversation(""), {"unnamed": why}, REPORT_BUDGET)
+        shown = shown or told
         if shown == told or not present():
             wait = LOOK_EVERY
         else:

@@ -19,6 +19,12 @@ helper = kit / ("hide-agent-hooks.cmd" if WIN else "hide-agent-hooks")
 helper.write_text(f'@"{sys.executable}" "{kit / "stand_in.py"}" %*\n' if WIN else f"#!/bin/sh\nexec '{sys.executable}' '{kit / 'stand_in.py'}' \"$@\"\n"); helper.chmod(0o755)
 module = (src / "plugin.py").read_text(encoding="utf-8")
 for name, value in (("__HIDE_HELPER__", json.dumps(str(helper))), ("__HIDE_ROUTE__", '["--state-dir-b64", "eA"]'), ("__HIDE_VERSION__", "1")): module = module.replace(name, value)
+pay = Path("hide-agent-hooks/src/guardrails/payload.rs").read_text(encoding="utf-8")
+names = lambda n: re.findall(r'"([^"]+)"', re.search(r"const %s: \[&str; \d+\] =\s*\[(.*?)\];" % n, pay, re.S).group(1))
+guarded = {"shell": {"tools": names("SHELL_TOOLS"), "keys": names("COMMAND_KEYS"), "patch": []}, "write": {"tools": names("WRITE_TOOLS"), "keys": names("PATH_KEYS"), "patch": names("PATCH_KEYS")}, "read": {"tools": names("READ_TOOLS"), "keys": names("PATH_KEYS"), "patch": []}}
+instruction = re.search(r'pub const FILE_NAME: &str = ("[^"]+");', Path("hide-agent-hooks/src/global_guard.rs").read_text(encoding="utf-8")).group(1)
+for name, value in (("GUARDED__", json.dumps(guarded)), ("GLOBAL_INSTRUCTION__", instruction), ("STATE_DIRS__", "[installed_state()]")): module = module.replace("__HIDE_" + name, value)
+assert "__HIDE_" not in module
 (folder / "__init__.py").write_text(module, encoding="utf-8"); (folder / "plugin.yaml").write_text("name: hide\nversion: 1\ndescription: x\n")
 listed = re.search(r"(?m)^  enabled:[^\n]*\n(?:    - [^\n]*\n)*(?=  disabled:)", text); print("plugins section", bool(listed), bool(re.search(r"(?m)^plugins:", text)))
 if listed: text = text[:listed.start()] + listed.group(0).replace(" []", "") + "    - hide\n" + text[listed.end():]
