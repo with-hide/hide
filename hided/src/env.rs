@@ -417,6 +417,13 @@ impl Env {
         std::env::var_os(HIDE_CAP_REF).filter(|_| self.session.is_none())
     }
 
+    /// The pane the command says it is asked from, which has to be the one
+    /// its credential was proved for; a command that speaks for a
+    /// conversation says none, since the daemon finds the pane.
+    pub fn caller_pane(&self) -> Option<&str> {
+        self.pane_id.as_deref().filter(|_| self.session.is_none())
+    }
+
     /// Whether the command is one of a pane's, by what it was given: never
     /// an outside program's then.
     pub fn from_pane(&self) -> bool {
@@ -699,16 +706,15 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
     // Its Workspace commands name the session beside the pane
     // (`workspace_cli::view_request`), which says whose their Views are.
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
-    // A command that speaks for a conversation carries the name, the
-    // installation and the credential of the pane that started its agent's
-    // shared process first ([`Env::cap_ref`]), which are not its own: every
-    // installation of the account is asked, and the one whose pane shows the
-    // conversation answers for that pane.
+    // A command that speaks for a conversation may carry the installation and
+    // the credential of the pane that started its agent's shared process
+    // first ([`Env::cap_ref`]), which are not its own: every installation of
+    // the account is asked, and the one whose pane shows the conversation
+    // answers. The pane it names is still asked for, since one that runs in
+    // it is that pane's, and is no claim about who the caller is
+    // ([`Env::caller_pane`]).
     let session = read(HIDE_SESSION).filter(|value| !value.is_empty());
-    let (pane_id, install) = match session {
-        Some(_) => (None, None),
-        None => (pane_id, install),
-    };
+    let install = install.filter(|_| session.is_none());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
         Some(value)

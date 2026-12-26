@@ -1,9 +1,9 @@
 //! A caller from an agent's shared background process at the daemon of this
 //! machine (ADR 0009): the built `hided` with a pane of its own engine, a
-//! stand-in client in front of the pane, and a stand-in shared process that
-//! runs in no pane and asks for the conversation it is told. The daemon
-//! answers it for the pane that shows the conversation, whichever pane the
-//! caller's environment names. The rule itself is
+//! stand-in client in front of the pane that says what the pane shows, and a
+//! stand-in shared process that runs in no pane and asks for the conversation
+//! it is told. The daemon answers it for the pane that shows the
+//! conversation, whichever pane the caller's environment names. The rule itself is
 //! `hide-host/src/shared_process/tests.rs`'s to prove.
 //!
 //! It starts the built `hide-holder`, so it is ignored and the lanes that
@@ -11,7 +11,7 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -24,54 +24,55 @@ use crate::bot_at_work::App;
 const ROLE: &str = "HIDE_SHARED_PROCESS_ROLE";
 const HANG_GUARD: Duration = Duration::from_secs(60);
 
-/// Not a test of its own: the client in front of the pane, the shared
-/// process, which starts one asker for each line it reads, and that asker,
-/// which asks for a conversation or, given none, as a terminal's `hide`.
+/// Not a test of its own: the client in front of the pane, which says what
+/// the pane shows; the shared process, which starts one asker for each line
+/// it reads; and that asker, which asks for a conversation or, given none, as
+/// a terminal's `hide`.
 #[test]
 fn plays_a_role() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
     };
+    let asked = std::env::var("ASKED").unwrap_or_default();
     match role.as_str() {
-        "client" => std::thread::sleep(HANG_GUARD * 2), // wait-ok: played until the test ends it
+        "client" => {
+            let pane = std::env::var("HIDE_PANE_ID").unwrap();
+            let said = registration(&pane, &asked);
+            std::fs::write(std::env::var("SAID").unwrap(), said.to_string()).unwrap();
+            std::thread::sleep(HANG_GUARD * 2); // wait-ok: played until the test ends it
+        }
         "server" => {
             for line in std::io::stdin().lines() {
-                let asked = role_of("asker")
-                    .env("ASKED", line.unwrap())
-                    .output()
-                    .unwrap();
-                std::io::stdout().write_all(&asked.stdout).unwrap();
+                let asked = role_of("asker").env("ASKED", line.unwrap()).output();
+                std::io::stdout().write_all(&asked.unwrap().stdout).unwrap();
             }
         }
-        _ if std::env::var("ASKED").unwrap().is_empty() => {
+        _ if asked.is_empty() => {
             let hide = Command::new(std::env::var("HIDE_PROGRAM").unwrap())
                 .args(["bot", "list"])
                 .output()
                 .unwrap();
             println!("answer {}", hide.status.success());
         }
-        _ => {
-            let state = std::env::var("HIDE_STATE_DIR").unwrap();
-            let caller = Caller {
-                state_dir: Path::new(&state),
-                pane_id: Some("w9:p9"),
-                install: None,
-                session: Some(&std::env::var("ASKED").unwrap()),
-                named: None,
-            };
-            let id = fresh_request_id().unwrap();
-            let sent = send(
-                &caller,
-                &id,
-                HookCommand::Registration {},
-                Instant::now() + HANG_GUARD,
-            );
-            let said = match sent.answer {
-                Ok(answer) => answer["result"]["pane_id"].clone(),
-                Err(failure) => json!({ "refused": failure.reason }),
-            };
-            println!("answer {said}");
-        }
+        _ => println!("answer {}", registration("w9:p9", &asked)),
+    }
+}
+
+/// The pane the daemon answers a caller for that names `pane` and `session`.
+fn registration(pane: &str, session: &str) -> Value {
+    let state = std::env::var("HIDE_STATE_DIR").unwrap();
+    let caller = Caller {
+        state_dir: Path::new(&state),
+        pane_id: Some(pane),
+        install: None,
+        session: Some(session),
+        named: None,
+    };
+    let id = fresh_request_id().unwrap();
+    let by = Instant::now() + HANG_GUARD;
+    match send(&caller, &id, HookCommand::Registration {}, by).answer {
+        Ok(answer) => answer["result"]["pane_id"].clone(),
+        Err(failure) => json!({ "refused": failure.reason }),
     }
 }
 
@@ -130,31 +131,25 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     // Both programs run under the agent's own name, by which Hide knows them.
     let exe = app.home.join(&agent.executables[0]);
     std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &exe).unwrap();
+    let said = app.home.join("said");
     let line = format!(
-        "{ROLE}=client '{}' {} >/dev/null 2>&1\r",
+        "HIDE_STATE_DIR='{}' SAID='{}' ASKED=one {ROLE}=client '{}' {} >/dev/null 2>&1\r",
+        app.state.display(),
+        said.display(),
         exe.display(),
         ROLE_ARGUMENTS.join(" ")
     );
-    let shell = app
-        .wait("the pane's shell", || {
-            hide_kit::panes::running_panes(&app.state)
-                .into_iter()
-                .find(|running| running.pane == pane)
-                .map(|running| running.shell)
-        })
-        .await;
     let bytes = base64::engine::general_purpose::STANDARD.encode(line);
     daemon
         .window
         .send("key", json!({"pane_id": pane, "bytes_base64": bytes}))
         .await;
-    app.wait("the client in front of the pane", || {
-        let front = hide_platform::process::front_of(shell).ok()?;
-        (hide_platform::process::image_path(front).ok()?
-            == hide_platform::process::image_path(std::process::id()).ok()?)
-        .then_some(())
-    })
-    .await;
+    let own = app
+        .wait("the client's word", || {
+            serde_json::from_slice::<Value>(&std::fs::read(&said).ok()?).ok()
+        })
+        .await;
+    assert_eq!(own, json!(pane), "a caller in its pane is the pane's");
 
     let mut server = playing(&exe, "server")
         .env("HOME", &app.home)
@@ -164,28 +159,9 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let folder = app.home.join(".hermes");
-    let write = |name: &str, said: Value| {
-        let file: PathBuf = folder.join(name);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, said.to_string()).unwrap();
-    };
-    write(&shared.process, json!({ "pid": server.id() }));
-    let terminal = hide_platform::process::controlling_terminal(shell).unwrap();
-    let terminal = terminal
-        .to_str()
-        .unwrap()
-        .trim_start_matches('/')
-        .replace('/', "-");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
-    write(
-        &shared
-            .terminal
-            .replace(hide_agent_adapter::definition::SHARED_TERMINAL, &terminal),
-        json!({ "session_id": "one", "ts": now.as_secs_f64() }),
-    );
+    let holder = app.home.join(".hermes").join(&shared.process);
+    std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
+    std::fs::write(holder, json!({ "pid": server.id() }).to_string()).unwrap();
 
     let mut asks = server.stdin.take().unwrap();
     let mut answers = BufReader::new(server.stdout.take().unwrap()).lines();

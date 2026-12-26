@@ -5,44 +5,45 @@
 //! descending from the pane's shell. An agent that runs every conversation of
 //! an account in one background process (`[shared]` in its definition) has
 //! its hooks and its commands descend from that process and from no pane, so
-//! for it alone, and only for a caller the kernel shows under that very
-//! process, the pane is the one that shows the caller's conversation:
+//! for it alone the pane is found in two steps, each proved by the kernel:
 //!
-//! - the account's own file names the process, and the caller descends from
-//!   it, so a program anywhere else that names a conversation is nobody;
-//! - the account's own file for the pane's terminal, which the kernel names,
-//!   says the terminal shows the conversation;
-//! - the program in front of that terminal is the agent's, as the process is:
-//!   the arguments the system started it with name one of the definition's
-//!   programs or the module they run, so whatever these files say, no other
-//!   agent's pane is ever spoken for;
-//! - it had started when the record was written, as the process had when its
-//!   file was, so what an earlier program left there, in this pane or in one
-//!   that had the terminal before, and a pid the system gave another program,
-//!   say nothing.
+//! - a program in a pane says which conversation the pane shows. It is taken
+//!   only from one the kernel shows in that pane, under the program in front
+//!   of its terminal, and only while that program is the agent's: the
+//!   arguments the system started it with name one of the definition's
+//!   programs or the module they run. Hide keeps the word in a record of its
+//!   own with that program's pid and start ([`hide_kit::panes::Shown`]);
+//! - a caller under the shared process names a conversation, and speaks for
+//!   the pane whose record names it, for as long as the program that was in
+//!   front when it was said still is.
 //!
-//! The conversation is all the caller is asked for: a pane or a terminal it
-//! names is not read, and a caller that names no conversation is judged as
-//! every other agent's, by the pane it runs in. Two panes that show one conversation are told apart by
-//! the later record, the pane it was opened in last, since a client in either
-//! takes the next prompt and nothing says which. Anything that cannot be read
-//! or does not agree places the caller nowhere.
+//! So no other agent's pane is ever spoken for, and a word a program that
+//! ended left, a pane that closed and a caller anywhere else that names a
+//! conversation count for nothing. The shared process is the one the
+//! account's own file names, when it is this user's, one of the agent's by
+//! its arguments, and had started when the file was written, since the file
+//! outlives its process and the system gives a pid to another program.
+//!
+//! The conversation is all such a caller is asked for: a pane it names is not
+//! read, and a caller that names no conversation is judged as every other
+//! agent's, by the pane it runs in. Two panes that show one conversation are
+//! told apart by the later word, the pane that came to it last, since a
+//! client in either takes the next prompt and nothing says which. Anything
+//! that cannot be read or does not agree places the caller nowhere.
 //!
 //! What it costs: a caller that names no conversation, nothing. One that does
 //! reads one small file of each account of such an agent, and, once found
 //! under a process, the node's pane records (at most
 //! `hide_kit::panes::MAX_RECORD_FILES`), with a file and a few asks of the
-//! system for each pane that runs.
+//! system for each pane that shows the conversation.
 
 use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::AccountPath;
-use hide_agent_adapter::definition::{
-    Definition, SHARED_TERMINAL, Shared, builtin, builtins, run_as,
-};
-use hide_kit::panes::RunningPane;
+use hide_agent_adapter::definition::{Definition, Shared, builtin, builtins, run_as};
+use hide_kit::panes::{RunningPane, Shown};
 use hide_platform::{process, program};
 use serde::Deserialize;
 
@@ -52,8 +53,8 @@ const RECORD_BYTES: u64 = 64 * 1024;
 /// one: Linux counts in hundredths of a second.
 const START_SLACK: Duration = Duration::from_millis(50);
 
-/// The most characters of a terminal's name an agent's record carries.
-const TERMINAL_CHARACTERS: usize = 120;
+/// The most bytes of a conversation's name that are kept.
+const SESSION_BYTES: usize = 512;
 
 /// What a caller is to the shared processes of a machine's accounts.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -68,25 +69,33 @@ enum Caller {
 }
 
 /// The node a caller asks: its home, the state folder its accounts' profiles
-/// are kept in, and the panes it runs, asked only for a caller under a shared
-/// process. A device's node keeps its panes apart from the account's own
-/// Hide, so the folder does not say which they are.
-pub struct Node<'a, P> {
+/// are kept in, the panes it runs and where it keeps what a pane shows. A
+/// device's node keeps its panes apart from the account's own Hide, so the
+/// folder does not say which they are.
+pub struct Node<'a, P, N> {
     pub home: &'a Path,
     pub state: Option<&'a Path>,
+    /// Asked only for a caller under a shared process.
     pub panes: P,
+    /// Asked only for a program of such an agent in a pane.
+    pub note: N,
 }
 
 /// The pane `peer` speaks for, the one decision of the daemon and of a
 /// device's node. `named` is the pane the caller names and runs in by the
 /// kernel's word, or why not, and `shell` that pane's shell. It is the answer
 /// for a caller that names no `conversation` and for one under no shared
-/// process; a caller in the pane it names is also that pane's unless the
-/// shared process runs in the pane too, so a Hide started from such an agent
-/// serves its own panes. Any other caller is `inspect`'s answer for the pane
-/// that shows the conversation, or refused.
+/// process, whose word that the pane shows the conversation is then kept; a
+/// caller in the pane it names is also that pane's unless the shared process
+/// runs in the pane too, so a Hide started from such an agent serves its own
+/// panes. Any other caller is `inspect`'s answer for the pane that shows the
+/// conversation, or refused.
 pub fn place<T>(
-    node: Node<'_, impl FnOnce() -> Vec<RunningPane>>,
+    node: Node<
+        '_,
+        impl FnOnce() -> Vec<RunningPane>,
+        impl FnOnce(&T, &Shown) -> std::io::Result<()>,
+    >,
     peer: i32,
     conversation: Option<&str>,
     named: Result<T, &'static str>,
@@ -99,10 +108,51 @@ pub fn place<T>(
     let accounts = crate::profiles::session_accounts(node.state, node.home);
     let shell = named.as_ref().ok().and_then(shell);
     match judge(&accounts, peer, shell, conversation, node.panes) {
-        Caller::Outside => named,
+        Caller::Outside => {
+            if let (Ok(pane), Some(shell)) = (&named, shell)
+                && let Some(shown) = said_to_show(peer, shell, conversation)
+                && let Err(error) = (node.note)(pane, &shown)
+            {
+                hide_platform::diagnostic!(serde_json::json!({
+                    "component": "shared_process",
+                    "kind": "conversation.not_kept",
+                    "error_kind": format!("{:?}", error.kind()),
+                }));
+            }
+            named
+        }
         Caller::Nowhere => Err("caller_not_in_pane"),
         Caller::Pane(pane) => inspect(pane),
     }
+}
+
+/// The word of `peer`, which runs under `shell`, that the pane shows
+/// `conversation`: only from the program in front of the pane or from one
+/// under it, and only of an agent whose conversations run elsewhere.
+fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
+    let (peer, shell) = (u32::try_from(peer).ok()?, u32::try_from(shell).ok()?);
+    if conversation.len() > SESSION_BYTES {
+        return None;
+    }
+    let front = process::front_of(shell).ok()?;
+    let started = process::start_time(front).ok()?;
+    let of_such_an_agent = builtins().iter().any(|agent| {
+        agent
+            .shared
+            .as_ref()
+            .is_some_and(|shared| runs(agent, shared, front) == Some(true))
+    });
+    if front == shell || !of_such_an_agent || !process::descends_from(peer, front) {
+        return None;
+    }
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    // The reads were of one process, not of one that took its pid between.
+    (process::start_time(front).ok()? == started).then_some(Shown {
+        session: conversation.to_owned(),
+        at_unix_ms: u64::try_from(at.as_millis()).ok()?,
+        pid: front,
+        started,
+    })
 }
 
 /// Whether an agent runs `peer` from its shared process, whatever `peer`
@@ -113,7 +163,7 @@ pub fn serves(state: Option<&Path>, home: &Path, peer: i32) -> bool {
 }
 
 /// The shared process `peer` descends from, with the account it serves.
-fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served<'_>> {
+fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
     accounts.resolved().find_map(|(agent, account)| {
         let agent = builtin(agent.adapter().id)?;
         let shared = agent.shared.as_ref()?;
@@ -122,17 +172,15 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served<'_>> {
         process::descends_from(peer, process).then_some(Served {
             agent,
             shared,
-            folder,
             process,
         })
     })
 }
 
-/// An account's shared process, the agent it runs and the account's folder.
-struct Served<'a> {
+/// An account's shared process and the agent it runs.
+struct Served {
     agent: &'static Definition,
     shared: &'static Shared,
-    folder: &'a Path,
     process: u32,
 }
 
@@ -218,65 +266,22 @@ fn runs(agent: &Definition, shared: &Shared, pid: u32) -> Option<bool> {
     })
 }
 
-/// When `pane` last came to show `conversation`, while it still does: the
-/// time of its terminal's record, which the program now in front of the
-/// terminal, one of the agent's, could have written. Otherwise why not, as
-/// the log names it.
-fn shown_at(
-    served: &Served<'_>,
-    pane: &RunningPane,
-    conversation: &str,
-) -> Result<SystemTime, &'static str> {
-    #[derive(Deserialize)]
-    struct Shows {
-        session_id: String,
-        ts: f64,
-    }
-    let (record, _): (Shows, _) = record_name(served.shared, pane)
-        .and_then(|name| read(&served.folder.join(name)))
-        .ok_or("no_record")?;
-    if record.session_id != conversation {
+/// When `pane` came to show `conversation`, while it still does; otherwise
+/// why not, as the log names it.
+fn shown_at(served: &Served, pane: &RunningPane, conversation: &str) -> Result<u64, &'static str> {
+    let shown = pane.shown.as_ref().ok_or("nothing_said")?;
+    if shown.session != conversation {
         return Err("another_conversation");
     }
-    let written = Duration::try_from_secs_f64(record.ts)
-        .ok()
-        .and_then(|since| UNIX_EPOCH.checked_add(since))
-        .ok_or("no_record")?;
     let front = process::front_of(pane.shell).map_err(|_| "unreadable_program")?;
-    if front == pane.shell {
-        return Err("no_program");
+    let started = process::start_time(front).map_err(|_| "unreadable_program")?;
+    if (front, started) != (shown.pid, shown.started) {
+        return Err("another_program_since");
     }
     if !runs(served.agent, served.shared, front).ok_or("unreadable_program")? {
-        return Err("another_program");
+        return Err("another_agent");
     }
-    if !started_by(front, written).ok_or("unreadable_program")? {
-        return Err("older_record");
-    }
-    Ok(written)
-}
-
-/// The file `pane`'s terminal is recorded in, below the account's folder.
-fn record_name(shared: &Shared, pane: &RunningPane) -> Option<String> {
-    let (file, terminal) = if cfg!(windows) {
-        (&shared.windows_terminal, pane.pane.clone())
-    } else {
-        let device = process::controlling_terminal(pane.shell).ok()?;
-        (&shared.terminal, device.to_str()?.to_owned())
-    };
-    let terminal: String = terminal
-        .trim()
-        .trim_matches('/')
-        .chars()
-        .take(TERMINAL_CHARACTERS)
-        .map(|each| {
-            if each.is_ascii_alphanumeric() || matches!(each, '.' | '_' | '-') {
-                each
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    Some(file.replace(SHARED_TERMINAL, &terminal))
+    Ok(shown.at_unix_ms)
 }
 
 /// The JSON `file` holds and when it was last written. One that is missing,

@@ -222,6 +222,11 @@ impl Panes {
                         .map(|holders| holders.running())
                         .unwrap_or_default()
                 },
+                note: |(pane, _): &(String, PaneIdentity), shown: &hide_kit::panes::Shown| {
+                    slot.holders()
+                        .ok_or(std::io::ErrorKind::NotConnected)?
+                        .note_shown(pane, shown)
+                },
             },
             peer,
             request.session.as_deref(),
