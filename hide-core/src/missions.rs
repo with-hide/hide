@@ -3162,7 +3162,7 @@ impl ConductorSettings {
 
 /// Whether `agent` takes a model at its start, by its own declaration.
 pub(crate) fn takes_model(agent: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(agent)
+    hide_agent_adapter::start_adapter(agent)
         .and_then(|row| row.start)
         .is_some_and(|start| !start.model.is_empty())
 }
@@ -3174,7 +3174,7 @@ pub(crate) fn check_worker(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<(), String> {
-    let Some(start) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
+    let Some(start) = hide_agent_adapter::start_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
     if model.is_some_and(|model| start.model.is_empty() || !hide_agent_adapter::valid_model(model))

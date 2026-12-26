@@ -6,8 +6,8 @@
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
-import { catalogFor, modelLabel, PROVIDER_KINDS, takesModel, type ProviderKind } from "./agentPicker";
-import { agentAdapter } from "./agentAdapters";
+import { catalogFor, modelLabel, PROVIDER_KINDS, startKinds, takesModel, type ProviderKind } from "./agentPicker";
+import { agentAdapter, builtinAgentAdapter, startKind } from "./agentAdapters";
 import { listedProfiles } from "./agentProfiles";
 import { agentsByPane } from "./paneAgents";
 import { planCells, planChecklist, stepOf } from "./plans";
@@ -161,10 +161,12 @@ export function itemNames(devices: readonly Device[] | undefined, ai: Background
   const device = devices?.find((row) => row.id === machine);
   const named = profile?.id || profile?.name ? profile : null;
   const listed = named ? listedProfiles(device)?.profiles.find((row) => (named.id ? row.id === named.id : row.kind === adapter?.id && row.name === named.name)) ?? null : null;
-  const kind = adapter?.can_start ? (adapter.agent_cli as ProviderKind) : null;
+  const kind = agent ? startKind(agent) : null;
   const local = device !== undefined && device.kind !== "remote";
   const catalog = local && kind && takesModel(kind) && (!named || listed) ? catalogFor(ai, kind, listed ? { id: listed.id, version: listed.version } : null) : null;
-  return { profile: named ? (listed?.name ?? named.name ?? gone) : null, model: (model) => modelLabel(catalog, model) };
+  // A copy's one profile is the copy, which the agent's own name says.
+  const copied = agent != null && adapter !== undefined && !builtinAgentAdapter(agent);
+  return { profile: named && !copied ? (listed?.name ?? named.name ?? gone) : null, model: (model) => modelLabel(catalog, model) };
 }
 
 /** A change node's steps: work, PR or branch, review, merge or main (D-42 B, D-48). */
@@ -1592,7 +1594,7 @@ export function firstPlans(before: SnapshotRest | null | undefined, after: Snaps
  * kind Hide starts.
  */
 export function takeOverProvider(mission: Mission, remembered: AgentStartChoice | undefined): ProviderKind {
-  const kinds = PROVIDER_KINDS as readonly string[];
+  const kinds: readonly string[] = startKinds();
   if (kinds.includes(mission.conductor.agent_kind)) return mission.conductor.agent_kind as ProviderKind;
   if (remembered?.kind && kinds.includes(remembered.kind)) return remembered.kind as ProviderKind;
   const first = PROVIDER_KINDS[0];

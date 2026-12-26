@@ -4,7 +4,10 @@
 // question; `state=added` adds 직접 추가 as frame ① draws it (an agent that
 // talks, one that cannot, one whose test failed), `state=empty` frame ①-b,
 // `state=info` frame ①-c with the ⓘ open, `state=add` the 에이전트 추가 dialog
-// (frame ②) with a name typed, and `state=definitions` a file Hide left out.
+// (frame ②) with a name typed, `state=definitions` a file Hide left out, and
+// `state=copies` the copies of a built-in agent: one that is ready, one whose
+// program is not here, one with no folder of its own and one of an agent
+// whose copies Hide cannot start.
 // The page takes the window's width up to the sheet's, so a narrow
 // window draws it as a phone or a narrow sheet would. Which pieces
 // are broken and what each start runs is the core's and is tested there.
@@ -13,7 +16,8 @@ import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
 import { AgentsTab } from "../settings/AgentsTab";
-import type { KitAgent, KitFeatureId, KitPiece } from "../snapshot";
+import type { AgentCopy, KitAgent, KitFeatureId, KitPiece } from "../snapshot";
+import { setAgentCopies } from "../agentAdapters";
 import { useShellStore } from "../store";
 
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
@@ -66,16 +70,36 @@ const ADDED = {
   ],
 };
 
-const DEFINITIONS: Record<string, unknown> = { definitions: LEFT_OUT, added: ADDED, info: ADDED, add: ADDED, empty: { rejected: [], unreadable: null, added: [] } };
+// Invented copies of built-in agents; the machine lists the ones Hide starts as profiles of their own.
+const copy = (id: string, name: string, based_on: string, start: AgentCopy["start"]) => ({ id, name, based_on, start });
+const COPIED = [copy("mytool", "My Tool", "pi", "starts"), copy("other", "Other", "codex", "starts"), copy("plain", "Plain", "claude-code", "no_folder"), copy("fixed", "Fixed", "omp", "base_unsupported")];
+const COPIES = {
+  rejected: [{ file: "twice.toml", path: "/Users/me/.hide/agents/twice.toml", reason: "twice.toml: home ~/.mytool is taken by mytool; each agent needs a folder of its own" }],
+  unreadable: null,
+  copies: COPIED,
+  added: COPIED.map(({ id, name }) => ({ id, name, file: `${id}.toml`, path: `/Users/me/.hide/agents/${id}.toml`, talk: null, on: true })),
+};
+const COPY_PROFILES = {
+  state: "listed",
+  version: 1,
+  defaults: {},
+  profiles: [
+    { id: "file-mytool", kind: "mytool", name: "My Tool", hook: ok },
+    { id: "file-other", kind: "other", name: "Other", hook: { state: "absent", why: { cause: "program_missing", value: "other-cli" }, location: null, repairs: false } },
+  ],
+};
+
+const DEFINITIONS: Record<string, unknown> = { copies: COPIES, definitions: LEFT_OUT, added: ADDED, info: ADDED, add: ADDED, empty: { rejected: [], unreadable: null, added: [] } };
 
 export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
   const theme = params.get("theme") === "light" ? "light" : "dark";
   const state = params.get("state") ?? "healthy";
-  if (!["healthy", "broken", "definitions", "added", "empty", "info", "add"].includes(state)) throw new Error(`Unknown Agents settings scene state ${state}`);
+  if (!["healthy", "broken", "definitions", "added", "empty", "info", "add", "copies"].includes(state)) throw new Error(`Unknown Agents settings scene state ${state}`);
   const lang = params.get("lang") ?? "ko";
   if (!["en", "ko", "ja", "zh-CN"].includes(lang)) throw new Error(`Unknown Agents settings language ${lang}`);
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
+    setAgentCopies(state === "copies" ? COPIED : undefined);
     useShellStore.setState({
       connection: "live",
       rest: {
@@ -83,7 +107,7 @@ export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
         navigator: {
           siblings_shown: 5,
           focused_device_id: "local",
-          devices: [{ id: "local", kind: "local", label: null, machine_name: "Mac", state: "local", kit: { unavailable: null, busy: false, components: [{ id: "cli", state: "installed" }], agents: agents(state), offers_reinstall: false, problems: [], shares_account_with: null } }],
+          devices: [{ id: "local", kind: "local", label: null, machine_name: "Mac", state: "local", kit: { unavailable: null, busy: false, components: [{ id: "cli", state: "installed" }], agents: agents(state), offers_reinstall: false, problems: [], shares_account_with: null, ...(state === "copies" ? { profiles: COPY_PROFILES } : {}) } }],
         },
         ui_state: {
           interface_language: lang,

@@ -3990,10 +3990,9 @@ impl Runtime {
                     );
                     return true;
                 };
-                let (Some(agent_kind), Some(session_id)) = (
-                    forkable(&agent.agent_kind).map(|row| row.engine_kind),
-                    agent.session_id.clone(),
-                ) else {
+                let (Some(agent_kind), Some(session_id)) =
+                    (fork_kind(&agent.agent_kind), agent.session_id.clone())
+                else {
                     self.set_error(
                         "pane.fork_unsupported_agent",
                         format!(
@@ -4028,9 +4027,9 @@ impl Runtime {
                 // is made for the fork.
                 let launch = self.launch_choice_of(agent);
                 let profile = self.launch_profile_of(agent);
-                let permission = self.agent_permission_for_pane(&pane_id, agent_kind);
+                let permission = self.agent_permission_for_pane(&pane_id, &agent_kind);
                 if let Err(detail) =
-                    super::agent_choice::launch_arguments(agent_kind, &launch, &permission)
+                    super::agent_choice::launch_arguments(&agent_kind, &launch, &permission)
                 {
                     self.set_error(
                         "pane.fork_invalid_launch_choice",

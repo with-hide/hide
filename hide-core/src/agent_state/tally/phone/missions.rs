@@ -1095,7 +1095,6 @@ struct ProfileModelsIn {
 #[derive(Deserialize)]
 struct ProfileRowIn {
     id: String,
-    kind: String,
     version: u64,
 }
 
@@ -1137,10 +1136,8 @@ impl ModelNames {
         let item = match profile {
             None => None,
             Some(id) => {
-                let listed = self
-                    .profiles
-                    .iter()
-                    .find(|row| row.kind == adapter.id && row.id == id)?;
+                // An id is one profile's alone, a copy's own among them.
+                let listed = self.profiles.iter().find(|row| row.id == id)?;
                 Some((listed.id.as_str(), listed.version))
             }
         };

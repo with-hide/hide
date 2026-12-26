@@ -17,7 +17,7 @@ import { defaultEffort, defaultModel, defaultModelId, modelLabel, pickedChoice, 
 import { itemName } from "../agentProfiles";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { SheetPageHead } from "./SheetPages";
-import { START_KINDS, startAccount, type StartChoice, type StartSelection } from "./start";
+import { startAccount, startChoices, type StartChoice, type StartSelection } from "./start";
 import { usePhone } from "./store";
 
 /** A word of the sheet's where line that opens a list: a quiet press as tall as a finger, its name cut to one line. */
@@ -32,7 +32,7 @@ type SheetName = "start" | "pr-delegate";
 function useAgents(selection: StartSelection) {
   const usage = usePhone((s) => s.usage);
   const now = useMinuteClock();
-  return START_KINDS.map((row) => {
+  return startChoices(selection.target).map((row) => {
     const account = startAccount(selection.target, row.id, usage, now);
     return { id: row.id, label: account ? agentItemName(row.id, true) : row.label, profile: account?.profile ?? null, left: account ? account.left : undefined };
   });

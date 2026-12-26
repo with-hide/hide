@@ -15,7 +15,14 @@ use hide_agent_adapter::AgentAdapter;
 /// the confirmed native session id; a reported path must first be converted by
 /// the shared native reader proof before a control is offered.
 pub(crate) fn forkable(agent_kind: &str) -> Option<&'static AgentAdapter> {
-    hide_agent_adapter::builtin_adapter(agent_kind).filter(|row| row.start.is_some())
+    hide_agent_adapter::start_adapter(agent_kind)
+}
+
+/// The kind a fork of an agent of `agent_kind` starts and the engine knows it
+/// by: a built-in agent's engine kind, a copy's own id; `None` for one Hide
+/// does not fork.
+pub(crate) fn fork_kind(agent_kind: &str) -> Option<String> {
+    forkable(agent_kind).and_then(|_| hide_agent_adapter::start_kind(agent_kind))
 }
 
 /// Where the operator put the fork when they chose it (PRD
@@ -35,8 +42,8 @@ pub enum ForkPlacement {
 pub struct ForkRequest {
     pub(crate) connection_generation: u64,
     pub parent_pane_id: String,
-    /// The kind the engine knows the agent by, one [`forkable`] names.
-    pub agent: &'static str,
+    /// The kind the fork starts ([`fork_kind`]).
+    pub agent: String,
     pub session_id: String,
     pub(crate) source_reference: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub cwd: Option<String>,
@@ -271,6 +278,27 @@ mod tests {
         }
         assert!(!is_forkable(Some("gemini"), Some("session")));
         assert!(!is_forkable(None, Some("session")));
+    }
+
+    /// A fork of a copy Hide starts opens the copy again, never the agent it
+    /// copies: the request's kind is what its pane's row is checked against
+    /// and what the engine is asked to start.
+    #[test]
+    fn a_fork_of_a_copy_starts_the_copy_and_one_of_a_built_in_agent_its_engine_kind() {
+        use hide_agent_adapter::definition::{Catalog, UserFile};
+        let _tables = crate::test_tables::own();
+        let read = Catalog::read(vec![UserFile::Text {
+            name: "mine.toml".to_owned(),
+            text: "schema = 1\nid = \"mine\"\nname = \"Mine\"\nbased_on = \"antigravity\"\nexecutables = [\"mine\"]\n".to_owned(),
+        }, UserFile::Text {
+            name: "own.toml".to_owned(),
+            text: "schema = 1\nid = \"own\"\nname = \"Own\"\nbased_on = \"claude-code\"\nexecutables = [\"own\"]\nhome = \"~/.own\"\n".to_owned(),
+        }]);
+        hide_agent_adapter::replace_copies(&read.definitions);
+        assert_eq!(fork_kind("own").as_deref(), Some("own"));
+        assert_eq!(fork_kind("claude-code").as_deref(), Some("claude"));
+        assert_eq!(fork_kind("mine"), None, "a copy with no folder of its own");
+        assert_eq!(fork_kind("gemini"), None);
     }
 
     #[test]

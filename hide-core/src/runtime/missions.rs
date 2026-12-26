@@ -6018,10 +6018,7 @@ impl Runtime {
                 let Some(name) = worker.profile.take() else {
                     continue;
                 };
-                if hide_agent_adapter::builtin_adapter(&worker.agent)
-                    .and_then(|adapter| adapter.start)
-                    .is_none()
-                {
+                if hide_agent_adapter::start_adapter(&worker.agent).is_none() {
                     worker.profile = Some(name);
                     continue;
                 }

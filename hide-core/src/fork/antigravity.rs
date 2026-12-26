@@ -124,7 +124,7 @@ pub(super) fn fork_typed(
             u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX)
         });
     engine
-        .report_agent_session(CONTROL_WAIT, pane_id, request.agent, &forked, seq)
+        .report_agent_session(CONTROL_WAIT, pane_id, &request.agent, &forked, seq)
         .map_err(failed("pane.report_agent_session"))
 }
 
