@@ -9,8 +9,7 @@ final class SoundChunks: @unchecked Sendable {
     private static let rate = 16_000.0
 
     private let lock = NSLock()
-    private let output: AVAudioFormat
-    private let converter: AVAudioConverter
+    private let converter: SoundConverter
     private let emit: (_ sound: Data, _ last: Bool) -> Void
     private var held = Data()
     private var finished = false
@@ -18,11 +17,7 @@ final class SoundChunks: @unchecked Sendable {
     /// Nil for a microphone whose format cannot be turned into the engine's.
     init?(from input: AVAudioFormat, emit: @escaping (_ sound: Data, _ last: Bool) -> Void) {
         guard let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Self.rate, channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: input, to: output) else { return nil }
-        converter.downmix = true
-        // Every sample is kept: the default priming drops the start of what is converted.
-        converter.primeMethod = .none
-        self.output = output
+              let converter = SoundConverter(from: input, to: output) else { return nil }
         self.converter = converter
         self.emit = emit
     }
@@ -30,7 +25,7 @@ final class SoundChunks: @unchecked Sendable {
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         defer { lock.unlock() }
-        guard !finished, let converted = convert(buffer), let samples = converted.int16ChannelData?[0] else { return }
+        guard !finished, let converted = converter.convert(buffer), let samples = converted.int16ChannelData?[0] else { return }
         held.append(UnsafeBufferPointer(start: samples, count: Int(converted.frameLength)))
         while held.count >= Self.chunkBytes {
             emit(Data(held.prefix(Self.chunkBytes)), false)
@@ -45,19 +40,5 @@ final class SoundChunks: @unchecked Sendable {
         finished = true
         emit(held, true)
         held = Data()
-    }
-
-    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * output.sampleRate / buffer.format.sampleRate).rounded(.up)) + 1
-        guard let converted = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: capacity) else { return nil }
-        var given = false
-        var error: NSError?
-        let status = converter.convert(to: converted, error: &error) { _, outcome in
-            // One buffer a call: the converter keeps its place between them.
-            outcome.pointee = given ? .noDataNow : .haveData
-            defer { given = true }
-            return given ? nil : buffer
-        }
-        return status == .error || converted.frameLength == 0 ? nil : converted
     }
 }
