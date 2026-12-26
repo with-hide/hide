@@ -95,11 +95,12 @@ What works differently from other agents:
 
 - **A letter to an omo that is resting waits for its next prompt.** hide does not type into a resting Pi, and omo is the same: the letter goes in with whatever you or another agent types there next. To put it in now, the sender adds `--force`. While omo works, a letter goes in at its next tool call, after five minutes of work or at once with `--now`.
 - **You answer omo's questions in its pane.** The row shows under Needs You; the buttons on hide's own card and on the phone do not press omo's choices yet.
+- **Past omo sessions and token usage are listed under Pi.** Resuming one starts omo.
 - **Commands omo runs show as `eval` cards.** omo runs them from a script, so the conversation has the script and not one card per command. hide's protections still check each command.
 
 The same file works for any other program built on Claude Code, Codex, Grok or Pi: change the names, the program, and `home` to the folder the program keeps its own files in.
 
-This was checked with omo 5.1.193 on macOS. Windows and Linux use the same file and have not been tried yet.
+This was checked with omo 5.1.193 and 5.1.194 on macOS. Windows and Linux use the same file and have not been tried yet.
 The older omo, a plugin for OpenCode (`oh-my-opencode`), is not covered: hide does not run OpenCode.
 
 ## How do I connect my phone?

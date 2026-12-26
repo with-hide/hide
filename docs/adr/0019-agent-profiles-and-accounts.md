@@ -147,6 +147,8 @@ A start of the copy names that profile whatever else it names, and a profile tha
 It has no permission to choose in Settings › Agents, so it starts asking, as an agent a definition file adds does (`agent_permission::of`).
 It is the account's before any profile an operator keeps in the same folder (`ProfilesSnapshot::in_account`), such as a profile made for the same program before its file.
 
+Past sessions and token usage are kept by the agent whose format they are in, so a copy's read as the copied agent's there (`Pi`), each session read in the copy's folder; a session's live row and what comes back from it are the copy's.
+
 Its hook and skills are put in by the copy's own program and folder, whatever the copied agent's switch, presence and version say ([Profile accounts](../agent-hooks/installing.md#profile-accounts)).
 
 Each machine reads its own folder, so the copy is on the machines that hold its file:
@@ -155,7 +157,7 @@ Each machine reads its own folder, so the copy is on the machines that hold its 
 | --- | --- | --- |
 | both | started by name | started by name |
 | this computer only | started by name | not in the start list there; `hide agent spawn --kind <id> --device` is refused and says the file is not there; a pane where its program was typed is still named by this computer's file |
-| the device only | not known | not in the start list, since this computer's files name the agents; its program typed in a pane there reads as a plain terminal |
+| the device only | not known | not in the start list, since this computer's files name the agents; its program typed in a pane there reads as the copied agent, whose hook in its folder reports it |
 
 A file taken away while its agent runs ends nothing: the program goes on in its pane, which reads as a plain terminal from the next read of the folder, Hide's hook leaves its folder on the pass that read queues, and a sleeping one is not woken until the file is back.
 
