@@ -45,7 +45,8 @@ const sub = (id) => ({ hasUI: false, mode: "tui", cwd: process.cwd(),
 
 function bind(module) {
   const handlers = new Map();
-  module.default({ on(name, handler) { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(handler); } });
+  // omp hands an extension its own version, by which Hide's says whether a panel could cover the prompt unseen.
+  module.default({ pi: { VERSION: agent === "omp" ? "19.4.11" : undefined }, on(name, handler) { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(handler); } });
   return async (name, event, ctx) => {
     let result;
     for (const handler of handlers.get(name) ?? []) result = await handler({ type: name, ...event }, ctx);
