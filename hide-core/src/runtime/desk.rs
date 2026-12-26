@@ -485,6 +485,8 @@ struct Turn {
     lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
+    /// The subagents its calls run, which it waits on.
+    waited: Vec<crate::model::SubagentRowSnapshot>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
     /// ■ came before the agent did anything (`desk_stop`): a turn that
@@ -3302,6 +3304,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind,
             stopped_first: false,
             prompted: false,
@@ -3421,6 +3424,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind: hide_desk::commands::Kind::Message,
             stopped_first: false,
             prompted: false,
@@ -5311,6 +5315,19 @@ impl Runtime {
                 self.compose_desk_live();
                 return true;
             }
+            SeatReport::Waited { tag, subagents } => {
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                if turn.waited == subagents {
+                    return false;
+                }
+                turn.waited = subagents;
+                let thread = turn.thread;
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+                return true;
+            }
             SeatReport::Call { tag, call } => {
                 let Some(turn) = self.desk_turn_mut(seat, tag) else {
                     return false;
@@ -6550,6 +6567,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind: hide_desk::commands::Kind::Message,
             stopped_first: false,
             prompted: false,

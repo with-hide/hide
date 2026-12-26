@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { VoiceBar, VoiceButton, VoiceWords, voiceLine, Waveform } from "../components/desk/voice-parts";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { clearVoiceLine, hasOwnVoice, useVoiceStore } from "../voice/dictation";
+import { clearVoiceLine, hasOwnVoice, prewarmVoice, useVoiceStore } from "../voice/dictation";
 import type { TalkSend } from "../voice/talk";
 import { useVoiceBox, type VoiceBox } from "../voice/useVoiceBox";
 
@@ -15,6 +15,8 @@ export type PhoneDictation = VoiceBox & {
   spoken: { words: ReactNode; warns: boolean } | null;
   /** The box's words were typed: a line about an earlier press goes. */
   typed: () => void;
+  /** The box took the keyboard: the computer gets its model ready for a press. */
+  warm: () => void;
 };
 
 const nothing = () => undefined;
@@ -28,7 +30,7 @@ export function usePhoneDictation(key: string | null, read: () => string, write:
     write(now && !/\s$/u.test(now) ? `${now} ${words}` : `${now}${words}`);
   }, send);
   if (!box || own === null) return null;
-  return { ...box, spoken: box.line ? voiceLine(box.line, null, { onDownload: nothing, onCancelDownload: nothing }, t, i18n.language) : null, typed: () => clearVoiceLine(own) };
+  return { ...box, spoken: box.line ? voiceLine(box.line, null, { onDownload: nothing, onCancelDownload: nothing }, t, i18n.language) : null, typed: () => clearVoiceLine(own), warm: prewarmVoice };
 }
 
 /** 🎤 beside the send; `sending` keeps words from being spoken into a box about to be emptied. */

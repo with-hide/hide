@@ -121,9 +121,7 @@ Each step that can fail answers its own reason, which the hook records under a c
 Requests and responses are capped at 16 KiB and 64 KiB, and the existing bootstrap and node proof worker caps still apply.
 The letter and Memory children run independently and in parallel under their existing caller deadlines and fail-open outcomes.
 The core takes the Project from the caller's attested checkout and already-prepared catalog facts, never from anything the hook sends.
-Only an explicit checkout purpose or branch description contributes at most 1024 bytes of prepared task context; absent facts fail open without discovery.
-Native hooks have no continuation flag, so a prompt ranks by its own text first; only a nonempty brief prompt of at most 80 characters whose words reach no card at all, by the unweighted match `hide memory search` uses (`Injection::matched`), is asked again with that context, on the same open store, so an unrelated short prompt that finds its own cards never spends the budget or its receipts on the task's, and one whose matches were all given earlier, or all too weak to fit it, such as `PR 확인`, gets nothing rather than the task's cards.
-The combined ranking input is capped at 8 KiB on a UTF-8 boundary after composition.
+A prompt is ranked by its own text alone, so one that names nothing, such as `계속해 주세요`, or whose words fit no card, such as `PR 확인`, gets no card: what it goes on with is already in the conversation.
 
 The lookup performs no provider or embedding call, transcript scan, child-process launch, or database write, and runs off the core's runtime lock.
 Corrupt, stale, over-limit, unresolved-Project, and over-deadline stores return no Memory context, and the hook still exits zero; the core writes each read that ended `unavailable` or `deadline` to its diagnostic log as `memory` `hook.unread`, with the event, the runtime, the session and the time it took, since the hook and its agent cannot tell that answer from a Project with no card.

@@ -1655,15 +1655,23 @@ impl Runtime {
         self.compose_desk_threads();
     }
 
-    /// The work thread `thread`'s agent still runs in the background, as
-    /// the record of the process its seat holds for it last said; none
-    /// while no seat holds it, since the work ends with its process.
+    /// The work thread `thread`'s agent runs beside its own words: what it
+    /// left in the background, as the record of the process its seat holds
+    /// for it last said, and the subagents its running turn waits on, as that
+    /// turn's calls say. None while no seat holds it, since the work ends
+    /// with its process.
     fn desk_thread_running_work(&self, thread: u64) -> crate::model::DeskRunningWork {
         self.desk
             .seats
             .iter()
             .find(|(_, seat)| seat.thread == Some(thread))
-            .map(|(_, seat)| seat.running.clone())
+            .map(|(_, seat)| {
+                let turn = seat.turn.as_ref().filter(|turn| turn.thread == thread);
+                super::seat::with_waited(
+                    seat.running.clone(),
+                    turn.map_or(&[], |turn| turn.waited.as_slice()),
+                )
+            })
             .unwrap_or_default()
     }
 

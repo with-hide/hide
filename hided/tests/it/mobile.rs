@@ -177,6 +177,8 @@ impl Daemon {
         assert_eq!(hello["silent_limit_ms"], 45_000);
         // A phone draws Tab, Shift+Tab, Left and Right only where this stands.
         assert_eq!(hello["terminal_keys"], true);
+        // A phone sends a dictation's sound only where this stands.
+        assert_eq!(hello["dictation"], true);
         // The frames queued before the pairing list no phone; reading up to
         // the one that lists this phone leaves a later "no phones" frame to a
         // revoke.
@@ -1275,6 +1277,37 @@ async fn a_ping_gets_its_number_back_until_the_phone_is_revoked() {
         refused |= frame == json!({"type": "refused", "reason": "revoked"});
     }
     assert!(refused, "a revoked phone is told why");
+    daemon.stop();
+}
+
+/// A phone's dictation reaches this computer's engine over its session: with
+/// no model there the start is refused with why, which leaves the phone its
+/// own words, and the session goes on.
+#[tokio::test]
+async fn a_phones_dictation_is_refused_with_why_by_a_computer_without_a_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::start(dir.path()).await;
+    let (mut socket, _qr, _phone_id, _credential) = daemon.paired_phone().await;
+    send_phone(
+        &mut socket,
+        json!({"type": "voice_start", "session": "said-1"}),
+    )
+    .await;
+    let answer = loop {
+        let frame = next_frame(&mut socket).await.expect("an answer");
+        if frame["type"].as_str().unwrap().starts_with("voice_") {
+            break frame;
+        }
+    };
+    assert_eq!(
+        answer,
+        json!({"type": "voice_error", "session": "said-1", "reason": "model_missing"})
+    );
+    send_phone(&mut socket, json!({"type": "ping", "id": 7})).await;
+    assert_eq!(
+        next_pong(&mut socket).await,
+        json!({"type": "pong", "id": 7})
+    );
     daemon.stop();
 }
 

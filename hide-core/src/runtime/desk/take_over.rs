@@ -191,6 +191,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind: match kept.command {
                 true => hide_desk::commands::Kind::Command,
                 false => hide_desk::commands::Kind::Message,

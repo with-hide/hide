@@ -9,6 +9,8 @@
 //! A caller on any linked device is answered from the core's one store;
 //! the caller's node reads its Project and session files.
 
+use crate::links::ledger::SessionIdentity;
+use crate::links::store::LinkStore;
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
 use crate::runtime::RuntimeWorkerContext;
@@ -20,7 +22,7 @@ use hide_ai::{AiError, AiRouter, AiSettings, CancelToken};
 use hide_memory::{CandidateOutcome, MemoryItem, MemoryLifecycle, MemoryStore, card_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -399,12 +401,15 @@ impl PreparedMemory {
                     return Err("memory_card_forgotten".into());
                 }
                 self.report(&identity.id, MemoryChange::Other);
-                let evidence = store
+                let detail = store
                     .detail(&identity.id, &item.id)
-                    .map_err(|error| store_failure(&identity.id, &error))?
-                    .evidence;
+                    .map_err(|error| store_failure(&identity.id, &error))?;
                 let mut answer = card(&item, place.owner());
-                answer["evidence"] = json!(evidence);
+                answer["evidence"] = json!(detail.evidence);
+                answer["said_in"] = said_in(
+                    &detail.sources,
+                    session_opens(&self.database, place, &identity),
+                );
                 answer["hold"] = match store
                     .hold(&identity.id, number, now)
                     .map_err(|error| store_failure(&identity.id, &error))?
@@ -988,6 +993,82 @@ fn card(item: &MemoryItem, owner: Option<&str>) -> Value {
         "learned_at_unix_ms": item.learned_at_unix_ms,
         "updated_at_unix_ms": item.updated_at_unix_ms,
     })
+}
+
+/// The most conversations a card names as where it was said.
+const SAID_IN_LIMIT: usize = 3;
+
+/// The conversations a card comes from, so an agent can read the words
+/// behind it with `hide session read <session> --at <at_unix_ms>`: one row a
+/// session with its newest source, the operator's before an agent's and the
+/// newest first, at most [`SAID_IN_LIMIT`]. Only a session `opens` says that
+/// command reads has a row, since an agent runtime deletes its old session
+/// files; `sessions` counts them all. A card added by hand has none.
+fn said_in(
+    sources: &[hide_memory::MemorySource],
+    opens: impl Fn(&hide_memory::MemorySource) -> bool,
+) -> Value {
+    let mut rows = sources
+        .iter()
+        .filter(|source| source.provider != hide_memory::HAND_ADDED_PROVIDER)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|source| std::cmp::Reverse((source.human, source.at_unix_ms)));
+    let mut seen = std::collections::HashSet::new();
+    rows.retain(|source| seen.insert((&source.provider, &source.session_id)));
+    json!({
+        "sessions": rows.len(),
+        "newest": rows
+            .iter()
+            .filter_map(|source| Some((source, source.at_unix_ms?)))
+            .filter(|(source, _)| opens(source))
+            .take(SAID_IN_LIMIT)
+            .map(|(source, at_unix_ms)| {
+                json!({
+                    "agent": source.provider,
+                    "session_id": source.session_id,
+                    "at_unix_ms": at_unix_ms,
+                    "operator": source.human,
+                })
+            })
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// Whether `hide session read` opens a source's session: its record, beside
+/// the Memory store in the state folder, holds the session of a Git
+/// Project's Memory with a file that is still there. A bot's own Memory and
+/// a plain folder's are outside that command's Projects.
+fn session_opens<'a>(
+    database: &Path,
+    place: &MemoryPlace,
+    identity: &'a hide_project::ProjectIdentity,
+) -> impl Fn(&hide_memory::MemorySource) -> bool + use<'a> {
+    let record = (place.owner().is_none() && identity.kind == hide_project::ProjectKind::Git)
+        .then(|| database.parent())
+        .flatten()
+        .map(hide_kit::layout::links_store)
+        .and_then(|path| {
+            LinkStore::open_read_only(&path)
+                .inspect_err(|code| {
+                    crate::diagnostic!(json!({
+                        "component": "memory",
+                        "kind": "command.session_record_unavailable",
+                        "code": code,
+                    }));
+                })
+                .ok()
+        });
+    move |source| {
+        let session = SessionIdentity {
+            device_id: identity.device_id.clone(),
+            agent: source.provider.clone(),
+            session_id: source.session_id.clone(),
+        };
+        record
+            .as_ref()
+            .and_then(|record| record.session_file(&session).ok().flatten())
+            .is_some_and(|file| file.path.is_some() && !file.file_gone)
+    }
 }
 
 fn outcome(outcome: &CandidateOutcome) -> Value {
@@ -1951,6 +2032,123 @@ mod tests {
             ),
             Err("memory_card_forgotten".to_owned())
         );
+    }
+
+    #[test]
+    fn show_names_the_newest_conversations_behind_the_card_the_operators_first() {
+        let fixture = Fixture::new();
+        let shown = || {
+            fixture
+                .run(
+                    MemoryCommand::Show {
+                        number: 1,
+                        bot: None,
+                    },
+                    false,
+                )
+                .unwrap()["said_in"]
+                .clone()
+        };
+        // The seeded card's source keeps no time, so no read could open it.
+        assert_eq!(shown(), json!({"sessions": 1, "newest": []}));
+
+        let target_id = fixture
+            .store()
+            .item_by_number(&fixture.project_id, 1)
+            .unwrap()
+            .unwrap()
+            .id;
+        let said = |session: &str, provider: &str, human: bool, times: &[(u64, u64)]| {
+            let offsets = times.iter().map(|(offset, _)| *offset).collect::<Vec<_>>();
+            fixture
+                .store()
+                .apply_candidates(
+                    &AnalysisBatch {
+                        id: session.to_owned(),
+                        project_id: fixture.project_id.clone(),
+                        provider: provider.to_owned(),
+                        analysis_provider: "codex".to_owned(),
+                        session_id: session.to_owned(),
+                        content_hash: session.to_owned(),
+                        created_at_unix_ms: 2,
+                    },
+                    &[Candidate {
+                        text: "Run tests with nextest before a merge".to_owned(),
+                        title: "Tests run with nextest".to_owned(),
+                        aliases: vec![],
+                        kind: CandidateKind::Rule,
+                        confidence: 0.9,
+                        salience: 0.9,
+                        human_offsets: if human { offsets.clone() } else { vec![] },
+                        source_offsets: offsets,
+                        source_times: times.iter().copied().collect(),
+                        source_words: Default::default(),
+                        cited_paths: vec![],
+                        relation: CandidateRelation::Same {
+                            target_id: target_id.clone(),
+                        },
+                    }],
+                )
+                .unwrap();
+        };
+        // The session record beside the Memory store: `gone` was said last,
+        // and its file is no longer known.
+        std::fs::create_dir_all(Path::new(&fixture.root).join(".git")).unwrap();
+        std::fs::write(
+            Path::new(&fixture.root).join(".git/HEAD"),
+            "ref: refs/heads/main\n",
+        )
+        .unwrap();
+        let (mut record, _) = LinkStore::open(&hide_kit::layout::links_store(
+            fixture.database.parent().unwrap(),
+        ))
+        .unwrap();
+        let mut recorded = |agent: &str, session: &str, path: Option<&str>| {
+            record
+                .apply_ledger_update(&crate::links::ledger::LedgerUpdate::Requests {
+                    session: SessionIdentity {
+                        device_id: crate::node::TEST_NODE.into(),
+                        agent: agent.into(),
+                        session_id: session.into(),
+                    },
+                    cwd: fixture.root.clone(),
+                    path: path.map(str::to_owned),
+                    requests: Vec::new(),
+                })
+                .unwrap();
+        };
+        recorded("claude", "old", Some("/s/old.jsonl"));
+        recorded("codex", "twice", Some("/s/twice.jsonl"));
+        recorded("claude", "note", Some("/s/note.jsonl"));
+        recorded("claude", "newest", Some("/s/newest.jsonl"));
+        recorded("claude", "gone", None);
+        said("old", "claude", true, &[(3, 100)]);
+        said("gone", "claude", true, &[(3, 5_000)]);
+        // Said twice in one conversation: one row, at the later words.
+        said("twice", "codex", true, &[(3, 200), (9, 300)]);
+        said("note", "claude", false, &[(3, 900)]);
+
+        let row = |agent: &str, session: &str, at: u64, operator: bool| {
+            json!({
+                "agent": agent, "session_id": session, "at_unix_ms": at, "operator": operator,
+            })
+        };
+        assert_eq!(
+            shown(),
+            json!({
+                "sessions": 5,
+                "newest": [
+                    row("codex", "twice", 300, true),
+                    row("claude", "old", 100, true),
+                    row("claude", "note", 900, false),
+                ],
+            })
+        );
+        said("newest", "claude", true, &[(3, 1_000)]);
+        let answer = shown();
+        assert_eq!(answer["sessions"], 6, "the ones left out are counted");
+        assert_eq!(answer["newest"].as_array().unwrap().len(), SAID_IN_LIMIT);
+        assert_eq!(answer["newest"][0]["session_id"], "newest");
     }
 
     #[test]

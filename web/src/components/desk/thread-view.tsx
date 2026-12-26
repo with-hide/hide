@@ -48,7 +48,7 @@ import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } fr
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { LatestButton } from "../conversation/latest-button";
-import { BackgroundEndLine, LiveToolLine, ThreadImage } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveCall, ThreadImage } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { AT_END, useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
 
@@ -840,16 +840,14 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
     scroller.release();
     return bringToMiddle(() => litMessage(box, foundId));
   }, [foundAt, foundId]);
-  // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now (not on the
-  // phone, which is sent no command or path, so the line would only repeat the owl's words); the owl's time is the
-  // turn's, from the one start the core gave it, whatever call runs now.
+  // The one working mark (mockup v3 section 1): the working line, and in it the call that runs now (not on the
+  // phone, which is sent no command or path); its time is the turn's, from the one start the core gave it, whatever call runs now.
   const phase = workingPhase ?? conversationPhase(turns.at(-1));
   const footNode = (live: ToolLine | null) => (
     <div className="flex min-w-0 flex-col gap-md">
       {working ? (
         <div className="flex min-w-0 flex-col" data-conversation-working="true">
-          <WorkingLine phase={phase} since={workingSince} />
-          {live && size === "desktop" ? <LiveToolLine line={live} /> : null}
+          <WorkingLine phase={phase} since={workingSince} beside={live && size === "desktop" ? <LiveCall line={live} /> : null} />
         </div>
       ) : null}
       {ask}

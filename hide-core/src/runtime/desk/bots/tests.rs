@@ -2870,7 +2870,6 @@ fn a_seat_s_hooks_give_its_bot_s_memory_beside_its_project_s() {
     let in_project = || Scope {
         store: store.clone(),
         project: identity.clone(),
-        task_context: None,
         briefs: Vec::new(),
         owner: None,
     };

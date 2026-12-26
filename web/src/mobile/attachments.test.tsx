@@ -400,7 +400,7 @@ it("dictates into an agent's reply and the start sheet after what is written, se
   const { installOwnVoice } = await import("../voice/onDevice");
   const { container, serve, submit, type, of, connection, unmount } = await openStart(true);
   let final = "";
-  const install = () => installOwnVoice({ system: "ios", start: async () => ({ onDevice: true }), stop: async () => final, cancel: async () => undefined, listen: () => () => undefined }, () => "en-US");
+  const install = () => installOwnVoice({ system: "ios", both: async () => true, start: async () => ({ onDevice: true }), stop: async () => final, cancel: async () => undefined, listen: () => () => undefined }, () => "en-US");
   let uninstall = () => undefined as void;
   try {
     expect(document.querySelector("[data-voice-button]")).toBeNull();
