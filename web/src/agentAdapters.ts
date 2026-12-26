@@ -48,6 +48,11 @@ export function agentProductName(kind: string | null | undefined): string | null
   return kind == null ? null : (copies.get(kind.trim().toLowerCase())?.name ?? agentAdapter(kind)?.label ?? kind);
 }
 
+/** The agent's short name beside its mark in a conversation (`Claude`): a copy's own definition name, the adapter's picker label, or the kind as sent. */
+export function agentShortName(kind: string): string {
+  return builtinAgentAdapter(kind)?.picker_label ?? agentProductName(kind);
+}
+
 /** The line that signs agent `id` in, run in a terminal, from its definition (`[sign_in]`); null where it declares none. The one place the adapter contract's `sign_in` is read. */
 export function agentSignIn(id: string): string | null {
   return agentAdapter(id)?.sign_in ?? null;

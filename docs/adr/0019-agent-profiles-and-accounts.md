@@ -161,7 +161,7 @@ Each machine reads its own folder, so the copy is on the machines that hold its 
 | the device only | not known | not in the start list, since this computer's files name the agents; its program typed in a pane there reads as the copied agent, whose hook in its folder reports it |
 
 A file taken away while its agent runs ends nothing (checked on omo, 2026-12-26): the program goes on in its pane under the name it had, Hide's hook leaves its folder on the pass the next read of the folder queues, and from then Hide reads nothing of that pane's session.
-A sleeping one keeps its row, its wake is refused, and it wakes into its own conversation once the file is back.
+A sleeping one keeps its row, which offers no Wake and says that its file is not there, and it wakes into its own conversation once the file is back.
 
 #### Changing a machine's profiles
 

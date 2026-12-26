@@ -1147,6 +1147,30 @@ fn refuse_builtin_only(name: &str, text: &str) -> Result<(), String> {
     }
 }
 
+/// What to correct in a file of `name` whose `text` is not one: the line, and
+/// what the parser found there, with the fields the operator may write where
+/// it met one it does not know.
+fn unread(name: &str, text: &str, error: &toml::de::Error) -> String {
+    let mut found = error
+        .message()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    // The file's own fields, not a table's: they start with `schema`.
+    if found.contains("expected one of `schema`, ") {
+        for field in BUILTIN_ONLY {
+            found = found.replace(&format!(", `{field}`"), "");
+        }
+    }
+    let line = error
+        .span()
+        .and_then(|span| text.get(..span.start))
+        .map(|before| format!("line {}: ", before.matches('\n').count() + 1))
+        .unwrap_or_default();
+    format!("{name}: not a definition file: {line}{found}")
+}
+
 /// Parse one file and check every field it carries: the one reading of a
 /// definition, for built-in files and the operator's alike. A refusal is one
 /// line that starts with the file's `name`.
@@ -1154,11 +1178,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if origin == Origin::User {
         refuse_builtin_only(name, text)?;
     }
-    let mut file: File = toml::from_str(text).map_err(|error| {
-        let error = error.to_string();
-        let line = error.lines().next().unwrap_or_default().to_owned();
-        format!("{name}: not a definition file: {line}")
-    })?;
+    let mut file: File = toml::from_str(text).map_err(|error| unread(name, text, &error))?;
     if file.schema != SCHEMA {
         return Err(format!(
             "{name}: schema {} is not one this Hide reads (it reads {SCHEMA})",
@@ -1418,6 +1438,7 @@ fn check_words(name: &str, field: &str, words: &[String], sessions: usize) -> Re
 fn home_parts(name: &str, home: &str) -> Result<Vec<String>, String> {
     let parts: Option<Vec<String>> = home
         .strip_prefix("~/")
+        .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
         .map(|rest| rest.split('/').map(str::to_owned).collect());
     match parts {
         Some(parts)
@@ -1460,11 +1481,8 @@ pub fn read_account(name: &str, text: &str) -> Result<Option<AccountRule>, Strin
         #[serde(default)]
         account: Option<AccountFile>,
     }
-    let only: Only = toml::from_str(&account_section(text)).map_err(|error| {
-        let error = error.to_string();
-        let line = error.lines().next().unwrap_or_default().to_owned();
-        format!("{name}: not a definition file: {line}")
-    })?;
+    let section = account_section(text);
+    let only: Only = toml::from_str(&section).map_err(|error| unread(name, &section, &error))?;
     only.account
         .map(|account| account_rule(name, account))
         .transpose()

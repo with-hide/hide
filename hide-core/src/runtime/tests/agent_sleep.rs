@@ -1168,6 +1168,51 @@ fn a_sleeping_session_offers_wake_only_over_a_connection() {
     assert!(runtime.snapshot.navigator.sleeping_sessions[0].wake_available);
 }
 
+/// A copy is started by its definition file, so its sleeping session offers
+/// Wake only while the file is read here, says so while it is not, and
+/// offers it again once the file is back.
+#[test]
+fn a_sleeping_copy_offers_wake_only_while_its_definition_file_is_there() {
+    use crate::agent_sleep::DormantPhase;
+    use hide_agent_adapter::definition::{Catalog, UserFile};
+    let _tables = crate::test_tables::own();
+    let there = Catalog::read(vec![UserFile::Text {
+        name: "mine.toml".into(),
+        text: "schema = 1\nid = \"mine\"\nname = \"Mine\"\nbased_on = \"claude-code\"\nexecutables = [\"mine\"]\nhome = \"~/.mine\"\n".into(),
+    }]);
+    let read = |catalog: &Catalog| hide_agent_adapter::replace_copies(&catalog.definitions);
+    read(&there);
+    let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
+    runtime.ingest_session(Ok(session(Some(4))));
+    let id = dormant_intent(&mut runtime);
+    {
+        let dormant = &mut runtime.snapshot.ui_state.agent_sleep.dormant;
+        let record = dormant.get_mut(&id).unwrap();
+        record.kind = "mine".into();
+        record.label_owner =
+            hide_session::label_reference_token("mine", "id", &record.native_session_id).unwrap();
+        record.closed = true;
+        record.phase = DormantPhase::Sleeping;
+    }
+    runtime.refresh_dormant_rows();
+    assert!(runtime.snapshot.navigator.sleeping_sessions[0].wake_available);
+
+    read(&Catalog::read(Vec::new()));
+    runtime.refresh_dormant_rows();
+    let row = &runtime.snapshot.navigator.sleeping_sessions[0];
+    assert!(!row.wake_available);
+    let reason = row.reason.clone().unwrap();
+    assert!(reason.contains("~/.hide/agents"), "{reason}");
+    assert!(runtime.request_dormant_wake(&id));
+    let refused = runtime.snapshot.status.last_error.clone().unwrap();
+    assert_eq!(refused.message, reason);
+
+    read(&there);
+    runtime.refresh_dormant_rows();
+    let row = &runtime.snapshot.navigator.sleeping_sessions[0];
+    assert!(row.wake_available);
+}
+
 /// An uncertain close is inspected through the real worker, never repaired.
 #[test]
 #[cfg(unix)]

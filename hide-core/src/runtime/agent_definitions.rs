@@ -458,6 +458,8 @@ pub(crate) fn settle_and_hand_off(
     } else {
         hide_desk::AddedMoved::default()
     };
+    // A sleeping copy is woken only while its file is here.
+    let changed = guard.refresh_dormant_rows() || changed;
     let changed = guard.desk_agents_settled(&moved) || changed;
     let changed = guard.compose_added_agents() || changed;
     let handoff = guard.agent_definitions_for_engine();

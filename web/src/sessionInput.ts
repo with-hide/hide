@@ -6,7 +6,7 @@
 
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
-import { agentAdapter } from "./agentAdapters";
+import { agentAdapter, agentShortName } from "./agentAdapters";
 import { defaultEffort, defaultModelId, effortsTaken, modelLabel, type AgentKind, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
@@ -75,7 +75,7 @@ function listMissing(catalog: ModelCatalog | null, signedOut: boolean): SessionB
  * a menu of its own, why it cannot change here.
  */
 export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, signedOut: boolean, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
-  const agent = agentAdapter(kind)?.picker_label ?? kind;
+  const agent = agentShortName(kind);
   const can = agentSwitch(kind);
   const listed = catalog?.state === "ready" ? catalog.models : [];
   const runs = catalog?.state === "ready" ? catalog.runs : undefined;

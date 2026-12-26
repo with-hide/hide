@@ -1875,7 +1875,7 @@ mod tests {
         let session = node.home().join("accounts/work/projects/x/y.jsonl");
         assert!(
             session_accounts(node.env.state.as_deref(), &place.home)
-                .account_of(hide_session::Agent::ClaudeCode, &session)
+                .account_of(hide_session::Agent::Claude, &session)
                 .is_some()
         );
         let own = package(&node);

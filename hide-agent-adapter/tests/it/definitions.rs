@@ -853,7 +853,7 @@ fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies
         ("pi", "PI_CODING_AGENT_DIR", "~/.pi/agent"),
     ] {
         let read = Catalog::read(vec![
-            copy_of(base, "mine", "home = \"~/.mine/agent\"\n"),
+            copy_of(base, "mine", "home = \"~/.mine/agent/\"\n"),
             copy_of(base, "plain", ""),
             copy_of(base, "same", &format!("home = \"{theirs}\"\n")),
             copy_of(
@@ -902,6 +902,20 @@ fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies
         assert_eq!(mine.profile(home), None, "{base}");
     }
     assert_eq!(ProfileId("p-0123456789abcdef".to_owned()).copy(), None);
+}
+
+/// A key Hide does not know is named with its line and the ones that may
+/// stand there, the operator's alone, so a person sees `home` among them.
+#[test]
+fn a_wrong_key_is_named_with_its_line_and_the_ones_to_write() {
+    let read = Catalog::read(vec![copy_of("pi", "mine", "folder = \"~/.mine\"\n")]);
+    let reason = &read.rejected[0].reason;
+    assert!(
+        reason.starts_with("mine.toml: not a definition file: line 6: unknown field `folder`"),
+        "{reason}"
+    );
+    assert!(reason.contains("`home`"), "{reason}");
+    assert!(!reason.contains("`sign_in`"), "{reason}");
 }
 
 /// Hide's hook goes into the folder a copy names, so each is one agent's: the
