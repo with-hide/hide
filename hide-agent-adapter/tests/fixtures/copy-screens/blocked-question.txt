@@ -1,0 +1,34 @@
+
+ REPLY to: Value summary: nothing found to carry over.
+
+ Cache hit 20.0%, 0.0s
+
+
+ CALL ask_user_question {"questions":[{"question":"Which library should we
+ use?","header":"Library","multiSelect":false,"options":[{"label":"Alpha","description":"the
+ first"},{"label":"Beta","description":"the second"}]}],"waitForAnswer":true}
+
+
+
+ [Library] wait for answer
+
+
+ Tip: Rotate through favorite models with ctrl+p; go backward with shift+ctrl+p.
+ ↳ Want the full story on any tip? Ask about it: the give-me-tips skill has the tour.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Ask user · 30m
+ → Library    Submit
+ Which library should we use?
+ → 1. Alpha
+      the first
+   2. Beta
+      the second
+   Type your own answer...
+ Submit (0/1 answered) - Enter advances
+ ↑↓ move  1-9 select  space select  enter next  tab next question  c comment  esc cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work • main • CH20.0% • $0.000+? • 1.1K/128K (0.8%) (auto)                               omo-model
+(😺 OmO Native by Q Kim) waiting_human · question

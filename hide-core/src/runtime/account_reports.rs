@@ -167,6 +167,16 @@ impl Runtime {
     /// account (D-35); lays the warnings on the lists. Whether anything a
     /// row or a list shows moved.
     pub(crate) fn refresh_reported_accounts(&mut self) -> bool {
+        // The panes that run a copy with a folder of its own: with no
+        // variable set, its program works in that folder, not in the copied
+        // agent's default account.
+        let copies: BTreeMap<String, ProfileId> = self
+            .agent_rows()
+            .filter_map(|row| {
+                let (_, (id, _)) = hide_agent_adapter::started_copy(&row.agent_kind)?;
+                Some((row.pane_id.clone(), id))
+            })
+            .collect();
         let mut starts: BTreeMap<String, u64> = BTreeMap::new();
         let reported: Vec<(String, ReportedAccount)> = {
             let facts = self
@@ -179,7 +189,8 @@ impl Runtime {
                     let kind = agent_id(report.runtime)?;
                     let device =
                         crate::address::pane_device(report.pane).unwrap_or(self.node.as_str());
-                    let account = self.account_reported(device, kind, report.variables)?;
+                    let copy = copies.get(report.pane);
+                    let account = self.account_reported(device, kind, report.variables, copy)?;
                     starts.insert(report.pane.to_owned(), report.start);
                     Some((
                         report.pane.to_owned(),
@@ -304,12 +315,15 @@ impl Runtime {
     /// machine lists its profiles' (`ProfileSnapshot::account_variables`):
     /// the default account for none; `None` for variables no profile of the
     /// machine sets, an account Hide keeps nothing of (an unregistered
-    /// folder, or the node's own default the variable already names).
+    /// folder, or the node's own default the variable already names). An
+    /// agent that is `copy`, a copy with a folder of its own by its profile's
+    /// id, runs there with no variable set, as a person types it.
     fn account_reported(
         &self,
         device: &str,
         kind: &str,
         variables: &[(String, String)],
+        copy: Option<&ProfileId>,
     ) -> Option<ReportedAccount> {
         let blank = |key| ReportedAccount {
             kind: kind.to_owned(),
@@ -319,7 +333,16 @@ impl Runtime {
             start: None,
         };
         if variables.is_empty() {
-            return Some(blank(AccountKey::Default));
+            let own = copy.and_then(|id| {
+                let own = self.machine_profiles(device)?.listed(kind, &id.0)?;
+                let start = (ProfileId(own.id.clone()), own.name.clone());
+                Some(ReportedAccount {
+                    named: Some(start.clone()),
+                    start: Some(start),
+                    ..blank(own.account_key.clone()?)
+                })
+            });
+            return Some(own.unwrap_or_else(|| blank(AccountKey::Default)));
         }
         let profiles = self.machine_profiles(device)?;
         let mut wanted = variables.to_vec();

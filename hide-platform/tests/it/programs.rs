@@ -157,7 +157,10 @@ fn no_product_code_outside_the_platform_looks_for_a_program_on_its_own() {
             for entry in entries {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
-                    folders.push(path);
+                    // The files of a `tests` module, as its `tests.rs` below.
+                    if !path.ends_with("tests") {
+                        folders.push(path);
+                    }
                     continue;
                 }
                 if path.extension().is_none_or(|extension| extension != "rs")

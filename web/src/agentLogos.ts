@@ -3,7 +3,7 @@
 // `assets/agents/manifest.json` with its source and licence note, and every
 // built-in agent has one (`scripts/check-agent-logos.mjs`); an agent with none
 // draws the neutral `>_` mark.
-import { agentAdapter, agentProductName } from "./agentAdapters";
+import { agentAdapter, agentProductName, builtinAgentAdapter } from "./agentAdapters";
 import manifest from "./assets/agents/manifest.json";
 
 // A vendor's mark is bundled in the format it publishes: SVG, or PNG where no SVG exists.
@@ -25,10 +25,17 @@ export function setAddedLogos(logos: Readonly<Record<string, string>> | undefine
   added = new Map(Object.entries(logos ?? {}));
 }
 
+/** The picture an added agent's file names, a copy's among them; never one in place of a built-in agent's own mark. */
+function pictureOf(id: string): string | undefined {
+  return builtinAgentAdapter(id) ? undefined : added.get(id);
+}
+
 /** The bundled logo of an agent, or the picture its definition file names; null for an agent with none, which draws the neutral `>_` mark. */
 export function agentLogo(id: string): string | null {
+  const picture = pictureOf(id);
+  if (picture) return picture;
   const adapter = agentAdapter(id);
-  return adapter ? (LOGOS[adapter.logo_id] ?? null) : (added.get(id) ?? LOGOS[id] ?? null);
+  return LOGOS[adapter?.logo_id ?? id] ?? null;
 }
 
 /**
@@ -40,9 +47,10 @@ export function agentLogo(id: string): string | null {
  */
 export function agentMarkOf(kind: string | null | undefined): { id: string; logo: string | null; label: string; plated: boolean } | null {
   const adapter = agentAdapter(kind ?? "");
-  // An agent a definition file adds draws the picture its file names, else the neutral mark (mission-164).
-  const picture = kind ? added.get(kind) : undefined;
-  if (!adapter) return picture && kind ? { id: kind, logo: picture, label: kind, plated: false } : null;
+  // An agent a definition file adds draws the picture its file names, else the neutral mark (mission-164), or its base's for a copy.
+  const picture = kind ? pictureOf(kind) : undefined;
+  if (picture && kind) return { id: kind, logo: picture, label: agentProductName(kind), plated: false };
+  if (!adapter) return null;
   const logo = LOGOS[adapter.logo_id] ?? null;
   return { id: adapter.agent_cli, logo, label: agentProductName(kind ?? ""), plated: logo !== null && PLATED.has(adapter.logo_id) };
 }

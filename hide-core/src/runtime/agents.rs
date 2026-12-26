@@ -3045,7 +3045,9 @@ impl Runtime {
                     .iter()
                     .filter(|profile| profile.startable)
                     .filter_map(|profile| {
-                        let provider = hide_ai::ProviderId::for_agent(&profile.kind)?;
+                        let provider = hide_ai::ProviderId::for_agent(
+                            hide_agent_adapter::runtime_kind(&profile.kind),
+                        )?;
                         let id = hide_agent_adapter::ProfileId(profile.id.clone());
                         let item = hide_ai::Item::of(provider, Some(id.clone()));
                         Some(crate::ai::ItemAsk {
@@ -3107,7 +3109,9 @@ impl Runtime {
             .flat_map(|(machine, profiles)| {
                 let machine = (machine != self.node.as_str()).then(|| machine.clone());
                 profiles.profiles.iter().filter_map(move |profile| {
-                    let provider = hide_ai::ProviderId::for_agent(&profile.kind)?;
+                    let provider = hide_ai::ProviderId::for_agent(
+                        hide_agent_adapter::runtime_kind(&profile.kind),
+                    )?;
                     let item = hide_ai::Item::of(
                         provider,
                         Some(hide_agent_adapter::ProfileId(profile.id.clone())),

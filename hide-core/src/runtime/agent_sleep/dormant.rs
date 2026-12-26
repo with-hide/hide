@@ -9,6 +9,16 @@ pub(in crate::runtime) const WOKEN_BINDING_LIMIT_MS: u64 = 60 * 60 * 1000;
 /// of the operator while the project list does not show its checkout.
 const CHECKOUT_UNLISTED: &str = "This session's checkout is not listed. Open Hide on this computer and add its project if it is missing; Wake returns once the checkout is listed.";
 const WAKE_UNAVAILABLE: &str = "This session's reader, checkout or connection is unavailable";
+/// What a sleeping session of an agent a definition file starts asks while
+/// no file does.
+const DEFINITION_GONE: &str = "The file in ~/.hide/agents that starts this agent is not there. Put it back to wake this session.";
+
+/// Whether `kind` is no built-in agent's and no definition file read here
+/// starts it: a copy whose file is gone, or no longer names its folder.
+fn definition_gone(kind: &str) -> bool {
+    use hide_agent_adapter::definition::{builtins, find};
+    find(builtins(), kind).is_none() && hide_agent_adapter::start_adapter(kind).is_none()
+}
 
 /// Why a dormant sleep was not admitted: the words and code `set_error`
 /// shows the operator who asked, and whether asking again later can succeed.
@@ -429,6 +439,12 @@ impl Runtime {
                 .get(&row.sleep_id)
                 .and_then(|record| record.registration.as_ref())
                 .and_then(|registration| self.wait_line_of(&registration.id));
+            if matches!(row.phase, DormantPhase::Sleeping | DormantPhase::Failed)
+                && definition_gone(&row.kind)
+            {
+                row.wake_available = false;
+                row.reason = Some(DEFINITION_GONE.into());
+            }
             // Wake is offered only where it would begin; a failed wake keeps
             // the reason it failed.
             if row.wake_available
@@ -708,6 +724,9 @@ impl Runtime {
     /// row and a refused Wake show, or `None` when it can: the row offers
     /// Wake exactly when the wake would begin.
     fn dormant_wake_blocker(&self, record: &DormantRecord) -> Option<&'static str> {
+        if definition_gone(&record.kind) {
+            return Some(DEFINITION_GONE);
+        }
         let args = crate::recent_closed::resume_arguments(&ClosedAgent {
             kind: record.kind.clone(),
             session_id: Some(record.native_session_id.clone()),

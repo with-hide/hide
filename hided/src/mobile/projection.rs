@@ -566,6 +566,7 @@ mod tests {
             id: "gjc".to_owned(),
             name: "GJC".to_owned(),
             based_on: "codex".to_owned(),
+            start: hide_agent_adapter::definition::CopyStart::NoFolder,
         }];
         snapshot.status.agent_definitions = Some(read);
         let read = hide_core::RestSections::capture(&snapshot, Some(&first), 2);
