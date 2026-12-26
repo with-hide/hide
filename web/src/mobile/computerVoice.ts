@@ -122,7 +122,10 @@ export const computerVoice: Computer = {
     const now = session;
     if (now?.id !== id || now.ending || bytes.length === 0) return;
     // Past the longest recording nothing more is said; a computer that never took it loses its place rather than the phone's memory.
-    if (now.held + bytes.length > HELD_BYTES) return void computerVoice.cancel(id);
+    if (now.held + bytes.length > HELD_BYTES) {
+      sender({ type: "voice_cancel", session: id });
+      return fail("held");
+    }
     now.waiting.push(bytes);
     now.held += bytes.length;
     pump(now);

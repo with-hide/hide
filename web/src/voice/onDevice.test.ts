@@ -413,6 +413,78 @@ describe("dictation the open computer hears too", () => {
     expect(asked).toEqual([]);
   });
 
+  it("leaves a press alone that came after one cancelled while the computer was asked", async () => {
+    both = false;
+    pressVoice("room");
+    await flush();
+    cancelVoice();
+    pressVoice("room");
+    await flush();
+    answer({ kind: "started" });
+    await flush();
+    asked = [];
+    // The first press's wait for the computer runs out during the second's dictation.
+    await vi.advanceTimersByTimeAsync(COMPUTER_TAKES_MS);
+    expect(asked).toEqual([]);
+    expect(session()?.phase).toBe("listening");
+    stopVoice();
+    answer({ kind: "final", text: "두 번째 말" });
+    await flush();
+    expect(filled()).toMatchObject({ text: "두 번째 말" });
+  });
+
+  it("fills the computer's phrases and says the rest is missing when its whole text never comes and the phone has only the start", async () => {
+    await said("앞의 말");
+    emit({ kind: "wordless", session: session()!.id, reason: "failed" });
+    answer({ kind: "phrase", index: 0, text: "앞의 말 그리고" });
+    answer({ kind: "phrase", index: 1, text: "가운데 말" });
+    last = "앞의 말";
+    stopVoice();
+    answer({ kind: "failed", reason: "transcribe_failed" });
+    await flush();
+    expect(filled()).toMatchObject({ text: "앞의 말 그리고 가운데 말" });
+    expect(line()).toEqual({ box: "room", kind: "unfinished" });
+  });
+
+  it("never takes the start a recognizer left for the whole when the computer is late", async () => {
+    await said("앞의 말");
+    emit({ kind: "wordless", session: session()!.id, reason: "failed" });
+    answer({ kind: "phrase", index: 0, text: "앞의 말 그리고 뒤의 말" });
+    last = "앞의 말";
+    stopVoice();
+    await vi.advanceTimersByTimeAsync(COMPUTER_ALONE_WAIT_MS);
+    expect(filled()).toMatchObject({ text: "앞의 말 그리고 뒤의 말" });
+    expect(line()).toEqual({ box: "room", kind: "unfinished" });
+  });
+
+  it("frees the microphone's session for the next press once the computer's words filled the box", async () => {
+    await said("하나 둘");
+    stopVoice();
+    answer({ kind: "final", text: "하나 둘 셋" });
+    await flush();
+    expect(kinds()).toEqual(["start", "stop", "cancel"]);
+  });
+
+  it("asks the computer again when the system's questions stood longer than it waits for a sound", async () => {
+    let allow = () => undefined as void;
+    const start = recognizer.start;
+    recognizer.start = (...given) => new Promise((resolve) => (allow = () => resolve(start(...given))));
+    pressVoice("room");
+    await flush();
+    answer({ kind: "started" });
+    answer({ kind: "failed", reason: "audio_stalled" });
+    allow();
+    recognizer.start = start;
+    await flush();
+    expect(asked).toEqual(["begin", "begin"]);
+    expect(session()?.phase).toBe("listening");
+    answer({ kind: "started" });
+    stopVoice();
+    answer({ kind: "final", text: "허락한 뒤의 말" });
+    await flush();
+    expect(filled()).toMatchObject({ text: "허락한 뒤의 말" });
+  });
+
   it("says so when the only hearer never answers, and a talk is the phone's alone", async () => {
     await said("");
     stopVoice();

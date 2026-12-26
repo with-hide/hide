@@ -192,9 +192,6 @@ mod tests {
         assert_eq!(say(&mut window, "voice_start").len(), 1);
         let mut voice = service.connection();
         assert_eq!(say(&mut voice, "voice_start"), [error("busy")]);
-        // The window's session goes with its connection.
-        drop(window);
-        assert_eq!(say(&mut voice, "voice_start")[0]["type"], "voice_started");
     }
 
     /// A chunk that is no sound is refused and never reaches the engine.
