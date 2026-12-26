@@ -50,7 +50,6 @@ pub const WITHIN: Duration = Duration::from_millis(1_000);
 pub struct Scope {
     pub(crate) store: PathBuf,
     pub(crate) project: hide_project::ProjectIdentity,
-    pub(crate) task_context: Option<String>,
     /// The briefs Hide submitted into the caller's pane as a spawned agent's
     /// first prompt (`Runtime::briefs_in`): Hide's words, not the
     /// operator's, so a prompt that is one of them gets no card.
@@ -225,7 +224,6 @@ where
             event: ask.event,
             session_id: &ask.session,
             prompt: Some(prompt),
-            task_context: scope.task_context.as_deref(),
             card_owner: scope.owner.as_deref(),
         },
         expired,
@@ -427,7 +425,6 @@ mod tests {
         Scope {
             store: path,
             project,
-            task_context: None,
             briefs: Vec::new(),
             owner: None,
         }
@@ -439,80 +436,6 @@ mod tests {
         "Granite review runner",
         "화강암",
     )];
-
-    #[test]
-    fn short_continuations_use_only_the_prepared_confirmed_task() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut scope = seeded(
-            temp.path(),
-            &[
-                (
-                    "Use nextest for test execution",
-                    "Repository test runner",
-                    "테스트 실행기",
-                ),
-                (
-                    "Granite slabs are catalogued by quarry",
-                    "Granite catalogue",
-                    "화강암",
-                ),
-            ],
-        );
-        let ask = Ask::from_wire(&json!({"event":"UserPromptSubmit","runtime":"claude","session":"task-session","prompt":"계속해 주세요"})).unwrap();
-        assert_eq!(
-            answer_until(&scope, &ask, never).outcome,
-            HookOutcome::Empty
-        );
-        scope.task_context = Some("테스트 실행기 점검".into());
-        let unrelated = Ask::from_wire(&json!({"event":"UserPromptSubmit","runtime":"claude","session":"other-task","prompt":"Investigate the basalt specimen archive and document the geological history of the volcanic rocks collected last year."})).unwrap();
-        assert_eq!(
-            answer_until(&scope, &unrelated, never).outcome,
-            HookOutcome::Empty
-        );
-
-        let own_topic = Ask::from_wire(&json!({"event":"UserPromptSubmit","runtime":"claude","session":"short-own-topic","prompt":"granite 목록 정리해줘"})).unwrap();
-        let result = answer_until(&scope, &own_topic, never);
-        assert_eq!(
-            result.outcome,
-            HookOutcome::Provided { count: 1 },
-            "a short prompt that finds its own card spends nothing on the task's"
-        );
-        assert!(result.context.unwrap().contains("Granite slabs"));
-        hide_memory::MemoryStore::open(&scope.store)
-            .unwrap()
-            .record_receipt(
-                &scope.project.id,
-                "claude",
-                "short-own-topic",
-                "event:1",
-                "m2@1",
-                5,
-            )
-            .unwrap();
-        assert_eq!(
-            answer_until(&scope, &own_topic, never).outcome,
-            HookOutcome::Empty,
-            "a prompt whose own card was already given gets nothing, never the task's"
-        );
-
-        let result = answer_until(&scope, &ask, never);
-        assert_eq!(result.outcome, HookOutcome::Provided { count: 1 });
-        assert!(
-            result
-                .context
-                .unwrap()
-                .contains("Use nextest for test execution")
-        );
-        scope.task_context = Some(format!(
-            "{}테스트 실행기",
-            "basalt ".repeat(hide_memory::hook::PROMPT_LIMIT_BYTES / 7 + 1)
-        ));
-        assert_eq!(
-            answer_until(&scope, &ask, never).outcome,
-            HookOutcome::Empty,
-            "ranking context beyond the combined 8 KiB limit is never searched"
-        );
-    }
 
     fn prompt(runtime: &str, session: &str, prompt: &str) -> Ask {
         Ask::from_wire(&json!({
@@ -620,7 +543,6 @@ mod tests {
         let missing = Scope {
             store: temp.path().join("missing.sqlite3"),
             project: scope.project.clone(),
-            task_context: None,
             briefs: Vec::new(),
             owner: None,
         };

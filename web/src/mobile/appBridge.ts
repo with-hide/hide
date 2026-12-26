@@ -7,6 +7,7 @@
  * about notifications (`appPushAvailable()`).
  */
 import { SHEET_PULLED } from "../components/ui/sheet-pull";
+import type { Hears } from "../voice/onDevice";
 import { appHost } from "./appHost";
 
 interface Bridge {
@@ -223,18 +224,26 @@ export function speechRefusal(code: string): SpeechRefusal {
 export type SpeechEvent =
   | { kind: "heard"; session: string; text: string }
   | { kind: "level"; session: string; level: number }
+  | { kind: "sound"; session: string; bytes: Uint8Array; last: boolean }
+  | { kind: "wordless"; session: string; reason: SpeechRefusal }
   | { kind: "ended"; session: string; reason: SpeechRefusal; text: string };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /**
- * The phone's own speech recognition and voice (`HideSpeech`, docs/ui-behavior/voice-input.md, On the phone): no sound
- * reaches the page, only words. The microphone and recognition are asked on the first `start`, from a person's press.
+ * The phone's own speech recognition and voice (`HideSpeech`, docs/ui-behavior/voice-input.md, On the phone): the page gets
+ * words, and the microphone's sound (`sound`) only while the computer hears too, for `computerVoice.ts` to send it there. The
+ * microphone and recognition are asked on the first `start`, from a person's press.
  */
 export const speech = {
+  /** Whether one microphone feeds the phone's recognizer for `language` and the computer at once. */
+  async both(language: string): Promise<boolean> {
+    const answer = await bridge().nativePromise("HideSpeech", "abilities", { language }) as { both?: unknown };
+    return answer.both === true;
+  },
   /** Listens for session `session` in `language` (`ko-KR`); `talk` turns the input's echo cancellation on. Rejects with a `SpeechRefusal`. */
-  async start(session: string, language: string, talk: boolean): Promise<{ onDevice: boolean }> {
-    const answer = await bridge().nativePromise("HideSpeech", "start", { session, language, talk }) as { onDevice?: unknown };
+  async start(session: string, language: string, talk: boolean, hears: Hears): Promise<{ onDevice: boolean }> {
+    const answer = await bridge().nativePromise("HideSpeech", "start", { session, language, talk, hears }) as { onDevice?: unknown };
     return { onDevice: answer.onDevice === true };
   },
   /** Ends the listening; answers the session's last words once the recognizer wrote them. */
@@ -268,6 +277,14 @@ export const speech = {
       bridge().addListener("HideSpeech", "level", (data) => {
         const { session, level } = (data ?? {}) as { session?: unknown; level?: unknown };
         if (typeof session === "string" && typeof level === "number") callback({ kind: "level", session, level });
+      }),
+      bridge().addListener("HideSpeech", "sound", (data) => {
+        const { session, data: sound, last } = (data ?? {}) as { session?: unknown; data?: unknown; last?: unknown };
+        if (typeof session === "string") callback({ kind: "sound", session, bytes: Uint8Array.from(atob(text(sound)), (one) => one.charCodeAt(0)), last: last === true });
+      }),
+      bridge().addListener("HideSpeech", "wordless", (data) => {
+        const { session, reason } = (data ?? {}) as { session?: unknown; reason?: unknown };
+        if (typeof session === "string") callback({ kind: "wordless", session, reason: speechRefusal(text(reason)) });
       }),
       bridge().addListener("HideSpeech", "ended", (data) => {
         const { session, reason, text: said } = (data ?? {}) as { session?: unknown; reason?: unknown; text?: unknown };
