@@ -1940,6 +1940,7 @@ pub fn handle_with_progress(
             to_value(crate::glab::run(&args))
         }
         Call::ListeningPorts => to_value(crate::ports::read()),
+        Call::WebServers { listeners } => to_value(crate::web_look::look(&listeners)),
         Call::MemoryPressure => to_value(crate::memory::pressure()?),
         Call::RunLine {
             line,
