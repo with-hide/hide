@@ -162,22 +162,26 @@ pub struct UnquotedSource {
 
 impl MemoryStore {
     /// The session said longest ago that an active card's operator words were
-    /// not read from yet, since its file goes first; none when every one was.
+    /// not read from yet, since its file goes first, of the agents whose
+    /// sessions the node reads now (`reads`, by provider id); none when every
+    /// one was.
     pub fn unquoted_session(
         &self,
         project_id: &str,
+        reads: impl Fn(&str) -> bool,
     ) -> Result<Option<UnquotedSession>, MemoryError> {
         const UNQUOTED: &str = "FROM memory_sources s JOIN memory_items i ON i.id=s.item_id \
              JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
              WHERE s.human=1 AND s.quote IS NULL AND i.project_id=?1 AND i.lifecycle='active' AND s.provider!=?2";
-        let Some((provider, session_id)) = self
+        let waiting = self
             .connection
-            .query_row(
-                &format!("SELECT s.provider,s.session_id {UNQUOTED} ORDER BY COALESCE(s.at_ms,0),s.provider,s.session_id LIMIT 1"),
-                params![project_id, crate::HAND_ADDED_PROVIDER],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()?
+            .prepare(&format!("SELECT s.provider,s.session_id {UNQUOTED} GROUP BY s.provider,s.session_id ORDER BY MIN(COALESCE(s.at_ms,0)),s.provider,s.session_id"))?
+            .query_map(params![project_id, crate::HAND_ADDED_PROVIDER], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let Some((provider, session_id)) =
+            waiting.into_iter().find(|(provider, _)| reads(provider))
         else {
             return Ok(None);
         };
@@ -348,7 +352,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        let session = store.unquoted_session("p").unwrap().unwrap();
+        // A node of an earlier build reads none of this agent's sessions:
+        // they wait for it, never given up.
+        assert_eq!(
+            store
+                .unquoted_session("p", |agent| agent != "claude")
+                .unwrap(),
+            None
+        );
+        let session = store.unquoted_session("p", |_| true).unwrap().unwrap();
         assert_eq!(session.session_id, "older");
         let kept = store
             .keep_quotes(&session, |offset| {
@@ -359,11 +371,11 @@ mod tests {
         assert_eq!(quotes(&store, older), [Some("한국어로 답해".to_owned())]);
 
         // Its file is gone: it has no words, and is not asked for again.
-        let session = store.unquoted_session("p").unwrap().unwrap();
+        let session = store.unquoted_session("p", |_| true).unwrap().unwrap();
         assert_eq!(session.session_id, "newer");
         assert_eq!(store.keep_quotes(&session, |_| None).unwrap(), 0);
         assert_eq!(quotes(&store, newer), [None]);
-        assert_eq!(store.unquoted_session("p").unwrap(), None);
+        assert_eq!(store.unquoted_session("p", |_| true).unwrap(), None);
     }
 
     #[test]
@@ -384,7 +396,7 @@ mod tests {
         drop(store);
 
         let store = MemoryStore::open(&dir.path().join("memory.sqlite3")).unwrap();
-        let session = store.unquoted_session("p").unwrap().unwrap();
+        let session = store.unquoted_session("p", |_| true).unwrap().unwrap();
         assert_eq!(session.session_id, "s1");
         assert_eq!(session.sources[0].title, "Merge on green");
     }

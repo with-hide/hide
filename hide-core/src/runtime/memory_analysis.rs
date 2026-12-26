@@ -3801,7 +3801,14 @@ mod tests {
                         source_offsets: vec![1],
                         human_offsets: vec![1],
                         source_times: Default::default(),
-                        source_words: Default::default(),
+                        source_words: [(
+                            1,
+                            hide_memory::SourceWords {
+                                digest: hide_memory::words_digest("Keep the hook fast"),
+                                quote: Some("Keep the hook fast".to_owned()),
+                            },
+                        )]
+                        .into(),
                         cited_paths: Vec::new(),
                         relation: CandidateRelation::New,
                     }],

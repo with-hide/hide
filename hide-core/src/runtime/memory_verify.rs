@@ -1128,11 +1128,16 @@ pub(super) fn keep_words(
     node: &dyn NodeLink,
     project_id: &str,
 ) -> Result<(), String> {
+    let reads = |agent: &str| {
+        node.reader_features().is_some_and(|readers| {
+            readers.supports(agent, hide_node_link::sessions::ReaderFeature::Conversation)
+        })
+    };
     let (mut sessions, mut sources, mut kept) = (0, 0, 0);
     let mut result = Ok(());
     while sessions < QUOTE_SESSIONS_PER_PASS {
         let Some(session) = store
-            .unquoted_session(project_id)
+            .unquoted_session(project_id, reads)
             .map_err(|error| error.to_string())?
         else {
             break;
@@ -1435,7 +1440,7 @@ mod tests {
         };
         assert_eq!(words(1), ["이번 미션만, 머지는 내가 확인할게"]);
         assert!(words(2).is_empty());
-        assert_eq!(store.unquoted_session("project").unwrap(), None);
+        assert_eq!(store.unquoted_session("project", |_| true).unwrap(), None);
     }
 
     #[test]
