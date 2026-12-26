@@ -184,7 +184,7 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
         .flatten();
     let result = (|| {
         let mut credential = crate::workspace_cli::Credential::acquire(env)?;
-        let hint = env.pane_id.clone();
+        let hint = env.caller_pane().map(str::to_owned);
         crate::workspace_cli::request_delivery(&mut credential, command, hint.as_deref())
     })();
     let result = match (result, letter) {

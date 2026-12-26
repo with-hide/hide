@@ -76,28 +76,13 @@ pub(super) fn definition<'c>(catalog: &'c Catalog, kind: &str) -> Option<&'c Def
     hide_agent_adapter::definition::find(&catalog.definitions, kind)
 }
 
-/// Native and runtime script names take precedence over the optional
-/// package identity. Both identities come from the agent definition;
-/// neither installation routes nor an unscoped guess participate.
+/// The definition of `program`, by the one reading of a program's name.
 fn recognized<'c>(catalog: &'c Catalog, program: &ForegroundProgram) -> Option<&'c Definition> {
-    catalog
-        .definitions
-        .iter()
-        .find(|definition| {
-            definition
-                .executables
-                .iter()
-                .any(|executable| executable.eq_ignore_ascii_case(&program.name))
-        })
-        .or_else(|| {
-            let package = program.package.as_deref()?;
-            catalog.definitions.iter().find(|definition| {
-                definition
-                    .packages
-                    .iter()
-                    .any(|declared| declared.eq_ignore_ascii_case(package))
-            })
-        })
+    hide_agent_adapter::definition::run_as(
+        &catalog.definitions,
+        &program.name,
+        program.package.as_deref(),
+    )
 }
 
 /// The name the core knows an agent kind by: the adapter's engine kind for

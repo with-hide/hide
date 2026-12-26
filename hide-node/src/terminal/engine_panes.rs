@@ -608,6 +608,14 @@ impl PaneHolders for LocalPanes {
         }))
     }
 
+    fn running(&self) -> Vec<hide_kit::panes::RunningPane> {
+        self.holders.running_panes()
+    }
+
+    fn note_shown(&self, pane: &str, shown: &hide_kit::panes::Shown) -> std::io::Result<()> {
+        self.holders.note_shown(pane, shown)
+    }
+
     fn proof(&self, pane: &str) -> Result<HolderProof, HolderError> {
         let record = self
             .holders
