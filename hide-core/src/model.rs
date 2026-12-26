@@ -1860,16 +1860,12 @@ impl ProfilesSnapshot {
             .profiles
             .iter()
             .filter(|profile| {
-                profile.runs(kind)
-                    && profile.startable
-                    && profile.account_key.as_ref() == Some(key)
+                profile.runs(kind) && profile.startable && profile.account_key.as_ref() == Some(key)
             })
             .collect();
         // The account of a copy is the copy's, whatever profile of the
         // copied agent an operator put in it too.
-        found.sort_by_key(|profile| {
-            (!profile.copy(), Some(&profile.id) != default)
-        });
+        found.sort_by_key(|profile| (!profile.copy(), Some(&profile.id) != default));
         found
     }
 }

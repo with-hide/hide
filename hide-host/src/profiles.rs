@@ -565,15 +565,12 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
     let mut kept = KEPT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(kept) = kept
-        .as_ref()
-        .filter(|kept| {
-            kept.home == home
-                && kept.file == file
-                && kept.seen == seen
-                && kept.definitions == definitions
-        })
-    {
+    if let Some(kept) = kept.as_ref().filter(|kept| {
+        kept.home == home
+            && kept.file == file
+            && kept.seen == seen
+            && kept.definitions == definitions
+    }) {
         return Arc::clone(&kept.accounts);
     }
     // A file that could not be looked at is not read: what it keeps is not
@@ -630,7 +627,10 @@ fn definitions_seen(home: &Path) -> Vec<(PathBuf, hide_session::stamp::Seen)> {
         Ok(entries) => entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "toml"))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "toml")
+            })
             .collect(),
         Err(_) => vec![folder],
     };
@@ -655,14 +655,11 @@ fn read(path: &Path) -> HostResult<File> {
 fn read_for(place: &Place, id: &ProfileId) -> HostResult<File> {
     let mut file = read(&place.file)?;
     if id.copy().is_some() {
-        file.profiles.extend(
-            copies(&place.home)?
-                .into_iter()
-                .map(|profile| Stored {
-                    profile,
-                    removing: false,
-                }),
-        );
+        file.profiles
+            .extend(copies(&place.home)?.into_iter().map(|profile| Stored {
+                profile,
+                removing: false,
+            }));
     }
     Ok(file)
 }
@@ -684,7 +681,15 @@ fn copies(home: &Path) -> HostResult<Vec<Profile>> {
         .iter()
         .filter_map(|definition| definition.profile(home))
         .map(|profile| {
-            let said = format!("{:?}", (&profile.kind, &profile.name, &profile.account, &profile.program));
+            let said = format!(
+                "{:?}",
+                (
+                    &profile.kind,
+                    &profile.name,
+                    &profile.account,
+                    &profile.program
+                )
+            );
             let digest = Sha256::digest(said.as_bytes());
             // Four bytes, so every reader of a version, JavaScript's numbers
             // among them, holds it whole.
@@ -1822,7 +1827,9 @@ mod tests {
             let place = place(&node.env).unwrap();
             let accounts = session_accounts(node.env.state.as_deref(), &place.home);
             let session = node.home().join(folder).join("sessions/x/y.jsonl");
-            accounts.account_of(hide_session::Agent::Grok, &session).is_some()
+            accounts
+                .account_of(hide_session::Agent::Grok, &session)
+                .is_some()
         };
         assert!(sessions(".mine"));
 

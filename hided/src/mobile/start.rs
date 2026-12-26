@@ -221,7 +221,9 @@ impl Catalog {
             if str_of(copy, "start") == "starts"
                 && let Some(base) = hide_agent_adapter::adapter(str_of(copy, "based_on"))
             {
-                catalog.kinds.push(json!({"id": id, "models": [], "efforts": base.efforts()}));
+                catalog
+                    .kinds
+                    .push(json!({"id": id, "models": [], "efforts": base.efforts()}));
             }
         }
         catalog

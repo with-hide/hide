@@ -89,8 +89,7 @@ impl Runtime {
                 .filter_map(|definition| definition.profile(&home))
                 .collect::<Vec<_>>()
         };
-        let copies_moved =
-            before.is_some_and(|state| started(&state.catalog) != started(&catalog));
+        let copies_moved = before.is_some_and(|state| started(&state.catalog) != started(&catalog));
         for rejected in &catalog.rejected {
             let known = before.is_some_and(|state| state.catalog.rejected.contains(rejected));
             if !known {

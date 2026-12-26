@@ -343,7 +343,11 @@ impl Runtime {
             .kind
             .as_deref()
             .and_then(hide_agent_adapter::start_kind)
-            .or_else(|| hide_agent_adapter::START_KINDS.first().map(|&kind| kind.to_owned()))
+            .or_else(|| {
+                hide_agent_adapter::START_KINDS
+                    .first()
+                    .map(|&kind| kind.to_owned())
+            })
             .ok_or("no agent Hide can start")?;
         let launch = hide_agent_adapter::LaunchChoice {
             model: choice.models.get(&kind).cloned(),

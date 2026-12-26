@@ -38,7 +38,10 @@ pub const LOGOS_TOTAL_BYTES: u64 = 512 * 1024;
 /// error, which leaves the caller with the built-in agents and the reason.
 pub fn read(home: &Path) -> Result<Catalog, String> {
     let mut catalog = definitions(home)?;
-    catalog.logos = logos(&crate::layout::agent_definitions(home), &catalog.definitions);
+    catalog.logos = logos(
+        &crate::layout::agent_definitions(home),
+        &catalog.definitions,
+    );
     (catalog.set_aside, catalog.set_aside_total) = set_aside(home);
     Ok(catalog)
 }
@@ -46,7 +49,9 @@ pub fn read(home: &Path) -> Result<Catalog, String> {
 /// [`read`] without the pictures and the files kept aside: what a node asks
 /// of its own machine's folder, which draws nothing.
 pub fn definitions(home: &Path) -> Result<Catalog, String> {
-    Ok(Catalog::read(files(&crate::layout::agent_definitions(home))?))
+    Ok(Catalog::read(files(&crate::layout::agent_definitions(
+        home,
+    ))?))
 }
 
 /// Each operator's definition's picture, in the folder's order, so the

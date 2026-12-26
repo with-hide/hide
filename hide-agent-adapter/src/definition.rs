@@ -179,7 +179,10 @@ impl Definition {
     pub fn copy_start(&self) -> Option<CopyStart> {
         let base = builtin(self.based_on.as_deref()?)?;
         let moves = crate::builtin_adapter(&base.id).is_some_and(|row| row.start.is_some())
-            && base.account.as_ref().is_some_and(|rule| rule.by == By::Folder);
+            && base
+                .account
+                .as_ref()
+                .is_some_and(|rule| rule.by == By::Folder);
         Some(if !moves {
             CopyStart::BaseUnsupported
         } else if self.home == base.home {
@@ -203,7 +206,10 @@ impl Definition {
     /// runs in the agent's place. The caller, which keeps it, gives its
     /// `version`.
     pub fn profile(&self, home: &std::path::Path) -> Option<crate::Profile> {
-        let folder = self.own_folder()?.iter().fold(home.to_path_buf(), |at, part| at.join(part));
+        let folder = self
+            .own_folder()?
+            .iter()
+            .fold(home.to_path_buf(), |at, part| at.join(part));
         Some(crate::Profile {
             id: crate::ProfileId::of_copy(&self.id),
             kind: self.based_on.clone()?,

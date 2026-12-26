@@ -1026,7 +1026,9 @@ fn pass_own(
     });
     let (target, detection) = copied
         .as_ref()
-        .map_or((target, detection), |(target, detection)| (target, detection));
+        .map_or((target, detection), |(target, detection)| {
+            (target, detection)
+        });
     if let Err(reason) = checked(&own.root, &own.folder) {
         return all(ComponentState::Failed, Some(reason));
     }
@@ -1141,9 +1143,8 @@ fn copy_waits(
     let (state, why) = if !detection.finds(program) {
         (ComponentState::Absent, program_missing(program))
     } else if reason.why.cause == PartCause::NotCreatedYet {
-        let text = format!(
-            "{program} has not created {folder} yet; Hide's hook is put in once it has"
-        );
+        let text =
+            format!("{program} has not created {folder} yet; Hide's hook is put in once it has");
         let why = Reason::with(PartCause::NotCreatedYet, folder.clone(), text);
         (ComponentState::Absent, why)
     } else {

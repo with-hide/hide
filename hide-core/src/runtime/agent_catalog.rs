@@ -492,9 +492,7 @@ impl Runtime {
         let item = if profile.is_default() {
             None
         } else {
-            let listed = self
-                .machine_profiles(machine)?
-                .listed(agent, &profile.0)?;
+            let listed = self.machine_profiles(machine)?.listed(agent, &profile.0)?;
             Some((listed.id.as_str(), listed.version))
         };
         ModelLists::of(provider).label(item, model)

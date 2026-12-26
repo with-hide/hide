@@ -98,11 +98,10 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
 fn the_definition_file_the_user_docs_give_is_started_and_reads_its_programs_screens() {
     use hide_agent_adapter::definition::{Catalog, CopyStart, UserFile};
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let faq = std::fs::read_to_string(
-        crate_dir.join("../site/src/content/docs/docs/reference/faq.md"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
+    let faq =
+        std::fs::read_to_string(crate_dir.join("../site/src/content/docs/docs/reference/faq.md"))
+            .unwrap()
+            .replace("\r\n", "\n");
     let file = faq
         .split("```toml\n")
         .nth(1)

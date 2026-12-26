@@ -868,8 +868,16 @@ fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies
         let folder = home.join(".mine").join("agent").display().to_string();
         assert_eq!(profile.id.copy(), Some("mine"));
         assert_eq!(
-            (profile.kind.as_str(), profile.program.as_deref(), &profile.account),
-            (base, Some("mine"), &Some(AccountRef::Folder(folder.clone())))
+            (
+                profile.kind.as_str(),
+                profile.program.as_deref(),
+                &profile.account
+            ),
+            (
+                base,
+                Some("mine"),
+                &Some(AccountRef::Folder(folder.clone()))
+            )
         );
         let account = hide_agent_adapter::adapter(base)
             .unwrap()
@@ -881,7 +889,11 @@ fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies
         let read = Catalog::read(vec![copy_of(base, "mine", "home = \"~/.mine\"\n")]);
         assert!(read.rejected.is_empty(), "{base}: {:?}", read.rejected);
         let mine = read.definitions.last().unwrap();
-        assert_eq!(mine.copy_start(), Some(CopyStart::BaseUnsupported), "{base}");
+        assert_eq!(
+            mine.copy_start(),
+            Some(CopyStart::BaseUnsupported),
+            "{base}"
+        );
         assert_eq!(mine.profile(home), None, "{base}");
     }
     assert_eq!(ProfileId("p-0123456789abcdef".to_owned()).copy(), None);
@@ -918,7 +930,11 @@ fn a_started_copy_is_started_as_its_base_under_its_own_id() {
     use hide_agent_adapter::{ProfileId, start_adapter, start_kind, started_copy};
     let _own = hide_agent_adapter::own_copies();
     let read = Catalog::read(vec![
-        copy_of("claude-code", "mine", "aliases = [\"my\"]\nhome = \"~/.mine\"\n"),
+        copy_of(
+            "claude-code",
+            "mine",
+            "aliases = [\"my\"]\nhome = \"~/.mine\"\n",
+        ),
         copy_of("claude-code", "plain", ""),
     ]);
     assert!(read.rejected.is_empty(), "{:?}", read.rejected);

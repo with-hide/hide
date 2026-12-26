@@ -1588,7 +1588,10 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
     settle(&mut runtime, read(&[]));
     runtime.local_kit_pending = None;
     settle(&mut runtime, read(&[("mine", "home = \"~/.mine\"\n")]));
-    assert!(runtime.local_kit_pending.take().is_some(), "a pass is queued");
+    assert!(
+        runtime.local_kit_pending.take().is_some(),
+        "a pass is queued"
+    );
     settle(&mut runtime, read(&[("mine", "home = \"~/.mine\"\n")]));
     assert!(runtime.local_kit_pending.is_none(), "nothing moved");
 
