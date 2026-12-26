@@ -142,9 +142,9 @@ fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
         agent
             .shared
             .as_ref()
-            .is_some_and(|shared| runs(agent, shared, front) == Some(true))
+            .is_some_and(|shared| runs(builtins(), agent, shared, front) == Some(true))
     });
-    if front == shell || !of_such_an_agent || !process::descends_from(peer, front) {
+    if !of_such_an_agent || !process::descends_from(peer, front) {
         return None;
     }
     let at = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
@@ -170,7 +170,7 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
         let agent = builtin(agent.adapter().id)?;
         let shared = agent.shared.as_ref()?;
         let folder = account.path(AccountPath::State)?;
-        let process = serving(agent, shared, &folder.join(&shared.process))?;
+        let process = serving(builtins(), agent, shared, &folder.join(&shared.process))?;
         process::descends_from(peer, process).then_some(Served {
             agent,
             shared,
@@ -232,14 +232,16 @@ fn judge(
 /// this user's own, a program of `agent`'s, and had started when the file was
 /// written: the file outlives its process, and the system gives a pid to
 /// another program.
-fn serving(agent: &Definition, shared: &Shared, file: &Path) -> Option<u32> {
+fn serving(agents: &[Definition], agent: &Definition, shared: &Shared, file: &Path) -> Option<u32> {
     #[derive(Deserialize)]
     struct Holder {
         pid: u32,
     }
     let (Holder { pid }, written) = read(file)?;
-    (process::same_account(pid).ok()? && started_by(pid, written)? && runs(agent, shared, pid)?)
-        .then_some(pid)
+    (process::same_account(pid).ok()?
+        && started_by(pid, written)?
+        && runs(agents, agent, shared, pid)?)
+    .then_some(pid)
 }
 
 /// Whether the process `pid` had started at `written`.
@@ -253,13 +255,13 @@ fn started_by(pid: u32, written: SystemTime) -> Option<bool> {
 
 /// Whether the process `pid` is a program of `agent`'s by the arguments the
 /// system started it with: known by one of its names, or a runtime known as
-/// no agent that runs its module.
-fn runs(agent: &Definition, shared: &Shared, pid: u32) -> Option<bool> {
+/// none of `agents` that runs its module.
+fn runs(agents: &[Definition], agent: &Definition, shared: &Shared, pid: u32) -> Option<bool> {
     let system_name = process::name_of(pid).ok()?;
     let argv = process::argv_of(pid).unwrap_or_default();
     let name = program::name(&system_name, &argv);
     let package = program::package(&system_name, &argv);
-    Some(match run_as(builtins(), &name, package.as_deref()) {
+    Some(match run_as(agents, &name, package.as_deref()) {
         Some(known) => known.id == agent.id,
         None => shared
             .module
@@ -280,7 +282,7 @@ fn shown_at(served: &Served, pane: &RunningPane, conversation: &str) -> Result<u
     if (front, started) != (shown.pid, shown.started) {
         return Err("another_program_since");
     }
-    if !runs(served.agent, served.shared, front).ok_or("unreadable_program")? {
+    if !runs(builtins(), served.agent, served.shared, front).ok_or("unreadable_program")? {
         return Err("another_agent");
     }
     Ok(shown.at_unix_ms)

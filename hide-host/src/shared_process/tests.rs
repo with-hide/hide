@@ -551,15 +551,28 @@ fn a_pid_the_file_named_before_its_process_started_is_no_shared_process() {
     assert!(!serves(None, account.home.path(), caller as i32));
 }
 
-/// Every process of a Unix system descends from the first, which is not this
-/// user's.
+/// The first process of a Unix system is not this user's, and is refused
+/// though the account's file names it and an agent goes by its very name.
 #[cfg(unix)]
 #[test]
 fn another_users_process_is_no_shared_process() {
     let account = Account::new();
-    account.served_by(1);
+    let named = |pid| {
+        let mut agent = builtins()
+            .iter()
+            .find(|agent| the_agent(agent))
+            .unwrap()
+            .clone();
+        let system = process::name_of(pid).unwrap();
+        let argv = process::argv_of(pid).unwrap_or_default();
+        agent.executables = vec![program::name(&system, &argv)];
+        account.served_by(pid);
+        let file = account.folder.join(&account.shared.process);
+        serving(std::slice::from_ref(&agent), &agent, account.shared, &file)
+    };
     let here = std::process::id();
-    assert_eq!(account.judge(here, "one", &[]), Caller::Outside);
+    assert_eq!(named(here), Some(here));
+    assert_eq!(named(1), None);
 }
 
 /// A caller known to run in a pane is that pane's, even when the pane itself
