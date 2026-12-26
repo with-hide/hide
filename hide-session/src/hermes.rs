@@ -218,10 +218,15 @@ pub(crate) struct Session {
     rewinds: u64,
     /// How often Hermes rewrote a message in place, which its own readers key
     /// on too (`messages_transcript_revision_update`,
-    /// `messages_display_revision_update`).
+    /// `messages_display_revision_update`). A turn alone does not move it: 0
+    /// over six turns whose prompts each carried a plugin's context, 2 over
+    /// eight with commands and an interruption (1.1.1, 2026-12-26).
     revision: u64,
     /// The messages out of the conversation: neither in use nor archived. One
-    /// that Hermes withdraws alone moves neither count above.
+    /// that Hermes withdraws alone moves neither count above. A proof counts
+    /// them as all less the shown, each from an index of Hermes's own
+    /// (`idx_messages_session_active`, `idx_messages_display_page`) and no row:
+    /// 0.8 ms for 20,000 messages, where reading the rows took 5.5 ms.
     withdrawn: u64,
     /// The oldest message's id, `u64::MAX` with none.
     first: u64,
@@ -288,8 +293,9 @@ fn session(connection: &Connection, id: &str) -> rusqlite::Result<Option<Session
                  (SELECT count(DISTINCT model) = 1 AND min(model) = s.model \
                   FROM session_model_usage WHERE session_id = s.id AND task = ''), \
                  transcript_revision, \
-                 (SELECT count(*) FROM messages \
-                  WHERE session_id = s.id AND active = 0 AND compacted = 0), \
+                 (SELECT count(*) FROM messages WHERE session_id = s.id) \
+                  - (SELECT count(*) FROM messages \
+                     WHERE session_id = s.id AND (active = 1 OR compacted = 1)), \
                  (SELECT min(id) FROM messages WHERE session_id = s.id) \
                  FROM {SESSIONS} s WHERE id = ?1"
             ),
@@ -521,14 +527,17 @@ pub(crate) fn worked_folders(
         .collect())
 }
 
-/// How far the session reaches and when it was last written.
+/// How far the session reaches with the changes Hermes made to its messages,
+/// and when it was last written.
 pub(crate) fn activity(
     path: &Path,
 ) -> std::result::Result<crate::session_activity::SessionActivity, ReadRefusal> {
     let session = read_session(path)?;
     Ok(crate::session_activity::SessionActivity {
         modified_at_unix_ms: session.written_ms,
-        bytes: session.reach,
+        // A change to a message already written has no time and adds none, so
+        // it moves this alone and the page a reader keeps is read again.
+        bytes: session.reach + session.revision + session.rewinds + session.withdrawn,
         write_mark: Some(session.reach),
     })
 }

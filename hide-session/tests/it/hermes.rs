@@ -10,7 +10,7 @@ use hide_session::label_transcript::{
     LabelEventKind, LabelTranscript, LabelTranscriptRequest, read,
 };
 use hide_session::session_account::{self, SessionAccountRequest};
-use hide_session::session_activity::{self, SessionActivityRequest};
+use hide_session::session_activity::{self, SessionActivity, SessionActivityRequest};
 use hide_session::thread::{ThreadPage, read_thread, read_thread_from};
 use hide_session::turns::{TurnEnded, Waiting};
 use hide_session::{Accounts, Agent, ReadRefusal, SessionReadScope};
@@ -146,6 +146,22 @@ impl Laid {
             &self.scope(id),
             None,
         )
+    }
+
+    fn look(&self, id: &str) -> SessionActivity {
+        session_activity::read(
+            &self.accounts(),
+            &SessionActivityRequest {
+                agent: Agent::Hermes,
+                reference_kind: "id".to_owned(),
+                reference_value: id.to_owned(),
+                cwd: Some(self.cwd.to_str().unwrap().to_owned()),
+                exact_route: true,
+                expected_id: Some(id.to_owned()),
+                account: AccountKey::Default,
+            },
+        )
+        .unwrap()
     }
 
     fn updates(&self, id: &str) -> Vec<Value> {
@@ -493,10 +509,18 @@ fn a_message_changed_after_it_was_read_is_read_again() {
         let old = said(&request, LabelEventKind::Human)[0].to_owned();
         let on = laid.label_on(PLAYED, &request).unwrap();
         assert_eq!(on.rescanned, None, "nothing changed yet");
+        let look = laid.look(PLAYED);
 
         gateway.execute(statement, [first]).unwrap();
         if change == "replaced" {
             write(&gateway, PLAYED, "user", "새로 쓴 대화", json!({}));
+        }
+        // A reader that keeps a page reads it again, though no message came;
+        // only a new message says that the agent wrote.
+        let after = laid.look(PLAYED);
+        assert_ne!(after, look, "{change}");
+        if change != "replaced" {
+            assert!(!after.wrote_since(look.mark()), "{change}");
         }
         let again = laid.label_on(PLAYED, &request).unwrap();
         assert_eq!(again.rescanned.as_deref(), Some("replaced"), "{change}");
@@ -804,23 +828,12 @@ fn a_switched_model_is_named_and_not_proven_and_a_failed_turn_ends_in_an_error()
 #[test]
 fn a_sessions_activity_moves_with_its_own_messages_alone() {
     let laid = Laid::new("state.sql");
-    let look = |id: &str| {
-        session_activity::read(
-            &laid.accounts(),
-            &SessionActivityRequest {
-                agent: Agent::Hermes,
-                reference_kind: "id".to_owned(),
-                reference_value: id.to_owned(),
-                cwd: Some(laid.cwd.to_str().unwrap().to_owned()),
-                exact_route: true,
-                expected_id: Some(id.to_owned()),
-                account: AccountKey::Default,
-            },
-        )
-        .unwrap()
-    };
+    let look = |id: &str| laid.look(id);
     let before = look(PLAYED);
-    assert_eq!(before.bytes, 34, "its newest message is 33");
+    assert_eq!(
+        before.bytes, 36,
+        "its newest message is 33, and Hermes changed one twice"
+    );
     assert_eq!(before.modified_at_unix_ms, 1_798_269_484_996);
     let gateway = laid.gateway();
     write(&gateway, NEW, "user", "다른 창의 말", json!({}));
