@@ -627,9 +627,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // empty prompt: its pickers, questions and dialogs stand in the
         // composer's place and read as text there, and a panel an extension
         // draws over the screen is reported as waiting for the person
-        // (`docs/agent-hooks/pi-omp.md`). A Pi that ran across an update of
-        // Hide keeps the extension it loaded, which the new helper does not
-        // answer, so the line names `hide inbox`.
+        // (`docs/agent-hooks/pi-omp.md`).
         bell: Some(Bell {
             covered_unseen: true,
             names_inbox: true,
