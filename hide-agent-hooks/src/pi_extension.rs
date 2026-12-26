@@ -12,9 +12,10 @@
 //! `src/plugin/helper.rs`), and it tells the helper its version, so a file
 //! another build wrote does nothing (B13).
 //!
-//! It goes only into the default agent folders, the ones the agents read
-//! their extensions from; an omp profile or a `PI_CODING_AGENT_DIR` folder gets none (PRD
-//! non-goal).
+//! It goes into the default agent folders, the ones the agents read their
+//! extensions from, and into each Hide profile's account
+//! (`docs/agent-hooks/installing.md`, Profile accounts); an omp profile or a
+//! `PI_CODING_AGENT_DIR` folder no Hide profile names gets none (PRD non-goal).
 
 use hide_agent_adapter::AgentId;
 

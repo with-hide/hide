@@ -80,6 +80,41 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
     }
 }
 
+/// A program built on Pi runs in a Pi profile's place and is read by Pi's
+/// declaration, whatever glyph it draws before its prompt: omo 5.1.193, the
+/// same steps captured on 2026-12-26 at 60 and 18 columns. Read as text, its
+/// `❯` made every empty composer a person's draft, which refused a forced
+/// letter and `hide pane send`.
+#[test]
+fn a_program_built_on_pi_with_a_prompt_glyph_reads_as_pi_does() {
+    use Verdict::{Empty, Holds};
+    let composer = AgentId::Pi.adapter().composer.supported().unwrap();
+    let shot = |step: &str| screen(&format!("omo-5.1.193-{step}"));
+    for (step, want) in [
+        ("0-empty", Empty),
+        ("1-typed", Holds),
+        ("2-erased", Empty),
+        ("3-pasted", Holds),
+        ("4-pasted-bs2", Empty),
+        ("5-cleared", Empty),
+        ("18-columns-0-empty", Empty),
+        ("18-columns-1-typed", Holds),
+    ] {
+        assert_eq!(composer.judge(&shot(step)), want, "{step}");
+    }
+    assert_eq!(
+        composer.input(&shot("1-typed")),
+        Input::Typed("hello 안녕하세요".to_owned())
+    );
+    for typed in ["1-typed", "18-columns-1-typed"] {
+        assert!(composer.holds(&shot(typed), "hello 안녕하세요"), "{typed}");
+    }
+    let twelve = "line\n".repeat(12);
+    assert!(composer.holds(&shot("3-pasted"), &twelve));
+    let rule = "─".repeat(60);
+    assert_eq!(composer.judge(&format!("answer\n{rule}\n{rule}\n~/work")), Empty);
+}
+
 /// Every declared composer at the pane floor's width, captured on 2026-11-27
 /// from the installed agents (Claude Code 2.1.332, Codex 0.172.0, Grok
 /// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18)

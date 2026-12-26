@@ -21,10 +21,11 @@ pub const PANE_FLOOR_COLUMNS: u16 = 18;
 pub struct Composer {
     pub region: Region,
     /// What the composer's first line begins with, after its border and
-    /// indentation: any one of these, since an agent may draw another glyph
-    /// on another terminal. A region whose first line begins with none of
-    /// them is not the composer; none declared means the region alone
-    /// places it.
+    /// indentation: the first of these it begins with, since an agent may
+    /// draw another glyph on another terminal. A region whose first line
+    /// begins with none of them is not the composer; an empty one, last,
+    /// takes a composer with no glyph, and none declared means the region
+    /// alone places it.
     pub marker: &'static [&'static str],
     /// The rows that show anything the agent draws under its composer while
     /// nothing is open there, each by the words it begins with while the
@@ -520,7 +521,10 @@ impl Composer {
         if self.under.is_some_and(|rows| under.len() > rows.len()) {
             return Err(Miss::OpenUnder);
         }
-        if !self.marker.is_empty() {
+        // Nothing at all is the empty composer of an agent that may draw no
+        // glyph, as rules with no row between them are.
+        let bare = region.is_empty() && self.marker.contains(&"");
+        if !self.marker.is_empty() && !bare {
             let first = region.first_mut().ok_or(Miss::NoMarker)?;
             let start = first.iter().take_while(|(c, _)| c.is_whitespace()).count();
             let text: String = first[start..].iter().map(|(c, _)| *c).collect();
