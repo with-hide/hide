@@ -1674,6 +1674,7 @@ fn report_pane(
             refused: refused.cloned(),
             asked,
             background,
+            tells_cover: None,
         },
         deadline,
     );

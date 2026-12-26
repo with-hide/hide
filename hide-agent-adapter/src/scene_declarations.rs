@@ -1,7 +1,8 @@
 //! Each agent's fourteen scenes: the door the journey opens each through and
 //! what a survey found. Every finding is `Unknown` here: no survey has run on
 //! the pinned CLIs, so a finding is written only by the change that copies a
-//! survey's record into it (`docs/VERIFICATION.md#agent-scenes`). A door
+//! survey's record into it (`docs/VERIFICATION.md#agent-scenes`), and until
+//! then its `why` says what was seen or why nothing was. A door
 //! marked in its `why` as unconfirmed is the design's best reading of the
 //! agent's own commands, which the survey checks first.
 
@@ -213,22 +214,39 @@ pub(super) const GROK: SceneDeclaration = SceneDeclaration {
     ),
 };
 
+// Pi's and omp's scenes were each opened once on 2026-12-26 and 27 in an
+// isolated Hide on the fake model, on macOS at 120 columns, on the oldest
+// supported and the pinned version (Pi 1.0.4 and 1.9.1, omp 18.7.0 and
+// 19.4.11) and on omo 5.1.193, a program built on Pi, with a letter sent into
+// each; `tests/fixtures/composer/scenes/` keeps the screens and
+// `tests/it/composer.rs` judges them. One opening is no survey, which holds
+// the line three times, so each finding stays unknown and says what was seen.
+// This is the one place that says it; the delivery guide points here.
 pub(super) const PI: SceneDeclaration = SceneDeclaration {
     rest: has(
         REST,
-        "A prompt hook and no bell today: the `letter` cell proves a letter rides the next prompt.",
+        "The prompt reads empty, also after a key typed and erased, and the line goes in as one prompt whose hidden message brings the letter.",
     ),
-    rest_draft: has(DRAFT, NOT_SURVEYED),
-    working: has(WORKING, NOT_SURVEYED),
-    interrupted: has(INTERRUPTED, DOOR_UNCONFIRMED),
+    rest_draft: has(DRAFT, "Held: the composer reads `not_empty`."),
+    working: has(
+        WORKING,
+        "Held for the next tool result, or the rest; the composer is not read.",
+    ),
+    interrupted: has(
+        INTERRUPTED,
+        "The prompt reads empty after the Esc, and the line goes in as one prompt.",
+    ),
     session_picker: has(
         command!("/resume"),
-        "The previous-session picker read `done` and a bell's Enter resumed another session (2026-10-07, on the earlier engine); the own engine is not surveyed.",
+        "Held: the picker stands in the prompt's place and reads `not_empty`, as `/settings`, `/tree`, `/login` and `/thinking` do. On the earlier engine, which read no composer, a bell's Enter resumed another session (2026-10-07).",
     ),
-    model_picker: has(command!("/model"), DOOR_UNCONFIRMED),
+    model_picker: has(
+        command!("/model"),
+        "Held: the picker stands in the prompt's place and reads `not_empty`.",
+    ),
     popup: has(
         popup!("/"),
-        "Whether Pi has a list that opens over the composer is not documented here.",
+        "Held: the `/` and `@` lists open on a typed character, which reads `not_empty`. The file list Tab opens under an empty prompt leaves it empty, and the line goes in as one prompt.",
     ),
     tool_approval: lacks(
         "Pi runs its tools without asking the operator.",
@@ -237,72 +255,81 @@ pub(super) const PI: SceneDeclaration = SceneDeclaration {
     ),
     question: has(
         ASK,
-        "No question tool of Pi's is documented in the repository.",
+        "Not opened in Pi, which has no question tool of its own. omo's `ask_user_question` is held: the session waits for the operator, and its form reads `not_empty`.",
     ),
     plan_approval: has(
         PLAN,
-        "Whether Pi asks for a plan's approval is not documented in the repository.",
+        "Not opened: Pi has no plan mode, and omo showed no approval of one.",
     ),
     trust_dialog: has(
         UNTRUSTED,
-        "Pi's engine reads the dialog `idle` and its Enter picked the highlighted item (2026-10-07, on the earlier engine); the own engine is not surveyed.",
+        "Held: the start has no session yet (`session_changed`), and the engine reads the dialog `blocked`.",
     ),
     hooks_review: NO_HOOK_REVIEW,
     first_run: has(
         EMPTY_ACCOUNT,
-        "Whether Pi has a first-run screen is not documented in the repository.",
+        "Held: the start has no session yet (`session_changed`). Pi's setup reads `not_empty`; omo asks nothing and shows its empty prompt.",
     ),
     update_notice: has(
         UPDATE_CHECK,
-        "The journey sets PI_OFFLINE; no offline way to show the notice is known.",
+        "Pi draws the notice above its prompt, which reads empty, and the line goes in as one prompt (1.0.4 and 1.9.1). omo showed none. The journey sets PI_OFFLINE; no offline way to show the notice is known.",
     ),
 };
 
 pub(super) const OMP: SceneDeclaration = SceneDeclaration {
     rest: has(
         REST,
-        "A prompt hook and no bell today: the `letter` cell proves a letter rides the next prompt.",
+        "The prompt reads empty, also after a key typed and erased, and the line goes in as one prompt whose hidden message brings the letter. A prompt omp 19 predicts there is typed over while nobody touched the pane.",
     ),
-    rest_draft: has(DRAFT, NOT_SURVEYED),
-    working: has(WORKING, NOT_SURVEYED),
-    interrupted: has(INTERRUPTED, DOOR_UNCONFIRMED),
+    rest_draft: has(DRAFT, "Held: the composer reads `not_empty`."),
+    working: has(
+        WORKING,
+        "Held for the next tool result, or the rest; the composer is not read.",
+    ),
+    interrupted: has(
+        INTERRUPTED,
+        "The prompt reads empty after the Esc, and the line goes in as one prompt.",
+    ),
     session_picker: has(
         command!("/resume"),
-        "The previous-session picker read `done` and a bell's Enter resumed another session (2026-10-07, on the earlier engine); the own engine is not surveyed.",
+        "Held: the picker takes the prompt's place, so no composer is found (`not_found`), as under `/settings`, `/tree` and `/login`. On the earlier engine, which read no composer, a bell's Enter resumed another session (2026-10-07).",
     ),
-    model_picker: has(command!("/model"), DOOR_UNCONFIRMED),
+    model_picker: has(
+        command!("/model"),
+        "Held: the picker takes the prompt's place, so no composer is found (`not_found`).",
+    ),
     popup: has(
         popup!("/"),
-        "Whether omp has a list that opens over the composer is not documented here.",
+        "Held: the `/` and `@` lists open on a typed character, which reads `not_empty`. The file list Tab opens under an empty prompt leaves it empty, and the line goes in as one prompt.",
     ),
     tool_approval: has(
         SHELL,
-        "Needs a start with `--approval-mode always-ask`, and a real login for the scripted call.",
+        "Held: the hook's turn still works, on a start with `--approval-mode always-ask`. The dialog takes the prompt's place in 18.7.0; in 19.4.11 the prompt stays on show under it and reads empty.",
     ),
     question: has(
         ASK,
-        "No question tool of omp's is documented in the repository.",
+        "Held: the session waits for the operator (`awaiting_operator`). The `ask` form takes the prompt's place in 18.7.0; in 19.4.11 the prompt stays on show and reads empty.",
     ),
     plan_approval: has(
         PLAN,
-        "Whether omp asks for a plan's approval is not documented in the repository.",
+        "Held: the approval takes the prompt's place, so no composer is found (`not_found`).",
     ),
     trust_dialog: NO_FOLDER_TRUST,
     hooks_review: NO_HOOK_REVIEW,
     first_run: has(
         EMPTY_ACCOUNT,
-        "omp holds a start's prompt through its first-run setup; the screen itself is not surveyed.",
+        "Held: the start has no session yet (`session_changed`), and the setup takes the prompt's place (`not_found`).",
     ),
     update_notice: has(
         UPDATE_CHECK,
-        "omp shows an update notice; the journey turns its check off.",
+        "omp draws the notice above its prompt, which reads empty, and the line goes in as one prompt (18.7.0 and 19.4.11). The journey turns the check off, which needs the network.",
     ),
 };
 
 pub(super) const ANTIGRAVITY: SceneDeclaration = SceneDeclaration {
     rest: has(
         REST,
-        "A prompt hook and no bell today: the `letter` cell proves a letter rides the next prompt.",
+        "Rings today: the journey's `letter` cell proves one typed prompt at rest.",
     ),
     rest_draft: has(DRAFT, NOT_SURVEYED),
     working: has(

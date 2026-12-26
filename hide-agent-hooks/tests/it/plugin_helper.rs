@@ -252,10 +252,15 @@ fn a_prompt_takes_the_panes_letters_for_this_session_and_confirms_nothing() {
     // Memory and the letters are asked at once.
     let mut calls = machine.calls();
     calls.sort();
+    // The pull names the prompt, by which the core knows a bell's.
+    let pull = format!(
+        "hook letter_pull --prompt-digest {} --session ses_root",
+        hide_agent_hooks::delivery::prompt_digest("Fix it")
+    );
     assert_eq!(
         calls,
         [
-            "hook letter_pull --session ses_root",
+            pull.as_str(),
             "hook memory --event SessionStart --runtime omp --session ses_root",
             "hook memory --event UserPromptSubmit --runtime omp --session ses_root",
         ]
@@ -530,10 +535,20 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
     );
     let answer = machine.run(
         "turn",
-        &json!({"session_id": "ses_root", "turn": "waiting"}),
+        &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true}),
         true,
     );
     assert_eq!(answer, json!({"reported": true}));
+    // A script of an earlier build still running after an update: its turns
+    // are not taken, so the pane can no longer say what covers its prompt.
+    let answer = machine.run_as(
+        "omp",
+        "turn",
+        &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true,
+            "version": hide_agent_hooks::pi_extension::VERSION - 1}),
+        true,
+    );
+    assert_eq!(answer, json!({}));
     assert_eq!(
         reports(),
         [
@@ -542,7 +557,9 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
                 "subagents": [explore.clone()], "session_start": false}),
             json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
                 "session": "ses_root", "turn": "waiting", "counts": {"working": 2, "done": 1},
-                "subagents": [explore.clone()], "session_start": false}),
+                "subagents": [explore.clone()], "session_start": false, "tells_cover": true}),
+            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
+                "session": "ses_root", "session_start": false, "tells_cover": false}),
         ]
     );
 

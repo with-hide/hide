@@ -361,6 +361,12 @@ pub struct Hook {
     /// (`agent_hooks::facts::follow_question`): skipped, or answered before
     /// the read that says so.
     question_settled: bool,
+    /// The wait stands over an agent at rest: a panel opened after its turn
+    /// ended, or before any ran, which begins no turn of its own.
+    over_rest: bool,
+    /// The hook tells when something covers the agent's prompt
+    /// (`HookStatusReport::tells_cover`).
+    tells_cover: bool,
 }
 
 impl Hook {
@@ -372,6 +378,25 @@ impl Hook {
             question,
             background: 0,
             question_settled: false,
+            over_rest: false,
+            tells_cover: false,
+        }
+    }
+
+    /// The same report, with whether the hook tells when something covers
+    /// the prompt.
+    pub(crate) fn tells_cover(self, tells_cover: bool) -> Self {
+        Self {
+            tells_cover,
+            ..self
+        }
+    }
+
+    /// The same report, with whether its wait stands over an agent at rest.
+    pub(crate) fn over_rest(self, over_rest: bool) -> Self {
+        Self {
+            over_rest: over_rest && self.turn == Some(HookTurn::Waiting),
+            ..self
         }
     }
 
@@ -894,6 +919,10 @@ pub(crate) struct TurnProjection {
     /// terminal or Hide's ■, as its hook or its session record says (PRD
     /// desk-queue D-08): the operator's waiting words stop with it.
     pub interrupted: bool,
+    /// The agent's hook tells when something covers its prompt
+    /// (`Hook::tells_cover`), which a bell asks of an agent whose screen
+    /// cannot show it (`doorbell::rings`).
+    pub tells_cover: bool,
 }
 
 pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
@@ -904,6 +933,7 @@ pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
         operator_wait: native_question(agent) || session_wait(agent),
         reported: !reports_nothing(agent) && hook_turn(agent).is_some(),
         interrupted: activity == AgentActivity::Stopped && turn_interrupted(agent),
+        tells_cover: agent.hook.tells_cover,
     }
 }
 
@@ -1366,8 +1396,11 @@ enum Moment {
 }
 
 impl Moment {
-    fn of(phase: TurnPhase) -> Self {
+    /// The moment of `agent`'s own `phase`. A panel over a rested agent asks
+    /// the operator while the turn stays over.
+    fn of(agent: &SessionAgentPayload, phase: TurnPhase) -> Self {
         match phase {
+            TurnPhase::Asking if agent.hook.over_rest => Self::Resting,
             TurnPhase::Working => Self::Working,
             TurnPhase::Resting | TurnPhase::Waiting => Self::Resting,
             TurnPhase::Asking | TurnPhase::Unknown => Self::Held,
@@ -1542,7 +1575,7 @@ impl Turns {
                             .started_at
                             .map_or(Kept::Unseen, |at| Kept::Seen { at, rested: None }),
                     },
-                    None => Kept::first(Moment::of(turn.shown.phase), now_unix_ms),
+                    None => Kept::first(Moment::of(agent, turn.shown.phase), now_unix_ms),
                 };
                 Pane {
                     who,
@@ -1583,7 +1616,7 @@ impl Turns {
                 };
                 // An unreadable pass proves no new work. In particular a
                 // pane restored at rest can first be listed as unknown.
-                let moment = Moment::of(turn.shown.phase);
+                let moment = Moment::of(agent, turn.shown.phase);
                 let before = kept.kept;
                 let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
                     (kept.kept, false)

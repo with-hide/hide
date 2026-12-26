@@ -24,9 +24,10 @@ use std::time::{Duration, Instant};
 
 use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
-use hide_agent_hooks::hook_request::HookCommand;
+use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
+use hide_agent_hooks::turn_letters::Turn;
 use hide_agent_hooks::{counters, guardrails, report};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -76,6 +77,10 @@ struct Input {
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
+    /// The script tells, with a waiting turn, when something covers the
+    /// agent's prompt and when it goes (`HookStatusReport::tells_cover`, the
+    /// `session` and `turn` operations).
+    tells_cover: bool,
     /// Helper calls the script skipped at its cap or gave up on since its last
     /// call: recorded here, since the script has no log of its own.
     lost: u32,
@@ -183,10 +188,17 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     if input.lost > 0 {
         delivery::diagnose(&home, "plugin");
     }
-    let Some(agent) = Agent::parse(agent).filter(|agent| agent.current(input.version)) else {
+    let Some(agent) = Agent::parse(agent) else {
         answer(&json!({}));
         return;
     };
+    if !agent.current(input.version) {
+        if operation == Some("turn") {
+            untold(&home, &agent, &input, started);
+        }
+        answer(&json!({}));
+        return;
+    }
     // Outside every pane but the guards, which hold in any session of a
     // guarded project.
     let shown = agent
@@ -202,7 +214,7 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
         Some("tool") => tool(&home, &agent, input, started + TOOL_BUDGET),
         Some("letters") if agent.adapter.tool_letters.is_some() => {
-            letters(&home, input, started + LETTERS_BUDGET)
+            letters(&home, &agent, input, started + LETTERS_BUDGET)
         }
         Some("subagents") if agent.adapter.subagent_counts.is_some() => {
             subagents(&home, &agent, input, started)
@@ -251,10 +263,17 @@ fn start() -> Value {
 /// Memory and the letters waiting for this pane's agent, asked at once and
 /// both in before the answer. Nothing is confirmed here: the script confirms
 /// after the agent stored the prompt that carries them (`confirm`), so a
-/// letter whose prompt was lost stays pending.
+/// letter whose prompt was lost stays pending. The pull names the prompt by
+/// its digest, by which the core knows a bell's turn from the operator's own,
+/// and a prompt the core had no time to answer stays owed to its turn, whose
+/// next tool result asks again (`hide_agent_hooks::turn_letters`).
 fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     let Some(session) = session(&input) else {
         return json!({});
+    };
+    let prompt = Prompt {
+        digest: input.prompt.as_deref().map(delivery::prompt_digest),
+        session: Some(session.clone()),
     };
     let memory_deadline = (Instant::now() + memory::MEMORY_BUDGET).min(deadline);
     let (memory, memory_start, intake) = std::thread::scope(|scope| {
@@ -266,14 +285,12 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
                 })
                 .map_err(|_| ())
         });
-        let intake = delivery::pull(
-            deadline,
-            &Prompt {
-                digest: None,
-                session: Some(session.clone()),
-            },
-        )
-        .unwrap_or_else(|failure| {
+        let pulled = delivery::pull(deadline, &prompt);
+        if let Some(turn) = Turn::of(home, agent.hook_dialect(), &session) {
+            let answered = !pulled.as_ref().is_err_and(delivery::Failure::transient);
+            turn.prompted(prompt.digest.as_deref(), answered);
+        }
+        let intake = pulled.unwrap_or_else(|failure| {
             delivery::diagnose_failure(home, &failure);
             None
         });
@@ -370,23 +387,26 @@ fn prompt_memory(
     (context, start && index_kept)
 }
 
-/// The letters due while the pane's agent works, asked at one of its tool
-/// results (PRD letters-to-busy-agents D-02): the script writes them with
-/// the result and confirms them, as it does a prompt's, once the host stored
-/// that message. Nothing is due for a resting agent or a letter still
-/// waiting, and the answer then carries no context.
-fn letters(home: &Path, input: Input, deadline: Instant) -> Value {
+/// The letters the pane's agent gets at one of its tool results: those due
+/// while it works (PRD letters-to-busy-agents D-02) and those of the bell
+/// that opened its turn, when the prompt had no time for them
+/// ([`Turn::pull`]). The script writes them with the result and confirms
+/// them, as it does a prompt's, once the host stored that message. Nothing is
+/// due for a resting agent or a letter still waiting, and the answer then
+/// carries no context.
+fn letters(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     let Some(session) = session(&input) else {
         return json!({});
     };
-    match delivery::pull_at_tool(deadline, &session) {
-        Ok(Some(Intake { context, ids, .. })) => json!({ "context": context, "letters": ids }),
-        Ok(None) => json!({ "context": "", "letters": [] }),
-        Err(failure) => {
-            delivery::diagnose_failure(home, &failure);
-            json!({})
-        }
-    }
+    let later = Turn::of(home, agent.hook_dialect(), &session).and_then(|turn| {
+        turn.pull(PullPoint::Tool, deadline, |_, letters| {
+            Some(letters.to_owned())
+        })
+    });
+    later.map_or_else(
+        || json!({ "context": "", "letters": [] }),
+        |later| json!({ "context": later.answer, "letters": later.ids() }),
+    )
 }
 
 fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {
@@ -499,6 +519,7 @@ fn subagents(home: &Path, agent: &Agent, input: Input, started: Instant) -> Valu
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         },
         started + report::REPORT_TIMEOUT,
     );
@@ -555,6 +576,7 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: Some(input.tells_cover),
         },
         started + report::REPORT_TIMEOUT,
     );
@@ -565,6 +587,35 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
     let outcome = report::outcome(record_error, reported);
     report::record_and_say(home, &pane, agent.runtime(), "turn", &outcome);
     json!({ "reported": outcome.is_ok() })
+}
+
+/// A turn from a script this build no longer writes, which still runs in an
+/// agent an update found open: none of its turns is taken, so nothing says
+/// any more when its prompt is covered, and the core stops ringing the pane.
+fn untold(home: &Path, agent: &Agent, input: &Input, started: Instant) {
+    let Some(pane) = pane().filter(|_| !input.guard_only) else {
+        return;
+    };
+    let outcome = report::report(
+        &report::HookStatusReport {
+            runtime: agent.runtime().to_owned(),
+            version: hide_agent_hooks::HOOK_VERSION,
+            session: reporter(agent, input).session.map(str::to_owned),
+            turn: None,
+            counts: None,
+            subagents: None,
+            session_start: false,
+            waiting: None,
+            account: None,
+            refused: None,
+            asked: None,
+            background: None,
+            tells_cover: Some(false),
+        },
+        started + report::REPORT_TIMEOUT,
+    );
+    let outcome = report::outcome(Ok(()), outcome);
+    report::record_and_say(home, &pane, agent.runtime(), "older script", &outcome);
 }
 
 /// The session the pane's agent started or was switched to, reported as a
@@ -615,6 +666,7 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
             refused: None,
             asked: None,
             background: None,
+            tells_cover: Some(input.tells_cover),
         },
         started + report::REPORT_TIMEOUT,
     );

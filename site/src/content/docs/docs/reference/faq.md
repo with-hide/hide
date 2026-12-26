@@ -93,7 +93,6 @@ For a connected device, put the same file in the device's own `~/.hide/agents` t
 
 What works differently from other agents:
 
-- **A letter to an omo that is resting waits for its next prompt.** hide does not type into a resting Pi, and omo is the same: the letter goes in with whatever you or another agent types there next. To put it in now, the sender adds `--force`. While omo works, a letter goes in at its next tool call, after five minutes of work or at once with `--now`.
 - **You answer omo's questions in its pane.** The row shows under Needs You; the buttons on hide's own card and on the phone do not press omo's choices yet.
 - **Past omo sessions and token usage are listed under Pi.** Resuming one starts omo.
 - **Commands omo runs show as `eval` cards.** omo runs them from a script, so the conversation has the script and not one card per command. hide's protections still check each command.

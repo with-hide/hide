@@ -1254,7 +1254,10 @@ impl Runtime {
             // prompt, so the operator's waiting line types it at the agent's
             // rest, before what waits there and past a pause of theirs.
             let typed = actor.desk_thread_on(self.node.as_str()).is_none()
-                && !crate::delivery::doorbell::bell_target(&actor.kind)
+                && !crate::delivery::doorbell::rings(
+                    &actor.kind,
+                    self.delivery_observations.get(&actor.pane_id),
+                )
                 && self.queue_go_on(&actor.pane_id, line.to_owned()).is_ok();
             if !typed {
                 self.owe_go_on(&actor, registration.as_deref(), now);

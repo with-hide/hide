@@ -66,6 +66,10 @@ pub(crate) const WAITING_MARK_REST_MS: u64 = 120_000;
 pub(crate) enum Hold {
     /// The agent kind is not one whose menus were seen to read `blocked`.
     Kind,
+    /// Something can cover the agent's prompt unseen, and the pane's hook has
+    /// not said it tells when that happens ([`rings`]): the letter rides the
+    /// next prompt.
+    CoverUntold,
     /// No positive native session, or the pane now hosts another one.
     Session,
     /// The pane or its device is not observed.
@@ -171,6 +175,7 @@ impl Hold {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Kind => "kind_not_belled",
+            Self::CoverUntold => "cover_untold",
             Self::Session => "session_changed",
             Self::Absent => "pane_unavailable",
             Self::Working => "working",
@@ -207,7 +212,22 @@ impl Hold {
 /// `docs/delivery.md` records the observed menu states and the residual
 /// for input that bypasses Hide.
 pub(crate) fn bell_target(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell)
+    hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell.is_some())
+}
+
+/// Whether the bell rings for an agent of `kind` in `pane`, the pane as last
+/// observed: a kind the adapter rings, and, where something can cover its
+/// prompt unseen (`Bell::covered_unseen`), a pane whose hook tells of it. A
+/// pane it does not ring gets its letters with whatever prompt comes next.
+pub(crate) fn rings(kind: &str, pane: Option<&Observation>) -> bool {
+    hide_agent_adapter::adapter(kind)
+        .and_then(|row| row.bell)
+        .is_some_and(|bell| {
+            !bell.covered_unseen
+                || pane
+                    .and_then(|pane| pane.projected)
+                    .is_some_and(|projected| projected.turn.tells_cover)
+        })
 }
 
 /// Whether the agent's session read settled the engine's current state (PRD
@@ -345,6 +365,9 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
         }
         Err(hold) => return Err(hold),
     };
+    if letter.is_some() && !forced && !rings(&observation.actor.kind, Some(observation)) {
+        return Err(Hold::CoverUntold);
+    }
     // A turn that waits on work of its own (a background task, children,
     // subagents) leaves the agent's prompt free: it is not working.
     match phase {
@@ -2744,7 +2767,7 @@ fn type_answer(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::delivery::Actor;
     use hide_session::turns::Waiting;
@@ -2922,7 +2945,7 @@ mod tests {
     fn each_missing_condition_alone_holds_the_letter_for_its_own_reason() {
         type Change = fn(&mut Observation);
         let cases: [(&str, Change, Hold); 9] = [
-            ("kind", |pane| pane.actor.kind = "pi".into(), Hold::Kind),
+            ("kind", |pane| pane.actor.kind = "cursor".into(), Hold::Kind),
             ("session", |pane| pane.actor.session = None, Hold::Session),
             (
                 "working",
@@ -3121,7 +3144,7 @@ mod tests {
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Working));
         // A kind no bell rings for is never typed into, working or not.
-        let mut pane = at_rest("pi");
+        let mut pane = at_rest("cursor");
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Kind));
     }
@@ -3450,6 +3473,7 @@ mod tests {
                     },
                 }],
                 last_report_failure: None,
+                versions: Default::default(),
                 records_error: None,
             });
             if let Some(passed) = checked {
@@ -7982,10 +8006,18 @@ mod tests {
 
     #[test]
     fn the_bell_targets_match_the_reviewed_adapter_declarations() {
-        for kind in ["claude", "claude-code", "claude_code", "codex", "grok"] {
+        for kind in [
+            "claude",
+            "claude-code",
+            "claude_code",
+            "codex",
+            "grok",
+            "pi",
+            "omp",
+        ] {
             assert!(bell_target(kind), "{kind}");
         }
-        for kind in ["opencode", "pi", "omp", "cursor", "gemini", "amp", ""] {
+        for kind in ["opencode", "cursor", "gemini", "amp", ""] {
             assert!(!bell_target(kind), "{kind}");
         }
     }
