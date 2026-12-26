@@ -112,7 +112,10 @@ fn a_program_built_on_pi_with_a_prompt_glyph_reads_as_pi_does() {
     let twelve = "line\n".repeat(12);
     assert!(composer.holds(&shot("3-pasted"), &twelve));
     let rule = "─".repeat(60);
-    assert_eq!(composer.judge(&format!("answer\n{rule}\n{rule}\n~/work")), Empty);
+    assert_eq!(
+        composer.judge(&format!("answer\n{rule}\n{rule}\n~/work")),
+        Empty
+    );
 }
 
 /// Every declared composer at the pane floor's width, captured on 2026-11-27
