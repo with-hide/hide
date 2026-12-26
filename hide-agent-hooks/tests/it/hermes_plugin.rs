@@ -126,6 +126,24 @@ mod answers {
             json!({"pane": "w1:p7", "letters": ["letter-1"], "memory_start": true,
                 "context": "MEMORY-SessionStart\nMEMORY-UserPromptSubmit\nLETTER-FOR-THIS-PANE"})
         );
+        // The plugin asks about each write and command only while the pane's
+        // plan or mission could refuse one.
+        for (review, bounds) in [("approved", None), ("proposed", Some(true))] {
+            let kept = json!({"mission": null, "conductor": null, "plan": {"review": review,
+                "current": null, "next": null, "done": 0, "total": 1, "finished": false,
+                "updated_at_unix_ms": 0}});
+            std::fs::write(
+                machine.home.parent().unwrap().join("plan"),
+                kept.to_string(),
+            )
+            .unwrap();
+            let answer = ask(&machine, "prompt", "shown-1", json!({"prompt": "Go on"}));
+            assert_eq!(
+                answer.get("plan").and_then(Value::as_bool),
+                bounds,
+                "{answer}"
+            );
+        }
         let late = ask(&machine, "letters", "shown-1", json!({}));
         assert_eq!(late["letters"], json!(["letter-1"]));
         let taken = ask(
@@ -245,6 +263,32 @@ mod answers {
             ask(&machine, "tool", "elsewhere", open),
             json!({"pane": null})
         );
+    }
+
+    /// With Hide closed every operation is answered at once with no pane, and
+    /// the project's guards still hold.
+    #[test]
+    fn with_hide_closed_a_turn_is_given_nothing_and_its_guards_hold() {
+        let machine = Machine::new();
+        let project = machine.guarded_project(".env");
+        machine.close_hide();
+        for operation in ["start", "prompt", "letters", "confirm", "turn", "subagents"] {
+            let more = json!({"prompt": "Fix it", "letters": ["l"], "turn": "done", "working": 1});
+            let began = std::time::Instant::now();
+            assert_eq!(
+                ask(&machine, operation, "shown-1", more),
+                json!({"pane": null})
+            );
+            // Far inside the plugin's own shortest limit, 1.5 s, on an idle
+            // machine; a loaded one is why the bound is not that.
+            assert!(began.elapsed().as_secs() < 10, "{operation}");
+        }
+        for (path, refused) in [(".env", true), ("a.txt", false)] {
+            let more = json!({"tool": "write_file", "args": {"path": path}, "cwd": project});
+            let answer = ask(&machine, "tool", "shown-1", more);
+            assert_eq!(answer["deny"].is_string(), refused, "{path}: {answer}");
+        }
+        assert!(machine.calls().is_empty());
     }
 
     /// The plugin in a pane's chat that cannot tell which conversation the

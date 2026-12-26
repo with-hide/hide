@@ -86,7 +86,7 @@ pub fn add(text: &str, at: ListAt, name: &str) -> Result<String, String> {
             );
         }
     }
-    let made = lines.concat();
+    let made = as_it_ended(text, lines.concat());
     // What was written is read back: an edit that did not say what it meant
     // to is never kept.
     match holds(&made, at, name) {
@@ -132,7 +132,16 @@ pub fn remove(text: &str, at: ListAt, name: &str) -> Result<String, String> {
         }
         Some(List::Inline { .. }) | None => {}
     }
-    Ok(lines.concat())
+    Ok(as_it_ended(text, lines.concat()))
+}
+
+/// `made` with no newline at its end where `text` had none.
+fn as_it_ended(text: &str, mut made: String) -> String {
+    if !text.is_empty() && !text.ends_with('\n') {
+        let kept = made.trim_end_matches(['\r', '\n']).len();
+        made.truncate(kept);
+    }
+    made
 }
 
 struct Found {
@@ -393,6 +402,25 @@ mod tests {
             assert_eq!(add(&added, ON, "hide").unwrap(), after);
             assert_eq!(remove(&added, ON, "hide").unwrap(), before);
             assert_eq!(remove(&before, ON, "hide").unwrap(), before);
+        }
+    }
+
+    /// A file whose last line has no newline has none after either.
+    #[test]
+    fn a_file_with_no_newline_at_its_end_gets_none() {
+        for (before, after) in [
+            (
+                "plugins:\n  enabled:\n    - a",
+                "plugins:\n  enabled:\n    - a\n    - hide",
+            ),
+            (
+                "model: x",
+                "model: x\nplugins:  # added by Hide\n  enabled: [hide]  # added by Hide",
+            ),
+        ] {
+            let added = add(before, ON, "hide").unwrap();
+            assert_eq!(added, after);
+            assert_eq!(remove(&added, ON, "hide").unwrap(), before);
         }
     }
 
