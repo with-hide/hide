@@ -187,7 +187,7 @@ fn files(home: &Path) -> Vec<PathBuf> {
 /// `names_global` test the text a call would reach the helper with as
 /// [`may_name`] tests a hook's payload, so every call the guard refuses is
 /// sent to the helper (`tests/fixtures/global-guard-corpus.json`).
-pub(crate) fn prefilter_constants(language: Language) -> [(&'static str, String); 3] {
+pub(crate) fn prefilter_constants(language: Language) -> Vec<(&'static str, String)> {
     let quote = |text: &str| serde_json::to_string(text).expect("strings serialize");
     let joined = |parts: &[&str]| {
         parts
@@ -211,13 +211,9 @@ pub(crate) fn prefilter_constants(language: Language) -> [(&'static str, String)
             }
         });
         let folders: String = folders.map(|line| format!("    {line},\n")).collect();
-        return [
+        return vec![
             ("__HIDE_GLOBAL_INSTRUCTION__", quote(FILE_NAME)),
             ("__HIDE_STATE_DIRS__", format!("[\n{folders}]")),
-            (
-                "__HIDE_GUARDED__",
-                crate::guardrails::payload::script_tools().to_string(),
-            ),
         ];
     }
     let folders = STATE_FOLDERS
@@ -236,7 +232,7 @@ pub(crate) fn prefilter_constants(language: Language) -> [(&'static str, String)
         })
         .map(|line| format!("  {line},\n"))
         .collect::<String>();
-    [
+    vec![
         ("__HIDE_GLOBAL_INSTRUCTION__", quote(FILE_NAME)),
         (
             "__HIDE_STATE_DIRS__",

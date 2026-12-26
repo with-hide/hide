@@ -194,14 +194,14 @@ fn paths(input: &Value) -> Vec<String> {
 /// spaces after the stars and between the words are read as loosely as
 /// Hermes reads them, and its `*** Move File: a -> b` names both.
 pub fn patch_paths(patch: &str) -> Vec<String> {
+    // Python's `\s` has the four separators below a space, too.
+    let space = |c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c);
     patch
-        .lines()
+        .split('\n')
         .filter_map(|line| {
-            let (operation, rest) = line
-                .strip_prefix("***")?
-                .trim_start()
-                .split_once(char::is_whitespace)?;
-            let rest = rest.trim_start();
+            let line = line.strip_prefix("***")?.trim_start_matches(space);
+            let (operation, rest) = line.split_once(space)?;
+            let rest = rest.trim_start_matches(space);
             match operation {
                 "Add" | "Update" | "Delete" => rest.strip_prefix("File:").map(|path| vec![path]),
                 "Move" => rest.strip_prefix("to:").map(|path| vec![path]).or_else(|| {
@@ -212,7 +212,7 @@ pub fn patch_paths(patch: &str) -> Vec<String> {
             }
         })
         .flatten()
-        .map(|path| path.trim().to_owned())
+        .map(|path| path.trim_matches(space).to_owned())
         .filter(|path| !path.is_empty())
         .collect()
 }

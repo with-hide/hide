@@ -376,19 +376,24 @@ impl Plugin {
     }
 
     /// Takes the installation `install`'s unedited files out, unless one of
-    /// them is edited. True when a file went.
+    /// them is edited, and its name out of the settings either way, so the
+    /// agent loads it no more. True when anything went.
     fn remove_files(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<bool, String> {
-        let mut owners = Vec::new();
-        for file in self.files {
-            match file.owner(at, install)? {
-                Owner::Edited => return Ok(false),
-                owner => owners.push(owner),
-            }
-        }
+        let owners = self
+            .files
+            .iter()
+            .map(|file| file.owner(at, install))
+            .collect::<Result<Vec<_>, _>>()?;
         // Another plugin of the same name keeps its place in the settings,
         // whether it stands in this folder or comes from elsewhere.
-        let hides = owners.contains(&Owner::Hide) && !owners.contains(&Owner::Other);
-        let mut removed = hides && self.list(at, install, false)?;
+        let ours = [Owner::Hide, Owner::Edited]
+            .iter()
+            .any(|owner| owners.contains(owner));
+        let mut removed =
+            ours && !owners.contains(&Owner::Other) && self.list(at, install, false)?;
+        if owners.contains(&Owner::Edited) {
+            return Ok(removed);
+        }
         for file in self.files {
             removed |= file.remove(at, install)?;
         }
@@ -516,7 +521,24 @@ impl PluginFile {
         // prefilter is the guard's own (`crate::global_guard`), the same in
         // every script that asks the helper about a tool call, and a manifest
         // carries none of its placeholders.
-        let guard = crate::global_guard::prefilter_constants(self.language);
+        let mut guard = crate::global_guard::prefilter_constants(self.language);
+        // What else a Python script asks by, each from the guard that judges it.
+        if self.language == Language::Python {
+            guard.extend([
+                (
+                    "__HIDE_GUARDED__",
+                    crate::guardrails::payload::script_tools().to_string(),
+                ),
+                (
+                    "__HIDE_POLICY__",
+                    crate::guardrails::script_policy().to_string(),
+                ),
+                (
+                    "__HIDE_OPENERS__",
+                    crate::opener_guard::script_openers().to_string(),
+                ),
+            ]);
+        }
         let constants = self
             .constants
             .iter()
