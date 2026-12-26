@@ -622,8 +622,12 @@ pub struct Stages {
 /// `guardrails_words`: a shell call named more words than are checked;
 /// `guardrails_failed`: the hook failed or ran out of time before it judged a
 /// call), the plan record's two, and an owed confirmation's two
-/// (`crate::owed`: its record could not be written, or too many panes owe).
-const CAUSES: [&str; 32] = [
+/// (`crate::owed`: its record could not be written, or too many panes owe),
+/// and the kept model calls' three (`crate::usage_calls`: `usage_call`, one
+/// did not say what a call must; `usage_record`, they could not be written
+/// yet; `usage_capacity`, the oldest left at the size limit before their days
+/// were over).
+const CAUSES: [&str; 35] = [
     "session_conflict",
     "cli",
     "deadline",
@@ -656,6 +660,9 @@ const CAUSES: [&str; 32] = [
     "owed_record",
     "owed_capacity",
     "prompt_owed_record",
+    "usage_call",
+    "usage_record",
+    "usage_capacity",
 ];
 
 /// Fixed causes ([`CAUSES`]), private storage and a nonblocking cross-process lock.

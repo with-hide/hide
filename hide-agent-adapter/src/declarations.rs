@@ -966,8 +966,6 @@ pub(super) const HERMES: AgentAdapter = {
         "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
         "The agent exposes its own subscription limits.",
     );
-    const TOTAL_ONLY: &str = "Hermes keeps one running total per session and model, with no day and no figure beside a message, and Hide counts usage by day.";
-    const DATED: &str = "Hermes writes a message's own count beside it (`messages.token_count` is empty in 1.1.1), or one of its hooks carries each model call's tokens.";
     AgentAdapter {
         key: AgentId::Hermes,
         fake_home: journey::FakeHome::Exception {
@@ -1019,12 +1017,16 @@ pub(super) const HERMES: AgentAdapter = {
                 scoped: NO_LIMITS,
                 monthly: NO_LIMITS,
             },
-            tokens: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
-            cost: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
-            models: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+            tokens: Support::Supported(TokenSource::HermesHook),
+            cost: absent(
+                AbsenceKind::NoSuchData,
+                "Hermes's hook gives no cost, and its models come from whichever provider the operator chose.",
+                "Hermes gives a call's cost with its tokens.",
+            ),
+            models: Support::Supported(ModelFrom::UsageRecord),
             attribution: Attribution {
-                session: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
-                project: absent(AbsenceKind::NoSuchData, TOTAL_ONLY, DATED),
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
             },
         },
         doc_url: "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",

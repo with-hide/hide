@@ -91,6 +91,103 @@ fn the_plugin_gives_each_conversation_its_own_and_no_failure_of_hides_reaches_he
     );
 }
 
+/// Several helpers write the account's calls down at once, on every system
+/// and with no Hide running, and one call told by two of them is one call.
+#[test]
+fn calls_told_by_several_helpers_at_once_are_all_kept_and_known_as_one_each() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    use hide_session::usage;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let tell = |calls: Vec<serde_json::Value>, version: u32| {
+        let mut command = Command::new(crate::programs::hook());
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("HIDE_") {
+                command.env_remove(name);
+            }
+        }
+        let mut helper = command
+            .args(["hermes", "usage"])
+            .env(hide_platform::host::HOME_VARIABLE, &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let question = json!({"session_id": "", "version": version, "calls": calls});
+        helper
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(question.to_string().as_bytes())
+            .unwrap();
+        helper
+    };
+    let call = |number: usize| {
+        json!({"request": format!("local-one:t:api:{number}"), "started_at": started,
+            "ended_at": started, "session": "local-one", "cwd": "/work/app", "model": "m",
+            "provider": "custom", "usage": {"input_tokens": 1, "output_tokens": 1,
+            "cache_read_tokens": 0, "cache_write_tokens": 0, "cache_write_by_ttl": [],
+            "reasoning_tokens": 0, "cache_reported": true, "cache_write_reported": true,
+            "prompt_reported": true}})
+    };
+    // Each helper tells eight calls, four of which the next one tells too,
+    // and one that says nothing usable, which costs the others nothing. A
+    // plugin an update found open is heard as well.
+    let helpers: Vec<_> = (0..6)
+        .map(|first| {
+            let mut calls: Vec<_> = (first * 4..first * 4 + 8).map(call).collect();
+            calls.push(json!({"request": "PRIVATE"}));
+            tell(
+                calls,
+                if first == 0 {
+                    1
+                } else {
+                    hide_agent_hooks::hermes_plugin::VERSION
+                },
+            )
+        })
+        .collect();
+    for helper in helpers {
+        let output = helper.wait_with_output().unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(answer, json!({"counted": true}));
+    }
+
+    let accounts = hide_session::Accounts::new(&home);
+    let format = hide_agent_adapter::SessionFormat::Hermes;
+    let listed = usage::list(&accounts, format, 0).unwrap();
+    // One file, or two when the day turned meanwhile.
+    assert!((1..=2).contains(&listed.files.len()), "{listed:?}");
+    let mut keys = Vec::new();
+    for file in &listed.files {
+        let path = hide_platform::path::from_wire(&file.path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("PRIVATE"));
+        let mut saved = None;
+        loop {
+            let step = usage::read(&accounts, format, &path, saved).unwrap();
+            assert!(step.skipped.is_empty(), "{:?}", step.skipped);
+            keys.extend(step.events.into_iter().map(|event| event.key));
+            if !step.has_more {
+                break;
+            }
+            saved = Some(step.checkpoint);
+        }
+    }
+    assert_eq!(keys.len(), 6 * 8);
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), 7 * 4);
+}
+
 /// What the real helper answers the plugin: it asks the daemon which pane
 /// shows the conversation, and speaks for that one alone.
 #[cfg(unix)]

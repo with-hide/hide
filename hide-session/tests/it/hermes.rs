@@ -943,10 +943,10 @@ fn a_pull_request_the_session_made_is_linked_to_it() {
 
 /// Hermes counts tokens as one running total per session and model: no
 /// message holds a figure of its own, and nothing says which day a total's
-/// parts fell on. Hide counts usage by day, so the declaration says there is
-/// no such data and nothing is read.
+/// parts fell on. That is why its calls are taken from its hook as they are
+/// made (`usage::hermes`), and those made before are never counted.
 #[test]
-fn hermes_keeps_usage_as_totals_without_a_day_and_hide_counts_none() {
+fn hermes_keeps_usage_as_totals_without_a_day() {
     let laid = Laid::new("state.sql");
     let database = laid.gateway();
     let counted: i64 = database
@@ -966,15 +966,8 @@ fn hermes_keeps_usage_as_totals_without_a_day_and_hide_counts_none() {
         )
         .unwrap();
     assert_eq!((rows, calls), (1, 13), "thirteen calls in one row");
-
-    for (name, cell) in SessionFormat::Hermes.adapter().usage.cells() {
-        assert!(matches!(cell, Support::Unsupported(_)), "{name}");
-    }
-    assert!(!SessionFormat::Hermes.counts_usage());
-    assert_eq!(
-        hide_session::usage::list(&laid.accounts(), Agent::Hermes, 0).unwrap_err(),
-        hide_session::usage::Refusal::Unsupported
-    );
+    let listed = hide_session::usage::list(&laid.accounts(), Agent::Hermes, 0).unwrap();
+    assert!(listed.files.is_empty(), "{listed:?}");
 }
 
 /// Hide reads Hermes's sessions and offers them nowhere yet: every listing

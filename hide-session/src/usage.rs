@@ -15,6 +15,8 @@ use crate::source::frame::{Forward, Frame, Framer};
 use crate::{Agent, SESSION_INCREMENT_READ_LIMIT_BYTES, SESSION_LINE_LIMIT_BYTES};
 
 mod grok;
+pub mod hermes;
+pub mod kept;
 mod records;
 
 pub const CANDIDATE_LIMIT: usize = 10_000;
@@ -25,6 +27,8 @@ pub const PARSER_VERSION: u32 = 3;
 /// The model of a call whose records name none (agy's): a ledger key that
 /// is never shown as a model's name.
 pub const UNNAMED_MODEL: &str = "unnamed";
+/// The session of a call its agent made in none.
+pub const UNNAMED_SESSION: &str = "unnamed";
 const STEP_TIME: Duration = Duration::from_millis(10);
 const STEP_EVENTS: usize = 8192;
 const WITNESS_BYTES: u64 = 256;
@@ -52,6 +56,18 @@ pub struct Tokens {
     pub cache_write: u64,
     pub cache_write_1h: u64,
     pub reasoning: Option<u64>,
+}
+
+impl Tokens {
+    /// Whether each part fits what it is a part of, and the whole a count.
+    fn consistent(&self) -> bool {
+        self.cache_write_1h <= self.cache_write
+            && self.reasoning.is_none_or(|n| n <= self.output)
+            && [self.output, self.cache_read, self.cache_write]
+                .into_iter()
+                .try_fold(self.input, u64::checked_add)
+                .is_some()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,8 +189,9 @@ pub struct Step {
 /// them.
 fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
     match agent {
-        // Hermes keeps totals with no day, which its declaration says.
-        Agent::Cursor | Agent::Hermes => Err(Refusal::Unsupported),
+        Agent::Cursor => Err(Refusal::Unsupported),
+        // Hermes keeps totals with no day; Hide keeps its calls.
+        Agent::Hermes => Ok(vec![kept::folder(accounts.home(), agent)]),
         // Codex moves a session it archives out of its sessions folder.
         Agent::Codex => Ok(crate::session_roots(accounts, agent)
             .into_iter()
@@ -322,7 +339,7 @@ pub fn read(
     saved: Option<Checkpoint>,
 ) -> Result<Step, Refusal> {
     let started = Instant::now();
-    if matches!(agent, Agent::Cursor | Agent::Hermes) {
+    if agent == Agent::Cursor {
         return Err(Refusal::Unsupported);
     }
     let file = checked_file(accounts, agent, path)?;
@@ -430,6 +447,8 @@ pub fn read(
             Some(Frame::Record { bytes: record, .. }) => {
                 let parsed = if let Some(summary) = &summary {
                     grok::parse(record, summary)
+                } else if agent == Agent::Hermes {
+                    kept::parse(record).map(|event| vec![event])
                 } else {
                     records::parse(agent, record, &mut step.checkpoint.context)
                         .map(|event| event.into_iter().collect())

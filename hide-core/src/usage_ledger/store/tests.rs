@@ -1353,6 +1353,83 @@ fn an_older_build_pruning_a_halfway_conversion_keeps_one_true_count() {
     assert_eq!(device_calls(&store.connection, "node-a"), (0, 0, 0));
 }
 
+/// Two panes of Hermes, a subagent and the branch of a conversation, made
+/// while Hide was closed and each told twice: every call counts once, on its
+/// own day and under its own model, conversation and folder. A ledger that
+/// starts anew reads the same, and one that lost its place adds nothing.
+#[test]
+fn hermes_calls_told_twice_and_made_with_hide_closed_count_once() {
+    let home = tempfile::tempdir().unwrap();
+    let noon = instant("2026-12-26") as f64 / 1000.0;
+    let call = |session: &str, turn: &str, model: &str, days: f64, folder: &str| {
+        hide_session::usage::hermes::event(serde_json::json!({
+            "request": format!("{session}:{session}:{turn}:api:1"),
+            "started_at": noon + days * 86_400.0, "ended_at": noon + days * 86_400.0 + 1.0,
+            "session": session, "cwd": folder, "model": model, "provider": "custom",
+            "usage": {"input_tokens": 800, "output_tokens": 50, "cache_read_tokens": 200,
+                "cache_write_tokens": 0, "cache_write_by_ttl": [], "reasoning_tokens": 10,
+                "cache_reported": true, "cache_write_reported": true, "prompt_reported": true},
+        }))
+        .unwrap()
+    };
+    let calls = [
+        call("pane-one", "t1", "model-a", 0.0, "/work/app"),
+        call("pane-two", "t1", "model-b", 0.0, "/work/other"),
+        call("child-of-one", "t1", "model-a", 0.0, "/work/app"),
+        // The branch holds the first conversation's messages and none of its
+        // calls; resuming that one goes on with it.
+        call("branch-of-one", "t2", "model-a", 1.0, "/work/app"),
+        call("pane-one", "t2", "model-a", 1.0, "/work/app"),
+    ];
+    let now = instant("2026-12-28");
+    for _ in 0..2 {
+        hide_session::usage::kept::keep(home.path(), Agent::Hermes, &calls, now).unwrap();
+    }
+    let counted = |store: &Store| {
+        let mut rows = Vec::new();
+        let more = store
+            .recent_calls("node-a", 0, 100, |agent, _, event| {
+                assert_eq!((agent, event.tokens.input), ("hermes", 800));
+                rows.push((
+                    event.key,
+                    event.at_ms,
+                    event.model,
+                    event.session,
+                    event.cwd,
+                ));
+                Ok(())
+            })
+            .unwrap();
+        assert!(!more);
+        rows.sort();
+        rows
+    };
+    let mut expected: Vec<_> = calls
+        .into_iter()
+        .map(|event| {
+            (
+                event.key,
+                event.at_ms,
+                event.model,
+                event.session,
+                event.cwd,
+            )
+        })
+        .collect();
+    expected.sort();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = hide_kit::layout::usage_store(dir.path());
+    let mut store = open(&path).unwrap();
+    read_native_files(&mut store, "node-a", Agent::Hermes, home.path(), now);
+    assert_eq!(counted(&store), expected);
+    drop(store);
+    let mut store = open(&path).unwrap();
+    store.execute_for_test("DELETE FROM cursors");
+    read_native_files(&mut store, "node-a", Agent::Hermes, home.path(), now);
+    assert_eq!(counted(&store), expected);
+}
+
 /// The folder `HIDE_TEST_CROSS_BUILD` names: the state folder whose usage
 /// store a build from before the calls format made, in a run by hand
 /// beside that build's own binary.
@@ -1369,11 +1446,10 @@ fn cross_build_device(db: &Connection) -> String {
         .unwrap()
 }
 
-/// Reads every native Claude file under `home` from the checkpoint `store`
+/// Reads every file of `agent`'s under `home` from the checkpoint `store`
 /// holds for it, as the worker does, and counts what it finds.
-fn read_native_files(store: &mut Store, device: &str, home: &Path, now: u64) {
+fn read_native_files(store: &mut Store, device: &str, agent: Agent, home: &Path, now: u64) {
     let zone = jiff::tz::TimeZone::system();
-    let agent = Agent::Claude;
     for candidate in hide_session::usage::list(&hide_session::Accounts::new(home), agent, 0)
         .unwrap()
         .files
@@ -1453,10 +1529,10 @@ fn cross_build_return() {
     while store.converting().unwrap() {
         store.convert().unwrap();
     }
-    read_native_files(&mut store, &device, &home, now);
+    read_native_files(&mut store, &device, Agent::Claude, &home, now);
     let dir = tempfile::tempdir().unwrap();
     let mut alone = open(&hide_kit::layout::usage_store(dir.path())).unwrap();
-    read_native_files(&mut alone, &device, &home, now);
+    read_native_files(&mut alone, &device, Agent::Claude, &home, now);
     let after = device_calls(&store.connection, &device);
     println!(
         "cross_build_return: (events, calls, count) back {back:?}, after {after:?}, alone {:?}; {} daily rows",

@@ -16,19 +16,21 @@
 //! pane: the helper first asks the daemon which pane shows the conversation
 //! it was started for (`HIDE_SESSION`) and speaks for that one, and its
 //! answer names it (`pane`). A conversation no pane shows gets the guards of
-//! its project and nothing else.
+//! its project and nothing else, and what its model calls spent is kept as any
+//! other's (`usage`).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect};
+use hide_agent_adapter::usage::{Support, TokenSource};
+use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect, SessionFormat};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
 use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::turn_letters::Turn;
-use hide_agent_hooks::{counters, guardrails, report};
+use hide_agent_hooks::{counters, guardrails, report, usage_calls};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -81,6 +83,9 @@ struct Input {
     /// agent's prompt and when it goes (`HookStatusReport::tells_cover`, the
     /// `session` and `turn` operations).
     tells_cover: bool,
+    /// The model calls the script saw answered, each as the host's hook told
+    /// it (the `usage` operation).
+    calls: Vec<Value>,
     /// Helper calls the script skipped at its cap or gave up on since its last
     /// call: recorded here, since the script has no log of its own.
     lost: u32,
@@ -192,6 +197,15 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         answer(&json!({}));
         return;
     };
+    // Tokens are an account's, whichever pane shows the conversation or none.
+    // A script of another build tells them too: it can run on for days in a
+    // process an update found open, and nothing can count those days later.
+    if operation == Some("usage")
+        && let Support::Supported(source @ TokenSource::HermesHook) = agent.adapter.usage.tokens
+    {
+        answer(&usage(&home, source.format(), input.calls));
+        return;
+    }
     if !agent.current(input.version) {
         if operation == Some("turn") {
             untold(&home, &agent, &input, started);
@@ -227,6 +241,37 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         output["pane"] = json!(shown);
     }
     answer(&output);
+}
+
+/// Keeps the model calls for the usage ledger. `counted` says the script may
+/// forget them; without it the script tells the same calls again, and the
+/// ledger counts a call told twice once.
+fn usage(home: &Path, format: SessionFormat, calls: Vec<Value>) -> Value {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    let mut events = Vec::with_capacity(calls.len());
+    for call in calls {
+        match hide_session::usage::hermes::event(call) {
+            Ok(event) => events.push(event),
+            // Told again it would say the same.
+            Err(_) => {
+                delivery::diagnose(home, "usage_call");
+            }
+        }
+    }
+    match usage_calls::keep(home, format, &events, now) {
+        Ok(early) => {
+            if early > 0 {
+                delivery::diagnose(home, "usage_capacity");
+            }
+            json!({ "counted": true })
+        }
+        Err(_) => {
+            delivery::diagnose(home, "usage_record");
+            json!({})
+        }
+    }
 }
 
 fn answer(value: &Value) {
