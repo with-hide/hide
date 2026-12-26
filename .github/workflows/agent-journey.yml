@@ -16,8 +16,9 @@
 # contracts/agent-clis.json pins, with Hide's real kit, answered by the
 # journey's fake model (scripts/agent_journey/fake_model.py) and no key, on
 # every system named; its report is marked apart from a signed-in one and
-# proves no provider. It passes only when every built cell passes for Claude
-# Code and Codex, the agents the stand-ins imitate, and no agent's cell fails.
+# proves no provider. It passes only when every declared cell passes for each
+# agent it measures: every active one, or the ones `agents` names, as `pr.yml`
+# names the agents a pull request touches.
 #
 # A real login is not measured on CI (operator decision, 2026-10-27): what
 # only a login proves, the provider's sign-in, quota and billing, is the
@@ -68,6 +69,10 @@ on:
         description: Run the stand-ins and the Windows forms, which measure Hide and no agent CLI.
         type: boolean
         default: true
+      agents:
+        description: Comma-separated adapter IDs the fake lane measures; every active adapter when empty.
+        type: string
+        default: ''
       clis-table:
         description: >-
           A table of contracts/agent-clis.json's shape for the fake lane to install and measure instead
@@ -248,7 +253,7 @@ jobs:
         shell: bash
     env:
       RUN_DIR: agents/runs/agent-journey-fake-${{ matrix.system }}
-      # Every active adapter unless a hand run named some.
+      # Every active adapter unless a hand run or a pull request's plan named some.
       AGENTS: ${{ inputs.agents }}
       # The journey needs Python 3.12; Windows names it python.
       PYTHON: ${{ matrix.system == 'windows' && 'python' || 'python3' }}
