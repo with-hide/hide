@@ -869,10 +869,10 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await projects.locator("[data-phone-start-option]", { hasText: "fixture" }).first().tap();
     await expect(sheet.locator('[data-phone-sheet-side="words"]')).toBeVisible();
     const agent = sheet.locator("[data-phone-start-agent]");
-    // What the default runs, and on its page the desktop's names in the desktop's order, the default first.
+    // What the default runs, and on its page the desktop's names in the desktop's order, each once.
     await expect(agent).toHaveText("Opus 5.5· high", { timeout: 20_000 });
     await agent.tap();
-    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
+    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Opus 5.5", "Sonnet 5.5"]);
     await phone.locator('[data-phone-start-model-option="opus"]').tap();
     // The effort stands under the models, and what is chosen is what the desktop's and every phone's next start opens on.
     await phone.locator('[data-phone-start-effort-option="low"]').tap();

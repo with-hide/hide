@@ -2,8 +2,9 @@ import { ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
+import { ChoiceSelect } from "../components/agent-picker";
 import { agentAdapter, agentProductName } from "../agentAdapters";
-import { catalogFor, effortsWithSaved, modelLabel, providerLabel, takesModel, type ModelCatalog, type ProviderKind } from "../agentPicker";
+import { catalogFor, defaultEffort, defaultModelId, effortsWithSaved, modelLabel, providerLabel, takesModel, type ModelCatalog, type ProviderKind } from "../agentPicker";
 import { itemName, missingItemName, type AgentItem } from "../agentProfiles";
 import { Note } from "../components/settings-rows";
 import { Button } from "../components/ui/button";
@@ -30,9 +31,6 @@ import { composingKey } from "../keys";
 // edit sends the field it changes; the core checks the result and keeps it,
 // and a mission already created keeps its own, except that a worker
 // candidate added or changed applies to it at once.
-
-/** Radix items cannot carry an empty value; this stands for the CLI's own default model. */
-const DEFAULT_MODEL = "__cli_default";
 
 export type ConductorEdit = { settings: ConductorSettings; send: (patch: Partial<ConductorSettings>) => void; error: CoreError | null };
 
@@ -201,7 +199,7 @@ function CandidateRow({ candidate, device, list, layout, onChange }: { candidate
   const effort = efforts.length === 0 ? (
     <span className="text-caption text-muted-foreground">-</span>
   ) : (
-    <EffortChoice efforts={efforts} value={candidate.effort ?? null} onChange={(next) => onChange({ ...candidate, effort: next })} data-candidate-effort={candidate.effort ?? "auto"} />
+    <EffortChoice efforts={efforts} value={candidate.effort ?? null} byDefault={kind ? defaultEffort({ kind, model: candidate.model ?? null }, listed) : null} onChange={(next) => onChange({ ...candidate, effort: next })} data-candidate-effort={candidate.effort ?? "auto"} />
   );
   const purposeInput = (
     <div className="flex min-w-0 items-center gap-xxs">
@@ -263,13 +261,14 @@ function modelCatalog(catalog: ModelCatalog | null, t: (key: string, values?: Re
   return {
     models: catalog.state === "ready" ? catalog.models : [],
     label: (model: string) => modelLabel(catalog, model),
+    byDefault: defaultModelId(catalog),
     reason: catalog.state === "unavailable" ? t("conductor.modelsUnavailable", { reason: catalog.reason ?? "-" }) : null,
     loading: catalog.state === "loading",
   };
 }
 
 /** An effort the Conductor chooses, or one fixed from the agent's own list; fixing one starts at medium where the agent has it. */
-function EffortChoice({ efforts, value, onChange, ...data }: { efforts: readonly string[]; value: string | null; onChange: (effort: string | null) => void } & Record<`data-${string}`, string>) {
+function EffortChoice({ efforts, value, byDefault, onChange, ...data }: { efforts: readonly string[]; value: string | null; byDefault: string | null; onChange: (effort: string | null) => void } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   return (
     <span className="flex min-w-0 items-center gap-xs">
@@ -278,27 +277,29 @@ function EffortChoice({ efforts, value, onChange, ...data }: { efforts: readonly
         <ToggleGroupItem size="sm" value="fixed">{t("conductor.fixed")}</ToggleGroupItem>
       </ToggleGroup>
       {value ? (
-        <Select value={value} onValueChange={onChange}>
-          <SelectTrigger aria-label={t("conductor.column.effort")} className="w-auto shrink-0" size="sm"><SelectValue /></SelectTrigger>
-          <SelectContent>{efforts.map((effort) => <SelectItem key={effort} value={effort}>{effort}</SelectItem>)}</SelectContent>
-        </Select>
+        // Nothing chosen is `auto` beside it, so a press on the default fixes that one.
+        <ChoiceSelect label={t("conductor.column.effort")} value={value} byDefault={byDefault} options={efforts.map((id) => ({ id, label: id }))} clears={false} onChange={onChange} size="sm" className="shrink-0" />
       ) : null}
     </span>
   );
 }
 
 /** The start panel's model list for the item (B49), each model by the name its agent shows for it, disabled with why when it cannot be read. */
-function ModelMenu({ kind, value, models, label, reason, loading, onChange }: { kind: ProviderKind; value: string | null; models: readonly string[]; label: (model: string) => string; reason: string | null; loading: boolean; onChange: (model: string | null) => void }) {
+function ModelMenu({ kind, value, models, label, byDefault, reason, loading, onChange }: { kind: ProviderKind; value: string | null; models: readonly string[]; label: (model: string) => string; byDefault: string | null; reason: string | null; loading: boolean; onChange: (model: string | null) => void }) {
   const { t } = useInterfaceTranslation();
   const listed = value && !models.includes(value) ? [value, ...models] : models;
   const menu = (
-    <Select value={value ?? DEFAULT_MODEL} disabled={reason !== null || loading} onValueChange={(next) => onChange(next === DEFAULT_MODEL ? null : next)}>
-      <SelectTrigger aria-label={t("conductor.column.model")} className="w-full min-w-0" data-candidate-model={value ?? ""} data-candidate-model-kind={kind}><SelectValue /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value={DEFAULT_MODEL}>{t("desk.bar.default")}</SelectItem>
-        {listed.map((model) => <SelectItem key={model} value={model}>{label(model)}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <ChoiceSelect
+      label={t("conductor.column.model")}
+      value={value}
+      byDefault={byDefault}
+      options={listed.map((id) => ({ id, label: label(id) }))}
+      disabled={reason !== null || loading}
+      onChange={onChange}
+      className="w-full"
+      data-candidate-model={value ?? ""}
+      data-candidate-model-kind={kind}
+    />
   );
   return reason ? <Hint label={reason}><span className="min-w-0" data-candidate-models-unavailable="true">{menu}</span></Hint> : menu;
 }

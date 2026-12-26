@@ -62,21 +62,25 @@ describe("a session's input", () => {
   });
 
   // one rule by where a value came from, the same for every agent.
-  it("shows a value a reply ran with beside the default, a picked one alone, and a merely recorded one as the default", () => {
+  it("names a value a reply ran with as the default's, a picked one alone, and nothing for a merely recorded one", () => {
     const list = { state: "ready" as const, models: ["opus", "sonnet"], labels: { opus: "Opus 5.5", sonnet: "Sonnet 5.5" }, runs: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" } };
     // Claude Code records `claude-opus-5-5`, which its list's `opus` runs as: the menu marks that row, the bar names it.
     const ran = sessionBarSlots("claude", { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, list, false, t);
-    expect(ran.model).toMatchObject({ value: "opus", label: "desk.bar.defaultIs:Opus 5.5", byDefault: "opus" });
+    expect(ran.model).toMatchObject({ value: "opus", label: "Opus 5.5", byDefault: "opus" });
     expect(ran.model.choices.map((one) => one.id)).toEqual(["opus", "sonnet"]);
-    expect(ran.effort).toMatchObject({ value: "xhigh", label: "desk.bar.defaultIs:xhigh", byDefault: "xhigh" });
+    expect(ran.effort).toMatchObject({ value: "xhigh", label: "xhigh", byDefault: "xhigh" });
     // Picked in Hide: the value alone, and no row is the default's, whatever the records say.
     expect(sessionBarSlots("claude", { model: picked("sonnet") }, list, false, t).model).toMatchObject({ value: "sonnet", label: "Sonnet 5.5", byDefault: null });
-    // Named by the records with no reply yet (a failed sign-in, a turn not answered): the default alone.
+    // The default its CLI says stays marked after a pick, and the effort's is the picked model's.
+    const says = { ...list, runsDefault: "opus", efforts: { sonnet: { default: "high" } } };
+    const chosen = sessionBarSlots("claude", { model: picked("sonnet"), effort: picked("max") }, says, false, t);
+    expect([chosen.model.byDefault, chosen.effort.value, chosen.effort.byDefault]).toEqual(["opus", "max", "high"]);
+    // Named by the records with no reply yet (a failed sign-in, a turn not answered): no name.
     expect(sessionBarSlots("pi", { model: recorded("anthropic/claude-haiku-5-5") }, { state: "ready", models: ["anthropic/claude-haiku-5-5"] }, false, t).model).toMatchObject({ value: null, label: null, byDefault: null });
     expect(sessionBarSlots("claude", {}, list, false, t).model).toMatchObject({ value: null, label: null, byDefault: null });
     // A model no list entry runs as is shown as written and joins the menu.
     const unlisted = sessionBarSlots("codex", { model: replied("gpt-6.1-sol") }, { state: "ready", models: ["gpt-6.2-sol"] }, false, t).model;
-    expect(unlisted).toMatchObject({ value: "gpt-6.1-sol", label: "desk.bar.defaultIs:gpt-6.1-sol", byDefault: "gpt-6.1-sol" });
+    expect(unlisted).toMatchObject({ value: "gpt-6.1-sol", label: "gpt-6.1-sol", byDefault: "gpt-6.1-sol" });
     expect(unlisted.choices.map((one) => one.id)).toEqual(["gpt-6.2-sol", "gpt-6.1-sol"]);
   });
 });

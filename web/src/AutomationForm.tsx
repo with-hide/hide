@@ -6,7 +6,7 @@ import { callAutomations, type SchedulePreview } from "./automationCall";
 import { addCall, botDraftFor, datePlus, draftAddCall, draftFormOf, draftOf, draftRegistration, type DraftValues, type Runner, draftSchedule, editCall, emptyField, exampleDraft, ONCE_QUICK_DAYS, refusalField, refusalKey, shownOwnFolder, type AutomationExample, type FormDraft, type ScheduleDraft, type ScheduleKind } from "./automationDraft";
 import { onceText, scheduleText, untilText, wallDay, whenText, WEEKDAYS, weekdayText } from "./automationWords";
 import { BotRunnerFields } from "./AutomationBotFields";
-import { AgentPicker, useStartCatalog } from "./components/agent-picker";
+import { AgentPicker, ChoiceSelect, useStartCatalog } from "./components/agent-picker";
 import { BotFace } from "./components/bot-mark";
 import { useMinuteClock } from "./components/elapsed";
 import { Button } from "./components/ui/button";
@@ -16,7 +16,7 @@ import { Input } from "./components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Textarea } from "./components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
-import { effortsWithSaved, selectKind } from "./agentPicker";
+import { defaultEffort, effortsWithSaved, selectKind } from "./agentPicker";
 import { startItems } from "./agentProfiles";
 import { deskOn } from "./desk";
 import { botsOf } from "./deskBots";
@@ -46,7 +46,6 @@ import { useUiStore } from "./ui";
 // method beside 지침: the line, the steps and the 못 봄 rule its card shows.
 
 const OWN_FOLDER = "__own";
-const DEFAULT_EFFORT = "__default";
 /** 한 번 first among the choices (mission-104 S-2). */
 const KINDS: readonly ScheduleKind[] = ["once", "daily", "weekdays", "weekly", "every_minutes", "every_hours", "cron"];
 const KIND_KEY = {
@@ -421,13 +420,15 @@ function AgentFields({ draft, change, actions }: { draft: FormDraft; change: (pa
         }}
       />
       {efforts.length > 0 ? (
-        <Select value={draft.agent.effort ?? DEFAULT_EFFORT} onValueChange={(value) => change({ agent: { ...draft.agent, effort: value === DEFAULT_EFFORT ? null : value } })}>
-          <SelectTrigger aria-label={t("automationScreen.form.effort")} className="w-auto shrink-0" data-automation-field="effort"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value={DEFAULT_EFFORT}>{`${t("automationScreen.form.effort")} · ${t("automationScreen.form.effortDefault")}`}</SelectItem>
-            {efforts.map((effort) => <SelectItem key={effort} value={effort}>{effort}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <ChoiceSelect
+          label={t("automationScreen.form.effort")}
+          value={draft.agent.effort}
+          byDefault={defaultEffort(draft.agent, catalog)}
+          options={efforts.map((id) => ({ id, label: id }))}
+          onChange={(effort) => change({ agent: { ...draft.agent, effort } })}
+          className="shrink-0"
+          data-automation-field="effort"
+        />
       ) : null}
     </div>
   );

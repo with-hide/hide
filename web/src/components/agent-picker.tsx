@@ -3,12 +3,13 @@ import { useEffect, type ReactNode } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
-import { defaultEffort, defaultModel, effortsFor, effortToSend, modelLabel, modelToSend, selectKind, providerLabel, PROVIDER_KINDS, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
+import { defaultEffort, defaultModelId, effortsFor, effortToSend, modelLabel, modelToSend, pickedChoice, selectKind, providerLabel, PROVIDER_KINDS, type AgentKind, type AgentSelection, type ModelCatalog, type ProviderKind } from "../agentPicker";
 import { itemName, startCatalog, type StartItem } from "../agentProfiles";
 import { useShallow } from "zustand/react/shallow";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { cn } from "../lib/utils";
+import { DefaultMark } from "./default-mark";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./ui/select";
 import { Hint } from "./ui/tooltip";
 
@@ -21,9 +22,6 @@ import { Hint } from "./ui/tooltip";
 // remembered choice (`rememberedSelection`) and sends what is chosen
 // (`modelToSend`, `effortToSend`). While any picker shows, the catalog is
 // observed.
-
-/** Radix items cannot carry an empty value; this stands for the CLI's own default. */
-const DEFAULT_ITEM = "__cli_default";
 
 /**
  * The agent menu as items (PRD agent-profiles-phase2 D-01): each agent with
@@ -60,21 +58,6 @@ export function agentItemName(kind: ProviderKind, showLeft: boolean): string {
 /** What an item's line ends in while its menu shows each account's usage (D-11): the weekly percent left, `—` where it is not known. */
 export function itemLeftWord(t: TFunction<"translation">, left: number | null): string {
   return left === null ? "—" : t("agentProfiles.state.left", { percent: left });
-}
-
-/**
- * A menu's words for the agent's own default, on the desktop and the phone: `기본 · Opus 5.6` with what it runs as, or
- * `기본` alone where the agent's CLI does not say. The words are a session bar's (`threadChoice.ts`), the value last.
- */
-export function DefaultWords({ value }: { value: string | null }) {
-  const { t } = useInterfaceTranslation();
-  if (value === null) return <span>{t("desk.bar.default")}</span>;
-  return (
-    <span className="min-w-0 truncate">
-      <span className="text-muted-foreground">{t("desk.bar.defaultIs", { value: "" })}</span>
-      {value}
-    </span>
-  );
 }
 
 /** Why the model menu has no list to open, for its tooltip; null while there is one. */
@@ -231,7 +214,7 @@ export function AgentPickerView({
         <ModelSelect kind={value.kind} catalog={catalog} disabled={disabled} model={modelToSend(value)} onChange={onModel} variant={variant} />
       )}
       {onEffort && efforts.length > 0 ? (
-        <DefaultSelect
+        <ChoiceSelect
           name="effort"
           label={t("desk.bar.effort")}
           value={effortToSend(value, catalog)}
@@ -247,43 +230,60 @@ export function AgentPickerView({
   );
 }
 
-/** One menu of a start's choices whose first row is the agent's own default, by what it runs as; `name` marks it for the tests. */
-function DefaultSelect({
+/**
+ * One menu of an agent's models or efforts, each listed once, in every surface that chooses one: the row the agent's CLI
+ * runs by default wears `DefaultMark` and is the checked one while nothing is chosen, and a press on it chooses nothing
+ * again (`pickedChoice`). Where the CLI does not say its default nothing is marked, and with nothing chosen the closed
+ * menu says what it chooses. `name` marks it for the tests.
+ */
+export function ChoiceSelect({
   name,
   label,
+  placeholder = label,
   value,
   byDefault,
   options,
-  disabled,
+  clears = true,
+  disabled = false,
   onChange,
   variant,
+  size,
   className,
   ...marks
 }: {
-  name: "model" | "effort";
+  name?: "model" | "effort";
   label: string;
-  /** The value a start sends, or null for the default. */
+  /** What the closed menu says with nothing chosen and no known default, its name when not given. */
+  placeholder?: string;
+  /** The value chosen, or null for the default. */
   value: string | null;
-  /** What the default runs as; null where the agent's CLI does not say. */
+  /** The value the default runs as; null where the agent's CLI does not say. */
   byDefault: string | null;
   options: readonly { id: string; label: string }[];
-  disabled: boolean;
+  /** Whether nothing chosen can be sent; false where a value must always be named. */
+  clears?: boolean;
+  disabled?: boolean;
   onChange: (value: string | null) => void;
   variant?: "default" | "ghost";
+  size?: "sm" | "default";
   className?: string;
-} & Record<`data-${string}`, string>) {
-  const option = (id: string) => ({ [`data-agent-${name}-option`]: id });
+} & Record<`data-${string}`, string | undefined>) {
+  const pick = (id: string) => (clears ? pickedChoice(id, value, byDefault) : id);
+  const shown = value ?? (options.some((row) => row.id === byDefault) ? byDefault : null);
   return (
-    <Select value={value ?? DEFAULT_ITEM} disabled={disabled} onValueChange={(next) => onChange(next === DEFAULT_ITEM ? null : next)}>
-      <SelectTrigger variant={variant} aria-label={label} className={cn("w-auto min-w-0", className)} {...{ [`data-agent-${name}`]: value ?? "" }} {...marks}>
-        <SelectValue />
+    <Select value={shown ?? ""} disabled={disabled} onValueChange={(next) => onChange(pick(next))}>
+      <SelectTrigger variant={variant} size={size} aria-label={label} className={cn("w-auto min-w-0", className)} {...(name ? { [`data-agent-${name}`]: value ?? "" } : {})} {...marks}>
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={DEFAULT_ITEM} {...option("")}>
-          <DefaultWords value={byDefault} />
-        </SelectItem>
         {options.map((row) => (
-          <SelectItem key={row.id} value={row.id} {...option(row.id)}>
+          <SelectItem
+            key={row.id}
+            value={row.id}
+            mark={row.id === byDefault ? <DefaultMark hint /> : undefined}
+            onRepick={row.id === value && pick(row.id) === null ? () => onChange(null) : undefined}
+            {...(name ? { [`data-agent-${name}-option`]: row.id } : {})}
+          >
             {row.label}
           </SelectItem>
         ))}
@@ -314,11 +314,11 @@ function ModelSelect({
   // A remembered model the list does not have stays a selectable value, so the trigger names what a start sends.
   const models = shown !== null && !listed.includes(shown) ? [...listed, shown] : listed;
   const select = (
-    <DefaultSelect
+    <ChoiceSelect
       name="model"
       label={t("common.model")}
       value={shown}
-      byDefault={defaultModel(catalog)}
+      byDefault={defaultModelId(catalog)}
       options={models.map((id) => ({ id, label: modelLabel(catalog, id) }))}
       disabled={disabled || reason !== null}
       onChange={onChange}

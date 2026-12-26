@@ -343,13 +343,15 @@ const CLAUDE_LIST: ModelCatalog = {
   models: ["opus", "fable", "sonnet", "haiku"],
   labels: { opus: "Opus 5.5", fable: "Fable 5.2", sonnet: "Sonnet 5.5", haiku: "Haiku 5.5" },
   runs: { opus: "claude-opus-5-5", fable: "claude-fable-5-2", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" },
+  runsDefault: "opus",
+  efforts: { opus: { default: "xhigh" }, fable: { default: "xhigh" }, sonnet: { default: "high" }, haiku: { default: "medium" } },
 };
 
 /**
  * A session's bar for each source of its choice, through the bar's own rule
  * (`sessionBarSlots`): the model and effort a reply ran with beside the default, before any reply, a reply that
  * failed (only recorded), a model picked in Hide, a long name in a narrow panel, and the menu the default's
- * model is marked in.
+ * model is marked in, while it runs and after another is picked.
  */
 function SessionBarDefaults() {
   const { t } = useInterfaceTranslation();
@@ -361,6 +363,7 @@ function SessionBarDefaults() {
     { key: "picked", kind: "claude", choice: { model: { value: "sonnet", from: "picked" }, effort: replied("xhigh") }, catalog: CLAUDE_LIST },
     { key: "narrow", kind: "omp", choice: { model: replied("openrouter/anthropic/claude-haiku-4.5"), effort: replied("high") }, catalog: { state: "ready", models: ["openrouter/anthropic/claude-haiku-4.5"] }, narrow: true },
     { key: "menu", kind: "claude", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, catalog: CLAUDE_LIST, open: "model" },
+    { key: "menu-picked", kind: "claude", choice: { model: { value: "sonnet", from: "picked" }, effort: replied("xhigh") }, catalog: CLAUDE_LIST, open: "model" },
   ];
   return (
     <div className="flex min-w-0 flex-1 flex-col items-end gap-md p-xl" data-desk-scene-session-bar-default="true">
@@ -395,7 +398,7 @@ const CLAUDE_BOT: DeskAgent = {
   login_command: "claude /login",
   models: [
     { id: "default", label: "Default (recommended)" },
-    { id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" },
+    { id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5", cli_default: true, default_effort: "xhigh" },
     { id: "fable", label: "Fable 5.2", runs: "claude-fable-5-2" },
     { id: "sonnet", label: "Sonnet 5.5", runs: "claude-sonnet-5-5" },
   ],

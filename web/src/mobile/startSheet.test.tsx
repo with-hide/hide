@@ -178,12 +178,17 @@ it("draws no branch for a folder, and an older Mac's places as projects of their
   expect(words()).toBe("hide · main");
 });
 
-it("puts who under the text in one word, and its page lists the models with the CLI's default first, as an older computer sends them", async () => {
+it("puts who under the text in one word, and its page lists the models with none marked, as an older computer that says no default sends them", async () => {
   await open(catalog(TARGETS));
-  expect(who().getAttribute("aria-label")).toBe("Claude, Model: Default");
-  expect(who().textContent).toBe("Default");
-  expect(await page("model", "opus")).toEqual(["Default", "opus"]);
+  expect(who().getAttribute("aria-label")).toBe("Claude");
+  expect(who().textContent).toBe("Claude");
+  expect(await page("model", "opus")).toEqual(["opus"]);
+  expect(find("[data-default-mark]")).toBeNull();
   expect(who().textContent).toBe("opus");
+  // With no default marked to go back by, the chosen one pressed again chooses nothing.
+  await page("model", "opus");
+  expect(usePhone.getState().startSheet.choice.model).toBe("");
+  expect(who().textContent).toBe("Claude");
   // It takes no effort from a phone, so none is offered.
   expect(find("[data-phone-start-effort-option]")).toBeNull();
 });
@@ -197,7 +202,10 @@ it("names the models as the desktop does, says what the default runs, and keeps 
   });
   // What runs, not that it is the default; the page says which the default is.
   expect(who().textContent).toBe("Opus 5.6· xhigh");
-  expect(await page("model", "sonnet")).toEqual(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+  expect(await page("model", "sonnet")).toEqual(["Opus 5.6", "Sonnet 5.6"]);
+  // The default keeps its mark after another is chosen.
+  const marked = () => all("[data-default-mark]").map((mark) => [mark.closest<HTMLElement>("button")!.textContent, mark.getAttribute("aria-label")]);
+  expect(marked()).toEqual([["Opus 5.6", "Default"], ["high", "Default"]]);
   expect(who().textContent).toBe("Sonnet 5.6· high");
   expect(lit("effort")).toEqual(["high"]);
   expect(await page("effort", "low")).toEqual(["low", "high", "xhigh"]);
@@ -211,9 +219,12 @@ it("names the models as the desktop does, says what the default runs, and keeps 
   await page("effort", "high");
   expect(usePhone.getState().startSheet.choice.effort).toBe("");
   expect(who().textContent).toBe("Sonnet 5.6· high");
+  await page("model", "opus");
+  expect(usePhone.getState().startSheet.choice.model).toBe("");
+  expect(who().textContent).toBe("Opus 5.6· xhigh");
   // An agent whose start takes no effort says none, and its page has no strip.
   await page("kind", "grok");
-  expect(who().textContent).toBe("Default");
+  expect(who().textContent).toBe("Grok");
   expect(find("[data-phone-start-effort-option]")).toBeNull();
 });
 
@@ -232,7 +243,7 @@ it("says what is left of the account each agent starts in where the machine list
   await act(async () => applyFrame({ type: "usage", ...usage }));
   expect(await at(target("c1", "hide", "main", true))).toEqual(["Claude", "Codex", "Grok"]);
   expect(await at({ ...target("c1", "hide", "main", true), profiles: { claude: "work" } })).toEqual(["Claude Code · work18% left", "Codex60% left", "Grok—"]);
-  expect(who().getAttribute("aria-label")).toBe("Claude Code · work, Model: Default");
+  expect(who().getAttribute("aria-label")).toBe("Claude Code · work");
   // A profile in the agent's default account says that account's figure.
   expect((await at({ ...target("c1", "hide", "main", true), profiles: { claude: "same" } }))[0]).toBe("Claude Code · same90% left");
   expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Grok—"]);

@@ -1346,6 +1346,15 @@ pub struct DeskChoiceSnapshot {
     /// composed and never kept, as a session offers none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs: Option<String>,
+    /// The model the agent runs with when nothing names one, as its CLI says
+    /// of its built-in account on this machine (`cli_default_model`); added
+    /// as `runs` is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cli_default: bool,
+    /// The effort this model runs at when nothing names one, as the CLI says
+    /// (`model_efforts`); added as `runs` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

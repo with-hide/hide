@@ -432,6 +432,8 @@ fn desk_choice_snapshot() -> DeskChoiceSnapshot {
         id: text("id"),
         label: text("label"),
         runs: Some(text("runs")),
+        cli_default: true,
+        default_effort: Some(text("default_effort")),
     }
 }
 

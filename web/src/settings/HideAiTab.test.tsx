@@ -134,7 +134,7 @@ it("takes the rest out of reach while Use Hide AI is off and sends one event for
   await unmount();
 });
 
-it("marks a fixed list, keeps the current model when the list failed, and offers CLI default (B36)", async () => {
+it("marks a fixed list, keeps the current model when the list failed, and names the default an agent asked with no model runs (B36)", async () => {
   const fixed = await mount(snapshot({ providers: [provider("claude", "Claude Code", { models_fixed: true, models: ["auto", "pro"], model: "auto", models_unavailable_reason: "fixed" })] }));
   expect(fixed.q("[data-ai-models-fixed]")).not.toBeNull();
   expect(fixed.q("[data-ai-models-failed]")).toBeNull();
@@ -146,8 +146,13 @@ it("marks a fixed list, keeps the current model when the list failed, and offers
   await failed.unmount();
 
   const cli = await mount(snapshot({ providers: [provider("claude", "Claude Code", { models: ["a"], model: "", cli_default: true })] }));
-  expect(cli.q("[data-ai-model]")?.textContent).toBe("Default");
+  // Its CLI does not say what it runs by default: the menu names no model, and never guesses.
+  expect(cli.q("[data-ai-model]")?.textContent).toBe("Model");
   await cli.unmount();
+
+  const said = await mount(snapshot({ providers: [provider("claude", "Claude Code", { models: ["a", "b"], model_labels: { b: "Model B" }, model: "", cli_default: true, cli_default_model: "b" })] }));
+  expect(said.q("[data-ai-model]")?.textContent).toBe("Model B");
+  await said.unmount();
 });
 
 it("shows no fallback group before an agent is chosen, since there is nothing to fall back from", async () => {
