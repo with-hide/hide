@@ -957,7 +957,6 @@ fn attest_pane(
     engine: Option<&EngineHandle>,
     core: &CoreHandle,
 ) -> Result<Attestation, &'static str> {
-    use hide_host::shared_process::{Caller, caller};
     let named = if request.pane_id.is_empty() {
         Err("pane_not_connected")
     } else {
@@ -966,27 +965,24 @@ fn attest_pane(
             None => Err("pane_unavailable"),
         }
     };
-    let shell = named
-        .as_ref()
-        .ok()
-        .and_then(|attestation| match &attestation.binding {
+    hide_host::shared_process::place(
+        hide_host::shared_process::Node {
+            home: core.home(),
+            state: Some(core.state_dir()),
+            panes: || hide_kit::panes::running_panes(core.state_dir()),
+            note: |_: &Attestation, shown: &hide_kit::panes::Shown| {
+                hide_kit::panes::note_shown(core.state_dir(), &request.pane_id, shown)
+            },
+        },
+        peer,
+        request.session.as_deref(),
+        named,
+        |attestation| match &attestation.binding {
             Binding::Pane { shell_pid, .. } => Some(*shell_pid),
             _ => None,
-        });
-    let judged = caller(
-        Some(core.state_dir()),
-        core.home(),
-        peer,
-        shell,
-        request.conversation.as_deref(),
-        || hide_kit::panes::running_panes(core.state_dir()),
-    );
-    match (judged, engine) {
-        (Caller::Outside, _) => named,
-        (Caller::Nowhere, _) => Err("caller_not_in_pane"),
-        (Caller::Pane(_), None) => Err("pane_unavailable"),
-        (Caller::Pane(pane), Some(engine)) => inspect_pane(&pane, engine, core),
-    }
+        },
+        |pane| inspect_pane(&pane, engine.ok_or("pane_unavailable")?, core),
+    )
 }
 
 /// The bootstrap's attestation: a request ([`PaneRequest`]) has no authority
@@ -2837,7 +2833,7 @@ mod tests {
             one_shot: true,
             hook: None,
             install: None,
-            conversation: None,
+            session: None,
         };
         // A stale pane id with no engine used to answer pane_unavailable
         // before the fallback ran; the fallback's own answer is the proof it ran

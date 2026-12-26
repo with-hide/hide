@@ -34,9 +34,9 @@ pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
     Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
     MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, ProofReference,
-    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, SHARED_TERMINAL, Session, Shared, SignIn, Switch,
-    Systems, Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word,
-    reserved_variable, switch_effort_is_valid, valid_variable,
+    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, Shared, SignIn, Switch, Systems,
+    Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
 
@@ -357,6 +357,25 @@ impl Switch {
             },
         }
     }
+}
+
+/// The definition of the agent a program is, by the name it is known by
+/// (`hide_platform::program::name`) and, after every name, by the package
+/// its script was installed from. Both come from the definitions alone.
+pub fn run_as<'a>(
+    definitions: &'a [Definition],
+    name: &str,
+    package: Option<&str>,
+) -> Option<&'a Definition> {
+    let by = |names: fn(&Definition) -> &[String], known: &str| {
+        definitions.iter().find(|definition| {
+            names(definition)
+                .iter()
+                .any(|one| one.eq_ignore_ascii_case(known))
+        })
+    };
+    by(|definition| &definition.executables, name)
+        .or_else(|| by(|definition| &definition.packages, package?))
 }
 
 /// The definition among `definitions` that `kind` names, by its id or one of

@@ -72,12 +72,12 @@ pub fn named_by(get: impl Fn(&str) -> Option<String>) -> Option<String> {
 /// caller's. The daemon takes the word only from a caller the kernel shows
 /// under that process, and finds the pane by itself
 /// (`hide_host::shared_process`).
-pub const HIDE_CONVERSATION: &str = "HIDE_CONVERSATION";
+pub const HIDE_SESSION: &str = "HIDE_SESSION";
 
 /// The conversation this process's environment names; an empty value names
 /// none.
-pub fn conversation() -> Option<String> {
-    std::env::var(HIDE_CONVERSATION)
+pub fn session() -> Option<String> {
+    std::env::var(HIDE_SESSION)
         .ok()
         .filter(|value| !value.is_empty())
 }

@@ -500,58 +500,39 @@ pub const INTERRUPT_KEY_NAMES: [&str; 2] = ["esc", "ctrl-c"];
 
 /// An agent whose conversations all run in one background process of its
 /// account (`[shared]`), so its hooks and the commands it runs descend from
-/// that process and from no pane's shell. The files name what the agent
-/// itself records in its account's folder (`[account.paths] state`), which
-/// Hide reads to tell whose conversation a pane shows
+/// that process and from no pane's shell. What Hide puts inside the agent
+/// says, from the program in front of a pane, which conversation the pane
+/// shows, and names the conversation it asks for from the shared process
 /// (`hide_host::shared_process`, ADR 0009). An agent that leaves the table
 /// out speaks for a pane only from under that pane's shell.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Shared {
-    /// The file the process holds while it runs: JSON whose `pid` is its own.
+    /// The file the process holds while it runs, below the account's folder
+    /// (`[account.paths] state`): JSON whose `pid` is its own.
     pub process: String,
-    /// The file each terminal's client writes when it opens a conversation:
-    /// JSON with the conversation's `session_id` and the time `ts`, in
-    /// seconds since 1970. [`SHARED_TERMINAL`] stands for the terminal's
-    /// device path without its first `/` (`dev/ttys003`), each character but
-    /// a letter, a digit, `.`, `_` and `-` written `-`.
-    pub terminal: String,
-    /// [`Self::terminal`] on Windows, which has no terminal device: there the
-    /// name is the pane's, which Hide starts the pane's shell with
-    /// (`TERM_SESSION_ID`).
-    pub windows_terminal: String,
+    /// The Python module the agent's programs run (`python -m <module>`, or
+    /// code handed to `-c` that imports it), for an agent whose client and
+    /// shared process are a runtime under no name of its `executables`. A
+    /// program is taken for the agent's by one or the other, read from the
+    /// arguments the system started it with.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
-/// Where a terminal's name goes in a [`Shared`] file name.
-pub const SHARED_TERMINAL: &str = "{terminal}";
-
 fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
-    let below = |path: &str| {
-        !path.is_empty()
-            && path
-                .split('/')
-                .all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']))
-    };
-    for (key, path, names_terminal) in [
-        ("process", &shared.process, false),
-        ("terminal", &shared.terminal, true),
-        ("windows_terminal", &shared.windows_terminal, true),
-    ] {
-        if !below(path) {
-            return Err(format!(
-                "{name}: shared.{key} is a file below the account's folder"
-            ));
-        }
-        if path.matches(SHARED_TERMINAL).count() != usize::from(names_terminal) {
-            return Err(format!(
-                "{name}: shared.{key} {} {SHARED_TERMINAL}",
-                if names_terminal {
-                    "names one"
-                } else {
-                    "takes no"
-                }
-            ));
-        }
+    let part = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']);
+    if !shared.process.split('/').all(part) {
+        return Err(format!(
+            "{name}: shared.process is a file below the account's folder"
+        ));
+    }
+    if let Some(module) = &shared.module
+        && !module.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    {
+        return Err(format!("{name}: shared.module is a Python module's name"));
     }
     Ok(())
 }
@@ -2384,39 +2365,35 @@ mod tests {
     /// `[shared]` names files below the account's folder, a terminal's with
     /// the terminal in its name, and only a built-in file may set it.
     #[test]
-    fn a_shared_table_names_files_below_the_account_and_is_the_built_in_files_alone() {
+    fn a_shared_table_names_a_file_below_the_account_and_is_the_built_in_files_alone() {
         let file = |shared: &str| {
             format!(
                 "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[shared]\n{shared}"
             )
         };
-        let table = |process: &str, terminal: &str| {
-            format!(
-                "process = '{process}'\nterminal = '{terminal}'\nwindows_terminal = 'w-{{terminal}}'\n"
-            )
-        };
-        let good = table("run/server.lock", "terminals/tty-{terminal}");
-        let shared = read("x.toml", &file(&good), Origin::Builtin)
+        let good = "process = 'run/server.lock'\nmodule = 'x_cli.main'\n";
+        let shared = read("x.toml", &file(good), Origin::Builtin)
             .unwrap()
             .shared
             .unwrap();
         assert_eq!(shared.process, "run/server.lock");
+        assert!(read("x.toml", &file("process = 'x'\n"), Origin::Builtin).is_ok());
         for refused in [
-            table("", "t-{terminal}"),
-            table("/server.lock", "t-{terminal}"),
-            table("../server.lock", "t-{terminal}"),
-            table("C:\\server.lock", "t-{terminal}"),
-            table("server-{terminal}.lock", "t-{terminal}"),
-            table("server.lock", "terminals/one"),
-            "process = 'server.lock'\n".to_owned(),
+            "process = ''\n",
+            "process = '/server.lock'\n",
+            "process = '../server.lock'\n",
+            "process = 'C:\\server.lock'\n",
+            "process = 'x'\nmodule = 'x; import os'\n",
+            "process = 'x'\nmodule = ''\n",
+            "module = 'x'\n",
         ] {
             assert!(
-                read("x.toml", &file(&refused), Origin::Builtin).is_err(),
+                read("x.toml", &file(refused), Origin::Builtin).is_err(),
                 "{refused}"
             );
         }
         assert_eq!(
-            read("x.toml", &file(&good), Origin::User).unwrap_err(),
+            read("x.toml", &file(good), Origin::User).unwrap_err(),
             "x.toml: shared is for the built-in agents' files"
         );
     }
