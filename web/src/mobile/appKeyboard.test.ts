@@ -93,6 +93,14 @@ describe("a sheet opened on a field", () => {
     expect(laid().comes).toBe(false);
   });
 
+  it("still knows its keyboard after one closed before that came", () => {
+    localStorage.setItem("hide.phone.keyboard-height", "335");
+    open(280);
+    leave();
+    open(280);
+    expect(laid().keyboard).toBe("335px");
+  });
+
   it("does not jump when it stands already and its field is pressed", () => {
     localStorage.setItem("hide.phone.keyboard-height", "335");
     open(0);
@@ -134,7 +142,7 @@ describe("what the app is told goes with the keyboard", () => {
     expect(told.at(-1)).toEqual({});
     press(words, null);
     expect(told.at(-1)).toEqual({ under: 110, from: 110 });
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(500);
     expect(told.at(-1)).toEqual({});
     useUiStore.setState({ escapeLayers: [() => undefined] } as never);
     press(box);

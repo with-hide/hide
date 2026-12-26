@@ -29,6 +29,8 @@ const NO_KEYBOARD = 120;
 const FIRST_SHARE = 0.34;
 /** A keyboard that has not come by then is not coming, as where one of its own is connected to the phone. */
 const COMES_WITHIN_MS = 1000;
+/** A finger down for this long is about to hold, which opens something of its own. */
+const HOLDS_MS = LONG_PRESS_MS - 50;
 
 /** How tall the keyboard last was, on a screen of `whole`; 0 where none came. */
 function lastHeight(whole: number): number {
@@ -74,11 +76,12 @@ export function followAppKeyboard(view: Pick<Window, "innerHeight" | "addEventLi
     if (height === 0 || view.innerHeight < whole || standsAt(sheet) === 0) return;
     root.style.setProperty(KEYBOARD_HEIGHT, `${height}px`);
     root.dataset.phoneKeyboardComes = "";
-    waits = setTimeout(came, COMES_WITHIN_MS);
+    waits = setTimeout(() => { keepHeight(0); came(); }, COMES_WITHIN_MS);
   };
-  // As its field is left the keyboard still stands as tall as it was.
+  // As its field is left the keyboard still stands as tall as it was; one left before that came says nothing.
   const leave = (event: FocusEvent) => {
-    if (isWriting(event.target)) keepHeight(whole - view.innerHeight > NO_KEYBOARD ? whole - view.innerHeight : 0);
+    const height = whole - view.innerHeight;
+    if (isWriting(event.target) && height > NO_KEYBOARD) keepHeight(height);
   };
   const resize = () => {
     whole = Math.max(whole, view.innerHeight);
@@ -92,7 +95,7 @@ export function followAppKeyboard(view: Pick<Window, "innerHeight" | "addEventLi
   const nothing = () => { clearTimeout(rests); tellRiding(null); };
   const press = ({ target }: PointerEvent) => {
     clearTimeout(rests);
-    rests = setTimeout(nothing, LONG_PRESS_MS / 2);
+    rests = setTimeout(nothing, HOLDS_MS);
     requestAnimationFrame(() => tellRiding(riding(page, target, view.innerHeight < whole)));
   };
   const lift = () => clearTimeout(rests);
