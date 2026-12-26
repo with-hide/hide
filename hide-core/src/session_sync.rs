@@ -27,6 +27,11 @@ use crate::workspace;
 const SYNC_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 const REMOTE_SYNC_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const ASYNC_OPERATION_TICK_INTERVAL: Duration = Duration::from_millis(250);
+/// The room a publish that a wake asked for leaves before the next such one.
+/// Each rebuilds every pane and
+/// agent under the runtime lock, so publishes back to back leave the letter
+/// store and the commands waiting on that lock no turn until they time out.
+const PUBLISH_GAP: Duration = Duration::from_millis(100);
 const CATALOG_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 const RECONNECT_INITIAL_DELAY: Duration = Duration::from_millis(100);
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(5);
@@ -309,7 +314,8 @@ impl RepublishFlags {
 /// back, and the overlay rides the next ingest (PRD instant-pane-topology
 /// D-05, D-07), or when anything else it lays on a publish moved. Wakes that
 /// arrive before the coordinator takes the first are one publish, so a burst
-/// cannot queue publishes.
+/// cannot queue publishes, and one that follows a publish waits out
+/// `PUBLISH_GAP`.
 #[derive(Clone)]
 pub(crate) struct RepublishWaker {
     sender: Sender<CoordinatorMessage>,
