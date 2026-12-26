@@ -49,7 +49,8 @@ function SheetContent({ className, children, side = "right", onCloseAutoFocus, o
   const openedAt = useRef(0);
   useLayoutEffect(() => {
     if (open) openedAt.current = performance.now();
-  }, [open]);
+    else if (bottom && document.activeElement instanceof HTMLElement && surface.current?.contains(document.activeElement)) document.activeElement.blur();
+  }, [open, bottom]);
   return (
     <ModalSurface>
       <FromBottom.Provider value={bottom}>

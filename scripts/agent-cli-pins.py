@@ -104,7 +104,8 @@ def body(found, run_url):
         "## Not verified",
         "",
         "- The canary runs the journey on Linux and macOS and holder restart on Linux, macOS and Windows; "
-        "this pull request's `agent CLIs` lane also installs every pin on Linux and Windows.",
+        "this pull request's `agent CLIs` lane also installs every pin on Linux and Windows, and its "
+        "`agent journey fake model` lane runs the moved agents on all three.",
         "- The canary runs the fake-model journey; a real login is measured by the daily real-login journey "
         "on main after the merge.",
         "",

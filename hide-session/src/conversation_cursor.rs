@@ -340,7 +340,7 @@ impl ConversationCursor {
 
     /// The messages written to a session of Hermes's since the last read: a
     /// position is the id a message has in Hermes's database, and one taken
-    /// before Hermes took messages back starts over (`crate::hermes`).
+    /// before Hermes changed what was read starts over (`crate::hermes`).
     fn read_rows(&mut self, agent: Agent, path: &Path, budget: u64) -> Result<ParsedSession> {
         self.has_more = false;
         let (saved, from) = (self.identity, self.framer.offset());
@@ -349,11 +349,8 @@ impl ConversationCursor {
             budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES),
             SESSION_LINE_LIMIT_BYTES,
             |session| {
-                crate::hermes::Span::From(if saved == Some(session.identity()) {
-                    from
-                } else {
-                    0
-                })
+                let stands = saved.is_none_or(|saved| session.stands(&saved.incarnation(), from));
+                crate::hermes::Span::From(if stands { from } else { 0 })
             },
         )
         .map_err(|refusal| match refusal.reason() {
@@ -362,7 +359,7 @@ impl ConversationCursor {
         })?;
         let identity = page.session.identity();
         let rescan_reason = saved
-            .filter(|saved| *saved != identity)
+            .filter(|saved| !page.session.stands(&saved.incarnation(), from))
             .map(|_| crate::RescanReason::Replaced);
         let creating = match rescan_reason {
             Some(_) => Vec::new(),

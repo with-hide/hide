@@ -1,16 +1,23 @@
 # Shared parts, motion and the connection
 
-- Code: `web/src/mobile/layout.tsx`, `web/src/mobile/mobile.css`, `web/src/mobile/App.tsx`, `web/src/mobile/PageStack.tsx`, `web/src/mobile/stack.ts`, `web/src/mobile/slide.ts`, `web/src/mobile/edge.ts`, `web/src/mobile/appBack.ts`, `web/src/mobile/viewport.ts`, `web/src/mobile/keptTop.ts`, `web/src/mobile/link.ts`, `web/src/mobile/OfflineText.tsx`, `web/src/components/ui/sheet.tsx`, `web/src/components/ui/sheet-pull.ts`, `web/src/components/ui/press.ts`, `mobile/`
+- Code: `web/src/mobile/layout.tsx`, `web/src/mobile/mobile.css`, `web/src/mobile/App.tsx`, `web/src/mobile/PageStack.tsx`, `web/src/mobile/stack.ts`, `web/src/mobile/slide.ts`, `web/src/mobile/edge.ts`, `web/src/mobile/appBack.ts`, `web/src/mobile/viewport.ts`, `web/src/mobile/appKeyboard.ts`, `web/src/mobile/keptTop.ts`, `web/src/mobile/link.ts`, `web/src/mobile/OfflineText.tsx`, `web/src/components/ui/sheet.tsx`, `web/src/components/ui/sheet-pull.ts`, `web/src/components/ui/press.ts`, `mobile/`
 - Index: [phone-app.md](../phone-app.md)
 
 ## The phone app
 
 The app follows the phone's light or dark choice, draws text a quarter larger than the desktop, and keeps every control at least 44 points tall.
-The app's own background, seen for a moment behind the keyboard and before the first screen, is the page's in its default color theme, and the page's foot rises with the iPhone's keyboard on the keyboard's own curve and takes all the room at once as the keyboard leaves, its box coming out from behind it, while its head stays in place (`placeWebView` in `mobile/ios/App/HideShell/Sources/HideShell/ShellViewController.swift`).
+The app's own background, seen for a moment behind the keyboard and before the first screen, is the page's in its default color theme.
+The iPhone's keyboard and what stands over it move as one, up and down, with no gap, no overlap and no step back between them, while the head stays in place (operator, 2026-12-26):
+
+- A reply box, an agent's, a bot's, over the terminal and over a View alike, rides on the keyboard with what stands over it, and the words over them ride along while they stand at their end; while older words are read they stay where they are and the box passes over them.
+  iOS draws nothing new of a page for the first tenth of a second and more that its keyboard comes up, so the app carries a picture of them in the keyboard's own animation (`carry` in `mobile/ios/App/HideShell/Sources/HideShell/ShellViewController.swift`), and the page tells it what that is as a finger comes down (`tellRiding`).
+- A sheet opened on its field rises in one motion to its place over the keyboard, which it knows from the last one (`web/src/mobile/appKeyboard.ts`), and closed it goes down together with the keyboard; the page under it keeps its height and its bar all the while.
+- Where the press itself turns the page to something else, the keyboard leaves by itself and the page has all the room at once.
+
 In the iOS app every screen keeps clear of the notch, the home indicator and the keyboard, and the page itself does not rubber-band or zoom.
 In a browser and a Home Screen app the page is as tall as what the keyboard leaves of the screen, so the reply bar stays above it there too, and a detail read at its bottom keeps its newest line in view above the reply bar when the keyboard comes up; one scrolled up to older lines stays where it was.
 That holds however the conversation was opened, the first time, on its kept copy, at a place come back to that shows the end as well, or with words that came meanwhile, and through every step of the iPhone's keyboard: a scroll the browser made as the box changed is not the reader leaving the end, which only their own scroll or a jump to a message does (`endShown` in `web/src/components/desk/thread-view.tsx` for an agent's conversation, `useConversationFoot` for a bot's).
-In the Android app the page is as tall as its web view, which the app itself makes shorter for the keyboard: Chromium takes the keyboard off the visual viewport once more until the two agree, so a page that followed that stood with its box under the head for a frame (`followVisualViewport`, `web/src/mobile/viewport.ts`).
+In the apps the page is as tall as its web view, which the app itself makes shorter for the keyboard, and takes no height from the visual viewport: Chromium takes the keyboard off that once more until the two agree, and the iPhone tells it a frame late, which lifted a sheet twice (`followVisualViewport`, `web/src/mobile/viewport.ts`).
 While a field being written in has the keyboard, the page stays at its top whenever the browser moves it, before, with or after the keyboard's resize (Safari often pans a few hundred milliseconds after it), so every raise of the keyboard, the first or a later one, after a list scroll or on another agent, shows the header, the newest line and the reply bar above the keyboard, and the page is back in place when it goes down.
 Every screen scrolls in a box of its own rather than as the page (`data-phone-scroller`, `PageStack.tsx`), in the apps, a Home Screen app and a browser alike (operator decision 2026-12-24): a list bounces at its ends in the iOS app and keeps its place under another screen, and in return a browser's toolbar no longer folds away for a list, as it never did for a conversation.
 
@@ -22,7 +29,7 @@ A long press in the apps selects no head, tab, button, list or row and opens no 
 Every sheet from the bottom is one kind of sheet (`SheetContent side="bottom"`): it comes up over the dimmed screen in 0.44 seconds and goes the same way, showing what it held until it is gone, with a grip on its top edge and no close button; a screen reader has `닫기`.
 A finger pulls it down from anywhere on it, and let go past 30% of its height, or flung down, it closes; let go earlier it settles back (`sheet-pull.ts`).
 A list inside keeps its own scroll: a pull that starts while the list is scrolled down moves the list, and one that starts at its top moves the sheet; a field and a slider keep their own drag.
-A press on the dim, a swipe from the left edge in the apps and Android's back close it too.
+A press on the dim, a swipe from the left edge in the apps and Android's back close it too, and however it closes, the keyboard of its field starts to leave with it.
 The button that opened it has the focus again, for a keyboard and a screen reader, and wears no ring where a finger closed the sheet; a sheet closed by a key leaves the ring as before, and the next key brings it back (`useReturnFocus`, `web/src/components/ui/layer.ts`, every menu and dialog too).
 Its title, side room, room at the foot and height are the sheet's own, the same in all of them: it is as tall as what it holds, up to a finger's height under the top of the screen, then scrolls under its head, and in a browser it stands over the keyboard.
 As it goes, what is under it takes a press at once, the button that opens it again included; a sheet closed as it rises, or opened again as it goes, turns from where it stands.

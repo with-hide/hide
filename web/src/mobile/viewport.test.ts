@@ -41,11 +41,11 @@ function pageScrolls(view: Window & { scrolled: number }, to: number) {
   view.dispatchEvent(new Event("scroll"));
 }
 
-const app = vi.hoisted(() => ({ on: null as "ios" | "android" | null }));
-vi.mock("./appHost", () => ({ appPlatform: () => app.on }));
+const app = vi.hoisted(() => ({ on: false }));
+vi.mock("./appHost", () => ({ appHost: () => app.on }));
 
 afterEach(() => {
-  app.on = null;
+  app.on = false;
   document.body.replaceChildren();
 });
 
@@ -63,23 +63,17 @@ describe("the phone page's height", () => {
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
   });
 
-  it("is the web view's own in the Android app, though the visual viewport loses the keyboard twice for a moment", () => {
-    app.on = "android";
+  // The Android app's visual viewport loses the keyboard twice for a moment, and the iPhone's is told a frame after its web view.
+  it("is the web view's own in the apps, which make that shorter themselves", () => {
+    app.on = true;
     const viewport = fakeViewport(844);
-    const view = Object.assign(fakeView(viewport), { innerHeight: 844 });
     const root = document.createElement("html");
-    const stop = followVisualViewport(view, root);
-    const heights: string[] = [];
-    const now = () => heights.push(root.style.getPropertyValue(VIEWPORT_HEIGHT));
-    view.innerHeight = 508;
-    view.dispatchEvent(new Event("resize"));
-    now();
-    resize(viewport, 172);
-    now();
-    resize(viewport, 508);
-    now();
+    const stop = followVisualViewport(fakeView(viewport), root);
+    for (const height of [508, 172, 508]) {
+      resize(viewport, height);
+      expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
+    }
     stop();
-    expect(heights).toEqual(["508px", "508px", "508px"]);
   });
 
   it("keeps the page at its top when the browser moved it before the keyboard's resize", () => {

@@ -178,13 +178,14 @@ describe("what a start that names none runs (S2, S3)", () => {
     for (const kind of ["terminal", "grok", "agy"] as const) expect(effortsFor({ kind, model: null }, null)).toEqual([]);
   });
 
-  it("offers Codex's max and ultra where its model takes them, and keeps a saved one it does not take in sight", () => {
+  it("offers Codex's max, ultra and persistent where its model takes them, and keeps a saved one it does not take in sight", () => {
     const catalog = catalogFor(ai(provider("codex", {
-      models: ["gpt-6-luna", "gpt-5.6-terra"],
-      model_efforts: { "gpt-6-luna": { takes: ["low", "medium", "high", "xhigh", "max"] }, "gpt-5.6-terra": { takes: ["low", "medium", "high", "xhigh", "max", "ultra"] } },
+      models: ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.3-astra"],
+      model_efforts: { "gpt-6-luna": { takes: ["low", "medium", "high", "xhigh", "max"] }, "gpt-5.6-terra": { takes: ["low", "medium", "high", "xhigh", "max", "ultra"] }, "gpt-6.3-astra": { takes: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] } },
     })), "codex");
     expect(effortsFor({ kind: "codex", model: "gpt-6-luna" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(effortsFor({ kind: "codex", model: "gpt-5.6-terra" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect(effortsFor({ kind: "codex", model: "gpt-6.3-astra" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(effortsWithSaved({ kind: "codex", model: "gpt-6-luna", effort: "ultra" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
     expect(effortsWithSaved({ kind: "codex", model: "gpt-6-luna", effort: null }, catalog)).not.toContain("ultra");
   });

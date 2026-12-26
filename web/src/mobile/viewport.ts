@@ -1,8 +1,7 @@
-// The phone app's screen height follows what the keyboard leaves of it. The iOS app's web view shrinks by itself when the
-// keyboard shows; a browser or a Home Screen app keeps its page as tall and shrinks only the visual viewport, so the page
-// takes that height here (`--phone-viewport-height`, read by mobile.css) and a detail's reply bar and last line stay above
-// the keyboard on both. The Android app's web view is made shorter by its app as well, and Chromium takes the keyboard off its visual
-// viewport once more until the two agree, which drew the box under the head for a frame, so there the page is as tall as its window.
+// The phone app's screen height follows what the keyboard leaves of it. A browser or a Home Screen app keeps its page as tall and
+// shrinks only the visual viewport, so the page takes that height here (`--phone-viewport-height`, read by mobile.css) and a detail's
+// reply bar and last line stay above the keyboard. The apps make their web view itself shorter, so there the page is as tall as that
+// and nothing is set: a height told a frame late moved a sheet twice (`appKeyboard.ts` has what the apps need besides).
 //
 // The visual viewport also changes while a list scrolls: Safari and Chrome fold their toolbar away as the page moves and
 // bring it back as it returns. That scroll is the reader's, and only the keyboard's own move of the page is taken back.
@@ -16,7 +15,7 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import type { BoxFold } from "../components/desk/thread-asks";
-import { appPlatform } from "./appHost";
+import { appHost } from "./appHost";
 import { placeKey } from "./stack";
 import { placeOnView, usePhone } from "./store";
 
@@ -25,10 +24,8 @@ export const VIEWPORT_HEIGHT = "--phone-viewport-height";
 // The fields a phone writes in with its keyboard; a check box, a button or a range raises none.
 const WRITING = "textarea, [contenteditable]:not([contenteditable='false']), input:not([type]), input[type='text'], input[type='search'], input[type='email'], input[type='url'], input[type='tel'], input[type='password'], input[type='number']";
 
-/** Whether the keyboard is up for a field of this page: one it writes in has the focus. */
-function writing(page: Document): boolean {
-  return page.activeElement instanceof Element && page.activeElement.matches(WRITING);
-}
+/** Whether `field` is one the keyboard is up for while it has the focus. */
+export const isWriting = (field: EventTarget | null): field is HTMLElement => field instanceof HTMLElement && field.matches(WRITING);
 
 // The screen whose over-box lines the person pressed open; null while every screen's stand folded.
 let openedOn: string | null = null;
@@ -58,7 +55,7 @@ export function useOverBoxFold(): BoxFold {
 }
 
 /** Whether the field that has the keyboard is a conversation's box (`BoxFoot`); the find's, over the conversation, moves nothing under it. */
-const inBox = (field: EventTarget | null): boolean => field instanceof Element && field.matches(WRITING) && field.closest("[data-phone-box]") !== null;
+const inBox = (field: EventTarget | null): boolean => isWriting(field) && field.closest("[data-phone-box]") !== null;
 
 type View = Pick<Window, "visualViewport" | "innerHeight" | "scrollTo" | "addEventListener" | "removeEventListener">;
 
@@ -66,31 +63,29 @@ type View = Pick<Window, "visualViewport" | "innerHeight" | "scrollTo" | "addEve
 export function followVisualViewport(view: View = window, root: HTMLElement = document.documentElement): () => void {
   const viewport = view.visualViewport;
   if (!viewport) return () => {};
-  const inAndroid = appPlatform() === "android";
-  const resizes: Pick<EventTarget, "addEventListener" | "removeEventListener"> = inAndroid ? view : viewport;
-  const height = () => (inAndroid ? view.innerHeight : viewport.height);
+  const inApp = appHost();
   // With no field being written in, the page's scroll is the reader's and stays.
   const holdTop = () => {
-    if (writing(root.ownerDocument)) view.scrollTo(0, 0);
+    if (isWriting(root.ownerDocument.activeElement)) view.scrollTo(0, 0);
   };
   // Entering the box is the person going back to the words, by a press or by a question's `답하기`.
   const enter = () => {
     if (inBox(root.ownerDocument.activeElement)) foldOverBox();
   };
   const follow = () => {
-    root.style.setProperty(VIEWPORT_HEIGHT, `${height()}px`);
+    if (!inApp) root.style.setProperty(VIEWPORT_HEIGHT, `${viewport.height}px`);
     holdTop();
   };
   follow();
   root.ownerDocument.addEventListener("focusin", enter);
-  resizes.addEventListener("resize", follow);
+  viewport.addEventListener("resize", follow);
   // Safari pans the visual viewport without scrolling the page, and Chrome scrolls the page: each says so on its own target.
   viewport.addEventListener("scroll", holdTop);
   view.addEventListener("scroll", holdTop);
   return () => {
     root.ownerDocument.removeEventListener("focusin", enter);
     foldOverBox();
-    resizes.removeEventListener("resize", follow);
+    viewport.removeEventListener("resize", follow);
     viewport.removeEventListener("scroll", holdTop);
     view.removeEventListener("scroll", holdTop);
     root.style.removeProperty(VIEWPORT_HEIGHT);

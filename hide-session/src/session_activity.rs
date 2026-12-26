@@ -46,7 +46,7 @@ pub struct SessionActivity {
     pub modified_at_unix_ms: u64,
     /// How far the session reaches, in its maker's unit: a session file's
     /// length, the size of Cursor's store, the id after the newest message of
-    /// Hermes's.
+    /// Hermes's and one for each change it made to a message before.
     pub bytes: u64,
     /// A mark that moves on each write to the conversation and on nothing
     /// else, compared only for equality. It is made from the conversation's
