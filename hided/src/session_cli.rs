@@ -12,7 +12,7 @@ use hide_core::links::session_command::SessionCommand;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-pub const USAGE: &str = "hide session list [--since <n>m|h|d] [--limit <n>] [--json]\nhide session show <id> [--json]\nhide session read <id> --request <n> | --from <n> [--events <n>] [--json]\nhide session rename <id> (<name> | --clear) [--json]\nhide session fold-ask <id> --reason <text> [--json]";
+pub const USAGE: &str = "hide session list [--since <n>m|h|d] [--limit <n>] [--json]\nhide session show <id> [--json]\nhide session read <id> --request <n> | --from <n> | --at <unix ms> [--events <n>] [--json]\nhide session rename <id> (<name> | --clear) [--json]\nhide session fold-ask <id> --reason <text> [--json]";
 
 /// The most a record's text takes; past it the oldest flows fold (D-12).
 pub const RECORD_TEXT_BYTES: usize = 64 * 1024;
@@ -33,7 +33,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         match arg.as_str() {
             "--json" if !json => json = true,
             "--clear" if !clear && verb == "rename" => clear = true,
-            name @ ("--since" | "--limit" | "--request" | "--from" | "--events") => {
+            name @ ("--since" | "--limit" | "--request" | "--from" | "--at" | "--events") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
@@ -73,15 +73,23 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             id: (*id).to_owned(),
             name: String::new(),
         },
-        ("read", [id]) if allowed(&["--request", "--from", "--events"]) => {
-            let (request, from) = (number("--request")?, number("--from")?);
-            if request.is_some() == from.is_some() {
+        ("read", [id]) if allowed(&["--request", "--from", "--at", "--events"]) => {
+            if ["--request", "--from", "--at"]
+                .into_iter()
+                .filter(|name| option(name).is_some())
+                .count()
+                != 1
+            {
                 return Err(USAGE.to_owned());
             }
+            let at_unix_ms = option("--at")
+                .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
+                .transpose()?;
             SessionCommand::Read {
                 id: (*id).to_owned(),
-                request,
-                from,
+                request: number("--request")?,
+                from: number("--from")?,
+                at_unix_ms,
                 events: number("--events")?,
             }
         }
@@ -686,7 +694,20 @@ mod tests {
                 id: "abc".into(),
                 request: Some(3),
                 from: None,
+                at_unix_ms: None,
                 events: Some(8),
+            }
+        );
+        assert_eq!(
+            parsed(&["read", "abc", "--at", "1797055469653"])
+                .unwrap()
+                .command,
+            SessionCommand::Read {
+                id: "abc".into(),
+                request: None,
+                from: None,
+                at_unix_ms: Some(1_797_055_469_653),
+                events: None,
             }
         );
     }
@@ -696,6 +717,8 @@ mod tests {
         for words in [
             &["read", "abc"][..],
             &["read", "abc", "--request", "1", "--from", "2"],
+            &["read", "abc", "--at", "1", "--from", "2"],
+            &["read", "abc", "--at", "yesterday"],
             &["show", "abc", "--limit", "3"],
             &["list", "--since", "7w"],
             &["list", "--since", "7일"],

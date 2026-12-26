@@ -49,7 +49,8 @@
     },
     "letter": "bell",
     "busy_letter": [
-      "bell"
+      "bell",
+      "bell_hook"
     ],
     "scenes": [
       {
@@ -324,7 +325,8 @@
     },
     "letter": "bell",
     "busy_letter": [
-      "bell"
+      "bell",
+      "bell_hook"
     ],
     "scenes": [
       {
@@ -1417,7 +1419,8 @@
     },
     "letter": "bell",
     "busy_letter": [
-      "bell"
+      "bell",
+      "bell_hook"
     ],
     "scenes": [
       {

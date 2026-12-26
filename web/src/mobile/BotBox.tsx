@@ -254,6 +254,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           trail={dictation ? <DictateButton dictation={dictation} /> : undefined}
           sendPlace={dictation?.talks && !says && !stuck && !away && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{
+            onFocus: dictation?.warm,
             "aria-label": label,
             "aria-invalid": tooLong || undefined,
             "data-phone-bot-input": key,

@@ -28,6 +28,7 @@ mod bots;
 pub mod calls;
 pub mod command;
 pub mod conversation;
+pub mod dictation;
 pub mod direct;
 pub mod html_look;
 pub mod look_budget;
@@ -629,6 +630,9 @@ pub struct Config {
     /// The store a phone's attached files are uploaded into: the desktop's
     /// uploads' own, with its caps, eviction and release (`uploads.rs`).
     pub attachments: Arc<crate::attachments::Attachments>,
+    /// The engine this computer's windows dictate with, which a phone's
+    /// sound goes to too (`dictation.rs`).
+    pub voice: Arc<crate::voice::Dictation>,
     /// The desktop windows' keyed Hide Bot sends, which a phone's send with
     /// files runs under too (`desk_thread_call::phone_send`), so the same
     /// post is made once whichever screen sent it.
@@ -3097,6 +3101,11 @@ impl Mobile {
         &self.config.attachments
     }
 
+    /// A phone connection's dictation, whose session ends with it.
+    pub fn dictation(&self) -> crate::voice::Connection {
+        self.config.voice.connection()
+    }
+
     pub fn page_stills(&self) -> &crate::page_stills::PageStills {
         &self.config.page_stills
     }
@@ -3965,6 +3974,7 @@ pub(super) fn test_mobile_from(
         attachments: Arc::new(crate::attachments::Attachments::new(
             &directory.join("state"),
         )),
+        voice: crate::voice::Dictation::new(directory, None, Box::new(|| ())),
         desk_calls: Arc::default(),
         desk_talk: Arc::default(),
         page_stills: Arc::new(crate::page_stills::PageStills::new(

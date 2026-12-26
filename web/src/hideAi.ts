@@ -3,7 +3,7 @@
 // first-run choice makes Hide AI use. The core decides who may be chosen
 // (`AiProvider.selectable`); this module only reads its answer, so the screen
 // never offers a change the core would refuse.
-import { profileCatalog, type ModelCatalog } from "./agentPicker";
+import { listsUnread, profileCatalog, type ModelCatalog } from "./agentPicker";
 import { listedProfiles } from "./agentProfiles";
 import type { AiProvider, BackgroundAi, Device, KitAgent, MachineAgentProfiles } from "./snapshot";
 
@@ -86,7 +86,7 @@ export function profileListsOf(devices: readonly Device[] | undefined): ProfileL
 /** The agent's own list on a row's machine, which a profile's failed read falls back to (B9). */
 function rowCatalog(row: AiProvider): ModelCatalog {
   if (row.models.length > 0) return { state: "ready", models: row.models, ...(row.model_labels ? { labels: row.model_labels } : {}) };
-  return row.state === "unread" ? { state: "loading" } : { state: "unavailable", reason: row.models_unavailable_reason };
+  return listsUnread(row) ? { state: "loading" } : { state: "unavailable", reason: row.models_unavailable_reason };
 }
 
 function builtIn(row: AiProvider): AiItem {

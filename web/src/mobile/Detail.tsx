@@ -621,6 +621,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           trail={dictation && !ended ? <DictateButton dictation={dictation} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
+            onFocus: dictation?.warm,
             "aria-label": t("mobile.reply"),
             "aria-invalid": tooLong || undefined,
             "data-phone-reply": "true",

@@ -46,6 +46,7 @@ pub mod runtime;
 #[path = "../../hide-platform/tests/it/stand_ins.rs"]
 mod stand_ins;
 pub mod state_folder;
+pub mod turn_letters;
 
 pub use counters::PaneCounters;
 pub use diagnosis::{

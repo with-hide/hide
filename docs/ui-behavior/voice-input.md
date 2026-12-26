@@ -1,7 +1,7 @@
 # Dictation and talk mode in a message box
 
 - Code: `web/src/voice/`, `web/src/components/desk/voice-parts.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/thread-panel.tsx`, `web/src/components/desk/caret-line.ts`, `web/src/DeskTalk.tsx`, `web/src/talkSend.ts`, `web/src/ask/AskApp.tsx`, `web/src/ask/ask.ts`, `web/src/mobile/botDesk.ts`, `web/src/actions.ts`, `web/src/ws.ts`, `web/src/shortcuts.ts`, `web/src/host.ts`, `web/src/hostAsk.ts`, `web/src/remoteView.ts`, `web/src/i18n/resources/voice.ts`, `web/src/gallery/voiceScene.ts`, `desktop/native/live-speech/`, `desktop/scripts/macos-helpers.mjs`, `desktop/src/main/liveSpeech.ts`, `desktop/src/preload/liveSpeech.ts`, `desktop/src/main/pagePermissions.ts`, `desktop/src/main/host.ts`, `desktop/src/main/ask/askHost.ts`, `desktop/src/main/remoteScreens.ts`, `desktop/scripts/package.mjs`, `contracts/app-identity.json`
-- On the phone: `web/src/voice/onDevice.ts`, `web/src/mobile/appSpeech.ts`, `web/src/mobile/appBridge.ts` (`speech`), `web/src/mobile/Dictation.tsx`, `web/src/mobile/BotBox.tsx`, `web/src/mobile/BotTalk.tsx`, `web/src/mobile/Detail.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/botThreads.ts` (`talkBot`), `mobile/ios/App/HideShell/Sources/HideShell/HideSpeechPlugin.swift`, `mobile/android/app/src/main/java/me/grab/hide/android/HideSpeechPlugin.java`, `mobile/ios/App/App/Info.plist` and its `InfoPlist.strings`, `mobile/android/app/src/main/AndroidManifest.xml`, `hided/src/mobile/bots.rs` (`Send::spoken`), `hided/src/mobile/phone.rs` (the hello's `spoken`)
+- On the phone: `web/src/voice/onDevice.ts`, `web/src/mobile/computerVoice.ts`, `hided/src/mobile/dictation.rs`, `web/src/mobile/appSpeech.ts`, `web/src/mobile/appBridge.ts` (`speech`), `web/src/mobile/Dictation.tsx`, `web/src/mobile/BotBox.tsx`, `web/src/mobile/BotTalk.tsx`, `web/src/mobile/Detail.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/botThreads.ts` (`talkBot`), `mobile/ios/App/HideShell/Sources/HideShell/HideSpeechPlugin.swift`, `mobile/ios/App/HideShell/Sources/HideShell/LongDictation.swift`, `mobile/ios/App/HideShell/Sources/HideShell/SoundChunks.swift`, `mobile/android/app/src/main/java/me/grab/hide/android/HideSpeechPlugin.java`, `mobile/android/app/src/main/java/me/grab/hide/android/PhoneSound.java`, `mobile/ios/App/App/Info.plist` and its `InfoPlist.strings`, `mobile/android/app/src/main/AndroidManifest.xml`, `hided/src/mobile/bots.rs` (`Send::spoken`), `hided/src/mobile/phone.rs` (the hello's `spoken`)
 - Talk mode's post mark: `hide-core/src/model/desk.rs` (`DeskItem::User::spoken`, `DeskThreadSend::spoken`, `DeskSnapshot::spoken_posts`), `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 - Engine: `hide-voice/`, `hided/src/voice.rs`, the wire in `contracts/hided-ws.schema.json` (`voice`), and [ADR 0069](../adr/0069-dictation-on-this-machine.md)
@@ -9,10 +9,10 @@
 ## What it does
 
 A person speaks into the message box and the box fills with the words; sending stays theirs.
-The bot room's box, a Hide Bot thread's box, a session's conversation box, beside Desk and over its pane alike, and the small window of Hide & Peek dictate, all through the one `DeskComposer` with a dictation key (`voice`), and so do the phone app's boxes, with the phone's own recognizer ([On the phone](#on-the-phone)).
+The bot room's box, a Hide Bot thread's box, a session's conversation box, beside Desk and over its pane alike, and the small window of Hide & Peek dictate, all through the one `DeskComposer` with a dictation key (`voice`), and so do the phone app's boxes, with the phone's own recognizer and the open computer's engine ([On the phone](#on-the-phone)).
 A terminal takes keys, not dictated words, on the desktop and the phone alike.
 The sound goes to the Hide that serves the window, which turns it into text on that computer and keeps none of it ([ADR 0069](../adr/0069-dictation-on-this-machine.md)): another machine's screen in the desktop window dictates on the machine whose window has the microphone, and the words go where the box sends.
-The usage statistics count the first use of a UTC day that produced text as `hide_feature_used:voice`, never the words: the daemon tells the core when a session's words came out (`hided/src/voice.rs`, `Dictation::used`), and the core counts a spoken message as it lands (`desk_thread_send`), which covers the phone's talk mode; a dictation on the phone happens there alone, so the computer counts none.
+The usage statistics count the first use of a UTC day that produced text as `hide_feature_used:voice`, never the words: the daemon tells the core when a session's words came out (`hided/src/voice.rs`, `Dictation::used`), and the core counts a spoken message as it lands (`desk_thread_send`), which covers the phone's talk mode; a dictation on the phone counts where the computer's words came out.
 
 ## The button and the chord
 
@@ -162,15 +162,38 @@ Talk rides dictation's one controller and the engine's one session per machine (
 ## On the phone
 
 The iOS and the Android app dictate in a bot's boxes, an agent's reply field over its conversation and its Views, and the start sheet, and talk in a bot's boxes, its conversation's and a thread's, with the phone's own speech recognition and the phone's own voice (approved mockup section 4, operator 2026-12-18; an agent's boxes, operator 2026-12-24).
-No sound leaves the phone for the computer: the recognizer hands the page words, which fill the box or go as an ordinary message.
+A dictation is heard twice (operator, 2026-12-26): the phone's recognizer writes the words while the person speaks, and the open computer's engine, the one its windows dictate with, hears the same sound and writes the words that go in the box ([Who writes the words](#who-writes-the-words)).
+The sound goes only to the person's own computer, inside the phone's encrypted session, and the computer drops it once it is text; a talk's sound stays with the phone's recognizer, whose words go as an ordinary message.
 The hosted site in a phone's browser, and an app built before this, draw no 🎤, since only the app has the recognizer (`appSpeechAvailable`, the `HideSpeech` plugin); a card's answer, a new thread started from a message, an agent's reply and the start sheet do not talk, as on the computer.
+
+### Who writes the words
+
+| | While speaking | In the box after ✓ |
+| --- | --- | --- |
+| The computer hears | the phone's words | the computer's, or the phone's when the computer's are not there 1.5 seconds after ✓ |
+| The computer is off, too old, busy with another dictation or has no model | the phone's words | the phone's words |
+| The phone's recognizer cannot run (refused, no such language, no speech data) or cannot share the microphone | the computer's phrases, each after its pause | the computer's words, waited for up to 15 seconds |
+
+The page asks the computer at the press, holds the sound until it answers, and sends it a quarter of a second at a time (`computerVoice.ts`; the frames and their pace are in [sessions.md, The sound a phone dictates](../relay-protocol/sessions.md#the-sound-a-phone-dictates)), so little is left to send at ✓.
+A box that takes the keyboard has the computer load its model (`voice_model_warm`).
+The computer is offered the sound only when its `hello` says `dictation: true`.
+A computer that refuses, is late or goes away changes nothing on the screen while the phone has words of its own; where it was the only one hearing, what it heard fills the box and the line says the last words were not turned into text.
+A phone never downloads the computer's model: the first press of 🎤 on that computer does.
+Over an LTE link a recording's last words came back 0.6 to 1.3 seconds after its end, 0.12 of it the road (operator's iPhone through the relay, 2026-12-26), which is where the 1.5 seconds come from.
+
+On an iPhone one microphone tap feeds both.
+From iOS 26 its words come from the system's newer recognition (`LongDictation`, `SpeechAnalyzer`), one run however long the dictation, whose settled sentences never change again.
+Apple's older recognizer starts its text over after a pause and so keeps only what was said after the last one (reproduced on macOS 15 with a three-sentence recording, 2026-12-26); it writes the words on an iPhone before iOS 26, in a talk, and until the newer model for the language is on the phone.
+The app asks the system for that model at a dictation that finds it missing, and only on a network that is not metered; the system keeps it for every app.
+The newer recognition writes a little behind the speech (its first word at about 1.2 seconds on a Mac, the older one's at 0.6 to 0.8) and settles its last words within 0.1 seconds of the end.
+On Android the phone's own recognizer reads a sound the app gives it from Android 13, so there the app holds the microphone (`PhoneSound`) and both hear it; before that, and where only the phone's recognition service can write the language, the recognizer holds the microphone, so the computer hears alone once it took the session within a second, and otherwise the phone does.
 
 ### The plugin
 
-`HideSpeech` is the apps' own plugin, Swift in `HideShell` and Java in the Android app, with the same calls on both: `start` (asks for the permissions on the first press, then listens in the page's language), `stop` (answers the last words), `cancel`, `speak` and `stopSpeaking` (the phone's voice, one sentence at a time) and `voices`; it sends `heard` (the session's whole transcript each time the recognizer revises it), `level` (the loudness, ten times a second), and `ended` (the session stopped by itself, with why and what it heard).
+`HideSpeech` is the apps' own plugin, Swift in `HideShell` and Java in the Android app, with the same calls on both: `abilities` (whether one microphone feeds the phone's recognizer and the computer at once), `start` (asks for the permissions on the first press, then listens in the page's language, for the phone, the computer or both, `hears`), `stop` (answers the last words), `cancel`, `speak` and `stopSpeaking` (the phone's voice, one sentence at a time) and `voices`; it sends `heard` (the session's whole transcript each time the recognizer revises it), `level` (the loudness, ten times a second), `sound` (the microphone's sound while the computer hears, the last one marked), `wordless` (the recognizer gave up and the computer hears on), and `ended` (the session stopped by itself, with why and what it heard).
 It is a local plugin and not an established one, for two reasons: the apps link no npm plugin and expose a fixed list of plugins to the page ([ADR 0060](../adr/0060-ios-app-host.md), [ADR 0061](../adr/0061-android-app-host.md), `mobile/scripts/check-versions.mjs`), and the established pair (`@capacitor-community/speech-recognition` with `@capacitor-community/text-to-speech`) cannot share iOS's one audio session: the voice plugin sets only the `ambient` or `playback` category, which cuts the microphone talk mode keeps open while it reads.
-One plugin owns both sides: on iOS one `playAndRecord` session (`defaultToSpeaker`), `SFSpeechRecognizer` with partial results and `AVSpeechSynthesizer`; on Android `SpeechRecognizer` with partial results and `TextToSpeech`, since Android's web view has no `speechSynthesis`.
-The recognizer ends a run by itself at a pause (Android) or at its own limit (iOS); the plugin starts the next run at once and keeps what the last one wrote, so a session lasts until the page ends it (`SpeechRuns`, one per system, each with its unit tests). Some Android recognizers sound a short tone as a run starts.
+One plugin owns both sides: on iOS one `playAndRecord` session (`defaultToSpeaker`), `SpeechAnalyzer` or `SFSpeechRecognizer` ([Who writes the words](#who-writes-the-words)) and `AVSpeechSynthesizer`; on Android `SpeechRecognizer` with partial results and `TextToSpeech`, since Android's web view has no `speechSynthesis`.
+The recognizer ends a run by itself at its own limit (iOS) or, where it holds the microphone, at a pause (Android); the plugin starts the next run at once and keeps what the last one wrote, so a session lasts until the page ends it (`SpeechRuns`, one per system, each with its unit tests). From Android 13 a dictation's run reads the app's own sound as one segmented session, so a pause ends neither the run nor a word; before that some recognizers sound a short tone as a run starts.
 Five runs in a row that end within a second with nothing written end the session (`failed`, said in the log) rather than spin, and an Android recognizer still busy with the last run (`ERROR_RECOGNIZER_BUSY`, `ERROR_CLIENT`) gets one more try 0.3 seconds later.
 A headset or AirPods coming or going mid-session stops iOS's audio engine by itself, so the session ends as an interruption does; each session has its own engine.
 Once nothing listens or reads, iOS's audio session is released and its category goes back to the app's default; Android's voice is read as an assistant's speech with transient audio focus, so music is lowered under it; only a lasting loss of the audio stops it, since talk's own recognizer takes the audio for a moment at each run while it listens over the reading, and a call ends talk through the app's pause. Its service is bound only on the first reading.
@@ -181,9 +204,9 @@ In the page the plugin takes the engine's place in the one voice controller (`se
 
 🎤 stands in the box after the field and before send, a round touch target; it presses as on the computer.
 The start sheet's words stay bare: the words heard stand in their place, the listening row in the line's under them, and the files attached stay between.
-The first press asks the system's own questions, and nothing is downloaded: iOS asks for the microphone, then for speech recognition, each with the app's sentence (`NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, in English and Korean, the languages the app ships); Android asks for the microphone (`RECORD_AUDIO`).
+The first press asks the system's own questions: iOS asks for the microphone, then for speech recognition, each with the app's sentence (`NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, in English and Korean, the languages the app ships); Android asks for the microphone (`RECORD_AUDIO`), and, after a dictation whose language had no speech data on the phone, its system offers that data once.
 While it listens the box shows the words as the phone writes them, word by word, the last word muted while the phone may still correct it (`VoiceWords`, the session's `tentative`), and under them ✕, the lime dot, the waveform, the time and a round lime ✓ (`VoiceBar size="phone"`).
-✓, or 🎤 again, waits up to three seconds for the last words and puts them after what the box held, with a space between, unsent; ✕ ends it with nothing put in. The two-minute cap and its line are the computer's.
+✓, or 🎤 again, waits for the last words ([Who writes the words](#who-writes-the-words); up to three seconds for the phone's own) and puts them after what the box held, with a space between, unsent; ✕ ends it with nothing put in. The two-minute cap and its line are the computer's.
 The app leaving the screen, the screen locking or a call taking the audio ends it as the window hidden does on the computer: what was heard goes into the box at once, unsent.
 
 ### Talk mode
@@ -210,10 +233,10 @@ The line takes the place the box's notice takes, as on the computer, a warning i
 - Speech recognition refused (iOS): `Hide의 음성 인식이 꺼져 있어요. 설정 › Hide에서 음성 인식을 켜 주세요.`
 - No recognizer for the language on this phone, none at all, or one that failed before it wrote a first word: `이 폰은 이 언어의 말을 글자로 바꾸지 못해요.`
 - A recognizer that needs the network and has none: `이 폰의 받아쓰기는 인터넷이 필요해요. 연결한 뒤 다시 눌러 주세요.`
-- Only telling, in the muted colour, while it listens and after a session that left the phone (`left_device`), on the talk sheet too, which covers the box: a phone whose recognition does not run on the phone, `이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요. 컴퓨터로는 글자만 가요.` (Android: `폰의 음성 인식 서비스가`).
+- Only telling, in the muted colour, while it listens and after a session that left the phone (`left_device`), on the talk sheet too, which covers the box: a phone whose recognition does not run on the phone, `이 iPhone은 기기 안에서 받아쓰지 못해서 Apple 음성 인식이 소리를 들어요.` (Android: `폰의 음성 인식 서비스가`).
 
 Where the sound goes, plainly: the plugin asks for recognition on the phone (`requiresOnDeviceRecognition` on an iPhone that supports it for the language, Android 12's on-device recognizer where the phone has one).
-Where the phone cannot, Apple's speech recognition (iOS) or the phone's recognition service, often Google's (Android), hears the sound over the network, and the line above says so from the start of the session; the computer never hears it either way.
+Where the phone cannot, Apple's speech recognition (iOS) or the phone's recognition service, often Google's (Android), hears the sound over the network, and the line above says so from the start of the session.
 A session never moves off the phone while the person speaks: when the phone's own recognition fails before it wrote a first word, the session ends (`left_device`) and says so, and that language goes to the system's service from the next press on, for as long as the app runs.
 A failure the person cannot act on goes to the log only (`voice: phone ...`).
 

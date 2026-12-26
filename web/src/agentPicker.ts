@@ -85,6 +85,9 @@ const ready = (listed: Listed): Extract<ModelCatalog, { state: "ready" }> => ({
 
 const listedOf = (row: Pick<AiProvider, ListFields>): Listed => ({ models: row.models, labels: row.model_labels, runs: row.model_runs, runsDefault: row.cli_default_model, efforts: row.model_efforts });
 
+/** Whether the core has not read this row's lists yet, which it does by itself, whatever the row says of the sign-in. */
+export const listsUnread = (row: { state: string; models_unavailable_reason?: string | null }) => row.state === "unread" || row.models_unavailable_reason === "not_observed";
+
 /** A list offered in another's place: its models by their names, with nothing of what a start that names none runs there. */
 const unsaid = ({ models, labels, runs }: Listed) => ready({ models, labels, runs });
 
@@ -118,7 +121,7 @@ export function catalogFor(ai: { providers: readonly AgentLists[] } | undefined,
   }
   const last = kept?.get(kind);
   if (last) return ready(last);
-  if (!ai || provider?.state === "unread") return { state: "loading" };
+  if (!ai || (provider && listsUnread(provider))) return { state: "loading" };
   if (!provider) return { state: "unavailable", reason: null };
   return { state: "unavailable", reason: provider.models_unavailable_reason ?? provider.message ?? null };
 }
@@ -134,8 +137,8 @@ export function profileCatalog(provider: Pick<AgentLists, "profile_models"> | un
   if (own && own.models.length > 0) return ready(listedOf(own));
   // Its read at this version failed: the agent's own list stands in, and the reason is in the log.
   if (own) return agentList.state === "ready" ? { ...unsaid(agentList), fromDefault: true } : agentList;
-  // Not read at this version yet: the core reads every startable profile while a screen observes the lists,
-  // unless the agent itself cannot answer.
+  // Not read at this version yet: the core reads every startable profile once by itself, unless the agent itself
+  // cannot answer.
   return agentList.state === "unavailable" ? agentList : { state: "loading" };
 }
 

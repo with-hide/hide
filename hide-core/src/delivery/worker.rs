@@ -1361,6 +1361,7 @@ fn apply(
             point:
                 point @ (hide_node_link::panes::PullPoint::Tool
                 | hide_node_link::panes::PullPoint::TurnEnd),
+            prompt_digest,
             ..
         } => {
             let observed = target.as_ref().ok_or("agent_pane_required")?;
@@ -1377,6 +1378,7 @@ fn apply(
                 ledger,
                 actor,
                 *point,
+                prompt_digest.as_deref(),
                 working_since,
                 asking,
                 now,
@@ -1386,7 +1388,7 @@ fn apply(
             // The handover is counted before the answer leaves, so a receipt
             // that never comes cannot make the same letter ride every tool;
             // the count moves nothing on screen.
-            mailbox::record_tool_handover(ledger, &intake, now);
+            mailbox::record_tool_handover(ledger, actor, prompt_digest.as_deref(), &intake, now);
             return Ok((json!(intake), false));
         }
         command => mailbox::apply_in(
