@@ -201,7 +201,7 @@ impl MemoryStore {
         let before = human_sources(&transaction, &id, revision)?;
         for letter in &verdicts.letters {
             transaction.execute(
-                "UPDATE memory_sources SET human=0 WHERE item_id=?1 AND provider=?2 AND session_id=?3 AND event_offset=?4 AND content_hash=?5",
+                "UPDATE memory_sources SET human=0,quote=NULL WHERE item_id=?1 AND provider=?2 AND session_id=?3 AND event_offset=?4 AND content_hash=?5",
                 params![id, letter.provider, letter.session_id, letter.event_offset, letter.content_hash],
             )?;
         }
@@ -450,6 +450,10 @@ mod tests {
             .unwrap();
         let (_, sources) = store.rechecks_to_read("p").unwrap().remove(0);
         assert_eq!(sources.len(), 1);
+        store
+            .connection
+            .execute("UPDATE memory_sources SET quote='Lint first'", [])
+            .unwrap();
         let outcome = store
             .settle_recheck_sources(
                 "p",
@@ -476,6 +480,8 @@ mod tests {
             human, 0,
             "the letter no longer stands as the operator's words"
         );
+        let id = id_of(&store, number);
+        assert_eq!(store.detail("p", &id).unwrap().sources[0].quote, None);
     }
 
     #[test]
