@@ -579,6 +579,7 @@ class Guarding(Case):
         self.assertEqual(self.calls("tool"), [])
         self.assertTrue(asked("terminal", opening))
         self.assertTrue(asked("process_manage", {"action": "submit", "data": "open report.html"}))
+        self.assertFalse(asked("execute_code", {"code": "open('report.html')"}), "no text of code is refused as an opener")
         for command, opens in {
             "OPEN a.HTML": True,
             "ii shot.png": True,
