@@ -86,7 +86,7 @@ The plan has no way for a pull request to ask for lanes by name, since every lan
 - `web unit` runs the web and desktop unit suites in three shards, the desktop one in the first.
   One runner can be two to three times slower than another: over seven runs on 2026-12-26 the first of two shards took 265 to 477 s of its step's 600, and run 51976029692 was stopped there with no test failing.
   No one file is the cause: about half the time is tests and the rest is each file reading its modules and its page, so fewer files a shard is what shortens it.
-  `web/e2e/unit-sequencer.ts` deals them by size, the largest left to the shard with the least so far, because vitest's own dealing, equal numbers by the hash of the path, put the three slowest in one shard: it took 319 to 341 s and the others 167 to 242 (run 51985578657).
+  `web/e2e/unit-sequencer.ts` deals them by size, the largest left to the shard with the least so far, because vitest's own dealing, equal numbers by the hash of the path, put the three slowest in one shard: it took 319 to 341 s and the others 167 to 242 (run 51985578657), against 146 to 271 for all nine dealt by size (run 51989201372).
   A fourth worker on the four processors is no way out: on one runner it saved at most 5 % and ran 16 tests of one file into failure (run 51981468575).
   The relay WebAssembly is built in a step of its own, since its 41 to 77 s are no part of the suite.
 
