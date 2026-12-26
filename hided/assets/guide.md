@@ -320,7 +320,7 @@ hide memory search <words> | show <card> | add <text> | stale <card> <reason>
 ```
 hide session list [--since <n>m|h|d] [--limit <n>] [--json]
 hide session show <id> [--json]
-hide session read <id> --request <n> | --from <n> [--events <n>] [--json]
+hide session read <id> --request <n> | --from <n> | --at <unix ms> [--events <n>] [--json]
 hide session rename <id> (<name> | --clear) [--json]
 hide session fold-ask <id> --reason <text> [--json]
 hide thread list [--limit <n>] [--json]
