@@ -144,6 +144,7 @@ From there it takes the way every profile takes: its folder's variable and progr
 The node makes that profile from the machine's own `~/.hide/agents` each time it answers for profiles (`copies` in `hide-host/src/profiles.rs`) and writes it nowhere, so it cannot fall behind the file: its `version` is a digest of what it says, and a start whose file was edited while it started is refused as any changed profile's is.
 Its id names the copy (`ProfileId::of_copy`, `file-<id>`; one the operator adds is `p-…`), which is how every reader tells it: the core lists it under the copy's kind, never among the copied agent's profiles, their defaults, a project's choice, Hide AI's order, Settings › Agents or a settings copy.
 A start of the copy names that profile whatever else it names, and a profile that is a copy's starts the copy, so a session the lists show as the copied agent's comes back as the copy it ran in (`launch::Request::new`).
+It has no permission to choose in Settings › Agents, so it starts asking, as an agent a definition file adds does (`agent_permission::of`).
 It is the account's before any profile an operator keeps in the same folder (`ProfilesSnapshot::in_account`), such as a profile made for the same program before its file.
 
 Its hook and skills are put in by the copy's own program and folder, whatever the copied agent's switch, presence and version say ([Profile accounts](../agent-hooks/installing.md#profile-accounts)).
