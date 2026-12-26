@@ -57,6 +57,7 @@ mod relink;
 mod renewal;
 mod rules_recovery;
 mod transport_ownership;
+mod watch_lost;
 
 /// The variables the `node` role reads.
 const NODE_HOME: &str = "HIDE_HOLDER_TEST_NODE_HOME";

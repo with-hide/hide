@@ -400,8 +400,9 @@ pub const UNSUPPORTED_HOLDER: &str = "unsupported_holder";
 /// Every rule set for the pane's agent needs a newer evaluator than its
 /// holder has.
 pub const NO_RULES_FOR_HOLDER: &str = "no_rules_for_holder";
-/// The pane's facts are no longer followed: its watch ended some other way
-/// than with the pane (another watch took it, or the connection broke).
+/// The pane's facts are not followed now: its watch ended some other way than
+/// with the pane (another watch took it, or the connection broke, after which
+/// its node opens it again a few times).
 pub const WATCH_LOST: &str = "watch_lost";
 
 /// One agent's screen rule sets for a pane, highest priority first (the
