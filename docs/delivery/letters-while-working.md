@@ -1,6 +1,6 @@
 # Delivering letters to a working agent
 
-- Code: `hide-core/src/delivery/doorbell.rs`, `hide-core/src/delivery/worker.rs`, `hide-core/src/delivery/mailbox.rs`, `hide-core/src/delivery/ledger.rs`, `hide-agent-hooks/src/owed.rs`, `hide-agent-hooks/src/delivery.rs`, `hide-node/src/terminal/input.rs`
+- Code: `hide-core/src/delivery/doorbell.rs`, `hide-core/src/delivery/worker.rs`, `hide-core/src/delivery/mailbox.rs`, `hide-core/src/delivery/ledger.rs`, `hide-agent-hooks/src/turn_letters.rs`, `hide-agent-hooks/src/owed.rs`, `hide-agent-hooks/src/delivery.rs`, `hide-node/src/terminal/input.rs`
 - Index: [delivery.md](../delivery.md)
 
 ## Letters while the agent works
@@ -148,17 +148,26 @@ When the mission goes on with the operator's words, those are typed into the Con
 
 ### A letter its prompt hook could not ask for
 
-A bell is typed so that the turn it opens brings the letter, and Claude Code's and Codex's prompt hook is where that happens, within the 1.85 s a prompt may wait for it.
+A bell is typed so that the turn it opens brings the letter, and the agent's prompt hook asks for it as that turn begins, within the 1.85 s Claude Code's and Codex's prompt may wait and a budget of the same order elsewhere.
 On a loaded machine that time can run out before the core answers: the agent has taken the bell, its turn runs, and the letter is not in it.
 Typing the bell a second time was the only way the letter had left: in the real-login journey of 2026-12-24, run while the same Mac built other work, both letters to Claude Code went that way, one asked for 1.9 s after its bell and one never, and a bell on an idle machine was answered in 0.4 to 0.55 s.
 
-So the prompt stays owed to its own turn instead (`counters::owe_prompt`, `prompt_owed` in the pane's record of the session): the outer prompt hook keeps the prompt's digest when its inner hook ended before the core was asked and its answer printed, and a prompt that was asked for ends what an earlier one owed.
-The turn's next `PreToolUse` hook, or its `Stop`, whichever comes first, takes that digest and asks the core with it (`delivery::pull_owed_prompt`, a `tool` or `turn_end` pull that names the prompt), and prints what a bell's prompt pull would have: beside the tool call as `additionalContext`, or at the turn's end as `{"decision":"block","reason":<letters>}`, which has the agent go on, so that end reports the turn as working.
-Both agents record what a `Stop` hook said as a message in the user's place, Claude Code marked as its own and Codex in a `<hook_prompt …>` wrapper, and every reader takes both as injected, never as the operator's words (`hide_session`).
-The core gives such a pull the bell's letters only when the digest is the bell line of a letter still pending for that session (`mailbox::rang`), so a turn the operator opened gets no letter body, and it clears no draft, since nothing was submitted.
-The letters are confirmed as a prompt's are, and an ask that failed again leaves the prompt owed for the turn's next hook.
-A turn whose prompt hook asked in time, nearly every one, reads the pane's record and asks nothing.
-An inner hook ended right after it printed the letters owes their confirmation only ([A confirmation that missed its hook](#a-confirmation-that-missed-its-hook)), and a prompt whose input the hook never read cannot be named, so it is owed nothing.
+So the prompt stays owed to its own turn instead (`hide_agent_hooks::turn_letters`, `prompt_owed` in the pane's record of the session): a prompt hook that ended before the core was asked and its answer given keeps the prompt's digest, and a prompt that was asked for ends what an earlier one owed.
+The turn's next hook takes that digest and names the prompt in its pull (`tool` or `turn_end`), and the core answers it as the prompt's own hook would have been answered (`mailbox::prompt_pull`): with the bell's letters when the digest is the bell line of a letter still pending for that session, so a turn the operator opened gets no letter body, and no draft is cleared, since nothing was submitted.
+The letters are confirmed as a prompt's are, so they come once, whether the core never heard the first ask or had answered it too late; an ask that failed again leaves the prompt owed for the turn's next hook.
+A turn whose prompt hook asked in time, nearly every one, reads the pane's record and asks nothing more than before.
+
+An agent gets this by what its adapter declares, a `bell` and a `prompt_hook`, with no code of its own; only where its hooks run and the shape of their answer are its own:
+
+| Agent | At a tool | At the turn's end |
+| --- | --- | --- |
+| Claude Code, Codex, Grok | `PreToolUse`, as `additionalContext` | `Stop`, as `{"decision":"block","reason":<letters>}` |
+| Antigravity | the next model call (`PreInvocation`), as `injectSteps` | `Stop` of a turn that finished by itself, as `{"decision":"continue","reason":<letters>}` |
+
+The end that gives letters has the agent go on, so it reports the turn as working.
+Claude Code marks what a `Stop` hook said as its own message and Codex records it in the user's place in a `<hook_prompt …>` wrapper, and every reader takes both as injected, never as the operator's words (`hide_session`).
+A hook ended right after it printed the letters owes their confirmation only ([A confirmation that missed its hook](#a-confirmation-that-missed-its-hook)), and a prompt whose input the hook never read cannot be named, so it is owed nothing.
+Pi and omp have no bell: a letter their prompt missed rides their next tool result or prompt.
 
 While that turn works the bell is not typed again (`announced`), for a bell round at most (`BELL_ROUND_MS`): the agent's session file records the line, which is the agent's own word that it took it (`Runtime::bell_line_recorded`).
 A bell the agent never recorded is typed again as before, and so is one whose turn rested without the letter: every hook of that turn was late too, or Hide's hook is not running there.

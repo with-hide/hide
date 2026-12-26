@@ -70,7 +70,7 @@ The block holds four events in agy's own format (`{"hide": {"<Event>": [{"type":
 | `SessionStart` (a conversation's first prompt, never a resume) | the guidance and the Memory index, as an injected system message (`injectSteps`) |
 | `PreInvocation` (every model call; `invocationNum` 0 is a prompt's first) | on the prompt's first call the prompt's Memory cards and the pane's letters, the same way; on a later call of the turn, the gap after a tool, the letters due while the agent works ([docs/delivery.md: Letters while the agent works](../delivery.md#letters-while-the-agent-works)), the same way, confirmed once printed |
 | `PreToolUse` (matcher `run_command\|view_file\|write_to_file\|replace_file_content\|multi_replace_file_content`) | `{"decision":"deny","reason"}` for a refused call, `{"decision":"ask"}` on every other path |
-| `Stop` (one per turn of each conversation) | nothing; a subagent's own stop counts it done |
+| `Stop` (one per turn of each conversation) | nothing, or, in a turn that finished by itself and whose prompt hook had no time for its letter, that letter as `{"decision":"continue","reason"}` ([docs/delivery.md](../delivery/letters-while-working.md#a-letter-its-prompt-hook-could-not-ask-for)); a subagent's own stop counts it done |
 
 A subagent's `PreInvocation` counts it working, under the pane's own conversation, from the first call that finds its parent.
 agy refuses a tool call whose `PreToolUse` hook fails (a nonzero exit, output that is not its JSON, a timeout, a missing program), unlike every other agent Hide supports; empty output with exit 0 lets the call run (agy 1.4.0, measured 2026-10-17).
