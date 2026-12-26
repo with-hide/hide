@@ -69,6 +69,10 @@ struct Input {
     /// id, the kind and task its agent gave it and when it started (the
     /// `subagents` operation).
     running: Vec<report::HookSubagent>,
+    /// Why the script in a pane cannot tell which conversation the pane shows
+    /// (the `session` operation), so the pane gets nothing: kept as the
+    /// hook's failure, which Settings and `doctor` show.
+    unnamed: Option<String>,
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
@@ -291,7 +295,18 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
         context.push_str(&text);
         letters = ids;
     }
-    json!({ "context": context, "letters": letters, "memory_start": memory_start })
+    let mut answer = json!({
+        "context": context, "letters": letters, "memory_start": memory_start,
+    });
+    // The pull above wrote the pane's plan record, which holds until the next
+    // one: a script that asks only about calls a guard could refuse asks about
+    // every write and command meanwhile.
+    if pane().is_some_and(|pane| {
+        hide_agent_hooks::plan_record::read(home, &pane, Some(&session)).is_some()
+    }) {
+        answer["plan"] = json!(true);
+    }
+    answer
 }
 
 /// The Memory capsule for this prompt, signed for the session Memory knows,
@@ -567,6 +582,11 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
     let Some(pane) = pane() else {
         return json!({});
     };
+    if let Some(why) = &input.unnamed {
+        let outcome = report::outcome(Ok(()), Err(format!("the conversation it shows: {why}")));
+        report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
+        return json!({ "reported": false });
+    }
     let who = reporter(agent, &input);
     if input.guard_only || who.session.is_none() {
         return json!({});

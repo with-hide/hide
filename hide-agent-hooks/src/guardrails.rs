@@ -478,7 +478,7 @@ fn unread_write(facts: &Facts<'_>, cwd: &Path) -> Option<Refusal> {
     };
     Some(Refusal::unread(
         rule,
-        "the file this call writes, cut off with the rest of a call too large to read",
+        "the file this call writes, which Hide could not read from the call",
     ))
 }
 

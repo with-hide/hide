@@ -1412,6 +1412,27 @@ fn the_scripts_tools_read_as_their_actions() {
         Some(posix("git push"))
     );
     assert_eq!(action("grep", serde_json::json!({"pattern": "x"})), None);
+    // Hermes 1.1.1's `patch`: one file by its path, or a patch text whose
+    // file lines it reads loosely.
+    let patch =
+        |args: serde_json::Value| payload::action(HookDialect::Hermes, "patch", &args).unwrap();
+    assert_eq!(
+        patch(serde_json::json!({"path": ".env", "old_string": "a", "new_string": "b"})),
+        Action::Write(vec![".env".into()])
+    );
+    let text = "*** Begin Patch\n*** Update File: a.txt\n@@\n-*** x\n***Add  File:b.txt\n+c\n\
+                *** Move File: c.txt -> .env\n*** Delete File: d e.txt\r\n*** Move to: f\n*** End Patch";
+    assert_eq!(
+        patch(serde_json::json!({ "patch": text })),
+        Action::Write(
+            ["a.txt", "b.txt", "c.txt", ".env", "d e.txt", "f"]
+                .map(Into::into)
+                .into()
+        )
+    );
+    // A write in a shape Hide does not read is judged as one it cannot read.
+    assert_eq!(patch(serde_json::json!({"edits": 1})), Action::UnreadWrite);
+    assert_eq!(action("edit", serde_json::json!({"edits": 1})), None);
 }
 
 #[test]

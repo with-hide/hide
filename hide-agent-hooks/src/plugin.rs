@@ -315,9 +315,15 @@ impl Plugin {
         }
         // The settings first: files the settings do not turn on would read as
         // the operator's change, and a name without its files loads nothing.
-        let mut changed = self.list(at, helper.install(), true)?;
+        let listed = self.list(at, helper.install(), true)?;
+        let mut changed = listed;
         for file in self.files {
-            changed |= file.install(at, helper)?;
+            changed |= file.install(at, helper).inspect_err(|_| {
+                // A name whose files could not be written goes with them.
+                if listed {
+                    let _ = self.list(at, helper.install(), false);
+                }
+            })?;
         }
         // An earlier build of this installation wrote the app's names; its
         // files run this helper, and would answer beside the new ones.
@@ -372,16 +378,17 @@ impl Plugin {
     /// Takes the installation `install`'s unedited files out, unless one of
     /// them is edited. True when a file went.
     fn remove_files(&self, at: AccountAt<'_>, install: Option<&str>) -> Result<bool, String> {
-        let mut others = false;
+        let mut owners = Vec::new();
         for file in self.files {
             match file.owner(at, install)? {
                 Owner::Edited => return Ok(false),
-                Owner::Other => others = true,
-                Owner::Absent | Owner::Hide => {}
+                owner => owners.push(owner),
             }
         }
-        // Another plugin of the same name keeps its place in the settings.
-        let mut removed = !others && self.list(at, install, false)?;
+        // Another plugin of the same name keeps its place in the settings,
+        // whether it stands in this folder or comes from elsewhere.
+        let hides = owners.contains(&Owner::Hide) && !owners.contains(&Owner::Other);
+        let mut removed = hides && self.list(at, install, false)?;
         for file in self.files {
             removed |= file.remove(at, install)?;
         }
@@ -507,8 +514,9 @@ impl PluginFile {
         // The constants go in first, so a placeholder's spelling inside the
         // helper's path is left as the path's. The global instruction guard's
         // prefilter is the guard's own (`crate::global_guard`), the same in
-        // every script that asks the helper about a tool call.
-        let guard = crate::global_guard::prefilter_constants();
+        // every script that asks the helper about a tool call, and a manifest
+        // carries none of its placeholders.
+        let guard = crate::global_guard::prefilter_constants(self.language);
         let constants = self
             .constants
             .iter()

@@ -28,8 +28,10 @@ use hide_agent_adapter::HookDialect;
 use hide_agent_hooks::counters::{self, Change, Reporter, Said, SubagentInput, Told};
 use hide_agent_hooks::diagnosis::Diagnosis;
 use hide_agent_hooks::guidance::{self, GuidanceAgent};
+use hide_agent_hooks::hook_request::PullPoint;
 use hide_agent_hooks::report::{self, HookCounts, HookRefusal, HookStatusReport, HookTurn};
 use hide_agent_hooks::runtime::{AgentRuntime, HookEvent};
+use hide_agent_hooks::turn_letters::{Later, Turn};
 use hide_agent_hooks::{antigravity, basic};
 use hide_platform::process::{OwnedChild, OwnerWatch};
 
@@ -157,8 +159,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("hook-inner") if owner_watch.is_some() => {
-            run_hook(&arguments, started);
-            ExitCode::SUCCESS
+            // The outer hook reads whether the prompt was asked for
+            // (`run_prompt_inner`); no agent sees this code.
+            if run_hook(&arguments, started) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         // An internal operation must never bypass its parent deadline.
         Some("hook-inner") => ExitCode::from(2),
@@ -278,11 +285,13 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
     )
     .then(|| read_stdin_within(GUARD_PAYLOAD_BUDGET))
     .flatten();
-    let (answer, intake) = std::panic::catch_unwind(|| match event {
-        HookEvent::PreToolUse => basic_tool_call(dialect, agent.id(), started),
-        HookEvent::Stop | HookEvent::UserPromptSubmit => {
-            basic_turn_event(dialect, event, payload.as_ref(), started)
-        }
+    let deadline = started + GUARD_BUDGET;
+    let (answer, later) = std::panic::catch_unwind(|| match event {
+        HookEvent::PreToolUse => basic_tool_call(dialect, agent.id(), started, deadline),
+        HookEvent::Stop | HookEvent::UserPromptSubmit => (
+            None,
+            basic_turn_event(dialect, event, payload.as_ref(), deadline),
+        ),
         HookEvent::SessionStart => (
             guidance::stdout(
                 agent,
@@ -304,6 +313,7 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
         }
         (None, None)
     });
+    let answer = answer.or_else(|| later.as_ref().map(|(_, later)| later.answer.clone()));
     let answer = match answer {
         None if dialect == HookDialect::Cursor && basic::cursor_permission_event(event) => {
             Some(basic::CURSOR_ALLOW.to_owned())
@@ -311,82 +321,68 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
         answer => answer,
     };
     let printed = answer.is_some_and(|answer| print_line(&answer));
-    // The letters the answer carries are received once it reached the agent:
-    // a flush that failed leaves them pending for the next event.
-    if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty())
-        && let Some(home) = home_directory()
-    {
-        if printed {
-            let _ = hide_agent_hooks::delivery::confirm_or_owe(
-                &home,
-                &intake.ids,
-                intake.session.as_deref(),
-                started + GUARD_BUDGET,
-            );
-        } else {
-            hide_agent_hooks::delivery::diagnose(&home, "stdout");
-        }
+    // The letters the answer carries are received once it reached the agent.
+    if let Some((turn, later)) = &later {
+        turn.given(later, printed, deadline);
     }
-    let _ = std::panic::catch_unwind(|| report_basic(dialect, event, payload.as_ref(), started));
+    // A turn end that gave the agent letters is not its end: it goes on.
+    let goes_on = event == HookEvent::Stop && later.is_some() && printed;
+    let _ = std::panic::catch_unwind(|| {
+        report_basic(dialect, event, payload.as_ref(), goes_on, started)
+    });
 }
 
+/// A prompt or a turn end of Grok's: the prompt is told to the core, which
+/// hands nothing back to a hook that cannot add context, and the end gives
+/// the letters the turn still gets.
 fn basic_turn_event(
     dialect: HookDialect,
     event: HookEvent,
     payload: Option<&(Vec<u8>, bool)>,
-    started: Instant,
-) -> (Option<String>, Option<hide_agent_hooks::delivery::Intake>) {
+    deadline: Instant,
+) -> Option<(Turn, Later)> {
     use hide_agent_hooks::delivery;
-    let Some((payload, truncated)) = payload else {
-        return (None, None);
-    };
-    if !hide_agent_hooks::pane::from_env().is_some() {
-        return (None, None);
-    }
-    let result = (|| match event {
+    let (payload, truncated) = payload?;
+    let home = home_directory()?;
+    let session = basic::session(payload, *truncated, dialect);
+    let session = session.unwrap_or_else(|failure| {
+        delivery::diagnose_failure(&home, &failure);
+        None
+    })?;
+    let turn = Turn::of(&home, dialect, &session)?;
+    match event {
         HookEvent::UserPromptSubmit
             if dialect
                 .adapter()
                 .prompt_hook
                 .is_some_and(|hook| !hook.context) =>
         {
-            let prompt = delivery::read_prompt(payload, *truncated)?;
-            if prompt.session.is_none() {
-                return Ok(None);
-            }
+            let prompt = delivery::read_prompt(payload, *truncated).ok()?;
             // Observe-only hooks never print or confirm, even if an older
             // peer accidentally answers with context.
-            delivery::pull(started + GUARD_BUDGET, &prompt).map(|_| None)
+            let asked = delivery::pull(deadline, &prompt).map_or_else(
+                |failure| {
+                    delivery::diagnose_failure(&home, &failure);
+                    !failure.transient()
+                },
+                |_| true,
+            );
+            turn.prompted(prompt.digest.as_deref(), asked);
+            None
         }
         HookEvent::Stop
-            if dialect.adapter().turn_end_letters.is_some()
-                && matches!(
-                    basic::grok_stop(payload, *truncated),
-                    basic::GrokStop::Running {
-                        hook_active: false,
-                        ..
-                    }
-                ) =>
+            if matches!(
+                basic::grok_stop(payload, *truncated),
+                basic::GrokStop::Running {
+                    hook_active: false,
+                    ..
+                }
+            ) =>
         {
-            let Some(session) = basic::session(payload, *truncated, dialect)? else {
-                return Ok(None);
-            };
-            delivery::pull_at_turn_end(started + GUARD_BUDGET, &session)
+            let later = turn.pull(PullPoint::TurnEnd, deadline, basic::later_answer(dialect))?;
+            Some((turn, later))
         }
-        _ => Ok(None),
-    })();
-    match result {
-        Ok(Some(intake)) => (
-            Some(serde_json::json!({"decision":"block", "reason":intake.context}).to_string()),
-            Some(intake),
-        ),
-        Ok(None) => (None, None),
-        Err(failure) => {
-            if let Some(home) = home_directory() {
-                delivery::diagnose_failure(&home, &failure);
-            }
-            (None, None)
-        }
+        _ => None,
     }
 }
 
@@ -400,7 +396,8 @@ fn basic_tool_call(
     dialect: HookDialect,
     runtime_id: &str,
     started: Instant,
-) -> (Option<String>, Option<hide_agent_hooks::delivery::Intake>) {
+    deadline: Instant,
+) -> (Option<String>, Option<(Turn, Later)>) {
     let Some((payload, truncated)) = read_stdin_within(GUARD_PAYLOAD_BUDGET) else {
         if let Some(home) = home_directory() {
             hide_agent_hooks::guardrails::record_failure(&home, runtime_id, "payload_deadline");
@@ -415,33 +412,16 @@ fn basic_tool_call(
         };
         return (Some(answer), None);
     }
-    let in_pane = hide_agent_hooks::pane::from_env().is_some();
-    if !in_pane || dialect.adapter().tool_letters.is_none() {
-        return (None, None);
-    }
-    let session = match basic::session(&payload, truncated, dialect) {
-        Ok(Some(session)) => session,
-        Ok(None) => return (None, None),
-        Err(failure) => {
-            if let Some(home) = home_directory() {
-                hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
-            }
-            return (None, None);
-        }
-    };
-    match hide_agent_hooks::delivery::pull_at_tool(started + GUARD_BUDGET, &session) {
-        Ok(Some(intake)) => (
-            Some(basic::context_answer(dialect, &intake.context)),
-            Some(intake),
-        ),
-        Ok(None) => (None, None),
-        Err(failure) => {
-            if let Some(home) = home_directory() {
-                hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
-            }
-            (None, None)
-        }
-    }
+    let later = home_directory().and_then(|home| {
+        let session = basic::session(&payload, truncated, dialect).unwrap_or_else(|failure| {
+            hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
+            None
+        })?;
+        let turn = Turn::of(&home, dialect, &session)?;
+        let later = turn.pull(PullPoint::Tool, deadline, basic::later_answer(dialect))?;
+        Some((turn, later))
+    });
+    (None, later)
 }
 
 /// agy's hook (PRD antigravity-first-class; `hide_agent_hooks::antigravity`):
@@ -609,7 +589,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             if read.invocation == Some(0) {
                 antigravity_prompt(&home, &conversation, read.prompt.clone(), started);
             } else {
-                antigravity_tool_gap(&home, &conversation, started);
+                antigravity_later(&home, &conversation, PullPoint::Tool, started);
             }
             // The prompt's first call starts the turn, and a later call
             // reports it again only after a report said otherwise.
@@ -621,10 +601,18 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             );
         }
         (HookEvent::Stop, None) => {
+            // A turn the operator cut, or an error or a limit ended, is not
+            // gone on with.
+            let goes_on = read.finished
+                && antigravity_later(&home, &conversation, PullPoint::TurnEnd, started);
             report(
                 Change::None,
                 reporter(&conversation),
-                Some(HookTurn::Done),
+                Some(if goes_on {
+                    HookTurn::Working
+                } else {
+                    HookTurn::Done
+                }),
                 Told::default(),
             );
         }
@@ -668,6 +656,10 @@ fn antigravity_prompt(
     let owed = pane
         .as_deref()
         .and_then(|pane| counters::session_state(home, pane, who)?.start_owed);
+    let digest = prompt
+        .as_deref()
+        .map(hide_agent_hooks::delivery::prompt_digest);
+    let mut asked = true;
     let (cards, intake) = std::thread::scope(|scope| {
         let asking = std::thread::Builder::new()
             .name("hide-hook-memory".to_owned())
@@ -683,14 +675,13 @@ fn antigravity_prompt(
         let intake = hide_agent_hooks::delivery::pull(
             delivery_deadline,
             &hide_agent_hooks::delivery::Prompt {
-                digest: prompt
-                    .as_deref()
-                    .map(hide_agent_hooks::delivery::prompt_digest),
+                digest: digest.clone(),
                 session: Some(conversation.to_owned()),
             },
         )
         .unwrap_or_else(|failure| {
             hide_agent_hooks::delivery::diagnose_failure(home, &failure);
+            asked &= !failure.transient();
             None
         });
         let cards = match asking {
@@ -714,25 +705,12 @@ fn antigravity_prompt(
             hide_agent_hooks::memory::keep_start_owed(home, pane, who, still_owed);
         }
     };
-    let Some(answer) = antigravity::inject(&context) else {
-        settle();
-        return;
-    };
-    let answer = if cfg!(windows) {
-        hide_agent_hooks::runtime::ascii_json(&answer)
-    } else {
-        answer
-    };
-    let mut stdout = std::io::stdout().lock();
-    let flushed = writeln!(stdout, "{answer}")
-        .and_then(|_| stdout.flush())
-        .is_ok();
-    drop(stdout);
-    if flushed {
+    let printed = antigravity::inject(&context).is_none_or(|answer| print_line(&answer));
+    if printed {
         settle();
     }
     if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty()) {
-        if flushed {
+        if printed {
             let _ = hide_agent_hooks::delivery::confirm_or_owe(
                 home,
                 &intake.ids,
@@ -741,55 +719,30 @@ fn antigravity_prompt(
             );
         } else {
             hide_agent_hooks::delivery::diagnose(home, "stdout");
+            asked = false;
         }
+    }
+    if let Some(turn) = Turn::of(home, HookDialect::Antigravity, conversation) {
+        turn.prompted(digest.as_deref(), asked);
     }
 }
 
-/// A model call after a tool of agy's turn: the letters due while it works,
-/// injected as a system message the model reads before its next step, and
-/// confirmed once printed, as Grok's and Cursor's tool hook confirms. Nothing
-/// due, a failed ask or a pane the helper is not in answer nothing, and agy
-/// runs the call as it would.
-fn antigravity_tool_gap(home: &std::path::Path, conversation: &str, started: Instant) {
-    let in_pane = hide_agent_hooks::pane::from_env().is_some();
-    if !in_pane {
-        return;
-    }
-    let delivery_deadline = started + INTAKE_BUDGET;
-    let intake = match hide_agent_hooks::delivery::pull_at_tool(delivery_deadline, conversation) {
-        Ok(Some(intake)) => intake,
-        Ok(None) => return,
-        Err(failure) => {
-            hide_agent_hooks::delivery::diagnose_failure(home, &failure);
-            return;
-        }
-    };
-    let Some(answer) = antigravity::inject(&intake.context) else {
-        return;
-    };
-    let answer = if cfg!(windows) {
-        hide_agent_hooks::runtime::ascii_json(&answer)
-    } else {
-        answer
-    };
-    let mut stdout = std::io::stdout().lock();
-    let flushed = writeln!(stdout, "{answer}")
-        .and_then(|_| stdout.flush())
-        .is_ok();
-    drop(stdout);
-    if intake.ids.is_empty() {
-        return;
-    }
-    if flushed {
-        let _ = hide_agent_hooks::delivery::confirm_or_owe(
-            home,
-            &intake.ids,
-            intake.session.as_deref(),
-            delivery_deadline,
-        );
-    } else {
-        hide_agent_hooks::delivery::diagnose(home, "stdout");
-    }
+/// The letters agy's turn still gets at `point`, a model call after a tool or
+/// the turn's end; whether it was given any.
+fn antigravity_later(
+    home: &std::path::Path,
+    conversation: &str,
+    point: PullPoint,
+    started: Instant,
+) -> bool {
+    Turn::of(home, HookDialect::Antigravity, conversation).is_some_and(|turn| {
+        give_later_letters(
+            &turn,
+            point,
+            started + INTAKE_BUDGET,
+            antigravity::later_answer,
+        )
+    })
 }
 
 /// Memory's context for agy's `event` in `conversation`, the session agy's
@@ -829,6 +782,7 @@ fn report_basic(
     dialect: HookDialect,
     event: HookEvent,
     payload: Option<&(Vec<u8>, bool)>,
+    goes_on: bool,
     started: Instant,
 ) {
     let (change, turn) = match (dialect, event) {
@@ -859,6 +813,11 @@ fn report_basic(
             | HookEvent::Interrupt
             | HookEvent::StopFailure,
         ) => return,
+    };
+    let turn = if goes_on {
+        Some(HookTurn::Working)
+    } else {
+        turn
     };
     // An agent whose adapter declares no count reports none, rather than a
     // zero its hooks never changed (Cursor, issue 911).
@@ -908,7 +867,8 @@ fn print_line(json: &str) -> bool {
 
 /// The guards of Claude Code's and Codex's `PreToolUse` hook
 /// ([`guard_refusal`]): it prints Claude Code's refusal for a call a guard
-/// refuses, and nothing on every other path. Judges one tool call, and hands
+/// refuses, the letters its turn is still owed beside one that runs
+/// ([`Turn::pull`]), and nothing on every other path. Judges one tool call, and hands
 /// back the input it read for the call's turn ([`report_recorded_turn`]).
 fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)> {
     let runtime =
@@ -931,6 +891,17 @@ fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)>
         truncated,
     ) {
         print_line(&hide_agent_hooks::pre_tool::deny_output(&reason));
+    } else if !counters::ToolCall::read(&payload, truncated).subagent
+        && let Some(home) = home_directory()
+        && let Some(session) = counters::session_named(&payload, truncated)
+        && let Some(turn) = Turn::of(&home, runtime.dialect(), &session)
+    {
+        give_later_letters(
+            &turn,
+            PullPoint::Tool,
+            started + GUARD_BUDGET,
+            basic::later_answer(runtime.dialect()),
+        );
     }
     Some((payload, truncated))
 }
@@ -1072,14 +1043,59 @@ fn run_prompt_hook(arguments: &[String], started: Instant) {
             .spawn_scoped(scope, || {
                 report_recorded_turn(arguments, payload.as_ref(), started)
             });
-        run_prompt_inner(arguments, payload.as_ref(), deadline);
+        let asked = run_prompt_inner(arguments, payload.as_ref(), deadline);
         match reporting {
             Ok(reporting) => {
                 let _ = reporting.join();
             }
             Err(_) => report_recorded_turn(arguments, payload.as_ref(), started),
         }
+        keep_prompt_owed(arguments, payload.as_ref(), asked);
     });
+}
+
+/// Tells the turn whether its prompt's inner hook asked what the prompt
+/// brings ([`Turn::prompted`]).
+fn keep_prompt_owed(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, asked: bool) {
+    let Some((bytes, truncated)) = payload else {
+        return;
+    };
+    let Some(runtime) =
+        argument_value("--runtime", arguments).and_then(|value| AgentRuntime::parse(&value))
+    else {
+        return;
+    };
+    if SubagentInput::read(bytes, *truncated).subagent.is_some() {
+        return;
+    }
+    let (Some(home), Ok(prompt)) = (
+        home_directory(),
+        hide_agent_hooks::delivery::read_prompt(bytes, *truncated),
+    ) else {
+        return;
+    };
+    if let Some(turn) = prompt
+        .session
+        .as_deref()
+        .and_then(|session| Turn::of(&home, runtime.dialect(), session))
+    {
+        turn.prompted(prompt.digest.as_deref(), asked);
+    }
+}
+
+/// Answers a tool call that runs, or the turn's end, with the letters the turn
+/// still gets there ([`Turn::pull`]); whether the agent was given any.
+fn give_later_letters(
+    turn: &Turn,
+    point: PullPoint,
+    deadline: Instant,
+    answer: impl FnOnce(PullPoint, &str) -> Option<String>,
+) -> bool {
+    turn.pull(point, deadline, answer).is_some_and(|later| {
+        let printed = print_line(&later.answer);
+        turn.given(&later, printed, deadline);
+        printed
+    })
 }
 
 fn now_unix_ms() -> u64 {
@@ -1090,9 +1106,15 @@ fn now_unix_ms() -> u64 {
         })
 }
 
-fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, deadline: Instant) {
+/// Whether the inner hook ended by itself with the core asked what the prompt
+/// brings and the answer given to the agent ([`run_hook`]).
+fn run_prompt_inner(
+    arguments: &[String],
+    payload: Option<&(Vec<u8>, bool)>,
+    deadline: Instant,
+) -> bool {
     let Ok(executable) = std::env::current_exe() else {
-        return;
+        return false;
     };
     let mut command = Command::new(executable);
     command.arg("hook-inner").args(&arguments[1..]);
@@ -1118,7 +1140,10 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
         // Buffering and re-emitting here would acknowledge undelivered output.
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    if let Ok(mut child) = OwnedChild::spawn_guarded(command, deadline) {
+    // No stream write follows the deadline. A hook that ended there keeps
+    // the prompt as owed (`keep_prompt_owed`); diagnostics run inside the
+    // supervised operation.
+    OwnedChild::spawn_guarded(command, deadline).is_ok_and(|mut child| {
         let input = child.take_stdin();
         std::thread::scope(|scope| {
             // The inner hook reads its input as it starts; a write it never
@@ -1129,22 +1154,27 @@ fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, dea
                     let _ = input.write_all(bytes);
                 });
             }
-            let _ = child.capture_until(deadline, 64 * 1024);
-        });
-    }
-    // No filesystem or stream write follows the deadline. Failure keeps the
-    // manual-inbox fallback; diagnostics run inside the supervised operation.
+            child
+                .capture_until(deadline, 64 * 1024)
+                .is_ok_and(|ended| ended.status.success())
+        })
+    })
 }
 
-fn run_hook(arguments: &[String], started: Instant) {
+/// Runs one event's hook; `false` for a prompt that has to be asked for again:
+/// the core was not asked what the prompt brings in time, or its answer did
+/// not reach the agent.
+fn run_hook(arguments: &[String], started: Instant) -> bool {
     let Some(event) =
         argument_value("--event", arguments).and_then(|value| HookEvent::parse(&value))
     else {
-        return;
+        return true;
     };
     let runtime =
         argument_value("--runtime", arguments).and_then(|value| AgentRuntime::parse(&value));
-    let Some(home) = home_directory() else { return };
+    let Some(home) = home_directory() else {
+        return true;
+    };
     // Memory and the letters are asked of the core at once, each by its own
     // hook request, and both answers are in before the one write; Memory ends
     // no later than `delivery_deadline - CONFIRM_RESERVE` so it never pushes
@@ -1212,7 +1242,7 @@ fn run_hook(arguments: &[String], started: Instant) {
     // pane's: it takes no letter, no Memory and no guidance. The outer
     // prompt hook counts it (`report_recorded_turn`).
     if event == HookEvent::UserPromptSubmit && input.subagent.is_some() {
-        return;
+        return true;
     }
     let who = Reporter {
         agent: runtime.map(AgentRuntime::id),
@@ -1225,7 +1255,7 @@ fn run_hook(arguments: &[String], started: Instant) {
                 Ok(prompt) => prompt,
                 Err(failure) => {
                     hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
-                    return;
+                    return true;
                 }
             }
         }
@@ -1255,6 +1285,9 @@ fn run_hook(arguments: &[String], started: Instant) {
             payload.as_ref(),
         )
     };
+    // One with no digest names nothing to ask for again; the outer hook may
+    // have read the input this one did not.
+    let mut asked = !pulls || prompt.digest.is_some();
     let (memory, intake, workspace) = std::thread::scope(|scope| {
         let asking = memory_runtime.map(|runtime| {
             std::thread::Builder::new()
@@ -1277,6 +1310,7 @@ fn run_hook(arguments: &[String], started: Instant) {
                 Ok(intake) => intake,
                 Err(failure) => {
                     hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
+                    asked &= !failure.transient();
                     None
                 }
             }
@@ -1355,6 +1389,7 @@ fn run_hook(arguments: &[String], started: Instant) {
             );
         } else {
             hide_agent_hooks::delivery::diagnose(&home, "stdout");
+            asked = false;
         }
     }
     // What the session's start owes it from here: a start says it by its own
@@ -1377,8 +1412,31 @@ fn run_hook(arguments: &[String], started: Instant) {
         }
     }
     if event == HookEvent::UserPromptSubmit {
-        return;
+        return asked;
     }
+    // The turn's own end is the last moment its prompt's letters still reach
+    // it: given them, the agent goes on, so the turn has not ended.
+    let goes_on = event == HookEvent::Stop
+        && input.subagent.is_none()
+        && takes_letters
+        && runtime
+            .zip(input.session.as_deref())
+            .and_then(|(runtime, session)| {
+                let turn = Turn::of(&home, runtime.dialect(), session)?;
+                let answer = basic::later_answer(runtime.dialect());
+                Some(give_later_letters(
+                    &turn,
+                    PullPoint::TurnEnd,
+                    delivery_deadline,
+                    answer,
+                ))
+            })
+            .unwrap_or_default();
+    let turn = if goes_on {
+        Some(HookTurn::Working)
+    } else {
+        turn
+    };
     // A turn end whose stops could not be read keeps the counts, and says
     // why in the pane's report failure.
     let (stopped, unread) = match counted.then(|| input.stopped(runtime, event)).flatten() {
@@ -1468,6 +1526,7 @@ fn run_hook(arguments: &[String], started: Instant) {
             report::deadline(started, runtime, event)
         }),
     );
+    true
 }
 
 /// What one event said of its session ([`counters::Said`]), the session
