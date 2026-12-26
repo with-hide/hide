@@ -69,6 +69,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::agent_catalog::default_efforts;
 use crate::desk::bots::DEFAULT_BOT;
 use crate::desk::thread_store::turn::{ThreadTurn, TurnCard, TurnItem, TurnKept};
 use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
@@ -5901,12 +5902,8 @@ impl Runtime {
                     cli_default_model: provider
                         .and_then(|provider| provider.cli_default_model.clone()),
                     default_efforts: provider
-                        .into_iter()
-                        .flat_map(|provider| &provider.model_efforts)
-                        .filter_map(|(model, efforts)| {
-                            Some((model.clone(), efforts.default.clone()?))
-                        })
-                        .collect(),
+                        .map(|provider| default_efforts(&provider.model_efforts))
+                        .unwrap_or_default(),
                 }
             })
             .collect()
@@ -7117,6 +7114,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no Hide AI row for {agent}"));
             row.state = (*state).to_owned();
             row.login_checked = *checked;
+            row.models_unavailable_reason = None;
         }
         snapshot
     }

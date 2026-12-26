@@ -8425,6 +8425,17 @@
         "login_blocked": {
           "type": "boolean",
           "description": "A message in it waits for its sign-in (`Runtime::desk_login_blocked`):\nits list says signed out, or the agent itself refused one for it, which\nleaves the profile pickable."
+        },
+        "cli_default_model": {
+          "type": "string",
+          "description": "The model the agent runs with in this profile when nothing names one,\nas its CLI says there; left out until that list was read at the\nprofile's version now, and where the CLI does not say."
+        },
+        "default_efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The effort each model runs at in this profile when nothing names one,\nfrom the same read."
         }
       },
       "required": [
