@@ -1,11 +1,4 @@
-- Agent and bot conversations read as one chat.
-- Start an agent with a file or by voice.
-- Follow a mission as one flow.
-- Read a pull request's changed lines before you merge.
-- A sent message shows at once, even on a slow link.
-- Words sent with no link go once it is back.
-- A conversation opens on its last words, a line over the new.
-- Folded cards show twice the talk.
-- One chip picks a bot's agent.
-- A half-written reply stays between screens.
-- Adding an agent sits under your thumb.
+- Dictate, and the open computer writes the final words, with names like PR and build spelled right. The computer needs Hide 1.5.4 too.
+- The phone still shows your words as you speak.
+- Each model and effort is listed once, with a dot on the agent's own default.
+- A bot that waits on subagents says how many run.
