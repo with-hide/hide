@@ -3,7 +3,7 @@ import SafariServices
 import UIKit
 import WebKit
 import XCTest
-import HideShell
+@testable import HideShell
 
 /// A plugin that records each call that reaches it, in place of one the app will link.
 @objc(ProbePlugin)
@@ -211,6 +211,66 @@ final class ShellViewControllerTests: XCTestCase {
         }
     }
 
+    /// What the page says rides goes in the keyboard's own animation, over the page, and is gone once the page stands there itself. Leave
+    /// it to the page and the reply box is behind the keyboard until the page is drawn anew. A sheet, which the page keeps on the
+    /// web view's foot, has that go down with the keyboard instead of at once.
+    func testWhatRidesGoesWithTheKeyboardAndASheetGoesDownOnTheWebViewsFoot() throws {
+        let page = "<!doctype html><body style='margin:0;background:#123'><div style='position:fixed;bottom:0;height:60px;width:100%;background:#fff'></div></body>"
+        try page.write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let shell = TestShell()
+        shell.folder = folder
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        let web = try XCTUnwrap(shell.webView)
+        let until = { (what: String, done: () -> Bool) in
+            let limit = Date().addingTimeInterval(20)
+            while !done(), Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            XCTAssertTrue(done(), what)
+        }
+        until("the page is loaded") { !web.isLoading && web.url != nil }
+        let whole = window.bounds
+        let top = whole.maxY - 300
+        let move = { (name: Notification.Name, top: CGFloat) in
+            UIView.animate(withDuration: 0.3) {
+                NotificationCenter.default.post(name: name, object: nil, userInfo: [
+                    UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: CGRect(x: 0, y: top, width: whole.width, height: 300)),
+                    UIResponder.keyboardAnimationDurationUserInfoKey: 0.3, UIResponder.keyboardAnimationCurveUserInfoKey: UInt(7),
+                ])
+            }
+        }
+        /// What stands over the page, and how far down the last of it reaches.
+        let own = window.subviews
+        let over = { window.subviews.filter { view in !view.isHidden && !own.contains { $0 === view } } }
+        let foot = { (view: UIView) in view.subviews.last.map { $0.convert($0.bounds, to: window).maxY } }
+
+        shell.riding = .foot(under: 100, from: whole.maxY - 60)
+        move(UIResponder.keyboardWillChangeFrameNotification, top)
+        let stage = try XCTUnwrap(over().first, "nothing is carried")
+        XCTAssertEqual(stage.frame.minY, 100)
+        XCTAssertEqual(try XCTUnwrap(foot(stage)), top + window.safeAreaInsets.bottom, accuracy: 0.5, "it ends over the keyboard, the home bar's room behind it")
+        until("it is put down") { over().isEmpty }
+        XCTAssertEqual(web.frame.height, top)
+
+        shell.riding = .foot(under: 100, from: top - 60)
+        move(UIResponder.keyboardWillChangeFrameNotification, whole.maxY)
+        move(UIResponder.keyboardWillHideNotification, whole.maxY)
+        XCTAssertEqual(web.frame, whole)
+        XCTAssertEqual(try XCTUnwrap(foot(try XCTUnwrap(over().first))), whole.maxY - window.safeAreaInsets.bottom, accuracy: 0.5, "it ends clear of the home bar")
+        until("it is put down again") { over().isEmpty }
+
+        // Told once, it rides once.
+        move(UIResponder.keyboardWillChangeFrameNotification, top)
+        XCTAssertTrue(over().isEmpty)
+        until("the keyboard is up") { web.frame.height == top }
+        shell.riding = .sheet
+        move(UIResponder.keyboardWillHideNotification, whole.maxY)
+        XCTAssertTrue(over().isEmpty)
+        XCTAssertLessThan(web.frame.height, top + 100, "a sheet's web view is as tall as the screen at once")
+        until("it has all the room") { web.frame == whole }
+    }
+
     /// WebKit scrolls a page taller than its web view to the field and back, inside the keyboard's animation.
     func testAPageNoTallerThanTheWindowIsNeverScrolledAsAWhole() throws {
         let shell = TestShell()
@@ -365,7 +425,7 @@ final class ShellViewControllerTests: XCTestCase {
         ask()
         wait(for: [heard], timeout: 30)
         let leaves = ["capacitor://localhost/p/5/?host=a", "capacitor://localhost/p/1/", "capacitor://localhost/p/6/?demo=1", "capacitor://localhost/", "capacitor://localhost/?add=1"]
-            .map { ShellViewController.leavesSwipeToTheApp(URL(string: $0)) }
+            .map { ShellViewController.isOlderPage(URL(string: $0)) }
         XCTAssertEqual(leaves, [true, true, false, false, false])
     }
 

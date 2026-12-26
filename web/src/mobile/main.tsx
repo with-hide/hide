@@ -13,6 +13,7 @@ import { PhoneLanguageBoundary } from "./language";
 import { openKey } from "./protocol";
 import { followPulledSheets } from "./appBridge";
 import { markAppHost, serviceWorkerAllowed } from "./appHost";
+import { followAppKeyboard } from "./appKeyboard";
 import { followAppSpeech } from "./appSpeech";
 import { scrollToTop } from "./keptTop";
 import { followNativeLinks } from "./nativeLink";
@@ -27,6 +28,7 @@ markAppHost();
 followAppSpeech();
 followPhoneTheme();
 followVisualViewport();
+followAppKeyboard();
 followPulledSheets();
 // The iPhone's status bar was tapped, which the app hands over (`HideAppPlugin.swift`): the page itself scrolls nothing for it.
 window.addEventListener("statusTap", scrollToTop);
