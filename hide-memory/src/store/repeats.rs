@@ -414,7 +414,7 @@ mod tests {
         store
             .connection
             .execute_batch(&format!(
-                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id,title,verified_at_ms) VALUES('r2-{number}','{id}',2,'머지는 내가 한다','rule','active',{at},'r2','머지는 운영자',1); UPDATE memory_items SET current_revision=2 WHERE id='{id}';"
+                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id,title,verified_at_ms) VALUES('r2-{number}','{id}',2,'머지는 내가 한다','rule','active',{at},'r2','머지는 운영자',1); UPDATE memory_items SET current_revision=2 WHERE id='{id}'; UPDATE memory_fts SET body='머지는 내가 한다' WHERE item_id='{id}';"
             ))
             .unwrap();
     }
