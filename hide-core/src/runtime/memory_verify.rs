@@ -1541,7 +1541,10 @@ mod tests {
         };
         assert_eq!(words(1), ["이번 미션만, 머지는 내가 확인할게"]);
         assert!(words(2).is_empty());
-        assert_eq!(store.unquoted_session("project", |_| true).unwrap(), None);
+        assert_eq!(
+            store.unquoted_session("project", |_, _| true).unwrap(),
+            None
+        );
     }
 
     #[test]
