@@ -1585,7 +1585,9 @@ class Workflows(unittest.TestCase):
         # Four practice chapters left with their journeys, so fifteen web shards end in time (98).
         # The real CLIs of the agents a pull request touches run on the fake model
         # on each system, three jobs in about one pull request of twenty (101).
-        self.assertLessEqual(most, 101, "a run starts more jobs than the suites and native SDK contracts need")
+        # The Windows web unit suite's third shard: on two, a slow runner met the
+        # step's 10-minute limit with no test failing (run 51976029692) (102).
+        self.assertLessEqual(most, 102, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
@@ -1883,8 +1885,8 @@ class WindowsCheckLane(unittest.TestCase):
                 shards = tests["strategy"]["matrix"]["shard"]
                 self.assertEqual(shards, list(range(1, len(shards) + 1)))
                 self.assertTrue(tests["name"].endswith("/%d" % len(shards)))
-        # Beside the unit suites' two; the runners are every pull request's.
-        self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 8)
+        # Beside the unit suites' three; the runners are every pull request's.
+        self.assertEqual(widest(self.jobs, matrix_runners(self.jobs)), 9)
 
     def test_the_windows_tests_are_chosen_by_what_is_left_out_and_every_name_exists(self):
         # A crate left out here runs whole in a Windows lane of its own.

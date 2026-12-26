@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import UnitSequencer from "./e2e/unit-sequencer";
 import { WEBGL_ADDON_MODULE, fixWebglAtlasSlots } from "./src/webglAtlasSlots";
 
 const hided = process.env.HIDED_ORIGIN ?? "http://127.0.0.1:9876";
@@ -66,6 +67,7 @@ export default defineConfig({
     ],
     reporters: ["default", "./e2e/unit-failure-reporter.ts"],
     runner: "./e2e/unit-runner.ts",
-    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs", "e2e/platform-program.unit.ts", "e2e/bounded-child.unit.ts", "e2e/close-order.unit.ts", "e2e/browser-launch.unit.ts", "e2e/hided-control.unit.ts", "e2e/unit-runner.unit.ts", "e2e/pane-holders.unit.ts"],
+    sequence: { sequencer: UnitSequencer },
+    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs", "e2e/platform-program.unit.ts", "e2e/bounded-child.unit.ts", "e2e/close-order.unit.ts", "e2e/browser-launch.unit.ts", "e2e/hided-control.unit.ts", "e2e/unit-runner.unit.ts", "e2e/unit-sequencer.unit.ts", "e2e/pane-holders.unit.ts"],
   },
 });
