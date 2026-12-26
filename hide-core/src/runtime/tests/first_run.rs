@@ -157,6 +157,11 @@ fn the_first_step_moves_on_when_its_pass_lands_and_a_restart_reopens_there() {
 #[test]
 fn the_cores_first_model_read_waits_for_the_kit_and_a_callers_does_not() {
     let mut runtime = runtime();
+    runtime.set_live(crate::engine::fake::FakeEngine::absent().live());
+    assert!(
+        !runtime.ai_request().observing,
+        "the session is read before the launch pass is queued"
+    );
     runtime.queue_local_kit_launch();
     assert!(!runtime.ai_request().observing, "the launch pass is queued");
     run_queued_pass(&mut runtime, &first_run_pass());

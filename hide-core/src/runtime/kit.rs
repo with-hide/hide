@@ -288,20 +288,23 @@ impl Runtime {
     }
 
     /// Whether an install pass is queued or running on a machine, or this
-    /// Mac's waits for the first run's choice of agents. The kit then writes
+    /// Mac's is still to come: the launch pass of a session just connected, or
+    /// the one the first run's choice of agents queues. The kit then writes
     /// into files the agents write too: agy started at that moment puts its
     /// own copy of `settings.json` back over what the kit added, and the
     /// agent's setup reads failed or outdated with nothing to try it again
     /// (with-hide/hide#4001). So the core's own first read of the model lists,
     /// which starts every agent's program, waits until this ends.
     pub(super) fn kit_holds_agent_files(&self) -> bool {
-        self.first_run_step() == Some(crate::model::FirstRunStep::Agents)
+        let launch_to_come =
+            self.live.is_some() && !self.kit_states.contains_key(self.node.as_str());
+        launch_to_come
+            || self.local_kit_pending.is_some()
+            || self.first_run_step() == Some(crate::model::FirstRunStep::Agents)
             || self.kit_states.values().any(|kit| kit.busy)
     }
 
-    /// The launch pass is the kit worker's first job (B1, B10). Queued before
-    /// the session is read, so nothing starts an agent ahead of it
-    /// ([`Self::kit_holds_agent_files`]).
+    /// The worker exists: the launch pass is its first job (B1, B10).
     pub(crate) fn queue_local_kit_launch(&mut self) {
         self.local_kit_pending = Some(Scope::automatic());
         let node = self.node.clone();
