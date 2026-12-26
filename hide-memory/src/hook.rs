@@ -224,7 +224,10 @@ where
         return base();
     }
     let query = match request.event {
-        HookEvent::SessionStart => RetrievalQuery::session_start(&project.id),
+        HookEvent::SessionStart => RetrievalQuery {
+            asked: !crate::own_folder(store_path, &project.root),
+            ..RetrievalQuery::session_start(&project.id)
+        },
         HookEvent::UserPromptSubmit => {
             let excluded = match store.session_given_ids(
                 &project.id,
@@ -437,6 +440,86 @@ mod tests {
             session_id: session,
             prompt,
             card_owner: None,
+        }
+    }
+
+    /// Hide Bot's own folders record an automation's prompt as they record
+    /// the operator's turn, so a session there starts with no such line.
+    #[test]
+    fn only_a_session_outside_hides_own_folders_starts_with_what_was_asked_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        for (checkout, asked) in [
+            (temp.path().join("project"), true),
+            (state.join("desk/bots/b1"), false),
+        ] {
+            let (path, project) = enabled_store(&state, &checkout, &[]);
+            let mut store = MemoryStore::open(&path).unwrap();
+            for session in ["s1", "s2", "s3"] {
+                let id = format!("{session}-{asked}");
+                let batch = AnalysisBatch {
+                    id: id.clone(),
+                    project_id: project.id.clone(),
+                    provider: "codex".into(),
+                    analysis_provider: "codex".into(),
+                    session_id: session.into(),
+                    content_hash: id.clone(),
+                    created_at_unix_ms: 1,
+                };
+                let target = store.item_by_number(&project.id, 1).unwrap();
+                let card = Candidate {
+                    title: "Merge on green".into(),
+                    text: "Merge once CI passed".into(),
+                    aliases: vec![],
+                    kind: CandidateKind::Rule,
+                    confidence: 0.9,
+                    salience: 0.9,
+                    source_offsets: vec![1],
+                    human_offsets: vec![1],
+                    source_times: Default::default(),
+                    source_words: Default::default(),
+                    cited_paths: vec![],
+                    relation: match &target {
+                        Some(card) => CandidateRelation::Same {
+                            target_id: card.id.clone(),
+                        },
+                        None => CandidateRelation::New,
+                    },
+                };
+                store.apply_candidates(&batch, &[card]).unwrap();
+                let target = store.item_by_number(&project.id, 1).unwrap().unwrap();
+                let options = crate::ApplyOptions {
+                    repeats: vec![crate::RepeatRequest {
+                        meaning: "초록이면 머지".into(),
+                        scope: crate::RepeatScope::Project,
+                        procedure: false,
+                        target_id: Some(target.id),
+                        line: "초록이면 묻지 않고 머지한다.".into(),
+                        sources: vec![(1, 100, Some(id.clone()))],
+                    }],
+                    ..Default::default()
+                };
+                let batch = AnalysisBatch {
+                    id: format!("{id}-asked"),
+                    content_hash: format!("{id}-asked"),
+                    ..batch
+                };
+                store.apply_candidates_with(&batch, &[], &options).unwrap();
+            }
+            let answer = context_for(
+                &path,
+                &project,
+                ask(HookEvent::SessionStart, "new", None),
+                frozen(),
+            );
+            let context = answer.context.unwrap();
+            assert_eq!(
+                context.contains("초록이면 묻지 않고 머지한다. (asked for in 3 sessions)"),
+                asked,
+                "{context}"
+            );
+            assert_eq!(context.contains("Merge on green"), !asked, "{context}");
         }
     }
 

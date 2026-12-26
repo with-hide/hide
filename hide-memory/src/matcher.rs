@@ -12,7 +12,7 @@
 //!
 //! A search and the comparison set keep a card above [`MINIMUM_SCORE`]: one
 //! shared whole word is enough to list it. A prompt's cards must fit it
-//! ([`fit`], above [`MINIMUM_FIT`]): each word counts by how few of the
+//! ([`fit`], above [`minimum_fit`]): each word counts by how few of the
 //! Project's cards hold it ([`weight`]), and fully only when the card's title
 //! or aliases hold it, so one word most cards share, or a word that only
 //! happens to stand in a card's text, never gives a card to a prompt.
@@ -26,10 +26,21 @@ pub(crate) const COMPARISON_TERM_LIMIT: usize = 96;
 /// A card a search lists needs one whole word, stem or alias, or two strong
 /// pieces.
 pub(crate) const MINIMUM_SCORE: f64 = 0.8;
-/// The fit a card needs to be given to a prompt: one rare word in its title
-/// or aliases, or two in its text; a word a quarter of the cards hold adds
-/// nothing, and one most cards share stays below it alone.
-pub(crate) const MINIMUM_FIT: f64 = 0.8;
+/// The fit a card needs to be given to a prompt in a Project of few cards:
+/// one rare word in its title or aliases, or two in its text; a word a
+/// quarter of the cards hold adds nothing, and one most cards share stays
+/// below it alone.
+const MINIMUM_FIT: f64 = 0.8;
+/// The fit it needs among very many: two rare words, one of them at least in
+/// its title or aliases. Over 200 of one operator's messages and 1,156 cards,
+/// most matches on one rare word were chance: this bar kept 22 of the 27
+/// messages a card had helped and halved the cards that had nothing to do with
+/// theirs (2026-12-26).
+const CROWDED_FIT: f64 = 1.5;
+/// Up to how many cards a Project has few, and from how many very many. One
+/// word fits by at most 1, so past about 520 cards it takes two.
+const FEW_CARDS: f64 = 400.0;
+const MANY_CARDS: f64 = 1_000.0;
 /// The share of the Project's cards at or under which a word counts whole.
 const RARE_SHARE: f64 = 0.02;
 /// The share of the Project's cards from which a word counts nothing.
@@ -251,6 +262,14 @@ pub(crate) fn weight(holding: usize, cards: usize) -> f64 {
 /// word weighs nothing, so a count stops at it.
 pub(crate) fn holders_worth_counting(cards: usize) -> usize {
     (COMMON_SHARE * cards.max(SHARE_FLOOR_CARDS) as f64).ceil() as usize
+}
+
+/// The fit a card needs among a Project's `cards`: the more there are, the
+/// more of them hold any one of a message's words by chance, so the bar rises
+/// with the log of their number from [`MINIMUM_FIT`] to [`CROWDED_FIT`].
+pub(crate) fn minimum_fit(cards: usize) -> f64 {
+    let crowd = (cards as f64 / FEW_CARDS).ln() / (MANY_CARDS / FEW_CARDS).ln();
+    MINIMUM_FIT + (CROWDED_FIT - MINIMUM_FIT) * crowd.clamp(0.0, 1.0)
 }
 
 /// A prompt's fit with a card: each word's credit ([`Query::credits`]) times
@@ -591,6 +610,26 @@ mod tests {
         assert!(weight(3, 3) < 1.0);
         assert_eq!(holders_worth_counting(906), 227);
         assert_eq!(holders_worth_counting(3), 13);
+    }
+
+    #[test]
+    fn one_rare_word_gives_a_card_among_few_and_not_among_very_many() {
+        let subject = CardTerms::new("SSH 기기는 서버 연결을 먼저", &[]);
+        let none = CardTerms::default();
+        let one = fit(&Query::new("ssh").credits(&subject, &none), &[1.0]);
+        let two = fit(
+            &Query::new("ssh 서버").credits(&subject, &none),
+            &[1.0, 1.0],
+        );
+        for cards in [0, 3, 400, 519] {
+            assert!(one >= minimum_fit(cards), "{cards}");
+        }
+        for cards in [521, 1_156, 10_000] {
+            assert!(one < minimum_fit(cards), "{cards}");
+            assert!(two >= minimum_fit(cards), "{cards}");
+        }
+        assert_eq!(minimum_fit(400), MINIMUM_FIT);
+        assert_eq!(minimum_fit(1_000), CROWDED_FIT);
     }
 
     #[test]
