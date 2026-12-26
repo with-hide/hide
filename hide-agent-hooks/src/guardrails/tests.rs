@@ -1542,8 +1542,17 @@ fn inline_python_is_judged_alike_in_every_agents_shell_and_in_hermes_own_tools()
             true,
         ),
     ] {
-        let inline = format!("python3 -c {}", Syntax::Posix.single_quoted(&code));
-        let mut calls = payload::every_runtimes_shell_call(&inline);
+        // Quoted for the shell each agent's call runs in.
+        let mut calls: Vec<_> = payload::every_runtimes_shell_call("python3")
+            .into_iter()
+            .map(|(runtime, action)| match action {
+                Action::Shell { command, syntax } => {
+                    let command = format!("{command} -c {}", syntax.single_quoted(&code));
+                    (runtime, shell(&command, syntax))
+                }
+                other => panic!("{runtime}: {other:?}"),
+            })
+            .collect();
         for tool in ["execute_code", "browser_exec"] {
             let args = serde_json::json!({ "code": code });
             let action = payload::action(HookDialect::Hermes, tool, &args).unwrap();
