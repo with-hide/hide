@@ -1268,6 +1268,38 @@ mod tests {
         assert_eq!(edited["agents"][0]["profile_models"], json!([]));
     }
 
+    /// A copy the core's definition folder adds is one more kind, with the
+    /// copied agent's efforts, offered on the targets whose machine has it,
+    /// by its name there, and its models are the ones read in its own folder;
+    /// a copy Hide does not start is no kind.
+    #[test]
+    fn a_copy_is_a_kind_of_its_own_on_the_machines_that_have_it() {
+        let mut value = rest();
+        value["status"]["agent_definitions"] = json!({"copies": [
+            {"id": "mine", "name": "Mine", "based_on": "claude-code", "start": "starts"},
+            {"id": "plain", "name": "Plain", "based_on": "claude-code", "start": "no_folder"},
+        ]});
+        value["navigator"]["devices"][0]["kit"] = json!({"profiles": {
+            "state": "listed", "defaults": {},
+            "profiles": [{"id": "file-mine", "kind": "mine", "name": "Mine", "version": 5, "startable": true}],
+        }});
+        value["navigator"]["devices"][1]["kit"] =
+            json!({"profiles": {"state": "listed", "defaults": {}, "profiles": []}});
+        value["status"]["background_ai"]["providers"][0]["profile_models"] =
+            json!([{"profile": "file-mine", "version": 5, "models": ["own"]}]);
+        let frame = Catalog::of(&value, "local").frame();
+        let kinds = frame["kinds"].as_array().unwrap();
+        let mine = kinds.iter().find(|kind| kind["id"] == "mine").unwrap();
+        assert_eq!(mine["efforts"], kinds[0]["efforts"]);
+        assert!(!kinds.iter().any(|kind| kind["id"] == "plain"), "{frame}");
+        assert_eq!(frame["targets"][0]["profiles"], json!({"mine": "Mine"}));
+        assert!(frame["targets"][3].get("profiles").is_none());
+        assert_eq!(
+            frame["agents"][0]["profile_models"],
+            json!([{"profile": "Mine", "models": ["own"]}])
+        );
+    }
+
     fn request<'a>(target: &'a str, model: Option<&'a str>) -> Request<'a> {
         Request {
             request_id: "r1",
