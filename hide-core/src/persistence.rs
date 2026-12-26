@@ -25,6 +25,8 @@ struct StoredUiState {
     #[serde(default)]
     revisit_sessions: BTreeMap<String, crate::agent_state::sessions::RevisitMark>,
     #[serde(default)]
+    pinned_sessions: BTreeMap<String, u64>,
+    #[serde(default)]
     stray_dismissals: BTreeMap<String, crate::agent_state::tally::project_status::StrayDismissal>,
     #[serde(default)]
     session_resolution_inputs: BTreeMap<String, u64>,
@@ -866,6 +868,7 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
         UiStateSnapshot {
             resolved_sessions: stored.resolved_sessions,
             revisit_sessions: stored.revisit_sessions,
+            pinned_sessions: stored.pinned_sessions,
             stray_dismissals: stored.stray_dismissals,
             session_resolution_inputs: stored.session_resolution_inputs,
             session_collapsed_checkout_ids: stored.session_collapsed_checkout_ids,
@@ -1062,6 +1065,7 @@ pub fn save(
     let stored = StoredUiState {
         resolved_sessions: state.resolved_sessions.clone(),
         revisit_sessions: state.revisit_sessions.clone(),
+        pinned_sessions: state.pinned_sessions.clone(),
         stray_dismissals: state.stray_dismissals.clone(),
         session_resolution_inputs: state.session_resolution_inputs.clone(),
         session_collapsed_checkout_ids: state.session_collapsed_checkout_ids.clone(),
@@ -1288,6 +1292,28 @@ mod tests {
         assert_eq!(loaded.records.len(), 1);
         assert_eq!(loaded.records[&id].members.len(), 2);
         assert_eq!(loaded.records[&id].archived_at_unix_ms, 7);
+    }
+
+    /// with-hide/hide#3587: a session's pin and its place among the pins are
+    /// read back after a relaunch, and a store from before pins loads none.
+    #[test]
+    fn a_session_pin_survives_saving_and_reading_the_ui_state_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        let state = UiStateSnapshot {
+            pinned_sessions: [("w1:p2".to_owned(), 7), ("w1:p1".to_owned(), 8)].into(),
+            ..UiStateSnapshot::default()
+        };
+        save(&path, &state, &PaneTerminalSizes::new()).expect("persist the pins");
+        let (restored, _sizes, disposition) = load(&path);
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert_eq!(restored.pinned_sessions, state.pinned_sessions);
+
+        let older =
+            br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
+        let (older_state, _sizes, older_disposition) = decode(older);
+        assert_eq!(older_disposition, LoadDisposition::Loaded);
+        assert!(older_state.pinned_sessions.is_empty());
     }
 
     #[test]

@@ -5471,6 +5471,12 @@ export interface AgentRow {
    * The operator's ★ or a read, unanswered ask (PRD revisit-group).
    */
   revisit?: SessionRevisit;
+  /**
+   * When the operator pinned this session to the top of its project
+   * (with-hide/hide#3587); pinned rows stand first, in the order they
+   * were pinned.
+   */
+  pinned_at_unix_ms?: number;
   escalation: AgentEscalation | null;
   /**
    * How many letters wait on this pane because a draft may stand in its
@@ -17982,6 +17988,14 @@ export interface UiState {
    */
   revisit_sessions: {
     [k: string]: SessionRevisitMark;
+  };
+  /**
+   * The sessions the operator pinned to the top of their project, by
+   * root pane, with when (with-hide/hide#3587). A pane keeps its pin
+   * through sleep and wake and loses it when it closes.
+   */
+  pinned_sessions: {
+    [k: string]: number;
   };
   /**
    * A new input starts work beyond any PR that had already settled.

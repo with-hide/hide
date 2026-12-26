@@ -1329,6 +1329,12 @@
             }
           ]
         },
+        "pinned_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the operator pinned this session to the top of its project\n(with-hide/hide#3587); pinned rows stand first, in the order they\nwere pinned."
+        },
         "escalation": {
           "anyOf": [
             {
@@ -40691,6 +40697,16 @@
           "description": "The operator's 다시 볼 것 marks, by root pane (PRD revisit-group D-11).",
           "default": {}
         },
+        "pinned_sessions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "description": "The sessions the operator pinned to the top of their project, by\nroot pane, with when (with-hide/hide#3587). A pane keeps its pin\nthrough sleep and wake and loses it when it closes.",
+          "default": {}
+        },
         "session_resolution_inputs": {
           "type": "object",
           "additionalProperties": {
@@ -41297,6 +41313,7 @@
       "required": [
         "resolved_sessions",
         "revisit_sessions",
+        "pinned_sessions",
         "session_resolution_inputs",
         "session_collapsed_checkout_ids",
         "session_open_folds",

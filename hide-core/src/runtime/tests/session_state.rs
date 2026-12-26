@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_state::sessions::ResolveSource;
+use crate::runtime::session_state::MAX_PINNED_SESSIONS;
 use serde_json::json;
 
 fn with_session() -> Runtime {
@@ -1086,6 +1087,106 @@ fn a_published_letter_reaches_the_rows_turn_card_and_a_step_of_it_does_not_move_
     let before = runtime.snapshot.navigator.agents.clone();
     runtime.publish_delivery(std::sync::Arc::new(ledger), false);
     assert_eq!(runtime.snapshot.navigator.agents, before);
+}
+
+fn two_sessions() -> Runtime {
+    let mut runtime = runtime();
+    runtime.snapshot.navigator.agents = project_agents(serde_json::from_value(json!({
+        "agents": [
+            {"pane_id":"lead", "agent":"claude", "agent_status":"idle", "state_change_seq":1},
+            {"pane_id":"worker", "agent":"claude", "agent_status":"working", "state_change_seq":2},
+        ]
+    })).unwrap()).agents;
+    runtime
+}
+
+fn pinned_at(runtime: &Runtime, pane: &str) -> Option<u64> {
+    runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .find(|row| row.pane_id == pane)
+        .and_then(|row| row.pinned_at_unix_ms)
+}
+
+/// with-hide/hide#3587: Pin on a session's row lays the pin on the row and
+/// keeps it across a save; pinning twice keeps the first place, Unpin takes
+/// it off, and a pane that closes takes its pin with it.
+#[test]
+fn a_pinned_session_keeps_its_pin_on_its_row_until_unpinned_or_its_pane_closes() {
+    let mut runtime = two_sessions();
+    let _dirs = hold_dirs(&mut runtime);
+    assert!(runtime.set_session_pinned("lead", true));
+    let first = pinned_at(&runtime, "lead").expect("the row carries its pin");
+    assert!(
+        !runtime.set_session_pinned("lead", true),
+        "pinned twice keeps its place"
+    );
+    assert_eq!(pinned_at(&runtime, "lead"), Some(first));
+    assert!(runtime.set_session_pinned("worker", true));
+    assert!(
+        pinned_at(&runtime, "worker").unwrap() > first,
+        "a later pin stands after an earlier one"
+    );
+    assert_eq!(
+        runtime.snapshot.ui_state.pinned_sessions.get("lead"),
+        Some(&first)
+    );
+    assert!(!runtime.set_session_pinned("gone", true));
+    assert!(
+        !runtime
+            .snapshot
+            .ui_state
+            .pinned_sessions
+            .contains_key("gone")
+    );
+
+    assert!(runtime.set_session_pinned("worker", false));
+    assert_eq!(pinned_at(&runtime, "worker"), None);
+    assert!(!runtime.set_session_pinned("worker", false));
+
+    runtime.prune_resolved_sessions(|pane| pane == "lead");
+    assert!(runtime.snapshot.ui_state.pinned_sessions.is_empty());
+}
+
+/// with-hide/hide#3587: the cap refuses the pin past it, says so, and takes
+/// nothing from the pins there are.
+#[test]
+fn a_pin_past_the_cap_is_refused_and_the_earlier_pins_remain() {
+    let mut runtime = runtime();
+    let panes: Vec<String> = (0..=MAX_PINNED_SESSIONS)
+        .map(|at| format!("p{at}"))
+        .collect();
+    let agents: Vec<_> = panes
+        .iter()
+        .map(|pane| {
+            json!({"pane_id": pane, "agent": "claude", "agent_status": "idle", "state_change_seq": 1})
+        })
+        .collect();
+    runtime.snapshot.navigator.agents =
+        project_agents(serde_json::from_value(json!({ "agents": agents })).unwrap()).agents;
+    let _dirs = hold_dirs(&mut runtime);
+    let (past, held) = panes.split_last().unwrap();
+    for pane in held {
+        assert!(runtime.set_session_pinned(pane, true));
+    }
+    assert!(runtime.snapshot.status.last_error.is_none());
+    let before = runtime.snapshot.ui_state.pinned_sessions.clone();
+    assert_eq!(before.len(), MAX_PINNED_SESSIONS);
+
+    runtime.set_session_pinned(past, true);
+    assert_eq!(
+        runtime
+            .snapshot
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.kind.as_str()),
+        Some("session_pin.capacity")
+    );
+    assert_eq!(runtime.snapshot.ui_state.pinned_sessions, before);
+    assert_eq!(pinned_at(&runtime, past), None);
 }
 
 /// Work that waits for a save finds the state it was asked with on disk,

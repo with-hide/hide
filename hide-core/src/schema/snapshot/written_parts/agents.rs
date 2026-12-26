@@ -416,6 +416,7 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         state: row_state(),
         resolved: Some(resolution()),
         resolved_recent: true,
+        pinned_at_unix_ms: Some(1),
         revisit: Some(revisit()),
         escalation: Some(escalation()),
         mission_carried: Default::default(),

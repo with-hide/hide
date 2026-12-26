@@ -4,7 +4,7 @@ import { emptyScope } from "../test/legacyAgentScope";
 // day an issue states.
 
 import { describe, expect, it } from "vitest";
-import { checkoutAgentRows, issueDate, layerDependencies, stageOf } from "./projectBoard";
+import { checkoutAgentRows, issueDate, layerDependencies, sidebarRows, stageOf } from "./projectBoard";
 import type { AgentRow, Checkout, PrState, PullRequest, Workspace } from "./snapshot";
 import { blankCheckout } from "./blankRows";
 
@@ -102,5 +102,31 @@ describe("checkoutAgentRows", () => {
 
     expect(rows?.map((row) => [row.agent.pane_id, row.depth])).toEqual([["root", 0], ["remote:win:pane:child", 1]]);
     expect(() => checkoutAgentRows(workspace, [parent], "sidebar")).toThrow("Missing agent occurrence");
+  });
+});
+
+// issue 3587: the sidebar draws a pinned session once, under its project's row.
+describe("sidebarRows", () => {
+  const row = (pane_id: string, pinned_at_unix_ms?: number) => ({ pane_id, pinned_at_unix_ms }) as AgentRow;
+  const ref = (pane_id: string, depth = 0) => ({ pane_id, occurrence: 0, depth });
+  const withRows = (id: string, rows: ReturnType<typeof ref>[]) => {
+    const base = checkout(id, { panes: rows.map((r) => r.pane_id) });
+    return { ...base, agent_scope: { ...base.agent_scope, sidebar_tree: { ...base.agent_scope.sidebar_tree, rows, visible_rows: rows } } } as unknown as Checkout;
+  };
+  const agents = [row("lead", 20), row("worker"), row("child"), row("other", 10), row("beside")];
+  const checkouts = [withRows("main", [ref("worker"), ref("lead"), ref("child", 1)]), withRows("wt", [ref("other"), ref("beside")])];
+  const panes = (rows: { agent: AgentRow; depth: number }[] | undefined) => rows?.map(({ agent, depth }) => `${agent.pane_id}:${depth}`);
+
+  it("takes pinned roots, with their opened children, out of their checkouts and stands them in the order they were pinned", () => {
+    const drawn = sidebarRows({ checkouts } as unknown as Workspace, agents);
+    expect(panes(drawn.pinned)).toEqual(["other:0", "lead:0", "child:1"]);
+    expect(panes(drawn.checkouts.get("main"))).toEqual(["worker:0"]);
+    expect(panes(drawn.checkouts.get("wt"))).toEqual(["beside:0"]);
+  });
+
+  it("leaves them in their checkouts where the project draws no row, every checkout waiting under 정리할 것", () => {
+    const drawn = sidebarRows({ checkouts, session_folds: { cleanup: ["main", "wt"] } } as unknown as Workspace, agents);
+    expect(drawn.pinned).toEqual([]);
+    expect(panes(drawn.checkouts.get("wt"))).toEqual(["other:0", "beside:0"]);
   });
 });
