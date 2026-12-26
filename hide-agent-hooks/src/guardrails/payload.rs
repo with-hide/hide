@@ -10,7 +10,9 @@
 //! with `path`, `search_replace` and `write` with `file_path`), Pi 1.0.4 and
 //! omp 18.7.0 (`read`, `edit`, `write` with
 //! `path`), Hermes 1.1.1 (`terminal` with `command`, `read_file` and
-//! `write_file` with `path`, `patch` with `path` or a patch text in `patch`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
+//! `write_file` with `path`, `patch` with `path` or a patch text in `patch`,
+//! and the tools of its own below, from `PYTHON_TOOLS` to `HERMES_UNJUDGED`),
+//! agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
 //! `view_file` with `AbsolutePath`, `write_to_file`, `replace_file_content`
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
 //! renames reads as no path, and the call runs.
@@ -85,14 +87,109 @@ const PATH_KEYS: [&str; 6] = [
 /// The keys a patch tool's input carries its text under.
 const PATCH_KEYS: [&str; 2] = ["command", "patch"];
 
+/// Hermes's tools that run a Python text, judged as the shell call that runs
+/// the same text inline: `python3 -c <text>`.
+const PYTHON_TOOLS: [&str; 2] = ["execute_code", "browser_exec"];
+const PYTHON_KEYS: [&str; 1] = ["code"];
+
+/// Hermes's tool that types a text into a command `terminal` left running,
+/// judged as a shell call of its own for the actions that type.
+const INPUT_TOOLS: [&str; 1] = ["process_manage"];
+const INPUT_KEYS: [&str; 1] = ["data"];
+const INPUT_ACTIONS: [&str; 2] = ["write", "submit"];
+
+/// Hermes's tool that writes a file only where the call names one.
+const OUTPUT_TOOLS: [&str; 1] = ["text_to_speech"];
+const OUTPUT_KEYS: [&str; 1] = ["output_path"];
+
+/// Hermes's tools that read a picture or a video by an address, which is a
+/// file's path unless it starts with one of `MEDIA_ADDRESSES`.
+const MEDIA_TOOLS: [&str; 2] = ["vision_analyze", "video_analyze"];
+const MEDIA_KEYS: [&str; 2] = ["image_url", "video_url"];
+const MEDIA_ADDRESSES: [&str; 3] = ["data:", "http://", "https://"];
+
+/// Every other tool of Hermes 1.1.1, its own plugins' included, which no
+/// guard judges: they search, talk to a service, a page, another program's
+/// window or another agent, or keep Hermes's own records, as such tools of
+/// every agent go unjudged. A tool of Hermes's in none of these lists is one
+/// nobody has decided on.
+pub const HERMES_UNJUDGED: [&str; 60] = [
+    "a2a_call",
+    "a2a_discover",
+    "a2a_history",
+    "a2a_list",
+    "a2a_orchestrate",
+    "annotate_preview",
+    "browser_cdp",
+    "browser_dialog",
+    "browser_vault",
+    "clarify",
+    "close_terminal",
+    "computer_use",
+    "cronjob_manage",
+    "delegate_task",
+    "desktop_preview",
+    "desktop_project",
+    "discord",
+    "discord_admin",
+    "drive_preview",
+    "focus_pane",
+    "gui_tour",
+    "image_generate",
+    "kanban_attach",
+    "kanban_attach_url",
+    "kanban_attachments",
+    "kanban_block",
+    "kanban_comment",
+    "kanban_complete",
+    "kanban_create",
+    "kanban_heartbeat",
+    "kanban_link",
+    "kanban_list",
+    "kanban_request_changes",
+    "kanban_request_review",
+    "kanban_schedule",
+    "kanban_show",
+    "kanban_unblock",
+    "manage_catalog",
+    "manage_connections",
+    "memory",
+    "react_to_message",
+    "read_terminal",
+    "read_window_below",
+    "search_files",
+    "session_search",
+    "set_theme",
+    "setup_beat",
+    "show_tip",
+    "skill_manage",
+    "skill_view",
+    "skills_list",
+    "todo_list",
+    "tool_call",
+    "tool_search",
+    "video_generate",
+    "web_extract",
+    "web_search",
+    "x_search",
+    "xai_video_edit",
+    "xai_video_extend",
+];
+
 /// The lists above as Hide's plugin for Hermes reads them, so a tool or a key
 /// added here is one the plugin asks about: each kind of call with its tools,
 /// the arguments sent as they are and those sent by their file lines alone.
+/// `actions` are the only ones of the tool's asked about, and `skip` is how a
+/// value that names no file starts.
 pub(crate) fn script_tools() -> Value {
     serde_json::json!({
-        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS, "patch": []},
+        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS},
+        "python": {"tools": PYTHON_TOOLS, "keys": PYTHON_KEYS},
+        "input": {"tools": INPUT_TOOLS, "keys": INPUT_KEYS, "actions": INPUT_ACTIONS},
         "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "patch": PATCH_KEYS},
-        "read": {"tools": READ_TOOLS, "keys": PATH_KEYS, "patch": []},
+        "output": {"tools": OUTPUT_TOOLS, "keys": OUTPUT_KEYS},
+        "read": {"tools": READ_TOOLS, "keys": PATH_KEYS},
+        "media": {"tools": MEDIA_TOOLS, "keys": MEDIA_KEYS, "skip": MEDIA_ADDRESSES},
     })
 }
 
@@ -149,15 +246,42 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 /// and for the scripts of Pi, omp and Hermes alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
-    if SHELL_TOOLS.contains(&tool) {
-        return COMMAND_KEYS
-            .iter()
-            .find_map(|key| input.get(*key))
+    let text = |keys: &[&str]| {
+        let value = keys.iter().find_map(|key| input.get(*key));
+        value
             .and_then(Value::as_str)
-            .map(|command| Action::Shell {
-                command: command.to_owned(),
-                syntax: hide_session::call_shell::syntax(dialect, tool),
-            });
+            .filter(|text| !text.is_empty())
+    };
+    let shell = |command: String| Action::Shell {
+        command,
+        syntax: hide_session::call_shell::syntax(dialect, tool),
+    };
+    if SHELL_TOOLS.contains(&tool) {
+        return text(&COMMAND_KEYS).map(|command| shell(command.to_owned()));
+    }
+    if dialect == HookDialect::Hermes {
+        if PYTHON_TOOLS.contains(&tool) {
+            let syntax = hide_session::call_shell::syntax(dialect, tool);
+            return text(&PYTHON_KEYS)
+                .map(|code| shell(format!("python3 -c {}", syntax.single_quoted(code))));
+        }
+        if INPUT_TOOLS.contains(&tool) {
+            let types = text(&["action"]).is_some_and(|action| INPUT_ACTIONS.contains(&action));
+            return text(&INPUT_KEYS)
+                .filter(|_| types)
+                .map(|typed| shell(typed.to_owned()));
+        }
+        if OUTPUT_TOOLS.contains(&tool) {
+            return text(&OUTPUT_KEYS).map(|path| Action::Write(vec![path.to_owned()]));
+        }
+        if MEDIA_TOOLS.contains(&tool) {
+            let address = text(&MEDIA_KEYS)?.trim();
+            let named = !MEDIA_ADDRESSES
+                .iter()
+                .any(|start| address.starts_with(start));
+            let path = address.strip_prefix("file://").unwrap_or(address);
+            return named.then(|| Action::Read(vec![path.to_owned()]));
+        }
     }
     let paths = paths(input);
     if WRITE_TOOLS.contains(&tool) {

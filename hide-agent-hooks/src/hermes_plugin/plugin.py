@@ -470,16 +470,23 @@ class Plugin:
         if does is None or not isinstance(args, dict) or not isinstance(session_id, str) or not session_id:
             return None
         named = GUARDED[does]
-        given = {key: args[key] for key in named["keys"] if isinstance(args.get(key), str)}
-        given.update({key: file_lines(args[key]) for key in named["patch"] if isinstance(args.get(key), str)})
+        if "actions" in named and args.get("action") not in named["actions"]:
+            return None
+        given = {key: args[key] for key in named["keys"] if isinstance(args.get(key), str) and args[key]}
+        if "skip" in named:
+            given = {key: value for key, value in given.items() if not value.strip().startswith(tuple(named["skip"]))}
+        given.update({key: file_lines(args[key]) for key in named.get("patch", ()) if isinstance(args.get(key), str)})
+        # A write in a shape this file does not know is asked about too; every other call that names nothing has
+        # nothing to judge.
+        if not given and does != "write":
+            return None
         conversation = self.conversation(self.root(session_id))
         if not self.guarded(conversation, does, given):
             return None
         folder = args.get("workdir")
         question = {
             "tool": tool_name,
-            "args": given,
-            "command": given.get("command") if does == "shell" else None,
+            "args": {**given, "action": args["action"]} if "actions" in named else given,
             "cwd": folder if isinstance(folder, str) and folder else self.cwd(),
         }
         answer = self.ask("tool", conversation, question, TOOL_BUDGET)
@@ -497,8 +504,8 @@ class Plugin:
         # A policy that cannot be read is asked about in a pane, where the helper records why.
         if guards or (guards is None and inside):
             return True
-        opens = does == "shell" and OPENER_WORD.search(named) and VIEWABLE.search(named)
-        return bool(inside and does != "read" and (conversation.plan or opens))
+        opens = does in ("shell", "python", "input") and OPENER_WORD.search(named) and VIEWABLE.search(named)
+        return bool(inside and does not in ("read", "media") and (conversation.plan or opens))
 
     def result(self, session_id=None, result=None, **_):
         """The letters due while the conversation works, after the tool's own words."""

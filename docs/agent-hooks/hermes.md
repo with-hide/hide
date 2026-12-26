@@ -71,7 +71,7 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 | --- | --- | --- |
 | `on_session_open` | `start`, on a thread of the plugin's own, for a conversation of a terminal: half a second later and again a second and a half after that while no pane shows it | the guidance is read ahead; Hermes holds the first turn for this callback, so it never waits |
 | `pre_llm_call` | `prompt`, and `turn` working | the guidance and the Memory index when its history holds none, the prompt's Memory cards, the waiting letters and the open questions, as one `<system-reminder>` beside the prompt |
-| `pre_tool_call` for a tool the guards judge (`terminal`, `read_file`, `write_file`, `patch`; the guards' own list, which the kit writes into the module) | `tool`, only when a guard could refuse the call | the refusal of the [opener guard](guards.md#the-opener-guard), a [project guardrail](guards.md#project-guardrails) or the pane's plan, as the tool's result; a write's content is not sent, and a patch goes by the lines that name its files |
+| `pre_tool_call` for a tool the guards judge ([below](#the-tools-the-guards-judge)) | `tool`, only when a guard could refuse the call | the refusal of the [opener guard](guards.md#the-opener-guard), a [project guardrail](guards.md#project-guardrails) or the pane's plan, as the tool's result; a write's content is not sent, and a patch goes by the lines that name its files |
 | `transform_tool_result` | `letters` | the letters due while it works, after the tool's own result |
 | `pre_api_request`, `post_api_request` | `confirm` | nothing: letters are confirmed once the model answered a request that carried their text |
 | `subagent_start`, `subagent_stop`, a subagent's `on_session_end` | `subagents` | nothing: how many of the pane's subagents run |
@@ -86,6 +86,24 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 - A subagent is a conversation of its own that belongs to the pane of the one that asked for it: its tools are judged and its end is counted there, and it is given no letters.
   Work Hermes runs beside a turn (`fork_origin`) is given nothing.
 - No bell rings: Hermes's menus are not measured, so a letter to a resting Hermes waits for its next prompt ([Letters while the agent works](../delivery/letters-while-working.md)).
+
+## The tools the guards judge
+
+The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit writes into the module, holds every tool of Hermes 1.1.1 and of its own plugins, judged or not; a tool in neither part is one nobody has decided on.
+
+| Hermes's tool | Judged as |
+| --- | --- |
+| `terminal` | a shell command |
+| `execute_code`, `browser_exec` (their `code` runs as Python) | the shell command that runs the same text inline, `python3 -c <code>` |
+| `process_manage`, its `write` and `submit` | the typed text as a shell command of its own, in the folder the session is in |
+| `write_file`, `patch` | a write of the files it names; refused where Hide cannot read which |
+| `text_to_speech` with an `output_path` | a write of that file |
+| `read_file`; `vision_analyze` and `video_analyze` of a file | a read of that file |
+| every other one (`HERMES_UNJUDGED`): search, web, browser pages, other programs' windows, messages, Hermes's own memory, skills, jobs and board, and tools of MCP servers | not judged, as such tools of every agent |
+
+- The guards read a shell command's words and no Python, in every agent: a script that writes a protected file, pushes to the base branch or opens a page by its own calls runs, by `execute_code` as by `python3 -c` in any agent's shell, and is refused only for naming the Hide global instruction beside its folder, or a protected file by a text that is that file's path.
+  What a script does through Hermes's own tools (`from hermes_tools import terminal`) is a call of that tool and is judged as one.
+- A text typed into a running program is read as a shell command whatever that program is, and one typed in pieces is judged piece by piece.
 
 ## When something fails
 

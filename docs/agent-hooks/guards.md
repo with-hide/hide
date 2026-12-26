@@ -116,6 +116,7 @@ The payload each runtime sends, observed on the versions Hide installs into (`hi
 | Codex 0.162.1 | no read tool; the shell words only | `apply_patch` (the patch's file lines) | `Bash` |
 | Grok 1.0.52 | `read_file`, `Read` | `search_replace`, `write`, `Edit`, `Write` | `Bash` |
 | Pi 1.0.4, omp 18.7.0 | `read` | `edit`, `write` (`path`) | `bash` |
+| Hermes 1.1.1 | `read_file`, `vision_analyze`, `video_analyze` | `write_file`, `patch`, `text_to_speech` | `terminal`, `process_manage`, `execute_code`, `browser_exec` ([The tools the guards judge](hermes.md#the-tools-the-guards-judge)) |
 
 A key another version renames reads as no path, and the call runs.
 Claude Code's and Codex's hooks select the file tools from matcher version eight (`hide-subagents@8`) and Grok's from `hide-guidance@5` (from `@6` their entries carry no matcher at all, so every tool call reaches the hook for the letters due while the agent works); the Pi and omp extension (version 4) sends a file tool to the helper only while some project of the machine has a protection on, read again when the policy file changes, so a machine with none starts no helper for a file tool (B27); a missing or unreadable policy sends the call in a pane, where the helper records why, and starts nothing outside one.

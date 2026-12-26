@@ -455,19 +455,13 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     let Some(program) = workspace_context::cli_program() else {
         return json!({});
     };
-    match input.tool.as_deref() {
-        Some(tool @ ("bash" | "shell" | "terminal")) => {
-            let Some(command) = input.command.as_deref() else {
-                return json!({});
-            };
-            let syntax = hide_session::call_shell::syntax(agent.hook_dialect(), tool);
-            let refusal = hide_agent_hooks::opener_guard::pane_refusal(
-                home, runtime, &pane, command, syntax, &program, deadline,
-            );
-            refusal.map_or_else(|| json!({}), |reason| json!({ "deny": reason }))
-        }
-        _ => json!({}),
-    }
+    let Some(guardrails::Action::Shell { command, syntax }) = call().map(|call| call.action) else {
+        return json!({});
+    };
+    let refusal = hide_agent_hooks::opener_guard::pane_refusal(
+        home, runtime, &pane, &command, syntax, &program, deadline,
+    );
+    refusal.map_or_else(|| json!({}), |reason| json!({ "deny": reason }))
 }
 
 /// The pane's subagent counts as the script keeps them, stored and reported to
