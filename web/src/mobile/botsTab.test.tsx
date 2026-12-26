@@ -2352,6 +2352,7 @@ async function ownVoice(starts: { onDevice: boolean } | { refuse: string } = { o
   let current = "";
   const uninstall = installOwnVoice({
     system: "ios",
+    both: async () => true,
     start: async (session, _language, talk) => {
       asked.push(talk ? "start talk" : "start");
       current = session;

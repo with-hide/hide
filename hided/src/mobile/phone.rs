@@ -1834,6 +1834,8 @@ async fn run(
         budget: (socket.road == Road::Relay).then(|| Arc::clone(mobile.look_budget())),
     };
     let mut open = Open::new(asked.reads, outlet);
+    // The phone's dictation, whose session goes with this loop.
+    let mut voice = mobile.dictation();
     let mut catalog = mobile.subscribe_catalog();
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1875,6 +1877,9 @@ async fn run(
     // (`bot_thread` `send.spoken`) only for a computer that keeps the mark;
     // to one before it the turn goes unmarked, since it refuses the field.
     hello["spoken"] = json!(true);
+    // It turns a phone's sound into text (`dictation.rs`); to an older one
+    // the phone sends none and keeps its own words.
+    hello["dictation"] = json!(true);
     // It folds a thread's question card in the core (`bot_ask_fold`), so a
     // fold stands on every screen; to an older one the phone shows no `×`.
     hello["ask_fold"] = json!(true);
@@ -2044,6 +2049,16 @@ async fn run(
                     refusal_logged("scope.refused", Some(phone_id), "not_json");
                     continue;
                 };
+                let kind = message.get("type").and_then(Value::as_str).unwrap_or("");
+                if super::dictation::takes(kind) {
+                    if kind == "voice_start" {
+                        mobile.note_phone_active(connection);
+                    }
+                    for frame in super::dictation::handle(&mut voice, kind, &message) {
+                        outbox.queue(&frame, phone_id);
+                    }
+                    continue;
+                }
                 // A clone of the current list: a watch borrow must not be held across an await.
                 let current = Arc::clone(&projection.borrow());
                 let reply = handle(mobile, connection, phone_id, &message, &mut open, &frames_tx, &current).await;
@@ -2114,6 +2129,11 @@ async fn run(
             changed = usage.changed(), if idle && asked.usage => {
                 if changed.is_err() { return; }
                 if let Some(frame) = usage_frame(&usage.borrow_and_update(), true) {
+                    outbox.queue(&frame, phone_id);
+                }
+            }
+            text = voice.next(), if idle => {
+                if let Some(frame) = super::dictation::frame(&text) {
                     outbox.queue(&frame, phone_id);
                 }
             }
