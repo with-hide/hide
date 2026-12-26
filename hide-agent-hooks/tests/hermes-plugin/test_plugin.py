@@ -17,6 +17,7 @@ from unittest import mock
 PLUGIN = os.environ["HIDE_TEST_PLUGIN"]
 HELPER = os.environ["HIDE_TEST_HELPER"]
 FOLDER = os.path.dirname(HELPER)
+CALLS = os.path.join(FOLDER, "calls")
 ROUTE = json.loads(os.environ["HIDE_TEST_ROUTE"])
 ONE, TWO = "local-one", "local-two"
 # The pane that started the gateway first, whose environment every conversation's hooks would inherit.
@@ -50,9 +51,10 @@ class Context:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        for name in ("answers.json", "calls.jsonl", "deaf"):
+        for name in ("answers.json", "deaf"):
             if os.path.exists(os.path.join(FOLDER, name)):
                 os.remove(os.path.join(FOLDER, name))
+        shutil.rmtree(CALLS, ignore_errors=True)
         self.answer({})
         os.environ.update(GATEWAY)
         self.start()
@@ -97,11 +99,11 @@ class Case(unittest.TestCase):
         os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))
 
     def calls(self, operation=None):
-        try:
-            with open(os.path.join(FOLDER, "calls.jsonl"), encoding="utf-8") as file:
-                calls = [json.loads(line) for line in file]
-        except FileNotFoundError:
-            return []
+        calls = []
+        for name in sorted(os.listdir(CALLS)) if os.path.isdir(CALLS) else []:
+            if name.endswith(".json"):
+                with open(os.path.join(CALLS, name), encoding="utf-8") as file:
+                    calls.append(json.load(file))
         return [call for call in calls if operation in (None, call["operation"])]
 
     def wait(self, what, ready):

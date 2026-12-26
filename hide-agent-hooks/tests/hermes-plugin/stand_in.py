@@ -21,9 +21,12 @@ record = {
     "question": question,
     "hide": {name: value for name, value in os.environ.items() if name.startswith("HIDE_")},
 }
-# One write of one line, so calls at once never mix.
-with open(os.path.join(folder, "calls.jsonl"), "ab", buffering=0) as file:
-    file.write(json.dumps(record).encode() + b"\n")
+# A file for each call, whole when it takes its name: no system appends to one file from several programs alike.
+call = os.path.join(folder, "calls", f"{time.time_ns():020}-{os.getpid()}")
+os.makedirs(os.path.dirname(call), exist_ok=True)
+with open(call + ".new", "w", encoding="utf-8") as file:
+    json.dump(record, file)
+os.replace(call + ".new", call + ".json")
 time.sleep(answer.get("hold", 0))
 sys.stdout.write(answer.get("said", "{}"))
 sys.stdout.flush()

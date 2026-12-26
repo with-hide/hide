@@ -10,7 +10,7 @@ def one(name):
     m = src
     for k, v in (("__HIDE_HELPER__", json.dumps(str(h))), ("__HIDE_ROUTE__", '["--state-dir-b64", "eA"]'), ("__HIDE_VERSION__", "1")): m = m.replace(k, v)
     (d / "plugins/hide/__init__.py").write_text(m, encoding="utf-8")
-    t = d / "t.py"; t.write_text((R / "tests/hermes-plugin/test_plugin.py").read_text(encoding="utf-8").replace("PATIENCE = 60", "PATIENCE = 25"), encoding="utf-8")
+    t = d / "t.py"; t.write_text((R / "tests/hermes-plugin/test_plugin.py").read_text(encoding="utf-8").replace("PATIENCE = 60", "PATIENCE = 60"), encoding="utf-8")
     at = time.time()
     p = subprocess.run([sys.executable, str(t), "-v", "--durations", "0", name], env={**os.environ, "HIDE_TEST_PLUGIN": str(d / "plugins/hide"), "HIDE_TEST_HELPER": str(h), "HIDE_TEST_ROUTE": '["--state-dir-b64", "eA"]'}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=400)
     print(f"== {name} {p.returncode} {time.time()-at:.1f}s\n" + p.stdout.decode("utf-8", "replace")[-6000:], flush=True); return p.returncode
