@@ -71,10 +71,12 @@ pub fn policy_path(home: &Path) -> PathBuf {
     home.join(POLICY_PARTS.iter().collect::<PathBuf>())
 }
 
-/// Every protection a project can have on, by its key in the policy file. The
-/// merge option counts only under the base branch protection, where the screen
-/// shows it.
-const PROTECTIONS: [(&str, fn(&Rules) -> bool); 4] = [
+/// A protection's key in the policy file, and whether rules have it on.
+type Protection = (&'static str, fn(&Rules) -> bool);
+
+/// Every protection a project can have on. The merge option counts only under
+/// the base branch protection, where the screen shows it.
+const PROTECTIONS: [Protection; 4] = [
     ("worktree_folder", |rules| rules.worktree_folder),
     ("base_branch", |rules| rules.base_branch),
     ("git_commands", |rules| rules.git_commands),
