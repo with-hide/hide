@@ -19,10 +19,11 @@ use hide_platform::process::GuardedSpawnError;
 use hide_platform::process::{
     CaptureFailureKind, FOREIGN_PANE_IDENTITY, GroupEnd, MAX_CAPTURE_BYTES, OWNER_LAUNCH_KEYS,
     OwnedChild, OwnerWatch, RUN_OUTPUT_CAP, RunFailure, argv_of, boot_id, cpu_time, cwd_of,
-    descendants, descends_from, detach, group_members, image_of, is_alive,
+    controlling_terminal, descendants, descends_from, detach, front_of, group_members, image_of,
+    is_alive,
     is_foreign_pane_identity, kill_tree, lineage, measure_tree, name_of, observed_cwd_of,
     parent_of, restrict_to_login_environment, run_to_end, run_to_end_tied, running,
-    set_output_aside, start_time, terminate, terminate_group,
+    set_output_aside, start_time, started_at, terminate, terminate_group,
 };
 
 const ROLE: &str = "HIDE_PLATFORM_PROC_ROLE";
@@ -3231,6 +3232,95 @@ fn a_consoles_foreground_is_the_program_its_shell_runs_or_the_shell() {
         console_foreground(shell.id()).unwrap_err().kind(),
         ErrorKind::NotFound
     );
+}
+
+/// A pane's terminal, its foreground and the clock its program started on:
+/// what an agent's own record of a terminal is held against
+/// (`hide_host::shared_process`).
+#[cfg(unix)]
+#[test]
+fn a_terminals_device_and_the_program_in_front_of_it_are_the_kernels_word() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+    let _serial = serial();
+    let (mut master, mut slave) = (-1, -1);
+    let none = std::ptr::null_mut();
+    // SAFETY: both outputs are writable and the optional arguments are null.
+    assert_eq!(
+        unsafe { libc::openpty(&mut master, &mut slave, none, none.cast(), none.cast()) },
+        0
+    );
+    // SAFETY: `openpty` just answered both, owned by nobody else.
+    let (_master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    // SAFETY: the descriptor is an open terminal; the name is copied at once.
+    let device = unsafe { std::ffi::CStr::from_ptr(libc::ttyname(slave.as_raw_fd())) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let before = std::time::SystemTime::now();
+    // A shell with job control puts what it runs in front of the terminal.
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "set -m; sleep 30"])
+        .stdin(slave.try_clone().unwrap())
+        .stdout(slave.try_clone().unwrap())
+        .stderr(slave.try_clone().unwrap());
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut shell = command.spawn().unwrap();
+    assert_eq!(
+        controlling_terminal(shell.id()).unwrap(),
+        PathBuf::from(&device)
+    );
+    let until = Instant::now() + HANG_LIMIT;
+    let front = loop {
+        let front = front_of(shell.id()).unwrap();
+        if front != shell.id() && name_of(front).is_ok_and(|name| name == "sleep") {
+            break front;
+        }
+        assert!(Instant::now() < until, "the shell's program never came to the front");
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(descends_from(front, shell.id()));
+    // Linux counts a start in hundredths of a second.
+    let slack = Duration::from_millis(50);
+    let started = started_at(front).unwrap();
+    assert!(started + slack >= before && started <= std::time::SystemTime::now() + slack);
+    assert!(started_at(shell.id()).unwrap() <= started);
+    terminate_group(front).unwrap();
+    let _ = shell.kill();
+    shell.wait().unwrap();
+    assert_eq!(
+        controlling_terminal(shell.id()).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
+
+/// Windows has no device to name; the program its shell runs still stands in
+/// front, and its start reads on the clock.
+#[cfg(windows)]
+#[test]
+fn a_consoles_front_program_has_a_start_on_the_clock_and_no_terminal_device() {
+    let _serial = serial();
+    let before = std::time::SystemTime::now();
+    let (mut shell, program) = owned_tree();
+    assert_eq!(front_of(shell.id()).unwrap(), program);
+    let slack = Duration::from_millis(50);
+    let started = started_at(program).unwrap();
+    assert!(started + slack >= before && started <= std::time::SystemTime::now() + slack);
+    assert_eq!(
+        controlling_terminal(program).unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    shell.kill_tree().unwrap();
+    shell.wait().unwrap();
 }
 
 #[test]

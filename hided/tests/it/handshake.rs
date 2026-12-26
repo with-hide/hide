@@ -29,6 +29,7 @@ pub(crate) fn test_env(keep_alive: bool) -> (tempfile::TempDir, Env) {
         host_cli_dir: None,
         pane_id: None,
         install: None,
+        conversation: None,
         access: None,
         // A missing path: no test here reaches a real Tailscale.
         tailscale_bin: Some(dir.path().join("no-tailscale")),
@@ -169,6 +170,7 @@ async fn a_hook_of_another_installations_pane_is_refused_by_this_accounts_daemon
             state_dir: &env.state_dir,
             pane_id: env.pane_id.as_deref(),
             install: env.install.as_deref(),
+            conversation: None,
             named: None,
         };
         send(

@@ -36,6 +36,9 @@ pub const HIDE_PANE_ID: &str = hide_agent_hooks::pane::HIDE_PANE_ID;
 /// The Hide installation that started the pane, and that installation's own
 /// `hide` command (`hide_agent_hooks::route`).
 pub const HIDE_INSTALL: &str = hide_agent_hooks::route::INSTALL_VARIABLE;
+/// The conversation a command speaks for from an agent's shared background
+/// process, which runs in no pane (`hide_agent_hooks::pane`).
+pub const HIDE_CONVERSATION: &str = hide_agent_hooks::pane::HIDE_CONVERSATION;
 pub const HIDE_INSTALL_CLI: &str = hide_agent_hooks::route::CLI_VARIABLE;
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
 /// Set by Desk on a Hide Bot seat's process (optional): when its
@@ -210,6 +213,12 @@ pub const REGISTRY: &[EnvKey] = &[
         absent_behavior: "The pane is any installation's: a `hide` command asks this account's daemon first and its device bridges after",
     },
     EnvKey {
+        key: HIDE_CONVERSATION,
+        required: false,
+        format: "a conversation's id; Hide's plugin sets it for what an agent runs from a background process its conversations share",
+        absent_behavior: "The command is its pane's by the kernel's word, or its folder's",
+    },
+    EnvKey {
         key: HIDE_INSTALL_CLI,
         required: false,
         format: "absolute path of the `hide` command of the installation that started the pane",
@@ -371,6 +380,9 @@ pub struct Env {
     pub pane_id: Option<String>,
     /// The Hide installation that started that pane (`HIDE_INSTALL`).
     pub install: Option<String>,
+    /// The conversation the command speaks for from outside every pane
+    /// (`HIDE_CONVERSATION`); the daemon finds the pane that shows it.
+    pub conversation: Option<String>,
     /// The bot a command runs as (`HIDE_BOT`, or `HIDE_ACCESS`).
     pub access: Option<String>,
     /// The only tailscale CLI Mobile runs, when set (`HIDE_TAILSCALE_BIN`).
@@ -672,6 +684,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
     // Its Workspace commands name the session beside the pane
     // (`workspace_cli::view_request`), which says whose their Views are.
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
+    let conversation = read(HIDE_CONVERSATION).filter(|value| !value.is_empty());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
         Some(value)
@@ -770,6 +783,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         host_cli_dir,
         pane_id,
         install,
+        conversation,
         access,
         tailscale_bin,
         relay_url,
@@ -984,6 +998,7 @@ pub(crate) fn env_at(directory: &std::path::Path) -> Env {
         host_cli_dir: None,
         pane_id: None,
         install: None,
+        conversation: None,
         access: None,
         tailscale_bin: Some(directory.join("no-tailscale")),
         relay_url: "ws://127.0.0.1:9/ws".to_owned(),

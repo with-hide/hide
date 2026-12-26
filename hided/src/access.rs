@@ -361,6 +361,18 @@ pub(crate) fn in_a_pane(
             return Ok(true);
         }
     }
+    // What an agent runs from its shared background process descends from no
+    // pane, and is an agent's all the same.
+    if hide_host::shared_process::caller(
+        Some(core.state_dir()),
+        core.home(),
+        peer,
+        None,
+        request.conversation.as_deref(),
+    ) != hide_host::shared_process::Caller::Outside
+    {
+        return Ok(true);
+    }
     let entries = match std::fs::read_dir(hide_kit::layout::pane_records(core.state_dir())) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
