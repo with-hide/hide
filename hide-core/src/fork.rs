@@ -282,7 +282,7 @@ mod tests {
 
     /// A fork of a copy Hide starts opens the copy again, never the agent it
     /// copies: the request's kind is what its pane's row is checked against
-    /// and what the engine is asked to start (found on omo, 2026-12-26).
+    /// and what the engine is asked to start.
     #[test]
     fn a_fork_of_a_copy_starts_the_copy_and_one_of_a_built_in_agent_its_engine_kind() {
         use hide_agent_adapter::definition::{Catalog, UserFile};
