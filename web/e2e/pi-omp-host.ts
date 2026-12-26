@@ -110,7 +110,8 @@ const run = {
   },
   async shell(emit, { argv }) {
     try {
-      return { stdout: execFileSync(argv[0], argv.slice(1), { encoding: "utf8", timeout: 20000 }) };
+      // Its error output is part of the answer; left to the pane it would stand in the composer as a draft.
+      return { stdout: execFileSync(argv[0], argv.slice(1), { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] }) };
     } catch (error) {
       return { status: error.status, stdout: String(error.stdout || ""), stderr: String(error.stderr || "") };
     }
