@@ -1456,8 +1456,18 @@ fn the_scripts_tools_read_as_their_actions() {
         )
     );
     // A write in a shape Hide does not read is judged as one it cannot read.
+    // By every agent a script asks for; a command hook's payload still names
+    // no file and runs.
     assert_eq!(patch(serde_json::json!({"edits": 1})), Action::UnreadWrite);
-    assert_eq!(action("edit", serde_json::json!({"edits": 1})), None);
+    assert_eq!(
+        action("edit", serde_json::json!({"edits": 1})),
+        Some(Action::UnreadWrite)
+    );
+    let claude = serde_json::json!({"edits": 1});
+    assert_eq!(
+        payload::action(HookDialect::ClaudeCode, "Edit", &claude),
+        None
+    );
 }
 
 #[test]
