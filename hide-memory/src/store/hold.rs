@@ -253,7 +253,9 @@ impl MemoryStore {
         let hold = CardHold {
             runtime: reporter.runtime.to_owned(),
             session_id: reporter.session_id.to_owned(),
-            reason: stored_line(reason, crate::STALE_REASON_LIMIT_CHARS),
+            // With no markup, so `show` prints it as another agent's words
+            // and it cannot pose as Hide's own output.
+            reason: escape_markup(&stored_line(reason, crate::STALE_REASON_LIMIT_CHARS)),
             reported_at_unix_ms: now_unix_ms,
             expires_at_unix_ms: now_unix_ms.saturating_add(crate::STALE_HOLD_MS),
         };
@@ -398,10 +400,8 @@ impl MemoryStore {
 /// Someone's words as the store keeps them, an agent's reason or the
 /// operator's own ([`super::quotes`]): one line with no control, direction
 /// or invisible character, then secrets masked, then at most `limit`
-/// characters with no markup, so `show` prints it as one line of their words,
-/// in the order it was written, and it cannot pose as Hide's own output. The
-/// invisible characters go first, so none can split a secret past the
-/// redactor.
+/// characters. The invisible characters go first, so none can split a secret
+/// past the redactor.
 pub(super) fn stored_line(text: &str, limit: usize) -> String {
     let visible = text
         .chars()
@@ -412,7 +412,7 @@ pub(super) fn stored_line(text: &str, limit: usize) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    escape_markup(&redact(&line).text.chars().take(limit).collect::<String>())
+    redact(&line).text.chars().take(limit).collect()
 }
 
 /// Ends the holds the analysis cursor at `byte_offset` passed: every group

@@ -1029,7 +1029,7 @@ fn said_in(
                         "session_id": source.session_id,
                         "at_unix_ms": at_unix_ms,
                         "operator": source.human,
-                        "words": source.quote,
+                        "words": source.quote.as_deref().map(hide_memory::escape_markup),
                         "opens": opens,
                     })
                 })
@@ -2177,13 +2177,13 @@ mod tests {
             "claude",
             true,
             &[(3, 9_000)],
-            Some("Only this once"),
+            Some("Only <b>this</b> once"),
         );
         assert_eq!(
             shown()["newest"][0],
             json!({
                 "agent": "claude", "session_id": "deleted", "at_unix_ms": 9_000, "operator": true,
-                "words": "Only this once", "opens": false,
+                "words": "Only \\u003cb\\u003ethis\\u003c/b\\u003e once", "opens": false,
             })
         );
     }

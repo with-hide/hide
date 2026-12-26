@@ -131,6 +131,8 @@ pub(super) struct MemoryWork {
     /// stays over its cap is logged once, when it crosses. One entry per
     /// Project the last pass walked, at most.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
+    /// What the last pass left of [`super::memory_verify::UnreadSessions`].
+    unread_words: super::memory_verify::UnreadSessions,
 }
 
 /// A Project's walk that found nothing to read, record or analyze: what its
@@ -207,6 +209,7 @@ struct PassOutcome {
     walks: HashMap<String, WalkMemo>,
     /// The agents each walked Project's session read was cut for.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
+    unread_words: super::memory_verify::UnreadSessions,
 }
 
 impl PassOutcome {
@@ -579,6 +582,7 @@ impl Runtime {
             failed_reads: work.failed_reads.clone(),
             walks: work.walks.clone(),
             cut_stores: work.cut_stores.clone(),
+            unread_words: work.unread_words.clone(),
             suggestions: self.suggestions_work.client.clone(),
         };
         let report_context = context.clone();
@@ -629,6 +633,7 @@ impl Runtime {
         work.failed_reads = outcome.failed_reads;
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
+        work.unread_words = outcome.unread_words;
         if outcome.wants_usage {
             work.usage_wanted_until_unix_ms = now_ms().saturating_add(USAGE_WANTED_MS);
         }
@@ -1014,6 +1019,7 @@ struct PassInput {
     walks: HashMap<String, WalkMemo>,
     /// The agents each Project's session read was cut for in the last pass.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
+    unread_words: super::memory_verify::UnreadSessions,
     /// Where the cards a session taught go as the operator's corrections
     /// (PRD hide-ai-suggestions B4, D-23: only a Project with Memory on has
     /// them).
@@ -1050,6 +1056,7 @@ fn bounded_event_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcome {
     let mut outcome = PassOutcome {
         failed_reads: input.failed_reads.clone(),
+        unread_words: input.unread_words.clone(),
         ..PassOutcome::default()
     };
     // No store yet: Memory was never turned on on this machine.
@@ -1552,16 +1559,6 @@ fn walk_project(
             "message": message,
         })),
     }
-    // The words behind the cards from before Memory kept them, while their
-    // session files are there; no model is asked either.
-    if let Err(message) = super::memory_verify::keep_words(store, sessions_node, project_id) {
-        crate::diagnostic!(json!({
-            "component": "memory",
-            "kind": "quotes.keep_failed",
-            "project_id": project_id,
-            "message": message,
-        }));
-    }
     let mut facts = CheckoutFacts::new(sessions_node, root);
     match check_evidence(store, &mut facts, project_id, now_ms()) {
         Ok(moved) => tally.checked |= moved > 0,
@@ -1787,8 +1784,9 @@ fn walk_key(input: &PassInput, project_id: &str, sessions: &[ProjectSession]) ->
     ))
 }
 
-/// Re-verifies the Project's unverified cards and checks the ones about to
-/// be suggested (D-07, D-11), after its sessions were analyzed, under the
+/// Keeps the words behind the cards from before Memory kept them, which asks
+/// no model; then re-verifies the Project's unverified cards and checks the ones
+/// about to be suggested (D-07, D-11), after its sessions were analyzed, under the
 /// same call cap, router usage limit and provider-failure stop. Quiet: the
 /// Project never turns "analyzing" for it (D-13).
 #[allow(clippy::too_many_arguments)] // one Project's pass input, store, evidence facts and tallies
@@ -1806,6 +1804,20 @@ fn maintain_cards(
     maintenance_calls: &mut usize,
     report: &mut dyn FnMut(PassReport),
 ) {
+    if let Err(message) = super::memory_verify::keep_words(
+        store,
+        sessions_node,
+        project_id,
+        &input.cancel,
+        &mut outcome.unread_words,
+    ) {
+        crate::diagnostic!(json!({
+            "component": "memory",
+            "kind": "quotes.keep_failed",
+            "project_id": project_id,
+            "message": message,
+        }));
+    }
     let Some(router) = input.router.as_ref() else {
         return;
     };
@@ -3416,10 +3428,19 @@ pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Val
             ))
         })
         .collect::<HashMap<_, _>>();
-    let words = events
-        .iter()
-        .filter_map(|event| Some((event.get("offset")?.as_u64()?, event.get("text")?.as_str()?)))
-        .collect::<HashMap<_, _>>();
+    // A message past a group's bytes is several events at one offset, whose
+    // last part the digest has always been of; its words are the whole.
+    let mut words = HashMap::<u64, (&str, String)>::new();
+    for event in events {
+        if let (Some(offset), Some(text)) = (
+            event.get("offset").and_then(Value::as_u64),
+            event.get("text").and_then(Value::as_str),
+        ) {
+            let said = words.entry(offset).or_default();
+            said.0 = text;
+            said.1.push_str(text);
+        }
+    }
     let before = candidates.len();
     candidates.retain(|candidate| {
         candidate
@@ -3443,10 +3464,10 @@ pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Val
             .human_offsets
             .iter()
             .filter_map(|offset| {
-                let said = words.get(offset)?;
+                let (last, whole) = words.get(offset)?;
                 let words = hide_memory::SourceWords {
-                    digest: hide_memory::words_digest(said),
-                    quote: Some(hide_memory::quote(said, &candidate.title, &candidate.text)),
+                    digest: hide_memory::words_digest(last),
+                    quote: Some(hide_memory::quote(whole, &candidate.title, &candidate.text)),
                 };
                 Some((*offset, words))
             })
@@ -3981,6 +4002,7 @@ mod tests {
                 failed_reads: self.failed_reads.borrow().clone(),
                 walks: self.walks.borrow().clone(),
                 cut_stores: HashMap::new(),
+                unread_words: Default::default(),
                 suggestions: None,
             };
             let mut reports = Vec::new();
@@ -4041,6 +4063,7 @@ mod tests {
                 failed_reads: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
+                unread_words: Default::default(),
                 suggestions: None,
             };
             let mut store = self.store();
@@ -5800,6 +5823,7 @@ mod tests {
             failed_reads: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
+            unread_words: Default::default(),
             suggestions: None,
         };
         let outcome = run_pass(&input, &mut |report| {
@@ -6121,6 +6145,7 @@ mod tests {
             failed_reads: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
+            unread_words: Default::default(),
             suggestions: None,
         };
         let tasks = || {
@@ -6246,6 +6271,7 @@ mod tests {
                 failed_reads: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
+                unread_words: Default::default(),
                 suggestions: None,
             };
             let tasks = || {
@@ -6392,6 +6418,7 @@ mod tests {
             failed_reads: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
+            unread_words: Default::default(),
             suggestions: None,
         };
         let tasks = || {
@@ -7173,6 +7200,17 @@ mod tests {
             Some("Use yarn now")
         );
         assert!(checked[1].source_words.is_empty());
+
+        // A long message is sent in parts at one offset; the card's sentence
+        // is found in whichever part holds it.
+        let parts = [
+            json!({"offset": 1, "kind": "human", "at_unix_ms": 10, "text": format!("Use yarn from now on.\n{}", "Read the build log. ".repeat(20))}),
+            json!({"offset": 1, "kind": "human", "at_unix_ms": 10, "text": "Read the build log. ".repeat(20)}),
+        ];
+        let mut checked = vec![candidate(1)];
+        validate_candidates(&mut checked, &parts);
+        let quote = checked[0].source_words[&1].quote.as_deref().unwrap();
+        assert!(quote.contains("Use yarn from now on."), "{quote}");
         assert_eq!(checked.len(), 2);
     }
 

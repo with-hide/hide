@@ -827,7 +827,9 @@ pub fn parse_owned_card_name(value: &str) -> Option<(Option<&str>, u64)> {
     }
 }
 
-fn escape_markup(value: &str) -> String {
+/// `value` with no markup, so words an agent is given cannot pose as Hide's
+/// own output.
+pub fn escape_markup(value: &str) -> String {
     value
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")

@@ -450,6 +450,10 @@ mod tests {
             .unwrap();
         let (_, sources) = store.rechecks_to_read("p").unwrap().remove(0);
         assert_eq!(sources.len(), 1);
+        store
+            .connection
+            .execute("UPDATE memory_sources SET quote='Lint first'", [])
+            .unwrap();
         let outcome = store
             .settle_recheck_sources(
                 "p",
@@ -476,6 +480,8 @@ mod tests {
             human, 0,
             "the letter no longer stands as the operator's words"
         );
+        let id = id_of(&store, number);
+        assert_eq!(store.detail("p", &id).unwrap().sources[0].quote, None);
     }
 
     #[test]

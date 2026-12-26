@@ -65,9 +65,10 @@ impl From<SavedWords> for SourceWords {
 }
 
 /// The sentences of `said` the card `title` and `body` comes from, on one
-/// line of at most [`QUOTE_LIMIT_CHARS`], secrets masked and markup escaped: a
-/// short message whole, a longer one by the sentences that share the most
-/// words with the card, in the order they were said.
+/// line of at most [`QUOTE_LIMIT_CHARS`] with its secrets masked: a short
+/// message whole, a longer one by the sentences that share the most words with
+/// the card, in the order they were said. Markup is left as typed; what gives
+/// the words to an agent escapes it.
 pub fn quote(said: &str, title: &str, body: &str) -> String {
     let visible = said
         .chars()
@@ -104,19 +105,25 @@ pub fn quote(said: &str, title: &str, body: &str) -> String {
     stored_line(&joined(&sentences, &kept), QUOTE_LIMIT_CHARS)
 }
 
+/// How long a stretch with no full stop may be before it is cut at a space,
+/// so the end of a long line typed without one can be chosen too.
+const SENTENCE_CHARS: usize = 100;
+
 /// The text's sentences: a line, or a part of one up to its full stop,
-/// question or exclamation mark.
+/// question or exclamation mark, or to the first space past
+/// [`SENTENCE_CHARS`].
 fn sentences(text: &str) -> Vec<&str> {
     text.lines()
         .flat_map(|line| {
             let mut parts = Vec::new();
-            let mut start = 0;
+            let (mut start, mut length) = (0, 0);
             let mut ended = false;
             for (at, character) in line.char_indices() {
-                if ended && character.is_whitespace() {
+                if (ended || length >= SENTENCE_CHARS) && character.is_whitespace() {
                     parts.push(&line[start..at]);
-                    start = at;
+                    (start, length) = (at, 0);
                 }
+                length += 1;
                 ended = matches!(character, '.' | '?' | '!' | '。' | '？' | '！');
             }
             parts.push(&line[start..]);
@@ -162,13 +169,13 @@ pub struct UnquotedSource {
 
 impl MemoryStore {
     /// The session said longest ago that an active card's operator words were
-    /// not read from yet, since its file goes first, of the agents whose
-    /// sessions the node reads now (`reads`, by provider id); none when every
-    /// one was.
+    /// not read from yet, since its file goes first, of the ones `reads`
+    /// (by provider and session id) says can be read now; none when every one
+    /// was.
     pub fn unquoted_session(
         &self,
         project_id: &str,
-        reads: impl Fn(&str) -> bool,
+        reads: impl Fn(&str, &str) -> bool,
     ) -> Result<Option<UnquotedSession>, MemoryError> {
         const UNQUOTED: &str = "FROM memory_sources s JOIN memory_items i ON i.id=s.item_id \
              JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
@@ -180,8 +187,9 @@ impl MemoryStore {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let Some((provider, session_id)) =
-            waiting.into_iter().find(|(provider, _)| reads(provider))
+        let Some((provider, session_id)) = waiting
+            .into_iter()
+            .find(|(provider, session)| reads(provider, session))
         else {
             return Ok(None);
         };
@@ -304,6 +312,16 @@ mod tests {
         );
         assert!(kept.contains("머지는 운영자가 정한다."), "{kept}");
         assert!(kept.chars().count() <= QUOTE_LIMIT_CHARS, "{kept}");
+        // Typed in one breath, with no full stop to cut at.
+        let breath = quote(
+            &format!(
+                "{} 그리고 머지는 내가 직접 할게",
+                "이거 화면 좀 더 다듬고 간격도 맞추고 ".repeat(20)
+            ),
+            "머지는 운영자가 직접",
+            "",
+        );
+        assert!(breath.contains("머지는 내가 직접 할게"), "{breath}");
         // Nothing in common, such as words in another language: its beginning.
         let other = quote(&"All of it is in English here. ".repeat(30), "제목", "본문");
         assert!(
@@ -313,14 +331,15 @@ mod tests {
     }
 
     #[test]
-    fn kept_words_carry_no_secret_no_markup_and_no_character_no_one_sees() {
+    fn kept_words_carry_no_secret_and_no_character_no_one_sees() {
         let kept = quote(
-            "토큰은 sk-live\u{200b}value1234567890abcdef 이고 <b>이렇게</b> 써\u{202e}줘",
+            "토큰은 sk-live\u{200b}value1234567890abcdef 이고 Hide & Peek은 이렇게 써\u{202e}줘",
             "토큰",
             "",
         );
         assert!(!kept.contains("1234567890abcdef"), "{kept}");
-        assert!(!kept.contains(['<', '>', '\u{200b}', '\u{202e}']), "{kept}");
+        assert!(!kept.contains(['\u{200b}', '\u{202e}']), "{kept}");
+        assert!(kept.ends_with("이고 Hide & Peek은 이렇게 써줘"), "{kept}");
     }
 
     #[test]
@@ -356,11 +375,11 @@ mod tests {
         // they wait for it, never given up.
         assert_eq!(
             store
-                .unquoted_session("p", |agent| agent != "claude")
+                .unquoted_session("p", |agent, _| agent != "claude")
                 .unwrap(),
             None
         );
-        let session = store.unquoted_session("p", |_| true).unwrap().unwrap();
+        let session = store.unquoted_session("p", |_, _| true).unwrap().unwrap();
         assert_eq!(session.session_id, "older");
         let kept = store
             .keep_quotes(&session, |offset| {
@@ -371,11 +390,11 @@ mod tests {
         assert_eq!(quotes(&store, older), [Some("한국어로 답해".to_owned())]);
 
         // Its file is gone: it has no words, and is not asked for again.
-        let session = store.unquoted_session("p", |_| true).unwrap().unwrap();
+        let session = store.unquoted_session("p", |_, _| true).unwrap().unwrap();
         assert_eq!(session.session_id, "newer");
         assert_eq!(store.keep_quotes(&session, |_| None).unwrap(), 0);
         assert_eq!(quotes(&store, newer), [None]);
-        assert_eq!(store.unquoted_session("p", |_| true).unwrap(), None);
+        assert_eq!(store.unquoted_session("p", |_, _| true).unwrap(), None);
     }
 
     #[test]
@@ -396,7 +415,7 @@ mod tests {
         drop(store);
 
         let store = MemoryStore::open(&dir.path().join("memory.sqlite3")).unwrap();
-        let session = store.unquoted_session("p", |_| true).unwrap().unwrap();
+        let session = store.unquoted_session("p", |_, _| true).unwrap().unwrap();
         assert_eq!(session.session_id, "s1");
         assert_eq!(session.sources[0].title, "Merge on green");
     }

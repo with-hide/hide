@@ -28,6 +28,7 @@ use super::memory::{digest, now_ms};
 use super::memory_analysis::{AnalysisFailure, FailureScope, count_input_failure};
 use super::memory_evidence::CheckoutFacts;
 use crate::node_access::{NodeLink, read_bytes};
+use hide_node_link::LinkError;
 
 /// What a Project's checks changed.
 #[derive(Default)]
@@ -1021,52 +1022,65 @@ pub(super) fn source_event(
     session_id: &str,
     event_offset: u64,
 ) -> Option<hide_session::ConversationEvent> {
-    source_events(
+    match source_events(
         store,
         node,
         project_id,
         (provider, session_id),
         &BTreeSet::from([event_offset]),
-    )
-    .ok()?
-    .0
-    .remove(&event_offset)
+    ) {
+        SourceRead::Read(mut events) => events.remove(&event_offset),
+        SourceRead::Gone | SourceRead::Unread | SourceRead::Away => None,
+    }
 }
 
-/// The conversation events at `offsets` of one `session` (its provider and
-/// id), in one read of its file from the start to the last of them. An event
-/// that is not there has no entry: its file is gone, was rewritten, or passes
-/// the bytes or the time one read may take. Beside them, the bytes it read.
-/// `Err` is a node that could not be asked now, whose answer may differ later.
+/// What reading some events of one session again came to.
+enum SourceRead {
+    /// Read as far as a read of it ever goes: a wanted event with no entry is
+    /// not in it, or past the bytes one read may take.
+    Read(BTreeMap<u64, hide_session::ConversationEvent>),
+    /// The session's file was deleted, or Memory never listed it.
+    Gone,
+    /// Not read this time, though its file is there: it was being written, no
+    /// file could be opened, or the time one read may take ran out.
+    Unread,
+    /// The device that holds it is not connected.
+    Away,
+}
+
+/// The conversation events at `offsets` of one session (its provider and
+/// id), in one read of its file from the start to the last of them.
 fn source_events(
     store: &MemoryStore,
     node: &dyn NodeLink,
     project_id: &str,
     (provider, session_id): (&str, &str),
     offsets: &BTreeSet<u64>,
-) -> Result<(BTreeMap<u64, hide_session::ConversationEvent>, u64), String> {
-    let mut found = BTreeMap::new();
-    let mut consumed = 0u64;
-    let Some(source) = store
-        .list_session_sources(project_id)
-        .map_err(|error| error.to_string())?
+) -> SourceRead {
+    let Ok(sources) = store.list_session_sources(project_id) else {
+        return SourceRead::Unread;
+    };
+    let Some((source, agent)) = sources
         .into_iter()
         .find(|source| source.id == session_id && source.provider == provider)
+        .and_then(|source| {
+            let agent = hide_session::Agent::from_kind(&source.provider)?;
+            Some((source, agent))
+        })
     else {
-        return Ok((found, consumed));
-    };
-    let Some(agent) = hide_session::Agent::from_kind(&source.provider) else {
-        return Ok((found, consumed));
+        return SourceRead::Gone;
     };
     let scope = hide_session::SessionReadScope {
         id: source.id,
         cwd: source.checkout_path,
     };
+    let mut found = BTreeMap::new();
     let mut checkpoint = None;
+    let mut consumed = 0u64;
     let deadline = std::time::Instant::now() + super::memory::SESSION_CALL_TIMEOUT;
     for _ in 0..hide_session::cursor::ARCHIVE_PAGE_LIMIT {
         let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
-            return Ok((found, consumed));
+            return SourceRead::Unread;
         };
         let read: hide_session::ConversationRead = match hide_node_link::link::call_as_reader(
             node,
@@ -1081,15 +1095,20 @@ fn source_events(
             left,
         ) {
             Ok(read) => read,
-            Err(hide_node_link::LinkError::Refused(_)) => return Ok((found, consumed)),
-            Err(error) => return Err(error.to_string()),
+            Err(LinkError::Refused(error)) if error.message == "session_file_missing" => {
+                return SourceRead::Gone;
+            }
+            Err(LinkError::NotConnected(_)) => return SourceRead::Away,
+            Err(LinkError::Refused(_) | LinkError::Busy | LinkError::Unknown(_)) => {
+                return SourceRead::Unread;
+            }
         };
+        if read.rescanned || read.events.len() != read.event_offsets.len() {
+            return SourceRead::Unread;
+        }
         consumed = consumed.saturating_add(read.read_bytes);
-        if read.rescanned
-            || consumed > hide_session::SESSION_READ_LIMIT_BYTES
-            || read.events.len() != read.event_offsets.len()
-        {
-            return Ok((found, consumed));
+        if consumed > hide_session::SESSION_READ_LIMIT_BYTES {
+            return SourceRead::Read(found);
         }
         let next = read.checkpoint.clone();
         let more = read.has_more;
@@ -1108,11 +1127,11 @@ fn source_events(
                     next.offset() <= previous.offset()
                 })
         {
-            return Ok((found, consumed));
+            return SourceRead::Read(found);
         }
         checkpoint = Some(next);
     }
-    Ok((found, consumed))
+    SourceRead::Read(found)
 }
 
 /// The most sessions one pass reads for the words behind older cards, and the
@@ -1121,27 +1140,36 @@ fn source_events(
 const QUOTE_READS_PER_PASS: usize = 4;
 const QUOTE_SESSIONS_PER_PASS: usize = 64;
 
+/// Sessions whose words could not be read though their file is there, by
+/// provider and id. They are left alone until the core starts again, so one
+/// that always fails neither holds the others back nor costs a read a minute.
+pub(super) type UnreadSessions = BTreeSet<(String, String)>;
+
 /// Keeps the operator's words behind the cards made before Memory kept them
 /// (`hide_memory::store::quotes`), a few sessions a pass, the ones said
 /// longest ago first, since the agent runtimes delete those first. A source
-/// whose words cannot be read any more is not asked about again, so this ends
-/// by itself; a node that cannot be asked now ends the pass and leaves the
-/// rest to the next one.
+/// whose session is gone is not asked about again, so this ends by itself.
 pub(super) fn keep_words(
     store: &mut MemoryStore,
     node: &dyn NodeLink,
     project_id: &str,
+    cancel: &CancelToken,
+    unread: &mut UnreadSessions,
 ) -> Result<(), String> {
     let reads = |agent: &str| {
         node.reader_features().is_some_and(|readers| {
             readers.supports(agent, hide_node_link::sessions::ReaderFeature::Conversation)
         })
     };
-    let (mut sessions, mut read, mut sources, mut kept) = (0, 0, 0, 0);
-    let mut result = Ok(());
-    while sessions < QUOTE_SESSIONS_PER_PASS && read < QUOTE_READS_PER_PASS {
+    let (mut sessions, mut read, mut sources, mut kept, mut failed) = (0, 0, 0, 0, 0);
+    while sessions < QUOTE_SESSIONS_PER_PASS
+        && read < QUOTE_READS_PER_PASS
+        && !cancel.is_cancelled()
+    {
         let Some(session) = store
-            .unquoted_session(project_id, reads)
+            .unquoted_session(project_id, |provider, id| {
+                reads(provider) && !unread.contains(&(provider.to_owned(), id.to_owned()))
+            })
             .map_err(|error| error.to_string())?
         else {
             break;
@@ -1151,17 +1179,25 @@ pub(super) fn keep_words(
             .iter()
             .map(|source| source.event_offset)
             .collect();
-        let (events, bytes) = match source_events(
+        let events = match source_events(
             store,
             node,
             project_id,
             (&session.provider, &session.session_id),
             &offsets,
         ) {
-            Ok(read) => read,
-            Err(message) => {
-                result = Err(message);
-                break;
+            SourceRead::Away => break,
+            SourceRead::Unread => {
+                unread.insert((session.provider, session.session_id));
+                sessions += 1;
+                read += 1;
+                failed += 1;
+                continue;
+            }
+            SourceRead::Gone => BTreeMap::new(),
+            SourceRead::Read(events) => {
+                read += 1;
+                events
             }
         };
         kept += store
@@ -1173,7 +1209,6 @@ pub(super) fn keep_words(
             })
             .map_err(|error| error.to_string())?;
         sessions += 1;
-        read += usize::from(bytes > 0);
         sources += session.sources.len();
     }
     if sessions > 0 {
@@ -1183,11 +1218,12 @@ pub(super) fn keep_words(
             "project_id": project_id,
             "sessions": sessions,
             "read": read,
+            "unread": failed,
             "sources": sources,
             "kept": kept,
         }));
     }
-    result
+    Ok(())
 }
 
 /// The most rechecked cards whose sources one pass reads again, and the most
@@ -1331,6 +1367,33 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
+    /// The node, with one session file it cannot open now.
+    struct Shut<'a> {
+        node: &'a hide_node::Local,
+        path: String,
+    }
+
+    impl NodeLink for Shut<'_> {
+        fn call(
+            &self,
+            call: hide_node_link::protocol::Call,
+            timeout: std::time::Duration,
+        ) -> Result<hide_node_link::LinkAnswer, LinkError> {
+            if matches!(&call, hide_node_link::protocol::Call::SessionConversation { path, .. } if *path == self.path)
+            {
+                return Err(LinkError::Refused(hide_host::HostError::new(
+                    hide_host::ErrorCode::Io,
+                    "session_conversation_read_failed",
+                )));
+            }
+            self.node.call(call, timeout)
+        }
+
+        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+            self.node.reader_features()
+        }
+    }
+
     /// A card made before Memory kept words takes them from its session's
     /// file while that is there; a Hide letter's are not the operator's, and
     /// a deleted file's are given up, so no later pass reads for them.
@@ -1441,7 +1504,28 @@ mod tests {
                 .unwrap();
         }
 
-        keep_words(&mut store, &node, "project").unwrap();
+        // While the file cannot be opened its words are neither kept nor
+        // given up, and the pass goes on to the other sessions.
+        let shut = Shut {
+            node: &node,
+            path: path.to_str().unwrap().to_owned(),
+        };
+        let cancel = CancelToken::new();
+        let mut unread = UnreadSessions::new();
+        keep_words(&mut store, &shut, "project", &cancel, &mut unread).unwrap();
+        assert_eq!(unread, [("claude".to_owned(), id.to_owned())].into());
+        let waiting = store.unquoted_session("project", |_, _| true).unwrap();
+        assert_eq!(waiting.unwrap().session_id, id, "the deleted ones are done");
+
+        // The next start asks again.
+        keep_words(
+            &mut store,
+            &node,
+            "project",
+            &cancel,
+            &mut UnreadSessions::new(),
+        )
+        .unwrap();
 
         let words = |number| {
             let item = store.item_by_number("project", number).unwrap().unwrap();
