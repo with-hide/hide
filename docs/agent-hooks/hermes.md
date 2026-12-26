@@ -25,7 +25,8 @@ A link to them stays a link.
 With no `config.yaml` the row reads not installed yet, as it does for an agent that never ran; Hide never makes the file.
 
 `hermes plugins disable hide` moves the name to `plugins.disabled`: the row reads edited, a pass leaves it, and Reinstall puts it back.
-A switch-off takes the name out and then the two files; an edited file stays, as everywhere, and so does a name `hide` with none of Hide's files, which is another plugin's.
+A switch-off takes the name out and then the two files; with an edited file everything stays, the name too, so the edited plugin goes on being loaded until the operator takes it out.
+A name `hide` with none of Hide's files stays as well: it is another plugin's.
 
 A running gateway reads its plugins once, when it starts, and an edit of the file reaches it at its next start.
 A gateway ends itself when no conversation is open for a while, `hermes gateway restart` ends it at once, and Hermes's own `hermes plugins enable` or `disable` makes it read them again.

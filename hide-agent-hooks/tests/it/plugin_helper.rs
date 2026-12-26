@@ -123,6 +123,11 @@ impl Machine {
         self.daemon.records()
     }
 
+    /// Hide is closed from here on: no request finds a daemon.
+    pub(super) fn close_hide(&self) {
+        self.daemon.withdraw();
+    }
+
     /// Runs omp's script's `operation`, which names this build's version as
     /// the extension does.
     fn run(&self, operation: &str, input: &Value, who: impl Into<Who>) -> Value {
