@@ -825,15 +825,25 @@ fn a_composer_names_a_suggestion_typed_text_and_an_author_it_cannot_tell() {
 #[test]
 fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet() {
     // The empty prompt itself: after a key was typed and erased, while a turn
-    // runs, after one was interrupted, and with the file list Tab opens under
-    // it, where the line goes in as one prompt.
-    const PROMPT: [&str; 4] = ["rest", "working", "interrupted", "files_under_empty_prompt"];
+    // runs, after one was interrupted, under an update notice (omo shows
+    // none), and with the file list Tab opens under it, where the line goes in
+    // as one prompt.
+    const PROMPT: [&str; 5] = [
+        "rest",
+        "working",
+        "interrupted",
+        "files_under_empty_prompt",
+        "update_notice",
+    ];
+    // Text a person typed, which a composer that marks itself holds.
+    const TYPED: [&str; 3] = ["rest_draft", "popup_commands", "popup_files"];
     // The prompt still on show while something else takes the keys, which
     // another fact holds the letter for: an editor in a window of its own
     // (the program reads no keys), omp 19's question form and tool approval
     // (the session waits for the operator), omo's first start, which asks
-    // nothing (no session is known yet), and a panel an extension draws over the screen (Pi
-    // reports it; omp before 19.2 does not, `docs/install/systems.md`).
+    // nothing (no session is known yet), and a panel an extension draws over
+    // the screen (Pi reports it; omp before 19.2.0 does not and is not rung,
+    // `Bell::covered_unseen`).
     const EDITOR: &str = "editor_in_a_window";
     const PANELS: [&str; 2] = ["extension_overlay", "overlay_after_turn"];
     for (program, agent, on_show) in [
@@ -844,7 +854,11 @@ fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_m
             AgentId::Pi,
             [&[EDITOR, "first_run"][..], &PANELS].concat(),
         ),
-        ("omp-18.7.0", AgentId::Omp, vec!["extension_overlay"]),
+        (
+            "omp-18.7.0",
+            AgentId::Omp,
+            [&[EDITOR][..], &PANELS].concat(),
+        ),
         (
             "omp-19.4.11",
             AgentId::Omp,
@@ -857,6 +871,7 @@ fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_m
         let scenes: std::collections::BTreeMap<String, String> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let mut expected = [&PROMPT[..], &on_show].concat();
+        expected.retain(|scene| *scene != "update_notice" || !program.starts_with("omo"));
         expected.sort_unstable();
         let empty: Vec<&str> = scenes
             .iter()
@@ -868,13 +883,10 @@ fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_m
         // is the agent's own and a letter is typed over it, so no picker,
         // question or dialog may read as such text: a question an extension
         // opened after a turn did, and a forced letter answered it.
-        for scene in [
-            "session_picker",
-            "model_picker",
-            "settings",
-            "select_after_turn",
-        ] {
-            let screen = &scenes[scene];
+        for (scene, screen) in &scenes {
+            if TYPED.contains(&scene.as_str()) || expected.contains(&scene.as_str()) {
+                continue;
+            }
             assert!(
                 composer.judge(screen) == Verdict::NotFound || !composer.marks_itself(),
                 "{program} {scene}: {:?}",

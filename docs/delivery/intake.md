@@ -114,20 +114,24 @@ A letter that cannot be belled waits, and the reason is logged as `doorbell.held
 
 Pi and omp are targets at rest, and omo, a program built on Pi, with them (operator's mission 187, 2026-12-26); before, on 2026-10-07, a bell's Enter had opened another session from Pi's resume picker, and their letters waited for the next prompt.
 The read right before the bell is what changed that: a picker, a question or a dialog stands in the composer's place, so Pi's rules hold text there and omp's `╰─` line is gone.
-Each scene below was opened in an isolated Hide on the fake model with Pi 1.0.4 and 1.9.1, omo 5.1.193 and omp 18.7.0 and 19.4.11, and a letter sent into it; `hide-agent-adapter/tests/fixtures/composer/scenes/` keeps the screens and `tests/it/composer.rs` judges them.
+What each of the [fourteen scenes](../verifying/journey.md#agent-scenes) does with the line, on Pi 1.0.4 and 1.9.1, omo 5.1.193 and omp 18.7.0 and 19.4.11, or why one was not opened, stands in one place, the scene declarations (`hide-agent-adapter/src/scene_declarations.rs`, `PI` and `OMP`), beside the screens (`hide-agent-adapter/tests/fixtures/composer/scenes/`) that `tests/it/composer.rs` judges.
+These are the screens a bell can meet there beyond the fourteen:
 
-| Scene | What the row says | What the composer read says | What the line does |
+| Screen | What the row says | What the composer read says | What the line does |
 |---|---|---|---|
-| At rest, also under an update notice, after an interrupt, and after a key was typed and erased | stopped | empty | Goes in as one prompt, whose hidden message brings the letter; after a key, once the read has released the draft ([Reading the composer](bell-and-composer.md#reading-the-composer)) |
-| The file list Tab opens under an empty prompt | stopped | empty | Goes in as one prompt; the list closes |
-| A half-written draft, the `/` and `@` lists | stopped | `not_empty` | Held until the prompt is empty |
-| `/resume`, `/model`, `/settings`, `/tree`, `/login`, Pi's `/thinking` | stopped | Pi `not_empty`, omp `not_found` | Held |
-| omp's `ask`, plan approval and tool approval, omo's `ask_user_question` | asking | the same, and empty under omp 19's question form and tool approval, whose prompt stays on show | Held: the session waits for the operator (`awaiting_operator`, `blocked`) |
-| A question, an input or an editor an extension opens, from a command or by itself after a turn | asking | the same | Held |
-| A panel an extension draws over the screen (`ctx.ui.custom` with `overlay`) | asking in Pi and omo, which report it ([Pi and omp](../agent-hooks/pi-omp.md)); stopped in omp | empty in Pi and omo, whose prompt stays on show under it; `not_found` in omp since 19.2.0, which takes its prompt away; empty in an earlier omp, which reports nothing | Held, and it goes in once the panel closes; in an omp before 19.2.0 a panel that leaves the prompt on show takes the line ([what each system supports](../INSTALL.md#what-each-system-supports)) |
+| A question, an input, an editor or a panel in the prompt's place that an extension opens, from a command or by itself after a turn | asking in Pi and omo, stopped in omp | Pi `not_empty` or `not_found`, omp `not_found` | Held |
+| A panel an extension draws over the screen (`ctx.ui.custom` with `overlay`) in Pi and omo | asking: the extension tells it ([Pi and omp](../agent-hooks/pi-omp.md)) | empty, since the prompt stays on show under it | Held, and it goes in once the panel closes |
+| The same in omp since 19.2.0 | stopped | `not_found`: the panel takes the prompt away | Held |
+| The same in an omp before 19.2.0 | stopped | empty | No bell rings there (below) |
 | An external editor (Ctrl+G) in the terminal, or in a window of its own | stopped | `not_found` in the terminal; empty under a window | Held: the program reads no keys (`not_ready`), so nothing is typed |
-| A turn running | working | not read | Held for the next tool result, or the rest |
-| The folder trust question, an account's first setup | asking or stopped | `not_empty` or `not_found`; empty for omo, whose first start asks nothing | Held: the start has no session yet (`session_changed`) |
+
+**Rung only where the hook tells what covers the prompt.**
+A panel over a prompt that stays on show cannot be read off the screen, so an agent declared that way (`Bell::covered_unseen`, Pi and omp) is rung only in a pane whose own hook said it tells when something covers its prompt (`HookStatusReport::tells_cover`, `doorbell::rings`, held as `cover_untold`).
+The word names no agent, so another agent's plugin can say it too; an agent whose screen shows what covers it (Claude Code, Codex, Grok, Antigravity) is asked for none.
+Pi's extension says it always, and omp's from omp 19.2.0, the version it reads from omp itself.
+It is not said by an extension from before the word, as in an agent that kept running through an update of Hide or on a device whose kit is older, nor by an omp that names no version.
+In such a pane letters ride whatever prompt comes next, whoever typed it, as those of an agent with no bell do.
+The word is kept in memory only: after Hide restarts or a device's link is lost, a resting Pi, omo or omp is not rung until its next turn, since a panel that opened meanwhile could not be told.
 
 A prediction omp 19 draws in its empty prompt is typed over while nobody touched the pane ([Reading the composer](bell-and-composer.md#reading-the-composer)).
 omp drawn in another of its composer shapes (`composer.shape`), and Pi with an editor an extension put in its place, may show no prompt this read knows: the letter then waits as `composer_unreadable`, shown on the pane, until `hide inbox` or a prompt the read knows.
