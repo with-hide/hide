@@ -4323,7 +4323,7 @@ impl MemoryStore {
     }
 
     /// The cards that fit a prompt (`query`), best first, or `None` once
-    /// `expired`. Each card is kept at or above [`matcher::MINIMUM_FIT`] by
+    /// `expired`. Each card is kept at or above [`matcher::minimum_fit`] by
     /// its fit ([`matcher::fit`]), with the weights of only the words some
     /// candidate holds.
     fn fitting(
@@ -4343,19 +4343,21 @@ impl MemoryStore {
             })
             .collect::<Vec<_>>();
         let held = |index: usize| credits.iter().any(|credit| credit[index] > 0.0);
-        let Some(weights) = self.weights(project_id, query, held, expired)? else {
+        let Some((weights, cards)) = self.weights(project_id, query, held, expired)? else {
             return Ok(None);
         };
         for (candidate, credits) in candidates.iter_mut().zip(&credits) {
             candidate.score = matcher::fit(credits, &weights);
         }
-        candidates.retain(|candidate| candidate.score >= matcher::MINIMUM_FIT);
+        let minimum = matcher::minimum_fit(cards);
+        candidates.retain(|candidate| candidate.score >= minimum);
         best_first(&mut candidates);
         Ok(Some(candidates))
     }
 
     /// Each query word's weight ([`matcher::weight`]) over the Project's
-    /// active cards, which the search index holds exactly, or `None` once
+    /// active cards, which the search index holds exactly, and how many cards
+    /// there are, or `None` once
     /// `expired`. Only a word `held` says a candidate holds is counted, one
     /// FTS5 count each that stops at [`matcher::holders_worth_counting`];
     /// every other word weighs nothing, since it adds to no candidate's fit.
@@ -4365,12 +4367,12 @@ impl MemoryStore {
         query: &Query,
         held: impl Fn(usize) -> bool,
         expired: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<f64>>, MemoryError> {
+    ) -> Result<Option<(Vec<f64>, usize)>, MemoryError> {
         let mut weights = vec![0.0; query.len()];
-        if !(0..query.len()).any(&held) {
-            return Ok(Some(weights));
-        }
         let cards = count_state(&self.connection, project_id, "active")?;
+        if !(0..query.len()).any(&held) {
+            return Ok(Some((weights, cards)));
+        }
         let mut count = self.connection.prepare(
             "SELECT COUNT(*) FROM (SELECT 1 FROM memory_fts WHERE memory_fts MATCH ?1 AND project_id=?2 LIMIT ?3)",
         )?;
@@ -4391,7 +4393,7 @@ impl MemoryStore {
             )?;
             *weight = matcher::weight(holding as usize, cards);
         }
-        Ok(Some(weights))
+        Ok(Some((weights, cards)))
     }
 
     /// The active cards that share a form with `query`, in BM25 order, at
@@ -4510,7 +4512,7 @@ fn best_first(candidates: &mut [RetrievalCandidate]) {
 /// the operator said across sessions and lately goes before a one-off or stale
 /// one. The root keeps the weight's spread under two, so it rarely outweighs a
 /// rare shared word. Every card here already fits the prompt
-/// ([`matcher::MINIMUM_FIT`]).
+/// ([`matcher::minimum_fit`]).
 fn by_reinforcement(
     mut candidates: Vec<RetrievalCandidate>,
     support: &std::collections::HashMap<String, reinforcement::Support>,
