@@ -23,7 +23,7 @@ const answered = (ran: HideAnswer) => JSON.parse(ran.out.trim().split("\n").at(-
 
 /** A web server of its own process in `cwd`, as a development server is; `port` 0 takes a free one. */
 async function serve(cwd: string, port = 0): Promise<{ child: ChildProcess; port: number }> {
-  const child = spawn(process.execPath, ["-e", "const s=require('node:http').createServer((q,r)=>{r.writeHead(200,{'content-type':'text/html; charset=utf-8'});r.end(process.argv[2]);});s.listen(Number(process.argv[1]),'127.0.0.1',()=>console.log(s.address().port));", String(port), SHOP], { cwd, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["-e", "const s=require('node:http').createServer((q,r)=>{r.writeHead(200,{'content-type':'text/html; charset=utf-8'});r.end(process.argv[2]);});s.listen(Number(process.argv[1]),'127.0.0.1',()=>console.log(String(s.address().port)));", String(port), SHOP], { cwd, stdio: ["ignore", "pipe", "inherit"] });
   const taken = await new Promise<number>((resolve, reject) => {
     child.stdout!.once("data", (data) => resolve(Number(String(data).trim())));
     child.once("exit", (code) => reject(new Error(`the server exited ${code}`)));
