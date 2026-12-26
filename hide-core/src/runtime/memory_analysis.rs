@@ -1742,33 +1742,31 @@ fn walk_project(
 }
 
 /// Takes the prompts of a session a program ran (`claude -p`, `codex exec`,
-/// another app through an agent's SDK) out of what the operator keeps asking for, by what the session record,
-/// beside the store, holds of each session. A session it does not hold or
-/// cannot tell stays. Hide Bot's own folders are left alone, where the
-/// operator's own turns run through the same programs.
+/// another app through an agent's SDK) out of what the operator keeps asking
+/// for, by what the session record, beside the store, holds of each session. A
+/// session it does not hold or cannot tell stays. Hide Bot's own folders are
+/// left alone, where the operator's own turns run through the same programs.
 fn drop_program_requests(
     input: &PassInput,
     node: &NodeId,
     store: &mut MemoryStore,
     project_id: &str,
 ) {
-    let record = input
-        .database
-        .parent()
-        .map(hide_kit::layout::links_store)
-        .filter(|path| path.is_file())
-        .map(|path| crate::links::store::LinkStore::open_read_only(&path));
+    let Some(state) = input.database.parent() else {
+        return;
+    };
     let failed = |message: String| {
         crate::diagnostic!(json!({
             "component": "memory", "kind": "repeats.program_check_failed",
             "project_id": project_id, "message": message,
         }));
     };
-    let record = match record {
-        Some(Ok(record)) => record,
-        Some(Err(message)) => return failed(message),
+    let record = hide_kit::layout::links_store(state);
+    let record = match crate::links::store::LinkStore::open_read_only(&record) {
+        Ok(record) => record,
         // No session was recorded yet.
-        None => return,
+        Err(code) if code == "links_store_missing" => return,
+        Err(message) => return failed(message),
     };
     let programs = match record.sessions_by_program(&node.to_string()) {
         Ok(programs) => programs,
