@@ -18,8 +18,8 @@ use crate::yaml_list::ListAt;
 
 /// The plugin's version: the markers', the manifest's and the one the module
 /// tells the helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 1;
-const VERSION_TEXT: &str = "1";
+pub const VERSION: u32 = 2;
+const VERSION_TEXT: &str = "2";
 
 /// The marker's name, one for both files.
 pub const SOURCE_NAME: &str = "hide-hermes-plugin";
