@@ -248,7 +248,7 @@ impl Accounts {
     /// Every account the node registered and could resolve, with its agent:
     /// what a node looks through for a fact an agent keeps in its account's
     /// folder.
-    pub fn places(&self) -> impl Iterator<Item = (Agent, &Account)> {
+    pub fn resolved(&self) -> impl Iterator<Item = (Agent, &Account)> {
         self.registered
             .iter()
             .filter_map(|known| Some((known.agent, known.places.as_ref()?)))

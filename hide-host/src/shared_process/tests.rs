@@ -96,7 +96,7 @@ impl Account {
         let home = tempfile::tempdir().unwrap();
         let accounts = hide_session::Accounts::new(home.path());
         let (folder, shared) = accounts
-            .places()
+            .resolved()
             .find_map(|(agent, account)| {
                 let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
                 Some((account.path(AccountPath::State)?.to_path_buf(), shared))

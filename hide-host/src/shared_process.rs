@@ -82,7 +82,7 @@ fn judge(
         return Caller::Outside;
     };
     let shell = shell.and_then(|shell| u32::try_from(shell).ok());
-    let served = accounts.places().find_map(|(agent, account)| {
+    let served = accounts.resolved().find_map(|(agent, account)| {
         let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
         let folder = account.path(AccountPath::State)?;
         let process = serving(&folder.join(&shared.process))?;
