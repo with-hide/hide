@@ -1,11 +1,15 @@
-//! Facts a Claude or Codex session file yields from its own bytes, kept
-//! while the file's stamp holds.
+//! Facts a Claude, Codex, Pi or omp session file yields from its own bytes,
+//! kept while the file's stamp holds.
 //!
 //! The catalog lists every session on each call, and each project's read
 //! and each memory pass make that call, so an unchanged transcript would be
-//! opened and parsed again every time. A file whose stamp moved is read on
-//! from where its last read stopped (`catalog::Transcript`); a file whose
-//! stamp cannot be read is read whole and nothing is kept. Entries whose file
+//! opened and parsed again every time. A Claude or Codex file whose stamp
+//! moved is read on from where its last read stopped (`catalog::Transcript`),
+//! a Pi or omp file is read whole again; a file whose stamp cannot be read is
+//! read whole and nothing is kept. What does not follow from a file's bytes,
+//! whether a Pi or omp file may still be listed as the session it names, is
+//! never kept: the caller proves it each time ([`session`]'s `holds`).
+//! Entries whose file
 //! left the listing of their home are dropped, so a home holds no more files
 //! than that listing's own `SESSION_DISCOVERY_LIMIT` cap admits per store.
 
@@ -18,17 +22,19 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 type Kept<T> = Mutex<HashMap<PathBuf, (String, T)>>;
 
 static HEADERS: OnceLock<Kept<Result<Option<PathBuf>, HeaderError>>> = OnceLock::new();
-static SESSIONS: OnceLock<Kept<Listed>> = OnceLock::new();
+static SESSIONS: OnceLock<Kept<Option<Listed>>> = OnceLock::new();
 
 /// A transcript's listed facts and where its read stopped; `None` for a file
-/// the listing answers without reading it (one past the size cap).
+/// the listing answers without reading it (one past the size cap) and for a
+/// Pi or omp file, which is never read on.
 pub(crate) type Listed = (ProjectSession, Option<Transcript>);
 
 /// Whether a session's facts come from its own file alone, so its stamp
-/// says whether they are current. Grok, Pi, omp, Antigravity and Cursor
-/// also read other files or prove the file's owner, and are read each time.
+/// says whether they are current. Grok's title and checkout are in a file
+/// beside it, and Antigravity's and Cursor's in a database only a read
+/// proves, so theirs are read each time.
 pub(crate) fn keeps(agent: Agent) -> bool {
-    matches!(agent, Agent::Claude | Agent::Codex)
+    matches!(agent, Agent::Claude | Agent::Codex | Agent::Pi | Agent::Omp)
 }
 
 /// The working directory a file's header names, or the reason its header
@@ -44,25 +50,33 @@ pub(crate) fn header_cwd(
         &HEADERS,
         path,
         stamp,
+        |_| true,
         |_| read(),
         |cwd| matches!(cwd, Ok(Some(_)) | Err(HeaderError::Refused(_))),
     )
 }
 
-/// The listed facts of a session file, kept while `path` holds `stamp`.
-/// When the stamp moved, `read` is handed what the file's last read kept, so
+/// The listed facts of a session file, kept while `path` holds `stamp`, or
+/// `None` when `read` lists no session. Kept facts answer only while `holds`
+/// says they may; otherwise the file is read again. When the stamp moved, `read` is handed what the file's last read kept, so
 /// it reads on from there. Only facts derived from bytes that were read are
 /// kept: an `Unavailable` answer from a failed open, read or metadata call is
 /// read again, from the start, on the next listing.
 pub(crate) fn session(
     path: &Path,
     stamp: Option<String>,
-    read: impl FnOnce(Option<Listed>) -> Listed,
-) -> ProjectSession {
-    fetch(&SESSIONS, path, stamp, read, |(session, _)| {
-        settled(session)
-    })
-    .0
+    holds: impl FnOnce(&ProjectSession) -> bool,
+    read: impl FnOnce(Option<Listed>) -> Option<Listed>,
+) -> Option<ProjectSession> {
+    fetch(
+        &SESSIONS,
+        path,
+        stamp,
+        |kept| kept.as_ref().is_some_and(|(session, _)| holds(session)),
+        |earlier| read(earlier.flatten()),
+        |listed| listed.as_ref().is_some_and(|(session, _)| settled(session)),
+    )
+    .map(|(session, _)| session)
 }
 
 /// Whether a session's answer follows from its bytes alone: readable, or a
@@ -90,12 +104,14 @@ pub(crate) fn retain(under: &Path, listed: &HashSet<PathBuf>) {
     }
 }
 
-/// The value kept for `path` while it holds `stamp`; otherwise `read`'s
-/// answer, which is handed the value kept for an earlier stamp.
+/// The value kept for `path` while it holds `stamp` and `holds` accepts it;
+/// otherwise `read`'s answer, which is handed the value kept before. Neither
+/// runs under the map's lock.
 fn fetch<T: Clone>(
     kept: &OnceLock<Kept<T>>,
     path: &Path,
     stamp: Option<String>,
+    holds: impl FnOnce(&T) -> bool,
     read: impl FnOnce(Option<T>) -> T,
     keep: impl FnOnce(&T) -> bool,
 ) -> T {
@@ -103,10 +119,10 @@ fn fetch<T: Clone>(
         return read(None);
     };
     let kept = kept.get_or_init(|| Mutex::new(HashMap::new()));
-    let earlier = match lock(kept).get(path) {
-        Some((held, value)) if *held == stamp => return value.clone(),
-        Some((_, value)) => Some(value.clone()),
-        None => None,
+    let earlier = lock(kept).get(path).cloned();
+    let earlier = match earlier {
+        Some((held, value)) if held == stamp && holds(&value) => return value,
+        earlier => earlier.map(|(_, value)| value),
     };
     let value = read(earlier);
     if keep(&value) {

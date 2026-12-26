@@ -271,12 +271,27 @@ impl SessionCatalog {
             if identity.id != project.id {
                 continue;
             }
-            let session = if file_cache::keeps(agent) {
-                Some(file_cache::session(&path, kept_stamp, |earlier| {
-                    list_transcript(agent, &path, &cwd, earlier.and_then(|(_, kept)| kept))
-                }))
-            } else {
-                read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
+            let session = match agent {
+                Agent::Claude | Agent::Codex => file_cache::session(
+                    &path,
+                    kept_stamp,
+                    |_| true,
+                    |earlier| {
+                        let kept = earlier.and_then(|(_, kept)| kept);
+                        Some(list_transcript(agent, &path, &cwd, kept))
+                    },
+                ),
+                // `kept_stamp` is `None` for an agent whose files are read
+                // each time, so nothing of them is kept.
+                _ => file_cache::session(
+                    &path,
+                    kept_stamp,
+                    |kept| still_proven(&self.accounts, kept, stamp.as_deref()),
+                    |_| {
+                        read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
+                            .map(|session| (session, None))
+                    },
+                ),
             }
             .map(|session| ProjectSession {
                 stamp,
@@ -698,8 +713,25 @@ fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError
     }
 }
 
+/// Whether the native file proof a read of `kept`'s Pi or omp file makes
+/// still holds for it, with the header its bytes named and no byte read: it
+/// lies in a registered account with no link on the way, is a regular file
+/// under one name, and stands in the folder its agent keeps for a checkout
+/// that is still there. The stamp is looked at again after the proof, so a
+/// file replaced meanwhile is read instead.
+fn still_proven(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>) -> bool {
+    let header = crate::source::facts::Header {
+        id: kept.id.clone(),
+        cwd: kept.checkout_path.clone(),
+        opened_at_unix_ms: None,
+    };
+    crate::label_owner::confirm_read_header(accounts, kept.agent, &kept.locator, header).is_ok()
+        && crate::stamp::stamp_at(&kept.locator).as_deref() == stamp
+}
+
 /// A session of an agent other than Claude Code and Codex
-/// ([`list_transcript`]), read whole on every listing.
+/// ([`list_transcript`]), read whole: a Pi or omp file once per change, the
+/// others on every listing.
 fn read_project_session(
     accounts: &Accounts,
     agent: Agent,
