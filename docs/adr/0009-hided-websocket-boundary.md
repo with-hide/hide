@@ -50,6 +50,19 @@ A peer that descends from the shell of the pane named in `HIDE_PANE_ID` (the pro
 When the pane bootstrap cannot prove a pane it uses the working directory the kernel reports for the calling process.
 That checkout-bound credential records the device, Workspace, and checkout, and each command rechecks only that the checkout is still registered and its device connected (`checkout_not_registered` otherwise); an unreadable cwd is refused `caller_unavailable`, and a cwd outside every registered checkout is refused `checkout_not_registered`.
 This is what lets a Codex tool shell run by the shared `codex app-server` daemon, whose parent is launchd rather than any pane, drive the Workspace of the checkout it runs in; a caller on a device, through its node, is still attested by pane only, except on the screen machine of a core on another machine, whose node proves a caller in no pane by its working directory as well (`NodeEvent::CheckoutProof`) and the core binds it to that node's own checkout only on the link that node dialed (PRD core-host-node-remote-core D-10).
+One other caller gets a pane-bound credential: one from the background process an agent runs all of an account's conversations in, which its definition declares (`[shared]`, [ADR 0018](0018-agent-definition-files.md)).
+Its hooks and the commands its conversations run descend from that process and from no pane, so they would all be nobody, or on Windows, where a detached process keeps its parent, all of the pane that started it first.
+Such a caller names the conversation it speaks for (`HIDE_CONVERSATION`, `PaneRequest.conversation`) and nothing else is taken from it, a pane it names included; the daemon, or the device's node, finds the pane that shows the conversation (`hide_host::shared_process`), and every step is the kernel's word or a file in the folder of an account the node already registered for that agent:
+
+- the caller descends from the live process that the account's own file names, of this account's user;
+- the account's record for a pane's terminal names the conversation: the terminal is the controlling device of the shell the pane's record names, and on Windows, which has none, the pane's own id, which Hide starts every pane with as `TERM_SESSION_ID`;
+- the program in front of that terminal runs the same program file as the shared process, and had started when the record was written.
+
+So a script elsewhere that names a conversation or a terminal, a record an earlier program left, a terminal's name the system gave another pane since, a closed pane, a client of the same account outside Hide and a process or a record of another account's folder all place the caller nowhere, and it is judged by its folder as any caller in no pane.
+Of two panes that show one conversation the one whose record is later speaks, the pane it was opened in last, until that pane leaves it; both clients take prompts and the agent says of none which it came from.
+A caller that runs in the pane it names keeps that pane, unless the shared process runs in the pane too.
+The rule guards against accidents and is no boundary against this account's own programs: one that rewrites the agent's records, or that the agent itself starts for another of its conversations, is believed, as one started from a pane's shell is.
+On Windows a terminal opened from a pane inherits `TERM_SESSION_ID`, so an agent's client there overwrites the pane's record until the pane's own client writes it again.
 A checkout-bound credential covers Workspace commands and the project's Memory but cannot identify an agent (`agent_pane_required`).
 An outside command asks for a local operator credential or uses its selected bot key.
 The local operator can work with a registered checkout, read and send letters, and list agents without a pane.
