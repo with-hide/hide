@@ -2980,7 +2980,7 @@ impl Runtime {
     /// order: the ones Hide AI's read asks, and a first run may choose from.
     /// A paired machine is none of them: it keeps its own Settings, so its
     /// agents are never read or offered for this core's Hide AI.
-    fn ai_connected_devices(&self) -> Vec<String> {
+    pub(super) fn ai_connected_devices(&self) -> Vec<String> {
         self.snapshot
             .ui_state
             .device_registrations
@@ -3036,7 +3036,7 @@ impl Runtime {
     /// beside their agents' (PRD agent-profiles-phase2 D-07, D-09): each a
     /// start may take, of an agent Hide AI has a provider for, in the
     /// machine's list order, asked for the model Hide AI would ask it for.
-    fn ai_items(&self, machine: &str) -> Vec<crate::ai::ItemAsk> {
+    pub(super) fn ai_items(&self, machine: &str) -> Vec<crate::ai::ItemAsk> {
         let settings = self.ai_settings.clone().unwrap_or_default();
         self.machine_profiles(machine)
             .map(|profiles| {
