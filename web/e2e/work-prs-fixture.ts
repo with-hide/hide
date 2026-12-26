@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { GH_POLL_ANSWERS } from "./github-remote";
 import { fixtureProgram } from "./platform-fixture";
 
 export function git(cwd: string, args: string[]): string {
@@ -51,7 +52,8 @@ export type ExtraQuery = "account" | "review_requests" | "merge_queue";
  * state in files: each pull request's head commit and merge state, and a log
  * of every write it was asked for. A merge or a branch update whose head
  * condition does not match the state's head is refused the way GitHub
- * refuses it. Anything it is not taught is refused.
+ * refuses it. The advisory poll's reads get GitHub's answer for a list that
+ * did not change (`GH_POLL_ANSWERS`). Anything it is not taught is refused.
  */
 export function fakeGh(root: string, options: { failing?: ExtraQuery[]; teamAsk?: boolean } = {}): { bin: string; state: string } {
   const bin = path.join(root, "gh-bin");
@@ -105,7 +107,7 @@ const asked = ${JSON.stringify(asked)};
 const [a, b] = args;
 const log = () => fs.appendFileSync(file("writes.log"), JSON.stringify(args) + "\\n");
 const failing = (query) => read("failing.json").includes(query);
-if (a === "auth" && b === "status") process.exit(0);
+${GH_POLL_ANSWERS}if (a === "auth" && b === "status") process.exit(0);
 if (a === "api" && b === "user") { if (failing("account")) fail("HTTP 502: Bad Gateway (https://api.github.com/user)"); out("example-user"); process.exit(0); }
 if (a === "repo" && b === "view") { out({ nameWithOwner: "acme/repo" }); process.exit(0); }
 if (a === "pr" && b === "list") {
