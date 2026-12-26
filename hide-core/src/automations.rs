@@ -2765,7 +2765,7 @@ pub fn checked_agent(agent: &AgentChoice) -> Result<AgentChoice, &'static str> {
             .transpose()
     };
     Ok(AgentChoice {
-        kind: kind.to_owned(),
+        kind,
         profile: field(&agent.profile)?,
         model: field(&agent.model)?,
         effort: field(&agent.effort)?,

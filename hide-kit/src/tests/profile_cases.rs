@@ -1058,3 +1058,47 @@ fn a_profile_account_whose_trust_file_leads_out_of_it_is_refused_a_trust() {
     assert!(refused.contains(".claude.json"), "{refused}");
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "{}\n");
 }
+
+/// A copy's account is the copy's own: the hook goes in with the copied agent
+/// switched off and none of its programs here, once the copy's own program is
+/// found and has made its folder, and Hide makes that folder never. It leaves
+/// with the copy's file, and the agent's switch does not reach it.
+#[test]
+fn a_copy_gets_its_hook_by_its_own_program_and_folder_whatever_the_copied_agent_is() {
+    let mut fixture = Fixture::new();
+    let folder = fixture.home().join(".mine");
+    let copy = Profile {
+        id: ProfileId::of_copy("mine"),
+        program: Some("mine".to_owned()),
+        ..claude("mine", &folder.display().to_string())
+    };
+    with_profiles(&mut fixture, &[&copy], &[]);
+    std::fs::remove_file(program_file(&fixture.programs(), "claude")).unwrap();
+    let off = Scope::agents([], ["claude-code"]);
+    let why = |reports: &[ProfileReport]| match place(reports, &copy.id.0) {
+        ProfilePlace::Own {
+            hook: Some(hook), ..
+        } => hook.why.as_ref().map(|why| why.cause),
+        other => panic!("the copy has no hook of its own: {other:?}"),
+    };
+
+    let missing = apply(&fixture.target, &off);
+    assert_eq!(why(&missing.profiles), Some(crate::PartCause::ProgramMissing));
+    installed(&fixture.programs(), "mine");
+    let unmade = apply(&fixture.target, &Scope::automatic());
+    assert_eq!(why(&unmade.profiles), Some(crate::PartCause::NotCreatedYet));
+    assert!(!folder.exists(), "Hide makes no folder for a copy");
+
+    hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    let put = apply(&fixture.target, &Scope::automatic());
+    assert_eq!(hook_state(&put.profiles, &copy.id.0), ComponentState::Installed);
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+    let again = apply(&fixture.target, &off);
+    assert_eq!(hook_state(&again.profiles, &copy.id.0), ComponentState::Installed);
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+
+    with_profiles(&mut fixture, &[], &[]);
+    apply(&fixture.target, &Scope::automatic());
+    assert_eq!(hide_hooks(&folder.join("settings.json")), 0);
+    assert_eq!(recorded_targets(&fixture), Value::Null);
+}

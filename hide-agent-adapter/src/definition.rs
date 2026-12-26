@@ -123,7 +123,8 @@ pub struct Definition {
     /// Exact npm package identities for scripts whose file names are generic.
     pub packages: Vec<String>,
     pub aliases: Vec<String>,
-    /// The agent's own folder under the account's home, as its parts.
+    /// The agent's own folder under the account's home, as its parts. A copy
+    /// that names one keeps its account there ([`Self::own_folder`]).
     pub home: Option<Vec<String>>,
     pub hooks: Hooks,
     pub start_args: Vec<String>,
@@ -172,6 +173,63 @@ impl Definition {
     pub fn runtime_id(&self) -> &str {
         self.based_on.as_deref().unwrap_or(&self.id)
     }
+
+    /// Whether Hide starts a copy (`based_on`), and what stands in the way
+    /// when it does not; `None` for a definition that is no copy.
+    pub fn copy_start(&self) -> Option<CopyStart> {
+        let base = builtin(self.based_on.as_deref()?)?;
+        let moves = crate::builtin_adapter(&base.id).is_some_and(|row| row.start.is_some())
+            && base.account.as_ref().is_some_and(|rule| rule.by == By::Folder);
+        Some(if !moves {
+            CopyStart::BaseUnsupported
+        } else if self.home == base.home {
+            CopyStart::NoFolder
+        } else {
+            CopyStart::Starts
+        })
+    }
+
+    /// The folder a copy Hide starts keeps its account in, which its file
+    /// names with `home`: it runs as a profile of the copied agent there
+    /// ([`Self::profile`]). `None` for every other definition.
+    pub fn own_folder(&self) -> Option<&[String]> {
+        (self.copy_start()? == CopyStart::Starts)
+            .then_some(self.home.as_deref())
+            .flatten()
+    }
+
+    /// The profile of the copied agent such a copy runs as on the machine
+    /// whose home is `home`: its folder is the account and its first program
+    /// runs in the agent's place. The caller, which keeps it, gives its
+    /// `version`.
+    pub fn profile(&self, home: &std::path::Path) -> Option<crate::Profile> {
+        let folder = self.own_folder()?.iter().fold(home.to_path_buf(), |at, part| at.join(part));
+        Some(crate::Profile {
+            id: crate::ProfileId::of_copy(&self.id),
+            kind: self.based_on.clone()?,
+            name: self.name.clone(),
+            account: Some(crate::AccountRef::Folder(folder.display().to_string())),
+            program: self.executables.first().cloned(),
+            env: Vec::new(),
+            version: 0,
+        })
+    }
+}
+
+/// Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`]).
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyStart {
+    /// Its file gives it a folder of its own, so Hide starts it as itself.
+    Starts,
+    /// Its file names no folder of its own (`home`), or the copied agent's:
+    /// it works in the copied agent's account and is only recognized.
+    NoFolder,
+    /// The copied agent is one Hide does not start, or one whose account no
+    /// folder moves, so a copy of it is only recognized.
+    BaseUnsupported,
 }
 
 /// A file of the operator's that was left out, and why, in one line that
@@ -531,11 +589,25 @@ fn based_on(
             "{name}: hooks comes from based_on {base} and cannot be set"
         ));
     }
-    // The hooks a copy keeps are installed where the copied agent's account
-    // keeps them, so the copy reads its folders by the same rule.
+    // A copy's account is laid out as the copied agent's: only the folder it
+    // is in may differ.
     if file.account.is_some() {
         return Err(format!(
-            "{name}: account comes from based_on {base} and cannot be set"
+            "{name}: account comes from based_on {base} and cannot be set; home names the folder a copy keeps its own files in"
+        ));
+    }
+    // Hide's hook goes into the folder a copy names, so it is never another
+    // agent's own; the copied agent's is the copy's when it names none.
+    if let Some(home) = &file.home
+        && let Some(owner) = builtins()
+            .iter()
+            .find(|other| other.id != builtin.id && other.home.as_ref() == Some(home))
+    {
+        return Err(format!(
+            "{name}: home ~/{} is {}'s own folder; name the folder {} keeps its own files in, or remove home",
+            home.join("/"),
+            owner.name,
+            file.id
         ));
     }
     // A copy is its base's runtime under its own name, and Hide Bot talks to
@@ -650,10 +722,12 @@ fn screen_override(name: &str, (file, screen): (Fields, Option<Rules>)) -> Resul
     })
 }
 
-/// The names and programs already taken: one program is read as one agent
-/// only, and one name (`--kind`) means one agent.
+/// The names, programs and folders already taken: one program is read as one
+/// agent only, one name (`--kind`) means one agent, and one folder is one
+/// copy's account.
 #[derive(Default)]
 struct Claims {
+    folders: BTreeMap<Vec<String>, String>,
     names: BTreeMap<String, String>,
     executables: BTreeMap<String, String>,
     packages: BTreeMap<String, String>,
@@ -682,6 +756,15 @@ impl Claims {
             .find_map(|package| self.packages.get(package).map(|owner| (package, owner)))
         {
             return Err(format!("{file}: package {package} is taken by {owner}"));
+        }
+        if let Some(folder) = definition.own_folder() {
+            if let Some(owner) = self.folders.get(folder) {
+                return Err(format!(
+                    "{file}: home ~/{} is taken by {owner}; each agent needs a folder of its own",
+                    folder.join("/")
+                ));
+            }
+            self.folders.insert(folder.to_vec(), definition.id.clone());
         }
         for name in names {
             self.names.insert(name.clone(), definition.id.clone());

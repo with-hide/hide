@@ -37,11 +37,16 @@ pub const LOGOS_TOTAL_BYTES: u64 = 512 * 1024;
 /// missing folder holds no files; a folder that cannot be listed is the
 /// error, which leaves the caller with the built-in agents and the reason.
 pub fn read(home: &Path) -> Result<Catalog, String> {
-    let folder = crate::layout::agent_definitions(home);
-    let mut catalog = Catalog::read(files(&folder)?);
-    catalog.logos = logos(&folder, &catalog.definitions);
+    let mut catalog = definitions(home)?;
+    catalog.logos = logos(&crate::layout::agent_definitions(home), &catalog.definitions);
     (catalog.set_aside, catalog.set_aside_total) = set_aside(home);
     Ok(catalog)
+}
+
+/// [`read`] without the pictures and the files kept aside: what a node asks
+/// of its own machine's folder, which draws nothing.
+pub fn definitions(home: &Path) -> Result<Catalog, String> {
+    Ok(Catalog::read(files(&crate::layout::agent_definitions(home))?))
 }
 
 /// Each operator's definition's picture, in the folder's order, so the

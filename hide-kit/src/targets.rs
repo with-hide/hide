@@ -37,6 +37,12 @@
 //! taking its pieces out reaches the folder they went into, whatever a link
 //! the profile spelled leads to now.
 //!
+//! The account of a copy of an agent that the operator's definition folder
+//! gives a folder of its own (`ProfileId::copy`) is the copy's, not the
+//! agent's: it is installed into while the copy's own program is found,
+//! whatever the agent's switch, presence and version say, and only once the
+//! program has made that folder: Hide makes none for it.
+//!
 //! Every rule of the default account holds here too: only Hide's marked
 //! entries and unedited files are written or taken out, through the same
 //! hook code with its source check, link keeping and atomic replacement; a
@@ -64,7 +70,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_kit::{
     enabled, helper, hook_code, install_guidance, no_helper, not_found, observe_guidance,
-    skill_code,
+    program_missing, skill_code,
 };
 use crate::agents::{
     ADAPTERS, AgentAdapter, Detection, HookSupport, PieceReport, SkillDir, SkillObserved,
@@ -944,12 +950,14 @@ struct Pieces {
 
 /// Judges, and in a pass installs, the pieces of one profile account.
 /// `pieces` is what the record says the kit put there; a pass changes it.
+/// `copy` is the program of the copy whose account it is, if it is one.
 #[allow(clippy::too_many_arguments)] // one target's whole judgment, its inputs named
 fn pass_own(
     target: &KitTarget,
     own: &Own,
     places: &Places,
     on: bool,
+    copy: Option<&str>,
     mode: Mode<'_>,
     restore: bool,
     pieces: &mut BTreeSet<String>,
@@ -982,8 +990,8 @@ fn pass_own(
             skill: skill.map(kept),
         };
     }
-    let turning_off =
-        matches!(mode, Mode::Apply { scope, .. } if scope.agent_off.contains(own.adapter.id));
+    let turning_off = copy.is_none()
+        && matches!(mode, Mode::Apply { scope, .. } if scope.agent_off.contains(own.adapter.id));
     if turning_off {
         return match take_out(target, own, places, kept, record) {
             Ok(_) => {
@@ -996,12 +1004,29 @@ fn pass_own(
     if !on {
         return all(ComponentState::Off, None);
     }
-    if !detection.installed(own.adapter) {
+    let missing = match copy {
+        Some(program) => (!detection.finds(program)).then(|| program_missing(program)),
+        None => (!detection.installed(own.adapter)).then(|| not_found(own.adapter)),
+    };
+    if let Some(reason) = missing {
         return Pieces {
-            hook: hook.map(|_| piece(ComponentState::Absent, Some(not_found(own.adapter)), None)),
-            skill: skill.map(|_| piece(ComponentState::Absent, Some(not_found(own.adapter)), None)),
+            hook: hook.map(|_| piece(ComponentState::Absent, Some(reason.clone()), None)),
+            skill: skill.map(|_| piece(ComponentState::Absent, Some(reason.clone()), None)),
         };
     }
+    // A copy's program is asked what the agent's would be, and the agent's
+    // version says nothing of it: a version Hide does not know is not
+    // judged too old, as everywhere.
+    let copied = copy.map(|program| {
+        let target = KitTarget {
+            codex: detection.find(program),
+            ..target.clone()
+        };
+        (target, detection.of_another_program())
+    });
+    let (target, detection) = copied
+        .as_ref()
+        .map_or((target, detection), |(target, detection)| (target, detection));
     if let Err(reason) = checked(&own.root, &own.folder) {
         return all(ComponentState::Failed, Some(reason));
     }
@@ -1097,6 +1122,53 @@ fn restores(scope: &Scope, adapter: &AgentAdapter) -> bool {
         || matches!(adapter.hook, HookSupport::Part(part) if scope.restore.contains(&part))
 }
 
+/// The report of the copy `profile`, run by `program`, whose folder could not
+/// be reached (`reason`): its hook waits as an agent's does, for the program
+/// to be installed or for its first run to make the folder.
+fn copy_waits(
+    profile: &Profile,
+    program: &str,
+    reason: Reason,
+    detection: &Detection,
+) -> ProfileReport {
+    let folder = match &profile.account {
+        Some(AccountRef::Folder(folder) | AccountRef::Name(folder)) => folder.clone(),
+        None => String::new(),
+    };
+    let (state, why) = if !detection.finds(program) {
+        (ComponentState::Absent, program_missing(program))
+    } else if reason.why.cause == PartCause::NotCreatedYet {
+        let text = format!(
+            "{program} has not created {folder} yet; Hide's hook is put in once it has"
+        );
+        let why = Reason::with(PartCause::NotCreatedYet, folder.clone(), text);
+        (ComponentState::Absent, why)
+    } else {
+        (ComponentState::Failed, reason)
+    };
+    ProfileReport {
+        id: profile.id.clone(),
+        version: profile.version,
+        place: ProfilePlace::Own {
+            hook: Some(piece(state, Some(why), Some(folder.clone()))),
+            folder,
+            skill: None,
+        },
+    }
+}
+
+/// One account the profiles in use run in, as a pass takes it.
+struct Wanted<'a> {
+    own: Own,
+    refs: BTreeSet<ProfileId>,
+    places: Places,
+    /// Hide's pieces belong there: the agent is switched on, or the account
+    /// is a copy's.
+    on: bool,
+    /// The program of the copy whose account it is, if it is one.
+    copy: Option<&'a str>,
+}
+
 /// One pass over every profile account, or a read of them. In a pass, a
 /// target no profile refers to has Hide's pieces taken out and is forgotten
 /// once they are; the profiles in `reinstall` have theirs put back even where
@@ -1119,8 +1191,13 @@ fn pass(
     let mut changed = false;
     let mut failures: BTreeMap<String, String> = BTreeMap::new();
     let mut placed: Vec<(&Profile, Result<Option<String>, Reason>)> = Vec::new();
-    let mut wanted: BTreeMap<String, (Own, BTreeSet<ProfileId>)> = BTreeMap::new();
+    let mut wanted: BTreeMap<String, (Own, BTreeSet<ProfileId>, Option<&str>)> = BTreeMap::new();
+    let mut waiting: Vec<ProfileReport> = Vec::new();
     for profile in &profiles.live {
+        let copy = profile
+            .id
+            .copy()
+            .and_then(|_| Some(profile.program.as_deref()?));
         let located = match &profile.account {
             None => Ok(Located::Default),
             Some(spelled) => locate(home, &profile.kind, spelled),
@@ -1129,25 +1206,37 @@ fn pass(
             Ok(Located::Default) => placed.push((profile, Ok(None))),
             Ok(Located::Own(own)) => {
                 placed.push((profile, Ok(Some(own.key.clone()))));
-                wanted
+                let (_, refs, program) = wanted
                     .entry(own.key.clone())
-                    .or_insert_with(|| (*own, BTreeSet::new()))
-                    .1
-                    .insert(profile.id.clone());
+                    .or_insert_with(|| (*own, BTreeSet::new(), None));
+                refs.insert(profile.id.clone());
+                *program = program.or(copy);
             }
-            Err(reason) => placed.push((profile, Err(reason))),
+            Err(reason) => match copy {
+                Some(program) => {
+                    waiting.push(copy_waits(profile, program, reason, detection));
+                }
+                None => placed.push((profile, Err(reason))),
+            },
         }
     }
     let scope_now = match mode {
         Mode::Apply { scope, .. } => scope.clone(),
         Mode::Read => Scope::default(),
     };
-    let wanted: BTreeMap<String, (Own, BTreeSet<ProfileId>, Places, bool)> = wanted
+    let wanted: BTreeMap<String, Wanted<'_>> = wanted
         .into_iter()
-        .map(|(key, (own, refs))| {
+        .map(|(key, (own, refs, copy))| {
             let places = Places::of(&own, home, &target.install);
-            let on = enabled(record, &scope_now, own.adapter);
-            (key, (own, refs, places, on))
+            let on = copy.is_some() || enabled(record, &scope_now, own.adapter);
+            let wanted = Wanted {
+                own,
+                refs,
+                places,
+                on,
+                copy,
+            };
+            (key, wanted)
         })
         .collect();
     // What no going target may take out: the default accounts' files and
@@ -1157,8 +1246,8 @@ fn pass(
         .chain(
             wanted
                 .values()
-                .filter(|(_, _, _, on)| *on)
-                .flat_map(|(own, _, places, _)| places.kept(own)),
+                .filter(|wanted| wanted.on)
+                .flat_map(|wanted| wanted.places.kept(&wanted.own)),
         )
         .collect();
     if matches!(mode, Mode::Apply { .. }) {
@@ -1183,7 +1272,14 @@ fn pass(
         }
     }
     let mut found: BTreeMap<String, Pieces> = BTreeMap::new();
-    for (key, (own, refs, places, on)) in &wanted {
+    for (key, wanted) in &wanted {
+        let Wanted {
+            own,
+            refs,
+            places,
+            on,
+            copy,
+        } = wanted;
         let restore = match mode {
             Mode::Apply { scope, reinstall } => {
                 restores(scope, own.adapter) || refs.iter().any(|id| reinstall.contains(id))
@@ -1201,6 +1297,7 @@ fn pass(
             own,
             places,
             *on,
+            *copy,
             mode,
             restore,
             &mut pieces,
@@ -1273,7 +1370,7 @@ fn pass(
                 Ok(Some(key)) => {
                     let pieces = found.get(&key);
                     ProfilePlace::Own {
-                        folder: wanted[&key].0.folder.display().to_string(),
+                        folder: wanted[&key].own.folder.display().to_string(),
                         hook: pieces.and_then(|pieces| pieces.hook.clone()),
                         skill: pieces.and_then(|pieces| pieces.skill.clone()),
                     }
@@ -1283,6 +1380,7 @@ fn pass(
                 },
             },
         })
+        .chain(waiting)
         .chain(going)
         .collect();
     (reports, changed)

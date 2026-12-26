@@ -955,19 +955,19 @@ impl AgentSleepStore {
 /// Whether Hide can put an agent of this engine kind to sleep and wake it:
 /// the kinds Hide starts.
 pub(crate) fn sleeps_kind(kind: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind).is_some_and(|row| row.start.is_some())
+    hide_agent_adapter::start_adapter(kind).is_some()
 }
 
 /// Whether this kind can sleep before it has reported a conversation.
 pub(crate) fn sleeps_without_session(kind: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind)
+    hide_agent_adapter::start_adapter(kind)
         .and_then(|adapter| adapter.start)
         .is_some_and(|start| start.sleeps_without_session)
 }
 
 /// Whether this kind sleeps by closing its pane (Pi's dormant sleep).
 pub(crate) fn closes_pane_when_sleeping(kind: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind)
+    hide_agent_adapter::start_adapter(kind)
         .and_then(|adapter| adapter.start)
         .is_some_and(|start| start.closes_pane_when_sleeping())
 }

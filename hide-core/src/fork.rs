@@ -15,7 +15,7 @@ use hide_agent_adapter::AgentAdapter;
 /// the confirmed native session id; a reported path must first be converted by
 /// the shared native reader proof before a control is offered.
 pub(crate) fn forkable(agent_kind: &str) -> Option<&'static AgentAdapter> {
-    hide_agent_adapter::builtin_adapter(agent_kind).filter(|row| row.start.is_some())
+    hide_agent_adapter::start_adapter(agent_kind)
 }
 
 /// Where the operator put the fork when they chose it (PRD

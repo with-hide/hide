@@ -830,6 +830,116 @@ fn an_account_rule_names_every_place_and_only_its_own_variables() {
     );
 }
 
+fn copy_of(base: &str, id: &str, rest: &str) -> UserFile {
+    text(
+        &format!("{id}.toml"),
+        &format!(
+            "schema = 1\nid = \"{id}\"\nname = \"{id}\"\nbased_on = \"{base}\"\nexecutables = [\"{id}\"]\n{rest}"
+        ),
+    )
+}
+
+/// A copy whose file names a folder of its own is started, whichever agent it
+/// copies, as that agent in that folder; one that names none, or the copied
+/// agent's, is only recognized, as is a copy of an agent no folder moves.
+#[test]
+fn a_copy_with_a_folder_of_its_own_runs_as_a_profile_of_whatever_agent_it_copies() {
+    use hide_agent_adapter::{AccountRef, NodeEnv, ProfileId, definition::CopyStart};
+    let home = std::path::Path::new(if cfg!(windows) { r"C:\me" } else { "/me" });
+    for (base, variable, theirs) in [
+        ("claude-code", "CLAUDE_CONFIG_DIR", "~/.claude"),
+        ("codex", "CODEX_HOME", "~/.codex"),
+        ("grok", "GROK_HOME", "~/.grok"),
+        ("pi", "PI_CODING_AGENT_DIR", "~/.pi/agent"),
+    ] {
+        let read = Catalog::read(vec![
+            copy_of(base, "mine", "home = \"~/.mine/agent\"\n"),
+            copy_of(base, "plain", ""),
+            copy_of(base, "same", &format!("home = \"{theirs}\"\n")),
+        ]);
+        assert!(read.rejected.is_empty(), "{base}: {:?}", read.rejected);
+        let find = |id: &str| read.definitions.iter().find(|one| one.id == id).unwrap();
+        for id in ["plain", "same"] {
+            assert_eq!(find(id).copy_start(), Some(CopyStart::NoFolder), "{base}");
+            assert_eq!(find(id).profile(home), None, "{base}");
+        }
+        assert_eq!(find("mine").copy_start(), Some(CopyStart::Starts), "{base}");
+        let profile = find("mine").profile(home).unwrap();
+        let folder = home.join(".mine").join("agent").display().to_string();
+        assert_eq!(profile.id.copy(), Some("mine"));
+        assert_eq!(
+            (profile.kind.as_str(), profile.program.as_deref(), &profile.account),
+            (base, Some("mine"), &Some(AccountRef::Folder(folder.clone())))
+        );
+        let account = hide_agent_adapter::adapter(base)
+            .unwrap()
+            .resolve(&profile, &NodeEnv::new(Some(home.to_path_buf())))
+            .unwrap();
+        assert_eq!(account.env, [(variable.to_owned(), folder)], "{base}");
+    }
+    for base in ["omp", "antigravity", "gemini"] {
+        let read = Catalog::read(vec![copy_of(base, "mine", "home = \"~/.mine\"\n")]);
+        assert!(read.rejected.is_empty(), "{base}: {:?}", read.rejected);
+        let mine = read.definitions.last().unwrap();
+        assert_eq!(mine.copy_start(), Some(CopyStart::BaseUnsupported), "{base}");
+        assert_eq!(mine.profile(home), None, "{base}");
+    }
+    assert_eq!(ProfileId("p-0123456789abcdef".to_owned()).copy(), None);
+}
+
+/// Hide's hook goes into the folder a copy names, so each is one agent's: the
+/// file that names a folder already taken is left out, and says whose it is.
+#[test]
+fn a_copys_folder_is_no_other_agents() {
+    let read = Catalog::read(vec![
+        copy_of("pi", "first", "home = \"~/.shared\"\n"),
+        copy_of("pi", "second", "home = \"~/.shared\"\n"),
+        copy_of("pi", "third", "home = \"~/.claude\"\n"),
+    ]);
+    let reasons: Vec<&str> = read
+        .rejected
+        .iter()
+        .map(|rejected| rejected.reason.as_str())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "second.toml: home ~/.shared is taken by first; each agent needs a folder of its own",
+            "third.toml: home ~/.claude is Claude Code's own folder; name the folder third keeps its own files in, or remove home",
+        ]
+    );
+}
+
+/// What starts an agent finds a copy that keeps a folder of its own by every
+/// spelling and starts it as its base is started, under its own id; one that
+/// keeps none is started by nothing.
+#[test]
+fn a_started_copy_is_started_as_its_base_under_its_own_id() {
+    use hide_agent_adapter::{ProfileId, start_adapter, start_kind, started_copy};
+    let _own = hide_agent_adapter::own_copies();
+    let read = Catalog::read(vec![
+        copy_of("claude-code", "mine", "aliases = [\"my\"]\nhome = \"~/.mine\"\n"),
+        copy_of("claude-code", "plain", ""),
+    ]);
+    assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+    assert_eq!(start_kind("mine"), None, "before a read");
+    hide_agent_adapter::replace_copies(&read.definitions);
+    for spelling in ["mine", "MY"] {
+        assert_eq!(start_kind(spelling).as_deref(), Some("mine"));
+        assert_eq!(start_adapter(spelling).unwrap().id, "claude-code");
+        assert_eq!(
+            started_copy(spelling),
+            Some((
+                "mine".to_owned(),
+                (ProfileId::of_copy("mine"), "mine".to_owned())
+            ))
+        );
+    }
+    assert_eq!(start_kind("plain"), None);
+    assert!(start_adapter("plain").is_none());
+    assert_eq!(start_kind("claude-code").as_deref(), Some("claude"));
+}
+
 /// A copy speaks its base's runtime under its own name, by every spelling,
 /// and only while the read of the definitions holds it.
 #[test]

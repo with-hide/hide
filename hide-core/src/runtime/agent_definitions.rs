@@ -79,6 +79,18 @@ impl Runtime {
             Err(reason) => (Catalog::read(Vec::new()), Some(reason)),
         };
         let before = self.agent_definitions.as_ref();
+        // The copies Hide starts here: a change of one puts its hook into its
+        // folder, or takes it out, on the pass queued below. This machine's
+        // node reads the folder itself in that pass.
+        let started = |catalog: &Catalog| {
+            catalog
+                .definitions
+                .iter()
+                .filter_map(|definition| definition.profile(&home))
+                .collect::<Vec<_>>()
+        };
+        let copies_moved =
+            before.is_some_and(|state| started(&state.catalog) != started(&catalog));
         for rejected in &catalog.rejected {
             let known = before.is_some_and(|state| state.catalog.rejected.contains(rejected));
             if !known {
@@ -142,6 +154,7 @@ impl Runtime {
                         id: definition.id.clone(),
                         name: definition.name.clone(),
                         based_on: definition.based_on.clone()?,
+                        start: definition.copy_start()?,
                     })
                 })
                 .collect(),
@@ -164,6 +177,10 @@ impl Runtime {
             set_aside: state.catalog.set_aside.clone(),
         });
         self.agent_definitions = Some(state);
+        if copies_moved {
+            let node = self.node.to_string();
+            self.queue_kit_scope(&node, hide_kit::Scope::automatic());
+        }
         if self.snapshot.status.agent_definitions == snapshot {
             return false;
         }

@@ -367,7 +367,7 @@ fn agent_lists(rest: &Value, devices: &[Value], node: &str, targets: &[Target]) 
             let adapter = hide_agent_adapter::adapter(str_of(row, "agent"))?;
             let kind = hide_agent_adapter::start_kind(adapter.engine_kind)?;
             let used: HashSet<&str> = there
-                .filter_map(|target| target.profiles.as_ref()?.get(kind))
+                .filter_map(|target| target.profiles.as_ref()?.get(kind.as_str()))
                 .map(String::as_str)
                 .collect();
             let listed = devices

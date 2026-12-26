@@ -57,6 +57,14 @@ struct Item<'a> {
     profile: Option<&'a ProfileSnapshot>,
 }
 
+impl Item<'_> {
+    /// The profile of a copy the operator's definition folder adds, which is
+    /// an agent of its own: named by its own name, with one way to run.
+    fn copy(&self) -> Option<&ProfileSnapshot> {
+        self.profile.filter(|profile| profile.copy())
+    }
+}
+
 /// A catalog asked of a paired machine that cannot take the ask: its Hide is
 /// a build before `agent_catalog` (`hide_peer_protocol::hello`).
 pub(crate) const CATALOG_UPDATE_NEEDED: &str = "update_needed";
@@ -161,6 +169,18 @@ impl Runtime {
                         }),
                 )
             })
+            .chain(
+                profiles
+                    .iter()
+                    .flat_map(|profiles| &profiles.profiles)
+                    .filter(|profile| profile.copy() && profile.startable)
+                    .filter_map(|profile| {
+                        Some(Item {
+                            adapter: hide_agent_adapter::start_adapter(&profile.kind)?,
+                            profile: Some(profile),
+                        })
+                    }),
+            )
             .collect();
         // One read is asked for while a model list there is unread; it
         // reads every connected device's beside the core's own.
@@ -171,6 +191,10 @@ impl Runtime {
                     .is_some_and(|start| !start.model.is_empty())
                     && self.item_unread(item, machine)
             });
+        let copies: Vec<String> = catalog_items
+            .iter()
+            .filter_map(|item| Some(item.copy()?.kind.clone()))
+            .collect();
         let mut items: Vec<Value> = catalog_items
             .iter()
             .map(|item| self.catalog_row(item, machine, on_core, timed_out))
@@ -250,13 +274,15 @@ impl Runtime {
             .iter()
             .filter(|adapter| adapter.start.is_some())
             .map(|adapter| adapter.id)
+            .chain(copies.iter().map(String::as_str))
             .collect();
         for definition in &definitions.catalog.definitions {
             if started.contains(&definition.id.as_str()) {
                 continue;
             }
-            // Hide starts only the catalog's agents in a pane: such an
-            // agent is listed, and one that names `[acp]` is Hide Bot's.
+            // Hide starts the catalog's agents in a pane, and a copy of one
+            // that keeps a folder of its own: any other is listed, and one
+            // that names `[acp]` is Hide Bot's.
             let mut row = json!({
                 "agent": definition.id,
                 "id": definition.id,
@@ -330,9 +356,23 @@ impl Runtime {
         let start = adapter
             .start
             .expect("a catalog item is an agent Hide starts");
-        let reported = self.catalog_kit_agent(machine, adapter.id);
-        let installed =
-            reported.map(|agent| agent.availability == hide_kit::Availability::Available);
+        // What the kit reports of the agent a copy copies says nothing of
+        // the copy, whose program its own account's pieces wait on.
+        let (agent, id, label) = match item.copy() {
+            Some(copy) => (copy.kind.as_str(), copy.kind.as_str(), copy.name.as_str()),
+            None => (adapter.engine_kind, adapter.id, adapter.label),
+        };
+        let reported = self
+            .catalog_kit_agent(machine, adapter.id)
+            .filter(|_| item.copy().is_none());
+        let installed = match item.copy() {
+            Some(copy) => copy.program_found(),
+            None => reported.map(|agent| agent.availability == hide_kit::Availability::Available),
+        };
+        let enabled = match item.copy() {
+            Some(_) => Some(true),
+            None => reported.map(|agent| agent.enabled),
+        };
         let provider = self.provider_on(machine, adapter.id);
         let takes_model = !start.model.is_empty();
         let models = if !takes_model {
@@ -380,12 +420,15 @@ impl Runtime {
             }),
         };
         json!({
-            "agent": adapter.engine_kind,
-            "id": adapter.id,
-            "label": adapter.label,
-            "profile": item.profile.map_or("default", |profile| profile.name.as_str()),
+            "agent": agent,
+            "id": id,
+            "label": label,
+            "profile": item
+                .profile
+                .filter(|_| item.copy().is_none())
+                .map_or("default", |profile| profile.name.as_str()),
             "installed": installed,
-            "enabled": reported.map(|agent| agent.enabled),
+            "enabled": enabled,
             "takes_model": takes_model,
             "models": models.models,
             "model_labels": models.labels,
@@ -444,16 +487,14 @@ impl Runtime {
         if machine != self.node.as_str() {
             return None;
         }
-        let adapter = hide_agent_adapter::builtin_adapter(agent)?;
+        let adapter = hide_agent_adapter::start_adapter(agent)?;
         let provider = self.catalog_provider(adapter.id)?;
         let item = if profile.is_default() {
             None
         } else {
             let listed = self
                 .machine_profiles(machine)?
-                .profiles
-                .iter()
-                .find(|row| row.kind == adapter.id && row.id == profile.0)?;
+                .listed(agent, &profile.0)?;
             Some((listed.id.as_str(), listed.version))
         };
         ModelLists::of(provider).label(item, model)

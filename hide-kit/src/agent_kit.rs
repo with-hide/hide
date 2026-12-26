@@ -524,15 +524,20 @@ fn plugin_piece(
 /// Why an agent that is on has nothing put in place: none of its programs is
 /// found here.
 pub(crate) fn not_found(adapter: &AgentAdapter) -> Reason {
-    let programs: Vec<String> = adapter
-        .executables
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect();
+    programs_missing(adapter.executables)
+}
+
+/// Why nothing is put in a copy's account: its own program is not found.
+pub(crate) fn program_missing(program: &str) -> Reason {
+    programs_missing(&[program])
+}
+
+fn programs_missing(programs: &[&str]) -> Reason {
+    let named: Vec<String> = programs.iter().map(|name| format!("`{name}`")).collect();
     Reason::with(
         PartCause::ProgramMissing,
-        adapter.executables.join(", "),
-        format!("{} is not found on this machine", programs.join(" or ")),
+        programs.join(", "),
+        format!("{} is not found on this machine", named.join(" or ")),
     )
 }
 

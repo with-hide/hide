@@ -4616,7 +4616,7 @@ impl Runtime {
                 );
                 return true;
             };
-            payload.agent_kind = Some(canonical.to_owned());
+            payload.agent_kind = Some(canonical);
         }
         let branch = payload.branch.trim().to_owned();
         if branch.is_empty() {
@@ -5043,7 +5043,7 @@ impl Runtime {
             "terminal" => None,
             other => {
                 if let Some(kind) = hide_agent_adapter::start_kind(other) {
-                    Some(kind.to_owned())
+                    Some(kind)
                 } else {
                     self.set_request_error(
                         "agent_start.unknown_provider",

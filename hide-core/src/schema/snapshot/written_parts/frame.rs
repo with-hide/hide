@@ -143,6 +143,7 @@ fn copied_definition_snapshot() -> CopiedDefinitionSnapshot {
         id: text("id"),
         name: text("name"),
         based_on: text("based_on"),
+        start: hide_agent_adapter::definition::CopyStart::Starts,
     }
 }
 

@@ -54,7 +54,23 @@ impl ProfileId {
     pub fn is_default(&self) -> bool {
         self.0 == "default"
     }
+
+    /// The profile a copy of a built-in agent (`based_on`) with a folder of
+    /// its own runs as ([`Definition::profile`]), by the copy's id. The id
+    /// says whose the profile is, so nothing beside it has to: the ones an
+    /// operator adds start with `p-`.
+    pub fn of_copy(copy: &str) -> Self {
+        Self(format!("{COPY}{copy}"))
+    }
+
+    /// The copy whose profile this is; `None` for one the operator added.
+    pub fn copy(&self) -> Option<&str> {
+        self.0.strip_prefix(COPY)
+    }
 }
+
+/// What the id of a copy's profile starts with.
+const COPY: &str = "file-";
 
 /// The account a profile runs in, fixed when it is added.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
