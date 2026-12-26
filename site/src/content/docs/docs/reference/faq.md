@@ -66,16 +66,17 @@ You do this once per computer, and you do not need Pi.
    id = "asks_you"
    state = "blocked"
    priority = 200
-   region = "bottom_non_empty_lines(1)"
+   region = "bottom_non_empty_lines(24)"
    visible_blocker = true
-   contains = ["waiting_human"]
+   line_regex = ['^\s*Ask user( · .*)?$']
+   regex = ['esc cancel\s*\n─+\n[^❯─]*\z']
 
    [[screen.rules]]
    id = "working"
    state = "working"
    priority = 100
-   region = "bottom_non_empty_lines(1)"
-   line_regex = ['\) running$']
+   region = "bottom_non_empty_lines(12)"
+   line_regex = ['^── . Working \(']
    ```
 
 3. Open Settings > Agents. hide reads the file then, and **omo** is listed under **Added**.

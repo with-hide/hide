@@ -125,6 +125,8 @@ fn the_definition_file_the_user_docs_give_is_started_and_reads_its_programs_scre
         ),
         ("working-turn", State::Working, None),
         ("idle-done", State::Idle, None),
+        // omo's last line still says it waits once the question is answered.
+        ("idle-answered", State::Idle, None),
     ] {
         let text = std::fs::read_to_string(
             crate_dir.join(format!("tests/fixtures/copy-screens/{name}.txt")),

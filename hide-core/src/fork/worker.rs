@@ -24,7 +24,7 @@ pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Resul
             request.codex_daemon = crate::codex_launch::refresh_for_pane(
                 &context.runtime,
                 &request.parent_pane_id,
-                request.agent,
+                &request.agent,
                 request.codex_daemon,
             );
             // Includes pane creation and the start acknowledgment, so this
@@ -105,7 +105,7 @@ fn wait_for_fork_input(
             context.engine.as_ref(),
             pane,
             &request.name,
-            request.agent,
+            &request.agent,
             &|| fork_input_owner_alive(&context.runtime),
             deadline,
         )
@@ -158,7 +158,7 @@ pub(crate) fn finish_fork_worker(
 
 fn fork_execution_current(context: &LiveContext, request: &ForkRequest) -> Result<(), String> {
     let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
-    if !hide_session::Agent::from_kind(request.agent)
+    if !hide_session::Agent::from_kind(&request.agent)
         .is_some_and(hide_session::Agent::requires_native_proof)
     {
         return Ok(());
@@ -195,14 +195,14 @@ fn run_agent_fork_with_registration(
     register: impl FnOnce(&str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
     let checked = current_session(engine, current);
-    let proven = hide_session::Agent::from_kind(request.agent)
+    let proven = hide_session::Agent::from_kind(&request.agent)
         .is_some_and(hide_session::Agent::requires_native_proof);
     let mutation_engine: &dyn Engine = if proven { checked.as_ref() } else { engine };
     let check = || {
         current()?;
         confirm_session_launch(
             node,
-            request.agent,
+            &request.agent,
             &crate::launch::LaunchProfile::account_of(request.profile.as_ref()),
             &request.session_id,
             request.cwd.as_deref(),
@@ -214,7 +214,7 @@ fn run_agent_fork_with_registration(
     // The arguments are settled before any pane exists, so a choice the agent
     // does not take never leaves a pane to close.
     let choice = crate::runtime::agent_choice::launch_arguments(
-        request.agent,
+        &request.agent,
         &request.launch,
         &request.permission,
     )?;
@@ -224,12 +224,12 @@ fn run_agent_fork_with_registration(
     let agent = crate::launch::resolve(
         Some(node),
         &(grants.profile)(
-            crate::launch::Request::recorded(request.agent, request.profile.as_ref())
+            crate::launch::Request::recorded(&request.agent, request.profile.as_ref())
                 .with_choice(&request.launch),
         )?,
     )
     .map_err(String::from)?;
-    let start = crate::fork::forkable(request.agent)
+    let start = crate::fork::forkable(&request.agent)
         .and_then(|row| row.start)
         .ok_or("this agent has no fork")?;
     let mut args = start.fork_arguments(&request.session_id);
@@ -325,14 +325,14 @@ fn run_agent_fork_with_registration(
             agent.clone(),
             args,
             request.codex_daemon,
-            crate::start_prompt::start_program_of(mutation_engine, node, request.agent),
+            crate::start_prompt::start_program_of(mutation_engine, node, &request.agent),
             None,
             &check,
         )
         .map(|started| started.pane_id)
         .map_err(start_error_message);
         let started = started.and_then(|pane_id| {
-            if super::antigravity::forks(request.agent) {
+            if super::antigravity::forks(&request.agent) {
                 super::antigravity::fork_typed(mutation_engine, node, request, &pane_id)?;
             }
             Ok(pane_id)
@@ -562,7 +562,7 @@ mod tests {
                 connection_generation: 0,
                 codex_daemon: Default::default(),
                 parent_pane_id: "parent-pane".into(),
-                agent: kind,
+                agent: kind.to_owned(),
                 session_id: "native-pi".into(),
                 cwd: Some(cwd.display().to_string()),
                 name: "fork-pi-1".into(),
@@ -740,7 +740,7 @@ mod tests {
                 connection_generation: 0,
                 codex_daemon: Default::default(),
                 parent_pane_id: "parent-pane".into(),
-                agent: "grok",
+                agent: "grok".to_owned(),
                 session_id: id.into(),
                 cwd: Some(cwd.display().to_string()),
                 name: "fork-grok-1".into(),
@@ -949,7 +949,7 @@ mod tests {
                 connection_generation: 0,
                 codex_daemon: Default::default(),
                 parent_pane_id: "parent-pane".into(),
-                agent: "agy",
+                agent: "agy".to_owned(),
                 session_id: source.into(),
                 cwd: Some(cwd.display().to_string()),
                 name: "fork-agy-1".into(),
@@ -1167,7 +1167,7 @@ mod tests {
             connection_generation: 0,
             codex_daemon: crate::codex_launch::CodexDaemon::Present,
             parent_pane_id: "parent-pane".to_owned(),
-            agent: "codex",
+            agent: "codex".to_owned(),
             session_id: "3f2b1c00-0000-4000-8000-000000000001".to_owned(),
             cwd: Some("/checkout".to_owned()),
             name: "fork-parent-pane-1".to_owned(),
