@@ -607,3 +607,32 @@ fn an_unreadable_record_places_nobody() {
         );
     }
 }
+
+/// Asked by `real.py` for a real agent in front of a real terminal.
+#[test]
+#[ignore = "a real agent on this machine"]
+fn real_agent() {
+    let of = |name: &str| std::env::var(name).unwrap();
+    let shell: u32 = of("REAL_SHELL").parse().unwrap();
+    let accounts = hide_session::Accounts::new(std::path::Path::new(&of("REAL_HOME")));
+    let pane = RunningPane {
+        pane: of("REAL_PANE"),
+        shell,
+    };
+    let front = process::front_of(shell).unwrap();
+    println!(
+        "front {front} of {shell}: {:?} {:?}",
+        process::name_of(front),
+        process::argv_of(front).map(|argv| program::name(&process::name_of(front).unwrap(), &argv))
+    );
+    let peer: i32 = of("REAL_PEER").parse().unwrap();
+    let answer = judge(&accounts, peer, None, &of("REAL_CONVERSATION"), || {
+        vec![pane.clone()]
+    });
+    println!("the rule answers {answer:?}");
+    assert_eq!(answer, speaks_for(&of("REAL_PANE")));
+    assert_eq!(
+        judge(&accounts, peer, None, "another", || vec![pane.clone()]),
+        Caller::Nowhere
+    );
+}
