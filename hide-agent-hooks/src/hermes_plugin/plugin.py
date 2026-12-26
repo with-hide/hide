@@ -165,15 +165,54 @@ class Plugin:
             answer = self.run(operation, conversation, {**question, "version": VERSION, "lost": lost}, budget, shows)
         except Exception:
             answer = None
-        finally:
-            with self.lock:
-                self.running -= 1
         if answer is None:
             with self.lock:
                 self.lost += 1 + lost
         return answer
 
     def run(self, operation, conversation, question, budget, shows):
+        started, said_, late = [], [], threading.Event()
+
+        def talk():
+            try:
+                process = self.helper(operation, conversation, question, shows)
+                started.append(process)
+                if late.is_set():
+                    process.kill()
+                named = {"session_id": conversation.key, "native_session": conversation.key}
+                output, _ = process.communicate(json.dumps({**question, **named}).encode())
+                if process.returncode == 0 and len(output) <= OUTPUT_LIMIT:
+                    said_.append(output)
+            except Exception:
+                log.debug("Hide's helper did not answer", exc_info=True)
+            finally:
+                self.release()
+
+        # On a thread of its own, which the turn leaves behind when it is late: on Windows starting a program, writing to
+        # it and closing its output have no limit, and a program the helper left can hold that output.
+        talking = threading.Thread(target=talk, daemon=True)
+        try:
+            talking.start()
+        except Exception:
+            self.release()
+            raise
+        talking.join(max(0.0, budget))
+        if not said_:
+            late.set()
+            for process in started:
+                process.kill()
+            return None
+        answer = json.loads(said_[0])
+        if not isinstance(answer, dict):
+            return None
+        self.placed(conversation, operation, answer)
+        return answer
+
+    def release(self):
+        with self.lock:
+            self.running -= 1
+
+    def helper(self, operation, conversation, question, shows):
         env = dict(os.environ)
         if not self.chat:
             # The gateway's variables are those of the pane that started it first; the helper gets none of Hide's.
@@ -181,7 +220,7 @@ class Plugin:
         if shows or not self.chat:
             env["HIDE_SESSION"] = conversation.key
         cwd = question.get("cwd")
-        process = subprocess.Popen(
+        return subprocess.Popen(
             [HELPER, "hermes", operation, *ROUTE],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -190,28 +229,6 @@ class Plugin:
             cwd=cwd if isinstance(cwd, str) and os.path.isdir(cwd) else None,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        try:
-            said_, _ = process.communicate(
-                json.dumps({**question, "session_id": conversation.key, "native_session": conversation.key}).encode(),
-                timeout=max(0.0, budget),
-            )
-        except Exception:
-            # Its output is let go, not read to its end: whatever the helper left holding it must not hold the turn.
-            process.kill()
-            for stream in (process.stdin, process.stdout):
-                try:
-                    stream.close()
-                except Exception:
-                    pass
-            process.wait(timeout=1)
-            raise
-        if process.returncode != 0 or len(said_) > OUTPUT_LIMIT:
-            return None
-        answer = json.loads(said_)
-        if not isinstance(answer, dict):
-            return None
-        self.placed(conversation, operation, answer)
-        return answer
 
     def placed(self, conversation, operation, answer):
         """Keeps the pane Hide found, for the commands the conversation runs, and says once when it found none."""
