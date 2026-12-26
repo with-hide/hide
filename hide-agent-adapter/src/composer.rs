@@ -51,6 +51,13 @@ pub struct Composer {
     /// tell that guess from a draft: text this composer holds has no author
     /// Hide can name ([`Input::Unknown`]).
     pub unmarked_suggestion: bool,
+    /// The read of this composer may let out a letter held on a possible
+    /// draft and answer what a key left in it: the agent's pickers and lists
+    /// were seen not to read as its empty prompt. An agent whose were not
+    /// keeps such a letter until its next prompt or Deliver now
+    /// (`docs/delivery/bell-and-composer.md`, Catching an agent's screen
+    /// change).
+    pub pickers_measured: bool,
 }
 
 /// The mark an agent draws in its composer for a paste it keeps as one

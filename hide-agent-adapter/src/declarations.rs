@@ -332,6 +332,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Breaks,
             }),
             unmarked_suggestion: false,
+            pickers_measured: true,
         }),
         // Claude Code's messaging socket is not a rung: Claude Code holds a
         // message for a session that bypasses permission prompts unless its
@@ -432,6 +433,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Codex shows a paste as its text.
             pasted: None,
             unmarked_suggestion: false,
+            pickers_measured: true,
         }),
         input: &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
@@ -544,6 +546,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            pickers_measured: false,
         }),
         // Grok 1.0.70 holds `-- <prompt>` through its folder trust question,
         // and 1.0.52 shows none (measured 2026-11-02).
@@ -657,6 +660,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            pickers_measured: true,
         }),
         // Pi 1.0.4 holds `-- <prompt>` through its folder trust question,
         // but reads one that starts with `@` as a file and exits when there
@@ -772,6 +776,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Its prediction above has no pen of its own, so who wrote what
             // it holds cannot be told.
             unmarked_suggestion: true,
+            pickers_measured: true,
         }),
         // omp 18.7.0 holds `-- <prompt>` through its first-run setup and its
         // update notice (measured 2026-11-02).
@@ -904,6 +909,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            pickers_measured: false,
         }),
         // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
         // folder trust question instead of holding it, so the conversation

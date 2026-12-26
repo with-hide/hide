@@ -2422,11 +2422,6 @@ mod tests {
         pull_in_session(ledger, recipient, prompt, None)
     }
 
-    /// A prompt pull that names no prompt, as a helper older than the core sends.
-    fn pull_unnamed(ledger: &mut Ledger, recipient: &Actor) -> Intake {
-        prompt_pull(ledger, recipient, None, None)
-    }
-
     /// [`pull_for`] from a hook that names its native `session`.
     fn pull_in_session(
         ledger: &mut Ledger,

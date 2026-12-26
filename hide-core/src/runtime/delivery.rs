@@ -2052,9 +2052,8 @@ impl Runtime {
     /// The agent version Hide knows for `actor`, as the hook diagnosis of
     /// the machine its pane is on read it from the installed runtime's
     /// `--version`: this machine's own, or a registered device's that its
-    /// coordinator read ([`Runtime::ingest_device_hook_diagnosis`]). An agent
-    /// with neither a hook runtime nor a script of Hide's, a device not read yet, or a read that found no
-    /// version has none known.
+    /// coordinator read ([`Runtime::ingest_device_hook_diagnosis`]). A device
+    /// not read yet or a read that found no version has none known.
     fn composer_version(&self, actor: &Actor) -> Option<String> {
         use hide_agent_hooks::MemoryCompatibility;
         let diagnosis = if self.node == actor.device_id.as_str() {
@@ -2067,6 +2066,8 @@ impl Runtime {
             return Some(version.clone())
                 .filter(|version| crate::composer_checks::valid_version(version));
         }
+        // A device's helper older than the map names two agents' in their
+        // hooks' rows. Remove this once no kit older than the map can run.
         let row = diagnosis
             .runtimes
             .iter()
@@ -2108,6 +2109,9 @@ impl Runtime {
     ) -> Result<crate::delivery::composer::Read, &'static str> {
         let row = hide_agent_adapter::adapter(&observation.actor.kind).ok_or("kind_undeclared")?;
         let composer = row.composer.supported().ok_or("kind_undeclared")?;
+        if !composer.pickers_measured {
+            return Err("pickers_unmeasured");
+        }
         let version = self
             .composer_version(&observation.actor)
             .ok_or("version_unknown")?;
@@ -8938,6 +8942,49 @@ pub(crate) mod tests {
         assert_eq!(due(&runtime), Some(Err("version_unchecked")));
         runtime.record_composer_check("pi", "1.9.1", None, now);
         assert_eq!(due(&runtime), Some(Ok("1.9.1".to_owned())));
+    }
+
+    /// A read lets a held draft go only where the agent's pickers were seen
+    /// not to read as its empty prompt, whatever version its machine answers.
+    #[test]
+    fn a_draft_is_let_go_by_a_read_only_where_the_agents_pickers_were_measured() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ..) = fixture(root.path());
+        let mut runtime = runtime.lock().unwrap();
+        register_device(&mut runtime, "mini");
+        let actor = draft_on_device(&mut runtime, "mini");
+        let now = unix_milliseconds();
+        let version = "9.9.9".to_owned();
+        let diagnosis = hide_agent_hooks::Diagnosis {
+            versions: hide_agent_adapter::ADAPTERS
+                .iter()
+                .map(|row| (row.id.to_owned(), version.clone()))
+                .collect(),
+            ..claude_at("2.1.319")
+        };
+        assert!(runtime.ingest_device_hook_diagnosis("mini", diagnosis));
+        let mut held = Vec::new();
+        for row in hide_agent_adapter::ADAPTERS {
+            if row.bell.is_none() {
+                continue;
+            }
+            runtime.record_composer_check(row.id, &version, None, now);
+            let pane = runtime
+                .delivery_observations
+                .get_mut(&actor.pane_id)
+                .unwrap();
+            pane.actor.kind = row.id.into();
+            let actor = pane.actor.clone();
+            match runtime.composer_release_due(&actor, now) {
+                Some((_, Ok(read))) => assert_eq!(read.version, version, "{}", row.id),
+                Some((_, Err(reason))) => {
+                    assert_eq!(reason, "pickers_unmeasured", "{}", row.id);
+                    held.push(row.id);
+                }
+                None => panic!("{}: no draft due", row.id),
+            }
+        }
+        assert_eq!(held, ["grok", "antigravity"]);
     }
 
     /// A pane on a device is read by the agent version its own machine

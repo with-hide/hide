@@ -69,20 +69,32 @@ fn an_agent_cli_is_asked_its_version_once_per_version_of_its_file_on_every_syste
     assert_eq!(runs(folder.path()), 4);
 }
 
-/// A letter held on a draft typed into Pi or omp is read for by the version
-/// the diagnosis carries for it, which each program answers in its own words.
+/// A letter held on a draft is read for by the version the diagnosis carries
+/// for its agent, one map for every agent a bell rings for, which each program
+/// answers in its own words.
 #[test]
-fn the_diagnosis_carries_the_version_pi_and_omp_answer_on_every_system() {
+fn the_diagnosis_carries_the_version_every_rung_agent_answers_on_every_system() {
     let folder = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     agent(folder.path(), "pi", "1.9.1");
     agent(folder.path(), "omp", "omp/19.4.11");
+    agent(folder.path(), "claude", "2.1.338 (Claude Code)");
+    agent(folder.path(), "codex", "codex-cli 0.180.0");
+    agent(folder.path(), "grok", "grok 1.0.70");
+    agent(folder.path(), "agy", "1.5.26");
     let read = |search: &Path| {
         let records = Ok(home.path().join("records"));
         hide_agent_hooks::Diagnosis::read_at(home.path(), search.as_os_str(), records).versions
     };
     let versions = read(folder.path());
-    let expected = [("omp", "19.4.11"), ("pi", "1.9.1")];
+    let expected = [
+        ("antigravity", "1.5.26"),
+        ("claude-code", "2.1.338"),
+        ("codex", "0.180.0"),
+        ("grok", "1.0.70"),
+        ("omp", "19.4.11"),
+        ("pi", "1.9.1"),
+    ];
     assert!(
         versions
             .iter()
