@@ -1,0 +1,47 @@
+import type { Catalogs } from "../schema";
+
+// 모아보기, the Overview's tab of every page (docs/ui-behavior/dashboard.md).
+const words = {
+  "gathered.tab": ["Screens", "모아보기", "画面まとめ", "页面集"],
+  "gathered.pinned": ["Pinned by me", "내가 고정한 화면", "自分で固定した画面", "我固定的页面"],
+  "gathered.servers": ["Web servers running now", "지금 켜져 있는 웹", "いま動いている Web", "正在运行的网页"],
+  "gathered.serversNote": ["Hide finds the localhost servers on this device", "이 기기에서 도는 localhost를 Hide가 찾아와요", "このデバイスで動く localhost を Hide が見つけます", "Hide 会找到此设备上运行的 localhost"],
+  "gathered.made": ["HTML made by agents", "에이전트가 만든 HTML", "エージェントが作った HTML", "智能体制作的 HTML"],
+  "gathered.madeNote": ["Newest first", "최근 것부터", "新しい順", "最新的在前"],
+  "gathered.showAll": ["Show all {{count}}", "{{count}}개 모두 보기", "{{count}} 件すべて表示", "显示全部 {{count}} 个"],
+  "gathered.showLess": ["Show less", "접기", "折りたたむ", "收起"],
+  "gathered.empty": ["No pages here yet", "아직 모인 화면이 없어요", "まだ画面はありません", "还没有页面"],
+  "gathered.emptyNote": ["Pages agents make and web servers you run come here by themselves.", "에이전트가 만든 HTML과 켜 둔 웹이 저절로 모여요.", "エージェントが作った HTML と動いている Web が自動で集まります。", "智能体制作的 HTML 和正在运行的网页会自动出现在这里。"],
+  "gathered.add": ["Add HTML or address", "HTML이나 주소 붙이기", "HTML やアドレスを追加", "添加 HTML 或地址"],
+  "gathered.openWhole": ["Open full", "전체로 열기", "全体で開く", "完整打开"],
+  "gathered.openView": ["Open as view", "뷰로 열기", "ビューで開く", "以视图打开"],
+  "gathered.pin": ["Pin", "고정하기", "固定する", "固定"],
+  "gathered.unpin": ["Unpin", "고정 풀기", "固定を外す", "取消固定"],
+  "gathered.rename": ["Rename", "이름 바꾸기", "名前を変更", "重命名"],
+  "gathered.remove": ["Remove from list", "목록에서 빼기", "一覧から外す", "从列表移除"],
+  "gathered.more": ["More for {{name}}", "{{name}} 더 보기", "{{name}} のその他", "{{name}} 的更多操作"],
+  "gathered.nameLabel": ["Page name", "화면 이름", "画面の名前", "页面名称"],
+  "gathered.running": ["Running", "켜져 있어요", "動いています", "正在运行"],
+  "gathered.stopped": ["Off", "꺼져 있어요", "止まっています", "已停止"],
+  "gathered.stoppedAt": ["Stopped {{when}}", "{{when}}에 꺼졌어요", "{{when}} に止まりました", "{{when}} 已停止"],
+  "gathered.missing": ["This file is gone: {{file}}", "파일이 없어졌어요: {{file}}", "ファイルがありません: {{file}}", "文件不见了：{{file}}"],
+  "gathered.chooseAgain": ["Choose again", "다시 고르기", "選び直す", "重新选择"],
+  "gathered.back": ["Back to all pages", "모아보기로 돌아가기", "一覧に戻る", "返回页面集"],
+  "gathered.opening": ["Opening", "여는 중", "開いています", "正在打开"],
+  "gathered.notOpened": ["This page could not be opened", "이 화면을 열지 못했어요", "この画面を開けませんでした", "无法打开此页面"],
+  "gathered.tryAgain": ["Try again", "다시 열기", "もう一度開く", "重试"],
+  "gathered.addNote": ["Put an HTML file or a web address here. It stays pinned.", "HTML 파일이나 웹 주소를 여기에 붙여요. 고정된 채로 남아요.", "HTML ファイルか Web アドレスをここに追加します。固定されたまま残ります。", "把 HTML 文件或网页地址放到这里，并保持固定。"],
+  "gathered.addWhat": ["Address or file path", "주소나 파일 경로", "アドレスまたはファイルのパス", "地址或文件路径"],
+  "gathered.addName": ["Name (optional)", "이름 (안 써도 돼요)", "名前（省略可）", "名称（可选）"],
+  "gathered.addSubmit": ["Add", "붙이기", "追加", "添加"],
+  "gathered.pickFile": ["Choose file", "파일 고르기", "ファイルを選ぶ", "选择文件"],
+  "gathered.failed.invalid_address": ["Enter a web address or the path of an HTML file", "웹 주소나 HTML 파일 경로를 적어 주세요", "Web アドレスか HTML ファイルのパスを入力してください", "请输入网页地址或 HTML 文件路径"],
+  "gathered.failed.not_html": ["Only HTML files can be added", "HTML 파일만 붙일 수 있어요", "追加できるのは HTML ファイルだけです", "只能添加 HTML 文件"],
+  "gathered.failed.file": ["This file could not be read", "이 파일을 읽지 못했어요", "このファイルを読めませんでした", "无法读取此文件"],
+  "gathered.failed.outside": ["Choose a file of a project on this device", "이 기기의 프로젝트 안에 있는 파일을 골라 주세요", "このデバイスのプロジェクト内のファイルを選んでください", "请选择此设备上项目内的文件"],
+  "gathered.failed.pin_limit": ["No more pages can be pinned. Remove one first.", "더 고정할 수 없어요. 먼저 하나를 빼 주세요.", "これ以上固定できません。先に一つ外してください。", "无法再固定更多页面，请先移除一个。"],
+  "gathered.failed.other": ["The page was not added", "화면을 붙이지 못했어요", "画面を追加できませんでした", "未能添加页面"],
+} as const;
+
+export const gatheredEnglish = Object.fromEntries(Object.entries(words).map(([key, value]) => [key, value[0]])) as { [K in keyof typeof words]: string };
+export const gatheredCatalogs = Object.fromEntries((["en", "ko", "ja", "zh-CN"] as const).map((language, i) => [language, Object.fromEntries(Object.entries(words).map(([key, value]) => [key, value[i]!]))])) as Catalogs<typeof gatheredEnglish>;

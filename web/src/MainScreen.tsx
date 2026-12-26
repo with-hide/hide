@@ -33,18 +33,20 @@ import { BacklogItemPanel, OverviewBacklog } from "./BacklogTab";
 import { OverviewProjects, ProjectPanel } from "./ProjectsTab";
 import { OverviewGraph } from "./OverviewGraph";
 import { OverviewHistory } from "./OverviewHistory";
+import { AddPageButton, GatheredSurface } from "./GatheredSurface";
 import { OverviewPrs } from "./PrList";
 import { overviewPrModel } from "./prWork";
 import { useRequestViewDemand } from "./requestViewDemand";
 import { workKey } from "./sessionWork";
 import { OverviewProjectHome } from "./OverviewProjectHome";
 
-// The six Overview tabs share a device and project scope. Account usage
+// The seven Overview tabs share a device and project scope. Account usage
 // keeps its global scope. A wide detail retains the list beneath it, so
 // returning restores the exact filters, page and scroll position.
 
 const TAB_LABEL = {
   work: "overviewRedesign.work",
+  gathered: "gathered.tab",
   prs: "overviewRedesign.prs",
   backlog: "overviewTasks.backlogTab",
   projects: "overview.projects",
@@ -85,6 +87,8 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
   }, [actions, reads, localGit]);
   // Esc closes the panel before the Overview (B16).
   useEscapeLayer(panel !== null, () => useUiStore.getState().setOverview({ panel: null }));
+  // A page the operator put here with no project open stands here all the same.
+  const gathered = useShellStore((s) => s.rest?.dashboard?.pages.some((page) => page.device_id === deviceId) ?? false);
   const unavailable = availability.state === "unavailable" && section ? section.device : null;
   const needsLiveDevice = view !== "usage" && view !== "history";
   // A Home with no project says what to do first in the backlog's and the Projects' place (sidebar-task-lens B42).
@@ -93,12 +97,14 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
   const counted = availability.state === "ready";
   const counts: Record<MainView, ReactNode> = {
     work: counted ? <Count value={workCount} /> : null,
+    gathered: null,
     prs: counted ? <Count value={prModel.counts.all} /> : null,
     backlog: counted ? <Count value={backlog.open} /> : null,
     projects: counted ? <Count value={projects.length} /> : null,
     history: null,
     usage: null,
   };
+  const catalog = useMemo(() => projects.map(({ workspace }) => workspace), [projects]);
   const widePanel = panel?.kind === "item" || (panel?.kind === "record" && panel.returnTo === "history");
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={t("overview.title")} data-main-screen="true" data-main-view={view}>
@@ -117,7 +123,12 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
             })}
           </TabsList>
         </Tabs>
-        {view !== "usage" ? <ProjectChip projects={projects.map(({ workspace }) => workspace)} /> : null}
+        {view !== "usage" ? (
+          <div className="flex items-center gap-sm">
+            {view === "gathered" && !unavailable && availability.state === "ready" ? <AddPageButton deviceId={deviceId} actions={actions} /> : null}
+            <ProjectChip projects={catalog} />
+          </div>
+        ) : null}
       </div>
       {unavailable && needsLiveDevice ? (
         <DeviceUnanswered device={unavailable} availability={availability} actions={actions} />
@@ -131,6 +142,8 @@ export function MainScreen({ actions, deviceId }: { actions: Actions; deviceId: 
               <UsageOverview actions={actions} />
             ) : view === "history" ? (
               <OverviewHistory projects={projects} deviceId={deviceId} actions={actions} />
+            ) : view === "gathered" && (!noProject || gathered) ? (
+              <GatheredSurface projects={catalog} deviceId={deviceId} projectId={projectId} actions={actions} />
             ) : noProject ? (
               <NoProjectView actions={actions} />
             ) : view === "work" ? (

@@ -82,6 +82,7 @@ import { requestsCatalogs, requestsEnglish } from "./resources/requests";
 import { settingsCatalogs, settingsEnglish } from "./resources/settings";
 import { workspaceCatalogs, workspaceEnglish } from "./resources/workspace";
 import { checkoutGitCatalogs, checkoutGitEnglish } from "./resources/checkoutGit";
+import { gatheredCatalogs, gatheredEnglish } from "./resources/gathered";
 import type { Catalogs } from "./schema";
 import { coreErrorsCatalogs, coreErrorsEnglish } from "./resources/coreErrors";
 import { sessionWorkCatalogs, sessionWorkEnglish } from "./resources/sessionWork";
@@ -157,6 +158,7 @@ export const english = {
   ...coreLinkEnglish,
   ...workspaceEnglish,
   ...checkoutGitEnglish,
+  ...gatheredEnglish,
   ...issueSettingsEnglish,
   ...settingsCopyEnglish,
   ...hideAiEnglish,
@@ -253,6 +255,7 @@ export const catalogs = {
     ...coreLinkCatalogs.ko,
     ...workspaceCatalogs.ko,
     ...checkoutGitCatalogs.ko,
+    ...gatheredCatalogs.ko,
     ...issueSettingsCatalogs.ko,
     ...settingsCopyCatalogs.ko,
     ...hideAiCatalogs.ko,
@@ -344,6 +347,7 @@ export const catalogs = {
     ...coreLinkCatalogs["zh-CN"],
     ...workspaceCatalogs["zh-CN"],
     ...checkoutGitCatalogs["zh-CN"],
+    ...gatheredCatalogs["zh-CN"],
     ...issueSettingsCatalogs["zh-CN"],
     ...settingsCopyCatalogs["zh-CN"],
     ...hideAiCatalogs["zh-CN"],
@@ -435,6 +439,7 @@ export const catalogs = {
     ...coreLinkCatalogs.ja,
     ...workspaceCatalogs.ja,
     ...checkoutGitCatalogs.ja,
+    ...gatheredCatalogs.ja,
     ...issueSettingsCatalogs.ja,
     ...settingsCopyCatalogs.ja,
     ...hideAiCatalogs.ja,

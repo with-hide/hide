@@ -150,9 +150,9 @@ export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, fo
  * The Overview's six tabs share the selected device and project, except
  * account usage. Work is the first visit; reopening remembers the last tab.
  */
-export type MainView = "work" | "prs" | "projects" | "backlog" | "history" | "usage";
+export type MainView = "work" | "gathered" | "prs" | "projects" | "backlog" | "history" | "usage";
 
-export const MAIN_VIEWS: readonly MainView[] = ["work", "prs", "projects", "backlog", "history", "usage"];
+export const MAIN_VIEWS: readonly MainView[] = ["work", "gathered", "prs", "projects", "backlog", "history", "usage"];
 
 /** The panel open beside an Overview tab: a session's record at Home (B16; PRD sidebar-task-lens B17), a backlog item (B31) or a project (B57). */
 export type OverviewPanel =
@@ -180,6 +180,9 @@ export type OverviewPlace = {
   /** Folds the operator opened, by key (`more:<project>`, `quiet`). */
   open: readonly string[];
 };
+
+/** Where 모아보기 stands, whichever place holds it: the page open whole, by its id, and whether every page agents made is shown. */
+export type GatheredPlace = { whole: string | null; all: boolean };
 
 /**
  * A pane's `개요에서 보기` (PRD pane-open-in-overview D-02): the session the
@@ -403,6 +406,8 @@ type UiStore = {
   setOverviewOpen: (open: boolean) => void;
   /** Changes the Overview's page state; a new device clears the project filter and the panel (B5). */
   setOverview: (patch: Partial<OverviewPlace>) => void;
+  gathered: GatheredPlace;
+  setGathered: (patch: Partial<GatheredPlace>) => void;
   /** The Overview's tab; the page keeps it between openings. */
   mainView: MainView;
   /** The focus asked for by a chip, a Return or a relationship Open, until another replaces it (S6 B15, B16). */
@@ -717,6 +722,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setNoticeFloor: (noticeFloor) => set({ noticeFloor }),
   overviewOpen: false,
   overview: OVERVIEW_ENTRY,
+  gathered: { whole: null, all: false },
+  setGathered: (patch) => set({ gathered: { ...get().gathered, ...patch } }),
   overviewReturnFocus: null,
   overviewReveal: null,
   quickAdd: null,
