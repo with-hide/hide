@@ -465,17 +465,34 @@ describe("dictation the open computer hears too", () => {
     expect(kinds()).toEqual(["start", "stop", "cancel"]);
   });
 
-  it("asks the computer again when the system's questions stood longer than it waits for a sound", async () => {
+  /** A press whose permission questions stood until the computer gave its session up. */
+  async function allowedLate(): Promise<void> {
     let allow = () => undefined as void;
     const start = recognizer.start;
     recognizer.start = (...given) => new Promise((resolve) => (allow = () => resolve(start(...given))));
     pressVoice("room");
     await flush();
     answer({ kind: "started" });
+    await flush();
     answer({ kind: "failed", reason: "audio_stalled" });
     allow();
     recognizer.start = start;
     await flush();
+  }
+
+  it("keeps the phone's whole words when the system's questions outlasted the computer beside it", async () => {
+    await allowedLate();
+    expect(asked).toEqual(["begin"]);
+    heard("처음부터 다");
+    last = "처음부터 다 한 말";
+    stopVoice();
+    await flush();
+    expect(filled()).toMatchObject({ text: "처음부터 다 한 말" });
+  });
+
+  it("asks the computer again when the system's questions outlasted it and it hears alone", async () => {
+    both = false;
+    await allowedLate();
     expect(asked).toEqual(["begin", "begin"]);
     expect(session()?.phase).toBe("listening");
     answer({ kind: "started" });
