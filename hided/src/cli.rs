@@ -1703,6 +1703,30 @@ fn memory_text(
             if !evidence.is_empty() {
                 lines.push(format!("Based on: {}", evidence.join(", ")));
             }
+            // The conversations behind the card, each with the command that
+            // opens it at those words.
+            let said_in = result["said_in"]["newest"].as_array();
+            if let Some(rows) = said_in.filter(|rows| !rows.is_empty()) {
+                let sessions = result["said_in"]["sessions"].as_u64().unwrap_or_default();
+                lines.push(if sessions > rows.len() as u64 {
+                    format!("Said in (newest {} of {sessions} sessions):", rows.len())
+                } else {
+                    "Said in:".to_owned()
+                });
+                lines.extend(rows.iter().map(|row| {
+                    let at = row["at_unix_ms"].as_u64().unwrap_or_default();
+                    format!(
+                        "  {} by {} · hide session read {} --at {at}",
+                        hide_core::automations::local_minute(at, zone),
+                        if row["operator"] == true {
+                            "the operator"
+                        } else {
+                            "an agent"
+                        },
+                        text(&row["session_id"]),
+                    )
+                }));
+            }
             let hold = &result["hold"];
             if hold.is_object() {
                 lines.push(format!(
@@ -5388,6 +5412,28 @@ mod tests {
         assert!(dated(1_796_893_200_000, 1_796_893_200_000).starts_with(
             "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
         ));
+        // Where it was said, with the command that opens those words.
+        let said = memory_text(
+            &MemoryCommand::Show {
+                number: 4,
+                bot: None,
+            },
+            &serde_json::json!({
+                "card": "m4", "title": "Merge", "kind": "rule", "state": "active",
+                "body": "Merge on green.", "sources": 5, "operator_sources": 4,
+                "said_in": {"sessions": 3, "newest": [
+                    {"agent": "claude", "session_id": "s-2", "at_unix_ms": 1_797_445_800_000_u64, "operator": true},
+                    {"agent": "codex", "session_id": "s-1", "at_unix_ms": 1_796_893_200_000_u64, "operator": false},
+                ]},
+            }),
+            &jiff::tz::TimeZone::UTC,
+        );
+        assert!(
+            said.ends_with(
+                "Merge on green.\nSaid in (newest 2 of 3 sessions):\n  2026-12-16 18:30 by the operator · hide session read s-2 --at 1797445800000\n  2026-12-10 09:00 by an agent · hide session read s-1 --at 1796893200000\n"
+            ),
+            "{said}"
+        );
         let compared = memory_text(
             &MemoryCommand::Show {
                 number: 9,

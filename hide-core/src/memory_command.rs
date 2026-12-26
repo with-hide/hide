@@ -399,12 +399,12 @@ impl PreparedMemory {
                     return Err("memory_card_forgotten".into());
                 }
                 self.report(&identity.id, MemoryChange::Other);
-                let evidence = store
+                let detail = store
                     .detail(&identity.id, &item.id)
-                    .map_err(|error| store_failure(&identity.id, &error))?
-                    .evidence;
+                    .map_err(|error| store_failure(&identity.id, &error))?;
                 let mut answer = card(&item, place.owner());
-                answer["evidence"] = json!(evidence);
+                answer["evidence"] = json!(detail.evidence);
+                answer["said_in"] = said_in(&detail.sources);
                 answer["hold"] = match store
                     .hold(&identity.id, number, now)
                     .map_err(|error| store_failure(&identity.id, &error))?
@@ -987,6 +987,40 @@ fn card(item: &MemoryItem, owner: Option<&str>) -> Value {
         "verifying": item.verifying,
         "learned_at_unix_ms": item.learned_at_unix_ms,
         "updated_at_unix_ms": item.updated_at_unix_ms,
+    })
+}
+
+/// The most conversations a card names as where it was said.
+const SAID_IN_LIMIT: usize = 3;
+
+/// The conversations a card comes from, so an agent can read the words
+/// behind it with `hide session read <session> --at <at_unix_ms>`: one row a
+/// session with its newest source, the operator's before an agent's and the
+/// newest first, at most [`SAID_IN_LIMIT`]. A card added by hand names none,
+/// nor does a source older than the times Memory keeps.
+fn said_in(sources: &[hide_memory::MemorySource]) -> Value {
+    let mut rows = sources
+        .iter()
+        .filter(|source| source.provider != hide_memory::HAND_ADDED_PROVIDER)
+        .filter_map(|source| Some((source.human, source.at_unix_ms?, source)))
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(human, at, _)| std::cmp::Reverse((*human, *at)));
+    let mut seen = std::collections::HashSet::new();
+    rows.retain(|(_, _, source)| seen.insert((&source.provider, &source.session_id)));
+    json!({
+        "sessions": rows.len(),
+        "newest": rows
+            .iter()
+            .take(SAID_IN_LIMIT)
+            .map(|(human, at, source)| {
+                json!({
+                    "agent": source.provider,
+                    "session_id": source.session_id,
+                    "at_unix_ms": at,
+                    "operator": human,
+                })
+            })
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -1951,6 +1985,92 @@ mod tests {
             ),
             Err("memory_card_forgotten".to_owned())
         );
+    }
+
+    #[test]
+    fn show_names_the_conversations_behind_the_card_newest_first_and_the_operators_before_an_agents()
+    {
+        let fixture = Fixture::new();
+        let shown = || {
+            fixture
+                .run(
+                    MemoryCommand::Show {
+                        number: 1,
+                        bot: None,
+                    },
+                    false,
+                )
+                .unwrap()["said_in"]
+                .clone()
+        };
+        // The seeded card's source keeps no time, so no read could open it.
+        assert_eq!(shown(), json!({"sessions": 0, "newest": []}));
+
+        let target_id = fixture
+            .store()
+            .item_by_number(&fixture.project_id, 1)
+            .unwrap()
+            .unwrap()
+            .id;
+        let said = |session: &str, provider: &str, human: bool, times: &[(u64, u64)]| {
+            let offsets = times.iter().map(|(offset, _)| *offset).collect::<Vec<_>>();
+            fixture
+                .store()
+                .apply_candidates(
+                    &AnalysisBatch {
+                        id: session.to_owned(),
+                        project_id: fixture.project_id.clone(),
+                        provider: provider.to_owned(),
+                        analysis_provider: "codex".to_owned(),
+                        session_id: session.to_owned(),
+                        content_hash: session.to_owned(),
+                        created_at_unix_ms: 2,
+                    },
+                    &[Candidate {
+                        text: "Run tests with nextest before a merge".to_owned(),
+                        title: "Tests run with nextest".to_owned(),
+                        aliases: vec![],
+                        kind: CandidateKind::Rule,
+                        confidence: 0.9,
+                        salience: 0.9,
+                        human_offsets: if human { offsets.clone() } else { vec![] },
+                        source_offsets: offsets,
+                        source_times: times.iter().copied().collect(),
+                        source_words: Default::default(),
+                        cited_paths: vec![],
+                        relation: CandidateRelation::Same {
+                            target_id: target_id.clone(),
+                        },
+                    }],
+                )
+                .unwrap();
+        };
+        said("old", "claude", true, &[(3, 100)]);
+        // Said twice in one conversation: one row, at the later words.
+        said("twice", "codex", true, &[(3, 200), (9, 300)]);
+        said("note", "claude", false, &[(3, 900)]);
+
+        let row = |agent: &str, session: &str, at: u64, operator: bool| {
+            json!({
+                "agent": agent, "session_id": session, "at_unix_ms": at, "operator": operator,
+            })
+        };
+        assert_eq!(
+            shown(),
+            json!({
+                "sessions": 3,
+                "newest": [
+                    row("codex", "twice", 300, true),
+                    row("claude", "old", 100, true),
+                    row("claude", "note", 900, false),
+                ],
+            })
+        );
+        said("newest", "claude", true, &[(3, 1_000)]);
+        let answer = shown();
+        assert_eq!(answer["sessions"], 4, "the ones left out are counted");
+        assert_eq!(answer["newest"].as_array().unwrap().len(), SAID_IN_LIMIT);
+        assert_eq!(answer["newest"][0]["session_id"], "newest");
     }
 
     #[test]

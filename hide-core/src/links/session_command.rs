@@ -81,6 +81,11 @@ pub enum SessionCommand {
         request: Option<u32>,
         #[serde(default)]
         from: Option<u32>,
+        /// The time of an event, as a Memory card's source gives it; left
+        /// out when not given, so a core of an earlier build still reads
+        /// the command's other forms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_unix_ms: Option<u64>,
         #[serde(default)]
         events: Option<u32>,
     },
@@ -106,10 +111,15 @@ impl SessionCommand {
                 id,
                 request,
                 from,
+                at_unix_ms,
                 events,
             } => {
                 valid_id(id)
-                    && (request.is_some() != from.is_some())
+                    && [request.is_some(), from.is_some(), at_unix_ms.is_some()]
+                        .into_iter()
+                        .filter(|given| *given)
+                        .count()
+                        == 1
                     && events.is_none_or(|n| (1..=READ_EVENTS_MAX).contains(&n))
             }
             // The name is judged where it is kept (`session_names::typed`),
@@ -273,11 +283,18 @@ fn answer(
             id,
             request,
             from,
+            at_unix_ms,
             events,
         } => {
             let session = resolve(&store, &members, host, id, scope)?;
             *device = Some(session.device_id.clone());
-            read(&store, scope, &session, *request, *from, *events)
+            let place = match (request, from, at_unix_ms) {
+                (Some(number), None, None) => Place::Request(*number),
+                (None, Some(first), None) => Place::Event(*first),
+                (None, None, Some(at)) => Place::Time(*at),
+                _ => unreachable!("validated"),
+            };
+            read(&store, scope, &session, place, *events)
         }
         SessionCommand::Rename { id, name } => {
             let session = resolve(&store, &members, host, id, scope)?;
@@ -884,12 +901,22 @@ fn result_value(result: &FlowResult) -> Value {
     }
 }
 
+/// Where in a session a read starts from, one of the three a caller names.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Around the session's request of this number, as its record counts it.
+    Request(u32),
+    /// From this event, counted from 1.
+    Event(u32),
+    /// Around the first event at or after this time.
+    Time(u64),
+}
+
 fn read(
     store: &LinkStore,
     scope: &SessionScope,
     session: &SessionIdentity,
-    request: Option<u32>,
-    from: Option<u32>,
+    place: Place,
     events: Option<u32>,
 ) -> Result<Value, Refusal> {
     let file = store
@@ -930,8 +957,8 @@ fn read(
         ));
     }
     let count = events.unwrap_or(READ_EVENTS_DEFAULT);
-    let window = match (request, from) {
-        (Some(number), _) => {
+    let window = match place {
+        Place::Request(number) => {
             // The session's own flows, as its record numbers them; its
             // children's requests are not loaded.
             let flows = store.ledger_flows(session).map_err(failed)?;
@@ -952,11 +979,11 @@ fn read(
         }
         // Event 0 is in no session: the read then only counts, and its end
         // names the range (B11).
-        (None, Some(first)) => SessionWindow::From {
+        Place::Event(first) => SessionWindow::From {
             from: first.checked_sub(1).unwrap_or(u32::MAX),
             count,
         },
-        (None, None) => unreachable!("validated"),
+        Place::Time(at_unix_ms) => SessionWindow::Around { at_unix_ms, count },
     };
     let node = scope
         .nodes
@@ -1005,7 +1032,10 @@ fn read(
             "device_id": session.device_id,
             "agent": session.agent,
         },
-        "request": request,
+        "request": match place {
+            Place::Request(number) => Some(number),
+            Place::Event(_) | Place::Time(_) => None,
+        },
         "first": first,
         "last": last,
         "total": read.complete.then_some(read.seen),
@@ -1692,9 +1722,52 @@ mod tests {
                 id: id.into(),
                 request,
                 from,
+                at_unix_ms: None,
                 events: None,
             },
         )
+    }
+
+    /// A Memory card names the time its words were said, not their number
+    /// in the session.
+    #[test]
+    fn a_read_at_a_time_shows_the_events_around_it() {
+        let (_state, scope) = fixture();
+        let at = |at_unix_ms: u64| {
+            run_with(
+                &scope,
+                SessionCommand::Read {
+                    id: "s-app".into(),
+                    request: None,
+                    from: None,
+                    at_unix_ms: Some(at_unix_ms),
+                    events: Some(4),
+                },
+            )
+            .unwrap()
+        };
+        // Event 11 of the shelf's thirty, ten seconds apart.
+        let middle = at(NOW - HOUR + 10 * 10_000);
+        assert_eq!((&middle["first"], &middle["last"]), (&json!(9), &json!(12)));
+        assert_eq!(middle["request"], Value::Null);
+        // A time past the session's end shows the end.
+        assert_eq!(at(NOW)["last"], 30);
+        // Exactly one place is named.
+        assert_eq!(
+            run_with(
+                &scope,
+                SessionCommand::Read {
+                    id: "s-app".into(),
+                    request: Some(1),
+                    from: None,
+                    at_unix_ms: Some(NOW),
+                    events: None,
+                },
+            )
+            .unwrap_err()
+            .0,
+            "invalid_request"
+        );
     }
 
     #[test]

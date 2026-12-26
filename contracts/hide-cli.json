@@ -14383,12 +14383,14 @@
             "command": "session read",
             "needs_one_of": [
                 "--request",
-                "--from"
+                "--from",
+                "--at"
             ],
             "options": [
                 {
                     "conflicts": [
-                        "--from"
+                        "--from",
+                        "--at"
                     ],
                     "name": "--request",
                     "required": false,
@@ -14399,13 +14401,26 @@
                 },
                 {
                     "conflicts": [
-                        "--request"
+                        "--request",
+                        "--at"
                     ],
                     "name": "--from",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "unsigned32"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--request",
+                        "--from"
+                    ],
+                    "name": "--at",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
                     }
                 },
                 {
