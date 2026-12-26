@@ -792,8 +792,9 @@ impl Runtime {
     /// Whether the recipient's session file records `letter`'s last bell line
     /// in a person message written after that bell was typed. It proves the
     /// line was submitted, not that the letter's body was shown: the bell
-    /// owes no "not taken" notice and no ask, and takes nothing in, so the
-    /// next bell, whose prompt hook prints the body, still rings. An older
+    /// owes no "not taken" notice and no ask, is not typed again while the
+    /// turn it opened works (`Runtime::delivery_letter_verdict`), and takes
+    /// nothing in, so a turn that rests without the body is belled again. An older
     /// message with the same line, such as an earlier letter's from the same
     /// sender, is not this bell's.
     pub(super) fn bell_line_recorded(&self, letter: &crate::delivery::ledger::Letter) -> bool {
