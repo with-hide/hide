@@ -110,6 +110,28 @@ On Grok 1.0.62 a completed background command fires `UserPromptSubmit` with the 
 Two residuals remain: a turn the operator did not start (a scheduled wake or a finished subagent, including Grok's auto-wake turns) moves the pane to `working` and clears a half-typed draft, a prompt queued while the pane works leaves it held after its turn until the next prompt submitted from rest (its hook runs while `working` and clears nothing).
 A letter that cannot be belled waits, and the reason is logged as `doorbell.held` once per change with the letter and pane ids, never with its body and never on screen; the one hold that does not end on its own, a possible draft, is shown on the pane once it has rested ([Delivering a held letter now](#delivering-a-held-letter-now)).
 
+#### What Pi's and omp's screens do with the line
+
+Pi and omp are targets at rest, and omo, a program built on Pi, with them (operator's mission 187, 2026-12-26); before, on 2026-10-07, a bell's Enter had opened another session from Pi's resume picker, and their letters waited for the next prompt.
+The read right before the bell is what changed that: a picker, a question or a dialog stands in the composer's place, so Pi's rules hold text there and omp's `╰─` line is gone.
+Each scene below was opened in an isolated Hide on the fake model with Pi 1.0.4 and 1.9.1, omo 5.1.193 and omp 18.7.0 and 19.4.11, and a letter sent into it; `hide-agent-adapter/tests/fixtures/composer/scenes/` keeps the screens and `tests/it/composer.rs` judges them.
+
+| Scene | What the row says | What the composer read says | What the line does |
+|---|---|---|---|
+| At rest, also under an update notice, after an interrupt, and after a key was typed and erased | stopped | empty | Goes in as one prompt, whose hidden message brings the letter |
+| The file list Tab opens under an empty prompt | stopped | empty | Goes in as one prompt; the list closes |
+| A half-written draft, the `/` and `@` lists | stopped | `not_empty` | Held until the prompt is empty |
+| `/resume`, `/model`, `/settings`, `/tree`, `/login`, Pi's `/thinking` | stopped | Pi `not_empty`, omp `not_found` | Held |
+| omp's `ask`, omo's `ask_user_question`, omp's plan approval | working or asking | the same | Held |
+| A question, an input or an editor an extension opens, from a command or by itself after a turn | asking | the same | Held |
+| A panel an extension draws over the screen (`ctx.ui.custom` with `overlay`) | asking in Pi and omo, which report it ([Pi and omp](../agent-hooks/pi-omp.md)); stopped in omp | empty in Pi and omo, whose prompt stays on show under it; `not_found` in omp, which takes its prompt away | Held; it goes in once the panel closes |
+| An external editor (Ctrl+G) in the terminal, or in a window of its own | stopped | `not_found` in the terminal; empty under a window | Held: the program reads no keys (`not_ready`), so nothing is typed |
+| A turn running | working | not read | Held for the next tool result, or the rest |
+| The folder trust question, an account's first setup | asking or stopped | `not_empty` or `not_found` | Held: the start has no session yet (`session_changed`) |
+
+A prediction omp 19 draws in its empty prompt is typed over while nobody touched the pane ([Reading the composer](bell-and-composer.md#reading-the-composer)).
+omp drawn in another of its composer shapes (`composer.shape`), and Pi with an editor an extension put in its place, may show no prompt this read knows: the letter then waits as `composer_unreadable`, shown on the pane, until `hide inbox` or a prompt the read knows.
+
 ### Forced letters
 
 `hide letter send … --force` puts a letter into the recipient's input now, even while it works (PRD engine-bundle-1 D-5, D-14, B4); there is no separate prompt command, and the letter is recorded, answered and retried like any other.
