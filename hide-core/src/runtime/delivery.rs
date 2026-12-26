@@ -3875,8 +3875,7 @@ impl Runtime {
         if observed
             .projected_turn()
             .is_some_and(ProjectedTurn::working)
-            && now.saturating_sub(letter.last_bell_at())
-                < crate::delivery::ledger::BELL_ROUND_MS
+            && now.saturating_sub(letter.last_bell_at()) < crate::delivery::ledger::BELL_ROUND_MS
             && self.bell_line_recorded(letter)
         {
             return Err(crate::delivery::doorbell::Hold::Announced);

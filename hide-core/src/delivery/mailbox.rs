@@ -2459,7 +2459,11 @@ mod tests {
                 let intake = ask(Some(LINE));
                 assert_eq!(intake.ids, ids, "{kind} {point:?}");
                 assert!(intake.context.contains("body-0"), "{}", intake.context);
-                assert_eq!(ledger.letters[0].state, State::Pending, "only a receipt delivers");
+                assert_eq!(
+                    ledger.letters[0].state,
+                    State::Pending,
+                    "only a receipt delivers"
+                );
             }
         }
     }

@@ -508,8 +508,7 @@ fn a_letter_the_prompt_hook_could_not_ask_for_comes_at_the_turns_next_hook_once(
         assert_eq!(answer, given);
         // The end that gave the letter has the agent go on: its turn works.
         let reported = || {
-            let reports =
-                std::fs::read_to_string(kit.log().with_extension("log.status")).unwrap();
+            let reports = std::fs::read_to_string(kit.log().with_extension("log.status")).unwrap();
             let last: serde_json::Value =
                 serde_json::from_str(reports.lines().last().unwrap()).unwrap();
             last["turn"].clone()

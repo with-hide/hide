@@ -1521,9 +1521,7 @@ fn run_hook(arguments: &[String], started: Instant) -> bool {
                 input.session.as_deref(),
                 hide_agent_hooks::hook_request::PullPoint::TurnEnd,
                 delivery_deadline,
-                |letters| {
-                    serde_json::json!({"decision": "block", "reason": letters}).to_string()
-                },
+                |letters| serde_json::json!({"decision": "block", "reason": letters}).to_string(),
             )
         });
     let turn = if goes_on {
