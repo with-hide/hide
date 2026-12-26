@@ -1988,8 +1988,7 @@ mod tests {
     }
 
     #[test]
-    fn show_names_the_conversations_behind_the_card_newest_first_and_the_operators_before_an_agents()
-    {
+    fn show_names_the_newest_conversations_behind_the_card_the_operators_first() {
         let fixture = Fixture::new();
         let shown = || {
             fixture
