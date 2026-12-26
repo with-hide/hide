@@ -1350,14 +1350,21 @@ impl Runtime {
                 .flat_map(|view| view.views())
                 .chain(self.every_desk().flat_map(|(_, layout)| layout.displays()))
                 .filter_map(|display| display.external.as_ref().map(|file| file.grant.clone()))
+                .chain(self.dashboard_grants())
                 .collect();
             // Desk's pages are the operator's: held on Desk's own desk, never
             // an agent's to drive, so they carry no scope.
             displays.extend(self.desk_browser_inventory());
+            // A page held for 모아보기 is the operator's too: its area is named
+            // so its window may picture it, and no list an agent reads has it.
+            let (held, held_scopes) = self.held_inventory();
+            displays.extend(held);
+            scopes.extend(held_scopes);
             self.snapshot.browser_views = displays;
             self.snapshot.browser_scopes = scopes;
             self.snapshot.browser_views_revision = revision;
         }
+        self.see_dashboard_views();
         self.publish_desk_view();
         self.publish_workspace_view(front.as_ref());
     }

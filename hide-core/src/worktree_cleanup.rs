@@ -2873,6 +2873,7 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             cwd: cwd.to_owned(),
+            web: None,
         }
     }
 

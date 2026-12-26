@@ -232,6 +232,14 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("create_tab", Screen),
     ("create_workspace", Screen),
     ("create_worktree", Screen),
+    ("dashboard_add", Screen),
+    ("dashboard_go", Screen),
+    ("dashboard_look", Screen),
+    ("dashboard_open", Screen),
+    ("dashboard_pin", Screen),
+    ("dashboard_remove", Screen),
+    ("dashboard_rename", Screen),
+    ("dashboard_view", Screen),
     ("deliver_letters_now", Screen),
     // An approval card is the operator's alone (PRD external-connections
     // D-28): a window answers it, never a tool.
@@ -272,6 +280,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("external_forgotten", Local),
     ("external_grants", Local),
     ("external_open", Local),
+    ("external_page_state", Local),
     ("fetch_look", Screen),
     ("file_bytes", Screen),
     ("file_close", Screen),
@@ -579,6 +588,7 @@ mod tests {
             ("automations.rs", "EVENT_KINDS: [&str;"),
             ("access.rs", "KINDS: [&'static str;"),
             ("desk.rs", "KINDS: [&'static str;"),
+            ("dashboard.rs", "KINDS: [&'static str;"),
         ] {
             let text = read(file);
             let at = text

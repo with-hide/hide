@@ -161,6 +161,12 @@ pub struct Snapshot {
     pub external_grants: Vec<String>,
     #[serde(skip)]
     pub browser_views_revision: Option<u64>,
+    /// The pages the Overview's 모아보기 gathers (`dashboard.rs`), of every
+    /// machine; absent until there is one or a window asked something of it.
+    #[serde(skip_serializing_if = "DashboardSnapshot::is_empty")]
+    pub dashboard: DashboardSnapshot,
+    #[serde(skip)]
+    pub dashboard_revision: Option<u64>,
     /// Project Memory (PRD project-memory-v2): the Project a shell opened
     /// Memory for, and the cards each live agent session on this Mac was
     /// given. Its own revisioned section, absent until there is either.
@@ -4604,11 +4610,22 @@ pub struct ListeningPortsSnapshot {
     pub unavailable_reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 pub struct ListeningPortSnapshot {
     pub host: String,
     pub port: u16,
     pub cwd: String,
+    /// The web page that answers there; none for anything else that listens,
+    /// for a listener of no project, and until its machine is sure.
+    pub web: Option<WebPage>,
+}
+
+/// How a listener's web page is reached.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebPage {
+    Http,
+    Https,
 }
 
 /// A reachable address for one observed TCP listener, before HTTP navigation.
@@ -10841,6 +10858,8 @@ impl Snapshot {
             browser_scopes: Vec::new(),
             external_grants: Vec::new(),
             browser_views_revision: None,
+            dashboard: DashboardSnapshot::default(),
+            dashboard_revision: None,
             memory: None,
             suggestions: None,
             desk: None,
@@ -10864,6 +10883,7 @@ impl Snapshot {
 }
 
 mod access;
+pub(crate) mod dashboard;
 mod desk;
 pub(crate) mod overview_graph;
 pub(crate) mod overview_graph_choices;
@@ -10878,6 +10898,10 @@ mod rest_patch;
 mod session_thread;
 mod suggestions;
 pub use access::*;
+pub use dashboard::{
+    DashboardAnswer, DashboardPageKind, DashboardPageRow, DashboardPageState, DashboardSnapshot,
+    DashboardView,
+};
 pub use desk::*;
 pub use overview_graph::{GraphSession, OverviewGraphSnapshot};
 pub use overview_graph_choices::{

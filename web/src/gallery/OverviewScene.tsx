@@ -17,6 +17,9 @@ import { OVERVIEW_ENTRY, useUiStore } from "../ui";
 import { WorkspaceScreen } from "../WorkspaceScreen";
 import { hideKey, overviewFocusWorld, overviewWorld } from "./overviewSceneData";
 import { withMissionAsk } from "./MissionScene";
+import { gatheredWorld } from "./gatheredSceneData";
+import { GALLERY_STILLS } from "./missionStills";
+import { StillReaderContext } from "../pageStills";
 import { AGENT_ADAPTERS } from "../agentAdapters";
 import { ledgerScene } from "./usageHistorySceneData";
 import type { SessionRecord, SessionSearchOptions, SessionSearchStatus, WorkSession } from "../snapshot";
@@ -28,7 +31,7 @@ import { requireInterfaceLanguage, type InterfaceLanguage } from "../i18n/locale
 
 const NO_OPTIONS: SessionSearchOptions = { request_id: null, device_id: null, project_root: null, agent: null, since_unix_ms: null, until_unix_ms: null, status: null, include_titles: false, include_flows: false, cursor: null };
 
-const STATES = ["work", "mission-ask", "focus", "backlog", "backlog-missed", "backlog-add", "backlog-detail", "projects", "history", "usage", "home-record", "record"] as const;
+const STATES = ["work", "mission-ask", "focus", "backlog", "backlog-missed", "backlog-add", "backlog-detail", "projects", "history", "usage", "home-record", "record", "screens", "screens-states", "screens-empty"] as const;
 type OverviewSceneState = (typeof STATES)[number];
 export type OverviewSceneParams = { state: OverviewSceneState; theme: "light" | "dark"; palette: "hide" | "neutral"; language: InterfaceLanguage; scale: number; content?: string };
 
@@ -124,11 +127,12 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
     }
     const usage: NodeUsage = ledgerScene({ node: "local", agents: AGENT_ADAPTERS.map((adapter) => ({ agent: adapter.agent_cli, limits: { state: "unsupported" }, consumption: { state: "unsupported" } })), history: null }, "reference");
     if (usage.history) usage.history.models = usage.agents.flatMap((row) => row.consumption.state === "reading" ? row.consumption.value.year.days.map((day) => ({ date: day.date, agent: row.agent, model: row.agent === "claude" ? "model-a" : "model-c", hide_ai: false, amount: day.amount })) : []);
+    if (state === "screens" || state === "screens-states" || state === "screens-empty") rest.dashboard = gatheredWorld(Date.now(), state === "screens" ? "groups" : state === "screens-states" ? "states" : "empty");
     useShellStore.setState({ rest, usage: { nodes: [usage] }, agents: world.agents, focusedPaneId: world.recordPane, linkSummaries: world.linkSummaries, connection: "live", sessionRecord });
     useUiStore.setState({
       screen: state === "record" ? { kind: "workspace" } : { kind: "main" },
       overviewOpen: false,
-      mainView: state === "projects" ? "projects" : (state === "work" || state === "mission-ask" || state === "focus") ? "work" : state === "history" ? "history" : state === "usage" ? "usage" : "backlog",
+      mainView: state.startsWith("screens") ? "gathered" : state === "projects" ? "projects" : (state === "work" || state === "mission-ask" || state === "focus") ? "work" : state === "history" ? "history" : state === "usage" ? "usage" : "backlog",
       overview: { ...OVERVIEW_ENTRY, ...(state === "backlog-missed" ? { open: [...OVERVIEW_ENTRY.open, MISSED_FOLD] } : {}), panel: state === "home-record" ? { kind: "record", session: world.recordSession } : state === "backlog-detail" ? { kind: "item", workspaceId: "hide", taskKey: hideKey(163) } : null },
       quickAdd: state === "backlog-add" ? { returnFocus: null } : null,
     });
@@ -138,6 +142,7 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
     root.classList.toggle(PALETTE_HIDE_CLASS, palette === "hide");
   }, [world, state, theme, palette]);
   return (
+    <StillReaderContext.Provider value={GALLERY_STILLS}>
     <TooltipProvider>
       <div className="flex h-full flex-col bg-background text-foreground" data-gallery-scene="overview" data-overview-scene={state}>
         <TitleRow actions={actions} />
@@ -148,5 +153,6 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
         <Palette actions={actions} />
       </div>
     </TooltipProvider>
+    </StillReaderContext.Provider>
   );
 }

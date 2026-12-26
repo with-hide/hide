@@ -28,7 +28,7 @@ struct Store {
     start: fn(&Path) -> Save,
 }
 
-const STORES: [Store; 6] = [
+const STORES: [Store; 7] = [
     Store {
         name: "core state",
         path: core_state,
@@ -102,6 +102,22 @@ const STORES: [Store; 6] = [
                 let stored =
                     crate::access::decode(&serde_json::to_vec(&connections).unwrap()).unwrap();
                 let _ = store.save_written(stored).wait(DISK_WAIT);
+            })
+        },
+    },
+    Store {
+        name: "dashboard",
+        path: hide_kit::layout::dashboard_store,
+        start: |dir| {
+            let (store, mut book) =
+                crate::dashboard::restore(hide_kit::layout::dashboard_store(dir));
+            Box::new(move |n| {
+                let target = crate::dashboard::Target::Address {
+                    url: format!("https://example.com/{n}"),
+                    checkout: None,
+                };
+                book.add("local", target, None, n).unwrap();
+                let _ = store.save_written(book.clone()).wait(DISK_WAIT);
             })
         },
     },

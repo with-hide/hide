@@ -12,14 +12,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage, type OpenDialogOptions } from "electron";
+import type { TFunction } from "i18next";
+import { HTML_EXTENSIONS } from "../../../web/src/address";
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
 import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type AppNotesRow, type AskHotkeyStatus, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry, type Chord } from "../../../web/src/shortcuts";
 import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { readAskChord } from "./ask/hotkey";
 import type { MenuCommand } from "./menu";
-import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, LIVE_SPEECH_CHANNELS, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, LIVE_SPEECH_CHANNELS, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PICK_PAGE_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -990,37 +992,40 @@ export class DesktopHost {
   }
 
   /**
-   * Add a project's Browse folder: the system's own folder picker, a sheet on
-   * this window on macOS, which can also make a new folder. Only this window's
-   * page on the daemon origin is answered; a refused sender and a cancelled
-   * pick both answer null, the chosen folder is answered in the wire spelling
-   * (`wirePath.ts`) or refused with the reason when it has none, and hided
-   * judges it like any other path. The log records the outcome, never the path.
+   * Add a project's Browse folder, and 모아보기's Choose file: the system's own
+   * picker, a sheet on this window on macOS, of a folder, which it can also
+   * make, or of one HTML file. Only this window's page on the daemon origin is
+   * answered; a refused sender and a cancelled pick both answer null, the
+   * chosen path is answered in the wire spelling (`wirePath.ts`) or refused
+   * with the reason when it has none, and hided judges it like any other path.
+   * The log records the outcome, never the path.
    */
   private listenPickFolder(): void {
-    ipcMain.handle(PICK_FOLDER_CHANNEL, async (event: IpcMainInvokeEvent) => {
-      if (!this.fromShell(event) || !this.window) {
-        this.log.event("pick_folder.refused", { reason: "sender" });
-        return null;
-      }
-      const t = this.language.t;
-      const picked = await dialog.showOpenDialog(this.window, { title: t("native.folderPicker.title"), buttonLabel: t("native.folderPicker.button"), properties: ["openDirectory", "createDirectory"] });
-      const folder = picked.canceled ? null : (picked.filePaths[0] ?? null);
-      if (folder === null) {
-        this.log.event("pick_folder.answered", { picked: false });
-        return null;
-      }
-      try {
-        const wire = toPage(folder);
-        this.log.event("pick_folder.answered", { picked: true });
-        return wire;
-      } catch (error) {
-        if (!(error instanceof WirePathError)) throw error;
-        // The page's diagnostic says the picker failed, with the reason and not the path.
-        this.log.event("pick_folder.refused", { reason: error.reason });
-        throw error;
-      }
-    });
+    const answer = (channel: string, event: string, options: (t: TFunction<"translation">) => OpenDialogOptions) =>
+      ipcMain.handle(channel, async (asked: IpcMainInvokeEvent) => {
+        if (!this.fromShell(asked) || !this.window) {
+          this.log.event(`${event}.refused`, { reason: "sender" });
+          return null;
+        }
+        const picked = await dialog.showOpenDialog(this.window, options(this.language.t));
+        const path = picked.canceled ? null : (picked.filePaths[0] ?? null);
+        if (path === null) {
+          this.log.event(`${event}.answered`, { picked: false });
+          return null;
+        }
+        try {
+          const wire = toPage(path);
+          this.log.event(`${event}.answered`, { picked: true });
+          return wire;
+        } catch (error) {
+          if (!(error instanceof WirePathError)) throw error;
+          // The page's diagnostic says the picker failed, with the reason and not the path.
+          this.log.event(`${event}.refused`, { reason: error.reason });
+          throw error;
+        }
+      });
+    answer(PICK_FOLDER_CHANNEL, "pick_folder", (t) => ({ title: t("native.folderPicker.title"), buttonLabel: t("native.folderPicker.button"), properties: ["openDirectory", "createDirectory"] }));
+    answer(PICK_PAGE_CHANNEL, "pick_page", (t) => ({ title: t("native.pagePicker.title"), buttonLabel: t("native.folderPicker.button"), properties: ["openFile"], filters: [{ name: "HTML", extensions: [...HTML_EXTENSIONS] }] }));
   }
 
   /**

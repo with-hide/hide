@@ -7941,6 +7941,201 @@
         "occurred_at"
       ]
     },
+    "Dashboard": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DashboardPage"
+          },
+          "description": "Every listed page, the pinned first in their order, then the servers\nthat run and the pages agents made, newest first."
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DashboardAnswer"
+          },
+          "description": "The latest answers to what windows asked, oldest first."
+        }
+      },
+      "required": [
+        "pages",
+        "answers"
+      ]
+    },
+    "DashboardAnswer": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why nothing was done, as a code the shell has words for."
+        },
+        "id": {
+          "type": "string"
+        },
+        "view": {
+          "description": "An open's View.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/DashboardView"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "description": "What became of one ask that named itself."
+    },
+    "DashboardGroup": {
+      "type": "string",
+      "enum": [
+        "pinned",
+        "server",
+        "made"
+      ],
+      "description": "Which group of the tab a page stands in, in the order they are drawn."
+    },
+    "DashboardPage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "checkout_path": {
+          "type": "string",
+          "description": "The project checkout it is a page of; absent for one of no project."
+        },
+        "kind": {
+          "$ref": "#/$defs/DashboardPageKind"
+        },
+        "group": {
+          "$ref": "#/$defs/DashboardGroup"
+        },
+        "name": {
+          "type": "string",
+          "description": "The name it was given, and the title its page says."
+        },
+        "title": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "description": "Its file's name, or its address as it may be shown."
+        },
+        "grant": {
+          "type": "string",
+          "description": "An outside file's grant, which the window that holds it opens it by."
+        },
+        "served": {
+          "type": "boolean",
+          "description": "A web server was seen at its address."
+        },
+        "state": {
+          "$ref": "#/$defs/DashboardPageState"
+        },
+        "at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stopped_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When its server stopped, if Hide saw it stop."
+        },
+        "still": {
+          "type": "string",
+          "description": "Its picture's name (`requestStillBytes` in the shell)."
+        },
+        "stays": {
+          "type": "boolean",
+          "description": "It stays on the list once its pin is taken away."
+        }
+      },
+      "required": [
+        "id",
+        "device_id",
+        "kind",
+        "group",
+        "label",
+        "served",
+        "state",
+        "at_unix_ms",
+        "stays"
+      ]
+    },
+    "DashboardPageKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "file",
+          "description": "An HTML file of a project."
+        },
+        {
+          "type": "string",
+          "const": "address",
+          "description": "A web address."
+        },
+        {
+          "type": "string",
+          "const": "outside",
+          "description": "An HTML file outside every project."
+        }
+      ]
+    },
+    "DashboardPageState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plain",
+          "description": "There is nothing to say of it."
+        },
+        {
+          "type": "string",
+          "const": "on",
+          "description": "Its web server runs."
+        },
+        {
+          "type": "string",
+          "const": "off",
+          "description": "Its web server does not run."
+        },
+        {
+          "type": "string",
+          "const": "missing",
+          "description": "Its file is gone."
+        }
+      ]
+    },
+    "DashboardView": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "display_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "path",
+        "display_id"
+      ],
+      "description": "The View that shows a page."
+    },
     "DeclaredHumanTurn": {
       "type": "object",
       "properties": {
@@ -32549,6 +32744,7 @@
         "browser_views",
         "browser_scopes",
         "external_grants",
+        "dashboard",
         "navigator",
         "terminal",
         "status"
@@ -32729,6 +32925,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "dashboard": {
+          "$ref": "#/$defs/Dashboard"
         },
         "navigator": {
           "$ref": "#/$defs/NavigatorSections"

@@ -2086,6 +2086,8 @@ pub(super) enum Event {
     Desk(super::desk::DeskEvent),
     InputQueue(super::input_queue::QueueEvent),
     Access(super::access::AccessEvent),
+    Dashboard(super::dashboard::DashboardEvent),
+    ExternalPageState(super::dashboard::ExternalPageStatePayload),
     Automation(crate::automations::Call),
     FirstRunDraft(FirstRunDraftPayload),
     DesktopNotificationsSet(DesktopNotificationsSetPayload),
@@ -2625,6 +2627,15 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 .map(Event::Automation)
                 .ok_or_else(|| invalid_payload(&kind))
         }
+        gathered if super::dashboard::DashboardEvent::KINDS.contains(&gathered) => {
+            super::dashboard::DashboardEvent::decode(gathered, payload)
+                .map(Event::Dashboard)
+                .ok_or_else(|| invalid_payload(gathered))
+        }
+        "external_page_state" => decode!(
+            super::dashboard::ExternalPageStatePayload,
+            ExternalPageState
+        ),
         access if super::access::AccessEvent::KINDS.contains(&access) => {
             super::access::AccessEvent::decode(access, payload)
                 .map(Event::Access)
@@ -2766,6 +2777,8 @@ impl Runtime {
             Event::ExternalOpen(payload) => self.open_external(payload),
             Event::ExternalGrants(payload) => self.keep_external_grants(payload),
             Event::ExternalForgotten(payload) => self.forget_external_grants(payload),
+            Event::ExternalPageState(payload) => self.record_external_page(payload),
+            Event::Dashboard(event) => self.dashboard_event(event),
             Event::SessionsRefresh => self.request_sessions_refresh(),
             Event::LinksOpen(payload) => self.open_links(payload),
             Event::SessionRecordOpen(payload) => self.open_session_record(payload),

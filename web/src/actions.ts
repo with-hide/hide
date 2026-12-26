@@ -95,11 +95,12 @@ import {
   type SuggestionApplyMode,
   type SuggestionQuantity,
 } from "./snapshot";
-import { focusBrowserDisplay } from "./browserViews";
+import { addressUrl, fileUrl, focusBrowserDisplay, parseWorkspaceKey } from "./browserViews";
+import { isHtmlFile } from "./address";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
 import { clickAsksSystem, isMailAddress, linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
-import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
+import { externalBridge, externalLineKey, notePendingGrant, outsideFilesShown, useExternalStore } from "./externalFiles";
 import type { AiItemRef } from "./hideAi";
 import { automationOpening, homeOpening } from "./hideAiOrigin";
 import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
@@ -5429,6 +5430,120 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     keepExternalGrants(live: string[]) {
       dispatch({ schema_version: 2, kind: "external_grants", payload: { live } });
+    },
+
+    // --- 모아보기 (docs/ui-behavior/dashboard.md) -------------------------------
+
+    /** Opens page `id` whole: the core names the View that shows it in its answer to the id returned. */
+    openGathered(id: string): string {
+      const request_id = remoteRequestId();
+      dispatch({ schema_version: 2, kind: "dashboard_open", payload: { id, request_id } });
+      return request_id;
+    },
+
+    /** Opens page `id` as a View in its project and goes there, which closes the Overview as any navigation from it does. */
+    showGatheredView(id: string) {
+      ui().setGathered({ whole: null });
+      dispatch({ schema_version: 2, kind: "dashboard_view", payload: { id } });
+      this.closeOverview();
+      ui().setScreen({ kind: "workspace" });
+    },
+
+    pinGathered(id: string, on: boolean) {
+      dispatch({ schema_version: 2, kind: "dashboard_pin", payload: { id, on } });
+    },
+
+    renameGathered(id: string, name: string) {
+      dispatch({ schema_version: 2, kind: "dashboard_rename", payload: { id, name } });
+    },
+
+    /** Takes page `id` off the list; its file and its server stay as they are. */
+    removeGathered(id: string) {
+      dispatch({ schema_version: 2, kind: "dashboard_remove", payload: { id } });
+    },
+
+    /** Asks once whether the files of `deviceId`'s pages are still there. */
+    lookAtGathered(deviceId: string) {
+      dispatch({ schema_version: 2, kind: "dashboard_look", payload: { device_id: deviceId } });
+    },
+
+    /** The desktop app's own picker of an HTML file; null for a cancel, and for a picker that failed, which goes to the log. */
+    async pickGatheredFile(): Promise<string | null> {
+      try {
+        return (await hostBridge()?.pickPage?.()) ?? null;
+      } catch (error) {
+        diagnostic(`dashboard: the file picker failed: ${String(error)}`);
+        return null;
+      }
+    },
+
+    /**
+     * Adds what the operator typed or picked, an address or an HTML file's
+     * path on `deviceId`, or points the pinned page `replace` at it. The core
+     * answers the id returned; `refused` is what this window saw was no page.
+     * A file outside every project is granted by this window's app and named
+     * to the core by that grant alone, as a pressed path is.
+     */
+    async addGathered(deviceId: string, typed: string, options: { name?: string; replace?: string } = {}): Promise<{ requestId: string } | { refused: string }> {
+      const text = typed.trim().replace(/^(["'])(.*)\1$/, "$2");
+      const path = /^[A-Za-z]:[\\/]/.test(text) ? text.replaceAll("\\", "/") : text.startsWith("/") ? text : null;
+      const send = (what: { url: string } | { grant: string; file_name: string }) => {
+        const request_id = remoteRequestId();
+        if ("grant" in what) notePendingGrant(what.grant, request_id);
+        dispatch({ schema_version: 2, kind: "dashboard_add", payload: { device_id: deviceId, ...what, ...(options.name ? { name: options.name } : {}), ...(options.replace ? { replace: options.replace } : {}), request_id } });
+        return { requestId: request_id };
+      };
+      if (path === null) {
+        const url = text.startsWith("~") ? null : addressUrl(text);
+        return url === null ? { refused: "invalid_address" } : send({ url });
+      }
+      if (!isHtmlFile(path)) return { refused: "not_html" };
+      const bridge = hostBridge();
+      const external = externalBridge();
+      if (bridge && external && outsideFilesShown(rest()) && deviceId === localDeviceId(rest())) {
+        const [found] = await bridge.probePaths([path]);
+        if (!found || found.kind !== "file") return { refused: "html_unavailable" };
+        const owner = await terminalPathOwner({ real: found.real, kind: "file" });
+        if (owner === undefined) return { refused: "html_unavailable" };
+        if (owner === null) {
+          const granted = await external.open(found.real, "auto");
+          return granted?.kind === "html" ? send({ grant: granted.id, file_name: granted.name }) : { refused: "html_unavailable" };
+        }
+        return send({ url: fileUrl(owner.path) });
+      }
+      return send({ url: fileUrl(path) });
+    },
+
+    /**
+     * A new tab, or a file page's web link, asked for by the page open whole:
+     * there is no tab strip for it there. A page of this machine's or a
+     * device's own network goes there in place, since its sign-in is the
+     * page's; any other address is the default browser's.
+     */
+    openFromWholePage(workspace: string, displayId: string, url: string) {
+      const target = parseWorkspaceKey(workspace);
+      let local = false;
+      try {
+        local = isLocalNetworkHost(new URL(url).hostname);
+      } catch {
+        return diagnostic("dashboard: a page asked for an address that is none");
+      }
+      if (local && target) dispatch({ schema_version: 2, kind: "dashboard_go", payload: { workspace: target, display_id: displayId, url } });
+      else window.open(url, "_blank", "noopener,noreferrer");
+    },
+
+    /** A file page open whole links to a file of its checkout that is no page: the page moves to its project as a View and the file opens beside it. */
+    openFileFromWholePage(workspace: ViewWorkspace, displayId: string, root: string, path: string) {
+      const whole = ui().gathered.whole;
+      if (whole === null) return;
+      this.showGatheredView(whole);
+      this.openPageFile(workspace, displayId, root, path);
+    },
+
+    /** An outside HTML page as this window draws it: no address leaves the window, only whether it drew, which its picture waits for. */
+    reportOutsidePage(workspace: string, displayId: string, load: number, loading: boolean, failed: boolean, shown: boolean, loads: number | null) {
+      const target = parseWorkspaceKey(workspace);
+      if (target) dispatch({ schema_version: 2, kind: "external_page_state", payload: { workspace: target, display_id: displayId, load, loading, failed, shown, ...(loads === null ? {} : { loads }) } });
     },
 
     /** The files the desktop host forgot past the ones it remembers: their tabs close, and no other. */

@@ -49,14 +49,20 @@ export type BrowserPlacement = {
    * host.
    */
   grant?: string;
+  /**
+   * The page fills a place of Hide's that Escape leaves (모아보기's page
+   * opened whole): Escape pressed in the page is told as an `escape` event
+   * rather than left to it. An older host leaves Escape to the page.
+   */
+  escape?: true;
 };
 
 /** A device size as the host emulates it. */
 export type BrowserDevicePlacement = { width: number; mobile: boolean };
 
 /**
- * Every browser display of the front Workspace, and every one the core
- * retains. The host closes a page the retained list no longer names, hides
+ * Every browser display of the front Workspace, or the one page 모아보기 has
+ * open whole over it, and every one the core retains. The host closes a page the retained list no longer names, hides
  * every page not placed on screen, and loads a web page off screen when the
  * core asks it to (PRD lane-desk-pair-view B32).
  */
@@ -134,6 +140,8 @@ export type BrowserHostEvent =
   | { kind: "focus"; workspace: string; id: string }
   /** The operator pressed the page's address key (⌘L) in it: the page's address field takes it and asks for the keyboard with `address`; a shell with no such field leaves the page the keyboard. */
   | { kind: "address"; workspace: string; id: string }
+  /** The operator pressed Escape in a page placed with `escape`; the shell takes the keyboard with `address` as it leaves. */
+  | { kind: "escape"; workspace: string; id: string }
   | { kind: "cycle-input"; cycleId: number; workspace: string; id: string; type: "keyDown" | "keyUp"; key: string; code: string; control: boolean; alt: boolean; meta: boolean; shift: boolean }
   | { kind: "cycle-cancel"; cycleId: number; workspace: string; id: string };
 
@@ -269,6 +277,8 @@ export type HostBridge = {
   revealPath(path: string): void;
   /** The native folder picker, modal to the window; the chosen folder in the wire spelling, or null when the operator cancelled. */
   pickFolder(): Promise<string | null>;
+  /** The system's own picker for one HTML file, answered in the wire spelling; null for a cancel. Absent from an older host. */
+  pickPage?(): Promise<string | null>;
   /** What each absolute (in the wire spelling) or `~/` path names on this computer, in order; at most `MAX_PROBE_PATHS` (64) per call. */
   probePaths(paths: string[]): Promise<ProbedPath[]>;
   /** Hands an absolute path, in the wire spelling, to the system: its default application, a folder window, or a file manager reveal when opening would run it. */

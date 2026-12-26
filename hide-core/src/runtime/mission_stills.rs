@@ -1,6 +1,8 @@
 //! Pictures of the pages a mission node's worker opened (mission-136), so a
 //! done node's `결과` row shows what was made rather than three rows named
-//! `index.html`, and a closed page still has something to show.
+//! `index.html`, and a closed page still has something to show. The pages of
+//! the Overview's 모아보기 take theirs the same way, as another owner of one
+//! ask ([`StillOwner`]); what they keep and its cap are `crate::dashboard`'s.
 //!
 //! The core decides when a picture is wanted and which ones are kept; hided
 //! takes and stores them (`hided/src/page_stills.rs`):
@@ -56,20 +58,33 @@ pub fn valid_name(name: &str) -> bool {
     name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// A picture wanted of a page a node's link names: the page drew in View
-/// `display_id` of the checkout, which is the link's own View, or the one
+/// Whose picture a page's is.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(tag = "owner", rename_all = "snake_case")]
+pub enum StillOwner {
+    /// A mission node's link of its current attempt.
+    Node {
+        mission: String,
+        node: String,
+        attempt: u8,
+        /// The View id the link names, which finds the link again.
+        link_display_id: String,
+    },
+    /// A page of the Overview's 모아보기 (`runtime/dashboard.rs`).
+    Dashboard { id: String },
+}
+
+/// A picture wanted of a page its owner names: the page drew in View
+/// `display_id` of the checkout, which is a link's own View, or the one
 /// that opened again from it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct StillAsk {
-    pub mission: String,
-    pub node: String,
-    pub attempt: u8,
+    #[serde(flatten)]
+    pub owner: StillOwner,
     pub device_id: String,
     pub checkout_path: String,
     /// The View that drew, whose picture the window takes.
     pub display_id: String,
-    /// The View id the link names, which finds the link again.
-    pub link_display_id: String,
     /// Process-wide ask identity, never reused during this runtime's life.
     /// Owners accept only identities from their current incarnation and
     /// strictly after the last picture they kept.
@@ -77,21 +92,45 @@ pub struct StillAsk {
 }
 
 impl StillAsk {
-    /// The link it pictures, whichever View drew it.
+    /// What it pictures, whichever View drew it. A gathered page is one page
+    /// in every checkout.
     fn link(&self) -> LinkKey {
-        (
-            self.mission.clone(),
-            self.node.clone(),
-            self.attempt,
-            self.device_id.clone(),
-            self.checkout_path.clone(),
-            self.link_display_id.clone(),
-        )
+        let checkout = match self.owner {
+            StillOwner::Node { .. } => (self.device_id.clone(), self.checkout_path.clone()),
+            StillOwner::Dashboard { .. } => Default::default(),
+        };
+        (self.owner.clone(), checkout)
     }
 }
 
-/// A node link: its mission, node, attempt, checkout and View id.
-type LinkKey = (String, String, u8, String, String, String);
+/// The one View whose page a picture is taken of, as its window finds it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StillView {
+    pub device_id: String,
+    pub checkout_path: String,
+    pub area_id: String,
+    pub display_id: String,
+}
+
+/// An owner's link: a node's with its checkout, or a gathered page.
+type LinkKey = (StillOwner, WorkspaceKey);
+
+/// Whether a View draws a page a picture can be taken of: a web page, or an
+/// outside HTML file.
+fn is_page(display: &crate::view_layout::Display) -> bool {
+    display.kind == crate::view_layout::DisplayKind::Browser
+        || display
+            .external
+            .as_ref()
+            .is_some_and(|file| file.kind == crate::view_layout::ExternalKind::Html)
+}
+
+/// Whether `owner` is a link of `mission`, of its node `node` when one is
+/// given.
+fn of_mission(owner: &StillOwner, mission: &str, node: Option<&str>) -> bool {
+    matches!(owner, StillOwner::Node { mission: held, node: at, .. }
+        if held == mission && node.is_none_or(|node| at == node))
+}
 
 /// A live link incarnation's acceptance floor and last kept ask. The View
 /// drawing it may be reopened under another id, which starts a new floor.
@@ -136,6 +175,9 @@ pub(crate) struct Stills {
     /// (`MissionEventStore::stills_on_disk`), and that edit.
     on_disk: BTreeSet<String>,
     on_disk_edit: u64,
+    /// The names 모아보기 keeps, or whose file may still name them
+    /// (`DashboardState::take_still_names`).
+    of_dashboard: BTreeSet<String>,
     /// Each live link's asks, which order its pictures across the Views
     /// that draw it; one per live link, pruned with the asks.
     turns: std::collections::HashMap<LinkKey, Turns>,
@@ -144,14 +186,16 @@ pub(crate) struct Stills {
 impl Stills {
     pub(super) fn reopen_node(&mut self, mission: &str, node: &str) {
         self.asks
-            .retain(|ask| ask.mission != mission || ask.node != node);
+            .retain(|ask| !of_mission(&ask.owner, mission, Some(node)));
         self.turns
-            .retain(|link, _| link.0 != mission || link.1 != node);
+            .retain(|link, _| !of_mission(&link.0, mission, Some(node)));
     }
 
     pub(super) fn reopen_mission(&mut self, mission: &str) {
-        self.asks.retain(|ask| ask.mission != mission);
-        self.turns.retain(|link, _| link.0 != mission);
+        self.asks
+            .retain(|ask| !of_mission(&ask.owner, mission, None));
+        self.turns
+            .retain(|link, _| !of_mission(&link.0, mission, None));
     }
 
     /// The lowest identity an owner starting now may accept. Exhaustion
@@ -238,11 +282,15 @@ pub(super) fn strip_stills(missions: &mut [Mission]) {
 impl Runtime {
     /// Page View `display_id` of `key` finished drawing: asks a picture for
     /// each link of a node's current attempt that names it, or that it
-    /// opened again from. Whether anything was asked, which the caller
-    /// announces so hided's worker takes it.
+    /// opened again from, and for the page of 모아보기 it shows. An outside
+    /// page is pictured for 모아보기 alone. Whether anything was asked, which
+    /// the caller announces so hided's worker takes it.
     pub(super) fn ask_page_stills(&mut self, key: &WorkspaceKey, display_id: &str) -> bool {
         let mut asks = Vec::new();
-        for mission in &self.missions.book.missions {
+        let linked = self
+            .view_display(key, display_id)
+            .is_some_and(|display| display.kind == crate::view_layout::DisplayKind::Browser);
+        for mission in self.missions.book.missions.iter().filter(|_| linked) {
             for node in &mission.nodes {
                 for link in node.views.iter().filter(|link| {
                     link.attempt == node.attempts
@@ -255,18 +303,29 @@ impl Runtime {
                             .is_some_and(|display| display.id == display_id);
                     if names_it {
                         asks.push(StillAsk {
-                            mission: mission.id.clone(),
-                            node: node.key.clone(),
-                            attempt: link.attempt,
+                            owner: StillOwner::Node {
+                                mission: mission.id.clone(),
+                                node: node.key.clone(),
+                                attempt: link.attempt,
+                                link_display_id: link.display_id.clone(),
+                            },
                             device_id: key.0.clone(),
                             checkout_path: key.1.clone(),
                             display_id: display_id.to_owned(),
-                            link_display_id: link.display_id.clone(),
                             turn: 0,
                         });
                     }
                 }
             }
+        }
+        if let Some(id) = self.dashboard_page_shown(key, display_id) {
+            asks.push(StillAsk {
+                owner: StillOwner::Dashboard { id },
+                device_id: key.0.clone(),
+                checkout_path: key.1.clone(),
+                display_id: display_id.to_owned(),
+                turn: 0,
+            });
         }
         let asked = !asks.is_empty();
         self.prune_still_asks();
@@ -285,7 +344,7 @@ impl Runtime {
         let Some(display) = self.view_display(key, display_id) else {
             return false;
         };
-        display.kind == crate::view_layout::DisplayKind::Browser
+        is_page(display)
             && self
                 .browser_pages
                 .get(&(key.0.clone(), key.1.clone(), display_id.to_owned()))
@@ -303,15 +362,19 @@ impl Runtime {
     /// again, and is asked one now when its window can take it.
     pub(super) fn owe_page_still(&mut self, key: &WorkspaceKey, display_id: &str) {
         // A relink is a new owner even when it reuses the same display id.
+        let relinked = |owner: &StillOwner, checkout: &WorkspaceKey| {
+            checkout == key
+                && matches!(owner, StillOwner::Node { link_display_id, .. }
+                    if link_display_id == display_id)
+        };
         self.missions.stills.asks.retain(|ask| {
-            !(ask.device_id == key.0
-                && ask.checkout_path == key.1
-                && ask.link_display_id == display_id)
+            let link = ask.link();
+            !relinked(&link.0, &link.1)
         });
         self.missions
             .stills
             .turns
-            .retain(|link, _| !(link.3 == key.0 && link.4 == key.1 && link.5 == display_id));
+            .retain(|link, _| !relinked(&link.0, &link.1));
         let floor = self.missions.stills.floor();
         if let Some(page) =
             self.browser_pages
@@ -330,8 +393,18 @@ impl Runtime {
     /// then hold one per live link at most.
     pub(super) fn prune_still_asks(&mut self) {
         let book = &self.missions.book;
-        let live = |(mission, node, attempt, device, checkout, display): &LinkKey| {
-            book.get(mission)
+        let dashboard = &self.dashboard.book;
+        let live = |(owner, (device, checkout)): &LinkKey| match owner {
+            StillOwner::Dashboard { id } => dashboard
+                .get(id)
+                .is_some_and(|page| dashboard.group(page).is_some()),
+            StillOwner::Node {
+                mission,
+                node,
+                attempt,
+                link_display_id: display,
+            } => book
+                .get(mission)
                 .and_then(|known| known.nodes.iter().find(|one| one.key == *node))
                 .filter(|one| one.attempts == *attempt)
                 .filter(|one| {
@@ -342,13 +415,35 @@ impl Runtime {
                             && link.display_id == *display
                     })
                 })
-                .is_some()
+                .is_some(),
         };
         let stills = &mut self.missions.stills;
         stills.turns.retain(|link, _| live(link));
         stills
             .asks
             .retain(|ask| stills.turns.contains_key(&ask.link()));
+    }
+
+    /// The View `ask` pictures, in the area it stands in now; none once it
+    /// closed, or for a View that is no page.
+    pub(crate) fn still_view(&self, ask: &StillAsk) -> Option<StillView> {
+        let key = (ask.device_id.clone(), ask.checkout_path.clone());
+        let display = self.view_display(&key, &ask.display_id)?;
+        let page = is_page(display);
+        let area_id = match self.view_place(&key, &ask.display_id) {
+            Some(place) => self
+                .view_layout_at(&key, &place)?
+                .area_of(&ask.display_id)?
+                .id
+                .clone(),
+            None => super::dashboard::HELD_AREA.to_owned(),
+        };
+        page.then(|| StillView {
+            device_id: key.0,
+            checkout_path: key.1,
+            area_id,
+            display_id: ask.display_id.clone(),
+        })
     }
 
     /// The asks waiting, taken, and the kept names when they moved since
@@ -366,9 +461,14 @@ impl Runtime {
             stills.on_disk_edit = edit;
             on_disk_moved = true;
         }
-        if ready && (stills.names_from != Some(book_edit) || on_disk_moved) {
+        let gathered = ready.then(|| self.dashboard.take_still_names()).flatten();
+        if ready && (stills.names_from != Some(book_edit) || on_disk_moved || gathered.is_some()) {
+            if let Some(names) = gathered {
+                stills.of_dashboard = names;
+            }
             let mut names = self.missions.book.still_names();
             names.extend(stills.on_disk.iter().cloned());
+            names.extend(stills.of_dashboard.iter().cloned());
             if stills.names_from.is_none() || names != stills.names {
                 stills.names = names;
                 stills.names_edit = stills.names_edit.wrapping_add(1);
@@ -416,30 +516,41 @@ impl Runtime {
         {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "page_still.superseded",
-                "mission": ask.mission, "node": ask.node, "view_id": ask.display_id,
+                "of": ask.owner, "view_id": ask.display_id,
                 "request_id": ask.turn,
             }));
             return Err("still_superseded");
         }
-        let link = self
-            .missions
-            .book
-            .get_mut(&ask.mission)
-            .and_then(|mission| mission.nodes.iter_mut().find(|node| node.key == ask.node))
-            .filter(|node| node.attempts == ask.attempt)
-            .and_then(|node| {
-                node.views.iter_mut().find(|link| {
-                    link.attempt == ask.attempt
-                        && link.device_id == ask.device_id
-                        && link.checkout_path == ask.checkout_path
-                        && link.display_id == ask.link_display_id
-                })
-            })
-            .ok_or("still_link_gone")?;
-        link.still = Some(PageStill {
+        let still = PageStill {
             name: name.to_owned(),
             at_unix_ms,
-        });
+        };
+        match &ask.owner {
+            StillOwner::Dashboard { id } => self.keep_dashboard_still(id, still)?,
+            StillOwner::Node {
+                mission,
+                node,
+                attempt,
+                link_display_id,
+            } => {
+                let link = self
+                    .missions
+                    .book
+                    .get_mut(mission)
+                    .and_then(|mission| mission.nodes.iter_mut().find(|one| one.key == *node))
+                    .filter(|node| node.attempts == *attempt)
+                    .and_then(|node| {
+                        node.views.iter_mut().find(|link| {
+                            link.attempt == *attempt
+                                && link.device_id == ask.device_id
+                                && link.checkout_path == ask.checkout_path
+                                && link.display_id == *link_display_id
+                        })
+                    })
+                    .ok_or("still_link_gone")?;
+                link.still = Some(still);
+            }
+        }
         // Its page owes no picture until it loads again or is linked again;
         // a picture of an earlier load leaves the newer debt owed.
         if let Some(page) = self.browser_pages.get_mut(&page)
@@ -453,6 +564,9 @@ impl Runtime {
             .get_mut(&ask.link())
             .expect("accepted owner")
             .kept = ask.turn;
+        if matches!(ask.owner, StillOwner::Dashboard { .. }) {
+            return Ok(());
+        }
         let dropped = cap_stills(&mut self.missions.book.missions, NODE_STILLS, TOTAL_STILLS);
         if !dropped.is_empty() {
             crate::diagnostic!(json!({
@@ -619,13 +733,15 @@ mod tests {
     #[test]
     fn asks_wait_one_per_live_link_and_go_with_their_link() {
         let ask = |mission: &str, node: usize, display: &str| StillAsk {
-            mission: mission.into(),
-            node: format!("n{node}"),
-            attempt: 0,
+            owner: StillOwner::Node {
+                mission: mission.into(),
+                node: format!("n{node}"),
+                attempt: 0,
+                link_display_id: display.into(),
+            },
             device_id: "local".into(),
             checkout_path: "/repo".into(),
             display_id: display.into(),
-            link_display_id: display.into(),
             turn: 0,
         };
         let links = |mission: usize, node: usize| -> Vec<ViewLink> {
@@ -666,7 +782,7 @@ mod tests {
         assert!(
             taken
                 .iter()
-                .all(|ask| ask.mission == "mission-1" && ask.node == "n0")
+                .all(|ask| of_mission(&ask.owner, "mission-1", Some("n0")))
         );
         assert_eq!(taken.len(), crate::missions::VIEW_LINK_LIMIT);
     }

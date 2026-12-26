@@ -14,6 +14,11 @@
 // hides the page, replaces it when it arrives. A shell drag (`shellDrag.ts`)
 // does the same to every page while it runs, so its guide or preview draws
 // over them and its drop lands in the shell, never in a page.
+//
+// One page can stand over the front Workspace: the page 모아보기 has open
+// whole, which may be another Workspace's. While it does, the sync places it
+// alone, the front Workspace's pages wait behind their stills as under any
+// layer, and they come back where they were when it goes.
 
 import { create } from "zustand";
 import { browserBridge, type BrowserBridge, type BrowserDevicePlacement, type BrowserHostEvent, type BrowserPageState, type BrowserPlacement, type BrowserRect, type BrowserSync } from "./host";
@@ -35,6 +40,9 @@ import { isLocalNetworkHost } from "./loopbackHost";
  * names the address its route serves it at (`outsidePageAddress`).
  */
 export type BrowserDisplayRow = { id: string; area_id: string; url: string; load: number; grant?: string };
+
+/** The key the page over the front Workspace is kept under, which no display id is. */
+export const OVER_PAGE = "\u0002over";
 
 /**
  * The address another machine's screen knows an outside HTML file's page by,
@@ -252,11 +260,18 @@ export function watchShellLayers(onChange: () => void, skip?: () => boolean): ()
   return () => observer.disconnect?.();
 }
 
-export function overlayRects(): { rects: BrowserRect[]; moving: boolean } {
+/**
+ * Where the shell's layers are drawn. For a slot inside a layer, as a page
+ * open whole in the Overview's window is, only the layers opened over that
+ * one count: a layer opened later stands later in the body.
+ */
+export function overlayRects(slot: HTMLElement | null = null): { rects: BrowserRect[]; moving: boolean } {
   const rects: BrowserRect[] = [];
   let moving = false;
+  const layered = slot?.closest(OVERLAY_SELECTOR) ? slot : null;
   for (const element of document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR)) {
     if (element.querySelector('[data-slot="tooltip-content"]')) continue;
+    if (layered && (element.contains(layered) || !(layered.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING))) continue;
     const box = element.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) continue;
     rects.push({ x: box.left, y: box.top, width: box.width, height: box.height });
@@ -266,9 +281,12 @@ export function overlayRects(): { rects: BrowserRect[]; moving: boolean } {
 }
 
 type Front = { workspace: string; rows: BrowserDisplayRow[] };
+/** The page standing over the front Workspace, and the element it is laid over. */
+type Over = { workspace: string; row: BrowserDisplayRow; element: HTMLElement };
 
 class BrowserSyncLoop {
   private front: Front | null = null;
+  private over: Over | null = null;
   private retained: BrowserSync["retained"] = [];
   private authorizedScopes: NonNullable<BrowserSync["authorized_scopes"]> = [];
   /** The outside-file grants tabs stand on; null until the shell has the core's tabs. */
@@ -351,6 +369,10 @@ class BrowserSyncLoop {
    * of the front Workspace.
    */
   zoomMoved(workspace: string, id: string): void {
+    if (this.isOver(workspace, id)) {
+      this.stale.add(OVER_PAGE);
+      return this.schedule();
+    }
     const front = this.front;
     if (front?.workspace !== workspace) return;
     // An uncovered page's still is of the zoom before: it is taken again once
@@ -369,7 +391,35 @@ class BrowserSyncLoop {
       return;
     }
     const url = useBrowserStore.getState().pages[hostKey(workspace, id)]?.url || row.url;
-    this.capture(workspace, id, url, { x: box.left, y: box.top, width: box.width, height: box.height });
+    this.capture(id, { workspace, id }, url, { x: box.left, y: box.top, width: box.width, height: box.height });
+  }
+
+  /** Puts one page over the front Workspace until the function it returns is called; the last one put stands. */
+  setOver(over: Over): () => void {
+    this.over = over;
+    this.resize?.observe(over.element);
+    this.watch();
+    this.schedule();
+    return () => {
+      this.resize?.unobserve(over.element);
+      if (this.over !== over) return;
+      this.over = null;
+      this.frozen.delete(OVER_PAGE);
+      this.capturing.delete(OVER_PAGE);
+      this.shown.delete(OVER_PAGE);
+      this.forget((key) => key === OVER_PAGE);
+      useBrowserStore.setState((current) => {
+        const { [OVER_PAGE]: still, ...stills } = current.stills;
+        return still === undefined ? current : { stills };
+      });
+      if (this.slots.size === 0) this.unwatch();
+      this.schedule();
+    };
+  }
+
+  /** Whether the page `id` of `workspace` stands over the front Workspace now. */
+  isOver(workspace: string, id: string): boolean {
+    return this.over?.workspace === workspace && this.over.row.id === id;
   }
 
   requestFocus(workspace: string, id: string): void {
@@ -404,13 +454,16 @@ class BrowserSyncLoop {
       this.forget(() => true);
       useBrowserStore.setState({ stills: {} });
     }
+    // A page of the front Workspace on no desk of it, as one held for
+    // 모아보기, says what it says for as long as the core keeps it.
+    const kept = new Set(front ? [...frontIds, ...retained.filter((row) => row.workspace === front.workspace).map((row) => row.id)] : []);
     if (front) {
       const ids = new Set(front.rows.map((row) => row.id));
-      this.forget((id) => !ids.has(id));
-      for (const id of this.frozen) if (!ids.has(id)) this.frozen.delete(id);
+      this.forget((id) => !ids.has(id) && id !== OVER_PAGE);
+      for (const id of this.frozen) if (!ids.has(id) && id !== OVER_PAGE) this.frozen.delete(id);
       useBrowserStore.setState((current) => {
-        const pages = withoutClosed(current.pages, front.workspace, ids);
-        const gone = Object.keys(current.stills).filter((id) => !ids.has(id));
+        const pages = withoutClosed(current.pages, front.workspace, kept);
+        const gone = Object.keys(current.stills).filter((id) => !ids.has(id) && id !== OVER_PAGE);
         if (pages === current.pages && gone.length === 0) return current;
         const stills = { ...current.stills };
         for (const id of gone) delete stills[id];
@@ -438,7 +491,7 @@ class BrowserSyncLoop {
     return () => {
       if (this.slots.get(id) === slot) this.slots.delete(id);
       this.resize?.unobserve(element);
-      if (this.slots.size === 0) this.unwatch();
+      if (this.slots.size === 0 && !this.over) this.unwatch();
       this.schedule();
     };
   }
@@ -478,8 +531,10 @@ class BrowserSyncLoop {
   private flush(): void {
     const front = this.front;
     const pages = useBrowserStore.getState().pages;
-    const overlays = this.slots.size > 0 ? overlayRects() : { rects: [], moving: false };
-    const dragging = this.slots.size > 0 && shellDragging();
+    const over = this.over?.element.isConnected ? this.over : null;
+    const drawing = this.slots.size > 0 || over !== null;
+    const overlays = this.slots.size > 0 && !over ? overlayRects() : { rects: [], moving: false };
+    const dragging = drawing && shellDragging();
     const rects = new Map<string, BrowserRect>();
     const devices = new Map<string, BrowserDevicePlacement>();
     const hidden = new Set<string>();
@@ -500,20 +555,17 @@ class BrowserSyncLoop {
       const url = page?.url || row.url;
       const failed = Boolean(page?.failure);
       if (failed) hidden.add(row.id);
-      const covered = dragging || overlays.rects.some((overlay) => intersects(overlay, rect));
-      this.follow(front.workspace, row.id, url, rect, covered, failed);
+      const covered = dragging || over !== null || overlays.rects.some((overlay) => intersects(overlay, rect));
+      this.stand(row.id, { workspace: front.workspace, id: row.id }, url, rect, covered, failed, page?.loading ?? true, shown);
       if (this.frozen.has(row.id)) hidden.add(row.id);
-      const loading = page?.loading ?? true;
-      if (!this.shown.has(row.id) || (this.shown.get(row.id) && !loading)) this.stale.add(row.id);
-      shown.set(row.id, loading);
-      if (!covered && !failed && !loading) this.idle(front.workspace, row.id, url, rect);
-      else this.unwait(row.id);
     }
+    const layers = over ? overlayRects(over.element) : { rects: [], moving: false };
+    const placed = over ? this.placeOver(over, pages, layers.rects, dragging, shown) : null;
     this.shown = shown;
     this.forget((id) => !shown.has(id));
     const sync: BrowserSync = {
-      workspace: front?.workspace ?? null,
-      displays: front ? placements(front.rows, rects, hidden, devices) : [],
+      workspace: placed ? placed.workspace : (front?.workspace ?? null),
+      displays: placed ? [placed.display] : front ? placements(front.rows, rects, hidden, devices) : [],
       retained: this.retained,
       authorized_scopes: this.authorizedScopes,
       ...(this.attachmentEpoch === undefined ? {} : { attachment_epoch: this.attachmentEpoch }),
@@ -534,7 +586,28 @@ class BrowserSyncLoop {
     }
     // A layer that stays open can still move (a popover following its
     // anchor, a dragged tab); follow it while one is drawn over a page.
-    if (overlays.moving && rects.size > 0) this.schedule();
+    if ((overlays.moving && rects.size > 0) || layers.moving) this.schedule();
+  }
+
+  /** The page over the front Workspace as the host places it, or null while its place has no size yet. */
+  private placeOver(over: Over, pages: Readonly<Record<string, BrowserPageState>>, layers: readonly BrowserRect[], dragging: boolean, shown: Map<string, boolean>): { workspace: string; display: BrowserPlacement } | null {
+    const box = over.element.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return null;
+    const rect = { x: box.left, y: box.top, width: box.width, height: box.height };
+    const page = pages[hostKey(over.workspace, over.row.id)];
+    const failed = Boolean(page?.failure);
+    const covered = dragging || layers.some((layer) => intersects(layer, rect));
+    this.stand(OVER_PAGE, { workspace: over.workspace, id: over.row.id }, page?.url || over.row.url, rect, covered, failed, page?.loading ?? true, shown);
+    return { workspace: over.workspace, display: { ...over.row, rect, visible: !failed && !this.frozen.has(OVER_PAGE), escape: true } };
+  }
+
+  /** Keeps one placed page's still in step with what covers it and with its load. */
+  private stand(key: string, target: { workspace: string; id: string }, url: string, rect: BrowserRect, covered: boolean, failed: boolean, loading: boolean, shown: Map<string, boolean>): void {
+    this.follow(key, target, url, rect, covered, failed);
+    if (!this.shown.has(key) || (this.shown.get(key) && !loading)) this.stale.add(key);
+    shown.set(key, loading);
+    if (!covered && !failed && !loading) this.idle(key, target, url, rect);
+    else this.unwait(key);
   }
 
   /**
@@ -543,7 +616,7 @@ class BrowserSyncLoop {
    * nothing) is drawn at once, and a fresh capture is asked for now, ahead of
    * that sync, while the host still shows the page.
    */
-  private follow(workspace: string, id: string, url: string, rect: BrowserRect, covered: boolean, failed: boolean): void {
+  private follow(id: string, target: { workspace: string; id: string }, url: string, rect: BrowserRect, covered: boolean, failed: boolean): void {
     if (covered && !this.frozen.has(id)) {
       this.frozen.add(id);
       // A failed page's place already holds its notice, which is shell HTML.
@@ -551,7 +624,7 @@ class BrowserSyncLoop {
       const cached = this.cache.get(id);
       const still = stillFits(cached, url, rect) ? cached.still : null;
       useBrowserStore.setState((current) => ({ stills: { ...current.stills, [id]: still } }));
-      this.capture(workspace, id, url, rect);
+      this.capture(id, target, url, rect);
       return;
     }
     if (!covered && this.frozen.has(id)) {
@@ -571,7 +644,7 @@ class BrowserSyncLoop {
   }
 
   /** Takes a shown, uncovered, loaded page's still once it has been quiet for `STILL_QUIET_MS`, if it wants one. */
-  private idle(workspace: string, id: string, url: string, rect: BrowserRect): void {
+  private idle(id: string, target: { workspace: string; id: string }, url: string, rect: BrowserRect): void {
     if (!stillWanted(this.cache.get(id), url, rect, this.stale.has(id))) return this.unwait(id);
     const taken = `${url}\n${Math.round(rect.width)}x${Math.round(rect.height)}`;
     if (this.due.get(id) === taken) {
@@ -579,7 +652,7 @@ class BrowserSyncLoop {
       if (this.capturing.has(id)) return;
       this.due.delete(id);
       this.stale.delete(id);
-      this.capture(workspace, id, url, rect);
+      this.capture(id, target, url, rect);
       return;
     }
     this.due.delete(id);
@@ -617,13 +690,13 @@ class BrowserSyncLoop {
    * covered, the still drawn in its place. A capture that fails leaves
    * nothing on screen; the host logs why.
    */
-  private capture(workspace: string, id: string, url: string, rect: BrowserRect): void {
+  private capture(id: string, target: { workspace: string; id: string }, url: string, rect: BrowserRect): void {
     if (this.capturing.has(id)) return;
     this.capturing.add(id);
     const epoch = this.epoch;
     const taken = { url, width: Math.round(rect.width), height: Math.round(rect.height) };
     void this.bridge
-      .capture(workspace, id)
+      .capture(target.workspace, target.id)
       .catch(() => null)
       .then((still) => {
         if (this.epoch !== epoch) return;
@@ -632,7 +705,7 @@ class BrowserSyncLoop {
         const kept = this.cache.get(id);
         this.cache.set(id, { ...taken, still: still ?? (stillFits(kept, url, rect) ? kept.still : null) });
         if (still && this.frozen.has(id)) useBrowserStore.setState((current) => ({ stills: { ...current.stills, [id]: still } }));
-        if (this.recapture.delete(id)) this.zoomMoved(workspace, id);
+        if (this.recapture.delete(id)) this.zoomMoved(target.workspace, target.id);
         this.schedule();
       });
   }
@@ -697,6 +770,20 @@ export function noteShellLayer(): void {
 /** A display's page slot: the host places the page over this element, laid out at `device` when one is set. */
 export function registerBrowserSlot(id: string, element: HTMLElement, device: BrowserDevicePlacement | null = null): () => void {
   return syncLoop()?.register(id, element, device) ?? (() => undefined);
+}
+
+/**
+ * Lays the page `row` of `workspace` over `element`, above the front
+ * Workspace, until the function it returns is called: the one page 모아보기
+ * has open whole. It is the page a View of it shows, taken nowhere.
+ */
+export function showPageOver(workspace: ViewWorkspace, row: BrowserDisplayRow, element: HTMLElement): () => void {
+  return syncLoop()?.setOver({ workspace: workspaceKey(workspace), row, element }) ?? (() => undefined);
+}
+
+/** Whether the page stands over the front Workspace now. */
+export function pageStandsOver(workspace: string, id: string): boolean {
+  return loop?.isOver(workspace, id) ?? false;
 }
 
 /** One focus intent, delivered after the host has the current visible slots. */

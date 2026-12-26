@@ -26,7 +26,8 @@ The files of words waiting in a pane's line for its agent to rest are moved to `
 
 Missions are kept in `~/.hide/state/missions/<id>.json`, one schema-5 mission per file, beside `missions/index.json` with the next id and the metadata the list needs (`hide_kit::layout`).
 Their histories belong to the same book, in `missions/events/<id>.json`.
-The pictures of mission nodes' pages are in `~/.hide/state/page-stills/<name>.jpg`, one JPEG per picture a node's link keeps, at most 200 together; hided deletes any file there that no link keeps and no mission file on disk still names (`hide_kit::layout::page_stills_dir`, [missions.md](../ui-behavior/missions.md#the-mission-screen), Node pictures).
+The pictures of mission nodes' pages are in `~/.hide/state/page-stills/<name>.jpg`, one JPEG per picture a node's link keeps, at most 200 together, beside those the Overview's 모아보기 keeps, at most 100; hided deletes any file there that no link and no page of 모아보기 keeps and no file on disk still names (`hide_kit::layout::page_stills_dir`, [missions.md](../ui-behavior/missions.md#the-mission-screen), Node pictures).
+The pages of 모아보기, with their pins, names and times, are in `~/.hide/state/dashboard.json`, which only builds that have the tab read or write ([dashboard.md](../ui-behavior/dashboard.md#what-is-kept)); an outside file is there by the desktop app's grant and its name, never its path.
 The first migration copies legacy `mission-events/` histories before installing the index, preserving the old directory for a downgrade.
 After the index exists, the new build never reads or sweeps the legacy histories; later downgraded-build writes stay isolated there.
 On the first launch without an index, the current `missions.json` is read, all mission files are written, then the index is installed last; a partial failure leaves the old file read as before on the next launch.

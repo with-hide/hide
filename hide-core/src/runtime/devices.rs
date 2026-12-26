@@ -1031,6 +1031,7 @@ impl Runtime {
             .count();
         self.retire_device_editor_tabs(device_id);
         self.forget_device_views(device_id);
+        self.forget_dashboard_device(device_id);
         self.forget_device_sleep(device_id);
         self.forget_device_launches(device_id);
         self.profile_holds.forget(device_id);

@@ -513,7 +513,11 @@ use crate::error::HostError;
 /// session's first frame, which only the core's own hold waited for; a node on
 /// 113 would refuse that wheel, so it is refused at Hello and upgraded with
 /// its core.
-pub const PROTOCOL_VERSION: u32 = 114;
+/// 115: a node says whether a web page answers at a listener of its machine
+/// (`WebServers`), for the Overview's list of the web servers that run; a node
+/// on 114 does not know the call, so it is refused at Hello and upgraded with
+/// its core.
+pub const PROTOCOL_VERSION: u32 = 115;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1319,6 +1323,12 @@ pub enum Call {
     /// The machine's TCP listeners and where each was started
     /// (`ports::ListeningPorts`).
     ListeningPorts,
+    /// Whether a web page answers at each of these listeners of the machine
+    /// (at most `ports::WEB_LOOK_LIMIT`), by one plain look each; answers a
+    /// `ports::WebLook` a listener, in order.
+    WebServers {
+        listeners: Vec<crate::ports::Listener>,
+    },
     /// The machine's memory pressure now and where the node read it
     /// (`memory::PressureAnswer`), or an error where the machine cannot say.
     MemoryPressure,
@@ -1684,6 +1694,7 @@ impl Call {
             | Self::LineInput { .. }
             | Self::DiskUsage { .. }
             | Self::ListeningPorts
+            | Self::WebServers { .. }
             | Self::MemoryPressure
             | Self::RunLine { .. }
             | Self::RunStop { .. }

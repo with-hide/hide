@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon, MinusIcon, MonitorIcon
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AreaEmpty } from "./AreaEmpty";
-import { addressShown, addressUrl, clearBrowserAttachments, defaultBrowserAddress, focusBrowserDisplay, hostKey, mountBrowserAttachments, noteBrowserAttachment, notePageState, outsideInInventory, parseWorkspaceKey, registerBrowserSlot, syncBrowserFront, useBrowserStore } from "./browserViews";
+import { addressShown, addressUrl, clearBrowserAttachments, defaultBrowserAddress, focusBrowserDisplay, hostKey, mountBrowserAttachments, noteBrowserAttachment, notePageState, outsideInInventory, pageStandsOver, parseWorkspaceKey, registerBrowserSlot, syncBrowserFront, useBrowserStore } from "./browserViews";
 import { NewTabBody } from "./components/new-tab-body";
 import { changedFiles } from "./newTab";
 import { useUiStore } from "./ui";
@@ -185,17 +185,7 @@ function HostedPage({ display, workspace, actions, external = false }: { display
       </div>
       <DeviceFrame width={size?.width ?? null}>
         <div ref={slot} className={cn("relative min-h-0 min-w-0", size ? "h-full max-w-full shadow-overlay ring-1 ring-border" : "flex-1")} style={size ? { width: size.width } : undefined} data-browser-slot={display.id} data-browser-device={device}>
-          {page?.failure ? (
-            <AreaEmpty state="browser-failed" text={t("documents.browserFailed", { address: external ? display.label : address, reason: page.failure })}>
-              <Button variant="secondary" onClick={() => command("reload")} data-browser-retry={display.id}>
-                {t("documents.browserReload")}
-              </Button>
-            </AreaEmpty>
-          ) : still ? (
-            // The still keeps the page's proportions from its top-left corner while the slot it froze in changes size
-            // under a drag (a column's edge moving the area live), as a page laid out anew would, rather than stretching.
-            <img src={still} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full select-none object-cover object-left-top" data-browser-still={display.id} />
-          ) : null}
+          <PageFace displayId={display.id} address={external ? display.label : address} failure={page?.failure ?? null} still={still} onReload={() => command("reload")} />
           {view && areaId && !external && commented ? (
             <PageNoteLayer
               commentKey={browserCommentKey(view, display.id)}
@@ -210,6 +200,26 @@ function HostedPage({ display, workspace, actions, external = false }: { display
       </DeviceFrame>
     </div>
   );
+}
+
+/**
+ * What stands in a page's place while the host draws none there: why it did
+ * not load, or its still while a layer covers it.
+ */
+export function PageFace({ displayId, address, failure, still, onReload }: { displayId: string; address: string; failure: string | null; still: string | null | undefined; onReload: () => void }) {
+  const { t } = useInterfaceTranslation();
+  if (failure) {
+    return (
+      <AreaEmpty state="browser-failed" text={t("documents.browserFailed", { address, reason: failure })}>
+        <Button variant="secondary" onClick={onReload} data-browser-retry={displayId}>
+          {t("documents.browserReload")}
+        </Button>
+      </AreaEmpty>
+    );
+  }
+  // The still keeps the page's proportions from its top-left corner while the slot it froze in changes size
+  // under a drag (a column's edge moving the area live), as a page laid out anew would, rather than stretching.
+  return still ? <img src={still} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full select-none object-cover object-left-top" data-browser-still={displayId} /> : null;
 }
 
 /**
@@ -503,12 +513,23 @@ export function BrowserHost({ actions }: { actions: Actions }) {
         notePageState(event);
         const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.reportBrowserState(workspace, event.id, event.state.url, event.state.title, event.load, event.state.loading, event.state.failure, true, event.shown === true, event.loads ?? null);
+        else latest.current.reportOutsidePage(event.workspace, event.id, event.load, event.state.loading, event.state.failure !== null, event.shown === true, event.loads ?? null);
       } else if (event.kind === "gone") {
         noteBrowserAttachment(event);
         const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.reportBrowserState(workspace, event.id, event.url, "", event.load, false, null, false, false, null);
       } else if (event.kind === "attached") {
         noteBrowserAttachment(event);
+      } else if (event.kind === "escape") {
+        // The page 모아보기 has open whole: the shell takes the keyboard back and the pages it came from show.
+        if (!pageStandsOver(event.workspace, event.id)) return;
+        bridge.command(event.workspace, event.id, "address");
+        useUiStore.getState().setGathered({ whole: null });
+      } else if (event.kind === "open" && pageStandsOver(event.workspace, event.id)) {
+        latest.current.openFromWholePage(event.workspace, event.id, event.url);
+      } else if (event.kind === "open-file" && pageStandsOver(event.workspace, event.id)) {
+        const workspace = parseWorkspaceKey(event.workspace);
+        if (workspace) latest.current.openFileFromWholePage(workspace, event.id, event.root, event.path);
       } else if (event.kind === "open") {
         const workspace = parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.openBrowser(event.url, workspace, undefined, event.id);
@@ -523,6 +544,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
           bridge.command(event.workspace, event.id, "address");
         }
       } else if (event.kind === "focus") {
+        if (pageStandsOver(event.workspace, event.id)) return;
         const rest = useShellStore.getState().rest;
         const ui = useUiStore.getState();
         const current = ui.screen?.kind === "desk" ? deskViewOf(rest, deskThreadNow()) : workspaceViewOf(rest);

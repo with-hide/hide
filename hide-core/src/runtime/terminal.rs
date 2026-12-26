@@ -562,6 +562,11 @@ impl Runtime {
         self.listening_ports = ports;
         let entries = self.listening_ports.entries.clone();
         let mut changed = status_changed;
+        // A reading that failed says nothing of what listens.
+        if self.listening_ports.unavailable_reason.is_none() {
+            let node = self.node.as_str().to_owned();
+            changed |= self.see_dashboard_servers(&node, &entries);
+        }
         // This machine's listeners are its own panes'; a device's panes carry
         // its own (`ingest_device_listening_ports`) or none.
         for workspace in self
@@ -617,9 +622,10 @@ impl Runtime {
         if self.device_ports.get(device_id) == Some(&ports.entries) {
             return false;
         }
+        let gathered = self.see_dashboard_servers(device_id, &ports.entries);
         self.device_ports
             .insert(device_id.to_owned(), ports.entries);
-        self.refresh_device_catalog(device_id)
+        self.refresh_device_catalog(device_id) || gathered
     }
 
     /// Stores what a pane search found and moves the viewport to the match.

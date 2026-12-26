@@ -468,6 +468,15 @@ pub fn automations_store(state_dir: &Path) -> PathBuf {
     state_dir.join(AUTOMATIONS_STORE)
 }
 
+/// The pages the Overview's 모아보기 gathers: what the operator pinned, the
+/// servers of the projects and the HTML agents opened, with their names and
+/// their pictures' (`hide-core/src/dashboard.rs`). It moves with the core.
+pub const DASHBOARD_STORE: &str = "dashboard.json";
+
+pub fn dashboard_store(state_dir: &Path) -> PathBuf {
+    state_dir.join(DASHBOARD_STORE)
+}
+
 /// Where an automation with no folder of its own works and leaves its
 /// results, one folder per automation (PRD automations D-08): `~/hide/automations`,
 /// in the account's home so the operator finds the results. The core

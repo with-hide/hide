@@ -175,6 +175,9 @@ impl Runtime {
         // files it loads from, as the session's own page does.
         let key = (device_id.to_owned(), checkout_path.to_owned());
         let desk = self.is_desk_key(&key);
+        // A page of 모아보기 that is no project's is keyed under no checkout;
+        // it is a web page of its machine, or an outside file's.
+        let gathered = checkout_path == super::dashboard::NO_PROJECT_PATH;
         let registered = |device: &str, path: &str| {
             self.catalog_workspaces().into_iter().any(|workspace| {
                 workspace.device_id == device
@@ -184,12 +187,11 @@ impl Runtime {
                         .any(|checkout| checkout.path == path)
             })
         };
-        if !desk && !registered(device_id, checkout_path) {
+        if !desk && !gathered && !registered(device_id, checkout_path) {
             return None;
         }
-        let display = self.view_displays(&key).find(|display| {
-            display.id == view_id
-                && matches!(display.kind, DisplayKind::Browser | DisplayKind::External)
+        let display = self.view_display(&key, view_id).filter(|display| {
+            matches!(display.kind, DisplayKind::Browser | DisplayKind::External)
                 && display.load == load
         })?;
         if let Some(file) = &display.external {

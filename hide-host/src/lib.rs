@@ -60,6 +60,7 @@ pub mod session_watch;
 pub mod sessions;
 pub mod shell_integration;
 pub mod usage;
+pub mod web_look;
 pub mod worktrees;
 // Opening a folder to everyone in a test, on every system.
 #[cfg(test)]

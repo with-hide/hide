@@ -2324,6 +2324,9 @@ enum ScopedRequest {
     /// `hide skill` / `hide mcp`: planned on the owner thread, waited on off
     /// it, an install or an update until the operator answers its confirm.
     Store(hide_core::store_command::StoreCommand),
+    /// `hide dashboard`: the pages of the Overview's 모아보기, the core's own
+    /// list, which needs no shell.
+    Dashboard(hide_core::dashboard_command::DashboardCommand),
     /// `hide ps [--all]`: the live panes and agents, read from the core's
     /// own state.
     Ps {
@@ -2379,6 +2382,7 @@ impl ScopedRequest {
                 | Self::AgentCatalog(..)
                 | Self::AgentProfile(..)
                 | Self::Store(..)
+                | Self::Dashboard(..)
                 | Self::Ps { .. }
                 | Self::AgentSleep { .. }
                 | Self::AgentArchive { .. }
@@ -2426,6 +2430,7 @@ impl ScopedRequest {
             | Self::WorktreeRemove(..)
             | Self::AccessList
             | Self::Store(..)
+            | Self::Dashboard(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
             | Self::ProjectOpen(..)
@@ -2621,6 +2626,9 @@ async fn scoped_client_loop(
                         .ok()
                         .filter(hide_core::store_command::StoreCommand::valid)
                         .map(ScopedRequest::Store),
+                        Some("dashboard") => serde_json::from_value(value["command"].clone())
+                            .ok()
+                            .map(ScopedRequest::Dashboard),
                         Some("agent_catalog") => match value.get("machine") {
                             None | Some(Value::Null) => Some(ScopedRequest::AgentCatalog(None)),
                             Some(Value::String(id)) if !id.is_empty() && id.len() <= 256 => {
@@ -3078,6 +3086,76 @@ async fn scoped_client_loop(
                                             );
                                             (code, next)
                                         })?,
+                                    ScopedRequest::Dashboard(command) => {
+                                        use hide_core::dashboard_command::{
+                                            AddedPage, DashboardCommand,
+                                        };
+                                        use hide_core::workspace_control::Action;
+                                        // A file outside every checkout is
+                                        // listed by the window's grant, as an
+                                        // open of it is, so its path stays
+                                        // out of the core. hided's own grant
+                                        // lasts no longer than a View.
+                                        let boundary = roots.boundary();
+                                        let outside = match &command {
+                                            DashboardCommand::Add {
+                                                what: AddedPage::Url { url },
+                                                ..
+                                            } if caller_node.is_none()
+                                                && boundary.names_this_node(Some(
+                                                    &cap.context.device_id,
+                                                )) =>
+                                            {
+                                                crate::outside_open::outside_target(
+                                                    &Action::OpenBrowser {
+                                                        url: url.clone(),
+                                                        area_id: None,
+                                                        new_target: false,
+                                                    },
+                                                    boundary,
+                                                    desk,
+                                                    || crate::server::roots_current(&roots),
+                                                )
+                                            }
+                                            _ => None,
+                                        };
+                                        let command = match (command, outside) {
+                                            (
+                                                DashboardCommand::Add { name, .. },
+                                                Some((path, page)),
+                                            ) => {
+                                                let granted = crate::outside_open::grant(
+                                                    &browser_control,
+                                                    &outside_files,
+                                                    &path,
+                                                    page,
+                                                    || desktop_renderers.load(Ordering::SeqCst) > 0,
+                                                    || false,
+                                                )
+                                                .map_err(|(reason, next_action)| {
+                                                    (reason.to_owned(), next_action)
+                                                })?;
+                                                let Action::OpenExternal {
+                                                    grant,
+                                                    name: file_name,
+                                                    ..
+                                                } = granted.action
+                                                else {
+                                                    unreachable!("a grant opens an outside file");
+                                                };
+                                                DashboardCommand::Add {
+                                                    what: AddedPage::Outside { grant, file_name },
+                                                    name,
+                                                }
+                                            }
+                                            (command, _) => command,
+                                        };
+                                        core.prepare_dashboard(&cap.context, command)
+                                            .and_then(hide_core::dashboard_command::Prepared::run)
+                                            .map_err(|refusal| {
+                                                (refusal.reason.to_owned(), refusal.next_action)
+                                            })?
+                                    }
                                     ScopedRequest::Store(command) => core
                                         .prepare_store(
                                             &cap.context.device_id,
@@ -6290,7 +6368,7 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "path_rename" => explorer_rename(boundary, event, &kind),
         "path_move" | "path_copy" => explorer_move(boundary, event, &kind),
         "path_trash" => explorer_trash(boundary, event, &kind),
-        "browser_open" | "browser_state" => browser_url(boundary, event, &kind),
+        "browser_open" | "browser_state" | "dashboard_add" => browser_url(boundary, event, &kind),
         "view_layout"
             if event.pointer("/payload/action").and_then(Value::as_str) == Some("navigate") =>
         {
@@ -6825,6 +6903,7 @@ fn browser_url(boundary: &Boundary, event: &mut Value, kind: &str) -> Option<Val
     if !boundary.names_this_node(
         event
             .pointer("/payload/workspace/device_id")
+            .or_else(|| event.pointer("/payload/device_id"))
             .and_then(Value::as_str),
     ) {
         // The core and the consented device host own this remote path. This
