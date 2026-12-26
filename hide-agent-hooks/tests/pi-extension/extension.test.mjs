@@ -284,8 +284,8 @@ test("a plan that waits for review has each write and command asked about, from 
   }
   // `powershell` is Pi's on Windows, under that name.
   for (const shell of ["bash", "powershell"]) assert.deepEqual(await call(shell, { command: "git commit -m x" }), refused, shell);
-  // The record is the root session's, and the helper is told so.
-  assert.equal(made("tool").at(-1).input.session_id, sample("before_agent_start").ctx.sessionFile);
+  // The record is the root session's, by the host's own id for it, and the helper is told so.
+  assert.equal(made("tool").at(-1).input.native_session, sample("before_agent_start").ctx.sessionId);
   // No plan refuses a text of code, and a server that is only asked writes nothing.
   const bounded = made("tool").length;
   assert.equal(await call("eval", { language: "py", summary: "s", code: "x" }), undefined);
@@ -802,8 +802,8 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  const session_id = sample("session_start").ctx.sessionFile;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", session_id, version: 20 });
+  const native_session = sample("session_start").ctx.sessionId;
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 20 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -829,8 +829,8 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    const session_id = sample("session_start").ctx.sessionFile;
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", session_id, version: 20 });
+    const native_session = sample("session_start").ctx.sessionId;
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 20 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).
@@ -882,7 +882,7 @@ if (AGENT === "omp") {
     assert.equal(await sub.emit("tool_call", write, context("sub.session_start")), undefined);
     writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write: true, shell: true }, context: {} }));
     assert.deepEqual(await sub.emit("tool_call", write, context("sub.session_start")), { block: true, reason: "Not run: plan" });
-    assert.equal(made("tool").at(-1).input.session_id, sample("before_agent_start").ctx.sessionFile);
+    assert.equal(made("tool").at(-1).input.native_session, sample("before_agent_start").ctx.sessionId);
     rmSync(record, { force: true });
   });
 

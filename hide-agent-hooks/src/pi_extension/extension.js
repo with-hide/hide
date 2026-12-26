@@ -134,7 +134,7 @@ const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
 // counts live here, and the main session's binding reports them. `asked` holds the tasks a `task` call asked for that
 // no subagent has taken yet, oldest first.
 // `planRecord` is where Hide keeps the pane's plan, once a prompt's answer said, and `plan` what was read there last.
-const shared = { children: new Map(), asked: [], publish: null, rootSession: null, planRecord: null, plan: {} };
+const shared = { children: new Map(), asked: [], publish: null, rootSession: null, rootNative: null, planRecord: null, plan: {} };
 
 function helperPresent() {
   try {
@@ -294,7 +294,7 @@ function sessionFile(ctx) {
   }
 }
 
-/** The host's own id for the session, which Memory knows it by, or null. */
+/** The host's own id for the session, which Memory and the pane's plan record know it by, or null. */
 function nativeSession(ctx) {
   try {
     const id = ctx?.sessionManager?.getSessionId?.();
@@ -485,6 +485,7 @@ async function onPrompt(state, event, ctx) {
   const session = sessionFile(ctx);
   if (!session) return undefined;
   shared.rootSession = session;
+  shared.rootNative = nativeSession(ctx);
   const deadline = Date.now() + PROMPT_BUDGET_MS;
   // Until the host writes a message that carried it, a session's prompts carry the start guidance, as Claude Code's
   // SessionStart does for a new or resumed session.
@@ -671,7 +672,7 @@ async function onTool(state, event, ctx) {
   }
   // A guard-only session asks for the guardrails alone, whatever pane its shell inherited.
   // The plan's record is the root session's, whichever of its subagents calls.
-  const asker = state.guardOnly ? { guard_only: true } : { session_id: shared.rootSession };
+  const asker = state.guardOnly ? { guard_only: true } : { native_session: shared.rootNative };
   const answer = await helper(state, "tool", { ...request, ...asker }, TOOL_BUDGET_MS);
   if (typeof answer?.plan_record === "string") shared.planRecord = answer.plan_record;
   return typeof answer?.deny === "string" && answer.deny ? answer.deny : null;
@@ -694,6 +695,7 @@ function onSessionStart(state, ctx) {
   if (!root(ctx)) return;
   state.root = true;
   shared.rootSession = sessionFile(ctx);
+  shared.rootNative = nativeSession(ctx);
   state.guidance ??= startGuidance(state, ctx);
   // The pane's session from its start, so letters and the inbox reach it before its first turn.
   if (shared.rootSession) {

@@ -68,6 +68,10 @@ pub fn read_session(payload: &[u8], truncated: bool) -> Result<Option<String>, F
 pub struct Prompt {
     pub digest: Option<String>,
     pub session: Option<String>,
+    /// The agent's own id for the session where `session` is another name of
+    /// it: Pi and omp name theirs by its file for letters. The core knows the
+    /// session by this id, so the plan record is kept under it.
+    pub native: Option<String>,
 }
 
 pub fn read_prompt(payload: &[u8], truncated: bool) -> Result<Prompt, Failure> {
@@ -80,6 +84,7 @@ pub fn read_prompt(payload: &[u8], truncated: bool) -> Result<Prompt, Failure> {
     Ok(Prompt {
         digest: input.prompt.as_deref().map(prompt_digest),
         session: input.session.resolve()?,
+        native: None,
     })
 }
 
@@ -258,7 +263,8 @@ pub fn pull(deadline: Instant, prompt: &Prompt) -> Result<Option<Intake>, Failur
         return Ok(None);
     };
     let intake = intake(answer, prompt.session.as_deref())?;
-    Ok(intake.and_then(|intake| keep_plan(intake, prompt.session.as_deref())))
+    let known_as = prompt.native.as_deref().or(prompt.session.as_deref());
+    Ok(intake.and_then(|intake| keep_plan(intake, known_as)))
 }
 
 /// Keeps the pull's plan summary in the pane's record for the pre-tool
