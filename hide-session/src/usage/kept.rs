@@ -230,6 +230,33 @@ mod tests {
         assert_eq!(text.lines().count(), 4);
     }
 
+    /// A line of the first build that wrote one, and one of a later build
+    /// that says more: a file two builds write reads alike.
+    #[test]
+    fn a_line_of_another_build_reads_the_same() {
+        let first = r#"{"key":"KEY","at_ms":1798325848842,"model":"m","tokens":{"input":801,"output":51,"cache_read":200,"cache_write":0,"cache_write_1h":0,"reasoning":10},"recorded_cost_micro_usd":null,"session":"s","cwd":"/work/app","provider":"custom","incomplete":true}"#
+            .replace("KEY", &"a".repeat(64));
+        let later = first.replacen('{', r#"{"added":{"later":1},"#, 1);
+        let mut call = call(0);
+        call.key = "a".repeat(64);
+        call.at_ms = 1_798_325_848_842;
+        call.model = "m".into();
+        call.tokens = Tokens {
+            input: 801,
+            output: 51,
+            cache_read: 200,
+            reasoning: Some(10),
+            ..Tokens::default()
+        };
+        call.session = "s".into();
+        call.cwd = Some("/work/app".into());
+        call.provider = Some("custom".into());
+        call.incomplete = true;
+        assert_eq!(parse(first.as_bytes()), Ok(call.clone()));
+        assert_eq!(parse(later.as_bytes()), Ok(call.clone()));
+        assert_eq!(serde_json::to_string(&call).unwrap(), first);
+    }
+
     /// The longest line the fields' own limits allow is far inside the 256
     /// KiB a step reads a record in.
     #[test]
