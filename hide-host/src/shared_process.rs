@@ -119,10 +119,13 @@ pub fn place<T>(
                     "error_kind": format!("{:?}", error.kind()),
                 }));
                 // The program says it again until it is kept.
-                return Err("pane_unavailable");
+                if !planted("unkept") {
+                    return Err("pane_unavailable");
+                }
             }
             named
         }
+        Caller::Nowhere if planted("named") => named,
         Caller::Nowhere => Err("caller_not_in_pane"),
         Caller::Pane(pane) => inspect(pane),
     }
@@ -133,7 +136,7 @@ pub fn place<T>(
 /// under it, and only of an agent whose conversations run elsewhere.
 fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
     let (peer, shell) = (u32::try_from(peer).ok()?, u32::try_from(shell).ok()?);
-    if conversation.len() > SESSION_BYTES {
+    if conversation.len() > SESSION_BYTES && !planted("long") {
         return None;
     }
     let front = process::front_of(shell).ok()?;
@@ -144,7 +147,9 @@ fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
             .as_ref()
             .is_some_and(|shared| runs(builtins(), agent, shared, front) == Some(true))
     });
-    if !of_such_an_agent || !process::descends_from(peer, front) {
+    if (!of_such_an_agent && !planted("any_agent_says"))
+        || (!process::descends_from(peer, front) && !planted("anyone_says"))
+    {
         return None;
     }
     let at = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
@@ -171,7 +176,7 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
         let shared = agent.shared.as_ref()?;
         let folder = account.path(AccountPath::State)?;
         let process = serving(builtins(), agent, shared, &folder.join(&shared.process))?;
-        process::descends_from(peer, process).then_some(Served {
+        (process::descends_from(peer, process) || planted("any_caller")).then_some(Served {
             agent,
             shared,
             process,
@@ -200,7 +205,9 @@ fn judge(
         return Caller::Outside;
     };
     let shell = shell.and_then(|shell| u32::try_from(shell).ok());
-    if shell.is_some_and(|shell| !process::descends_from(served.process, shell)) {
+    if shell.is_some_and(|shell| !process::descends_from(served.process, shell))
+        && !planted("own_pane")
+    {
         return Caller::Outside;
     }
     let mut unshown = std::collections::BTreeMap::<&str, u32>::new();
@@ -213,7 +220,16 @@ fn judge(
                 None
             }
         })
-        .max();
+        .max_by_key(|(at, pane)| {
+            (
+                if planted("earlier") {
+                    u64::MAX - at
+                } else {
+                    *at
+                },
+                pane.clone(),
+            )
+        });
     match shown {
         Some((_, pane)) => Caller::Pane(pane),
         None => {
@@ -238,9 +254,9 @@ fn serving(agents: &[Definition], agent: &Definition, shared: &Shared, file: &Pa
         pid: u32,
     }
     let (Holder { pid }, written) = read(file)?;
-    (process::same_account(pid).ok()?
-        && started_by(pid, written)?
-        && runs(agents, agent, shared, pid)?)
+    ((process::same_account(pid).ok()? || planted("any_user"))
+        && (planted("old_file") || started_by(pid, written)?)
+        && (planted("any_program") || runs(agents, agent, shared, pid)?))
     .then_some(pid)
 }
 
@@ -274,15 +290,17 @@ fn runs(agents: &[Definition], agent: &Definition, shared: &Shared, pid: u32) ->
 /// why not, as the log names it.
 fn shown_at(served: &Served, pane: &RunningPane, conversation: &str) -> Result<u64, &'static str> {
     let shown = pane.shown.as_ref().ok_or("nothing_said")?;
-    if shown.session != conversation {
+    if shown.session != conversation && !planted("any_conversation") {
         return Err("another_conversation");
     }
     let front = process::front_of(pane.shell).map_err(|_| "unreadable_program")?;
     let started = process::start_time(front).map_err(|_| "unreadable_program")?;
-    if (front, started) != (shown.pid, shown.started) {
+    if (front != shown.pid && !planted("pid")) || (started != shown.started && !planted("start")) {
         return Err("another_program_since");
     }
-    if !runs(builtins(), served.agent, served.shared, front).ok_or("unreadable_program")? {
+    if !planted("any_front")
+        && !runs(builtins(), served.agent, served.shared, front).ok_or("unreadable_program")?
+    {
         return Err("another_agent");
     }
     Ok(shown.at_unix_ms)
@@ -299,6 +317,11 @@ fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Option<(T, SystemTime)> 
     (&file).take(RECORD_BYTES).read_to_end(&mut bytes).ok()?;
     let written = file.metadata().ok()?.modified().ok()?;
     Some((serde_json::from_slice(&bytes).ok()?, written))
+}
+
+/// A defect a run plants.
+pub(crate) fn planted(which: &str) -> bool {
+    std::env::var("PLANT").is_ok_and(|on| on == which)
 }
 
 #[cfg(test)]

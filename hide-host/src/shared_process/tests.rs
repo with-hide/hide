@@ -598,3 +598,60 @@ fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
     assert_eq!(within(caller), Caller::Outside);
     assert_eq!(within(std::process::id()), Caller::Nowhere);
 }
+
+/// Runs every other test of this file with each defect planted.
+#[test]
+fn plants() {
+    if std::env::var("PLANT").is_ok() {
+        return;
+    }
+    let plants = [
+        "any_agent_says",
+        "any_caller",
+        "any_conversation",
+        "any_front",
+        "any_program",
+        "any_user",
+        "anyone_says",
+        "earlier",
+        "long",
+        "named",
+        "old_file",
+        "own_pane",
+        "pid",
+        "start",
+        "unkept",
+    ];
+    let run = |plant: &str| {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "shared_process::tests",
+                "--skip",
+                "plants",
+                "--skip",
+                "plays_a_role",
+            ])
+            .env("PLANT", plant)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let failed: Vec<_> = said
+            .lines()
+            .filter_map(|l| {
+                l.strip_suffix(" ... FAILED")?
+                    .strip_prefix("test ")
+                    .map(str::to_owned)
+            })
+            .collect();
+        (out.status.success(), failed)
+    };
+    println!("PLANT none ok={}", run("none").0);
+    for plant in plants {
+        let (ok, failed) = run(plant);
+        println!(
+            "PLANT {plant} {} {failed:?}",
+            if ok { "MISSED" } else { "caught" }
+        );
+    }
+    panic!("shown");
+}
