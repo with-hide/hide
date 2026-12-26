@@ -17,7 +17,8 @@ import time
 import urllib.request
 
 from .processes import COMMAND_SECONDS, GUARDIAN_ENDED, GUARDIAN_FAILURES, MAX_FAILURE_REASON, MAX_OUTPUT, Cancelled, OwnedProcesses, ProcessError
-from .protection import ProtectionError, beneath, private_directory, validate_isolation, write_private
+from .protection import (ProtectionError, beneath, private_directory, refuse_outside_links, validate_isolation,
+                         write_private)
 from .system import PaneShell, exe, git, home_env, remove_pane_files, remove_tree, temp_env, tool_path
 from .timing import Deadline, ObservationTimeout
 
@@ -184,8 +185,7 @@ def runnable(program: Path) -> bool:
 
 class Runtime:
     def __init__(self, checkout: Path, run: Path, operator: Path, owner: OwnedProcesses,
-                 *, fixture_bin: Path | None = None,
-                 state: Path | None = None, home: Path | None = None, private_env=False):
+                 *, state: Path | None = None, home: Path | None = None, private_env=False):
         self.checkout, self.run, self.operator, self.owner = checkout, run, operator, owner
         # The journey keeps the daemon home under the probe, where a sandboxed
         # agent may read the candidate's hooks; the bell check keeps it apart.
@@ -199,7 +199,6 @@ class Runtime:
         # evidence path never reaches one.
         self.state = self.short / "state"
         self.shell = PaneShell()
-        self.fixture_bin = fixture_bin
         self.hided = checkout / "target/debug" / exe("hided")
         self.hide = checkout / "target/debug" / exe("hide")
         self.servers = []
@@ -238,14 +237,6 @@ class Runtime:
             # outside its writable probe and therefore needs an explicit route.
             if self.state != self.home / ".hide/state":
                 self.daemon_env["HIDE_STATE_DIR"] = str(self.state)
-            # hided observes native session identity using its usual reader.
-            # These read-only references do not change the operator's trees.
-            for relative in (() if fixture_bin else (".claude/projects", ".codex/sessions")):
-                source = operator / relative
-                if source.is_dir():
-                    destination = self.home / relative
-                    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    destination.symlink_to(source, target_is_directory=True)
         except BaseException:
             remove_tree(self.short)
             if self.probe.is_dir() and not self.probe.is_symlink():
@@ -300,6 +291,7 @@ class Runtime:
         return output.guardian_lines(GUARDIAN_ENDED) + self.owner.ended(child)
 
     def start(self) -> dict:
+        refuse_outside_links(self.home, self.operator)
         self.shell.ready(self.owner, self.env)
         self.resident(self.hided, [], self.daemon_env, "hided")
 

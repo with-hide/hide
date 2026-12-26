@@ -15,6 +15,8 @@ agy is measured by both on the Mac through the private daemon home (below), the 
 A real-login run copies each agent's login files under a 16 MiB budget for all of them, and logins past it end the run before any cell (`credential_copy_total_over_budget`).
 It reuses `scripts/agent_live_check`'s isolation ([Run isolation](native-qa.md#run-isolation)): this worktree's `hided` on private state with the kit installed into a private daemon home, the write sandbox and the process guardian.
 The daemon starts without `XDG_STATE_HOME`, like an app opened from the Dock, while the pane shell inherits private XDG folders and no blanket `HIDE_STATE_DIR`.
+No mode links the daemon home to the operator's agent folders, and the daemon does not start while a link leaves that home: the run stops with `private_home_link_leaves_home` and the link's name (`refuse_outside_links` in `scripts/agent_live_check/protection.py`).
+Two links may leave it: `Library/Keychains` to the operator's own, for agy's sign-in (below), and one to a program, since Codex leaves links to itself in its `CODEX_HOME` on every start.
 CI uses the daemon home's default `.hide/state`; local mode names its state outside the sandbox's writable probe explicitly for the daemon and agent wrappers.
 The kit captures that state folder in every installed hook and extension, so a native start whose hook keeps only HOME, the shell's XDG folder and its pane identity still reaches the candidate.
 The regression at the helper's process boundary removes all inherited Hide routes for every supported hook transport and requires the captured folder to deliver its letter.

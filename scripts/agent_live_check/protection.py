@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import tomllib
 
@@ -91,6 +92,35 @@ def validate_isolation(run: Path, home: Path, state: Path, operator_home: Path,
         raise ProtectionError("state_parent_not_owned_by_run")
     if beneath(state, operator_home / ".hide"):
         raise ProtectionError("operator_state_refused")
+
+
+# Where macOS keeps an account's keychains under its HOME: the one operator
+# folder a private home may link to, for a login that is a keychain item.
+KEYCHAINS = "Library/Keychains"
+
+
+def refuse_outside_links(home: Path, operator_home: Path) -> None:
+    """Refuse to start on a private `home` holding a link that leaves it: a
+    run on 2026-12-26 read the operator's own Claude and Codex conversations
+    through two. The refusal names the link, never what it points to.
+
+    Two kinds of link may leave: `KEYCHAINS` to the operator's own, and one to
+    a program, which holds no conversation (Codex 0.180.0 leaves links to
+    itself under `CODEX_HOME/tmp/arg0*` on every start, `--version` included)."""
+    def unreadable(error):
+        raise error
+    root = os.path.realpath(home)
+    keychains = os.path.realpath(operator_home / KEYCHAINS)
+    for folder, folders, files in os.walk(home, onerror=unreadable):
+        for path in (Path(folder, name) for name in (*folders, *files)):
+            if not (path.is_symlink() or path.is_junction()):
+                continue
+            target = os.path.realpath(path)
+            if Path(target).is_relative_to(root) or shutil.which(target):
+                continue
+            name = path.relative_to(home).as_posix()
+            if name != KEYCHAINS or target != keychains:
+                raise ProtectionError("private_home_link_leaves_home: " + name, path=path)
 
 
 @dataclass(frozen=True)
