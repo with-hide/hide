@@ -146,7 +146,7 @@ impl Team {
             .map(|(pane, status, seq)| {
                 json!({
                     "id": pane, "pane_id": pane, "agent_status": status,
-                    "agent": if self.unrung == Some(*pane) { "cursor" } else { "claude" },
+                    "agent": if self.unrung == Some(*pane) { "pi" } else { "claude" },
                     "state_change_seq": seq, "cwd": CHECKOUT,
                     "agent_session": {"kind": "id", "value": native(pane)},
                     "lineage_session": crate::engine::tokens::session_digest(&native(pane)),
@@ -1039,11 +1039,12 @@ fn a_cut_agent_goes_on_before_the_line_the_stop_paused() {
         (false, true, true),
     ] {
         let case = format!("no bell {unrung}, waits {waits}, paused before {paused_before}");
+        crate::delivery::doorbell::tests::UNRUNG.set(unrung.then_some("pi"));
         let mut team = Team::new(["idle", "idle", "working", "idle"]);
         if unrung {
             team.unrung = Some(TABLE);
             let mut ledger = (*team.runtime.delivery_state().unwrap()).clone();
-            ledger.agents[2].actor.kind = "cursor".into();
+            ledger.agents[2].actor.kind = "pi".into();
             team.runtime.delivery_ledger = Ok(Arc::new(ledger));
             team.show();
         }

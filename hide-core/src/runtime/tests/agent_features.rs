@@ -188,6 +188,7 @@ fn the_snapshot_row_carries_the_chip_and_the_table_in_order() {
             Feature::Skill,
             Feature::Guidance,
             Feature::Letters,
+            Feature::Bell,
             Feature::Memory,
             Feature::Sleep,
             Feature::Fork,

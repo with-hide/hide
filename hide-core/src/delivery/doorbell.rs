@@ -207,6 +207,10 @@ impl Hold {
 /// `docs/delivery.md` records the observed menu states and the residual
 /// for input that bypasses Hide.
 pub(crate) fn bell_target(kind: &str) -> bool {
+    #[cfg(test)]
+    if tests::UNRUNG.get() == Some(kind) {
+        return false;
+    }
     hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell.is_some())
 }
 
@@ -2744,7 +2748,7 @@ fn type_answer(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::delivery::Actor;
     use hide_session::turns::Waiting;
@@ -2762,6 +2766,13 @@ mod tests {
     };
 
     /// A pane at rest: idle for a minute, last keys and submit a minute ago.
+    thread_local! {
+        /// The kind this thread's test reads as one no bell rings for, which no
+        /// agent Hide starts is.
+        pub(crate) static UNRUNG: std::cell::Cell<Option<&'static str>> =
+            const { std::cell::Cell::new(None) };
+    }
+
     fn at_rest(kind: &str) -> Observation {
         Observation {
             actor: Actor {
