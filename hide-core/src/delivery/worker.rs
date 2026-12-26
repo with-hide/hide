@@ -1361,9 +1361,26 @@ fn apply(
             point:
                 point @ (hide_node_link::panes::PullPoint::Tool
                 | hide_node_link::panes::PullPoint::TurnEnd),
-            prompt_digest: None,
+            prompt_digest,
+            session,
             ..
         } => {
+            // A hook that names its turn's prompt asks what that prompt's
+            // own hook could not, before what is due at this point.
+            if let Some(digest) = prompt_digest {
+                let owed = mailbox::prompt_pull(
+                    ledger,
+                    actor,
+                    Some(digest),
+                    session.as_deref(),
+                    now,
+                    language,
+                    mailbox::Bundling::of(command),
+                )?;
+                if !owed.ids.is_empty() {
+                    return Ok((json!(owed), false));
+                }
+            }
             let observed = target.as_ref().ok_or("agent_pane_required")?;
             // The core's turn says whether and since when it works; a turn
             // not yet laid for the engine's current state hands nothing over.

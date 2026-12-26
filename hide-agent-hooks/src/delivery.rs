@@ -293,34 +293,19 @@ fn keep_plan(mut intake: Intake, session: Option<&str>) -> Option<Intake> {
     (!intake.ids.is_empty() || !intake.context.is_empty()).then_some(intake)
 }
 
-/// The letters due while the agent works, asked at one of its tool events
-/// for the native session `session` (PRD letters-to-busy-agents D-02): the
-/// bodies a prompt's pull would hand over, once each letter's wait is over,
-/// for a kind whose hook, plugin or extension takes them there. A resting
-/// agent, a letter still waiting and a session that is not the pane's own
-/// get nothing.
+/// The letters due while the agent works, asked by a plugin or extension at
+/// one of its tool results for the native session `session` (PRD
+/// letters-to-busy-agents D-02): the bodies a prompt's pull would hand over,
+/// once each letter's wait is over. A resting agent, a letter still waiting
+/// and a session that is not the pane's own get nothing.
 pub fn pull_at_tool(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
     pull_at_gap(deadline, None, session, PullPoint::Tool)
 }
 
-pub fn pull_at_turn_end(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, None, session, PullPoint::TurnEnd)
-}
-
-/// What the turn's prompt brings, asked at a tool call or at the turn's end
-/// because the prompt's own hook ended before it could ask
-/// ([`crate::counters::owe_prompt`]): the letters of the bell the prompt was,
-/// and nothing for any other prompt.
-pub fn pull_owed_prompt(
-    deadline: Instant,
-    digest: String,
-    session: &str,
-    point: PullPoint,
-) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, Some(digest), session, point)
-}
-
-fn pull_at_gap(
+/// A pull at a tool call or a turn's end. `prompt_digest` names the turn's
+/// prompt when that prompt's own hook ended before it could ask
+/// ([`crate::turn_letters`]): the letters of the bell the prompt was come too.
+pub(crate) fn pull_at_gap(
     deadline: Instant,
     prompt_digest: Option<String>,
     session: &str,
