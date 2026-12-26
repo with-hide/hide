@@ -866,7 +866,8 @@ fn print_line(json: &str) -> bool {
 
 /// The guards of Claude Code's and Codex's `PreToolUse` hook
 /// ([`guard_refusal`]): it prints Claude Code's refusal for a call a guard
-/// refuses, and nothing on every other path. Judges one tool call, and hands
+/// refuses, the letters its turn is still owed beside one that runs
+/// ([`Turn::pull`]), and nothing on every other path. Judges one tool call, and hands
 /// back the input it read for the call's turn ([`report_recorded_turn`]).
 fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)> {
     let runtime =
@@ -1283,7 +1284,8 @@ fn run_hook(arguments: &[String], started: Instant) -> bool {
             payload.as_ref(),
         )
     };
-    // A prompt this hook could not name is answered as the operator's.
+    // One with no digest names nothing to ask for again; the outer hook may
+    // have read the input this one did not.
     let mut asked = !pulls || prompt.digest.is_some();
     let (memory, intake, workspace) = std::thread::scope(|scope| {
         let asking = memory_runtime.map(|runtime| {

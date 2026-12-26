@@ -349,6 +349,9 @@ mod tests {
             NOW,
         )
         .unwrap();
+        assert!(owes(home.path(), "w1:p1", "s1"));
+        assert!(!owes(home.path(), "w1:p1", "s2"), "another session");
+        assert!(!owes(home.path(), "w1:p2", "s1"), "another pane");
         assert_eq!(
             taken(home.path(), "w1:p1", NOW + 1_000),
             Some(Owed {
@@ -356,6 +359,7 @@ mod tests {
                 ids: ids(&["letter-1", "letter-2"]),
             })
         );
+        assert!(!owes(home.path(), "w1:p1", "s1"));
         assert_eq!(taken(home.path(), "w1:p1", NOW + 2_000), None);
         assert_eq!(
             taken(home.path(), "w1:p2", NOW + 2_000),

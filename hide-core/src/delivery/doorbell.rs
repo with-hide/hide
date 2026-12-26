@@ -101,6 +101,9 @@ pub(crate) enum Hold {
     /// every waiting letter, and mid-turn the next bell waits until the agent
     /// has taken the letter it was typed for.
     Announced,
+    /// The agent works in the turn the letter's own bell opened or went into,
+    /// by its session file: that turn's hooks bring the letter.
+    InBellTurn,
     /// The engine is still starting the agent it launched (`launch_pending`).
     Launching,
     /// The engine's agent in the pane has another name, kind or native session
@@ -180,6 +183,7 @@ impl Hold {
             Self::NotReady => "not_ready",
             Self::Unprojected => "turn_unprojected",
             Self::Announced => "announced",
+            Self::InBellTurn => "in_bell_turn",
             Self::Launching => "launch_pending",
             Self::Identity => "identity_changed",
             Self::Moved => "sequence_moved",
@@ -3772,12 +3776,19 @@ mod tests {
     /// The bell opened a turn whose prompt hook ended before it could ask for
     /// the letter, as on a loaded machine, and the agent's session file says
     /// the agent took the line. While that turn works the line is not typed a
-    /// second time, `--now` letter or not: the turn's own hooks ask again. A
-    /// line the agent never took is typed again into the same work, and one it
-    /// took without the letter once it rests.
+    /// second time, `--now` letter or not: the turn's own hooks ask again. It
+    /// is typed again once that turn rests without the letter, once it worked a
+    /// bell round without it, and into the work of a prompt that came after it;
+    /// a line the agent never took is typed again into the same work.
     #[test]
     fn a_bell_the_agent_took_is_not_typed_again_while_its_turn_works() {
-        for (taken, typed_while_working) in [(true, 1), (false, 2)] {
+        // What the session file holds after the bell, and the typings after a
+        // look inside the round, and after one past it.
+        for (recorded, inside, past) in [
+            (&["bell"][..], 1, 2),
+            (&["another prompt"][..], 2, 2),
+            (&["bell", "another prompt"][..], 2, 2),
+        ] {
             let bell = Bell::start(json!({}));
             bell.runtime
                 .lock()
@@ -3795,29 +3806,50 @@ mod tests {
                 let letter = ledger.letters.iter().find(|letter| letter.id == urgent);
                 letter.unwrap().bell_line.clone().unwrap()
             };
-            crate::runtime::typed_input::tests::record_request(
+            crate::runtime::typed_input::tests::record_requests(
                 &mut bell.runtime.lock().unwrap(),
                 "recipient",
                 "codex",
-                if taken { &line } else { "another prompt" },
+                recorded.iter().map(|text| {
+                    if *text == "bell" {
+                        line.as_str()
+                    } else {
+                        *text
+                    }
+                }),
                 now(),
             );
             // Its turn has worked past the quiet period, dated in the past so
             // the store's own clock reads it so too.
             bell.working_since(start - 60_000);
             bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
-            assert_eq!(bell.typed().len(), typed_while_working, "{taken}");
-            if taken {
-                *bell.flags.lock().unwrap() = json!({});
-                crate::runtime::delivery::tests::end_turn(
-                    &mut bell.runtime.lock().unwrap(),
-                    "recipient",
-                    start - 50_000,
-                );
-                bell.pass(&mut doorbell, start + 2 * RETRY_LIMIT_MS);
-                assert_eq!(bell.typed().len(), 2, "the turn rested without the letter");
-            }
+            assert_eq!(bell.typed().len(), inside, "{recorded:?}");
+            bell.pass(&mut doorbell, start + BELL_ROUND_MS + 60_000);
+            assert!(bell.typed().len() >= past, "{recorded:?}: a round later");
         }
+        let bell = Bell::start(json!({}));
+        bell.runtime
+            .lock()
+            .unwrap()
+            .install_delivery_client(bell.client.clone());
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        let line = bell.line().unwrap();
+        crate::runtime::typed_input::tests::record_requests(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            "codex",
+            [line.as_str()].into_iter(),
+            now(),
+        );
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 60_000,
+        );
+        bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
+        assert_eq!(bell.typed().len(), 2, "the turn rested without the letter");
     }
 
     /// Even if the recipient's pane never changes episode after an unconfirmed

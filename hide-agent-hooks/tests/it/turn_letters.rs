@@ -1,0 +1,311 @@
+//! The letters a turn still gets after its prompt, as each agent runs the
+//! compiled hook: a bell's turn whose prompt hook got no answer in time (the
+//! mini's journey of 2026-12-24, whose machine was building) gets the letter
+//! at its next tool call or at its end, once, so the bell that opened the turn
+//! has not to be typed again.
+//!
+//! The stand-in daemon answers from a table kept here, so the same cases run
+//! on every system.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use hide_platform::process::OwnedChild;
+use serde_json::{Value, json};
+
+use crate::programs;
+use crate::stand_in_daemon::StandInDaemon;
+
+/// The line the stand-in core rang with.
+const LINE: &str = "🦉 label-end-fix 보고: PR #881을 열었습니다";
+const SESSION: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+
+/// One belled agent's hook events as it sends them, and the letter as it reads
+/// it beside a tool call and at its turn's end.
+struct Agent {
+    id: &'static str,
+    prompt: fn(&str) -> (&'static str, Value),
+    tool: (&'static str, Value),
+    end: (&'static str, Value),
+    beside: Value,
+    goes_on: Value,
+}
+
+/// Every agent a bell rings for: one whose adapter declares the bell joins
+/// this table, and gets the later hand-over with no code of its own.
+fn belled_agents() -> Vec<Agent> {
+    let beside = json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "additionalContext": "LETTER-BODY"}});
+    let goes_on = json!({"decision": "block", "reason": "LETTER-BODY"});
+    let claude_like = |id| Agent {
+        id,
+        prompt: |prompt| {
+            (
+                "UserPromptSubmit",
+                json!({"session_id": SESSION, "prompt": prompt}),
+            )
+        },
+        tool: (
+            "PreToolUse",
+            json!({"session_id": SESSION, "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        ),
+        end: (
+            "Stop",
+            json!({"session_id": SESSION, "stop_hook_active": false}),
+        ),
+        beside: beside.clone(),
+        goes_on: goes_on.clone(),
+    };
+    let agents = vec![
+        claude_like("claude-code"),
+        claude_like("codex"),
+        Agent {
+            id: "grok",
+            prompt: |prompt| {
+                (
+                    "UserPromptSubmit",
+                    json!({"sessionId": SESSION, "prompt": prompt}),
+                )
+            },
+            tool: (
+                "PreToolUse",
+                json!({"sessionId": SESSION, "toolName": "run_terminal_command",
+                    "toolInput": {"command": "ls"}}),
+            ),
+            end: (
+                "Stop",
+                json!({"sessionId": SESSION, "stopHookActive": false, "backgroundTasks": []}),
+            ),
+            beside: beside.clone(),
+            goes_on: goes_on.clone(),
+        },
+        Agent {
+            id: "antigravity",
+            prompt: |prompt| {
+                (
+                    "UserPromptSubmit",
+                    json!({"conversationId": SESSION, "invocationNum": 0, "lastUserInput": prompt}),
+                )
+            },
+            tool: (
+                "UserPromptSubmit",
+                json!({"conversationId": SESSION, "invocationNum": 1, "lastUserInput": LINE}),
+            ),
+            end: (
+                "Stop",
+                json!({"conversationId": SESSION, "lastUserInput": LINE,
+                    "terminationReason": "NO_TOOL_CALL"}),
+            ),
+            beside: json!({"injectSteps": [{"systemMessage": {"systemMessage": "LETTER-BODY"}}]}),
+            goes_on: json!({"decision": "continue", "reason": "LETTER-BODY"}),
+        },
+    ];
+    let listed: Vec<_> = agents.iter().map(|agent| agent.id).collect();
+    for row in hide_agent_adapter::ADAPTERS.iter().filter(|row| row.bell) {
+        assert!(listed.contains(&row.id), "{} is proven here", row.id);
+    }
+    agents
+}
+
+/// What the stand-in core was asked and told, and whether its machine is
+/// loaded: a loaded core takes a letter pull and answers it too late.
+#[derive(Default)]
+struct Core {
+    loaded: bool,
+    /// The letter pulls that named a prompt, by digest.
+    named: Vec<String>,
+    confirmed: usize,
+    turn: Value,
+}
+
+struct Machine {
+    daemon: StandInDaemon,
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    hook: PathBuf,
+    core: Arc<Mutex<Core>>,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let hook = programs::hook().to_path_buf();
+        #[cfg(unix)]
+        let hook = {
+            let at = root.join("bin/hide-agent-hooks");
+            crate::stand_ins::place(&hook, &at);
+            at
+        };
+        let core = Arc::new(Mutex::new(Core::default()));
+        let served = Arc::clone(&core);
+        let bell = hide_agent_hooks::delivery::prompt_digest(LINE);
+        let daemon = StandInDaemon::serve_table(move |command| {
+            let mut core = served.lock().unwrap();
+            let result = match command["kind"].as_str()? {
+                "letter_pull" => {
+                    let digest = command["prompt_digest"].as_str();
+                    core.named.extend(digest.map(str::to_owned));
+                    if core.loaded {
+                        return Some(json!({"ok": false, "reason": "request_timeout"}));
+                    }
+                    if digest == Some(bell.as_str()) && core.confirmed == 0 {
+                        json!({"context": "LETTER-BODY", "ids": ["letter-1"], "remaining": 0})
+                    } else {
+                        json!({"context": "", "ids": [], "remaining": 0})
+                    }
+                }
+                "letter_confirm" => {
+                    core.confirmed += 1;
+                    json!({"confirmed": command["ids"]})
+                }
+                "status" => {
+                    core.turn = command["report"]["turn"].clone();
+                    json!({"recorded": true})
+                }
+                _ => return Some(json!({"ok": false, "reason": "not_in_this_fixture"})),
+            };
+            Some(json!({"ok": true, "result": result}))
+        });
+        Self {
+            daemon,
+            _dir: dir,
+            home,
+            hook,
+            core,
+        }
+    }
+
+    fn load(&self, loaded: bool) {
+        self.core.lock().unwrap().loaded = loaded;
+    }
+
+    /// What `agent`'s hook answers `event`, `null` for nothing.
+    fn run(&self, agent: &Agent, (event, payload): &(&str, Value)) -> Value {
+        let mut command = Command::new(&self.hook);
+        command
+            .args(["hook", "--runtime", agent.id, "--event", event])
+            .env(hide_platform::host::HOME_VARIABLE, &self.home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        // Fixtures never inherit operator capability, pane or server routing.
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if ["HIDE_", "HCOORD_", "GROK_", "CURSOR_", "OPENCODE"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+            {
+                command.env_remove(key);
+            }
+        }
+        command.env("HIDE_PANE_ID", "w1:p1");
+        self.daemon.route(&mut command);
+        let mut child = OwnedChild::spawn(&mut command).unwrap();
+        let mut input = child.take_stdin().unwrap();
+        input.write_all(payload.to_string().as_bytes()).unwrap();
+        drop(input);
+        // A hang guard: the hook ends within its own budget.
+        let output = child
+            .capture_until(Instant::now() + Duration::from_secs(15), 64 * 1024)
+            .expect("the hook ended within its budget");
+        assert!(output.status.success(), "{} {event}", agent.id);
+        if output.stdout.is_empty() {
+            return Value::Null;
+        }
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+}
+
+#[test]
+fn a_letter_the_prompt_hook_got_no_answer_for_comes_at_the_turns_next_hook_once() {
+    for agent in belled_agents() {
+        for at_end in [false, true] {
+            let what = format!("{} at_end={at_end}", agent.id);
+            let machine = Machine::new();
+            let (first, given) = if at_end {
+                (&agent.end, &agent.goes_on)
+            } else {
+                (&agent.tool, &agent.beside)
+            };
+            machine.load(true);
+            assert_eq!(machine.run(&agent, &(agent.prompt)(LINE)), Value::Null);
+            // Still loaded: what is owed stays owed.
+            assert_eq!(machine.run(&agent, first), Value::Null, "{what}");
+            machine.load(false);
+            assert_eq!(&machine.run(&agent, first), given, "{what}");
+            let asked = {
+                let core = machine.core.lock().unwrap();
+                assert_eq!(core.confirmed, 1, "{what}");
+                // The end that gave the letter has the agent go on.
+                assert_eq!(core.turn, "working", "{what}");
+                core.named.clone()
+            };
+            for next in [&agent.tool, &agent.end] {
+                assert_eq!(machine.run(&agent, next), Value::Null, "{what}: once");
+            }
+            let core = machine.core.lock().unwrap();
+            assert_eq!(core.turn, "done", "{what}");
+            assert_eq!((&core.named, core.confirmed), (&asked, 1), "{what}: once");
+        }
+    }
+}
+
+/// A turn whose prompt was asked for in time owes nothing, whatever the last
+/// prompt still owed, and its later hooks name no prompt.
+#[test]
+fn a_prompt_that_was_asked_for_ends_what_an_earlier_one_owed() {
+    for agent in belled_agents() {
+        let machine = Machine::new();
+        machine.load(true);
+        machine.run(&agent, &(agent.prompt)(LINE));
+        machine.load(false);
+        machine.run(&agent, &(agent.prompt)("please run the tests"));
+        let asked = machine.core.lock().unwrap().named.clone();
+        assert_eq!(asked.len(), 2, "{}", agent.id);
+        for next in [&agent.tool, &agent.end] {
+            assert_eq!(machine.run(&agent, next), Value::Null, "{}", agent.id);
+        }
+        assert_eq!(machine.core.lock().unwrap().named, asked, "{}", agent.id);
+    }
+}
+
+/// A subagent's tool call shares the main agent's session and is not its
+/// turn's: the letter stays owed for the turn's own next hook.
+#[test]
+fn a_subagents_tool_call_takes_no_letter_the_turn_is_owed() {
+    let machine = Machine::new();
+    let agents = belled_agents();
+    let claude = &agents[0];
+    machine.load(true);
+    machine.run(claude, &(claude.prompt)(LINE));
+    machine.load(false);
+    let mut call = claude.tool.clone();
+    call.1["agent_id"] = "agent-1".into();
+    assert_eq!(machine.run(claude, &call), Value::Null);
+    assert_eq!(machine.run(claude, &claude.tool), claude.beside);
+}
+
+/// agy tells its `Stop` hook why the turn ended: one the operator cut is not
+/// gone on with, and its letter waits for the next bell.
+#[test]
+fn an_agy_turn_the_operator_cut_is_not_gone_on_with() {
+    let machine = Machine::new();
+    let agents = belled_agents();
+    let agy = agents
+        .iter()
+        .find(|agent| agent.id == "antigravity")
+        .unwrap();
+    machine.load(true);
+    machine.run(agy, &(agy.prompt)(LINE));
+    machine.load(false);
+    let mut end = agy.end.clone();
+    end.1["terminationReason"] = "USER_CANCELED".into();
+    assert_eq!(machine.run(agy, &end), Value::Null);
+    assert_eq!(machine.core.lock().unwrap().confirmed, 0);
+}

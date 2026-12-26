@@ -764,13 +764,17 @@ pub fn owe_start_in(
 
 /// Keeps `digest`, the prompt `who`'s session just submitted whose hook ended
 /// before it asked what the prompt brings, or with `None` that the last one
-/// was asked, so an earlier prompt's is never asked in this one's turn.
+/// was asked, so an earlier prompt's is never asked in this one's turn. A
+/// session that owed nothing and owes nothing costs one read and no lock.
 pub fn owe_prompt(
     home: &Path,
     pane_id: &str,
     who: Reporter<'_>,
     digest: Option<&str>,
 ) -> io::Result<()> {
+    if digest.is_none() && !owes_prompt(home, pane_id, who) {
+        return Ok(());
+    }
     keep_in(
         &crate::route::pane_records(home)?,
         pane_id,
@@ -792,7 +796,7 @@ pub fn take_prompt_owed(
     pane_id: &str,
     who: Reporter<'_>,
 ) -> io::Result<Option<String>> {
-    if session_state(home, pane_id, who).is_none_or(|state| state.prompt_owed.is_none()) {
+    if !owes_prompt(home, pane_id, who) {
         return Ok(None);
     }
     let mut taken = None;
@@ -807,6 +811,10 @@ pub fn take_prompt_owed(
         },
     )?;
     Ok(taken)
+}
+
+fn owes_prompt(home: &Path, pane_id: &str, who: Reporter<'_>) -> bool {
+    session_state(home, pane_id, who).is_some_and(|state| state.prompt_owed.is_some())
 }
 
 /// Changes what `who`'s session is owed in its record of the pane's file,
@@ -1765,6 +1773,45 @@ mod tests {
             ..WHO
         };
         owe_start(&root, "w7B:pN", blind, Some(StartOwed::Whole)).unwrap();
+        assert_eq!(session_state(&root, "w7B:pN", blind), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The prompt a session is owed is its own, stands through its other
+    /// events and beside what its start owes, and is taken once.
+    #[test]
+    fn a_prompt_owed_stays_with_its_session_and_is_taken_once() {
+        let root = home("prompt-owed");
+        let pane = "w7B:pM";
+        let next = Reporter {
+            session: Some("session-b"),
+            ..WHO
+        };
+        // Nothing owed and no record: none is made.
+        owe_prompt(&root, pane, WHO, None).unwrap();
+        assert_eq!(session_state(&root, pane, WHO), None);
+        owe_prompt(&root, pane, WHO, Some("digest-a")).unwrap();
+        owe_start(&root, pane, WHO, Some(StartOwed::Index)).unwrap();
+        change(&root, pane, Change::Started(None), WHO).unwrap();
+        change(&root, pane, Change::SessionStarted, next).unwrap();
+        assert_eq!(take_prompt_owed(&root, pane, next).unwrap(), None);
+        assert_eq!(
+            take_prompt_owed(&root, pane, WHO).unwrap().as_deref(),
+            Some("digest-a")
+        );
+        assert_eq!(take_prompt_owed(&root, pane, WHO).unwrap(), None);
+        let state = session_state(&root, pane, WHO).unwrap();
+        assert_eq!(state.start_owed, Some(StartOwed::Index));
+        // A later prompt that was asked for ends an earlier one's.
+        owe_prompt(&root, pane, WHO, Some("digest-b")).unwrap();
+        owe_prompt(&root, pane, WHO, None).unwrap();
+        assert_eq!(take_prompt_owed(&root, pane, WHO).unwrap(), None);
+        // A session that names none has no record to keep it in.
+        let blind = Reporter {
+            session: None,
+            ..WHO
+        };
+        owe_prompt(&root, "w7B:pN", blind, Some("digest-c")).unwrap();
         assert_eq!(session_state(&root, "w7B:pN", blind), None);
         fs::remove_dir_all(&root).unwrap();
     }
