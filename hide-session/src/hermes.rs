@@ -107,6 +107,7 @@ const COLUMNS: [(&str, &[&str]); 3] = [
             "compacted",
             "display_kind",
             "display_metadata",
+            "api_content",
             "display_order",
         ],
     ),
@@ -613,12 +614,13 @@ fn rows(
     };
     let mut statement = connection.prepare(&format!(
         "SELECT id, role, timestamp, {content}, {calls}, {reasoning}, {metadata}, \
-         tool_call_id, tool_name, finish_reason, display_kind, _compressed_summary \
+         tool_call_id, tool_name, finish_reason, display_kind, _compressed_summary, {sent} \
          FROM messages WHERE session_id = ?1 AND {condition} AND {SHOWN} ORDER BY id {order}",
         content = kept("content", "?3"),
         calls = kept("tool_calls", "?3"),
         reasoning = kept("coalesce(reasoning_content, reasoning)", "?3"),
         metadata = kept("display_metadata", &METADATA_LIMIT_BYTES.to_string()),
+        sent = kept("api_content", "?3"),
     ))?;
     let mut found = statement.query(params![
         id,
@@ -681,6 +683,9 @@ struct Row {
     finish: Option<String>,
     kind: Option<String>,
     summary: bool,
+    /// The message as the model was sent it, when that is not `content`: what
+    /// hooks gave the model with it follows the person's words.
+    sent: Option<String>,
 }
 
 impl Row {
@@ -700,15 +705,22 @@ impl Row {
             finish: row.get(13)?,
             kind: row.get(14)?,
             summary: row.get(15)?,
+            sent: row.get(16)?,
         })
     }
 
     fn kept_bytes(&self) -> u64 {
-        [&self.content, &self.calls, &self.reasoning, &self.metadata]
-            .into_iter()
-            .flatten()
-            .map(|text| text.len() as u64)
-            .sum()
+        [
+            &self.content,
+            &self.calls,
+            &self.reasoning,
+            &self.metadata,
+            &self.sent,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|text| text.len() as u64)
+        .sum()
     }
 }
 
@@ -719,7 +731,8 @@ const PARTS_PREFIX: &str = "\u{0}json:";
 /// milliseconds, `content` (text, or its parts), `calls` (each `id`, `name`
 /// and `input`), `call` and `tool` for a result, `finish_reason`, `kind`
 /// (`display_kind`), `metadata`, `reasoning`, `summary`, `model` where the
-/// whole session ran with one, and `cwd`. `over` names a column left out for
+/// whole session ran with one, `given`, the context hooks gave the model with
+/// a person's message, and `cwd`. `over` names a column left out for
 /// its size and `broken` one that is not the JSON it should be.
 fn shape(row: Row, session: &Session) -> Value {
     let mut value = Map::new();
@@ -735,6 +748,7 @@ fn shape(row: Row, session: &Session) -> Value {
             Value::Null
         })
     };
+    let mut given: Option<String> = None;
     let mut over = Vec::new();
     if row.content.is_none() && row.content_bytes > 0 {
         over.push("content");
@@ -748,10 +762,22 @@ fn shape(row: Row, session: &Session) -> Value {
         set(
             "content",
             match content.strip_prefix(PARTS_PREFIX) {
-                Some(parts) => json(parts),
+                Some(parts) => {
+                    let mut parts = json(parts);
+                    given = take_given(&mut parts);
+                    parts
+                }
                 None => json!(content),
             },
         );
+        if let Some(sent) = &row.sent
+            && let Some(after) = sent.strip_prefix(content.as_str())
+        {
+            given = Some(after.trim().to_owned());
+        }
+    }
+    if row.role == "user" {
+        set("given", json!(given.filter(|given| !given.is_empty())));
     }
     let calls = row.calls.as_deref().map(&mut json);
     if let Some(metadata) = &row.metadata {
@@ -783,6 +809,26 @@ fn shape(row: Row, session: &Session) -> Value {
         set("broken", json!(true));
     }
     Value::Object(value)
+}
+
+/// Takes out of a message's `parts` the ones a hook gave the model, which
+/// Hermes adds after the person's own as one more text part each. The first
+/// part is the person's whatever it says.
+fn take_given(parts: &mut Value) -> Option<String> {
+    let parts = parts.as_array_mut()?;
+    let mut given = Vec::new();
+    let mut first = true;
+    parts.retain(|part| {
+        let own = std::mem::take(&mut first);
+        match part["text"].as_str() {
+            Some(text) if !own && crate::has_injected_prefix(text) => {
+                given.push(text.trim().to_owned());
+                false
+            }
+            _ => true,
+        }
+    });
+    Some(given.join("\n\n"))
 }
 
 /// One call of a message as `id`, `name` and `input`. Hermes hands a tool it
@@ -1021,7 +1067,7 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
             let typed = person(item, |words| {
                 (words.text.trim().to_owned(), words.images.len() as u32)
             });
-            LineResult::Event(match typed {
+            let event = match typed {
                 Some((text, images)) if !crate::has_injected_prefix(&text) => {
                     ConversationEvent::new("user", EventKind::Human, at, text).with_images(images)
                 }
@@ -1032,7 +1078,15 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
                     .with_provider_injected(
                         !item["kind"].is_null() || !item["metadata"]["presentation"].is_null(),
                     ),
-            })
+            };
+            match item["given"].as_str() {
+                Some(given) => LineResult::Given(
+                    event,
+                    ConversationEvent::new("user", EventKind::Injected, at, given)
+                        .with_provider_injected(true),
+                ),
+                None => LineResult::Event(event),
+            }
         }
         // A row of a kind of its own is Hermes's word about the turn, never
         // the agent's: a turn that failed, an interruption.

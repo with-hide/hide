@@ -9,7 +9,8 @@
 //! (`Read` and `Write`, an edit included, with `file_path`), Grok 1.0.52 (`read_file`
 //! with `path`, `search_replace` and `write` with `file_path`), Pi 1.0.4 and
 //! omp 18.7.0 (`read`, `edit`, `write` with
-//! `path`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
+//! `path`), Hermes 1.1.1 (`terminal` with `command`, `read_file` and
+//! `write_file` with `path`, `patch` with `path` or a patch text in `patch`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
 //! `view_file` with `AbsolutePath`, `write_to_file`, `replace_file_content`
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
 //! renames reads as no path, and the call runs.
@@ -31,13 +32,14 @@ pub struct ToolCall {
 
 /// The shell tools by name, across runtimes; Claude Code's `PowerShell`
 /// carries the `Bash` tool's fields.
-const SHELL_TOOLS: [&str; 6] = [
+const SHELL_TOOLS: [&str; 7] = [
     "Bash",
     "PowerShell",
     "run_terminal_command",
     "Shell",
     "bash",
     "run_command",
+    "terminal",
 ];
 
 /// The keys agy's file writes carry their new text under, ahead of the
@@ -49,7 +51,7 @@ const AGY_WRITE_CONTENT_KEYS: [&str; 3] =
 const COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
 
 /// The tools that write a file by name, across runtimes.
-const WRITE_TOOLS: [&str; 14] = [
+const WRITE_TOOLS: [&str; 16] = [
     "Edit",
     "Write",
     "MultiEdit",
@@ -64,6 +66,8 @@ const WRITE_TOOLS: [&str; 14] = [
     "write_to_file",
     "replace_file_content",
     "multi_replace_file_content",
+    "write_file",
+    "patch",
 ];
 
 const READ_TOOLS: [&str; 4] = ["Read", "read_file", "read", "view_file"];
@@ -79,7 +83,18 @@ const PATH_KEYS: [&str; 6] = [
 ];
 
 /// The keys a patch tool's input carries its text under.
-const PATCH_KEYS: [&str; 1] = ["command"];
+const PATCH_KEYS: [&str; 2] = ["command", "patch"];
+
+/// The lists above as Hide's plugin for Hermes reads them, so a tool or a key
+/// added here is one the plugin asks about: each kind of call with its tools,
+/// the arguments sent as they are and those sent by their file lines alone.
+pub(crate) fn script_tools() -> Value {
+    serde_json::json!({
+        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS, "patch": []},
+        "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "patch": PATCH_KEYS},
+        "read": {"tools": READ_TOOLS, "keys": PATH_KEYS, "patch": []},
+    })
+}
 
 /// The pre-tool payload of a command hook (Claude Code, Codex, Cursor,
 /// Grok, agy). A payload cut at the read limit is
@@ -131,7 +146,7 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 }
 
 /// What `tool` of `dialect`'s runtime with `input` does, for a hook payload
-/// and for the scripts of Pi and omp alike. A shell call carries
+/// and for the scripts of Pi, omp and Hermes alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
     if SHELL_TOOLS.contains(&tool) {
@@ -146,7 +161,12 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
     }
     let paths = paths(input);
     if WRITE_TOOLS.contains(&tool) {
-        return (!paths.is_empty()).then_some(Action::Write(paths));
+        // Hermes's plugin asks about a write in a shape it cannot read too.
+        return match (paths.is_empty(), dialect) {
+            (false, _) => Some(Action::Write(paths)),
+            (true, HookDialect::Hermes) => Some(Action::UnreadWrite),
+            (true, _) => None,
+        };
     }
     if READ_TOOLS.contains(&tool) {
         return (!paths.is_empty()).then_some(Action::Read(paths));
@@ -170,22 +190,29 @@ fn paths(input: &Value) -> Vec<String> {
 }
 
 /// The files a patch in the `*** Begin Patch` form names (Codex's
-/// `apply_patch`): added,
-/// updated, deleted and moved to.
+/// `apply_patch`, Hermes's `patch`): added, updated, deleted and moved. The
+/// spaces after the stars and between the words are read as loosely as
+/// Hermes reads them, and its `*** Move File: a -> b` names both.
 pub fn patch_paths(patch: &str) -> Vec<String> {
+    // Python's `\s` has the four separators below a space, too.
+    let space = |c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c);
     patch
-        .lines()
+        .split('\n')
         .filter_map(|line| {
-            [
-                "*** Add File: ",
-                "*** Update File: ",
-                "*** Delete File: ",
-                "*** Move to: ",
-            ]
-            .iter()
-            .find_map(|marker| line.strip_prefix(marker))
+            let line = line.strip_prefix("***")?.trim_start_matches(space);
+            let (operation, rest) = line.split_once(space)?;
+            let rest = rest.trim_start_matches(space);
+            match operation {
+                "Add" | "Update" | "Delete" => rest.strip_prefix("File:").map(|path| vec![path]),
+                "Move" => rest.strip_prefix("to:").map(|path| vec![path]).or_else(|| {
+                    let moved = rest.strip_prefix("File:")?;
+                    Some(moved.split("->").collect())
+                }),
+                _ => None,
+            }
         })
-        .map(|path| path.trim().to_owned())
+        .flatten()
+        .map(|path| path.trim_matches(space).to_owned())
         .filter(|path| !path.is_empty())
         .collect()
 }
@@ -351,5 +378,6 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
         ),
         ("Pi", script(HookDialect::Pi, "bash")),
         ("omp", script(HookDialect::Omp, "bash")),
+        ("Hermes", script(HookDialect::Hermes, "terminal")),
     ]
 }

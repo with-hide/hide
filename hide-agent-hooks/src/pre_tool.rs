@@ -82,9 +82,8 @@ pub fn read_call(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
         return None;
     }
     let (tool, input, cwd) = match dialect {
-        // Pi's and omp's extension hand their helper the command itself, and
-        // Hermes has no hook of Hide's; no hook payload of theirs reaches
-        // this reader.
+        // Pi's and omp's extension and Hermes's plugin hand their helper the
+        // command itself; no hook payload of theirs reaches this reader.
         HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes => return None,
         HookDialect::Antigravity => {
             let call = serde_json::from_slice::<AntigravityPayload>(payload)

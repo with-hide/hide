@@ -122,6 +122,18 @@
       ]
     },
     {
+      "name": "hermes",
+      "title": "Hermes Agent: Hide's plugin",
+      "code": [
+        "hide-agent-hooks/src/hermes_plugin.rs",
+        "hide-agent-hooks/src/hermes_plugin/plugin.py",
+        "hide-agent-hooks/src/yaml_list.rs",
+        "hide-agent-hooks/src/plugin/helper.rs",
+        "hide-host/src/shared_process.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "other-agents",
       "title": "Other agents: skill and guidance hook, adding an agent",
       "code": [
