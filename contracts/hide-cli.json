@@ -14383,12 +14383,14 @@
             "command": "session read",
             "needs_one_of": [
                 "--request",
-                "--from"
+                "--from",
+                "--at"
             ],
             "options": [
                 {
                     "conflicts": [
-                        "--from"
+                        "--from",
+                        "--at"
                     ],
                     "name": "--request",
                     "required": false,
@@ -14399,13 +14401,26 @@
                 },
                 {
                     "conflicts": [
-                        "--request"
+                        "--request",
+                        "--at"
                     ],
                     "name": "--from",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "unsigned32"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--request",
+                        "--from"
+                    ],
+                    "name": "--at",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
                     }
                 },
                 {
@@ -15556,7 +15571,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5ccc8a608ba1b8ea2f93675d9961f7ca67d43f369485ea207020afdbf2fccfa5",
+    "digest": "sha256:e1266490946780646eaf180351dabd27ba56647b771fb399ff523e06e8c50f1a",
     "envelopes": {
         "access": {
             "answer": "value",

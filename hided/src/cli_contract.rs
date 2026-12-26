@@ -4127,15 +4127,19 @@ pub const COMMANDS: &[Spec] = &[
         words: &["session", "read"],
         arguments: ID,
         repeats: None,
-        needs_one_of: &["--request", "--from"],
+        needs_one_of: &["--request", "--from", "--at"],
         options: &[
             Opt {
-                conflicts: &["--from"],
+                conflicts: &["--from", "--at"],
                 ..optional("--request", Unsigned32)
             },
             Opt {
-                conflicts: &["--request"],
+                conflicts: &["--request", "--at"],
                 ..optional("--from", Unsigned32)
+            },
+            Opt {
+                conflicts: &["--request", "--from"],
+                ..optional("--at", Unsigned)
             },
             optional("--events", Unsigned32),
             switch("--json"),
