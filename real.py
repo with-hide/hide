@@ -25,7 +25,7 @@ class Model(BaseHTTPRequestHandler):
     def say(self, value):
         data = json.dumps(value).encode(); self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data)
 threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 47331), Model).serve_forever, daemon=True).start()
-env = {**os.environ, "TERM": "xterm-256color"}
+env = {**os.environ, "TERM_SESSION_ID": "w1:p1", "TERM": "xterm-256color"}
 for name in ("CI", "GITHUB_ACTIONS", "WT_SESSION"): env.pop(name, None)
 places = [root / "bin", root / "hermes-agent/.hermes/bin", root / "hermes-agent/venv/Scripts", home / ".local/bin"]
 found = [str(p / n) for p in places for n in ("hermes.exe", "hermes.cmd", "hermes") if (p / n).exists()]; print("programs", found, flush=True)
@@ -69,7 +69,7 @@ if not WIN: print("front", os.tcgetpgrp(fd))
 conversation = next(iter(names.values()))["session_id"]
 # The chat process itself, which is what runs a plugin in the pane.
 served_tree = {served.pid} | {p.pid for p in served.children(recursive=True)}
-chats = [p for p in psutil.Process(shell).children(recursive=True) if p.pid not in served_tree and p.name().lower().startswith("python") and "chat" in p.cmdline()]
+chats = [p for p in psutil.Process(shell).children(recursive=True) if p.pid not in served_tree and "chat" in p.cmdline()]
 print("CHAT", [(p.pid, p.name()) for p in chats]); inside = chats[-1].pid
 bash = r"C:\Program Files\Git\bin\bash.exe" if WIN else "bash"
 code = subprocess.run([bash, "scripts/verify-cargo.sh", "nextest", "-p", "hide-host", "real_agent", "--run-ignored", "all", "--no-capture"],
