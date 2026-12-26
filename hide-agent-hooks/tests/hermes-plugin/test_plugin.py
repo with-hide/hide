@@ -707,11 +707,17 @@ class Limiting(Case):
         self.answer({"tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         self.plugin.running = self.module.RUNNING_LIMIT
         self.assertIsNone(self.tool("terminal", {"command": "ls"}))
-        self.assertIsNone(self.prompt())
+        self.assertIsNone(self.tool("terminal", {"command": "ls"}))
         self.assertEqual(self.calls(), [])
         self.plugin.running = 0
         self.assertIsNotNone(self.tool("terminal", {"command": "ls"}))
-        self.assertGreaterEqual(self.calls("tool")[0]["question"]["lost"], 2)
+        self.assertEqual(self.calls("tool")[0]["question"]["lost"], 2)
+        # Last, since a prompt's reports ask on threads of their own and would carry the count off.
+        self.plugin.running = self.module.RUNNING_LIMIT
+        self.assertIsNone(self.prompt())
+        self.assertEqual(self.calls("prompt"), [])
+        with self.plugin.lock:
+            self.plugin.running -= self.module.RUNNING_LIMIT
 
     def test_the_oldest_conversation_nothing_waits_for_is_forgotten_first(self):
         self.start(CONVERSATION_LIMIT=3)
