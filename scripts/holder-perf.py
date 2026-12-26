@@ -67,6 +67,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import holder_owned  # noqa: E402
+from agent_live_check.process_table import RusageV2  # noqa: E402
 
 ROWS, COLS = 40, 120
 ATTACH_MAX = 64
@@ -78,17 +79,6 @@ FLOOD = "od -An -tx1 -v /dev/urandom | head -c {bytes}; printf 'flood-%s\\n' don
 
 
 # --- the kernel's account of a process (macOS) ------------------------------
-
-class RusageV2(ctypes.Structure):
-    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("user", ctypes.c_uint64), ("system", ctypes.c_uint64),
-                ("pkg_idle_wkups", ctypes.c_uint64), ("interrupt_wkups", ctypes.c_uint64),
-                ("pageins", ctypes.c_uint64), ("wired", ctypes.c_uint64), ("resident", ctypes.c_uint64),
-                ("phys_footprint", ctypes.c_uint64), ("start", ctypes.c_uint64), ("exit", ctypes.c_uint64),
-                ("child_user", ctypes.c_uint64), ("child_system", ctypes.c_uint64),
-                ("child_pkg_idle_wkups", ctypes.c_uint64), ("child_interrupt_wkups", ctypes.c_uint64),
-                ("child_pageins", ctypes.c_uint64), ("child_elapsed", ctypes.c_uint64),
-                ("diskio_read", ctypes.c_uint64), ("diskio_written", ctypes.c_uint64)]
-
 
 class Timebase(ctypes.Structure):
     _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]

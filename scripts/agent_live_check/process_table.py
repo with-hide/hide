@@ -1,4 +1,4 @@
-"""Process identities and RSS, without subprocesses or inspecting argv.
+"""Process identities and memory, without subprocesses or inspecting argv.
 
 Darwin layouts follow sys/proc_info.h in the installed SDK. Linux uses proc(5).
 """
@@ -92,6 +92,7 @@ class Process:
     parent: int
     group: int
     birth: int
+    # Bytes: the physical footprint on macOS, the resident size on Linux; -1 unread.
     rss: int
     zombie: bool
     uid: int
@@ -118,11 +119,14 @@ class ShortBsdInfo(ctypes.Structure):
         "flags", "uid", "gid", "ruid", "rgid", "svuid", "svgid", "reserved")]
 
 
-class TaskInfo(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_uint64) for name in (
-        "virtual", "resident", "total_user", "total_system", "threads_user",
-        "threads_system")]
-    _fields_ += [("counts", ctypes.c_int32 * 12)]
+class RusageV2(ctypes.Structure):
+    """`rusage_info_v2` of <libproc.h>, read with `proc_pid_rusage(pid, 2, ...)`."""
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)]
+    _fields_ += [(name, ctypes.c_uint64) for name in (
+        "user", "system", "pkg_idle_wkups", "interrupt_wkups", "pageins", "wired",
+        "resident", "phys_footprint", "start", "exit", "child_user", "child_system",
+        "child_pkg_idle_wkups", "child_interrupt_wkups", "child_pageins",
+        "child_elapsed", "diskio_read", "diskio_written")]
 
 
 def snapshot(group: int | None = None) -> dict[int, Process]:
@@ -134,6 +138,7 @@ def snapshot(group: int | None = None) -> dict[int, Process]:
         library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int,
                                         ctypes.c_uint64, ctypes.c_void_p,
                                         ctypes.c_int]
+        library.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         pids = (ctypes.c_int * MAX_SYSTEM_PROCESSES)()
         ctypes.set_errno(0)
         count = (library.proc_listallpids(pids, ctypes.sizeof(pids)) if group is None
@@ -169,7 +174,7 @@ def snapshot(group: int | None = None) -> dict[int, Process]:
             return False
 
         for pid in pids[:count]:
-            info, task = BsdInfo(), TaskInfo()
+            info, usage = BsdInfo(), RusageV2()
             ctypes.set_errno(0)
             if library.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info)) != ctypes.sizeof(info):
                 error = ctypes.get_errno()
@@ -186,11 +191,15 @@ def snapshot(group: int | None = None) -> dict[int, Process]:
                 else:
                     result.unavailable.append({"pid": pid, "errno": error})
                 continue
-            read = library.proc_pidinfo(pid, 4, 0, ctypes.byref(task), ctypes.sizeof(task))
-            if read != ctypes.sizeof(task):
-                # A process can exit between the BSD and task reads. One
+            # The footprint, not the resident size: a page the process freed stays
+            # resident until macOS wants it back, so the resident size of a process
+            # that frees a lot reads memory nobody holds (with-hide/hide#4298).
+            # Only an ended process has none, and its read can still succeed.
+            measured = library.proc_pid_rusage(pid, 2, ctypes.byref(usage)) == 0 and usage.phys_footprint > 0
+            if not measured:
+                # A process can exit between the BSD and memory reads. One
                 # fresh kernel identity distinguishes that terminal state
-                # from an active process whose RSS cannot be measured.
+                # from an active process whose memory cannot be measured.
                 later = BsdInfo()
                 ctypes.set_errno(0)
                 refreshed = library.proc_pidinfo(pid, 3, 1, ctypes.byref(later), ctypes.sizeof(later))
@@ -225,7 +234,7 @@ def snapshot(group: int | None = None) -> dict[int, Process]:
                 continue
             result[pid] = Process(pid, info.ppid, info.pgid,
                                   info.sec * 1_000_000 + info.usec,
-                                  task.resident if read == ctypes.sizeof(task) else -1,
+                                  usage.phys_footprint if measured else -1,
                                   info.status == 5, info.uid, bool(info.flags & 2),
                                   8 if info.flags & 0x10 else 4,
                                   bytes(info.comm).decode("utf-8", errors="replace"))
