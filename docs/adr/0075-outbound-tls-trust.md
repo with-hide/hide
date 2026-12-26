@@ -38,6 +38,9 @@ A refused certificate is told apart from an unreachable network (`hide_tls::cert
 It is one code, `relay_certificate_untrusted`, wherever the relay's state is shown: the refusal of `hide phone pair` and `hide bot`, the `reason` of the phone relay's `retrying` state, and a paired machine's `reason`; a device kit's download says it in its sentence.
 Retries go on as for any lost link.
 
+A machine's node also looks once at each web server that starts in a project's folder, over HTTPS when the server speaks only that, to know whether it is a page (`hide-host/src/web_look.rs`).
+It dials that machine's own loopback address, sends no more than `GET /`, reads the headers alone, and accepts any certificate there, because a development server signs its own and nothing is trusted on the strength of the answer; no other connection may do so.
+
 There is no option to name a CA file: the system's store is where a company, or a person, says whom the computer trusts.
 
 ## Consequences

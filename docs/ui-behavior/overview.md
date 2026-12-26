@@ -7,7 +7,7 @@
 
 Web owner: `web/src/Overview.tsx` (the modal and the page, the title and the device switch), `web/src/MainScreen.tsx` (the tab row with its counts and controls, the unreachable device, the Home with no project, the side panel), `web/src/overviewTasks.ts` (a device's tasks as the record and the backlog read them), `web/src/OverviewRecord.tsx` (a session's record beside the tabs at Home), `web/src/BacklogTab.tsx` and `web/src/overviewBacklog.ts` (백로그), `web/src/ProjectsTab.tsx` and `web/src/overviewProjects.ts` (Projects), `web/src/QuickAdd.tsx` and `web/src/quickAddChoice.ts` (the quick add), `web/src/issueMarks.tsx` (an issue's glyph and labels), `web/src/IssueDialogs.tsx` and `web/src/issueStart.ts` (Start).
 Core owner: `hide-core/src/agent_state/tally/tasks.rs` (the tasks), `hide-core/src/runtime/backlog.rs` (the backlog's add, retry, undo and origin), `hide-core/src/runtime/disk_sweep.rs` (the Projects tab's disk), `hide-core/src/tasks.rs` and `hide-core/src/local_issues.rs` (issue sources).
-The Overview has six tabs in this order: Work, PR, Projects, Backlog, History and Usage (PRD overview-redesign; mission-170).
+The Overview has seven tabs in this order: Work, 모아보기, PR, Projects, Backlog, History and Usage (PRD overview-redesign; mission-170); [dashboard.md](dashboard.md) owns 모아보기.
 Work and the sidebar's 태스크 list share canonical agent facts; Work adds their explicit delegation and delivery relationships without replacing the sidebar.
 PR lists every open pull request of the scoped project(s), other people's included, replacing the removed sidebar PR tab.
 Projects opens a project home, Backlog combines source-qualified issues, and History searches retained operator requests.
@@ -17,18 +17,18 @@ The removed copied-conversation index and its raw transcript search remain retir
 
 The Overview opens from the sidebar's Overview row, the top row's Overview button or ⌘⇧O, initially on the device in front on the rail.
 An agent pane's `개요에서 보기` opens it instead on Work, whatever tab was last, on the device that pane runs on, with its session chosen on the map (PRD pane-open-in-overview B4).
-Work, PR, Projects, Backlog and History share the chosen device and optional canonical project scope; Usage always shows the core machine's global account usage.
+Work, 모아보기, PR, Projects, Backlog and History share the chosen device and optional canonical project scope; Usage always shows the core machine's global account usage.
 It opens on Work the first time and remembers the chosen tab for the current window.
 It opens as a centered modal over a mounted Workspace, as large as the window allows with the window inset (`--size-settings-sheet-window-inset`) clear on every side and at most `--size-overview-sheet-w` by `--size-overview-sheet-h`, preserving terminal geometry and output, and otherwise as a central page.
 Its head is the title `Overview` and the device switch: every connected device as its rail tile and name, a device that does not answer marked `연결 안 됨`, and every other device's tooltip carrying `내 차례 N` (B2).
 With This Mac alone there is no switch, since there is nothing to choose.
 Choosing a device changes only what the Overview shows; the rail, the sidebar and the Workspace in front stay, and a project chip that was set clears.
-The tab row shows Work, PR, Projects, Backlog, History and Usage, with counts derived from the same scoped records each view shows; a count is drawn only once the device has answered, so a device on its way or not answering shows the tabs' names alone.
-A device that does not answer, the core's `not_connected` among them, which the sidebar and the title row call `연결 안 됨`, dims the live Work, PR, Projects and Backlog tabs, and their body holds `<device>에서 응답이 없어요 · <언제부터>` and `다시 연결`; the age is the core's `unreachable_since_unix_ms`, and the diagnostic reason stays in the line's tooltip.
+The tab row shows Work, 모아보기, PR, Projects, Backlog, History and Usage, with counts derived from the same scoped records each view shows; a count is drawn only once the device has answered, so a device on its way or not answering shows the tabs' names alone.
+A device that does not answer, the core's `not_connected` among them, which the sidebar and the title row call `연결 안 됨`, dims the live Work, 모아보기, PR, Projects and Backlog tabs, and their body holds `<device>에서 응답이 없어요 · <언제부터>` and `다시 연결`; the age is the core's `unreachable_since_unix_ms`, and the diagnostic reason stays in the line's tooltip.
 A device on its way (no status from it yet, its projects being read, or this machine's terminal engine connecting) holds in those tabs' place only a spinner and what it waits for, never an empty map or list drawn from records nobody has read.
 History keeps searching the core's retained requests for that device and marks its disconnected state in the view.
 Usage stays available on a device that does not answer, because choosing a different device does not change the core machine that owns its ledger; on a device reached over SSH or WSL alone its tab is dimmed, saying it is the core machine's accounts and which tile shows it, and an Overview that stood on Usage shows Work there ([Device rail](devices.md#device-rail)).
-The project chip at the row's right filters the five device views; changing the device clears it.
+The project chip at the row's right filters the six device views; changing the device clears it.
 Usage replaces the project choice with one global account scope line naming the actual core machine.
 
 A backlog row or session record opens the Overview's detail surface, while a project row opens its project home.

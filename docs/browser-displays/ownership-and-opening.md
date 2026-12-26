@@ -20,6 +20,7 @@ The stamp is not saved; a relaunched page loads its address once when it is firs
 Each inventory row of a web page carries its address (`url`) and that stamp (`load`), so the desktop app can load a page that no slot on screen shows (PRD lane-desk-pair-view B32, D-37); an outside HTML file's row carries neither, since its path stays in the desktop app.
 The retained inventory also carries the authoritative `area_id`, so native control never guesses a page's area from the front Workspace.
 Only checkouts in the current connected catalog contribute to that inventory; a removed or disconnected checkout's saved layout grants no native page authority.
+A page the Overview's 모아보기 opens whole with no View of it is in the inventory too, in an area named `held` of its project's checkout, or of `hide:dashboard` for a page of no project, on no desk and in no list an agent reads; opening it as a View moves that same display onto the desk ([dashboard.md](../ui-behavior/dashboard.md#a-page-open-whole)).
 
 ## A device's network
 

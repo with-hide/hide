@@ -122,6 +122,7 @@ One row is one thing the screen names. A word in the last column is not used for
 | Speaking into a message box to fill it with text (`voice.*`) | dictate | 말로 쓰기 | 音声入力 | 语音输入 | 음성 입력 for the button, 받아쓰기 for the action, voice typing |
 | The speech model dictation downloads | speech model | 받아쓰기 모델 | 音声認識モデル | 语音识别模型 | Whisper in screen text, 음성 모델 |
 | Speaking with a bot: each pause sent, the answer read aloud (`voice.talk.*`) | talk mode | 대화모드 | 会話モード | 对话模式 | 음성 대화, 보이스 모드, voice mode |
+| The Overview's tab of every page (`gathered.*`; `dashboard` in code and on the command line) | Screens | 모아보기 | 画面まとめ | 页面集 | 대시보드, dashboard in screen text |
 | The engine's workspace | workspace | 작업공간 (the tab named `Workspace` keeps its name) | ワークスペース | 工作区 | 워크스페이스 |
 | Git worktree | worktree | 워크트리 | ワークツリー | 工作树 | worktree |
 | An agent started by another | child agent | 자식 에이전트 (count: 개) | 子エージェント | 子智能体 | 하위, 형제 as a heading |
