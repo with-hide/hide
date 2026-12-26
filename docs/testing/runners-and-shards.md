@@ -1,6 +1,6 @@
 # Runners by system and the shards of each lane
 
-- Code: `scripts/ci-plan.py`, `.github/workflows/rust.yml`, `scripts/prepare-ignored-tests.sh`, `scripts/tests/test_e2e_shard.py`, `desktop/playwright.config.ts`, `hided/tests/it/wsl_device.rs`, `hide-vt/build.rs`
+- Code: `scripts/ci-plan.py`, `.github/workflows/rust.yml`, `scripts/prepare-ignored-tests.sh`, `scripts/tests/test_e2e_shard.py`, `desktop/playwright.config.ts`, `web/e2e/unit-sequencer.ts`, `hided/tests/it/wsl_device.rs`, `hide-vt/build.rs`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Where the macOS runners went
@@ -85,7 +85,8 @@ The plan has no way for a pull request to ask for lanes by name, since every lan
 - `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds; beside them it runs every `gh` and `glab` command line through the oldest releases Hide supports ([lanes.md](lanes.md#the-oldest-gh-hide-supports)).
 - `web unit` runs the web and desktop unit suites in three shards, the desktop one in the first.
   One runner can be two to three times slower than another: over seven runs on 2026-12-26 the first of two shards took 265 to 477 s of its step's 600, and run 51976029692 was stopped there with no test failing.
-  No one file is the cause: about half the time is tests and the rest is each file reading its modules and its page, so a file count cut by a third is what shortens it.
+  No one file is the cause: about half the time is tests and the rest is each file reading its modules and its page, so fewer files a shard is what shortens it.
+  `web/e2e/unit-sequencer.ts` deals them by size, the largest left to the shard with the least so far, because vitest's own dealing, equal numbers by the hash of the path, put the three slowest in one shard: it took 319 to 341 s and the others 167 to 242 (run 51985578657).
   A fourth worker on the four processors is no way out: on one runner it saved at most 5 % and ran 16 tests of one file into failure (run 51981468575).
   The relay WebAssembly is built in a step of its own, since its 41 to 77 s are no part of the suite.
 

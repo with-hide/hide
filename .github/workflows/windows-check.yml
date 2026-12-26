@@ -279,8 +279,9 @@ jobs:
     runs-on: windows-latest
     # A runner can be two to three times slower than the next one, and the web
     # shell suite then reaches its step's 10-minute limit with no test failing
-    # (issue #3458 on one job, run 51976029692 on two). Vitest's own `--shard`
-    # deals its files over three jobs; the desktop app suite runs in the first.
+    # (issue #3458 on one job, run 51976029692 on two). Its files are dealt
+    # over three jobs by their size (`web/e2e/unit-sequencer.ts`); the desktop
+    # app suite runs in the first.
     # A higher limit alone would only move the wall.
     strategy:
       fail-fast: false
