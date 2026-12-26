@@ -125,11 +125,12 @@ const ASKED: &str = "SELECT q.meaning,q.provider||':'||q.session_id,q.at_ms,COAL
 FROM repeat_requests q LEFT JOIN session_sources ss ON ss.project_id=q.project_id AND ss.provider=q.provider AND ss.id=q.session_id \
 WHERE q.project_id=?1 AND q.procedure=0 ORDER BY q.at_ms,q.provider,q.session_id,q.event_offset";
 
-/// When each corrected card's current text was first written. What was asked
-/// for before it was asked of another text.
+/// When each corrected card's current text was first written, of the cards
+/// that said something else before it. What was asked for before then was
+/// asked of another text.
 const CORRECTED: &str = "SELECT i.id,(SELECT MIN(v.created_at_ms) FROM memory_revisions v WHERE v.item_id=i.id AND v.body=r.body) \
 FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
-WHERE i.project_id=?1 AND i.lifecycle='active' AND EXISTS(SELECT 1 FROM memory_revisions p WHERE p.item_id=i.id AND p.revision<r.revision AND p.body!=r.body)";
+WHERE i.project_id=?1 AND EXISTS(SELECT 1 FROM memory_revisions p WHERE p.item_id=i.id AND p.revision<(SELECT MIN(v.revision) FROM memory_revisions v WHERE v.item_id=i.id AND v.body=r.body))";
 
 /// The cards folded into another ([`super::merges`]), oldest merge first,
 /// with the one that stands for each.
@@ -190,14 +191,14 @@ pub(super) fn asked(
         };
         // A card is folded once, so the steps end; the bound is for a store
         // that says otherwise.
+        let mut since = corrected.get(&card).copied();
         for _ in 0..folded.len() {
-            match folded.get(&card) {
-                Some(kept) => card.clone_from(kept),
-                None => break,
-            }
+            let Some(kept) = folded.get(&card) else { break };
+            card.clone_from(kept);
+            since = since.max(corrected.get(&card).copied());
         }
-        if let Some(since) = corrected.get(&card) {
-            request.said.retain(|said| said.at >= Some(*since));
+        if since.is_some() {
+            request.said.retain(|said| said.at >= since);
         }
         let support = tally(&request.said);
         let more = asked

@@ -533,7 +533,19 @@ mod tests {
             .unwrap();
         let asked = reinforcement::asked(&store.connection, "p", &|| false).unwrap();
         assert!(asked.unwrap().is_empty());
-        let merge = lint;
+        // Nor of the card a corrected one is folded into.
+        let options = ApplyOptions {
+            merges: vec![Merge {
+                keep_id: id_of(&store, forked),
+                absorbed_ids: vec![id_of(&store, twice)],
+            }],
+            ..ApplyOptions::default()
+        };
+        let folded = said_again(&mut store, "fold2", "s10", lint, 1, &[], &options);
+        assert_eq!(folded.merged, [forked]);
+        let asked = reinforcement::asked(&store.connection, "p", &|| false).unwrap();
+        assert!(asked.unwrap().is_empty());
+        let (merge, twice) = (lint, morning);
         for (session, words) in [("n1", "x"), ("n2", "y"), ("n3", "z")] {
             let options = ApplyOptions {
                 repeats: vec![RepeatRequest {
