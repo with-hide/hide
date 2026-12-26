@@ -68,8 +68,8 @@ impl AnswerWaitEnd {
     }
 }
 
-/// The turn a bell opened whose hook was handed the letter after the prompt:
-/// its native session and the bell's digest.
+/// The turn a bell opened whose hooks bring the letter after its prompt: its
+/// native session and the bell's digest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BellTurn {
     pub session: String,
