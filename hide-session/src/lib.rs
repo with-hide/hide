@@ -2492,7 +2492,7 @@ mod tests {
                 "text": "<hook_prompt hook_run_id=\"stop:7:/home/me/.codex/hooks.json\">\nHide letter letter-1 from ci-lead (claude) [report]\nDone</hook_prompt>",
             }]},
         });
-        let parsed = parse_codex_events(&record.to_string());
+        let parsed = parse_codex_events(&format!("{record}\n"));
         assert_eq!(
             parsed
                 .events
