@@ -71,6 +71,7 @@ class Case(unittest.TestCase):
         spec.loader.exec_module(self.module)
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, PATIENCE)
+        self.module.REPORT_WAITS = (0.02, 0.02)
         for name, value in {"POLICY": os.path.join(FOLDER, "guardrails.json"), **constants}.items():
             setattr(self.module, name, value)
         made, plugin = [], self.module.Plugin
@@ -802,6 +803,23 @@ class Limiting(Case):
         self.assertEqual(self.plugin.running, 0)
         self.plugin.report(conversation, "turn", {"turn": "done"})
         self.wait("the turn", lambda: [call["question"]["turn"] for call in self.calls("turn")] == ["done"])
+
+    def test_a_report_no_helper_answered_is_told_again_and_a_newer_one_takes_its_place(self):
+        self.answer({"turn": {"said": "", "exit": 3}, "confirm": {"said": "", "exit": 3}})
+        self.module.REPORT_WAITS = (0.02,) * 200
+        conversation = self.plugin.conversation(ONE)
+        told = lambda operation, word: [call["question"][word] for call in self.calls(operation)]
+        self.plugin.report(conversation, "turn", {"turn": "working"})
+        self.wait("the second try", lambda: told("turn", "turn")[:2] == ["working", "working"])
+        self.plugin.report(conversation, "turn", {"turn": "done"})
+        self.plugin.report(conversation, "confirm", {"letters": ["l1"]})
+        self.wait("the turn's end", lambda: "done" in told("turn", "turn"))
+        self.plugin.report(conversation, "confirm", {"letters": ["l2"]})
+        self.answer({"turn": {"pane": "w1:p1"}, "confirm": {"pane": "w1:p1", "confirmed": ["l1", "l2"]}})
+        self.wait("both letters", lambda: list(conversation.confirmed) == ["l1", "l2"])
+        self.wait("the end of the reports", lambda: not conversation.reporting)
+        self.assertNotIn("working", told("turn", "turn")[told("turn", "turn").index("done") :])
+        self.assertEqual(sorted(told("confirm", "letters")[-1]), ["l1", "l2"])
 
 
 class Failing(Case):

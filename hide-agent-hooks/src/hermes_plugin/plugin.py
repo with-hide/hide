@@ -37,6 +37,8 @@ TOOL_BUDGET = 2.5
 LETTERS_BUDGET = 1.5
 START_BUDGET = 8.0
 REPORT_BUDGET = 2.0
+# How long a report no helper answered waits before it is told again, each time; past the last it is given up.
+REPORT_WAITS = (0.5, 2.0, 5.0, 10.0)
 # How often a client looks whether it shows another conversation: well inside the waits below.
 LOOK_EVERY = 0.25
 # While Hide does not take what a pane shows, as when it is not running, the wait doubles up to this.
@@ -819,6 +821,9 @@ class Plugin:
             raise
 
     def send(self, conversation):
+        """A report no helper answered is told again: a turn's end is told once, and a pane that missed it reads at
+        work until the next turn."""
+        failed = 0
         while True:
             with conversation.lock:
                 if not conversation.reports:
@@ -826,6 +831,19 @@ class Plugin:
                     return
                 operation, question = conversation.reports.popitem(last=False)
             answer = self.ask(operation, conversation, question, REPORT_BUDGET)
+            if answer is None and failed < len(REPORT_WAITS) and present():
+                with conversation.lock:
+                    # What was reported meanwhile is newer.
+                    newer = conversation.reports.get(operation)
+                    if operation == "confirm" and newer is not None:
+                        question = {"letters": question["letters"] + newer["letters"]}
+                    if operation == "confirm" or newer is None:
+                        conversation.reports[operation] = question
+                    conversation.reports.move_to_end(operation, last=False)
+                time.sleep(REPORT_WAITS[failed])
+                failed += 1
+                continue
+            failed = 0
             if operation == "confirm" and answer is not None:
                 with conversation.lock:
                     # Only a confirmation Hide answered counts: a letter it did not take comes again.
