@@ -91,8 +91,8 @@ struct Input {
     /// Helper calls the script skipped at its cap or gave up on since its last
     /// call: recorded here, since the script has no log of its own.
     lost: u32,
-    /// The version of the script that asks; Pi's and omp's extension sends it,
-    /// and one this build does not write is answered with nothing (B13).
+    /// The version of the script that asks; one the helper cannot answer
+    /// ([`Agent::answers`]) gets nothing (B13).
     version: Option<u32>,
     /// The script only guards this session: it runs outside a pane Hide manages, or
     /// is an agent started in another agent's shell, which a pane variable
@@ -136,13 +136,23 @@ impl Agent {
         self.adapter.id
     }
 
-    /// Whether `version` is the script this build writes.
-    fn current(&self, version: Option<u32>) -> bool {
-        version
-            == Some(match self.dialect {
-                PluginDialect::Pi | PluginDialect::Omp => hide_agent_hooks::pi_extension::VERSION,
-                PluginDialect::Hermes => hide_agent_hooks::hermes_plugin::VERSION,
-            })
+    /// Whether the agent's conversations share one background process, so its
+    /// script runs in no pane.
+    fn shares_a_process(&self) -> bool {
+        self.adapter.definition.shared.is_some()
+    }
+
+    /// Whether a script of `version` is answered: the one this build writes,
+    /// or an older one an agent loaded before an update of Hide and still
+    /// runs. A newer build's is not, whose words this one does not know.
+    fn answers(&self, version: Option<u32>) -> bool {
+        let script = self.script();
+        version.is_some_and(|version| (script.oldest_answered..=script.version).contains(&version))
+    }
+
+    /// The script this build writes for the agent.
+    fn script(&self) -> &'static hide_agent_hooks::plugin::PluginFile {
+        hide_agent_hooks::plugin::of(self.dialect).entry()
     }
 
     /// The session Memory, the core and the plan record know: Pi's and omp's
@@ -199,8 +209,11 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
         answer(&usage(&home, source.format(), input.calls));
         return;
     }
-    if !agent.current(input.version) {
+    if !agent.answers(input.version) {
         if operation == Some("turn") {
+            if agent.shares_a_process() {
+                placed(&home, started + LETTERS_BUDGET);
+            }
             untold(&home, agent, &input, started);
         }
         answer(&json!({}));
@@ -209,10 +222,7 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
     // Outside every pane but the guards, which hold in any session of a
     // guarded project.
     let shown = agent
-        .adapter
-        .definition
-        .shared
-        .is_some()
+        .shares_a_process()
         .then(|| placed(&home, started + LETTERS_BUDGET));
     if shown == Some(None) && operation != Some("tool") {
         answer(&json!({ "pane": null }));
@@ -505,7 +515,13 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     }
     // The guardrails hold in any session of a guarded project, a pane or not
     // (PRD agent-guardrails B22); the guards after them only in one.
-    if let Some(reason) = guardrails::refusal_for(home, runtime, pane.as_deref(), call) {
+    if let Some(mut reason) = guardrails::refusal_for(home, runtime, pane.as_deref(), call) {
+        let unnamed = call().is_some_and(|call| call.action == guardrails::Action::UnreadWrite);
+        if unnamed && input.version < Some(agent.script().version) {
+            reason.push_str(
+                " This agent runs the script of an earlier Hide, which may hand on fewer names than today's: the operator can start the agent again.",
+            );
+        }
         return json!({ "deny": reason });
     }
     // The pane's plan record: a plan waiting for review, a mission's scope
@@ -647,9 +663,10 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
     json!({ "reported": outcome.is_ok() })
 }
 
-/// A turn from a script this build no longer writes, which still runs in an
-/// agent an update found open: none of its turns is taken, so nothing says
-/// any more when its prompt is covered, and the core stops ringing the pane.
+/// A turn from a script the helper cannot answer, which still runs in an agent
+/// an update found open: none of its turns is taken, so nothing says any more
+/// when its prompt is covered, and the core stops ringing the pane. It is kept
+/// as the hook's failure, which Settings and `doctor` show.
 fn untold(home: &Path, agent: &Agent, input: &Input, started: Instant) {
     let Some(pane) = pane().filter(|_| !input.guard_only) else {
         return;
@@ -672,8 +689,14 @@ fn untold(home: &Path, agent: &Agent, input: &Input, started: Instant) {
         },
         started + report::REPORT_TIMEOUT,
     );
-    let outcome = report::outcome(Ok(()), outcome);
-    report::record_and_say(home, &pane, agent.runtime(), "older script", &outcome);
+    let unanswered = format!(
+        "the agent runs a script of another Hide (version {}), which this one does not answer; start the agent again",
+        input
+            .version
+            .map_or_else(|| "none".to_owned(), |version| version.to_string())
+    );
+    let outcome = report::outcome(Err(unanswered), outcome);
+    report::record_and_say(home, &pane, agent.runtime(), "turn", &outcome);
 }
 
 /// The session the pane's agent started or was switched to, reported as a
@@ -752,11 +775,11 @@ fn reporter<'a>(agent: &Agent, input: &'a Input) -> counters::Reporter<'a> {
 mod tests {
     use super::*;
 
-    /// An agent as the next one with a script comes: one more row, whose
-    /// calls are read as its `guard` says and whose conversations share a
-    /// process as its definition says.
+    /// An agent as the next one with a script comes: one more row. Its `hook`
+    /// and its `guard` are two agents', so neither can be taken for the other.
     static NEXT: AgentAdapter = AgentAdapter {
         id: "next-agent",
+        hook: hide_agent_adapter::AgentId::Pi.adapter().hook,
         ..*hide_agent_adapter::AgentId::Hermes.adapter()
     };
 
@@ -766,7 +789,9 @@ mod tests {
         let agent = Agent::among(declared().chain([&NEXT]))
             .find(|agent| agent.runtime() == "next-agent")
             .expect("the row is the agent's whole entry");
-        assert!(agent.adapter.definition.shared.is_some());
+        // The script is the one its `hook` names, not its `guard`'s.
+        assert!(agent.answers(Some(hide_agent_hooks::pi_extension::VERSION)));
+        assert!(!agent.answers(Some(hide_agent_hooks::hermes_plugin::VERSION)));
 
         let folder = tempfile::tempdir().unwrap();
         let root = hide_platform::fs::identity::canonical(folder.path()).unwrap();
@@ -783,7 +808,7 @@ mod tests {
             json!({ "version": 1, "projects": [{ "root": project, "rules": rules }] }).to_string(),
         )
         .unwrap();
-        // A tool only the dialect the row names judges.
+        // A tool only the dialect its `guard` names judges.
         let spoken = |name: &str| {
             let call = Input {
                 tool: Some("text_to_speech".to_owned()),

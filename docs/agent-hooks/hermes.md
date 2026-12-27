@@ -12,6 +12,7 @@ The kit offers Hermes nowhere yet: its row stands outside `ADAPTERS` until Hide 
 
 - `$HERMES_HOME/plugins/hide/__init__.py`, the module, which needs nothing Hermes does not ship, and `plugin.yaml` beside it, the manifest Hermes loads it by.
   Both carry the owned script file's first line (`# hide-hermes-plugin@<version> sha256=<hash of the rest>`) and are written, judged and removed by the code Pi's and omp's extension is ([Pi and omp: Hide's extension](pi-omp.md)).
+  A background process kept running through an update of Hide goes on with the plugin it loaded, which the helper still answers ([An agent kept open through an update](pi-omp.md#an-agent-kept-open-through-an-update)).
 - One name, `hide`, in the `plugins.enabled` list of `$HERMES_HOME/config.yaml`, which is what turns a user's plugin on.
   A second installation of Hide has a folder and a name of its own (`hide-<mark>`), as it has a file of its own for every agent.
 

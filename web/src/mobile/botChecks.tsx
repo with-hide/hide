@@ -4,17 +4,16 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { answeredIn } from "../answeredHere";
-import { checkQuote, checkThread, checkWords, type Check } from "../checks";
+import { checkItem, checkQuote, checkThread, checkWords, type Check } from "../checks";
 import { AnsweredHereMessages } from "../components/desk/answered-here";
 import { useChecksTray, type CheckAnswer, type CheckPresses } from "../components/desk/checks-tray";
-import { deskAskItem } from "../ownAsks";
 import { useInterfaceTranslation } from "../i18n/translator";
 import type { DeskAgent } from "../snapshot";
 import { botRefusalText, focusBotBox } from "./BotBox";
 import { answerBot, boxKey, continueFromPhone, foldAsks, retryFromPhone, talkMoreFromPhone } from "./botThreads";
 import { pressAutomation } from "./connection";
 import type { PhoneAutomation, PhoneBot } from "./protocol";
-import { openMission, openThread, patch, setBotDraft, usePhone } from "./store";
+import { openMission, openThread, setBotDraft, usePhone } from "./store";
 import { foldOverBox, useOverBoxFold } from "./viewport";
 
 const NO_AUTOMATIONS: readonly PhoneAutomation[] = [];
@@ -80,9 +79,7 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
     },
     onOpen: (check) => {
       const thread = checkThread(check);
-      const item = deskAskItem(check.id);
-      if (thread === conversation && item !== null) patch({ talkSeek: { thread: conversation!, item, press: Date.now() } });
-      else if (thread !== null) openThread(bot.id, thread);
+      if (thread !== null) openThread(bot.id, thread, checkItem(check) ?? undefined);
     },
     onMission: openMission,
     onRetry: async (check) => {

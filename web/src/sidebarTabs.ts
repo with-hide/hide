@@ -17,6 +17,11 @@ function namedOnStrip(tab: Tab): boolean {
   return tab.id !== null && tab.sidebar !== undefined && tab.sidebar.named_by_operator && !tab.delegated;
 }
 
+/** Whether the tab's session is pinned, and so drawn under the project's row instead (`sidebarRows`): its tab, left with no row, draws no line of its own. */
+function pinnedAway(tab: Tab, agents: readonly AgentRow[]): boolean {
+  return tab.panes.some((pane) => agents.some((agent) => agent.pane_id === pane.id && agent.pinned_at_unix_ms != null));
+}
+
 /** Keep complete lineage subtrees with their root, ordered by the actual tabs; a named tab with no agent keeps its segment, empty. */
 export function sidebarTabGroups(checkout: Checkout, device: string, rows: readonly BoardRow[], agents: readonly AgentRow[]): SidebarTabGroup[] {
   const agentPanes = new Set(agents.filter((agent) => agent.device_id === undefined || agent.device_id === device).map((agent) => agent.pane_id));
@@ -33,7 +38,7 @@ export function sidebarTabGroups(checkout: Checkout, device: string, rows: reado
     // An automation run's tab, with its agent, is reached from the automation screen and Needs You, never the project's tree.
     if (tab?.automation) return [];
     const members = byTab.get(tab) ?? [];
-    if (!members.length && !(tab !== null && namedOnStrip(tab))) return [];
+    if (!members.length && !(tab !== null && namedOnStrip(tab) && !pinnedAway(tab, agents))) return [];
     const count = tab ? new Set(tab.panes.filter((pane) => agentPanes.has(pane.id)).map((pane) => pane.id)).size : 0;
     const glyph = tab !== null && tab.id !== null && tab.sidebar !== undefined;
     // A tab with agents is told by its agents and the guide that gathers them; only a tab with none says its name, since nothing else shows it.
@@ -69,7 +74,7 @@ function loneBareTab(checkout: Checkout): string | null {
 }
 
 /** Keep each lineage subtree in its root tab's collection, including hidden delegated tabs. */
-export function sidebarNamedGroups(checkout: Checkout, segments: readonly SidebarTabGroup[]): SidebarCollection[] {
+export function sidebarNamedGroups(checkout: Checkout, segments: readonly SidebarTabGroup[], agents: readonly AgentRow[] = []): SidebarCollection[] {
   const collections = checkout.agent_groups;
   if (!collections) return [];
   const bare = loneBareTab(checkout);
@@ -80,7 +85,7 @@ export function sidebarNamedGroups(checkout: Checkout, segments: readonly Sideba
       const existing = segments.find((segment) => segment.tab?.id === id);
       if (existing) return [existing];
       const tab = checkout.tabs.find((tab) => tab.id === id && !tab.delegated && !tab.automation);
-      return tab && !(group.id === null && tab.id === bare) ? [{ tab, rows: [], count: 0, glyph: true, line: true }] : [];
+      return tab && !(group.id === null && tab.id === bare) && !pinnedAway(tab, agents) ? [{ tab, rows: [], count: 0, glyph: true, line: true }] : [];
     });
     if (group.id === null) selected.push(...segments.filter((segment) => segment.tab === null || (!collections.groups.some((candidate) => candidate.tabs.includes(segment.tab!.id!)) && !owned.has(segment.tab!.id!))));
     return { group, segments: selected, drafts: group.tabs.filter((id) => collections.drafts.includes(id)) };

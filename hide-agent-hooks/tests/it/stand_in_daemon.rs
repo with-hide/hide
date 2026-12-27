@@ -119,6 +119,12 @@ impl StandInDaemon {
         .unwrap();
     }
 
+    /// The state folder this service answers for.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn state(&self) -> &Path {
+        &self.state
+    }
+
     /// Points `command`'s hook at this service.
     pub fn route<'a>(&self, command: &'a mut Command) -> &'a mut Command {
         command.env("HIDE_STATE_DIR", &self.state)

@@ -31,6 +31,7 @@ import { HumanTurnDone, HumanTurnLine } from "./human-turn";
 import { LookChip } from "./linked-view";
 import type { Actions } from "../actions";
 import { PairMark } from "./pair-mark";
+import { PinMark } from "./pin-mark";
 import { markedPairs } from "../pairView";
 import { workspaceViewOf } from "../workspace";
 import { RowDevice, RowPlace, SessionRowBody } from "./session-row";
@@ -100,7 +101,8 @@ export type SidebarTreeSlot = {
  * tool or automation that owns it, then its chips: the branch when a delegated row's checkout differs from its
  * parent's, the device, the View to look at. In a drawn tree (`tree`) the rails and the
  * chevrons stand left of the marks, a root's on its tab's guide, and the rows above say the project, so
- * Projects passes no `place`. A Needs You row (`ask`) has no PR icon and no mission chip.
+ * Projects passes no `place`; a pinned session's row (`pin`) stands outside its checkout, so it wears the pin and names that
+ * checkout beside the title. A Needs You row (`ask`) has no PR icon and no mission chip.
  *
  * Nothing here grows or moves on hover, focus, selection or an open menu:
  * those change a fill, a ring and the chevron's opacity only. The title is
@@ -114,6 +116,7 @@ export function SidebarAgentRow({
   place,
   depth,
   tree = null,
+  pin = null,
   ask = false,
   remote = null,
   selected,
@@ -135,6 +138,8 @@ export function SidebarAgentRow({
   depth: number;
   /** Set where the row is drawn in a tree with its rails and chevron. */
   tree?: SidebarTreeSlot | null;
+  /** Set where the row stands under its project's row because its session is pinned: the checkout it works in, null in a plain folder. */
+  pin?: { checkout: string | null } | null;
   /** A Needs You row: its second line is the ask, with no PR or descendant mark (B2). */
   ask?: boolean;
   /** A child on another device than its parent: that device's name and whether it can be reached (B14). */
@@ -206,7 +211,7 @@ export function SidebarAgentRow({
   const title = device ? `${agent.identity_label} · ${device}` : agent.identity_label;
   // Only a root in the project tree draws a resolved row (it carries `tree`); the raised lists leave it out and a child keeps its own look.
   const resting = tree && depth === 0 && agent.resolved;
-  const hint = [beside ? t("desk.room.besideHint") : null, resting ? t("sidebar.resolvedHint", { label: title }) : title, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, offline ?? markWords(t, agent), offline ? null : rowSentence(t, agent), waiting, place ?? origin].filter(Boolean).join("\n");
+  const hint = [beside ? t("desk.room.besideHint") : null, resting ? t("sidebar.resolvedHint", { label: title }) : title, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, offline ?? markWords(t, agent), offline ? null : rowSentence(t, agent), waiting, pin?.checkout, place ?? origin].filter(Boolean).join("\n");
   // The hint reads as a card: the title, one muted line of what and how it stands, the summary cut at three lines, and the place.
   // A row's second line is only its question or its result, so what it works on or waits for is said here.
   const sentence = offline ? null : rowSentence(t, agent);
@@ -219,6 +224,7 @@ export function SidebarAgentRow({
       {sentence ? <span className="text-muted-foreground">{sentence}</span> : null}
       {waiting ? <span className="text-muted-foreground">{waiting}</span> : null}
       {agent.record_summary ? <span className="line-clamp-3 text-muted-foreground">{agent.record_summary}</span> : null}
+      {pin?.checkout ? <span className="text-micro text-subtle-foreground">{pin.checkout}</span> : null}
       {place ? <span className="text-micro text-subtle-foreground">{place}</span> : null}
     </span>
   );
@@ -293,7 +299,7 @@ export function SidebarAgentRow({
           ref={main}
           type="button"
           disabled={unreachable}
-          aria-label={[paired ? t("panes.pair.mark") : null, offline ? [agent.identity_label, remote?.label, agentWithProfile(t, agent), offline].filter(Boolean).join(", ") : rowAccessibleName(t, agent, device ?? remote?.label ?? null), forkLabel(t, agent), starred(agent) ? t("taskLens.revisit.starred") : null, closing ? t("agents.closingName") : null, place, waiting].filter(Boolean).join(", ")}
+          aria-label={[paired ? t("panes.pair.mark") : null, offline ? [agent.identity_label, remote?.label, agentWithProfile(t, agent), offline].filter(Boolean).join(", ") : rowAccessibleName(t, agent, device ?? remote?.label ?? null), forkLabel(t, agent), starred(agent) ? t("taskLens.revisit.starred") : null, pin ? t("overview.pinned") : null, pin?.checkout, closing ? t("agents.closingName") : null, place, waiting].filter(Boolean).join(", ")}
           aria-current={selected || beside ? "true" : undefined}
           data-desk-beside={beside ? "true" : undefined}
           aria-expanded={tree && tree.open !== null && !tree.popover ? tree.open : undefined}
@@ -322,10 +328,11 @@ export function SidebarAgentRow({
           {rename.renaming && session ? (
             <SessionNameField session={session} name={agent.identity_label} onRename={menu.rename} onDone={rename.end} />
           ) : (
-            <AgentRecordTitle agent={agent} className={cn("pointer-events-none", titleTone)} />
+            <AgentRecordTitle agent={agent} className={cn("pointer-events-none", titleTone)} beside={pin?.checkout ? <span className="flex min-w-0 text-caption"><RowPlace data-agent-checkout={pin.checkout}>{pin.checkout}</RowPlace></span> : null} />
           )}
           <AgentForkMark agent={agent} />
           {starred(agent) ? <RevisitStar /> : null}
+          {pin ? <PinMark className="pointer-events-none shrink-0" data-agent-pin={agent.pane_id} /> : null}
           {closing ? (
             <span aria-hidden="true" className="pointer-events-none shrink-0 text-caption text-muted-foreground" data-agent-closing="true">
               {closingProgress ? t("agents.closingProgress", { progress: closingProgress }) : t("agents.closing")}
