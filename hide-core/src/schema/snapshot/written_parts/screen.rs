@@ -249,6 +249,7 @@ fn ui_state_snapshot() -> UiStateSnapshot {
     UiStateSnapshot {
         resolved_sessions: BTreeMap::from([(text("resolved_sessions"), resolution())]),
         revisit_sessions: BTreeMap::from([(text("revisit_sessions"), revisit_mark())]),
+        pinned_sessions: BTreeMap::from([(text("pinned_sessions"), 1)]),
         stray_dismissals: Default::default(),
         session_resolution_inputs: BTreeMap::from([(text("session_resolution_inputs"), 1)]),
         session_collapsed_checkout_ids: vec![text("session_collapsed_checkout_ids")],

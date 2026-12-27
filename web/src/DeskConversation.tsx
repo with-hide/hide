@@ -27,7 +27,7 @@ import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
 import { answeredIn } from "./answeredHere";
-import { checkQuote, checkThread, checkWords, type Check } from "./checks";
+import { checkItem, checkQuote, checkThread, checkWords, type Check } from "./checks";
 import { newestCards, replyCards } from "./autoCard";
 import { AutomationForm } from "./AutomationForm";
 import type { DraftValues } from "./automationDraft";
@@ -37,7 +37,6 @@ import { AnsweredHereMessages } from "./components/desk/answered-here";
 import { useChecksTray, type CheckAnswer, type CheckPresses } from "./components/desk/checks-tray";
 import { MissionCheckCard } from "./components/desk/thread-mission";
 import { talkMore } from "./components/desk/bot-talk";
-import { deskAskItem } from "./ownAsks";
 import { AutomationDialog, botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
 import { draftAddCall } from "./automationDraft";
 import { callDeskThreads } from "./deskThreadCall";
@@ -222,7 +221,7 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
     onOpen: (check) => {
       if (check.what.kind === "automation_stopped" && checkThread(check) === null) return actions.openAutomation(check.what.id, null, "bot");
       const thread = checkThread(check);
-      const item = thread === conversation ? deskAskItem(check.id) : null;
+      const item = checkItem(check);
       if (thread !== null) actions.openDeskThread(thread, botId, item === null ? {} : { item, exact: true });
     },
     onSession: (pane) => room.pane(pane, { answer: true }),
