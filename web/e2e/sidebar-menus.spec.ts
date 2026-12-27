@@ -350,6 +350,10 @@ test("the agent row's Pin keeps its session under the project row, in pin order,
     await expect(pinned).toBeVisible();
     await expect(pinned).toContainText("사이드바 메뉴 구현");
     await expect(agentRow).toHaveCount(1);
+    // It wears the pin and names the checkout it left, to the eye and in the row's accessible name.
+    await expect(pinned.locator("[data-agent-pin]")).toBeVisible();
+    await expect(pinned.locator("[data-agent-checkout]")).toHaveText(BRANCH);
+    await expect(pinned.locator("[data-agent-open]")).toHaveAccessibleName(new RegExp(`Pinned, ${BRANCH}`));
     await screenshot(page, "sidebar-pinned-session-dark");
     // The project folded still shows its pinned session.
     await project.locator("[data-project-toggle]").click();

@@ -122,6 +122,9 @@ describe("sidebarRows", () => {
     expect(panes(drawn.pinned)).toEqual(["other:0", "lead:0", "child:1"]);
     expect(panes(drawn.checkouts.get("main"))).toEqual(["worker:0"]);
     expect(panes(drawn.checkouts.get("wt"))).toEqual(["beside:0"]);
+    // Each pinned root says which checkout it left; a plain folder has none to name.
+    expect(drawn.pinned.map(({ pinned }) => pinned)).toEqual([{ checkout: "wt" }, { checkout: "main" }, undefined]);
+    expect(sidebarRows({ is_git: false, checkouts: checkouts.slice(0, 1) } as unknown as Workspace, agents).pinned[0]!.pinned).toEqual({ checkout: null });
   });
 
   it("leaves them in their checkouts where the project draws no row, every checkout waiting under 정리할 것", () => {

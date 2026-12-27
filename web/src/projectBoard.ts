@@ -9,6 +9,7 @@ import { formatDateTime } from "./i18n/format";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { pullLabel } from "./codeHost";
 import { settled } from "./prMark";
+import { drawsProjectRow, folderCheckout } from "./projects";
 import type { AgentRow, Checkout, PrState, PullRequest, Workspace } from "./snapshot";
 
 /** A checkout's stage: Git decides it, so a checkout is never in the backlog. */
@@ -26,6 +27,8 @@ export type BoardRow = {
   agent: AgentRow;
   /** 0 for a root, one more per delegation step. */
   depth: number;
+  /** Set on a root drawn under its project's row because it is pinned (`sidebarRows`): the checkout it left, by the name its row wears, or null in a plain folder, which has none. */
+  pinned?: { checkout: string | null };
 };
 
 /**
@@ -69,26 +72,29 @@ export function checkoutAgentRows(workspace: Workspace, agents: AgentRow[], cont
 /**
  * What the Projects sidebar draws of `workspace`, each session once: `pinned`, the sessions the operator pinned (issue 3587) under
  * the project's own row in the order they were pinned, which no activity moves, and `checkouts`, every other session under its
- * checkout. A root takes its opened children with it. A project whose every checkout waits under 정리할 것 draws no row to hold
- * pins, so its pinned sessions stay in their checkouts.
+ * checkout. A root takes its opened children with it. A project that draws no row (`drawsProjectRow`) has none to hold pins, so
+ * its pinned sessions stay in their checkouts.
  */
 export function sidebarRows(workspace: Workspace, agents: AgentRow[]): { pinned: BoardRow[]; checkouts: Map<string, BoardRow[]> } {
   const checkouts = checkoutAgentRows(workspace, agents, "sidebar");
-  if (workspace.checkouts.every((checkout) => workspace.session_folds?.cleanup.includes(checkout.id))) return { pinned: [], checkouts };
+  if (!drawsProjectRow(workspace)) return { pinned: [], checkouts };
+  const folder = folderCheckout(workspace) !== null;
   const trees = new Map<string, { at: number; rows: BoardRow[] }>();
-  for (const [id, rows] of checkouts) {
+  for (const checkout of workspace.checkouts) {
     const kept: BoardRow[] = [];
     let into = kept;
-    for (const row of rows) {
-      if (row.depth === 0) {
-        const at = row.agent.pinned_at_unix_ms;
-        into = at == null ? kept : [];
+    for (const row of checkouts.get(checkout.id)!) {
+      const at = row.depth === 0 ? row.agent.pinned_at_unix_ms : undefined;
+      if (at != null) {
+        into = [{ ...row, pinned: { checkout: folder ? null : checkout.branch ?? checkout.label } }];
         // A pane two checkouts list is drawn where the first lists it.
-        if (at != null && !trees.has(row.agent.pane_id)) trees.set(row.agent.pane_id, { at, rows: into });
+        if (!trees.has(row.agent.pane_id)) trees.set(row.agent.pane_id, { at, rows: into });
+        continue;
       }
+      if (row.depth === 0) into = kept;
       into.push(row);
     }
-    checkouts.set(id, kept);
+    checkouts.set(checkout.id, kept);
   }
   return { pinned: [...trees.values()].sort((left, right) => left.at - right.at).flatMap(({ rows }) => rows), checkouts };
 }

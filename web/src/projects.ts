@@ -153,6 +153,12 @@ export function folderCheckout(workspace: Workspace): Checkout | null {
   return !workspace.is_git && workspace.checkouts.length === 1 ? (workspace.checkouts[0] ?? null) : null;
 }
 
+/** Whether the project draws a row of its own in the 프로젝트 list: not while every checkout of it waits under 정리할 것. */
+export function drawsProjectRow(workspace: Workspace): boolean {
+  const cleanup = workspace.session_folds?.cleanup ?? [];
+  return workspace.checkouts.length === 0 || workspace.checkouts.some((checkout) => !cleanup.includes(checkout.id));
+}
+
 /**
  * The pull request a checkout's row speaks for: a stale refresh keeps the
  * last known one (its glyph muted), an unavailable answer that is not stale

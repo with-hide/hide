@@ -6,7 +6,7 @@ import { hostLook, hostRepository, projectHost, pullHost, pullLabel } from "./co
 import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "./i18n/client";
-import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { automationNames, drawnInTree, hideAiCheckoutOf, originLine } from "./hideAiOrigin";
 import type { Actions } from "./actions";
@@ -21,6 +21,7 @@ import { adjacentSidebarSection, canHideSidebarSection, moveSidebarSection, visi
 import { deskOn } from "./desk";
 import { Hint } from "./components/ui/tooltip";
 import { CHECKOUT_KIND_ICON } from "./components/checkout-icon";
+import { PinMark } from "./components/pin-mark";
 import { PrMark } from "./components/pr-mark";
 import { PR_LOOK, rowPulls } from "./prMark";
 import { CheckoutCardHint, pullRequestOpenExternal } from "./components/pr-card";
@@ -57,6 +58,7 @@ import {
   checkoutNameParts,
   checkoutPresentation,
   checkoutRowExpansion,
+  drawsProjectRow,
   projectExpanded,
   projectRowExpansion,
   projectCheckout,
@@ -809,13 +811,14 @@ function openRowPullRequest(actions: Actions, pane: string, pull: SessionPull, e
 
 /**
  * The sessions the operator pinned in a project (issue 3587), right under its row and ahead of its checkouts, open or folded: each
- * drawn as its checkout's tree would, its opened children under it.
+ * drawn as its checkout's tree would, its opened children under it, with the pin and its checkout's name. `inset` and `fold` are
+ * the columns of its mark and its chevron, as `AgentTreeRows` takes them.
  */
-function PinnedSessionRows({ workspace, rows, inset, context }: { workspace: Workspace; rows: BoardRow[]; inset: string; context: ListContext }) {
+function PinnedSessionRows({ workspace, rows, inset, fold, context }: { workspace: Workspace; rows: BoardRow[]; inset: string; fold: string; context: ListContext }) {
   if (rows.length === 0) return null;
   return (
     <div data-pinned-sessions={workspace.id} className="isolate mb-xxs">
-      <AgentTreeRows checkoutId={pinnedPlace(workspace)} deviceId={workspace.device_id} agentRows={rows} inset={inset} fold={guideCenter(PROJECT_COLUMN, "var(--size-checkout-icon)")} context={context} />
+      <AgentTreeRows checkoutId={pinnedPlace(workspace)} deviceId={workspace.device_id} agentRows={rows} inset={inset} fold={fold} context={context} />
     </div>
   );
 }
@@ -867,6 +870,13 @@ const RaisedRow = memo(function RaisedRow({ agent, actions, ...drawn }: Pick<Com
 const PROJECT_NAME_COLUMN = `calc(${PROJECT_COLUMN} + var(--size-checkout-icon) + var(--spacing-sm))`;
 /** Where a checkout's name, its line two and its agents' marks start. */
 const CHECKOUT_NAME_COLUMN = `calc(${PROJECT_COLUMN} + var(--size-checkout-icon) + var(--spacing-xs))`;
+/**
+ * Where a pinned session's mark stands in a project with checkouts: on the
+ * center of its checkouts' glyphs, whose list stands one step in (`pl-sm`) and
+ * whose 12 glyph sits in a 14 box. Its chevron stands right before it.
+ */
+const PINNED_COLUMN = `calc(var(--spacing-sm) + ${PROJECT_COLUMN} + var(--size-hairline))`;
+const PINNED_FOLD = `calc(${PINNED_COLUMN} - var(--size-lineage-chevron) / 2)`;
 /**
  * Where another machine's work stands (B10, operator review 2026-11-25):
  * after a checkout's rows, or at a project's end, on the column of the
@@ -965,7 +975,7 @@ function RowActions({ workspace, items, onSelect, fill, children }: { workspace:
         <span className={cn("flex h-full items-center gap-xxs bg-linear-to-l from-70% to-transparent pl-md [&_button]:pointer-events-auto", fill)}>
           <Hint label={t(workspace.pinned ? "workspace.menu.unpin" : "workspace.menu.pin")}>
             <Button variant="row-action" size="icon-sm" aria-label={t(workspace.pinned ? "workspace.menu.unpin" : "workspace.menu.pin")} aria-pressed={workspace.pinned} data-row-pin={workspace.id} onClick={() => onSelect(workspace.pinned ? "unpin" : "pin")}>
-              <PinIcon aria-hidden="true" className={cn("size-(--size-icon-sm)", workspace.pinned && "fill-current text-foreground")} />
+              <PinMark pinned={workspace.pinned} />
             </Button>
           </Hint>
           <Hint label={t("sidebar.startAgentIn", { name: workspace.label })}>
@@ -1056,7 +1066,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
   if (folder) {
     return (
       <>
-        {workspace.session_folds?.cleanup.includes(folder.id) ? null : (
+        {!drawsProjectRow(workspace) ? null : (
           <FolderRowView
             workspace={workspace}
             checkout={folder}
@@ -1072,7 +1082,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
     );
   }
   // Every checkout waits under 정리할 것: the project draws no row, and its machines' heads stand in its place.
-  if (workspace.checkouts.length > 0 && workspace.checkouts.every((checkout) => workspace.session_folds?.cleanup.includes(checkout.id))) return guestRows ? <GuestProjectRows projectId={workspace.id} folder={workspace.path} layout={NO_CHECKOUT_ROWS} columns={GUESTS_OUTSIDE} actions={actions} /> : null;
+  if (!drawsProjectRow(workspace)) return guestRows ? <GuestProjectRows projectId={workspace.id} folder={workspace.path} layout={NO_CHECKOUT_ROWS} columns={GUESTS_OUTSIDE} actions={actions} /> : null;
   const target = projectCheckout(workspace, useShellStore.getState().rest?.ui_state?.recent_checkouts);
   const hiding = focusFold(workspace, context.workspaceScreen ? context.focusedCheckoutId : null, expanded);
   // A checkout Hide AI made is drawn only while it is in front or an operator's agent works in it (PRD hide-ai-work-home D-17, B3).
@@ -1159,7 +1169,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
           </RowEnd>
         </div>
       </EntryContextMenu>
-      <PinnedSessionRows workspace={workspace} rows={pinned} inset={CHECKOUT_NAME_COLUMN} context={context} />
+      <PinnedSessionRows workspace={workspace} rows={pinned} inset={PINNED_COLUMN} fold={PINNED_FOLD} context={context} />
       {expanded ? (
         <ul className="pl-sm">
           {main.map(checkoutRow)}
@@ -1455,7 +1465,7 @@ const FolderRowView = memo(function FolderRowView({
           {secondLine ? <PurposeLine purpose={purpose} origin={checkout.purpose?.origin} age={null} raisedFrom={raisedFrom} /> : null}
         </div>
       </EntryContextMenu>
-      <PinnedSessionRows workspace={workspace} rows={pinned} inset={PROJECT_NAME_COLUMN} context={context} />
+      <PinnedSessionRows workspace={workspace} rows={pinned} inset={PROJECT_NAME_COLUMN} fold={guideCenter(PROJECT_COLUMN, "var(--size-checkout-icon)")} context={context} />
       {visibleRows.length > 0 || (open && (sleeping.length + emptyTabs > 0 || !!checkout.agent_groups)) ? <OpenAgentRows checkout={checkout} groupTabs={open} deviceId={workspace.device_id} agentRows={visibleRows} sleeping={open ? sleeping : NO_SLEEPERS} inset={PROJECT_NAME_COLUMN} glyphColumn={PROJECT_COLUMN} context={context} /> : null}
       {guests ? <GuestCheckoutRows projectId={workspace.id} checkoutId={checkout.id} folder={checkout.path} columns={GUESTS_IN_FOLDER} actions={actions} /> : null}
     </li>
@@ -1912,6 +1922,7 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
             agent={agent}
             parentPane={parent?.pane_id ?? null}
             place={line.place}
+            pin={line.row.pinned ?? null}
             device={depth === 0 && agent.device_id !== undefined && agent.device_id !== deviceId ? machineName(devices, agent.device_id, t) : null}
             depth={depth}
             opens={opens}
@@ -1936,7 +1947,7 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
  * One agent of a tree. It takes its place, its device and its parent as values and makes the row's handlers from
  * them, so a snapshot that moves another agent draws nothing here: a tree's rows are made anew with each agent change.
  */
-const TreeAgentRow = memo(function TreeAgentRow({ agent, parentPane, place, opens, popoverAgents, remoteLabel, reachable, fold, depth, actions, ...drawn }: Pick<ComponentProps<typeof SidebarAgentRow>, "agent" | "device" | "depth" | "selected" | "inset" | "number" | "menu" | "pulls"> & {
+const TreeAgentRow = memo(function TreeAgentRow({ agent, parentPane, place, opens, popoverAgents, remoteLabel, reachable, fold, depth, actions, ...drawn }: Pick<ComponentProps<typeof SidebarAgentRow>, "agent" | "device" | "depth" | "pin" | "selected" | "inset" | "number" | "menu" | "pulls"> & {
   /** The parent whose row is drawn above, through which a child opens. */
   parentPane: string | null;
   place: TreePlace;
