@@ -3,7 +3,7 @@ import SafariServices
 import UIKit
 import WebKit
 import XCTest
-import HideShell
+@testable import HideShell
 
 /// A plugin that records each call that reaches it, in place of one the app will link.
 @objc(ProbePlugin)
@@ -154,6 +154,141 @@ final class ShellViewControllerTests: XCTestCase {
         XCTAssertEqual(shell.view.frame, CGRect(x: 0, y: 0, width: 320, height: 480))
     }
 
+    /// The web view's foot rises with the keyboard and takes all the room at once as the keyboard leaves. Set the frame inside
+    /// the rising keyboard's animation, whatever its curve, and it is short at once while the page is still tall: WebKit scrolls
+    /// the page to its field, and the head drops and slides back. This then fails on the first height.
+    func testTheWebViewRisesWithTheKeyboardAndHasAllTheRoomAsItLeaves() throws {
+        let shell = TestShell()
+        shell.folder = folder
+        // Nothing moves in a window of no scene.
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        shell.view.layoutIfNeeded()
+        let web = try XCTUnwrap(shell.webView)
+        /// Posts the notices of one move as iOS does, inside its own animation, and gives every height until `end`.
+        let heights = { (names: [Notification.Name], end: CGRect, height: CGFloat, orLess: Bool) -> [CGFloat] in
+            UIView.animate(withDuration: 0.3) {
+                for name in names {
+                    NotificationCenter.default.post(name: name, object: nil, userInfo: [
+                        UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: end), UIResponder.keyboardAnimationDurationUserInfoKey: 0.3,
+                        UIResponder.keyboardAnimationCurveUserInfoKey: UInt(7),
+                    ])
+                }
+            }
+            var seen = [web.frame.height]
+            let limit = Date().addingTimeInterval(5)
+            while orLess ? web.frame.height > height : web.frame.height != height, Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                shell.view.setNeedsLayout()
+                shell.view.layoutIfNeeded()
+                XCTAssertEqual(web.frame.minY, 0)
+                XCTAssertNil(web.layer.animation(forKey: "bounds.size"), "the web view is animated")
+                seen.append(web.frame.height)
+            }
+            return seen
+        }
+        // Every rise is as the first one: a mark used again would say at once where the last one ended.
+        for _ in 0..<3 {
+            let up = heights([UIResponder.keyboardWillChangeFrameNotification], CGRect(x: 0, y: 280, width: 320, height: 200), 280, false)
+            XCTAssertEqual(up.first, 480)
+            XCTAssertEqual(up.last, 280)
+            XCTAssertEqual(up, up.sorted(by: >), "it rises and never turns back")
+            XCTAssertGreaterThan(up.first { $0 < 480 } ?? 0, 400, "it starts where it stands")
+            XCTAssertGreaterThan(Set(up).count, 3, "it goes with the keyboard")
+            let down = heights([UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification], CGRect(x: 0, y: 480, width: 320, height: 200), 480, false)
+            XCTAssertEqual(down, [480], "it has all the room from the first")
+        }
+        // Taken back halfway up, it does the same.
+        _ = heights([UIResponder.keyboardWillChangeFrameNotification], CGRect(x: 0, y: 280, width: 320, height: 200), 400, true)
+        XCTAssertEqual(heights([UIResponder.keyboardWillHideNotification], CGRect(x: 0, y: 480, width: 320, height: 200), 480, false), [480])
+        // And nothing that followed the rise takes the room back.
+        for _ in 0..<20 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            XCTAssertEqual(web.frame.height, 480)
+        }
+    }
+
+    /// What the page says rides goes in the keyboard's own animation, over the page, and is gone once the page stands there itself. Leave
+    /// it to the page and the reply box is behind the keyboard until the page is drawn anew. A sheet, which the page keeps on the
+    /// web view's foot, has that go down with the keyboard instead of at once.
+    func testWhatRidesGoesWithTheKeyboardAndASheetGoesDownOnTheWebViewsFoot() throws {
+        let page = "<!doctype html><body style='margin:0;background:#123'><div style='position:fixed;bottom:0;height:60px;width:100%;background:#fff'></div></body>"
+        try page.write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let shell = TestShell()
+        shell.folder = folder
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        let web = try XCTUnwrap(shell.webView)
+        let until = { (what: String, done: () -> Bool) in
+            let limit = Date().addingTimeInterval(20)
+            while !done(), Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            XCTAssertTrue(done(), what)
+        }
+        until("the page is loaded") { !web.isLoading && web.url != nil }
+        let whole = window.bounds
+        let top = whole.maxY - 300
+        let move = { (name: Notification.Name, top: CGFloat) in
+            UIView.animate(withDuration: 0.3) {
+                NotificationCenter.default.post(name: name, object: nil, userInfo: [
+                    UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: CGRect(x: 0, y: top, width: whole.width, height: 300)),
+                    UIResponder.keyboardAnimationDurationUserInfoKey: 0.3, UIResponder.keyboardAnimationCurveUserInfoKey: UInt(7),
+                ])
+            }
+        }
+        /// What stands over the page, and how far down the last of it reaches.
+        let own = window.subviews
+        let over = { window.subviews.filter { view in !view.isHidden && !own.contains { $0 === view } } }
+        let foot = { (view: UIView) in view.subviews.last.map { $0.convert($0.bounds, to: window).maxY } }
+
+        shell.riding = .foot(under: 100, from: whole.maxY - 60)
+        move(UIResponder.keyboardWillChangeFrameNotification, top)
+        let stage = try XCTUnwrap(over().first, "nothing is carried")
+        XCTAssertEqual(stage.frame.minY, 100)
+        XCTAssertEqual(try XCTUnwrap(foot(stage)), top + window.safeAreaInsets.bottom, accuracy: 0.5, "it ends over the keyboard, the home bar's room behind it")
+        until("it is put down") { over().isEmpty }
+        XCTAssertEqual(web.frame.height, top)
+
+        shell.riding = .foot(under: 100, from: top - 60)
+        move(UIResponder.keyboardWillChangeFrameNotification, whole.maxY)
+        move(UIResponder.keyboardWillHideNotification, whole.maxY)
+        XCTAssertEqual(web.frame, whole)
+        XCTAssertEqual(try XCTUnwrap(foot(try XCTUnwrap(over().first))), whole.maxY - window.safeAreaInsets.bottom, accuracy: 0.5, "it ends clear of the home bar")
+        until("it is put down again") { over().isEmpty }
+
+        // Told once, it rides once.
+        move(UIResponder.keyboardWillChangeFrameNotification, top)
+        XCTAssertTrue(over().isEmpty)
+        until("the keyboard is up") { web.frame.height == top }
+        shell.riding = .sheet
+        move(UIResponder.keyboardWillHideNotification, whole.maxY)
+        XCTAssertTrue(over().isEmpty)
+        XCTAssertLessThan(web.frame.height, top + 100, "a sheet's web view is as tall as the screen at once")
+        until("it has all the room") { web.frame == whole }
+    }
+
+    /// WebKit scrolls a page taller than its web view to the field and back, inside the keyboard's animation.
+    func testAPageNoTallerThanTheWindowIsNeverScrolledAsAWhole() throws {
+        let shell = TestShell()
+        shell.folder = folder
+        shell.loadViewIfNeeded()
+        shell.view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let scroll = try XCTUnwrap(shell.webView?.scrollView)
+        let window = UIScreen.main.bounds.height
+        scroll.contentSize = CGSize(width: 320, height: window)
+        UIView.animate(withDuration: 0.3) { scroll.contentOffset = CGPoint(x: 0, y: 200) }
+        XCTAssertEqual(scroll.contentOffset, .zero)
+        XCTAssertNil(scroll.layer.animationKeys(), "the way back is drawn")
+        // An older bundle's page is as long as its list.
+        scroll.contentSize = CGSize(width: 320, height: window * 3)
+        scroll.contentOffset = CGPoint(x: 0, y: 200)
+        XCTAssertEqual(scroll.contentOffset.y, 200)
+    }
+
     func testTheWebFrameIsTheWindowLessWhatTheKeyboardCovers() {
         let window = CGRect(x: 0, y: 0, width: 390, height: 844)
         XCTAssertEqual(ShellViewController.webFrame(in: window, keyboard: nil), window)
@@ -263,6 +398,35 @@ final class ShellViewControllerTests: XCTestCase {
         ask()
         wait(for: [answered], timeout: 30)
         XCTAssertEqual(seen, [true, true, true, true, true, true, false, false])
+    }
+
+    /// The page scrolls its lists in boxes of its own, so it is told of a tap on the status bar, and it draws its own swipe
+    /// from the edge, which the app leaves alone but for the bundles published before that. Its tap under the finger is
+    /// answered; whether a finger feels it only a phone tells.
+    func testThePageHearsTheStatusBarAndOnlyAnOlderBundleLeavesTheSwipeToTheApp() throws {
+        try "<!doctype html><body><script>addEventListener('statusTap', () => { window.tapped = true; }); Capacitor.nativePromise('HideApp', 'tapFelt').then(() => { window.felt = true; })</script></body>"
+            .write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let shell = AppPluginShell()
+        shell.folder = folder
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        let heard = expectation(description: "the page heard the tap")
+        func ask() {
+            // The page may not have loaded yet: tapped again, asked again.
+            NotificationCenter.default.post(name: .capacitorStatusBarTapped, object: nil)
+            guard let webView = shell.webView else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { ask() }; return }
+            webView.evaluateJavaScript("window.tapped === true && window.felt === true") { value, _ in
+                if value as? Bool == true { heard.fulfill(); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { ask() }
+            }
+        }
+        ask()
+        wait(for: [heard], timeout: 30)
+        let leaves = ["capacitor://localhost/p/5/?host=a", "capacitor://localhost/p/1/", "capacitor://localhost/p/6/?demo=1", "capacitor://localhost/", "capacitor://localhost/?add=1"]
+            .map { ShellViewController.leavesSwipeToTheApp(URL(string: $0)) }
+        XCTAssertEqual(leaves, [true, true, false, false, false])
     }
 
     /// The page finds `openWeb` in the header Capacitor writes for `HideApp`, an address that is not an https page is

@@ -14,8 +14,9 @@ import type { ReactNode } from "react";
 import { ChevronRightIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
+import { PRESS_DIM, PRESS_FADE } from "../components/ui/press";
 import { RowButton } from "../components/ui/row-button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { checkSummary, splitFiles } from "../prCardModel";
@@ -23,12 +24,12 @@ import { PR_LOOK } from "../prMark";
 import { approvalCount, prReview } from "../prReview";
 import { agentProductName } from "../agentAdapters";
 import { askMerge, cancelMerge, confirmMerge, goBack, lookAgainPr, openDelegate, openDetail } from "./connection";
-import { PageHead } from "./layout";
+import { PageHead, SectionHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { PrDelegateSheet } from "./PrDelegateSheet";
 import { prActions, prGroupOf, prHostOf, prOf, settled } from "./prModel";
 import { noticeText, type AgentKey, type PhonePr, type PhonePrProject } from "./protocol";
-import { agentOf, closePr, outOfReach, usePhone } from "./store";
+import { agentOf, openPrFile, outOfReach, usePhone } from "./store";
 
 export function PrDetail() {
   const pr = usePhone((s) => prOf(s.prs?.items ?? null, s.prOpen));
@@ -46,7 +47,7 @@ function Page({ pr }: { pr: PhonePr }) {
   return (
     <main className="flex h-full flex-col" data-phone-pr-page={pr.key} data-phone-pr-head={pr.card?.head ?? undefined}>
       <PageHead
-        back={{ label: t("mobile.prs.title"), onClick: () => goBack(closePr), tag: "prs" }}
+        back={{ label: t("mobile.prs.title"), onClick: goBack, tag: "prs" }}
         title={<span data-phone-pr-number="true">{pullLabel(pr)}</span>}
         line={
           <span className="min-w-0 font-mono wrap-anywhere" data-phone-pr-branch="true">
@@ -61,7 +62,7 @@ function Page({ pr }: { pr: PhonePr }) {
             rel="noopener noreferrer"
             aria-label={t("work.card.github", pullWords(pr))}
             data-phone-pr-github="true"
-            className="-mr-md inline-flex size-(--size-touch-target) items-center justify-center text-foreground"
+            className={cn("-mr-md inline-flex size-(--size-touch-target) items-center justify-center text-foreground", PRESS_FADE, PRESS_DIM)}
           >
             <ExternalLinkIcon aria-hidden="true" className="size-(--size-icon-lg)" />
           </a>
@@ -124,7 +125,7 @@ function Agents({ pr }: { pr: PhonePr }) {
   if (rows.length === 0) return null;
   return (
     <section className="pt-lg" data-phone-pr-agents={rows.length}>
-      <h2 className="pb-xs text-body text-muted-foreground">{t("mobile.prs.agents")}</h2>
+      <SectionHead title={t("mobile.prs.agents")} count={null} />
       <ul className="divide-y divide-border border-b border-border">
         {rows.map((agent) => (
           <li key={`${agent.device_id}|${agent.pane_id}`}>
@@ -141,7 +142,7 @@ function AgentLine({ agentKey, mark, title, kind, read }: { agentKey: AgentKey; 
     <RowButton
       aria-label={`${title}, ${agentProductName(kind)}`}
       data-phone-pr-agent={`${agentKey.device_id}|${agentKey.pane_id}`}
-      className="min-h-(--size-touch-target) gap-sm rounded-none px-none py-md hover:bg-transparent active:bg-accent"
+      className="min-h-(--size-touch-target) gap-sm rounded-none px-none py-md hover:bg-transparent"
       onClick={() => openDetail(agentKey)}
     >
       {read ? <StatusMark mark="turn" read /> : <StatusMark mark={mark} />}
@@ -226,9 +227,8 @@ function Files({ pr }: { pr: PhonePr }) {
       <TableRow name={t("work.card.filesCount", { count: card.files_total })} value={complete ? <Lines additions={additions} deletions={deletions} /> : null} />
       <ul>
         {shown.map((file) => (
-          <li key={file.path} className="flex min-h-(--size-touch-target) items-center justify-between gap-md border-b border-border px-lg py-sm text-body" data-phone-pr-file={file.path}>
-            <span className="min-w-0 break-all font-mono text-foreground">{file.path}</span>
-            <Lines additions={file.additions} deletions={file.deletions} />
+          <li key={file.path} className="border-b border-border" data-phone-pr-file={file.path}>
+            <FileRow file={file} />
           </li>
         ))}
       </ul>
@@ -236,6 +236,20 @@ function Files({ pr }: { pr: PhonePr }) {
       {!complete ? <p className="px-lg pt-sm text-body text-subtle-foreground" data-phone-pr-files-more="true">{t("work.card.filesMore", { total: card.files_total, shown: card.files.length, host: pullHost(pr).name })}</p> : null}
     </section>
   );
+}
+
+/** One changed file: a press that opens its lines, or its name and counts alone from a computer that sends none (`prFiles`). */
+export function FileRow({ file }: { file: ReturnType<typeof splitFiles>["shown"][number] }) {
+  const opens = usePhone((s) => s.prFiles);
+  const row = "min-h-(--size-touch-target) items-center justify-between gap-md px-lg py-sm text-body";
+  const said = (
+    <>
+      <span className="min-w-0 break-all font-mono text-foreground">{file.path}</span>
+      <Lines additions={file.additions} deletions={file.deletions} />
+    </>
+  );
+  if (!opens) return <div className={cn("flex", row)}>{said}</div>;
+  return <RowButton className={cn(row, "rounded-none hover:bg-transparent")} data-phone-pr-file-open={file.path} onClick={() => openPrFile(file.path)}>{said}</RowButton>;
 }
 
 function Lines({ additions, deletions }: { additions: number; deletions: number }) {
@@ -263,7 +277,7 @@ function Buttons({ pr, projects, reachable }: { pr: PhonePr; projects: readonly 
   const canAsk = reachable && view.head !== null && !view.working && !view.repeats && !pending;
   const showWhy = why !== null && !(why.key === "ci" && pr.work?.check_counts);
   return (
-    <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-md pb-md">
+    <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm">
       <div className="flex flex-col gap-sm">
         {showWhy ? (
           <p className="text-body text-muted-foreground" data-phone-pr-merge-why={why.key}>{t(`work.card.why.${why.key}`, { count: why.count, base: why.base, host: pullHost(pr).name })}</p>
@@ -341,11 +355,13 @@ function MergeSheet() {
     <Sheet open={open} onOpenChange={(next) => !next && cancelMerge()}>
       <SheetContent
         side="bottom"
-        className="phone-safe-bottom gap-md rounded-t-xl px-lg pt-lg pb-lg"
+        className="gap-md"
         data-phone-pr-confirm={confirm?.queue ? "queue" : "merge"}
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <SheetTitle className="break-keep text-headline">{t(confirm?.queue ? "mobile.prs.confirm.queue" : "mobile.prs.confirm.merge", { ...words, base })}</SheetTitle>
+        <SheetHeader>
+          <SheetTitle className="break-keep">{t(confirm?.queue ? "mobile.prs.confirm.queue" : "mobile.prs.confirm.merge", { ...words, base })}</SheetTitle>
+        </SheetHeader>
         <SheetDescription className="font-mono text-body text-muted-foreground">{detail}</SheetDescription>
         <div className="flex flex-col gap-sm">
           <Button disabled={away} onClick={confirmMerge} className="h-(--size-touch-target) w-full rounded-lg text-title font-semibold" data-phone-pr-confirm-yes="true">

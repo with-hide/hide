@@ -357,6 +357,16 @@ pub struct Hook {
     /// The list is the agent's word at the instant it stops, so the turn
     /// rests waiting on them at once, with no read to wait for.
     background: u32,
+    /// The question the session read holds was settled on the agent's screen
+    /// (`agent_hooks::facts::follow_question`): skipped, or answered before
+    /// the read that says so.
+    question_settled: bool,
+    /// The wait stands over an agent at rest: a panel opened after its turn
+    /// ended, or before any ran, which begins no turn of its own.
+    over_rest: bool,
+    /// The hook tells when something covers the agent's prompt
+    /// (`HookStatusReport::tells_cover`).
+    tells_cover: bool,
 }
 
 impl Hook {
@@ -367,6 +377,26 @@ impl Hook {
             turn,
             question,
             background: 0,
+            question_settled: false,
+            over_rest: false,
+            tells_cover: false,
+        }
+    }
+
+    /// The same report, with whether the hook tells when something covers
+    /// the prompt.
+    pub(crate) fn tells_cover(self, tells_cover: bool) -> Self {
+        Self {
+            tells_cover,
+            ..self
+        }
+    }
+
+    /// The same report, with whether its wait stands over an agent at rest.
+    pub(crate) fn over_rest(self, over_rest: bool) -> Self {
+        Self {
+            over_rest: over_rest && self.turn == Some(HookTurn::Waiting),
+            ..self
         }
     }
 
@@ -374,6 +404,15 @@ impl Hook {
     pub(crate) fn background(self, running: u32) -> Self {
         Self {
             background: running,
+            ..self
+        }
+    }
+
+    /// The same report, with whether the screen settled the session's open
+    /// question.
+    pub(crate) fn question_settled(self, settled: bool) -> Self {
+        Self {
+            question_settled: settled,
             ..self
         }
     }
@@ -588,9 +627,10 @@ pub(crate) fn calls_answered_after(
 pub(crate) enum DialogOnScreen {
     /// The screen shows a blocked prompt.
     Shown,
-    /// The screen reads the agent working or at rest: a dialog it showed
-    /// was answered.
-    Gone,
+    /// The screen reads the agent working: a dialog it showed was answered.
+    Working,
+    /// The screen reads the agent at rest: a dialog it showed was answered.
+    Resting,
     /// The screen's state names neither.
     Unread,
 }
@@ -600,8 +640,10 @@ pub(crate) fn dialog_on_screen(agent: &SessionAgentPayload) -> DialogOnScreen {
     let screen = screen(agent);
     if screen.blocked() {
         DialogOnScreen::Shown
-    } else if screen.working() || screen.resting() {
-        DialogOnScreen::Gone
+    } else if screen.working() {
+        DialogOnScreen::Working
+    } else if screen.resting() {
+        DialogOnScreen::Resting
     } else {
         DialogOnScreen::Unread
     }
@@ -697,12 +739,25 @@ fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {
 fn session_wait(agent: &SessionAgentPayload) -> bool {
     !reports_nothing(agent)
         && record(agent).is_some_and(|record| record.awaiting_operator)
+        && !question_settled(agent)
         && (agent_activity(agent) != AgentActivity::Working
             || agent
                 .agent
                 .as_deref()
                 .and_then(hide_session::Agent::from_kind)
                 .is_some_and(hide_session::Agent::waits_while_working))
+}
+
+/// Whether what the session read holds open is a question the agent's screen
+/// settled ([`Hook::question_settled`]): the file goes on holding it, and it
+/// asks no one any more.
+fn question_settled(agent: &SessionAgentPayload) -> bool {
+    agent.hook.question_settled
+        && agent
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.user_turn.as_ref())
+            .is_some_and(|turn| turn.kind == hide_session::turns::UserTurnKind::Question)
 }
 
 /// The agent's own native question, read from its session for the engine's
@@ -719,7 +774,8 @@ pub(super) fn native_question(agent: &SessionAgentPayload) -> bool {
 /// for the engine's current state, else, while the hook's open wait is on the
 /// agent's question dialog (`hook_question`), a question no read has worded.
 /// The engine's state moves as the operator answers, before the session read
-/// of that state and the call's end reach the core.
+/// of that state and the call's end reach the core. A question the agent's
+/// screen settled is none, though the session file still holds it open.
 pub(crate) fn native_user_turn(
     agent: &SessionAgentPayload,
 ) -> Option<hide_session::turns::UserTurnFact> {
@@ -727,6 +783,7 @@ pub(crate) fn native_user_turn(
         .facts
         .as_ref()
         .and_then(|facts| facts.user_turn.clone())
+        .filter(|_| !question_settled(agent))
         .or_else(|| {
             agent
                 .hook
@@ -862,6 +919,10 @@ pub(crate) struct TurnProjection {
     /// terminal or Hide's ■, as its hook or its session record says (PRD
     /// desk-queue D-08): the operator's waiting words stop with it.
     pub interrupted: bool,
+    /// The agent's hook tells when something covers its prompt
+    /// (`Hook::tells_cover`), which a bell asks of an agent whose screen
+    /// cannot show it (`doorbell::rings`).
+    pub tells_cover: bool,
 }
 
 pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
@@ -872,6 +933,7 @@ pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
         operator_wait: native_question(agent) || session_wait(agent),
         reported: !reports_nothing(agent) && hook_turn(agent).is_some(),
         interrupted: activity == AgentActivity::Stopped && turn_interrupted(agent),
+        tells_cover: agent.hook.tells_cover,
     }
 }
 
@@ -1334,8 +1396,11 @@ enum Moment {
 }
 
 impl Moment {
-    fn of(phase: TurnPhase) -> Self {
+    /// The moment of `agent`'s own `phase`. A panel over a rested agent asks
+    /// the operator while the turn stays over.
+    fn of(agent: &SessionAgentPayload, phase: TurnPhase) -> Self {
         match phase {
+            TurnPhase::Asking if agent.hook.over_rest => Self::Resting,
             TurnPhase::Working => Self::Working,
             TurnPhase::Resting | TurnPhase::Waiting => Self::Resting,
             TurnPhase::Asking | TurnPhase::Unknown => Self::Held,
@@ -1510,7 +1575,7 @@ impl Turns {
                             .started_at
                             .map_or(Kept::Unseen, |at| Kept::Seen { at, rested: None }),
                     },
-                    None => Kept::first(Moment::of(turn.shown.phase), now_unix_ms),
+                    None => Kept::first(Moment::of(agent, turn.shown.phase), now_unix_ms),
                 };
                 Pane {
                     who,
@@ -1551,7 +1616,7 @@ impl Turns {
                 };
                 // An unreadable pass proves no new work. In particular a
                 // pane restored at rest can first be listed as unknown.
-                let moment = Moment::of(turn.shown.phase);
+                let moment = Moment::of(agent, turn.shown.phase);
                 let before = kept.kept;
                 let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
                     (kept.kept, false)

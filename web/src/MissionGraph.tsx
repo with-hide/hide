@@ -8,7 +8,7 @@ import type { Mission, MissionMapFlow, MissionNode, MissionNodeBrief } from "./s
 const REPORT = "#report";
 const NO_DEFECTS: GraphEdge[] = [];
 
-// The desktop and phone share the nodes, dependency layout, report sink and edge styling.
+// The map's nodes, dependency layout, report sink and edge styling.
 type GraphCard<N> = { key: string; node: N | null };
 
 type GraphNode = Pick<MissionNodeBrief, "key" | "title" | "depends_on" | "status" | "kind" | "blocked" | "agent_runtime" | "work" | "repos"> & Pick<MissionNode, "base_pr"> & { prs: { number: number; repo?: string }[] };

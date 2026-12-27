@@ -506,7 +506,7 @@ impl Store {
         zone: &jiff::tz::TimeZone,
     ) -> Result<Ingested, &'static str> {
         valid_name(device, 128)?;
-        if agent == Agent::Cursor || step.events.len() > BATCH_LIMIT {
+        if !agent.counts_usage() || step.events.len() > BATCH_LIMIT {
             return Err("usage_batch_invalid");
         }
         let path = candidate.path.as_str();
@@ -609,7 +609,7 @@ impl Store {
                     outcome.repeated += 1;
                     continue;
                 }
-                let merged = if agent == Agent::Claude {
+                let merged = if agent.repeats_calls() {
                     stream::merge(&tx, device, node, &day, &original, event, frozen_at)?
                 } else {
                     None

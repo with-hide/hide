@@ -2535,14 +2535,33 @@ impl LinkStore {
             (SELECT at FROM ledger_sightings WHERE device=?1 AND agent=?2 AND id=?3 AND kind='commit'), \
             (SELECT hide_name FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
             (SELECT hide_over FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
-            (SELECT hide_over_read FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3)").map_err(failed)?;
+            (SELECT hide_over_read FROM ledger_titles WHERE device=?1 AND agent=?2 AND id=?3), \
+            (SELECT MAX(at) FROM ledger_missed WHERE device=?1 AND agent=?2 AND id=?3 AND kind=?4 AND status=?5 \
+            AND turn_offset=(SELECT MAX(offset) FROM ledger_turns WHERE device=?1 AND agent=?2 AND id=?3))").map_err(failed)?;
+        let put_away = encoded(&MissedStatus::Dismissed)?;
         let mut summaries = Vec::new();
         let mut lines = 0;
         for session in sessions {
             let identity = identity(&session.key);
-            let (goal, native, manual, last_line, committed_at, name, over, over_read) = statement
+            let (
+                goal,
+                native,
+                manual,
+                last_line,
+                committed_at,
+                name,
+                over,
+                over_read,
+                ask_put_away_at,
+            ) = statement
                 .query_row(
-                    params![identity.device_id, identity.agent, identity.session_id],
+                    params![
+                        identity.device_id,
+                        identity.agent,
+                        identity.session_id,
+                        ask,
+                        put_away
+                    ],
                     |r| {
                         Ok((
                             r.get::<_, Option<String>>(0)?,
@@ -2553,6 +2572,7 @@ impl LinkStore {
                             r.get::<_, Option<String>>(5)?,
                             r.get::<_, Option<String>>(6)?,
                             r.get::<_, Option<bool>>(7)?.unwrap_or(true),
+                            r.get::<_, Option<i64>>(8)?,
                         ))
                     },
                 )
@@ -2603,6 +2623,7 @@ impl LinkStore {
                 thread,
                 missed,
                 asks,
+                ask_put_away_at_unix_ms: ask_put_away_at.and_then(|at| u64::try_from(at).ok()),
                 last_line,
                 committed_at_unix_ms: committed_at.and_then(|at| u64::try_from(at).ok()),
                 parent: parents.get(&identity).cloned(),
@@ -3086,21 +3107,29 @@ pub(crate) fn main_flow(flows: &[WorkFlow]) -> Option<&WorkFlow> {
 
 /// A request's words as the record shows them (D-18, B15, B25): attachment
 /// paths become a count, and a `/goal` command keeps its words and a mark,
-/// in the agents that have the command (Claude Code, Codex).
+/// in the agents that have the command.
 fn shown_request(agent: &str, mut request: RecordedRequest) -> RecordedRequest {
     let (text, found) = without_attachments(&request.text);
     if found > 0 {
         request.text = text;
         request.images = request.images.max(found);
     }
-    if matches!(agent, "claude" | "codex")
-        && let Some(rest) = request.text.trim_start().strip_prefix("/goal")
-        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
-    {
+    if let Some(goal) = goal_command(agent, &request.text) {
+        request.text = goal.to_owned();
         request.goal_command = true;
-        request.text = rest.trim().to_owned();
     }
     request
+}
+
+/// The words of a message that is `agent`'s `/goal` command, as the session
+/// reader writes it; `None` for any other message, and for an agent that has
+/// no such command (`[session] goal_command`).
+pub(crate) fn goal_command<'a>(agent: &str, text: &'a str) -> Option<&'a str> {
+    if !hide_session::Agent::from_kind(agent).is_some_and(hide_session::Agent::has_goal_command) {
+        return None;
+    }
+    let rest = text.trim_start().strip_prefix("/goal")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
 /// The same words from the same sender again within [`REPEAT_WINDOW_MS`]

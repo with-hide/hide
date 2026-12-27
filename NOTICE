@@ -22,7 +22,7 @@ every change.
 
 hide-holder/src/encode.rs, hide-holder/src/osc.rs and
 hide-holder/src/pane_env.rs, and parts of hide-holder/src/screen.rs,
-hide-holder/src/pane.rs and hide-holder/src/foreground.rs, are derived from
+hide-holder/src/pane.rs and hide-platform/src/program.rs, are derived from
 Herdr's src/protocol/render_ansi.rs, src/pane/osc.rs, src/pane.rs,
 src/pane/terminal.rs, src/pane/input.rs and src/detect/mod.rs
 (https://github.com/herdrdev/herdr, release v0.9.5, commit 2ecf19a).

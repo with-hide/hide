@@ -9,10 +9,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Group } from "../components/settings-rows";
 import { Button } from "../components/ui/button";
+import { PRESS_FADE, PRESS_ROW } from "../components/ui/press";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { RowButton } from "../components/ui/row-button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, isInterfaceLanguage } from "../i18n/locale";
+import { cn } from "../lib/utils";
 import type { ThemeChoice } from "../theme";
 import { appInfo } from "./appBridge";
 import { appHost } from "./appHost";
@@ -66,23 +68,21 @@ function LinkRow({ label, href, marker }: { label: string; href: string; marker:
 function ChoiceRow({ value, name, children, lang, ...marker }: { value: string; name: string; children: string; lang?: string } & Record<`data-${string}`, string>) {
   const id = `phone-settings-${name}-${value}`;
   return (
-    <label htmlFor={id} className="flex min-h-(--size-touch-target) items-center justify-between gap-md py-sm text-title text-foreground">
+    <label htmlFor={id} className={cn("-mx-xl flex min-h-(--size-touch-target) items-center justify-between gap-md px-xl py-sm text-title text-foreground", PRESS_FADE, PRESS_ROW)}>
       <span lang={lang} className="min-w-0 break-keep">{children}</span>
       <RadioGroupItem id={id} value={value} {...marker} />
     </label>
   );
 }
 
-/** The sheet a value row opens: the choices of one setting, applied at once, closed by a press outside or on the grabber. */
+/** The sheet a value row opens: the choices of one setting, applied at once, closed by a press outside or a pull down. */
 function ChoiceSheet({ t, title, open, onOpenChange, returnTo, children }: { t: TFunction; title: string; open: boolean; onOpenChange: (open: boolean) => void; returnTo: () => HTMLElement | null; children: ReactNode }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" returnFocusTo={returnTo} className="phone-safe-bottom max-h-dvh overflow-y-auto rounded-t-xl px-lg" data-phone-settings-sheet="true">
-        <SheetHeader className="px-sm py-sm">
-          <SheetTitle className="text-headline">{title}</SheetTitle>
-        </SheetHeader>
+      <SheetContent side="bottom" returnFocusTo={returnTo} data-phone-settings-sheet="true">
+        <SheetHeader><SheetTitle>{title}</SheetTitle></SheetHeader>
         <SheetDescription className="sr-only">{t("mobile.settings.description")}</SheetDescription>
-        <div className="px-sm pb-lg">{children}</div>
+        {children}
       </SheetContent>
     </Sheet>
   );

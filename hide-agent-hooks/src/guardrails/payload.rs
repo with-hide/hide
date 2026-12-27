@@ -7,16 +7,19 @@
 //! `NotebookEdit`, `Read` with `file_path` or `notebook_path`), Codex 0.162.1
 //! (`apply_patch` with the patch text in `command`), Cursor 2026.10.14
 //! (`Read` and `Write`, an edit included, with `file_path`), Grok 1.0.52 (`read_file`
-//! with `path`, `search_replace` and `write` with `file_path`), Pi 1.0.4 and
-//! omp 18.7.0 (`read`, `edit`, `write` with
-//! `path`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
+//! with `path`, `search_replace` and `write` with `file_path`), Pi 1.9.1 and
+//! omp 19.4.11 (`read`, `edit`, `write` with
+//! `path`), Hermes 1.1.1 (`terminal` with `command`, `read_file` and
+//! `write_file` with `path`, `patch` with `path` or a patch text in `patch`,
+//! and the tools of its own below, from `CODE_TOOLS` to `HERMES_UNJUDGED`),
+//! agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
 //! `view_file` with `AbsolutePath`, `write_to_file`, `replace_file_content`
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
 //! renames reads as no path, and the call runs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::HookDialect;
+use hide_agent_adapter::{HookDialect, HookInstall};
 use serde_json::Value;
 
 use super::Action;
@@ -30,14 +33,17 @@ pub struct ToolCall {
 }
 
 /// The shell tools by name, across runtimes; Claude Code's `PowerShell`
-/// carries the `Bash` tool's fields.
-const SHELL_TOOLS: [&str; 6] = [
+/// carries the `Bash` tool's fields, and so does Pi's `powershell`, off unless
+/// a start names it and handed on under that name (Pi 1.9.1 on Windows).
+const SHELL_TOOLS: [&str; 8] = [
     "Bash",
     "PowerShell",
+    "powershell",
     "run_terminal_command",
     "Shell",
     "bash",
     "run_command",
+    "terminal",
 ];
 
 /// The keys agy's file writes carry their new text under, ahead of the
@@ -49,7 +55,7 @@ const AGY_WRITE_CONTENT_KEYS: [&str; 3] =
 const COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
 
 /// The tools that write a file by name, across runtimes.
-const WRITE_TOOLS: [&str; 14] = [
+const WRITE_TOOLS: [&str; 16] = [
     "Edit",
     "Write",
     "MultiEdit",
@@ -64,6 +70,8 @@ const WRITE_TOOLS: [&str; 14] = [
     "write_to_file",
     "replace_file_content",
     "multi_replace_file_content",
+    "write_file",
+    "patch",
 ];
 
 const READ_TOOLS: [&str; 4] = ["Read", "read_file", "read", "view_file"];
@@ -78,8 +86,187 @@ const PATH_KEYS: [&str; 6] = [
     "AbsolutePath",
 ];
 
-/// The keys a patch tool's input carries its text under.
-const PATCH_KEYS: [&str; 1] = ["command"];
+/// The keys a tool's input lists its files under: omp hands an `edit` of
+/// several files, and `ast_edit`, no single path.
+const PATH_LIST_KEYS: [&str; 1] = ["paths"];
+
+/// The keys a patch tool's input carries its text under (omp's `edit` in its
+/// patch form, `input`).
+const PATCH_KEYS: [&str; 3] = ["command", "patch", "input"];
+
+/// The tools that run a text of code, judged as the shell call that runs the
+/// same text inline ([`inline`]): Hermes's two, and the `eval` of omp and omo.
+const CODE_TOOLS: [&str; 3] = ["execute_code", "browser_exec", "eval"];
+const CODE_KEY: &str = "code";
+const LANGUAGE_KEY: &str = "language";
+const CODE_KEYS: [&str; 2] = [CODE_KEY, LANGUAGE_KEY];
+
+/// The shell words that run a text `tool` was given in `language`: `eval`
+/// names it (omp 19.4.11 `py` and `js`, omo 5.1.193 `rb` and `jl` too), and
+/// Hermes's tools run Python.
+fn inline(tool: &str, language: Option<&str>) -> &'static str {
+    match (tool, language) {
+        ("eval", Some("rb")) => "ruby -e",
+        ("eval", Some("jl")) => "julia -e",
+        ("eval", language) if !matches!(language, Some("py" | "python")) => "node -e",
+        _ => "python3 -c",
+    }
+}
+
+/// omp's tool that rewrites every place a pattern of code matches in the files,
+/// folders and patterns of files its `paths` list.
+const REWRITE_TOOLS: [&str; 1] = ["ast_edit"];
+
+/// omp's tool that asks a language server, and its actions that change files:
+/// a rename unless `apply` is false, a code action where it is true, and a
+/// request of the caller's own, which Hide does not read.
+const SERVER_TOOLS: [&str; 1] = ["lsp"];
+const SERVER_KEYS: [&str; 4] = ["action", "file", "new_name", "apply"];
+const SERVER_ACTIONS: [&str; 4] = ["rename", "rename_file", "code_actions", "request"];
+
+/// Hermes's tool that types a text into a command `terminal` left running,
+/// judged as a shell call of its own for the actions that type.
+const INPUT_TOOLS: [&str; 1] = ["process_manage"];
+const INPUT_KEYS: [&str; 1] = ["data"];
+const INPUT_ACTIONS: [&str; 2] = ["write", "submit"];
+
+/// Hermes's tool that writes a file only where the call names one.
+const OUTPUT_TOOLS: [&str; 1] = ["text_to_speech"];
+const OUTPUT_KEYS: [&str; 1] = ["output_path"];
+
+/// Hermes's tools that read a picture or a video by an address, which is a
+/// file's path unless it starts with one of `MEDIA_ADDRESSES`.
+const MEDIA_TOOLS: [&str; 2] = ["vision_analyze", "video_analyze"];
+const MEDIA_KEYS: [&str; 2] = ["image_url", "video_url"];
+const MEDIA_ADDRESSES: [&str; 3] = ["data:", "http://", "https://"];
+
+/// Every other tool of Hermes 1.1.1, its own plugins' included, which no
+/// guard judges: they search, talk to a service, a page, another program's
+/// window or another agent, or keep Hermes's own records, as such tools of
+/// every agent go unjudged. A tool of Hermes's in none of these lists is one
+/// nobody has decided on.
+pub const HERMES_UNJUDGED: [&str; 60] = [
+    "a2a_call",
+    "a2a_discover",
+    "a2a_history",
+    "a2a_list",
+    "a2a_orchestrate",
+    "annotate_preview",
+    "browser_cdp",
+    "browser_dialog",
+    "browser_vault",
+    "clarify",
+    "close_terminal",
+    "computer_use",
+    "cronjob_manage",
+    "delegate_task",
+    "desktop_preview",
+    "desktop_project",
+    "discord",
+    "discord_admin",
+    "drive_preview",
+    "focus_pane",
+    "gui_tour",
+    "image_generate",
+    "kanban_attach",
+    "kanban_attach_url",
+    "kanban_attachments",
+    "kanban_block",
+    "kanban_comment",
+    "kanban_complete",
+    "kanban_create",
+    "kanban_heartbeat",
+    "kanban_link",
+    "kanban_list",
+    "kanban_request_changes",
+    "kanban_request_review",
+    "kanban_schedule",
+    "kanban_show",
+    "kanban_unblock",
+    "manage_catalog",
+    "manage_connections",
+    "memory",
+    "react_to_message",
+    "read_terminal",
+    "read_window_below",
+    "search_files",
+    "session_search",
+    "set_theme",
+    "setup_beat",
+    "show_tip",
+    "skill_manage",
+    "skill_view",
+    "skills_list",
+    "todo_list",
+    "tool_call",
+    "tool_search",
+    "video_generate",
+    "web_extract",
+    "web_search",
+    "x_search",
+    "xai_video_edit",
+    "xai_video_extend",
+];
+
+/// Pi 1.9.1's other built-in tools, which no guard judges: they search and
+/// list, as such tools of every agent go unjudged.
+pub const PI_UNJUDGED: [&str; 3] = ["find", "grep", "ls"];
+
+/// omp 19.4.11's other built-in tools, its hidden ones last, which no guard
+/// judges: they search, ask, plan, wait, talk to a service (`github` and
+/// `gitlab`, off by default, can push there) or keep omp's own notes, memory
+/// and skills. `task` starts an agent whose own calls are judged, and `debug`
+/// runs a program as a script a shell runs does.
+pub const OMP_UNJUDGED: [&str; 26] = [
+    "ask",
+    "ast_grep",
+    "checkpoint",
+    "context_notes",
+    "debug",
+    "find",
+    "github",
+    "gitlab",
+    "glob",
+    "grep",
+    "learn",
+    "manage_skill",
+    "memory_edit",
+    "new_context",
+    "recall",
+    "reflect",
+    "retain",
+    "rewind",
+    "security_scan",
+    "task",
+    "todo",
+    "wait",
+    "web_search",
+    "goal",
+    "think",
+    "yield",
+];
+
+/// The lists above as Hide's extension for Pi and omp and its plugin for
+/// Hermes read them, so a tool or a key added here is one they ask about: each
+/// kind of call with its tools, the arguments sent as they are, those that
+/// list files and those sent by their file lines alone.
+/// `bound` is what a plan's record calls the kind
+/// ([`crate::plan_record::Bounds`]), absent where no plan refuses it;
+/// `actions` are the only ones of the tool's asked about, and `skip` is how a
+/// value that names no file starts.
+pub(crate) fn script_tools() -> Value {
+    serde_json::json!({
+        "shell": {"tools": SHELL_TOOLS, "keys": COMMAND_KEYS, "bound": "shell"},
+        "code": {"tools": CODE_TOOLS, "keys": CODE_KEYS},
+        "input": {"tools": INPUT_TOOLS, "keys": INPUT_KEYS, "bound": "shell", "actions": INPUT_ACTIONS},
+        "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "bound": "write", "lists": PATH_LIST_KEYS, "patch": PATCH_KEYS},
+        "rewrite": {"tools": REWRITE_TOOLS, "keys": [], "bound": "write", "lists": PATH_LIST_KEYS},
+        "server": {"tools": SERVER_TOOLS, "keys": SERVER_KEYS, "bound": "write", "actions": SERVER_ACTIONS},
+        "output": {"tools": OUTPUT_TOOLS, "keys": OUTPUT_KEYS, "bound": "write"},
+        "read": {"tools": READ_TOOLS, "keys": PATH_KEYS},
+        "media": {"tools": MEDIA_TOOLS, "keys": MEDIA_KEYS, "skip": MEDIA_ADDRESSES},
+    })
+}
 
 /// The pre-tool payload of a command hook (Claude Code, Codex, Cursor,
 /// Grok, agy). A payload cut at the read limit is
@@ -131,27 +318,96 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 }
 
 /// What `tool` of `dialect`'s runtime with `input` does, for a hook payload
-/// and for the scripts of Pi and omp alike. A shell call carries
+/// and for the scripts of Pi, omp and Hermes alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
-    if SHELL_TOOLS.contains(&tool) {
-        return COMMAND_KEYS
-            .iter()
-            .find_map(|key| input.get(*key))
+    let text = |keys: &[&str]| {
+        let value = keys.iter().find_map(|key| input.get(*key));
+        value
             .and_then(Value::as_str)
-            .map(|command| Action::Shell {
-                command: command.to_owned(),
-                syntax: hide_session::call_shell::syntax(dialect, tool),
-            });
+            .filter(|text| !text.is_empty())
+    };
+    let shell = |command: String| Action::Shell {
+        command,
+        syntax: hide_session::call_shell::syntax(dialect, tool),
+    };
+    if SHELL_TOOLS.contains(&tool) {
+        return text(&COMMAND_KEYS).map(|command| shell(command.to_owned()));
+    }
+    if CODE_TOOLS.contains(&tool) {
+        let syntax = hide_session::call_shell::syntax(dialect, tool);
+        let run = inline(tool, text(&[LANGUAGE_KEY]));
+        return text(&[CODE_KEY])
+            .map(|code| shell(format!("{run} {}", syntax.single_quoted(code))));
+    }
+    if dialect == HookDialect::Hermes {
+        if INPUT_TOOLS.contains(&tool) {
+            let types = text(&["action"]).is_some_and(|action| INPUT_ACTIONS.contains(&action));
+            return text(&INPUT_KEYS)
+                .filter(|_| types)
+                .map(|typed| shell(typed.to_owned()));
+        }
+        if OUTPUT_TOOLS.contains(&tool) {
+            return text(&OUTPUT_KEYS).map(|path| Action::Write(vec![path.to_owned()]));
+        }
+        if MEDIA_TOOLS.contains(&tool) {
+            let address = text(&MEDIA_KEYS)?.trim();
+            let named = !MEDIA_ADDRESSES
+                .iter()
+                .any(|start| address.starts_with(start));
+            let path = address.strip_prefix("file://").unwrap_or(address);
+            return named.then(|| Action::Read(vec![path.to_owned()]));
+        }
+    }
+    if SERVER_TOOLS.contains(&tool) {
+        return server_action(input);
     }
     let paths = paths(input);
+    if REWRITE_TOOLS.contains(&tool) {
+        return Some(match paths.is_empty() {
+            true => Action::UnreadWrite,
+            false => Action::Rewrite(paths),
+        });
+    }
     if WRITE_TOOLS.contains(&tool) {
-        return (!paths.is_empty()).then_some(Action::Write(paths));
+        // A script of Hide's asks about a write in a shape it cannot read too.
+        let script = matches!(dialect.adapter().hook, HookInstall::Plugin(_));
+        return match (paths.is_empty(), script) {
+            (false, _) => Some(Action::Write(paths)),
+            (true, true) => Some(Action::UnreadWrite),
+            (true, false) => None,
+        };
     }
     if READ_TOOLS.contains(&tool) {
         return (!paths.is_empty()).then_some(Action::Read(paths));
     }
     None
+}
+
+/// What a call of omp's `lsp` changes: files the server picks, from the folder
+/// of the file it names, and the folder a file is moved to.
+fn server_action(input: &Value) -> Option<Action> {
+    let action = input.get("action").and_then(Value::as_str)?;
+    let apply = input.get("apply").and_then(Value::as_bool);
+    let writes = match action {
+        "code_actions" => apply == Some(true),
+        "rename" | "rename_file" => apply != Some(false),
+        "request" => true,
+        _ => false,
+    };
+    let folder = |key: &str| {
+        let file = Path::new(input.get(key)?.as_str()?);
+        let folder = file.parent()?.to_str()?;
+        Some(if folder.is_empty() { "." } else { folder }.to_owned())
+    };
+    let moved = (action == "rename_file").then(|| folder("new_name"));
+    writes.then(|| {
+        Action::Rewrite(
+            std::iter::once(folder("file").unwrap_or_else(|| ".".to_owned()))
+                .chain(moved.flatten())
+                .collect(),
+        )
+    })
 }
 
 fn paths(input: &Value) -> Vec<String> {
@@ -161,6 +417,17 @@ fn paths(input: &Value) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect();
+    for key in PATH_LIST_KEYS {
+        let listed = input.get(key).and_then(Value::as_array);
+        paths.extend(
+            listed
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(str::to_owned),
+        );
+    }
     for key in PATCH_KEYS {
         if let Some(patch) = input.get(key).and_then(Value::as_str) {
             paths.extend(patch_paths(patch));
@@ -170,22 +437,29 @@ fn paths(input: &Value) -> Vec<String> {
 }
 
 /// The files a patch in the `*** Begin Patch` form names (Codex's
-/// `apply_patch`): added,
-/// updated, deleted and moved to.
+/// `apply_patch`, Hermes's `patch`): added, updated, deleted and moved. The
+/// spaces after the stars and between the words are read as loosely as
+/// Hermes reads them, and its `*** Move File: a -> b` names both.
 pub fn patch_paths(patch: &str) -> Vec<String> {
+    // Python's `\s` has the four separators below a space, too.
+    let space = |c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c);
     patch
-        .lines()
+        .split('\n')
         .filter_map(|line| {
-            [
-                "*** Add File: ",
-                "*** Update File: ",
-                "*** Delete File: ",
-                "*** Move to: ",
-            ]
-            .iter()
-            .find_map(|marker| line.strip_prefix(marker))
+            let line = line.strip_prefix("***")?.trim_start_matches(space);
+            let (operation, rest) = line.split_once(space)?;
+            let rest = rest.trim_start_matches(space);
+            match operation {
+                "Add" | "Update" | "Delete" => rest.strip_prefix("File:").map(|path| vec![path]),
+                "Move" => rest.strip_prefix("to:").map(|path| vec![path]).or_else(|| {
+                    let moved = rest.strip_prefix("File:")?;
+                    Some(moved.split("->").collect())
+                }),
+                _ => None,
+            }
         })
-        .map(|path| path.trim().to_owned())
+        .flatten()
+        .map(|path| path.trim_matches(space).to_owned())
         .filter(|path| !path.is_empty())
         .collect()
 }
@@ -351,5 +625,6 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
         ),
         ("Pi", script(HookDialect::Pi, "bash")),
         ("omp", script(HookDialect::Omp, "bash")),
+        ("Hermes", script(HookDialect::Hermes, "terminal")),
     ]
 }

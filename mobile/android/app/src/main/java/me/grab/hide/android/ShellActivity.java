@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.webkit.WebView;
@@ -41,6 +42,14 @@ public class ShellActivity extends BridgeActivity {
 
     /** Lets go of the web page opened over the app ({@code HideApp.openWeb}); null once the app has come to the front since. */
     private Runnable web;
+
+    /** Presses the page's back while there is anything to go back from ({@link #setGoesBack}). */
+    private final OnBackPressedCallback pageBack = new OnBackPressedCallback(true) {
+        @Override
+        public void handleOnBackPressed() {
+            pressPageBack();
+        }
+    };
 
     /** The plugins a script of the app may call. A test names its own. */
     protected Set<String> exposedPlugins() {
@@ -80,15 +89,10 @@ public class ShellActivity extends BridgeActivity {
             return;
         }
         BridgeGate.install(bridge, exposedPlugins());
-        bridge.setWebViewClient(new ShellWebViewClient(bridge, this::openOutside));
+        bridge.setWebViewClient(new ShellWebViewClient(bridge, this::openOutside, () -> setGoesBack(true)));
         WebView webView = bridge.getWebView();
         seedTheme(webView);
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                pressPageBack();
-            }
-        });
+        getOnBackPressedDispatcher().addCallback(this, pageBack);
         DebugInputs.attach(this, bridge, getIntent());
         // Capacitor began loading the page under its own listener, and a page keeps the listener it was loaded with: every
         // page the app shows is loaded after the gate took the listener's place.
@@ -239,13 +243,24 @@ public class ShellActivity extends BridgeActivity {
     }
 
     /**
-     * Detail screens are page state, not web view history: the system back presses the page's own visible back control,
-     * within the top sheet when one is open, so a mission, a View and the start pages keep their owner and action. An open
-     * sheet with no back control closes as Escape closes it. With nothing to go back to, the app goes to the background.
+     * Whether the page has anything to go back from: a screen over another, a menu or a sheet ({@code HideApp.back}). With
+     * nothing, the system back is Android's own, which shows what is behind the app as the finger moves and then leaves it;
+     * before Android 13 there is no such preview, and the app keeps the press so that leaving never ends it.
+     */
+    void setGoesBack(boolean goesBack) {
+        pageBack.setEnabled(goesBack || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU);
+    }
+
+    /**
+     * Detail screens are page state, not web view history: the page goes back one step itself, an open menu, then an open
+     * sheet, then the screen ({@code appBack.ts}). An older computer's bundle knows no such call, and there the system back
+     * presses the page's own visible back control, within the top sheet when one is open; a sheet with none closes as Escape
+     * closes it. With nothing to go back to, the app goes to the background.
      */
     private void pressPageBack() {
         bridge.getWebView().evaluateJavascript("""
             (() => {
+              if (typeof window.hidePhoneBack === 'function') return window.hidePhoneBack();
               const dialog = [...document.querySelectorAll('[role="dialog"][data-state="open"]')].pop();
               const back = (dialog || document).querySelector('button[data-phone-back]:not(:disabled)');
               if (back && back.getClientRects().length) {

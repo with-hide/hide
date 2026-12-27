@@ -21,7 +21,7 @@ describe("a step's card facts, as the core sends them to the phone", () => {
       const step = node(one.node);
       const ran = itemNames(devices, ai, "local", step.launched?.agent, step.launched?.profile ?? null, "gone");
       const plan = itemNames(devices, ai, "local", step.worker?.agent, step.worker?.profile ? { id: step.worker.profile } : null, "gone");
-      const run = nodeRun(step, ran, plan, { auto: "auto", defaultModel: "default" });
+      const run = nodeRun(step, ran, plan, { auto: "auto" });
       expect(run ? { from: run.from, agent: run.agent, ...(run.model ? { model: run.model } : {}) } : null).toEqual(one.run);
       const steps = nodeSteps(step);
       const now = steps?.now && step.status === "working" ? steps.now : null;

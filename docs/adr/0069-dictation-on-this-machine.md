@@ -2,14 +2,14 @@
 
 - Status: Accepted
 - Date: 2026-12-18
-- Code: `hide-voice/`, `vendor/whisper-rs-sys/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/tests/it/voice.rs`, `hide-kit/src/https.rs`, `.github/workflows/voice-engine.yml`
+- Code: `hide-voice/`, `vendor/whisper-rs-sys/`, `hided/src/voice.rs`, `hided/src/voice/`, `hided/src/mobile/dictation.rs`, `hided/tests/it/voice.rs`, `hide-tls/src/https.rs`, `.github/workflows/voice-engine.yml`
 
 ## Context
 
 The operator talks into Hide's one input box (a bot room, a thread, the Hide & Peek small window) and the words appear phrase by phrase, each a moment after the person pauses; sending stays theirs.
 Talk mode, which sends on its own once the person stops talking, needs the same text and a signal that the person stopped.
 The operator chose local Whisper on every system (2026-12-18): audio never leaves the machine and is dropped once transcribed, and macOS, Windows and Linux work alike.
-The phone is a later step and does not use this engine.
+A phone's dictation came later (2026-12-26): the phone's own recognizer shows the words while the person speaks, and this engine, on the computer the phone has open, writes the ones that go in the box.
 
 ## Decision
 
@@ -31,7 +31,7 @@ The first use in each daemon reads the whole file again and checks its SHA-256, 
 A window may stop a download under way (`voice_model_download_cancel`): what arrived is kept for the next download to resume from, and the model reads `missing` once the download saw the stop, checked between its reads and while it waits for another daemon; a download asked for again before then goes on.
 One download runs at a time: within the daemon by the model's state, and across this account's daemons by `download.lock`, after which a daemon that waited finds the model in place.
 A daemon waits at most an hour for another daemon's download of the model before it reports the network.
-The HTTPS client is the one the device kit cache downloads with (`hide_kit::https::agent`): a wait for bytes longer than 30 seconds fails the download, however long a download that keeps arriving takes.
+The HTTPS client is the one the device kit cache downloads with (`hide_tls::https::download_agent`): a wait for bytes longer than 30 seconds fails the download, however long a download that keeps arriving takes.
 `HIDE_TEST_VOICE_MODEL` (`hided::env`, test-only) names an existing model file by its absolute path, which dictation then runs as it is: ready at once, never downloaded and never checked, so a runtime test or an isolated candidate dictates with a small model; it turns the SHA-256 pin off, so it is read only under a fixture HOME, as the build overrides are, a relative path or a missing file stops the daemon at start, and a daemon that uses one logs `voice.test_model` with its path.
 
 ### Phrases and the end of an utterance
@@ -75,6 +75,7 @@ Because forcing the app's interface language onto speech spoken in another langu
 The kinds, frames and reasons are in `contracts/hided-ws.schema.json` under `voice`, and `hided/src/voice/tests.rs` checks every frame the daemon sends against them.
 Audio goes as binary frames framed like an attachment's (a 4-byte header length, the header JSON `{type: "voice_audio", session}`, then 16 kHz mono 16-bit little-endian samples), at most 64 KiB each.
 Only a window of this machine sends the voice kinds (class `OwnWindow`).
+A phone's sound comes in its own encrypted session's messages (`hided/src/mobile/dictation.rs`), over the same `Connection`, so a phone and a window share the machine's one session; a phone downloads no model.
 The machine whose window has the microphone transcribes: a desktop showing another machine's view answers that view's voice frames on its own daemon (`remote_screen::join_view`) instead of passing them to the host, and a pane or bot on a connected device changes nothing, since the window's own daemon serves it.
 
 ## Consequences

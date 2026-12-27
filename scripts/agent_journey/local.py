@@ -29,7 +29,7 @@ import sys
 import time
 import tomllib
 
-from agent_live_check.protection import ProtectionError, private_directory, write_private
+from agent_live_check.protection import KEYCHAINS, ProtectionError, private_directory, write_private
 from agent_live_check.system import WINDOWS
 
 from . import update_policy
@@ -315,9 +315,9 @@ def agy_home(home, operator):
     (one keychain item), linked to the operator's, so the login stays the
     operator's own item, read and refreshed in place and never copied."""
     agy_used(home)
-    keychains = home / "Library/Keychains"
+    keychains = home / KEYCHAINS
     private_directory(keychains.parent)
-    keychains.symlink_to(operator / "Library/Keychains", target_is_directory=True)
+    keychains.symlink_to(operator / KEYCHAINS, target_is_directory=True)
 
 
 def disable_hide_ai(home):

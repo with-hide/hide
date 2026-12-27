@@ -31,7 +31,7 @@ function fixture(asking: boolean) {
   ];
   const header: PaneHeader = {
     working: !asking, notice: null, request: { text: "Fix the checkout bug", images: 0 },
-    band: asking ? { kind: "answer", reason: "Retry the payment or show an error?", since_unix_ms: minutesAgo(2), read: false, action: null, more: 0 } : null,
+    band: asking ? { kind: "answer", reason: "Retry the payment or show an error?", since_unix_ms: minutesAgo(2), action: null, more: 0 } : null,
     progress: asking ? null : "Splitting the work between two helpers",
   };
   const template = checkout.tabs[0]!.panes[0]!;

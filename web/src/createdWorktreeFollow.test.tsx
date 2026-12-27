@@ -116,12 +116,13 @@ describe("a created worktree's follow", () => {
 
   it("hands a pull request's start on this machine to the core's follow by its request id", () => {
     useShellStore.setState({ connection: "live", rest: remoteRest(false) });
-    actions.delegatePullRequest({ id: "project:example", device_id: "local" }, 7, "claude", null, "Fix it", "worktree_create");
+    actions.delegatePullRequest({ id: "project:example", device_id: "local" }, 7, "claude", { model: "opus", effort: "high" }, "Fix it", "worktree_create");
     const requestId = (events[0]!.payload as { request_id?: string }).request_id;
     expect(requestId).toMatch(/^start-/);
+    expect(events[0]!.payload).toMatchObject({ model: "opus", effort: "high" });
     expect(useUiStore.getState().opening?.target).toEqual({ startRequestId: requestId, startKind: "worktree_create" });
     useUiStore.setState({ opening: null });
-    actions.delegatePullRequest({ id: "project:example", device_id: "mini" }, 7, "claude", null, "Fix it", "agent_start");
+    actions.delegatePullRequest({ id: "project:example", device_id: "mini" }, 7, "claude", { model: null, effort: null }, "Fix it", "agent_start");
     expect((events[1]!.payload as { request_id?: string }).request_id).toBeUndefined();
     expect(useUiStore.getState().opening).toBeNull();
   });
@@ -130,7 +131,7 @@ describe("a created worktree's follow", () => {
     useShellStore.setState({ connection: "live", rest: remoteRest(false) });
     await act(async () => root.render(<WorkspaceNotices actions={actions} />));
 
-    actions.createWorktree({ deviceId: "mini", repositoryRoot: "/home/me/example", branch: "feature/next", baseBranch: null, agentKind: null, model: null, purpose: null });
+    actions.createWorktree({ deviceId: "mini", repositoryRoot: "/home/me/example", branch: "feature/next", baseBranch: null, agentKind: null, launch: null, purpose: null });
     expect((events[0]!.payload as { request_id?: string }).request_id).toBeUndefined();
     expect(useUiStore.getState().opening).toBeNull();
 

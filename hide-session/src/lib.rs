@@ -40,6 +40,7 @@ mod envelope;
 pub mod environment;
 mod file_cache;
 mod grok;
+pub mod hermes;
 pub mod hosts;
 mod label_owner;
 pub mod label_transcript;
@@ -295,124 +296,9 @@ pub fn inside_session_root(
     }
 }
 
-/// The local agent session formats supported by Hide, each a file per
-/// session.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-#[schemars(rename = "SessionFormat")]
-pub enum Agent {
-    Codex,
-    Claude,
-    Grok,
-    Pi,
-    Omp,
-    Cursor,
-    Antigravity,
-}
-
-impl Agent {
-    /// The readable session formats, including retained history for retired
-    /// agents, independent of active launch, hook or provider support.
-    pub fn supported() -> impl Iterator<Item = Self> {
-        hide_agent_adapter::ADAPTERS
-            .iter()
-            .filter_map(|row| row.session.map(Self::from_format))
-            .chain(std::iter::once(Self::Cursor))
-    }
-
-    pub const fn format(self) -> hide_agent_adapter::SessionFormat {
-        match self {
-            Self::Claude => hide_agent_adapter::SessionFormat::Claude,
-            Self::Codex => hide_agent_adapter::SessionFormat::Codex,
-            Self::Grok => hide_agent_adapter::SessionFormat::Grok,
-            Self::Pi => hide_agent_adapter::SessionFormat::Pi,
-            Self::Omp => hide_agent_adapter::SessionFormat::Omp,
-            Self::Cursor => hide_agent_adapter::SessionFormat::Cursor,
-            Self::Antigravity => hide_agent_adapter::SessionFormat::Antigravity,
-        }
-    }
-
-    pub const fn from_format(format: hide_agent_adapter::SessionFormat) -> Self {
-        match format {
-            hide_agent_adapter::SessionFormat::Claude => Self::Claude,
-            hide_agent_adapter::SessionFormat::Codex => Self::Codex,
-            hide_agent_adapter::SessionFormat::Grok => Self::Grok,
-            hide_agent_adapter::SessionFormat::Pi => Self::Pi,
-            hide_agent_adapter::SessionFormat::Omp => Self::Omp,
-            hide_agent_adapter::SessionFormat::Cursor => Self::Cursor,
-            hide_agent_adapter::SessionFormat::Antigravity => Self::Antigravity,
-        }
-    }
-
-    pub fn from_kind(kind: &str) -> Option<Self> {
-        // Cursor is retired from active support; its existing history remains readable.
-        if kind.trim().eq_ignore_ascii_case("cursor") {
-            return Some(Self::Cursor);
-        }
-        hide_agent_adapter::adapter(kind)?
-            .session
-            .map(Self::from_format)
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        self.format().adapter().engine_kind
-    }
-
-    pub const fn reports_turns(self) -> bool {
-        self.format().reports_turns()
-    }
-    pub const fn waits_while_working(self) -> bool {
-        self.format().waits_while_working()
-    }
-    /// Whether its records say which tool calls failed (`tools`): every
-    /// format but agy's, whose transcript carries no result, and Cursor's,
-    /// which is not read for them.
-    pub const fn reads_tool_failures(self) -> bool {
-        !matches!(self, Self::Antigravity | Self::Cursor)
-    }
-    pub fn reports_wake_devices(self) -> bool {
-        self.format().reports_wake_devices()
-    }
-    /// Whether its conversation draws where its background work ended
-    /// (`thread`, `_meta.hide.background_end`): its definition file's
-    /// `[session] background_ends`.
-    pub fn reports_background_ends(self) -> bool {
-        self.format().reports_background_ends()
-    }
-    /// Whether Hide can know all the work it runs in the background: its
-    /// definition file's `[session] background_known`.
-    pub fn knows_background(self) -> bool {
-        self.format().knows_background()
-    }
-    pub const fn has_session_file(self) -> bool {
-        self.format().has_session_file()
-    }
-    pub const fn requires_native_proof(self) -> bool {
-        self.format().requires_native_proof()
-    }
-    pub const fn proof_reference_kind(self) -> &'static str {
-        self.format().proof_reference_kind()
-    }
-    pub const fn reports_activity(self) -> bool {
-        self.format().reports_activity()
-    }
-    pub const fn is_jsonl(self) -> bool {
-        self.format().is_jsonl()
-    }
-    pub const fn requires_native_file_proof(self) -> bool {
-        self.format().requires_native_file_proof()
-    }
-}
+/// The agent a session is of: which reader reads its records
+/// (`hide_agent_adapter::SessionFormat`).
+pub use hide_agent_adapter::SessionFormat as Agent;
 
 /// A session identity reported by the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -919,7 +805,12 @@ impl SessionLocator {
             SessionIdentity::Id(id) => match agent {
                 Agent::Claude => self.claude_path_for_id(cwd, id, budget),
                 Agent::Codex => self.codex_path_for_id(id, budget),
-                Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+                Agent::Grok
+                | Agent::Pi
+                | Agent::Omp
+                | Agent::Cursor
+                | Agent::Antigravity
+                | Agent::Hermes => {
                     native_file::locate(&self.accounts, agent, Some(identity), cwd, budget)
                 }
             },
@@ -983,7 +874,12 @@ impl SessionLocator {
                 budget,
             )?)),
             Agent::Codex => self.newest_codex_session(cwd, budget),
-            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Antigravity => {
+            Agent::Grok
+            | Agent::Pi
+            | Agent::Omp
+            | Agent::Cursor
+            | Agent::Antigravity
+            | Agent::Hermes => {
                 native_file::locate(&self.accounts, agent, None, Some(cwd), budget).map(Some)
             }
         }
@@ -1161,6 +1057,10 @@ enum LineResult {
     Ignore,
     Skip(SkipReason),
     Event(ConversationEvent),
+    /// A person's message whose record also holds the context a hook gave the
+    /// model with it: the message, and that context as the provider injected
+    /// it.
+    Given(ConversationEvent, ConversationEvent),
     /// A session-level record rather than a turn: the title the agent gave
     /// the conversation.
     Title(String),
@@ -1369,6 +1269,22 @@ pub(crate) fn parse_record_followed(
     parsed
 }
 
+/// [`parse_record_followed`] for records that are values already, a
+/// database's rows, each with its offset, into one result.
+pub(crate) fn parse_values<'a>(
+    agent: Agent,
+    records: impl IntoIterator<Item = (u64, &'a Value)>,
+    found: &mut links::LinkAccumulator,
+) -> ParsedSession {
+    let mut parsed = ParsedSession::default();
+    if let Some(format) = Format::of(agent) {
+        for (offset, value) in records {
+            parse_value(&format, value, offset, &[], None, found, &mut parsed);
+        }
+    }
+    parsed
+}
+
 /// How one format's records read.
 struct Format {
     extract: fn(&Value, &dyn Fn() -> CommandReply) -> LineResult,
@@ -1450,6 +1366,17 @@ impl Format {
                     replies: false,
                 },
             },
+            Agent::Hermes => Format {
+                extract: |item, _| hermes::parse_line(item),
+                link: links::hermes_line,
+                turns: Turns {
+                    parser: Some(hermes::turn),
+                    wake: None,
+                    tools: Some(tools::hermes as tools::Parser),
+                    human_starts_turn: true,
+                    replies: false,
+                },
+            },
             Agent::Cursor => return None,
         })
     }
@@ -1484,6 +1411,29 @@ fn parse_record(
     found: &mut links::LinkAccumulator,
     parsed: &mut ParsedSession,
 ) -> bool {
+    let line = record.trim_end_matches(['\n', '\r']);
+    if line.trim().is_empty() {
+        return false;
+    }
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) => parse_value(format, &value, line_offset, after, following, found, parsed),
+        Err(_) => {
+            parsed.skipped(SkipReason::MalformedJson);
+            false
+        }
+    }
+}
+
+/// [`parse_record`] once the record is JSON.
+fn parse_value(
+    format: &Format,
+    value: &Value,
+    line_offset: u64,
+    after: &[u8],
+    following: Option<&[u8]>,
+    found: &mut links::LinkAccumulator,
+    parsed: &mut ParsedSession,
+) -> bool {
     let Format {
         extract,
         link,
@@ -1496,42 +1446,35 @@ fn parse_record(
                 replies,
             },
     } = *format;
-    let line = record.trim_end_matches(['\n', '\r']);
-    if line.trim().is_empty() {
-        return false;
-    }
-    let value = match serde_json::from_str::<Value>(line) {
-        Ok(value) => value,
-        Err(_) => {
-            parsed.skipped(SkipReason::MalformedJson);
-            return false;
-        }
-    };
     found.begin_record();
-    link(&value, line_offset, found);
+    link(value, line_offset, found);
     if let Some(turn) = turn {
-        match turn(&value) {
+        match turn(value) {
             Ok(Some(mark)) => parsed.turn_marks.push((line_offset, mark)),
             Err(reason) => parsed.skipped(reason),
             Ok(None) => {}
         }
     }
     if let Some(wake) = wake {
-        match wake(&value) {
+        match wake(value) {
             Ok(Some(mark)) => parsed.turn_marks.push((line_offset, mark)),
             Err(reason) => parsed.skipped(reason),
             Ok(None) => {}
         }
     }
     if let Some(tools) = tools {
-        let steps = tools(&value);
+        let steps = tools(value);
         if !steps.is_empty() {
             let at = timestamp_ms(value.get("timestamp")).unwrap_or(0);
             parsed.tool_steps.push((line_offset, at, steps));
         }
     }
-    match extract(&value, &|| CommandReply::after(after, following)) {
-        LineResult::Ignore => {}
+    let (result, given) = match extract(value, &|| CommandReply::after(after, following)) {
+        LineResult::Given(event, given) => (LineResult::Event(event), Some(given)),
+        result => (result, None),
+    };
+    match result {
+        LineResult::Ignore | LineResult::Given(..) => {}
         LineResult::Held => {
             parsed.held_command = true;
             return true;
@@ -1553,8 +1496,10 @@ fn parse_record(
                 }
             }
             found.event(event.kind, event.at_unix_ms, &event.text, line_offset);
-            parsed.events.push(event);
-            parsed.event_offsets.push(line_offset);
+            for event in std::iter::once(event).chain(given) {
+                parsed.events.push(event);
+                parsed.event_offsets.push(line_offset);
+            }
         }
         LineResult::Title(title) => parsed.title = Some(title),
         LineResult::CustomTitle(title) => parsed.custom_title = Some(title),
@@ -1993,14 +1938,17 @@ pub const INJECTED_PREFIXES: &[&str] = &[
     "This session is being continued from a previous conversation",
 ];
 
-/// The tags a Project Memory delivery begins with: a prompt's cards follow
-/// Hide's instruction for reporting a stale one, the index stands alone, and
-/// the open questions a prompt gives are a block of their own beside them.
-const MEMORY_TAGS: &[&str] = &[
+/// The tags with attributes an injected block begins with. A Project Memory
+/// delivery's: a prompt's cards follow Hide's instruction for reporting a
+/// stale one, the index stands alone, and the open questions a prompt gives
+/// are a block of their own beside them. And Codex's record of what a `Stop`
+/// hook had it go on with, such as a letter its prompt hook had no time for.
+const INJECTED_TAGS: &[&str] = &[
     "<hide-memory-context",
     "<hide-memory-instruction",
     // The open questions a prompt gives, beside the cards.
     "<hide-open-questions",
+    "<hook_prompt",
 ];
 
 fn has_injected_prefix(text: &str) -> bool {
@@ -2105,12 +2053,12 @@ fn receipt_len(text: &str) -> Option<usize> {
 /// The length of the injected block `text` (already trimmed at the start)
 /// begins with.
 fn injected_len(text: &str) -> Option<usize> {
-    let memory = MEMORY_TAGS.iter().find(|tag| {
+    let tag = INJECTED_TAGS.iter().find(|tag| {
         text.strip_prefix(**tag)
             .and_then(|suffix| suffix.chars().next())
             .is_some_and(|boundary| boundary == '>' || boundary.is_ascii_whitespace())
     });
-    let prefix = memory.copied().or_else(|| {
+    let prefix = tag.copied().or_else(|| {
         INJECTED_PREFIXES
             .iter()
             .chain(LOCAL_COMMAND_REPLIES)
@@ -2591,6 +2539,28 @@ mod tests {
         );
         assert_eq!(parsed.events[3].text, "실제 요청");
         assert_eq!(parsed.events[4].at_unix_ms, 1_789_516_805_000);
+    }
+
+    /// Codex 0.163.0's record of a letter a `Stop` hook had it go on with: a
+    /// user message in a wrapper of its own, and never the operator's words.
+    #[test]
+    fn what_a_codex_stop_hook_had_it_go_on_with_is_injected() {
+        let record = serde_json::json!({
+            "type": "response_item", "timestamp": "2026-12-26T07:43:56Z",
+            "payload": {"type": "message", "role": "user", "content": [{
+                "type": "input_text",
+                "text": "<hook_prompt hook_run_id=\"stop:7:/home/me/.codex/hooks.json\">\nHide letter letter-1 from ci-lead (claude) [report]\nDone</hook_prompt>",
+            }]},
+        });
+        let parsed = parse_codex_events(&format!("{record}\n"));
+        assert_eq!(
+            parsed
+                .events
+                .iter()
+                .map(|event| event.kind)
+                .collect::<Vec<_>>(),
+            [EventKind::Injected]
+        );
     }
 
     #[test]

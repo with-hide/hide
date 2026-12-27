@@ -10,6 +10,11 @@ name = "GitHub Copilot CLI"
 executables = ["copilot", "github-copilot", "ghcs"]
 hooks = "none"
 
+# Copilot ignores a typed Enter after it lost focus until it is told focus came
+# back.
+[input]
+focus_report = true
+
 [screen]
 version = "2026.08.29.1"
 min_engine_version = 1

@@ -271,23 +271,23 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "session read s1 --request 3",
-        "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, events: None }, json: false }))",
+        "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, at_unix_ms: None, events: None }, json: false }))",
     ),
     (
         "session read s1 --from 2",
-        "Ok(Session(Cli { command: Read { id: \"s1\", request: None, from: Some(2), events: None }, json: false }))",
+        "Ok(Session(Cli { command: Read { id: \"s1\", request: None, from: Some(2), at_unix_ms: None, events: None }, json: false }))",
     ),
     (
         "session read s1 --from 2 --events 5",
-        "Ok(Session(Cli { command: Read { id: \"s1\", request: None, from: Some(2), events: Some(5) }, json: false }))",
+        "Ok(Session(Cli { command: Read { id: \"s1\", request: None, from: Some(2), at_unix_ms: None, events: Some(5) }, json: false }))",
     ),
     (
         "session read s1 --request 3 --events 5 --json",
-        "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, events: Some(5) }, json: true }))",
+        "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, at_unix_ms: None, events: Some(5) }, json: true }))",
     ),
     (
         "session read --request 3 s1",
-        "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, events: None }, json: false }))",
+        "Ok(Session(Cli { command: Read { id: \"s1\", request: Some(3), from: None, at_unix_ms: None, events: None }, json: false }))",
     ),
     (
         "session rename s1 \"결제 버그 고치기\"",

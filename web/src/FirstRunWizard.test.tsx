@@ -151,11 +151,11 @@ it("reopens how to start in the way the draft kept, after a reload", async () =>
 it("practice first ends the wizard and opens the way's own chapter: several agents for terminals, handing work to a bot for the bot", async () => {
   const openPractice = vi.fn();
   window.hideHost = { kind: "electron", platform: "darwin", openPractice } as never;
-  for (const [picked, chapter] of [["terminal", "agents"], ["bot", "hide-bots"]] as const) {
+  for (const [picked, chapter] of [["terminal", "agents"], ["bot", "automation"]] as const) {
     const { events, unmount } = await mount(startStep(picked));
     await act(async () => way("practice").click());
     expect(navigation(events)).toEqual([{ from: "project" }]);
-    expect(openPractice).toHaveBeenLastCalledWith(expect.any(String), chapter, false);
+    expect(openPractice).toHaveBeenLastCalledWith(expect.any(String), chapter);
     await unmount();
   }
 });

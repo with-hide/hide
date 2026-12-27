@@ -19,24 +19,22 @@ use crate::holders::{HolderKey, PaneInput};
 pub const PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 /// What is typed as the text for an agent of `kind` on a machine that runs
-/// Windows or not, before the gap and the keys after it. Copilot
-/// ignores a typed Enter after it lost focus until it is told focus came
-/// back, so a focus report goes first. Codex's Windows input reader does not
-/// surface bracketed paste: it reads the text as a paste burst and, while
-/// the burst is buffered, takes an Enter for a newline; a non-character key
-/// flushes the burst at once and ends its window, so an arrow right after
-/// the text, ahead of the gap, makes the submit's boundary certain however
-/// late the console delivers the text. At the end of the composer the arrow
-/// moves nothing. Only Hide's own text gets either: the operator's keys are
-/// never changed.
+/// Windows or not, before the gap and the keys after it: `body`, with a
+/// focus report before it or an arrow after it for an agent whose definition
+/// says it needs one (`[input]`). Only Hide's own text gets either: the
+/// operator's keys are never changed.
 pub fn prompt_text(kind: &str, windows: bool, body: PaneInput) -> Vec<PaneInput> {
-    let kind = hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind));
+    let needs =
+        hide_agent_adapter::definition::builtin_input(hide_agent_adapter::runtime_kind(kind));
     let mut text = Vec::with_capacity(3);
-    if kind == "copilot" {
+    if needs.focus_report {
         text.push(PaneInput::Bytes(FOCUS_GAINED.to_vec()));
     }
     text.push(body);
-    if windows && kind == "codex" {
+    if needs
+        .arrow_after
+        .is_some_and(|systems| systems.include(windows))
+    {
         text.push(PaneInput::Keys(vec![HolderKey::Right]));
     }
     text

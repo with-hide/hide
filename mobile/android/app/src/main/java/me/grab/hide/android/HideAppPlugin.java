@@ -6,6 +6,8 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.os.Build;
+import android.view.HapticFeedbackConstants;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.browser.customtabs.CustomTabsService;
@@ -20,8 +22,8 @@ import java.util.List;
 
 /**
  * What the web app asks of the app itself, the same calls as the iOS app's {@code HideApp}: its version, the pairing
- * link that opened it, the light or dark the page shows (which the system bars follow), and a web page opened over the
- * app.
+ * link that opened it, the light or dark the page shows (which the system bars follow), a web page opened over the app and
+ * a light tap under the finger; and, on Android alone, whether there is anything to go back from.
  */
 @CapacitorPlugin(name = "HideApp")
 public class HideAppPlugin extends Plugin {
@@ -70,6 +72,30 @@ public class HideAppPlugin extends Plugin {
         }
         getActivity().runOnUiThread(() -> {
             ((ShellActivity) getActivity()).setAppearance(scheme);
+            call.resolve();
+        });
+    }
+
+    /** The page says whether it has anything to go back from ({@link ShellActivity#setGoesBack}). */
+    @PluginMethod
+    public void back(PluginCall call) {
+        Boolean can = call.getBoolean("can");
+        if (can == null) {
+            call.reject("invalid_back", "invalid_back");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            ((ShellActivity) getActivity()).setGoesBack(can);
+            call.resolve();
+        });
+    }
+
+    /** One light tap under the finger, which Android leaves out where the person turned touch feedback off; it asks no permission. */
+    @PluginMethod
+    public void tapFelt(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            int tap = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY;
+            getBridge().getWebView().performHapticFeedback(tap);
             call.resolve();
         });
     }

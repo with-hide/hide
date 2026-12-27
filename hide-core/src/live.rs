@@ -588,8 +588,8 @@ pub(crate) fn mutation_failure(operation: &str) -> impl FnOnce(EngineError) -> C
 /// as `agent_start::SHELL_STARTING` with the screen's last line when there
 /// is one, so the spawn that asked can say what the shell waits for.
 /// `check` is asked once the shell is ready, before each typed attempt; a
-/// folder it reads as gone (`coordination::FOLDER_GONE`) leaves the pane
-/// unused.
+/// folder it reads as gone (`coordination::FOLDER_GONE`), or a mission the
+/// operator stopped meanwhile, leaves the pane unused.
 #[allow(clippy::too_many_arguments)] // the start identity, the pane's node and its admission
 pub(crate) fn start_agent(
     engine: &dyn Engine,
@@ -631,6 +631,11 @@ pub(crate) fn start_agent(
                 if reason == crate::coordination::FOLDER_GONE =>
             {
                 Some(crate::coordination::FOLDER_GONE)
+            }
+            crate::agent_start::StartError::NotStarted { reason, .. }
+                if crate::coordination::split_refusal(reason).0 == "mission_stopped" =>
+            {
+                Some("mission_stopped")
             }
             crate::agent_start::StartError::Engine(EngineError::Refused { code, .. })
                 if code == crate::launch::PROFILE_REFUSED =>

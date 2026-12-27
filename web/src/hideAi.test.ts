@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CLI_DEFAULT,
   addableItems,
   fallbackItems,
   firstEnabledAgent,
@@ -56,13 +55,9 @@ describe("the model menu (B36)", () => {
     expect(modelChoices(row)).toEqual(["custom", "sonnet", "opus"]);
   });
 
-  it("offers CLI default first only for an agent that can be asked without a model", () => {
-    expect(modelChoices(provider("grok", { cli_default: true, models: ["m-1"], model: "m-1" }))).toEqual([CLI_DEFAULT, "m-1"]);
-    expect(modelChoices(provider("claude", { models: ["sonnet"], model: "sonnet" }))).toEqual(["sonnet"]);
-  });
-
-  it("shows an empty stored model as CLI default so the select never has an empty value", () => {
-    expect(modelChoices(provider("pi", { cli_default: true, models: ["a"], model: "" }))).toEqual([CLI_DEFAULT, "a"]);
+  it("lists each model once and no row for the default, even while none is stored", () => {
+    expect(modelChoices(provider("grok", { cli_default: true, models: ["m-1"], model: "m-1" }))).toEqual(["m-1"]);
+    expect(modelChoices(provider("pi", { cli_default: true, models: ["a"], model: "" }))).toEqual(["a"]);
   });
 
   it("reads a fallback entry's own model, not Runs on's", () => {

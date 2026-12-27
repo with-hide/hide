@@ -1362,11 +1362,16 @@ export class AskHost {
     // Over the app the operator is in, at the level it picks at (shown at `floating`, Windows left a window of it under
     // Hide's own window, where no press reached it, measured 2026-12-16).
     ask.setAlwaysOnTop(true, "screen-saver");
+    // In the Space the operator is in, a full-screen app's included: macOS would show it in the one its last pick ended in
+    // (`endPicking`), out of sight. In every Space only while it shows, so it stays in this one after.
+    const mac = process.platform === "darwin";
+    if (mac) ask.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     if (focus && !this.deps.showInactive) {
       ask.show();
       ask.focus();
     } else ask.showInactive();
     ask.moveTop();
+    if (mac) ask.setVisibleOnAllWorkspaces(false, { visibleOnFullScreen: true, skipTransformProcessType: true });
     this.pointer?.follow();
     this.deps.windowsChanged();
     this.moved();

@@ -1,4 +1,4 @@
-// Flow 7's world: one invented project with the learner's agent at work, and
+// The devices flow's world: one invented project with the learner's agent at work, and
 // the Hosts of this computer's ~/.ssh/config, the What's new devices card's:
 // `home-server` and `nas`, each a Linux machine that runs Hide. The machines
 // cannot be on a practice screen, so hided's side is staged: the Hosts are

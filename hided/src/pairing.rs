@@ -1538,6 +1538,7 @@ impl Pairing {
         if away {
             let reason = match self.relay_state(peers) {
                 RelayState::MonthlyLimit => Some(PeerReason::RelayMonthlyLimit),
+                RelayState::CertificateUntrusted => Some(PeerReason::RelayCertificateUntrusted),
                 RelayState::Unreachable => Some(PeerReason::RelayUnreachable),
                 RelayState::Attached | RelayState::None => None,
             };

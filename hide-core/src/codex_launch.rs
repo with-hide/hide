@@ -83,12 +83,21 @@ impl CodexDaemon {
     }
 }
 
+/// The kind Codex's panes and starts are named by.
+pub(crate) const KIND: &str = hide_agent_adapter::AgentId::Codex.adapter().engine_kind;
+
+/// Whether a pane of `runtime` runs in the shared server Codex keeps, whose
+/// environment is not the pane's (`daemon_on`, as the machine's kit read it).
+pub(crate) fn shares_server(runtime: hide_agent_hooks::AgentRuntime, daemon_on: bool) -> bool {
+    runtime == hide_agent_hooks::AgentRuntime::Codex && daemon_on
+}
+
 /// Whether a start of `kind` (including a `based_on = "codex"` copy) needs
 /// the machine's kit answer first: only a start this module may put the flag
 /// on does.
 pub(crate) fn needs_kit_answer(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).and_then(|row| row.start)
-        == Some(hide_agent_adapter::LaunchDialect::Codex)
+    hide_agent_adapter::adapter(kind)
+        .is_some_and(|row| row.key == hide_agent_adapter::AgentId::Codex)
 }
 
 /// Whether cached capability `known`, last confirmed at `checked_at`, should

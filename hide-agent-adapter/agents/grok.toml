@@ -11,6 +11,36 @@ executables = ["grok"]
 packages = ["@xai-official/grok"]
 home = "~/.grok"
 hooks = "grok"
+# The reasoning efforts it takes, in its own order.
+efforts = ["low", "medium", "high", "xhigh"]
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md).
+[launch]
+# Its `--help` lists it (1.0.52, read 2026-10-18).
+model = ["--model", "{}"]
+# No effort: the CLI's own way to take one at a start is not declared yet
+# (read 2026-10-18).
+effort = []
+# Read from its `--help` on 2026-11-01 (1.0.70), which refuses it twice, and
+# `--permission-mode` twice, and has no option that does the same and may be
+# repeated, so a shell alias that adds it stops a start (docs/INSTALL.md).
+full_access = [["--always-approve"]]
+# After the word that ends the options.
+prompt = ["--"]
+# 1.0.46 `--fork-session`: a new id from the resumed history.
+fork = ["--resume", "{session}", "--fork-session"]
+# Its pane closes when it sleeps.
+quit = false
+sleeps_without_session = false
+resume_reports_session = true
+brief_after_session = false
+turn_takes_brief = false
+# Its hook hands `UserPromptSubmit`'s prompt to Hide's helper.
+prompt_hook_records = true
+# On Windows Grok reads console keys and is never told of a paste, so a pause
+# turns a line break into Enter (docs/INSTALL.md, What each system supports).
+one_paste = "macos_and_linux"
 
 [resume]
 session = ["--resume", "{session}"]
@@ -195,7 +225,6 @@ plan_approval = { approve = ["a"], keep_planning = ["s"] }
 [switch]
 model = "/model {model}"
 effort = "/model {model} {effort}"
-efforts = ["low", "medium", "high", "xhigh"]
 
 # Ctrl+C cancels the turn under way, as its working line says
 # (`Ctrl+c:cancel`), and leaves Grok open; Esc does not stop it (Grok 1.0.92,
@@ -207,9 +236,18 @@ keys = ["ctrl-c"]
 # for a command it moved to the background, `subagent_finished` that wakes
 # the agent for a subagent it did not wait on.
 [session]
+jsonl = true
+turns = true
+tool_failures = true
+native_proof = true
+proof_reference = "path"
+reports_path = false
+# Its `plan_mode.json`, and a question call with no result yet.
+waits_while_working = true
 background_ends = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]
 run = "grok login"
+checked = true

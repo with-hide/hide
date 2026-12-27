@@ -69,6 +69,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::agent_catalog::default_efforts;
 use crate::desk::bots::DEFAULT_BOT;
 use crate::desk::thread_store::turn::{ThreadTurn, TurnCard, TurnItem, TurnKept};
 use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
@@ -393,6 +394,10 @@ struct CatalogAgent {
     /// as Hide AI's read of its list says (`model_runs`), so a new read
     /// composes the bar again.
     runs: BTreeMap<String, String>,
+    /// The listed model it runs with when nothing names one, and the effort
+    /// each model then runs at, from the same read.
+    cli_default_model: Option<String>,
+    default_efforts: BTreeMap<String, String>,
 }
 
 impl CatalogAgent {
@@ -481,6 +486,8 @@ struct Turn {
     lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
+    /// The subagents its calls run, which it waits on.
+    waited: Vec<crate::model::SubagentRowSnapshot>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
     /// ■ came before the agent did anything (`desk_stop`): a turn that
@@ -3298,6 +3305,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind,
             stopped_first: false,
             prompted: false,
@@ -3417,6 +3425,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind: hide_desk::commands::Kind::Message,
             stopped_first: false,
             prompted: false,
@@ -5307,6 +5316,19 @@ impl Runtime {
                 self.compose_desk_live();
                 return true;
             }
+            SeatReport::Waited { tag, subagents } => {
+                let Some(turn) = self.desk_turn_mut(seat, tag) else {
+                    return false;
+                };
+                if turn.waited == subagents {
+                    return false;
+                }
+                turn.waited = subagents;
+                let thread = turn.thread;
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+                return true;
+            }
             SeatReport::Call { tag, call } => {
                 let Some(turn) = self.desk_turn_mut(seat, tag) else {
                     return false;
@@ -5688,6 +5710,8 @@ impl Runtime {
                     id: id.clone(),
                     label: label.clone(),
                     runs: None,
+                    cli_default: false,
+                    default_effort: None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -5824,6 +5848,8 @@ impl Runtime {
                         .into_iter()
                         .map(|model| DeskChoiceSnapshot {
                             runs: agent.runs.get(&model.id).cloned(),
+                            cli_default: agent.cli_default_model.as_ref() == Some(&model.id),
+                            default_effort: agent.default_efforts.get(&model.id).cloned(),
                             ..model
                         })
                         .collect(),
@@ -5872,6 +5898,11 @@ impl Runtime {
                     profiles: self.desk_agent_profiles(id),
                     runs: provider
                         .map(|provider| provider.model_runs.clone())
+                        .unwrap_or_default(),
+                    cli_default_model: provider
+                        .and_then(|provider| provider.cli_default_model.clone()),
+                    default_efforts: provider
+                        .map(|provider| default_efforts(&provider.model_efforts))
                         .unwrap_or_default(),
                 }
             })
@@ -6533,6 +6564,7 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
+            waited: Vec::new(),
             kind: hide_desk::commands::Kind::Message,
             stopped_first: false,
             prompted: false,
@@ -7082,6 +7114,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no Hide AI row for {agent}"));
             row.state = (*state).to_owned();
             row.login_checked = *checked;
+            row.models_unavailable_reason = None;
         }
         snapshot
     }
@@ -9659,6 +9692,69 @@ mod tests {
             .collect();
         assert_eq!(names, [("h1:p2", "note-claude")]);
         assert_eq!(text, "@session(h1:p2 note-claude) wrote it.");
+    }
+
+    /// A bot box marks what the agent runs by default even after another is
+    /// picked, so its lists carry what the CLI says of it.
+    #[test]
+    fn a_bot_s_models_say_which_one_the_cli_runs_by_default_and_at_what_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        say(&mut runtime, json!({"text": "hello"}));
+        sent(&received);
+        let choice = |config: &str, values: &[&str]| Choice {
+            config_id: config.into(),
+            current: None,
+            values: values
+                .iter()
+                .map(|one| ((*one).into(), (*one).into()))
+                .collect(),
+        };
+        runtime.learn_choices(
+            AdapterId::CLAUDE,
+            &Choices {
+                model: Some(choice("model", &["opus", "sonnet"])),
+                effort: Some(choice("effort", &["high", "xhigh"])),
+            },
+        );
+        let mut said = read(&[("claude-code", "ready", true)]);
+        let row = said
+            .providers
+            .iter_mut()
+            .find(|row| row.agent == "claude-code")
+            .unwrap();
+        row.models = vec!["opus".into(), "sonnet".into()];
+        row.cli_default_model = Some("opus".into());
+        row.model_efforts = BTreeMap::from([(
+            "opus".to_owned(),
+            crate::model::BackgroundAiModelEfforts {
+                default: Some("xhigh".into()),
+                takes: None,
+            },
+        )]);
+        runtime.ingest_background_ai(said);
+        let desk = runtime.snapshot.desk.as_ref().unwrap();
+        let claude = desk
+            .agents
+            .iter()
+            .find(|agent| agent.id == AdapterId::CLAUDE)
+            .unwrap();
+        let models: Vec<_> = claude
+            .models
+            .iter()
+            .map(|one| {
+                (
+                    one.id.as_str(),
+                    one.cli_default,
+                    one.default_effort.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            models,
+            [("opus", true, Some("xhigh")), ("sonnet", false, None)]
+        );
     }
 
     #[test]

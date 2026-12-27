@@ -3,7 +3,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ListScreen } from "./App";
+import { ListScreen } from "./ListScreen";
 import { Detail } from "./Detail";
 import { MissionsScreen } from "./MissionsScreen";
 import { PrsScreen } from "./PrsScreen";

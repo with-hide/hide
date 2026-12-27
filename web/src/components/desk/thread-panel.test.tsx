@@ -17,8 +17,10 @@ import { SCENE_BOTS } from "../../gallery/botFixtures";
 import { useShellStore } from "../../store";
 import { receiveThreadInputResult } from "../../sessionDraftSends";
 import { useUiStore } from "../../ui";
+import { configureVoice, receiveVoiceFrame, useVoiceStore } from "../../voice/dictation";
 import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
+import { setAgentCopies } from "../../agentAdapters";
 import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
 import { ROW_FACE, ThreadAsks } from "./thread-asks";
@@ -31,6 +33,14 @@ import { drawPreview } from "../../previewDraw";
 
 // A test window has no image decoder: a tile's picture is stood in once the file's bytes arrived.
 vi.mock("../../previewDraw", () => ({ drawPreview: vi.fn(async () => ({ state: "picture", picture: "data:image/jpeg;drawn", pages: null, seconds: null })) }));
+
+// The microphone is the window's, which a test has none of (docs/ui-behavior/voice-input.md).
+vi.mock("../../voice/microphone", async (load) => ({
+  ...(await load<typeof import("../../voice/microphone")>()),
+  microphoneSupported: () => microphone.supported,
+  openMicrophone: async () => ({ finish: async () => undefined, close: () => undefined }),
+}));
+const microphone = vi.hoisted(() => ({ supported: false }));
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
@@ -133,6 +143,27 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { hande
   const enter = (composing = false) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: composing })); });
   return { actions, container, root, box, type, enter, redraw, answered };
 }
+
+it("names a copy a definition file starts by its own name under the box, with the models of its own account (mission-187)", async () => {
+  setAgentCopies([{ id: "mine", name: "Mine", based_on: "pi", start: "starts" }]);
+  try {
+    const profiles = { version: 1, support: "listed", defaults: {}, profiles: [{ id: "file-mine", kind: "mine", name: "Mine", version: 7 }] };
+    useShellStore.setState({
+      rest: {
+        navigator: { devices: [{ id: "mac", kind: "local", kit: { profiles } }] },
+        status: { background_ai: { providers: [{ agent: "pi", state: "ready", models: ["base"], profile_models: [{ profile: "file-mine", version: 7, models: ["own-model"] }] }] } },
+      } as unknown as SnapshotRest,
+    });
+    const { container } = await mount();
+    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] }, agents: [{ pane_id: "w1:p2", device_id: "mac", agent_kind: "mine", state: { working: false, asking: false } } as AgentRow] }));
+    expect(container.querySelector('[data-session-bar="agent"]')!.textContent).toBe("Mine");
+    await act(async () => container.querySelector<HTMLElement>('[data-session-bar="model"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(document.body.textContent).toContain("own-model");
+    expect(document.body.textContent).not.toContain("base");
+  } finally {
+    setAgentCopies(undefined);
+  }
+});
 
 it("opens its pane's thread while shown, draws what the core read, and closes it after", async () => {
   const { actions, container, root } = await mount();
@@ -1278,7 +1309,7 @@ it("folds the calls between a running turn's words into gray lines and draws the
   expect(container.querySelectorAll('[data-desk-thread-line="tool"]')).toHaveLength(0);
   expect(container.textContent).not.toContain("threadView.ts:105");
   // The edit still running is out of its gray line, and the working line's word alone says it: only a command or a read
-  // stands inset under it (frame fXcC-a1HGH ①).
+  // stands in it.
   expect(live()).toBeNull();
   // A command that comes next takes its place, as its first line alone, and the finished edit joins the gray line.
   await shown(tail([edit("e2", "web/src/thread-view.tsx", "a\nb", "a2\nb2"), shell("r1", "pnpm --dir web test\n  --run desk", "in_progress")]));
@@ -1532,7 +1563,7 @@ it("names a command still running by its input's command and a read by its file,
   // (operator 2026-12-18); the working line says a command runs.
   await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal" });
   expect(live()).toBeUndefined();
-  // A search stands in no inset line: the working line's word says it (frame fXcC-a1HGH ①).
+  // A search shows nothing beside the word, which says it.
   await running({ sessionUpdate: "tool_call", toolCallId: "g", kind: "search", title: "grep", rawInput: { pattern: "needle", path: "src" } });
   expect(live()).toBeUndefined();
   // A read shows its file alone, whether its place names it or its title does too (Claude Code's "Read app.ts"):
@@ -1559,6 +1590,8 @@ it("draws no live line for a call whose input has not come, and the command once
   expect(container.textContent).not.toContain("Terminal");
   await page(started, { sessionUpdate: "tool_call_update", toolCallId: "t", title: "pnpm --dir web build", status: "in_progress", rawInput: { command: "pnpm --dir web build" } });
   expect(live()?.textContent).toBe("pnpm --dir web build");
+  // It stands in the working line itself, so its coming and going adds and takes away no line.
+  expect(live()?.closest("[data-working-line]")).not.toBeNull();
 });
 
 it("folds a finished turn's calls under one gray line of counts by kind, with no live line", async () => {
@@ -2161,7 +2194,7 @@ it("shows the session's model and effort with its agent fixed, and a change type
   expect(bar.querySelector('[data-session-bar="agent"]')?.textContent).toContain("Claude");
   expect(bar.querySelector('[data-session-bar="agent"]')?.tagName).toBe("SPAN");
   expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toContain("opus");
-  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toContain("Default");
+  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("Effort");
   const effort = bar.querySelector<HTMLButtonElement>('[data-session-bar="effort"]')!;
   await act(async () => {
     effort.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
@@ -2171,9 +2204,9 @@ it("shows the session's model and effort with its agent fixed, and a change type
   expect(actions.switchThread).toHaveBeenCalledWith(4, "w1:p2", { effort: "high" });
 });
 
-// the bar names the model and effort a reply ran with beside the default, and the menu marks
+// the bar names the model and effort a reply ran with, and the menu marks
 // the row of its list that model is, even where the list names it by an alias.
-it("shows what the default ran beside it and marks that model's row in the menu", async () => {
+it("names what the default ran and marks that model's row in the menu", async () => {
   // The agents' lists are kept for the page's life; this one is not the next test's.
   onTestFinished(forgetCatalogs);
   const { container } = await mount();
@@ -2184,16 +2217,16 @@ it("shows what the default ran beside it and marks that model's row in the menu"
     agents: [claudeRow],
   }));
   const bar = container.querySelector<HTMLElement>('[data-session-agent-bar="claude"]')!;
-  expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toBe("Default · Opus 5.5");
-  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("Default · xhigh");
+  expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toBe("Opus 5.5");
+  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("xhigh");
   const model = bar.querySelector<HTMLButtonElement>('[data-session-bar="model"]')!;
   await act(async () => {
     model.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   });
   const opus = document.body.querySelector<HTMLElement>('[data-bar-choice="opus"]')!;
   expect(opus.getAttribute("aria-checked")).toBe("true");
-  expect(opus.querySelector("[data-bar-default]")?.textContent).toBe("Default");
-  expect(document.body.querySelector('[data-bar-choice="sonnet"] [data-bar-default]')).toBeNull();
+  expect(opus.querySelector("[data-default-mark]")?.getAttribute("aria-label")).toBe("Default");
+  expect(document.body.querySelector('[data-bar-choice="sonnet"] [data-default-mark]')).toBeNull();
   expect(document.body.querySelector('[data-bar-choice="claude-opus-5-5"]')).toBeNull();
 });
 
@@ -2478,6 +2511,15 @@ it.each(["", "keep these unsent words"])("recovers a lost stop completion after 
   await enter();
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ kind: "thread_input", payload: { text: "send after checking the terminal" } });
+});
+
+it("says under the first waiting line that it goes when the stopped mission goes on", async () => {
+  const { container } = await mount();
+  const waiting = { state: "waiting" as const, lines: [line(1, "문서도 고쳐 줘"), line(2, "끝나면 PR 열어 줘")], max: 8, full: false, halted: true };
+  await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section({ queue: waiting }) }));
+  expect([...container.querySelectorAll("[data-queue-line]")].map((row) => row.querySelector("[data-queue-line-halted]")?.textContent)).toEqual(["Goes when the mission goes on", undefined]);
+  await act(async () => useShellStore.setState({ sessionThread: section({ queue: { ...waiting, halted: undefined } }) }));
+  expect(container.querySelector("[data-queue-line-halted]")).toBeNull();
 });
 
 it("offers 모두 지우기, 이어 보내기 and each line's 보내기 once paused, 보내기 waiting while the agent works, and 되돌리기 after a clear (B14-B17, B23)", async () => {
@@ -2810,4 +2852,51 @@ it("answers a question of the tray from the box: its band, the question typed be
   const line = container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
   expect(line.querySelector("[data-desk-quote]")?.textContent).toBe("Replied to a question다시 돌릴까요?");
   expect(line.querySelector("[data-desk-thread-words]")?.textContent).toBe("응, 돌려 줘");
+});
+
+// docs/ui-behavior/voice-input.md: a session's box, beside Desk and over its pane alike, dictates as a bot's does.
+it("dictates into the session's box by 🎤 and its chord, keeps the words as the pane's draft, and sends nothing", async () => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  const without = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(without.container.querySelector("textarea")).not.toBeNull();
+  expect(without.container.querySelector("[data-voice-button]"), "a page that cannot record").toBeNull();
+  await act(async () => without.root.unmount());
+  mounted = [];
+
+  microphone.supported = true;
+  const asked: string[] = [];
+  const before = configureVoice({
+    events: {
+      voiceModelRead: () => true, voiceModelWarm: () => true, voiceModelDownload: () => true, voiceModelDownloadCancel: () => undefined,
+      voiceStart: () => (asked.push("start"), true), voiceStop: () => void asked.push("stop"), voiceCancel: () => void asked.push("cancel"),
+    },
+    sendAudio: () => undefined,
+  });
+  onTestFinished(() => { microphone.supported = false; });
+  try {
+    receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 1 } });
+    const { container, type, box } = await mount();
+    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+    await type("고마워.");
+    const chord = async (target: HTMLElement) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+        await new Promise((done) => setTimeout(done, 0));
+      });
+    };
+    await chord(box());
+    const session = useVoiceStore.getState().session!;
+    expect(session.box).toBe("session:w1:p2");
+    expect(container.querySelector("[data-voice-bar='listening']")).not.toBeNull();
+    await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session: session.id, text: "문구도 봐 줘", capped: false } }));
+    expect(box().value).toBe("고마워. 문구도 봐 줘");
+    expect(useUiStore.getState().sessionDrafts.find((draft) => draft.pane === "w1:p2")?.text).toBe("고마워. 문구도 봐 줘");
+    expect(events).toEqual([]);
+    expect(asked).toEqual(["start"]);
+    expect(container.querySelector("[data-voice-button]")).not.toBeNull();
+  } finally {
+    await act(async () => void configureVoice(before));
+  }
 });

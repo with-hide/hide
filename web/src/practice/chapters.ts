@@ -22,10 +22,6 @@ function listed(modules: Record<string, PracticeChapter>): PracticeChapter[] {
   chapters.forEach((chapter, index) => {
     const before = chapters[index - 1];
     if (before?.number === chapter.number) throw new Error(`Practice chapters ${before.id} and ${chapter.id} share number ${chapter.number}`);
-    // The list draws a section's chapters together under its heading, below the chapters of none, in the order they play.
-    if (before && before.section !== chapter.section && (chapter.section === undefined || chapters.slice(0, index).some((one) => one.section === chapter.section))) {
-      throw new Error(`Practice chapter ${chapter.id} is numbered apart from its section's chapters`);
-    }
   });
   return chapters;
 }
@@ -44,10 +40,7 @@ export function currentProgress(progress: PracticeProgress): PracticeProgress {
   return current;
 }
 
-/** The chapter `chapter` leads on to: the one it names, else the one after it in the list, or null after the last. */
+/** The chapter after `chapter` in the list, or null after the last. */
 export function nextChapter(chapter: PracticeChapter): PracticeChapter | null {
-  if (chapter.next === undefined) return CHAPTERS[CHAPTERS.indexOf(chapter) + 1] ?? null;
-  const named = CHAPTERS.find((row) => row.id === chapter.next);
-  if (!named) throw new Error(`Practice chapter ${chapter.id} leads on to ${chapter.next}, which no chapter is`);
-  return named;
+  return CHAPTERS[CHAPTERS.indexOf(chapter) + 1] ?? null;
 }

@@ -5,16 +5,15 @@
 // answers the operator.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { keySystem } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
-import { commandLabel, fieldLabel, screenShortcuts } from "../shortcutLabels";
+import { commandLabel, screenShortcuts } from "../shortcutLabels";
 import { hostChord, isCycleCommand, releaseModifier, type CommandId } from "../shortcuts";
 import { useShellStore } from "../store";
 import { terminalFor, typeText } from "../terminals";
 import { useUiStore, type Overlay } from "../ui";
-import type { PracticeChapter, PracticeDrag, PracticeFieldKey, PracticeMenu, PracticePick, PracticeStep, PracticeTyping } from "./chapter";
+import type { PracticeChapter, PracticeMenu, PracticePick, PracticeStep, PracticeTyping } from "./chapter";
 import { placeCard, type Box, type Point } from "./cardPlace";
 import { FIRST_CHAPTER } from "./channel";
 import { COACH_CSS } from "./coachStyle";
@@ -91,39 +90,6 @@ function pressAt(element: Element, point: Point) {
   element.dispatchEvent(new MouseEvent("click", at));
 }
 
-/** Drags a pane header onto another pane's edge as a hand would, so the shell's own drag runs the move; `follow` sees the pointer. */
-function dragPane(drag: PracticeDrag, pace: number, follow: (point: Point | null) => void) {
-  const header = document.querySelector<HTMLElement>(drag.from);
-  const target = document.querySelector<HTMLElement>(drag.to);
-  if (!header || !target) return;
-  const from = header.getBoundingClientRect();
-  const to = target.getBoundingClientRect();
-  const start = { x: from.left + from.width * 0.35, y: from.top + from.height / 2 };
-  const end = {
-    x: drag.edge === "left" ? to.left + 18 : drag.edge === "right" ? to.right - 18 : to.left + to.width / 2,
-    y: drag.edge === "up" ? to.top + 18 : drag.edge === "down" ? to.bottom - 18 : to.top + to.height / 2,
-  };
-  const pointer = (type: string, at: Point) => ({ bubbles: true, cancelable: true, pointerId: 41, isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: at.x, clientY: at.y, pointerType: "mouse" });
-  follow(start);
-  header.dispatchEvent(new PointerEvent("pointerdown", pointer("pointerdown", start)));
-  const began = performance.now();
-  const glide = (now: number) => {
-    const t = Math.min(1, (now - began) / (900 * pace));
-    const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-    const at = { x: start.x + (end.x - start.x) * eased, y: start.y + (end.y - start.y) * eased };
-    follow(at);
-    window.dispatchEvent(new PointerEvent("pointermove", pointer("pointermove", at)));
-    if (t < 1) return void requestAnimationFrame(glide);
-    window.setTimeout(() => {
-      window.dispatchEvent(new PointerEvent("pointerup", pointer("pointerup", end)));
-      // A mouse released after a drag also clicks; the shell swallows that click (`suppressDragClick`), and left waiting it would eat the learner's next one.
-      window.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, clientX: end.x, clientY: end.y }));
-      window.setTimeout(() => follow(null), 250 * pace);
-    }, 350 * pace);
-  };
-  window.setTimeout(() => requestAnimationFrame(glide), POINT_MS * pace);
-}
-
 /** How long typed words stay in the prompt before ⏎ sends them, so the learner reads what was said. */
 const READ_MS = 700;
 /** How long each letter typed into a field waits, so the field is seen answering as it is typed. */
@@ -145,20 +111,6 @@ function typeInto(typing: PracticeTyping, pace: number): Promise<void> {
     typeText(typing.pane, "\r");
     resolve();
   }, READ_MS * pace));
-}
-
-/**
- * Presses a box's own chord as the learner would: the step's words go into the field `chord.input` marks when it holds
- * none, and after a moment there the field modifier with the key, which the box's own handler hears.
- */
-async function pressFieldKey(chord: PracticeFieldKey, pace: number): Promise<void> {
-  const field = document.querySelector<HTMLElement>(chord.input);
-  if (!field) throw new Error(`Practice step presses a key in ${chord.input}, which is not on screen`);
-  if (chord.words && !fieldText(field).trim()) await typeInField(chord.input, clientI18n.t(chord.words as MessageKey) as string, pace);
-  field.focus();
-  await pause(READ_MS * pace);
-  const mac = keySystem() === "mac";
-  field.dispatchEvent(new KeyboardEvent("keydown", { key: chord.key, code: chord.key, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
 }
 
 /** The words a step types: its text, or its catalog key read in the learner's language. */
@@ -318,11 +270,10 @@ function Keys({ id }: { id: CommandId }) {
   return <span className="pc-keys">{keyParts(commandLabel(id)).map((part, index) => <span key={index} className="pc-kc">{part}</span>)}</span>;
 }
 
-/** A sentence with the command's keycaps, or a field's own chord's (`label`), where the catalog puts `{{keys}}`. */
-function WithKeys({ text, id, label }: { text: string; id?: CommandId; label?: string }) {
+/** A sentence with the command's keycaps where the catalog puts `{{keys}}`. */
+function WithKeys({ text, id }: { text: string; id: CommandId }) {
   const [before, after] = text.split(KEYS_MARK);
-  const keys = id ? <Keys id={id} /> : <span className="pc-keys">{keyParts(label ?? "").map((part, index) => <span key={index} className="pc-kc">{part}</span>)}</span>;
-  return <>{before}{keys}{after}</>;
+  return <>{before}<Keys id={id} />{after}</>;
 }
 const KEYS_MARK = "\u0001";
 
@@ -342,18 +293,27 @@ function fieldOfStep(step: PracticeStep): string | null {
 /** Whether the field `selector` marks is on screen and holds words: then ⏎ there is the palette's, which opens the row it highlights. */
 const fieldFilled = (selector: string | null) => !!selector && !!fieldText(document.querySelector(selector)).trim();
 
+/** The line a step's words are typed on in its pane's terminal, edge to edge, or null for a step that types into none: a whole terminal ringed says nothing of where to write. */
+function promptBox(step: PracticeStep): Box | null {
+  const typing = step.gesture && "type" in step.gesture ? step.gesture.type : null;
+  const terminal = typing && "pane" in typing ? terminalFor(typing.pane) : null;
+  const screen = terminal?.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+  if (!terminal || !screen?.height) return null;
+  const buffer = terminal.buffer.active;
+  for (let row = terminal.rows - 1; row >= 0; row -= 1) {
+    // Every agent a practice screen draws writes after `>` or `›`.
+    if (!/^[>›] /.test(`${buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? ""} `)) continue;
+    const height = screen.height / terminal.rows;
+    return { x: screen.left, y: screen.top + (row - 0.5) * height, w: screen.width, h: 2 * height };
+  }
+  return null;
+}
+
 /** Whether the field `selector` marks holds all the words `step` types into it. */
 function wordsIn(selector: string, step: PracticeStep): boolean {
   const words = step.gesture && "type" in step.gesture && "input" in step.gesture.type ? typedText(step.gesture.type) : "";
   return fieldText(document.querySelector(selector)) === words;
 }
-
-const ZONES = [
-  { selector: "[data-sidebar-box]", key: "view" },
-  { selector: "[data-agent-area]", key: "work" },
-  // The rail that picks the lane's tool.
-  { selector: "[data-tool-rail]", key: "project" },
-] as const;
 
 type Props = {
   chapter: PracticeChapter;
@@ -385,6 +345,9 @@ const typesOnly = (step: PracticeStep) => !step.done && !step.shown && fieldOfSt
 /** Whether a step waits for something to happen, rather than being a look the learner presses on from. */
 const acts = (step: PracticeStep) => !!(step.done || step.shown) || typesOnly(step);
 
+/** Whether the learner did their part of `step` and the world is still on its way to the rest. */
+const busy = (step: PracticeStep, model: unknown) => !!step.begun?.(model) && !step.done?.(model);
+
 /** What the card's button says it does in the learner's place: write and send, write, or whatever else the step asks. */
 function insteadOf(step: PracticeStep): string {
   const typing = step.gesture && "type" in step.gesture ? step.gesture.type : null;
@@ -400,11 +363,10 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
   const [ended, setEnded] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [ring, setRing] = useState<Box | null>(null);
-  const [zones, setZones] = useState<(Box | null)[]>([]);
   const [hand, setHand] = useState<Point | null>(null);
   const [examples, setExamples] = useState<Point[]>([]);
   // A palette (⌘P, ⌘K) or a held chord's switcher (⌃⇥) the shell opened is drawn in full: nothing the
-  // coach points with (dim, zones, ring, chord, marks, hand) is drawn over it, and the bubble moves beside it.
+  // coach points with (dim, ring, chord, marks, hand) is drawn over it, and the bubble moves beside it.
   const palette = useUiStore(shellLayerOpen);
   const [layerBox, setLayerBox] = useState<Box | null>(null);
   const [about, setAbout] = useState<Box | null>(null);
@@ -468,19 +430,10 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     if (seen.current === model) return;
     seen.current = model;
     // While a palette or a switcher the shell opened is up, the change came from its own keys, not the step's chord.
-    if (step.command && !shellLayerOpen(useUiStore.getState())) setFlash(commandLabel(step.command));
+    if (step.command && !fieldOfStep(step) && !shellLayerOpen(useUiStore.getState())) setFlash(commandLabel(step.command));
     if (!step.done?.(model)) return;
-    // A step done by what a palette showed waits for the palette to close; the effect below moves on then.
-    if (step.afterClose && shellLayerOpen(useUiStore.getState())) setClosing(true);
-    else finished();
-  }, [finished, model, step]);
-  const [closing, setClosing] = useState(false);
-  useLayoutEffect(() => setClosing(false), [index]);
-  useEffect(() => {
-    if (!closing || palette) return;
-    setClosing(false);
     finished();
-  }, [closing, finished, palette]);
+  }, [finished, model, step]);
   // A step that opens on its scene keeps the guide out until the scene has been seen; a step the coach replays is no news.
   const [scene, setScene] = useState(false);
   useLayoutEffect(() => {
@@ -499,20 +452,16 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     return () => window.clearTimeout(timer);
   }, [flash]);
 
-  // The ring and the zones follow what they mark every frame: panes resize, buttons appear, tabs open.
+  // The ring follows what it marks every frame: panes resize, buttons appear, tabs open.
   const bubble = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 300, h: 160 });
   useLayoutEffect(() => {
     let frame = requestAnimationFrame(function follow() {
-      const marked = rectOf(step.target);
+      const marked = promptBox(step) ?? rectOf(step.target);
       setRing((before) => (same(before, marked) ? before : marked));
       const whole = rectOf(step.about);
       setAbout((before) => (same(before, whole) ? before : whole));
       if (step.shown ? rectOf(step.shown) : typesOnly(step) && wordsIn(fieldOfStep(step)!, step)) done();
-      setZones((before) => {
-        const now = step.zones ? ZONES.map((zone) => rectOf(zone.selector)) : [];
-        return now.length === before.length && now.every((rect, at) => same(rect, before[at] ?? null)) ? before : now;
-      });
       const marks = examplesOf(chapter.world.examples, markReach());
       setExamples((before) => (marks.length === before.length && marks.every((at, i) => Math.abs(at.x - before[i]!.x) < 0.5 && Math.abs(at.y - before[i]!.y) < 0.5) ? before : marks));
       // A right-click menu the learner opened is never under the bubble either.
@@ -530,7 +479,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     if (last) setEnded(true);
     else setIndex((value) => value + 1);
   }, [last]);
-  const finish = useCallback(() => (next ? onNext() : onHub()), [next, onNext, onHub]);
+  const finish = useCallback(() => (chapter.id === FIRST_CHAPTER ? onLeave() : next ? onNext() : onHub()), [chapter.id, next, onNext, onHub, onLeave]);
 
   // A gesture that takes a while plays once: ⏎ pressed again on its step waits for it. The world
   // can finish the step before the gesture's last pause, and ⏎ on the step after is that step's.
@@ -555,6 +504,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     if (scene) return setScene(false);
     if (playing.current === step) return;
     if (step.wait) return over ? advance() : undefined;
+    if (busy(step, current.current)) return;
     if (!acts(step)) return advance();
     // A control the step's press already opened is not pressed again while the step waits for what shows in it:
     // a second press would close it (the pane head's agent list before the next child has started).
@@ -581,8 +531,6 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     }
     if (step.gesture && "menu" in step.gesture) return play(chooseFromMenu(step.gesture.menu, "menu", pace, setHand));
     if (step.gesture && "pick" in step.gesture) return play(chooseFromMenu(step.gesture.pick, "press", pace, setHand));
-    if (step.gesture && "drag" in step.gesture) return dragPane(step.gesture.drag, pace, setHand);
-    if (step.gesture && "fieldKey" in step.gesture) return play(pressFieldKey(step.gesture.fieldKey, pace));
     if ((step.gesture && "click" in step.gesture) || pressed) return play(pressTarget(step.target, pace, setHand));
     if (step.command) pressCommand(step.command, pace);
   }, [advance, chapter.world, index, over, pace, play, pressed, scene, step]);
@@ -651,14 +599,15 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
   const words = (part: string) => say(`practice.${chapter.id}.${step.id}.${part}`);
   // The learner's own way to do the step, said only where the card's words and its button do not: a chord, the right
   // click, or how to fill an open palette's field, over which the card has no button.
-  const via: ReactNode = pressed ? say("practice.via.press")
+  // From the learner's part to the end of the step the card says what goes on, the moment its result is shown included.
+  const begun = !!step.begun?.(model);
+  const waits = busy(step, model);
+  const via: ReactNode = begun ? null : pressed ? say("practice.via.press")
     : field ? (palette && !filled ? say("practice.via.typeField") : null)
     : step.command && step.gesture && "click" in step.gesture ? <WithKeys id={step.command} text={say("practice.via.buttonOrKey", { keys: KEYS_MARK })} />
     : step.command ? <WithKeys id={step.command} text={say("practice.via.key", { keys: KEYS_MARK })} />
-    : step.gesture && "drag" in step.gesture ? say("practice.via.drag")
-    : step.gesture && "menu" in step.gesture ? say("practice.via.menu")
-    : step.gesture && "fieldKey" in step.gesture ? <WithKeys label={fieldLabel(step.gesture.fieldKey.key)} text={say("practice.via.key", { keys: KEYS_MARK })} /> : null;
-  const go = last ? say("practice.finish") : step.wait && !over ? say("practice.waiting") : step.wait || !acts(step) ? say("practice.next") : say(insteadOf(step));
+    : step.gesture && "menu" in step.gesture ? say("practice.via.menu") : null;
+  const go = last ? say("practice.finish") : (step.wait && !over) || waits ? say("practice.waiting") : step.wait || begun || !acts(step) ? say("practice.next") : say(insteadOf(step));
   const place = placeCard(size, about ?? ring, layerBox ? [layerBox] : [], { w: window.innerWidth, h: window.innerHeight });
   const title = say(`practice.${chapter.id}.title`);
 
@@ -666,18 +615,12 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     // The guide is not part of the screen it teaches, so a press on its card or bar is no press on the screen: the
     // keyboard stays in the pane that held it, so a chord the step presses (⌘W, ⌃⇥) acts there, as the learner's own
     // key does afterwards, and a popover or menu the screen has open stays open, as the next step may point into it.
-    <div className="pc-layer" data-practice-layer data-keyboard-stays="true" onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.preventDefault()} data-practice-step={step.id} data-practice-index={index} data-practice-steps={chapter.steps.length} data-practice-ended={ended || undefined} data-practice-settling={settling || undefined} data-practice-waiting={(step.wait && !over && !ended) || undefined} data-practice-scene={(scene && !ended) || undefined}>
+    <div className="pc-layer" data-practice-layer data-keyboard-stays="true" onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.preventDefault()} data-practice-step={step.id} data-practice-index={index} data-practice-steps={chapter.steps.length} data-practice-ended={ended || undefined} data-practice-settling={settling || undefined} data-practice-waiting={(((step.wait && !over) || waits) && !ended) || undefined} data-practice-scene={(scene && !ended) || undefined}>
       <style>{COACH_CSS}</style>
       {/* What the coach points with, all of it stepping aside while the shell's palette or switcher is up; the chord, marks and hand still sit above the bubble (`z-index` in the style). */}
-      {ended ? (chapter.id === FIRST_CHAPTER && next ? <ChoiceCard chapter={chapter} next={next} say={say} onNext={finish} onRestart={onRestart} onHub={onHub} onLeave={onLeave} /> : <EndCard chapter={chapter} next={next} title={title} say={say} onFinish={finish} onRestart={onRestart} onHub={onHub} />) : palette ? null : (
+      {ended ? (chapter.id === FIRST_CHAPTER ? <FirstEndCard say={say} onHub={onHub} onLeave={onLeave} /> : <EndCard chapter={chapter} next={next} title={title} say={say} onFinish={finish} onRestart={onRestart} onHub={onHub} />) : palette ? null : (
         <>
-          {zones.length ? <div className="pc-zdim" /> : null}
-          {zones.map((rect, at) => rect ? (
-            <div key={ZONES[at]!.key} className={`pc-zone ${ZONES[at]!.key}`} style={{ left: rect.x + 6, top: rect.y + 6, width: rect.w - 12, height: rect.h - 12, animationDelay: `${150 + at * 260}ms` }}>
-              <div className="pc-tag">{say(`practice.zone.${ZONES[at]!.key}`)}<small>{say(`practice.zone.${ZONES[at]!.key}Sub`)}</small></div>
-            </div>
-          ) : null)}
-          <div className={`pc-spot${ring && !step.zones && !scene ? "" : " off"}`} style={ring ? { left: ring.x - 3, top: ring.y - 3, width: ring.w + 6, height: ring.h + 6 } : undefined} />
+          <div className={`pc-spot${ring && !scene ? "" : " off"}`} style={ring ? { left: ring.x - 3, top: ring.y - 3, width: ring.w + 6, height: ring.h + 6 } : undefined} />
           {flash ? <div className="pc-flash">{keyParts(flash).map((part, at) => <span key={at} className="pc-kc">{part}</span>)}</div> : null}
           {examples.map((at, i) => <span key={i} className="pc-example" style={{ left: at.x, top: at.y }} data-practice-example>{say("practice.example")}</span>)}
           {hand ? <svg className="pc-hand" style={{ left: hand.x - 3, top: hand.y - 2 }} width="24" height="24" viewBox="0 0 18 18" aria-hidden="true"><path d="M1 1l6 15 2.2-6.3L15.5 7.5z" /></svg> : null}
@@ -694,8 +637,8 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
       </div>
       {ended || scene ? null : <div ref={bubble} key={step.id} className="pc-bubble" style={{ left: place.x, top: place.y }}>
         <h3 className="break-keep">{words("title")}</h3>
-        <p className="break-keep"><Emphasis text={palette && step.afterClose ? say("practice.palette.line") : words("text")} /></p>
-        {via && !(palette && step.afterClose) ? <div className="pc-via">{via}</div> : null}
+        <p className="break-keep"><Emphasis text={words(begun ? "wait" : "text")} /></p>
+        {via ? <div className="pc-via">{via}</div> : null}
         {/* While a palette is up every key and press is its own; a press out here would close it. */}
         {palette ? null : (
           <div className="pc-row">
@@ -721,15 +664,15 @@ type EndProps = { chapter: PracticeChapter; next: PracticeChapter | null; title:
 function EndCard({ chapter, next, title, say, onFinish, onRestart, onHub }: EndProps) {
   const tasks = chapter.steps.filter((step) => step.quest);
   const toHub = say("practice.toHub");
-  const upNext = next ? say("practice.upNext", { number: next.number, title: say(`practice.${next.id}.title`) }) : null;
-  const go = next ? say("practice.toChapter", { number: next.number }) : toHub;
+  const upNext = next ? say("practice.upNext", { title: say(`practice.${next.id}.title`) }) : null;
+  const go = next ? say("practice.toChapter") : toHub;
   return (
     <>
       <div className="pc-zdim pc-end-dim" />
       <div className="pc-end" data-practice-end>
         <div className="pc-end-head">
           <span className="pc-badge">✓</span>
-          <div><div className="pc-kick">{say("practice.ended", { number: chapter.number })}</div><h3>{title}</h3></div>
+          <div><div className="pc-kick">{say("practice.ended")}</div><h3>{title}</h3></div>
         </div>
         {tasks.length ? (
           <ul className="pc-learned">
@@ -747,38 +690,17 @@ function EndCard({ chapter, next, title, say, onFinish, onRestart, onHub }: EndP
   );
 }
 
-type ChoiceProps = { chapter: PracticeChapter; next: PracticeChapter; say: Say; onNext: () => void; onRestart: () => void; onHub: () => void; onLeave: () => void };
-
-/**
- * The first chapter finished: a newcomer has only looked around, so the card asks what next instead of
- * leading on, the three ways drawn alike; ⏎ is still the next chapter, as on every end card.
- */
-function ChoiceCard({ chapter, next, say, onNext, onRestart, onHub, onLeave }: ChoiceProps) {
-  const ways = [
-    { key: "leave", title: say("practice.choice.useNow"), line: say("practice.choice.useNowLine"), press: onLeave, enter: false },
-    { key: "next", title: say("practice.choice.keepOn", { number: next.number }), line: say(`practice.${next.id}.title`), press: onNext, enter: true },
-    { key: "hub", title: say("practice.choice.pick"), line: say("practice.choice.pickLine"), press: onHub, enter: false },
-  ];
-  const again = say("practice.hubAgain");
+/** The first chapter finished: a newcomer has seen one job through, so ⏎ leads back to Hide to hand over one of their own, not into another chapter. */
+function FirstEndCard({ say, onHub, onLeave }: { say: Say; onHub: () => void; onLeave: () => void }) {
   return (
     <>
       <div className="pc-zdim pc-end-dim" />
-      <div className="pc-end" data-practice-end data-practice-choice>
-        <div className="pc-end-head">
-          <span className="pc-badge">✓</span>
-          <div><div className="pc-kick">{say("practice.ended", { number: chapter.number })}</div><h3>{say("practice.choice.choose")}</h3></div>
-        </div>
-        <div className="pc-ways">
-          {ways.map((way) => (
-            <button key={way.key} type="button" className="pc-way" onClick={way.press} data-practice-choice-way={way.key} data-practice-go={way.enter || undefined}>
-              <span><b>{way.title}</b><small>{way.line}</small></span>
-              {way.enter ? <span className="pc-kc">⏎</span> : null}
-            </button>
-          ))}
-        </div>
-        <p className="pc-up">{again}</p>
+      <div className="pc-end" data-practice-end>
+        <h3 className="break-keep">{say("practice.first.title")}</h3>
+        <p className="pc-up break-keep">{say("practice.first.text")}</p>
         <div className="pc-row">
-          <button type="button" className="pc-back pc-again" onClick={onRestart} data-practice-again>{say("practice.again")}</button>
+          <button type="button" className="pc-go pc-sub" onClick={onHub} data-practice-end-hub>{say("practice.first.hub")}</button>
+          <button type="button" className="pc-go" onClick={onLeave} data-practice-go>{say("practice.first.leave")} <span className="pc-kc">⏎</span></button>
         </div>
       </div>
     </>

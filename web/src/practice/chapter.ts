@@ -7,9 +7,6 @@
 import type { CommandId } from "../shortcuts";
 import type { CoreEvent, PracticeWorld } from "./world";
 
-/** A pane header dragged onto `edge` of the pane `to` names. */
-export type PracticeDrag = { from: string; to: string; edge: "left" | "right" | "up" | "down" };
-
 /**
  * What the learner would type: `text` into the terminal of the pane `pane`,
  * then ⏎, or `text` into the field `input` marks (a palette's search box, a
@@ -33,40 +30,32 @@ export type PracticeMenu = { at: string; path: string[] };
 /** A control `at` marks pressed, then each of `path` pressed in turn: a popover's list, then its choice. */
 export type PracticePick = { at: string; path: string[] };
 
-/**
- * A box's own chord pressed in the field `input` marks: the field modifier (⌘ on a Mac, Ctrl elsewhere) with `key`,
- * which a bot conversation's box reads as sending its words into a new thread of their own. `words`, a catalog key, is
- * typed into an empty field first, so the chord has something to send; the learner's own words are sent as they are.
- */
-export type PracticeFieldKey = { input: string; key: "Enter"; words?: string };
-
 export type PracticeStep<M = unknown> = {
   id: string;
-  /** A task of its own, named on the chapter's card on the list and on its end card. */
+  /** A task of its own, named on the chapter's end card. */
   quest?: true;
   /** What the spotlight rings: a selector into the real shell; every match is ringed as one box. */
   target?: string;
   /** What the step's words are about when its target is one small control in it (a card, a dialog): the guide's card stands clear of all of it. */
   about?: string;
-  /** The three parts of the screen, drawn as labeled zones. */
-  zones?: true;
   /** The command the step teaches; ⏎ presses its chord unless the step has a gesture. */
   command?: CommandId;
-  /** What ⏎ does in the learner's place: press the target, drag a pane, type, choose from a right-click menu, press a control and choose from its list, or press a field's own chord. */
-  gesture?: { click: true } | { drag: PracticeDrag } | { type: PracticeTyping } | { menu: PracticeMenu } | { pick: PracticePick } | { fieldKey: PracticeFieldKey };
+  /** What ⏎ does in the learner's place: press the target, type, choose from a right-click menu, or press a control and choose from its list. */
+  gesture?: { click: true } | { type: PracticeTyping } | { menu: PracticeMenu } | { pick: PracticePick };
   /** Done when the world says so; a step without it is a look, done when the learner presses on. */
   done?: (model: M) => boolean;
+  /**
+   * With `done`: the learner has done their part and the world goes on to
+   * `done` by itself, an agent at work. Until then the card says what goes on
+   * (`practice.<chapter>.<step>.wait`), its button says it waits and ⏎ does nothing.
+   */
+  begun?: (model: M) => boolean;
   /**
    * Done once this selector is on screen: a card, a popover or a page the
    * shell opens with no core event, so the world cannot say so. Once done it
    * stays done, however the learner closes it afterwards.
    */
   shown?: string;
-  /**
-   * With `done`: the step is over only once the palette its result opened has closed again, ⏎ on a row or Esc. While
-   * it is up the guide stays on this step and says only how to use the palette, never the next step's card.
-   */
-  afterClose?: true;
   /** Done by the world on its own (`PracticeWorld.later`), an agent finishing its turn: ⏎ does nothing and the button says it waits. */
   wait?: true;
   /**
@@ -83,31 +72,17 @@ export type PracticeStep<M = unknown> = {
   enter?: CoreEvent;
 };
 
-/** The move a chapter's card plays on the practice list (`PracticePreview.tsx`). */
-export type PracticePreviewKind = "mission" | "zones" | "split" | "switch" | "rows" | "children" | "search" | "lane" | "automation" | "focus";
-
-/** A group of chapters the list draws under a heading of its own (`practice.section.<id>`), below the chapters of none. */
-export type PracticeSection = "bots";
-
 export type PracticeChapter<M = unknown> = {
   /** The catalog prefix (`practice.<id>.title`, `practice.<id>.<step>.title`) and the chapter's file name. */
   id: string;
-  /** The flow's number as the list shows it; the next flow is the next number there is. */
+  /** Its place in the list, and what the next chapter's comes after; never shown. */
   number: number;
-  /** The section the list draws it in; a section's chapters take numbers after every chapter of none, in the order they play. */
-  section?: PracticeSection;
-  /** The flow its end card leads on to when that is not the next one in the list (the mission, where a newcomer starts, leads to the first flow). */
-  next?: string;
   /** Bumped when the steps change, so a learner's progress on the old steps reads as changed. */
   version: number;
   /** Where a previous version resumes, if it can keep a learner's progress. */
   resumeStep?: (version: number, step: number) => number;
   world: PracticeWorld<M>;
   steps: PracticeStep<M>[];
-  /** The move its card plays on the list. */
-  preview: PracticePreviewKind;
-  /** The app version the chapter came with, when a release named it among its main features; its card says `새로 · <since>` until it is played. */
-  since?: string;
 };
 
 /** Types a chapter against its own world, then lets the list hold chapters of every world. */

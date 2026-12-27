@@ -117,11 +117,6 @@ export function prHostOf(pr: PhonePr, projects: readonly PhonePrProject[]): Host
   return actionHost(pr.card?.host, projects.find((candidate) => candidate.id === pr.project)?.github ?? []);
 }
 
-/** Whether this pull request's projects name their device: a project away from the paired Mac does. */
-export function projectTag(project: PhonePrProject): string {
-  return project.device_label ? `${project.device_label} · ${project.label}` : project.label;
-}
-
 /**
  * What a page's buttons do for this pull request (B39-B44): whether Merge is shown (the desktop card shows it on the
  * operator's own pull requests that are not a review), why it is off, the method it will use, whether the repository has a

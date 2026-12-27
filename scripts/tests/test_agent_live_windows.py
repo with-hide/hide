@@ -81,7 +81,10 @@ class JobOwnership(unittest.TestCase):
                 f"p = subprocess.Popen([sys.executable, '-c', {{grandchild!r}}]); "
                 "print(p.pid, flush=True); time.sleep(600)"], env=dict(os.environ))
             grandchild_pid = int(child.stdout.readline())
-            Path({str(pids)!r}).write_text(json.dumps([child.pid, grandchild_pid]))
+            # Named only once its text is whole: the wait below reads it as soon as it exists.
+            written = Path({str(pids) + ".new"!r})
+            written.write_text(json.dumps([child.pid, grandchild_pid]))
+            written.replace({str(pids)!r})
             time.sleep(600)
         """), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:

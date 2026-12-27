@@ -110,3 +110,51 @@ fn a_child_seen_working_on_its_launched_brief_is_registered_and_its_letter_to_it
     assert_eq!(letter["recipient"]["pane_id"], "sender");
     assert_eq!(letter["sender"]["pane_id"], "w2:p1");
 }
+
+/// The operator stopped the caller's mission after its spawn was let in: an
+/// agent whose start would carry its brief is not started, the pane made for
+/// it closes with the wait that owed its registration, and the same command
+/// starts it once the mission goes on.
+#[test]
+fn a_brief_its_start_would_carry_starts_no_agent_of_a_stopped_mission() {
+    let spawner = local_spawner();
+    let ask = || {
+        spawner.spawn(
+            "stopped",
+            Ask {
+                parent: Some("here"),
+                beside: false,
+                brief: Some("Do the token table."),
+                ..BESIDE
+            },
+        )
+    };
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .stopped_mission_for_test(&spawner.actor);
+    let refused = ask().expect_err("the mission is stopped");
+    let (code, detail) = crate::coordination::split_refusal(&refused);
+    assert_eq!(code, "mission_stopped");
+    assert!(
+        detail.unwrap().contains("no agent was started"),
+        "{refused}"
+    );
+    assert_eq!(spawner.count("start_agent"), 0);
+    assert_eq!(spawner.count("close_pane"), 1);
+    let ledger = spawner.ledger();
+    assert!(ledger.identity_waits.is_empty() && ledger.spawns[0].child.is_none());
+    assert_eq!(ledger.spawns[0].pane, None);
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .missions
+        .book
+        .missions
+        .clear();
+    let child = ask().expect("the same command starts it");
+    assert_eq!(child["parent"], "agent-1");
+    assert_eq!(spawner.count("start_agent"), 1);
+}

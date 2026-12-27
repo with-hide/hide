@@ -91,6 +91,17 @@ struct SessionFact {
     /// interruption, which sends neither `Stop` nor always `idle_prompt`).
     #[serde(skip)]
     turn_seq: Option<Laid>,
+    /// The turn the hook's `waiting` came over, which the wait's end brings
+    /// back for a hook that reports that end (`Hooks::ends_waits`): a
+    /// finished one, or none, when a panel opened at rest.
+    #[serde(skip)]
+    under_wait: Option<HookTurn>,
+    /// The session's hook tells when something covers its prompt
+    /// (`HookStatusReport::tells_cover`). Memory only, and gone with a
+    /// device's link: what opened while no report could reach the core is
+    /// not known, so the pane is not rung until its hook speaks again.
+    #[serde(skip)]
+    tells_cover: bool,
     /// The calls whose permission the operator has not answered yet, as the
     /// hook last said them: the session waits on the operator while any is
     /// open, whatever `turn` says (a background subagent's dialog outlives
@@ -111,6 +122,12 @@ struct SessionFact {
     /// screen, as the engine reads it ([`follow_dialog`]).
     #[serde(skip)]
     dialog: Dialog,
+    /// Where the question the session's running turn asks stands on the
+    /// screen ([`follow_question`]), for an agent whose screen says so. Kept
+    /// once settled, so a restart does not open again a question its session
+    /// file never closes.
+    #[serde(default, skip_serializing_if = "Dialog::unsettled")]
+    question: Dialog,
     /// Why the provider refused the turn that ended (`StopFailure`), with
     /// when the hook said so; memory only, as the turn is, and gone once
     /// the turn is anything but ended.
@@ -189,7 +206,8 @@ impl Laid {
 /// the call it allowed (Claude Code's `PermissionRequest` names the call, and
 /// only that call's `PostToolUse` follows), so the engine's reading of the
 /// screen is what says the operator answered.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Dialog {
     /// No read of this engine has shown the dialog since the wait opened.
     #[default]
@@ -198,6 +216,12 @@ enum Dialog {
     Shown,
     /// The engine read the agent go on past it: the operator answered.
     Answered,
+}
+
+impl Dialog {
+    fn unsettled(&self) -> bool {
+        *self != Self::Answered
+    }
 }
 
 /// The most open approvals one session reports; the hook keeps the same
@@ -477,10 +501,13 @@ impl HookFacts {
                 background: 0,
                 busy: false,
                 turn_seq: None,
+                under_wait: None,
+                tells_cover: false,
                 waiting: Vec::new(),
                 asked: None,
                 waiting_seq: None,
                 dialog: Dialog::Unseen,
+                question: Dialog::Unseen,
                 refused: None,
                 account: None,
                 account_start: 0,
@@ -489,6 +516,9 @@ impl HookFacts {
         facts.reported_since_engine = true;
         let turn_before = fact.turn;
         fact.version = report.version;
+        if let Some(tells) = report.tells_cover {
+            fact.tells_cover = tells;
+        }
         if report.session.is_some() {
             fact.session.clone_from(&report.session);
         }
@@ -526,6 +556,13 @@ impl HookFacts {
         fact.turn = match (report.turn, fact.turn) {
             // A prompt that waits after a finished turn is that turn's rest.
             (Some(HookTurn::Idle), Some(HookTurn::Done)) => Some(HookTurn::Done),
+            // A panel that opened before any turn ran and closed again leaves
+            // the session as it was, with no turn to call interrupted.
+            (Some(HookTurn::Idle), Some(HookTurn::Waiting))
+                if ends_waits(&fact) && fact.under_wait.is_none() =>
+            {
+                None
+            }
             (Some(turn), _) => Some(turn),
             (None, kept) => kept,
         };
@@ -540,6 +577,7 @@ impl HookFacts {
             fact.turn_seq = None;
             if fact.turn == Some(HookTurn::Waiting) {
                 fact.dialog = Dialog::Unseen;
+                fact.under_wait = turn_before;
             }
         }
         // A refusal is the ended turn's: a turn that ends again without one
@@ -676,12 +714,26 @@ impl HookFacts {
             };
             end_by_session_read(fact, agent);
             follow_dialog(fact, agent);
+            let asks_on_screen = asks_on_screen(fact);
+            if asks_on_screen && follow_question(fact, agent) {
+                moved = true;
+            }
             if fact.settle_busy() {
                 moved = true;
             }
             // An answered dialog leaves the call it allowed running, and the
-            // turn that waited on it going on.
-            let asks = fact.dialog != Dialog::Answered;
+            // turn that waited on it going on. One no read has shown is not
+            // the operator's while the screen of an agent that would show it
+            // reads the agent at work: its own reviewer has the request.
+            let own_end = ends_waits(fact);
+            let asks = match fact.dialog {
+                Dialog::Answered => own_end,
+                Dialog::Shown => true,
+                Dialog::Unseen => {
+                    !asks_on_screen
+                        || agent_turn::dialog_on_screen(agent) != DialogOnScreen::Working
+                }
+            };
             let turn = match fact.turn {
                 _ if asks && !fact.waiting.is_empty() => Some(HookTurn::Waiting),
                 Some(HookTurn::Waiting) if !asks => Some(HookTurn::Working),
@@ -712,7 +764,11 @@ impl HookFacts {
             } else {
                 0
             };
-            agent.hook = Hook::reported(turn, question).background(left);
+            agent.hook = Hook::reported(turn, question)
+                .over_rest(own_end && fact.under_wait != Some(HookTurn::Working))
+                .background(left)
+                .tells_cover(fact.tells_cover)
+                .question_settled(fact.question == Dialog::Answered);
             agent.hook_refused = fact
                 .refused
                 .clone()
@@ -780,6 +836,7 @@ impl HookFacts {
                 self.cut.insert(pane.clone());
             }
             for fact in &mut facts.sessions {
+                fact.tells_cover = false;
                 if fact.turn.is_some() {
                     fact.turn_seq = Some(Laid::BeforeThisEngine);
                 }
@@ -833,9 +890,14 @@ fn engine_session(agent: &SessionAgentPayload) -> Option<&str> {
 /// the session's last turn ended while the engine reads the agent at rest
 /// (`agent_turn::read_ends_hook_turn`). The turn stands until the session's
 /// next hook event or that read; how it ended is the turn's to say
-/// (`agent_turn`, from the same read).
+/// (`agent_turn`, from the same read). A wait whose hook reports its own end
+/// (`Hooks::ends_waits`) may stand over that finished turn, so a read of the
+/// turn's end says nothing of it.
 fn end_by_session_read(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     close_answered_waits(fact, agent);
+    if fact.turn == Some(HookTurn::Waiting) && ends_waits(fact) {
+        return;
+    }
     if fact.turn.is_some() && fact.turn_seq.is_none() {
         fact.turn_seq = agent.state_change_seq.map(Laid::At);
     }
@@ -890,9 +952,46 @@ fn follow_dialog(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     }
     fact.dialog = match (agent_turn::dialog_on_screen(agent), fact.dialog) {
         (DialogOnScreen::Shown, _) => Dialog::Shown,
-        (DialogOnScreen::Gone, Dialog::Shown) => Dialog::Answered,
+        (DialogOnScreen::Working | DialogOnScreen::Resting, Dialog::Shown) => Dialog::Answered,
         (_, kept) => kept,
     };
+}
+
+/// Whether the session's agent shows on its screen every ask of its own that
+/// stands (`Hooks::asks_on_screen`).
+fn asks_on_screen(fact: &SessionFact) -> bool {
+    hide_agent_adapter::definition::builtin_hooks(&fact.runtime)
+        .is_some_and(hide_agent_adapter::definition::Hooks::asks_on_screen)
+}
+
+/// Whether the session's hook reports the end of a wait it reported
+/// (`Hooks::ends_waits`).
+fn ends_waits(fact: &SessionFact) -> bool {
+    hide_agent_adapter::definition::builtin_hooks(&fact.runtime)
+        .is_some_and(hide_agent_adapter::definition::Hooks::ends_waits)
+}
+
+/// Follows the question a running turn asks beside its work (Codex's
+/// `request_user_input_async`) on the screen, for an agent that shows it
+/// there as long as it stands: read blocked and then at work in the same
+/// turn, the question was settled, by an answer the session file will tell or
+/// by a skip nothing records. The turn's end takes an unanswered question off
+/// the screen too, so what the screen shows then settles nothing, and the
+/// question stays the operator's. The next question shows again. Answers
+/// whether what is kept across a restart moved.
+fn follow_question(fact: &mut SessionFact, agent: &SessionAgentPayload) -> bool {
+    let before = fact.question.unsettled();
+    fact.question = match (
+        fact.turn,
+        agent_turn::dialog_on_screen(agent),
+        fact.question,
+    ) {
+        (Some(HookTurn::Working), DialogOnScreen::Shown, _) => Dialog::Shown,
+        (Some(HookTurn::Working), DialogOnScreen::Working, Dialog::Shown) => Dialog::Answered,
+        (Some(HookTurn::Done | HookTurn::Idle), _, Dialog::Shown) => Dialog::Unseen,
+        (_, _, kept) => kept,
+    };
+    before != fact.question.unsettled()
 }
 
 /// The session fact that speaks for `agent`: of the agent's runtime, and the
@@ -948,10 +1047,13 @@ fn seeded_facts(records: Vec<hide_agent_hooks::counters::SessionRecord>) -> Pane
             background: 0,
             busy: matches!(record.turn, Some(HookTurn::Working | HookTurn::Waiting)),
             turn_seq: None,
+            under_wait: None,
+            tells_cover: false,
             waiting: Vec::new(),
             asked: None,
             waiting_seq: None,
             dialog: Dialog::Unseen,
+            question: Dialog::Unseen,
             account: None,
             account_start: 0,
         })
@@ -1020,6 +1122,7 @@ mod tests {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         }
     }
 
@@ -1052,6 +1155,36 @@ mod tests {
         payload: &mut SessionSnapshotPayload,
     ) -> BTreeMap<String, PaneHookTokens> {
         facts.lay(payload, str::to_owned, |pane| !pane.starts_with("remote:"))
+    }
+
+    /// Whatever covered the prompt while no report could reach the core is
+    /// not known to it, so neither a restart nor a device's lost link keeps
+    /// the hook's word that it tells.
+    #[test]
+    fn a_restart_and_a_lost_link_forget_that_the_hook_tells_what_covers_the_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("facts.json");
+        let tells = |facts: &mut HookFacts| {
+            let mut laid = payload("s-1");
+            lay(facts, &mut laid);
+            laid.agents[0].hook == Hook::reported(None, false).tells_cover(true)
+        };
+        let told = HookStatusReport {
+            tells_cover: Some(true),
+            ..report(Some("s-1"), None)
+        };
+        {
+            let mut facts = HookFacts::restore(path.clone(), Vec::new);
+            facts.record("w1:p1", &told, 1).unwrap();
+            assert!(tells(&mut facts));
+            facts.engine_ended(|_| true);
+            assert!(!tells(&mut facts));
+            facts.record("w1:p1", &told, 2).unwrap();
+            assert!(tells(&mut facts));
+        }
+        let mut facts = HookFacts::restore(path, || unreachable!("saved above"));
+        assert_eq!(facts.heard("w1:p1"), Heard::Session);
+        assert!(!tells(&mut facts));
     }
 
     fn laid_turn(facts: &mut HookFacts, session: &str) -> Option<HookTurn> {
@@ -1867,6 +2000,46 @@ mod tests {
         assert_eq!(laid_turn(&mut next, "s-1"), None, "no turn is laid again");
         assert!(next.take_cut("w1:p1"));
         assert!(!next.take_cut("w1:p1"), "taken once");
+    }
+
+    /// A skipped question leaves no record, so the session file holds it open
+    /// for good: a restart keeps that the screen settled it, and the next
+    /// question the screen shows stands again.
+    #[test]
+    fn a_question_the_screen_settled_stays_settled_across_a_restart_until_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("facts.json");
+        let asks = |status: &str| {
+            let mut asks = payload("s-1");
+            asks.agents[0].agent = Some("codex".to_owned());
+            asks.agents[0].agent_status = status.into();
+            asks.agents[0].facts = Some(crate::request_view::RowFacts {
+                user_turn: Some(hide_session::turns::UserTurnFact {
+                    kind: hide_session::turns::UserTurnKind::Question,
+                    content: None,
+                }),
+                ..Default::default()
+            });
+            asks
+        };
+        let stands = |facts: &mut HookFacts, status: &str| {
+            let mut asks = asks(status);
+            lay(facts, &mut asks);
+            agent_turn::native_user_turn(&asks.agents[0]).is_some()
+        };
+        let mut said = report(Some("s-1"), Some(HookTurn::Working));
+        "codex".clone_into(&mut said.runtime);
+        let mut facts = HookFacts::default();
+        facts.record("w1:p1", &said, 0).unwrap();
+        assert!(stands(&mut facts, "working"), "no read has shown it yet");
+        assert!(stands(&mut facts, "blocked"));
+        assert!(!stands(&mut facts, "working"), "the screen went on past it");
+        std::fs::write(&path, encode(&facts.panes).unwrap()).unwrap();
+
+        let mut next = HookFacts::restore(path, Vec::new);
+        assert!(!stands(&mut next, "working"));
+        next.record("w1:p1", &said, 0).unwrap();
+        assert!(stands(&mut next, "blocked"), "the next question");
     }
 
     /// B20: a device's pane whose agent was at work when its link ended is

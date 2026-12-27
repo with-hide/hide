@@ -35,7 +35,7 @@ describe("the page inside the iOS app", () => {
     await act(async () => root.render(<Screen appBehind />));
     expect(host.querySelector("h1")?.textContent).toBe("Update the Hide app");
     await act(async () => root.render(<Screen appBehind={false} />));
-    expect(host.querySelector("h1")?.textContent).toBe("Update Hide on this device");
+    expect(host.querySelector("h1")?.textContent).toBe("Update Hide on this computer");
     await act(async () => root.unmount());
   });
 

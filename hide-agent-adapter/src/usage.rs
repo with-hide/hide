@@ -110,6 +110,13 @@ impl TokenSource {
             Self::AntigravityTranscript => crate::SessionFormat::Antigravity,
         }
     }
+
+    /// Whether the records write one call several times as it grows: Claude
+    /// Code's transcript writes successive views of one message, each with the
+    /// call's tokens so far.
+    pub const fn repeats_calls(self) -> bool {
+        matches!(self, Self::ClaudeTranscript)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -1098,7 +1098,7 @@ fn a_spawn_refuses_a_choice_the_agent_does_not_take_before_anything_is_made() {
     let spawner = spawner();
     let launch = hide_agent_adapter::LaunchChoice {
         model: None,
-        effort: Some("ultra".into()),
+        effort: Some("unlisted".into()),
     };
     assert_eq!(
         spawner.spawn_with(
@@ -3016,6 +3016,48 @@ fn a_brief_a_question_held_is_typed_once_by_the_same_intent_even_after_the_agent
     );
     assert_eq!(spawner.count("start_agent"), 1);
     assert_eq!(intent_letters(&spawner, "menu"), letters);
+}
+
+/// The operator stopped the caller's mission while its agent started: the
+/// agent rests with its brief not typed, the core watches it as the spawn's,
+/// and the same command types the brief once when the mission goes on.
+#[test]
+fn a_brief_is_typed_to_no_agent_of_a_stopped_mission_until_it_goes_on() {
+    let spawner = spawner();
+    spawner.node.typed_start.store(true, Ordering::SeqCst);
+    spawner.screen.store(SCREEN_READY, Ordering::SeqCst);
+    let ask = || spawner.spawn_briefed("stopped", "reply JOURNEY-6");
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .stopped_mission_for_test(&spawner.actor);
+    let refused = ask().expect_err("the mission is stopped");
+    let (code, detail) = split_refusal(&refused);
+    assert_eq!(code, "mission_stopped");
+    assert!(
+        detail.unwrap().contains("rests without its brief"),
+        "{refused}"
+    );
+    assert_eq!(spawner.count("prompt_agent"), 0);
+    assert_eq!(spawner.count("start_agent"), 1);
+    let held = spawner.published();
+    assert_eq!(held.identity_waits.len(), 1, "the core watches the agent");
+    assert_eq!(
+        held.spawns[0].brief_phase(),
+        crate::coordination::BriefPhase::NotTyped
+    );
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .missions
+        .book
+        .missions
+        .clear();
+    ask().expect("the same command types the brief");
+    assert_eq!(spawner.count("prompt_agent"), 1);
+    assert_eq!(spawner.count("start_agent"), 1);
 }
 
 fn intent_letters(spawner: &Spawner, intent: &str) -> Vec<ledger::Letter> {

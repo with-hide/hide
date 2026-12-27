@@ -34,6 +34,7 @@ export function PracticePhone({ screen, send }: { screen: PracticePhoneScreen; s
         {screen.running !== null ? <ActivityLine word={t("mobile.runningCommand")} since={screen.running} clock /> : null}
         {screen.ask ? (
           <AskCardView
+            size="phone"
             ask={screen.ask}
             disabled={false}
             waited={waited}

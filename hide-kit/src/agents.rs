@@ -17,8 +17,8 @@
 //! - a hook: Claude Code and Codex keep their kit parts
 //!   ([`HookSupport::Part`]); Grok, whose documented command hooks
 //!   can refuse a shell call and report subagents, get Hide's hook file of
-//!   the basic tier ([`HookSupport::Guidance`]); and Pi and omp get a script
-//!   file of Hide's in their own folder ([`HookSupport::Plugin`]);
+//!   the basic tier ([`HookSupport::Guidance`]); and Pi, omp and Hermes get
+//!   script files of Hide's in their own folder ([`HookSupport::Plugin`]);
 //! - nothing else. What Hide never writes is listed in `docs/agent-hooks.md`.
 
 use schemars::JsonSchema;
@@ -46,10 +46,13 @@ pub enum SkillDir {
     /// model is given (agy 1.4.0), beside Hide's hook block in that folder.
     /// `~/.gemini/antigravity-cli/skills` is the operator's and never written.
     Antigravity,
+    /// `skills` in Hermes's own folder, the one it reads unless its settings
+    /// name another (Hermes 1.1.1).
+    Hermes,
 }
 
 impl SkillDir {
-    pub const ALL: [SkillDir; 3] = [Self::Shared, Self::Claude, Self::Antigravity];
+    pub const ALL: [SkillDir; 4] = [Self::Shared, Self::Claude, Self::Antigravity, Self::Hermes];
 
     /// The stable name the record carries.
     pub fn code(self) -> &'static str {
@@ -57,6 +60,7 @@ impl SkillDir {
             Self::Shared => "agents",
             Self::Claude => "claude",
             Self::Antigravity => "antigravity",
+            Self::Hermes => "hermes",
         }
     }
 
@@ -84,6 +88,7 @@ impl SkillDir {
             Self::Shared => None,
             Self::Claude => Some(hide_agent_adapter::AgentId::ClaudeCode),
             Self::Antigravity => Some(hide_agent_adapter::AgentId::Antigravity),
+            Self::Hermes => Some(hide_agent_adapter::AgentId::Hermes),
         }
     }
 
@@ -108,8 +113,8 @@ pub enum HookSupport {
     /// guidance (`hide_agent_hooks::guidance`).
     Guidance(GuidanceAgent),
     /// A script file of Hide's own in the agent's plugin or extension folder
-    /// (`hide_agent_hooks::plugin`): Pi's and omp's extension, each judged
-    /// like the skill stub.
+    /// (`hide_agent_hooks::plugin`): Pi's and omp's extension and Hermes's
+    /// plugin, each judged like the skill stub.
     Plugin(hide_agent_adapter::PluginDialect),
     /// No hook: the agent gets the skill only. `docs/agent-hooks.md` carries
     /// the reason and the page that supports it.
@@ -162,6 +167,7 @@ const fn project(declaration: &'static hide_agent_adapter::AgentAdapter) -> Agen
             SkillLocation::Shared => SkillDir::Shared,
             SkillLocation::Claude => SkillDir::Claude,
             SkillLocation::Antigravity => SkillDir::Antigravity,
+            SkillLocation::Hermes => SkillDir::Hermes,
         },
         hook: match declaration.hook {
             HookInstall::Runtime(HookDialect::ClaudeCode) => {
@@ -172,7 +178,7 @@ const fn project(declaration: &'static hide_agent_adapter::AgentAdapter) -> Agen
             // Grok's and Cursor's by the guidance file, never by a settings
             // file; the table is a constant, so a declaration saying otherwise
             // fails the build.
-            HookInstall::Runtime(HookDialect::Pi | HookDialect::Omp) => {
+            HookInstall::Runtime(HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes) => {
                 panic!("this agent's hook is a script file of Hide's, not a settings file")
             }
             HookInstall::Runtime(
@@ -425,6 +431,7 @@ impl AgentAdapter {
                 SkillLocation::Shared => SkillDir::Shared,
                 SkillLocation::Claude => SkillDir::Claude,
                 SkillLocation::Antigravity => SkillDir::Antigravity,
+                SkillLocation::Hermes => SkillDir::Hermes,
             }
         })
     }
@@ -470,7 +477,22 @@ impl Detection {
     /// Whether the program `name` is found on the search the agents were
     /// looked for on.
     pub(crate) fn finds(&self, name: &str) -> bool {
-        Program::find(&self.search, name).is_some()
+        self.find(name).is_some()
+    }
+
+    /// The program `name` on that search.
+    pub(crate) fn find(&self, name: &str) -> Option<Program> {
+        Program::find(&self.search, name)
+    }
+
+    /// This search with no agent's program on it: what an account is judged
+    /// by whose program is not the agent's own, so the agent's installed
+    /// version says nothing of it ([`too_old`]).
+    pub(crate) fn of_another_program(&self) -> Self {
+        Self {
+            rows: Vec::new(),
+            search: self.search.clone(),
+        }
     }
 
     /// Whether the agent is installed here: one of its programs is found.

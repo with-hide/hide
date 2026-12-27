@@ -162,6 +162,8 @@ fn reason_word(reason: &Value) -> &'static str {
         Some("mission_cancelled") => "the awaited mission was cancelled",
         Some("node_dropped") => "the awaited node was dropped",
         Some("wait_expired") => "the wait passed its deadline",
+        Some("work_unlinked") => "the new work's PR is not linked yet",
+        Some("work_unread") => "could not read which work the finish lines were recorded on",
         _ => "needs a look",
     }
 }
@@ -273,6 +275,47 @@ fn span_words(ms: u64) -> String {
 fn push_words(node: &Value, now: u64) -> Option<String> {
     let at = node["pushed_at_unix_ms"].as_u64()?;
     Some(format!("push {}", minutes_ago(now, at)))
+}
+
+/// The operator's stop of the whole mission: who still moves under it, and
+/// what its going on waits on.
+fn halt_words(halt: &serde_json::Map<String, Value>, now: u64) -> String {
+    let mut fields = vec![format!(
+        "stopped by the operator · {}",
+        age(now, &halt["since_unix_ms"])
+    )];
+    let stage = &halt["stage"];
+    match stage["at"].as_str() {
+        Some("telling") => fields.push("their words are on the way to the Conductor".to_owned()),
+        Some("planning") => fields.push(
+            match stage["waits_on"].as_str() {
+                Some("question") => "goes on once the operator answered the Conductor's question",
+                Some("error") => "the Conductor's turn ended on an error before the plan changed",
+                Some("limit") => {
+                    "the Conductor's turn ended at its usage limit before the plan changed"
+                }
+                Some("interrupted") => {
+                    "the Conductor's turn was interrupted before the plan changed"
+                }
+                Some("gone") => "no Conductor changes the plan",
+                Some("end") => "the Conductor was asked to end it",
+                _ => "goes on once the Conductor's turn that changes the plan ends",
+            }
+            .to_owned(),
+        ),
+        _ => {}
+    }
+    for agent in halt["moving"].as_array().into_iter().flatten() {
+        let why = match agent["why"].as_str() {
+            Some("device_disconnected") => "its device is not connected",
+            Some("unsupported") => "no key interrupts it",
+            Some("unconfirmed") => "its interrupt was not confirmed",
+            Some("background") => "work it left in the background still runs",
+            _ => "works again",
+        };
+        fields.push(format!("not at rest: {} ({why})", text(agent, "name")));
+    }
+    fields.join(" · ")
 }
 
 /// What the node waits on that its Conductor set (`Mission::wait_of`), as
@@ -591,6 +634,9 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
             "through the merge · 👤 the operator merges {}",
             mine.join(", ")
         );
+    }
+    if let Some(halt) = mission["halt"].as_object() {
+        let _ = writeln!(out, "{}", halt_words(halt, now));
     }
     if let Some(decision) = mission["decision"].as_str() {
         let _ = writeln!(out, "decision · {decision}");

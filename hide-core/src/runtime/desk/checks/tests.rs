@@ -2015,3 +2015,45 @@ fn a_turn_that_leaves_the_operators_message_with_nothing_did_not_finish() {
         "no message of the operator's began it"
     );
 }
+
+/// Mission-186: words a phone said with no link go by themselves only while
+/// the row says the thread stands where it did. A card moves it with no word
+/// said and no turn ended, since plain words sent then would answer it; so
+/// does a reply once it is done, which is when a phone draws it, and more of
+/// one begun before. The operator's own message does not.
+#[test]
+fn a_thread_stands_by_what_its_bot_said_and_asks() {
+    use crate::runtime::desk::thread_call::tests::rows;
+    let stand = |desk: &Desk| {
+        let row = rows(&desk.runtime)[0]["stand"].clone();
+        row.as_str().expect("a thread stands somewhere").to_owned()
+    };
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("배포 봐 줘");
+    let begun = stand(&desk);
+    call(
+        &mut desk.runtime,
+        json!({"send": {"thread": job.thread, "text": "천천히 해", "intent": "own"}}),
+    )
+    .unwrap();
+    assert_eq!(stand(&desk), begun, "the operator's own words");
+    desk.report(
+        &job,
+        SeatReport::Text {
+            tag: job.tag,
+            text: "확인 중".into(),
+        },
+    );
+    desk.ask(grant, "지금 배포할까요?", &["네", "아니오"]);
+    let asked = stand(&desk);
+    assert_ne!(asked, begun, "a card alone");
+    desk.report(
+        &job,
+        SeatReport::Text {
+            tag: job.tag,
+            text: " 끝났어요.".into(),
+        },
+    );
+    desk.end(&job, TurnOutcome::Done);
+    assert_ne!(stand(&desk), asked, "the reply done");
+}

@@ -6,8 +6,8 @@
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
-import { catalogFor, modelLabel, PROVIDER_KINDS, takesModel, type ProviderKind } from "./agentPicker";
-import { agentAdapter } from "./agentAdapters";
+import { catalogFor, modelLabel, PROVIDER_KINDS, startKinds, takesModel, type ProviderKind } from "./agentPicker";
+import { agentAdapter, builtinAgentAdapter, startKind } from "./agentAdapters";
 import { listedProfiles } from "./agentProfiles";
 import { agentsByPane } from "./paneAgents";
 import { planCells, planChecklist, stepOf } from "./plans";
@@ -15,7 +15,8 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
+import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHalt, MissionHaltPlan, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
+import { ATTENTION_REASONS } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -118,18 +119,18 @@ export type RunWords = { words: string; planned: boolean; profile: string | null
 /**
  * A worker or a checker as the panel and a checker strip name it (B29),
  * never by its agent, whose logo stands beside the words. Once Hide proved
- * the pane's launch choice, only that launch speaks: its model, or the CLI's
- * default when it set none, and its effort when it set one; the plan is not
+ * the pane's launch choice, only that launch speaks: its model and its effort,
+ * each when it set one, since what the CLI ran by itself is recorded nowhere; the plan is not
  * mixed in. The core sends a session it proved no choice for with neither
  * value, so neither value is no proof of a launch. Without one the plan's
  * model and effort are shown marked as planned (`자동` for an effort the
  * Conductor will choose), or nothing.
  */
-export function runWords(launch: (Pick<LaunchSession, "launch_model" | "launch_effort"> & { profile?: string | null }) | null, plan: (Pick<MissionWorker, "model" | "effort" | "effort_auto"> & { profileName?: string | null }) | null | undefined, words: { auto: string; defaultModel: string }): RunWords | null {
+export function runWords(launch: (Pick<LaunchSession, "launch_model" | "launch_effort"> & { profile?: string | null }) | null, plan: (Pick<MissionWorker, "model" | "effort" | "effort_auto"> & { profileName?: string | null }) | null | undefined, words: { auto: string }): RunWords | null {
   if (launch && (launch.profile || launch.launch_model || launch.launch_effort)) {
     // A profile's name leads, so the item reads before its model (PRD agent-profiles-phase2 B12); the built-in default names none.
-    const choice = [launch.launch_model ?? words.defaultModel, launch.launch_effort].filter(Boolean).join("·");
-    return { words: launch.profile ? `${launch.profile} · ${choice}` : choice, planned: false, profile: launch.profile ?? null };
+    const choice = [launch.launch_model, launch.launch_effort].filter(Boolean).join("·");
+    return { words: [launch.profile, choice].filter(Boolean).join(" · "), planned: false, profile: launch.profile ?? null };
   }
   if (!plan) return null;
   const effort = plan.effort ?? (plan.effort_auto ? words.auto : null);
@@ -160,10 +161,12 @@ export function itemNames(devices: readonly Device[] | undefined, ai: Background
   const device = devices?.find((row) => row.id === machine);
   const named = profile?.id || profile?.name ? profile : null;
   const listed = named ? listedProfiles(device)?.profiles.find((row) => (named.id ? row.id === named.id : row.kind === adapter?.id && row.name === named.name)) ?? null : null;
-  const kind = adapter?.can_start ? (adapter.agent_cli as ProviderKind) : null;
+  const kind = agent ? startKind(agent) : null;
   const local = device !== undefined && device.kind !== "remote";
   const catalog = local && kind && takesModel(kind) && (!named || listed) ? catalogFor(ai, kind, listed ? { id: listed.id, version: listed.version } : null) : null;
-  return { profile: named ? (listed?.name ?? named.name ?? gone) : null, model: (model) => modelLabel(catalog, model) };
+  // A copy's one profile is the copy, which the agent's own name says.
+  const copied = agent != null && adapter !== undefined && !builtinAgentAdapter(agent);
+  return { profile: named && !copied ? (listed?.name ?? named.name ?? gone) : null, model: (model) => modelLabel(catalog, model) };
 }
 
 /** A change node's steps: work, PR or branch, review, merge or main (D-42 B, D-48). */
@@ -230,6 +233,33 @@ export const TURN_WORDS: Record<MissionTurn, MessageKey> = { decision: "mission.
 /** The delay an open mission is held by, which its chips and its list row mark with a grey pause; none while it runs or once it ended. */
 export function missionDelay(mission: Pick<Mission, "status"> & Partial<Pick<Mission, "delay">>): string | null {
   return missionOpen(mission) ? (mission.delay ?? null) : null;
+}
+
+/** Whether the operator stopped the whole mission and has not gone on: its pill, its row, its chips and its bot thread say stopped, from the core's one state (`MissionView::halt`). Once the Conductor has the words that change the plan, it is running again. */
+export function missionHalted(mission: { halt?: Pick<MissionHalt, "stage"> | null }): boolean {
+  return mission.halt != null && mission.halt.stage.at !== "planning";
+}
+
+/** Whether a node rests under the operator's stop, in each of its stages: while everyone rests, and while the Conductor changes the plan and the others still do. */
+export function nodeHalted(mission: Pick<MissionBrief, "status" | "halt">, node: Parameters<typeof nodePace>[1]): boolean {
+  return mission.halt != null && nodePace(mission, node) !== "working";
+}
+
+const HALT_PLAN_LINE: Record<MissionHaltPlan, MessageKey> = {
+  conductor: "mission.halt.line.conductor",
+  question: "mission.halt.line.question",
+  error: "mission.halt.line.stuck",
+  limit: "mission.halt.line.stuck",
+  interrupted: "mission.halt.line.stuck",
+  gone: "mission.halt.plan.gone",
+  end: "mission.end.askedNote",
+};
+
+/** What a mission under the operator's stop says in one line, in place of the step at work: who stopped it, or, once it goes on with words, what the others wait on. */
+export function haltLine(mission: { halt?: Pick<MissionHalt, "stage"> | null }): MessageKey | null {
+  if (!mission.halt) return null;
+  const { stage } = mission.halt;
+  return stage.at === "planning" ? HALT_PLAN_LINE[stage.waits_on] : "mission.halt.byYou";
 }
 
 /** Whether an open mission waits on the operator's decision: its chips keep their progress and add `!` in the decision colour (needs-you-cleanup D-02). */
@@ -385,6 +415,7 @@ export function missionTone(mission: MissionBrief, listed: boolean): CellTone {
  * stalled.
  */
 export function missionStalled(mission: MissionBrief): boolean {
+  if (missionHalted(mission)) return true;
   const cells = missionCells(mission);
   return cells.includes("stopped") && !cells.includes("working");
 }
@@ -406,9 +437,14 @@ export function missionToneOf(status: Mission["status"], turn: boolean, stalled:
   }
 }
 
-/** The nodes a worker is at now, in order (B9, B10); one whose worker sleeps is not. */
-export function liveNodes<N extends MissionNodeBrief>(mission: { nodes: readonly N[] }): N[] {
+/** The nodes under way, in order (B9, B10), a stopped mission's resting ones among them; one whose worker sleeps is not. */
+export function startedNodes<N extends MissionNodeBrief>(mission: { nodes: readonly N[] }): N[] {
   return orderedNodes(mission).filter((node) => node.status === "working" && !workerAsleep(node));
+}
+
+/** The nodes a worker is at now: those under way, but none that rests under the operator's stop. */
+export function liveNodes<N extends MissionNodeBrief>(mission: Pick<MissionBrief, "status" | "halt"> & { nodes: readonly N[] }): N[] {
+  return startedNodes(mission).filter((node) => !nodeHalted(mission, node));
 }
 
 /**
@@ -478,6 +514,8 @@ export function missionWorkLine(mission: MissionBrief, t: TFunction<"translation
   // An answered decision on its way to the Conductor stays the line, without the operator's `!` and colour (B3).
   if (mission.decision && missionOpen(mission)) return decisionAnswered(mission) ? { decision: false, text: mission.decision } : { decision: true, text: `! ${mission.decision}` };
   if (!missionOpen(mission)) return null;
+  const stopped = haltLine(mission);
+  if (stopped) return { decision: false, text: t(stopped) };
   const live = liveNodes(mission);
   const [first] = live;
   if (!first) return null;
@@ -1348,8 +1386,15 @@ function prWords(pr: number | null, t: TFunction<"translation">, pulls?: Mission
   return pr != null ? t("mission.attention.pr", { pull: pullWords(pr, pulls, repo) }) : t("mission.attention.prNone");
 }
 
+/** Every reason this build has a sentence for (`mission.attention.reason.*`), which the compiler holds complete. */
+const REASON_WORDS: Record<MissionAttentionReason | MissionHeldCellReason | OlderHeldCellReason, true> = {
+  ...ATTENTION_REASONS, warning_review_fails: true, warning_stopped: true, ci_cancelled: true, changes_requested: true, outside_failed: true,
+};
+
 /** Why a node waits on someone to look, in one line (PRD mission-node-simple B2): its hover, its panel and its 내 차례 item say the same. `repo` is the key of the repository `pr` is in. */
 export function attentionReasonText(reason: MissionAttentionReason | MissionHeldCellReason | OlderHeldCellReason, pr: number | null, t: TFunction<"translation">, unmet = 0, pulls?: MissionPulls, repo = ""): string {
+  // A reason a newer core added, which this build has no words for: someone has to look, and the rest of the screen draws.
+  if (!Object.hasOwn(REASON_WORDS, reason)) return t("mission.attention");
   // A refused close says how many finished nodes have a line empty when the core counted them.
   if (reason === "close_refused" && unmet > 0) return t("mission.attention.reason.close_refused_unmet", { count: unmet });
   return t(`mission.attention.reason.${reason}`, { pr: prWords(pr, t, pulls, repo) });
@@ -1549,7 +1594,7 @@ export function firstPlans(before: SnapshotRest | null | undefined, after: Snaps
  * kind Hide starts.
  */
 export function takeOverProvider(mission: Mission, remembered: AgentStartChoice | undefined): ProviderKind {
-  const kinds = PROVIDER_KINDS as readonly string[];
+  const kinds: readonly string[] = startKinds();
   if (kinds.includes(mission.conductor.agent_kind)) return mission.conductor.agent_kind as ProviderKind;
   if (remembered?.kind && kinds.includes(remembered.kind)) return remembered.kind as ProviderKind;
   const first = PROVIDER_KINDS[0];
@@ -1585,7 +1630,8 @@ export function takeOverPrompt(mission: Mission): string {
 /**
  * The Conductor row's state (PRD mission-tool B12, B13): `gone` for an open
  * mission no Conductor holds, the decision it waits on, else what its pane's
- * row shows (asleep, at work, resting). `unknown` while the core holds the
+ * row shows (asleep, at work, resting), at work also under the mark of a
+ * question it asked beside its work. `unknown` while the core holds the
  * Conductor but its row is not listed, so no state word is made up; null for
  * a closed mission with no Conductor row to bring forward.
  */
@@ -1597,7 +1643,8 @@ export function conductorState(mission: Mission, row: AgentRow | null): Conducto
   if (!row) return open ? (missionDeciding(mission) ? "deciding" : "unknown") : null;
   if (missionDeciding(mission)) return "deciding";
   if (row.mark === "asleep") return "asleep";
-  if (row.mark === "going") return "working";
+  // A question it asked beside its work takes the mark, not the work.
+  if (row.mark === "going" || row.activity === "working") return "working";
   return "resting";
 }
 

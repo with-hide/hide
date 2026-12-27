@@ -258,6 +258,36 @@ impl MemoryStore {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Drops what was asked for in the sessions `program` names (provider,
+    /// session), where a script and no person wrote the prompts, such as a
+    /// scheduled `claude -p`; answers how many rows went.
+    pub fn drop_program_requests(
+        &mut self,
+        project_id: &str,
+        program: impl Fn(&str, &str) -> bool,
+    ) -> Result<usize, MemoryError> {
+        self.require_writer()?;
+        let sessions = self
+            .connection
+            .prepare_cached(
+                "SELECT DISTINCT provider,session_id FROM repeat_requests WHERE project_id=?1",
+            )?
+            .query_map([project_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut dropped = 0;
+        for (provider, session) in sessions {
+            if program(&provider, &session) {
+                dropped += self.connection.execute(
+                    "DELETE FROM repeat_requests WHERE project_id=?1 AND provider=?2 AND session_id=?3",
+                    params![project_id, provider, session],
+                )?;
+            }
+        }
+        Ok(dropped)
+    }
+
     /// The meanings a Project already names, most recent first, for the
     /// analysis to name the same request the same way.
     pub fn known_meanings(
@@ -349,5 +379,340 @@ mod tests {
         assert_eq!(sessions, [("claude:s2", false), ("claude:s1", true)]);
         assert!(sources.iter().all(|source| source.card == Some(preference)));
         assert_eq!(store.known_meanings("p", 10).unwrap(), ["한국어로 답하기"]);
+    }
+
+    /// `asks` are what the operator asked for, each a meaning, a session, the
+    /// words' digest and whether it is a procedure, all said by the card
+    /// `target`, or by none; `vehicle` is another card the batches rest on.
+    fn ask(
+        store: &mut MemoryStore,
+        vehicle: u64,
+        target: impl Into<Option<u64>>,
+        asks: &[(&str, &str, &str, bool)],
+    ) {
+        let target = target.into().map(|number| id_of(store, number));
+        for (index, (meaning, session, words, procedure)) in asks.iter().enumerate() {
+            let options = ApplyOptions {
+                repeats: vec![RepeatRequest {
+                    meaning: (*meaning).into(),
+                    scope: RepeatScope::Project,
+                    procedure: *procedure,
+                    target_id: target.clone(),
+                    line: format!("{meaning} 하고 묻지 않는다."),
+                    sources: vec![(7, now_ms(), Some((*words).into()))],
+                }],
+                ..ApplyOptions::default()
+            };
+            let batch = format!("{meaning}-{session}-{index}");
+            said_again(store, &batch, session, vehicle, 1, &[], &options);
+        }
+    }
+
+    /// Gives a card another text, checked, written at `at`.
+    fn correct(store: &MemoryStore, number: u64, at: u64) {
+        let id = id_of(store, number);
+        store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id,title,verified_at_ms) VALUES('r2-{number}','{id}',2,'머지는 내가 한다','rule','active',{at},'r2','머지는 운영자',1); UPDATE memory_items SET current_revision=2 WHERE id='{id}'; UPDATE memory_fts SET body='머지는 내가 한다' WHERE item_id='{id}';"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_correction_ends_what_was_asked_of_that_card() {
+        let (_dir, mut store) = store();
+        let mut cards = Vec::new();
+        for title in ["Lint first", "머지 시점", "머지 승인"] {
+            let rule = CandidateKind::Rule;
+            cards.push(card(&mut store, title, "s0", rule, title, now_ms()));
+        }
+        let [lint, kept, changed] = cards[..] else {
+            panic!("{cards:?}")
+        };
+        let first = |store: &MemoryStore| {
+            let query = RetrievalQuery::session_start("p");
+            let item = store.retrieve(&query).unwrap().items.remove(0);
+            (item.number, item.asked)
+        };
+        let asks = |store: &mut MemoryStore, card: Option<u64>, sessions: &[&str]| {
+            for session in sessions {
+                let words = format!("words of {session}");
+                ask(
+                    store,
+                    lint,
+                    card,
+                    &[("통과하면 머지", session, &words, false)],
+                );
+            }
+        };
+        asks(&mut store, Some(kept), &["s1"]);
+        asks(&mut store, None, &["s2", "s3"]);
+        asks(&mut store, Some(changed), &["s4", "s5", "s6"]);
+        assert_eq!(first(&store), (changed, Some(6)));
+        // Reversed there, the old line does not come back on the one ask of
+        // the other card and the two that named none.
+        correct(&store, changed, now_ms() + 1);
+        assert_eq!(first(&store).1, None);
+        // Asked of the other card again, it is what the operator wants still.
+        asks(&mut store, Some(kept), &["s7", "s8"]);
+        assert_eq!(first(&store), (kept, Some(5)));
+    }
+
+    #[test]
+    fn a_request_outlives_a_change_of_a_card_it_names() {
+        let (_dir, mut store) = store();
+        let mut cards = Vec::new();
+        for title in ["Lint first", "머지 시점", "머지 승인", "머지 순서"] {
+            cards.push(card(
+                &mut store,
+                title,
+                "s0",
+                CandidateKind::Rule,
+                title,
+                now_ms(),
+            ));
+        }
+        let [lint, first, second, third] = cards[..] else {
+            panic!("{cards:?}")
+        };
+        let start = |store: &MemoryStore, asked: bool| {
+            let query = RetrievalQuery {
+                asked,
+                ..RetrievalQuery::session_start("p")
+            };
+            let items = store.retrieve(&query).unwrap().items;
+            items
+                .into_iter()
+                .map(|item| (item.number, item.asked))
+                .collect::<Vec<_>>()
+        };
+        let say = |store: &mut MemoryStore, card: u64, session: &str| {
+            let words = format!("words of {session}");
+            ask(
+                store,
+                lint,
+                card,
+                &[("통과하면 머지", session, &words, false)],
+            );
+        };
+        for session in ["s1", "s2", "s3"] {
+            say(&mut store, first, session);
+        }
+        // The next session's words were found to say the same as another card,
+        // one corrected in between: nothing the first three asked of theirs
+        // changed.
+        correct(&store, second, now_ms());
+        say(&mut store, second, "s4");
+        assert_eq!(start(&store, true)[0], (second, Some(4)));
+
+        // Waiting to be checked again, a card is no line of its own, but what
+        // was asked for still is.
+        for (number, revision) in [(second, 2), (third, 1)] {
+            let id = id_of(&store, number);
+            assert!(store.mark_unverified(&id, revision).unwrap());
+        }
+        let listed = start(&store, true);
+        assert_eq!(listed[0], (second, Some(4)));
+        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert!(listed.iter().all(|(number, _)| *number != third));
+        assert_eq!(start(&store, false).len(), 2);
+        // Not of a card someone said is wrong or out of date.
+        let id = id_of(&store, second);
+        for doubt in ["recheck_at_ms", "outdated_reason"] {
+            let set = |value: &str| {
+                let sql = format!("UPDATE memory_items SET {doubt}={value} WHERE id='{id}'");
+                store.connection.execute(&sql, []).unwrap();
+            };
+            set("1");
+            assert!(start(&store, true).iter().all(|(_, asked)| asked.is_none()));
+            set("NULL");
+        }
+
+        // Folded into a card corrected before that, which it was found to say
+        // the same as by then.
+        store
+            .connection
+            .execute("UPDATE memory_revisions SET verified_at_ms=1", [])
+            .unwrap();
+        let corrected = now_ms() + 1_000;
+        correct(&store, third, corrected);
+        let options = ApplyOptions {
+            merges: vec![Merge {
+                keep_id: id_of(&store, third),
+                absorbed_ids: vec![id],
+            }],
+            ..ApplyOptions::default()
+        };
+        let folded = said_again(&mut store, "fold", "s9", lint, 1, &[], &options);
+        assert_eq!(folded.merged, [third]);
+        store
+            .connection
+            .execute(
+                "UPDATE card_changes SET at_ms=?1 WHERE kind='merge'",
+                [corrected + 1],
+            )
+            .unwrap();
+        assert_eq!(start(&store, true)[0], (third, Some(4)));
+    }
+
+    #[test]
+    fn a_session_starts_with_what_the_operator_asked_for_in_three_sessions() {
+        let (_dir, mut store) = store();
+        let mut cards = [
+            "Lint first",
+            "머지 시점",
+            "Morning check",
+            "Forked",
+            "Twice",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| {
+            let batch = format!("c{index}");
+            card(
+                &mut store,
+                &batch,
+                "s0",
+                CandidateKind::Rule,
+                title,
+                now_ms(),
+            )
+        });
+        let (lint, merge, morning, forked, twice) = (
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+            cards.next().unwrap(),
+        );
+        drop(cards);
+        let start =
+            |store: &MemoryStore| store.retrieve(&RetrievalQuery::session_start("p")).unwrap();
+        assert!(start(&store).items.iter().all(|item| item.asked.is_none()));
+
+        ask(
+            &mut store,
+            lint,
+            merge,
+            &[
+                ("통과하면 머지", "s1", "a", false),
+                ("통과하면 머지", "s2", "b", false),
+                ("통과하면 머지", "s3", "c", false),
+            ],
+        );
+        // An automation's prompt, a message a forked session copied, and what
+        // was asked for in two sessions only.
+        ask(
+            &mut store,
+            lint,
+            morning,
+            &[
+                ("아침 점검", "s1", "d", true),
+                ("아침 점검", "s2", "e", true),
+                ("아침 점검", "s3", "f", true),
+            ],
+        );
+        ask(
+            &mut store,
+            lint,
+            forked,
+            &[
+                ("같은 말", "s1", "g", false),
+                ("같은 말", "s2", "g", false),
+                ("같은 말", "s3", "g", false),
+            ],
+        );
+        ask(
+            &mut store,
+            lint,
+            twice,
+            &[("두 번", "s1", "h", false), ("두 번", "s2", "i", false)],
+        );
+
+        let index = start(&store);
+        assert_eq!(index.items.len(), 5, "each card once");
+        assert_eq!(
+            (index.items[0].number, index.items[0].asked),
+            (merge, Some(3))
+        );
+        assert!(index.items[1..].iter().all(|item| item.asked.is_none()));
+        let context = index.context().unwrap();
+        assert!(
+            context.contains(&format!(
+                "\nm{merge} 통과하면 머지 하고 묻지 않는다. (asked for in 3 sessions)\n"
+            )),
+            "{context}"
+        );
+        assert!(!context.contains("머지 시점"), "{context}");
+
+        // A session a script ran asked for nothing.
+        let dropped = store
+            .drop_program_requests("p", |provider, session| {
+                provider == "claude" && session == "s3"
+            })
+            .unwrap();
+        assert_eq!(dropped, 3);
+        assert!(start(&store).items.iter().all(|item| item.asked.is_none()));
+        ask(
+            &mut store,
+            lint,
+            merge,
+            &[("통과하면 머지", "s4", "j", false)],
+        );
+        assert_eq!(start(&store).items[0].asked, Some(3));
+
+        // Folded into a card that says the same, it is that card's line.
+        let options = ApplyOptions {
+            merges: vec![Merge {
+                keep_id: id_of(&store, twice),
+                absorbed_ids: vec![id_of(&store, merge)],
+            }],
+            ..ApplyOptions::default()
+        };
+        let folded = said_again(&mut store, "fold", "s9", lint, 1, &[], &options);
+        assert_eq!(folded.merged, [twice]);
+        let first = start(&store).items.remove(0);
+        assert_eq!((first.number, first.asked), (twice, Some(3)));
+
+        // Corrected, the card says something else, and only what is asked from
+        // then on is asked of it.
+        correct(&store, twice, now_ms() + 1);
+        let asked = reinforcement::asked(&store.connection, "p", &|| false).unwrap();
+        assert!(asked.unwrap().is_empty());
+        // Nor of the card a corrected one is folded into.
+        let options = ApplyOptions {
+            merges: vec![Merge {
+                keep_id: id_of(&store, forked),
+                absorbed_ids: vec![id_of(&store, twice)],
+            }],
+            ..ApplyOptions::default()
+        };
+        let folded = said_again(&mut store, "fold2", "s10", lint, 1, &[], &options);
+        assert_eq!(folded.merged, [forked]);
+        let asked = reinforcement::asked(&store.connection, "p", &|| false).unwrap();
+        assert!(asked.unwrap().is_empty());
+        let (merge, twice) = (lint, morning);
+        for (session, words) in [("n1", "x"), ("n2", "y"), ("n3", "z")] {
+            let options = ApplyOptions {
+                repeats: vec![RepeatRequest {
+                    meaning: "린트 먼저".into(),
+                    scope: RepeatScope::Project,
+                    procedure: false,
+                    target_id: Some(id_of(&store, merge)),
+                    line: "린트를 먼저 돌린다.".into(),
+                    sources: vec![(7, now_ms(), Some(words.into()))],
+                }],
+                ..ApplyOptions::default()
+            };
+            said_again(&mut store, session, session, twice, 1, &[], &options);
+        }
+        let asked = reinforcement::asked(&store.connection, "p", &|| false).unwrap();
+        assert!(asked.unwrap().contains_key(&id_of(&store, merge)));
+
+        // Forgetting the card takes its line with it.
+        let id = id_of(&store, merge);
+        store.forget("p", &id).unwrap();
+        assert!(start(&store).items.iter().all(|item| item.asked.is_none()));
     }
 }

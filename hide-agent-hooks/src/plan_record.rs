@@ -118,6 +118,21 @@ impl PlanContext {
             .as_ref()
             .is_some_and(|plan| plan.review == "proposed" && !plan.finished)
     }
+
+    /// The kinds of call [`refusal`] could refuse under it.
+    pub fn bounds(&self) -> Bounds {
+        Bounds {
+            write: self.proposed(),
+            shell: self.proposed() || self.mission.is_some(),
+        }
+    }
+}
+
+/// The kinds of call a pane's plan or mission could refuse.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Bounds {
+    pub write: bool,
+    pub shell: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -125,13 +140,18 @@ struct Record {
     version: u32,
     /// The native session the summary is for.
     session: String,
+    /// [`PlanContext::bounds`], which a script reads here before it asks the
+    /// helper about a call, so it holds no copy of the rule. A script that
+    /// finds no such word, as in a record of an older `hide`, asks.
+    #[serde(default)]
+    bounds: Bounds,
     context: PlanContext,
 }
 
 /// Where the pane's record lives, under Hide's own directory. A state route
 /// that does not resolve is that error, so a hook writes no plan record into
 /// another daemon's folder (engineering rule 4).
-fn record_path(home: &Path, pane_id: &str) -> std::io::Result<PathBuf> {
+pub fn record_path(home: &Path, pane_id: &str) -> std::io::Result<PathBuf> {
     Ok(crate::route::pane_file(
         &crate::route::pane_records(home)?.join("plans"),
         pane_id,
@@ -152,6 +172,7 @@ pub fn write(
     let bytes = serde_json::to_vec(&Record {
         version: RECORD_VERSION,
         session: session.to_owned(),
+        bounds: context.bounds(),
         context: context.clone(),
     })?;
     hide_platform::fs::atomic::write_file(&path, &bytes, hide_platform::fs::Access::Private)
@@ -348,7 +369,9 @@ pub fn refusal(context: &PlanContext, action: &Action) -> Option<Refused> {
         .is_some_and(|work| work.scope == "pr");
     let rewrite_barred = context.mission.is_some();
     match action {
-        Action::Write(_) | Action::UnreadWrite if proposed => Some(Refused::ProposedPlan),
+        Action::Write(_) | Action::Rewrite(_) | Action::UnreadWrite if proposed => {
+            Some(Refused::ProposedPlan)
+        }
         Action::Shell { command, syntax } => {
             shell(command, *syntax, proposed, merge_barred, rewrite_barred)
         }
@@ -446,15 +469,39 @@ mod tests {
     }
 
     #[test]
+    fn a_record_says_which_kinds_of_call_its_plan_or_mission_could_refuse() {
+        let kinds = |write, shell| Bounds { write, shell };
+        assert_eq!(PlanContext::default().bounds(), kinds(false, false));
+        for (review, bounds) in [
+            ("approved", kinds(false, false)),
+            ("proposed", kinds(true, true)),
+        ] {
+            let context = PlanContext {
+                plan: Some(plan(review, 0)),
+                ..PlanContext::default()
+            };
+            assert_eq!(context.bounds(), bounds, "{review}");
+        }
+        // A mission refuses its worker commands alone.
+        assert_eq!(
+            mission_agent("merge", "worker").bounds(),
+            kinds(false, true)
+        );
+    }
+
+    #[test]
     fn a_proposed_plan_refuses_writes_commits_and_pushes_and_lets_reading_run() {
         let context = PlanContext {
             plan: Some(plan("proposed", 0)),
             ..PlanContext::default()
         };
-        assert_eq!(
-            refusal(&context, &Action::Write(vec!["src/main.rs".into()])),
-            Some(Refused::ProposedPlan)
-        );
+        for write in [
+            Action::Write(vec!["src/main.rs".into()]),
+            Action::Rewrite(vec!["src/**".into()]),
+            Action::UnreadWrite,
+        ] {
+            assert_eq!(refusal(&context, &write), Some(Refused::ProposedPlan));
+        }
         assert_eq!(
             refusal(&context, &shell_action("cd repo && git commit -m 'x'")),
             Some(Refused::ProposedPlan)

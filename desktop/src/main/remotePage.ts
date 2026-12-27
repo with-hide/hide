@@ -138,11 +138,12 @@ function parseWork(value: unknown): RemoteWork | undefined {
   if (work.op !== "start") return undefined;
   const place = parsePlace(work.place);
   const model = maybe(work.model);
+  const effort = maybe(work.effort);
   const prompt = maybe(work.prompt, MAX_PROMPT);
   const profile = maybe(work.profile);
-  if (place === undefined || model === undefined || prompt === undefined || profile === undefined) return undefined;
+  if (place === undefined || model === undefined || effort === undefined || prompt === undefined || profile === undefined) return undefined;
   if (!named(work.request, 128) || !named(work.provider, 64)) return undefined;
-  return { op: "start", request: work.request, place, provider: work.provider, model, prompt, profile };
+  return { op: "start", request: work.request, place, provider: work.provider, model, effort, prompt, profile };
 }
 
 /** The shell's ask, or undefined when it is not one. */

@@ -990,6 +990,41 @@ fn a_process_an_earlier_hide_left_never_closes_after_half_an_hour() {
     }
 }
 
+/// A turn taken over still waits on the subagent whose call is open, read back
+/// from the room. One it had left in the background may have ended while no
+/// Hide was there, so only the agent's record says that it runs.
+#[test]
+fn a_turn_taken_over_lists_the_subagent_it_waits_on_and_none_its_room_says_was_left() {
+    let first = First::works("research it");
+    let runs = |id: &str, task: &str, left: bool| {
+        update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "think",
+            "title": task, "status": "pending", "_meta": {"claudeCode": {"toolName": "Agent"}},
+            "rawInput": {"description": task, "run_in_background": left}}),
+        )
+    };
+    let done =
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "left", "status": "completed"});
+    first
+        .room
+        .say(Side::Program, &runs("left", "Watch the build", true));
+    first.room.say(Side::Program, &update(done));
+    first
+        .room
+        .say(Side::Program, &runs("open", "Compare prices", false));
+    let next = first.again().read();
+    let work = next.with(|runtime| {
+        runtime.snapshot_delta_payload(0);
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let mut rows = section.rows.iter();
+        let row = rows.find(|row| row.number == next.thread).unwrap();
+        row.work.clone()
+    });
+    let named: Vec<_> = work.subagent_rows.iter().map(|row| &row.task).collect();
+    assert_eq!(named, [&Some("Compare prices".to_owned())]);
+    assert_eq!(work.subagents, 1);
+}
+
 /// Hide is killed again while it takes the room over, before and after it
 /// read it: the third one goes on the same.
 #[test]

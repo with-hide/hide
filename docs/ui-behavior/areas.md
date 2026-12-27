@@ -106,6 +106,11 @@ Each area scrolls its selected tab into view; when Agent Views are too narrow, a
 New tab, Split right/left/up/down, available directional Move commands, Rename…, Copy name and Close tab… form each tab menu.
 A disabled split explains its reason, and opening the menu changes no selection.
 Next and previous Agent area focus and Agent area grow and shrink are chordless commands of the shortcut registry (Settings › Shortcuts › Area commands, and the desktop Pane menu); they have no key until the operator binds one, and one that cannot run now does nothing.
+Directional terminal focus stays within the keyboard owner's drawn tab and Agent area, on local and remote devices.
+It selects the pane sharing the requested edge, preferring the greatest shared edge, then the closest perpendicular centre, then layout order.
+At the outside edge, in a single-pane or zoomed tab, or while a sheet, menu, find bar or dialog holds the keyboard, it does nothing.
+It never switches tabs or projects, and the destination receives the next terminal input through the existing pane-focus command.
+The four commands are listed in the shortcut sheet, Settings and the desktop Pane menu; each can be rebound or reset.
 An area's New tab adds at its end.
 The new tab chord, ⌘T in the desktop app and ⌥T in a browser, opens where the keyboard is: with a View area focused it is that area's New tab, with an Agent pane focused it adds an agent tab at the end of the area showing that pane, and anywhere else (the sidebar, the Overview, the lane's tools, the Agent controls) it adds one to the Agent active area.
 Agent Views and the documents keep separate active areas, so the chord follows the recorded keyboard owner, never whichever active area changed last.

@@ -1,6 +1,6 @@
 //! One gitlab.com merge request read by its number, and what rests on that
-//! read: the merge at the head the operator saw, the merge proof and the
-//! read by number.
+//! read: the merge at the head the operator saw, the merge proof, the read by
+//! number and the changed lines of one of its files.
 //!
 //! The merge is the one write Hide makes on gitlab.com, and what happened is
 //! decided by the merge request's state read before and after it, never by
@@ -12,17 +12,18 @@
 use crate::model::PrWriteFailure;
 use hide_node_link::change_request::PrMergeMethod;
 use hide_node_link::glab::{
-    MERGED_LIMIT, merge_arguments, merge_base_arguments, merge_request_arguments, merged_arguments,
+    DIFFS_PAGES, MERGED_LIMIT, diffs_arguments, merge_arguments, merge_base_arguments,
+    merge_request_arguments, merged_arguments,
 };
 use serde::Deserialize;
 
 use super::budget::{self, Share};
 use super::{Refusal, glab, glab_taken, repository_of};
 use crate::code_host::{
-    ChangeHead, ChangeHeadFailure, HeadMerge, MergeProof, MergedHead, MergedHeads, Place,
-    RepositoryRef, Standing, WriteFailure,
+    ChangeHead, ChangeHeadFailure, ChangedFile, ChangedFileFailure, ChangedLines, HeadMerge,
+    MergeProof, MergedHead, MergedHeads, Place, RepositoryRef, Standing, WriteFailure,
 };
-use crate::model::GithubFailureCategory;
+use crate::model::{ChangedFileStatus, GithubFailureCategory};
 use crate::node_access::NodeLink;
 
 /// The requests one merge takes from the operator's share together: the
@@ -98,6 +99,104 @@ fn read(
         listed => Err(Refusal::Unreadable(format!(
             "gitlab.com named {listed} merge requests for number {number}"
         ))),
+    }
+}
+
+/// The changed files a read of one file looks through. gitlab.com orders
+/// them its own way, not as the card's list does.
+const DIFFS_REACH: usize = 300;
+
+/// One changed file as the diffs endpoint answers it. gitlab.com leaves
+/// `diff` empty in a file it marks `too_large` or `collapsed`.
+#[derive(Deserialize)]
+struct Diff {
+    diff: String,
+    old_path: String,
+    new_path: String,
+    new_file: bool,
+    renamed_file: bool,
+    deleted_file: bool,
+    /// Absent from a gitlab.com answer of before these were said.
+    #[serde(default)]
+    generated_file: bool,
+    #[serde(default)]
+    collapsed: bool,
+    #[serde(default)]
+    too_large: bool,
+}
+
+/// The changed lines of the one file `path`: the pages of the merge
+/// request's changed files until it is found, small ones from where a whole
+/// one's lines passed the node's cap, then the merge request, whose head says
+/// which commit those lines are of. Two requests of the operator's share for
+/// a merge request of up to a page of files, seventeen at most.
+pub(super) fn changed_file(
+    node: &dyn NodeLink,
+    repository: &RepositoryRef,
+    number: u32,
+    head: &str,
+    path: &str,
+) -> Result<ChangedFile, ChangedFileFailure> {
+    let unread = |refusal: Refusal| ChangedFileFailure::Unread(refusal.reason());
+    let [whole, small] = DIFFS_PAGES;
+    let (mut per_page, mut seen) = (whole, 0);
+    let (mut found, mut all) = (None, false);
+    while found.is_none() && !all && seen < DIFFS_REACH {
+        let arguments = diffs_arguments(&repository.path, number, per_page, seen / per_page + 1)
+            .ok_or_else(|| {
+                ChangedFileFailure::Unread("the merge request cannot be named".to_owned())
+            })?;
+        let output = match glab(node, arguments, Share::Opened) {
+            Err(Refusal::TooLarge) if per_page == whole => {
+                per_page = small;
+                continue;
+            }
+            answer => answer.map_err(unread)?,
+        };
+        let files: Vec<Diff> = serde_json::from_str(&output).map_err(|error| {
+            ChangedFileFailure::Unread(format!(
+                "glab returned changed files Hide could not read: {error}"
+            ))
+        })?;
+        all = files.len() < per_page;
+        seen += per_page;
+        found = files.into_iter().find(|file| file.new_path == path);
+    }
+    let item = read(node, repository, number, Some(Share::Opened))
+        .map_err(unread)?
+        .ok_or(ChangedFileFailure::Gone)?;
+    if !item.at(head) {
+        return Err(ChangedFileFailure::HeadMoved);
+    }
+    match found {
+        Some(file) => Ok(changed(file)),
+        None if all => Err(ChangedFileFailure::Gone),
+        None => Err(ChangedFileFailure::PastReach),
+    }
+}
+
+fn changed(file: Diff) -> ChangedFile {
+    let status = if file.deleted_file {
+        ChangedFileStatus::Deleted
+    } else if file.renamed_file {
+        ChangedFileStatus::Renamed
+    } else if file.new_file {
+        ChangedFileStatus::Added
+    } else {
+        ChangedFileStatus::Modified
+    };
+    let lines = if file.diff.is_empty() && (file.too_large || file.collapsed) {
+        ChangedLines::LeftOut
+    } else if file.diff.starts_with("Binary files ") {
+        ChangedLines::Binary
+    } else {
+        ChangedLines::hunks(file.diff)
+    };
+    ChangedFile {
+        status,
+        previous: (status == ChangedFileStatus::Renamed).then_some(file.old_path),
+        generated: file.generated_file,
+        lines,
     }
 }
 

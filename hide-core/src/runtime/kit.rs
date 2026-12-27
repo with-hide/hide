@@ -287,6 +287,23 @@ impl Runtime {
             .insert(device_id.to_owned(), at);
     }
 
+    /// Whether an install pass is queued or running on a machine, or this
+    /// Mac's is still to come: the launch pass of a session just connected, or
+    /// the one the first run's choice of agents queues. The kit then writes
+    /// into files the agents write too: agy started at that moment puts its
+    /// own copy of `settings.json` back over what the kit added, and the
+    /// agent's setup reads failed or outdated with nothing to try it again
+    /// (with-hide/hide#4001). So the core's own first read of the model lists,
+    /// which starts every agent's program, waits until this ends.
+    pub(super) fn kit_holds_agent_files(&self) -> bool {
+        let launch_to_come =
+            self.live.is_some() && !self.kit_states.contains_key(self.node.as_str());
+        launch_to_come
+            || self.local_kit_pending.is_some()
+            || self.first_run_step() == Some(crate::model::FirstRunStep::Agents)
+            || self.kit_states.values().any(|kit| kit.busy)
+    }
+
     /// The worker exists: the launch pass is its first job (B1, B10).
     pub(crate) fn queue_local_kit_launch(&mut self) {
         self.local_kit_pending = Some(Scope::automatic());
@@ -600,7 +617,7 @@ impl Runtime {
                 "component": "kit",
                 "kind": "codex_capability_unread",
                 "device_id": device_id,
-                "agent": "codex",
+                "agent": crate::codex_launch::KIND,
                 "failure": failure,
             }));
         }
@@ -1780,12 +1797,7 @@ impl Runtime {
                 state
                     .components
                     .iter()
-                    .filter(|part| {
-                        matches!(
-                            part.id,
-                            ComponentId::ClaudeCodeHook | ComponentId::CodexHook
-                        ) && part.state.needs_attention()
-                    })
+                    .filter(|part| part.id.is_hook() && part.state.needs_attention())
                     .map(|part| part.id)
                     .collect()
             })
@@ -1805,11 +1817,7 @@ impl Runtime {
         let mut sessions: std::collections::BTreeMap<&'static str, u32> =
             hide_agent_adapter::ADAPTERS
                 .iter()
-                .filter(|adapter| {
-                    adapter
-                        .session
-                        .is_some_and(|format| format.has_session_file())
-                })
+                .filter(|adapter| adapter.session.is_some())
                 .map(|adapter| (adapter.id, 0))
                 .collect();
         for (_, agent) in self.running_agent_panes(device_id) {
@@ -2303,7 +2311,7 @@ mod tests {
         let mut target = hide_kit::kept_elsewhere_target(home.path(), Default::default());
         target.profiles = Some(hide_kit::ProfileSource::fixed(hide_kit::KitProfiles {
             live: vec![work.clone(), unmade.clone()],
-            going: Vec::new(),
+            ..Default::default()
         }));
         let listed = |profile: &hide_agent_adapter::Profile| {
             let Some(hide_agent_adapter::AccountRef::Folder(folder)) = &profile.account else {

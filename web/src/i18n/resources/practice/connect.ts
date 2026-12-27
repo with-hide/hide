@@ -1,9 +1,9 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 7's words (`practice/chapters/connect.ts`).
+// The words (`practice/chapters/connect.ts`).
 const en = {
   "practice.connect.title": "Many computers, one team",
-  "practice.connect.summary": "Connect a Mac, Windows or Linux computer, and its agents' work and what they leave to check reach you here",
+  "practice.connect.summary": "See another computer's agents here too",
   "practice.connect.add.quest": "Add a device",
   "practice.connect.add.title": "Press Add device",
   "practice.connect.add.text": "Press **+** at the bottom of the device rail.",
@@ -19,7 +19,7 @@ const en = {
 
 const ko = {
   "practice.connect.title": "여러 컴퓨터, 한 팀",
-  "practice.connect.summary": "Mac, Windows, Linux 컴퓨터를 이어서, 그곳 에이전트의 일과 확인할 것을 여기서 받아요",
+  "practice.connect.summary": "다른 컴퓨터의 에이전트도 여기서 같이 봐요",
   "practice.connect.add.quest": "기기 추가",
   "practice.connect.add.title": "기기 추가 누르기",
   "practice.connect.add.text": "왼쪽 기기 줄 맨 아래의 **+**를 눌러요.",
@@ -35,7 +35,7 @@ const ko = {
 
 const zhCN = {
   "practice.connect.title": "多台电脑，一个团队",
-  "practice.connect.summary": "连接一台 Mac、Windows 或 Linux 电脑，它的智能体的工作和待确认都会来到这里",
+  "practice.connect.summary": "在这里也能看到其他电脑的智能体",
   "practice.connect.add.quest": "添加设备",
   "practice.connect.add.title": "点击添加设备",
   "practice.connect.add.text": "点击左侧设备栏最下方的 **+**。",
@@ -51,7 +51,7 @@ const zhCN = {
 
 const ja = {
   "practice.connect.title": "複数のコンピュータ、ひとつのチーム",
-  "practice.connect.summary": "Mac・Windows・Linux のコンピュータをつなぎ、そのエージェントの仕事と確認することをここで受け取ります",
+  "practice.connect.summary": "ほかのコンピュータのエージェントもここで見ます",
   "practice.connect.add.quest": "デバイスを追加",
   "practice.connect.add.title": "デバイスを追加を押す",
   "practice.connect.add.text": "左のデバイス列のいちばん下にある **+** を押します。",

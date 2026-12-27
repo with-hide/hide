@@ -12,7 +12,7 @@ import { notice } from "../test/notices";
 import type { PhoneMission, PhoneMissionNode } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
 import { MISSION_ATTENTION_REASONS, type AgentRow, type MissionNodePr, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
-import type { MissionBlocked, MissionEventKind, MissionFixReason, MissionHideAction, MissionLandingAction, MissionLettersHeldFor, MissionMergeBy, MissionMergeStep, MissionNodeKind, MissionNodeStatus, MissionOperatorAction, MissionScope, MissionStatus, MissionStrength, MissionWarningKind } from "./snapshot";
+import type { MissionBlocked, MissionEventKind, MissionFixReason, MissionHaltPlan, MissionHideAction, MissionLandingAction, MissionLettersHeldFor, MissionMergeBy, MissionMergeStep, MissionNodeKind, MissionNodeStatus, MissionOperatorAction, MissionScope, MissionStatus, MissionStrength, MissionWarningKind } from "./snapshot";
 import { wireWords } from "../test/wireWords";
 import { blankMission, blankMissionNode } from "./blankRows";
 
@@ -112,7 +112,7 @@ describe("the numbers and words", () => {
   });
 
   it("names what runs from the pane's launch alone, and the plan's words marked planned before a launch (B29)", () => {
-    const words = { auto: "auto", defaultModel: "default model" };
+    const words = { auto: "auto" };
     const plan = { model: "gpt-6-astra", effort: "high", effort_auto: false };
     const launch = (launch_model: string | null, launch_effort: string | null) => ({ device_id: "mac", pane_id: "p9", session_digest: "d", launch_model, launch_effort });
     // Before Hide recorded a launch: the plan's words, marked planned; `auto` for an effort the Conductor chooses; never the agent.
@@ -122,18 +122,18 @@ describe("the numbers and words", () => {
     expect(runWords(null, null, words)).toBeNull();
     // A launch speaks alone: its effort over a different planned one, its model over the plan's.
     expect(runWords(launch("gpt-6-sol", "low"), plan, words)).toEqual({ words: "gpt-6-sol·low", planned: false, profile: null });
-    // A launch that set no effort shows none, and one that set no model ran the CLI's default; the plan fills neither.
+    // A launch that set no effort shows none, and one that set no model names none; the plan fills neither.
     expect(runWords(launch("gpt-6-sol", null), plan, words)).toEqual({ words: "gpt-6-sol", planned: false, profile: null });
-    expect(runWords(launch(null, "low"), plan, words)).toEqual({ words: "default model·low", planned: false, profile: null });
+    expect(runWords(launch(null, "low"), plan, words)).toEqual({ words: "low", planned: false, profile: null });
     // A session with neither value carries no proven launch: the plan's words stay marked planned.
     expect(runWords(launch(null, null), plan, words)).toEqual({ words: "gpt-6-astra·high", planned: true, profile: null });
   });
 
   it("names the item a worker started with or is planned as, its profile before its model, and the built-in default as before (agent-profiles-phase2 B1, B12, B23)", () => {
-    const words = { auto: "auto", defaultModel: "default model" };
+    const words = { auto: "auto" };
     const launch = (profile: string | null, launch_model: string | null) => ({ launch_model, launch_effort: null, profile });
     expect(runWords(launch("work", "opus"), null, words)).toEqual({ words: "work · opus", planned: false, profile: "work" });
-    expect(runWords(launch("work", null), { model: "opus", effort: null, effort_auto: false }, words)).toEqual({ words: "work · default model", planned: false, profile: "work" });
+    expect(runWords(launch("work", null), { model: "opus", effort: null, effort_auto: false }, words)).toEqual({ words: "work", planned: false, profile: "work" });
     expect(runWords(launch(null, "opus"), null, words)).toEqual({ words: "opus", planned: false, profile: null });
     // A planned item reads as a launched one does, marked planned.
     expect(runWords(null, { model: "deepseek-v4", effort: "high", profileName: "gateway", effort_auto: false }, words)).toEqual({ words: "gateway · deepseek-v4·high", planned: true, profile: "gateway" });
@@ -578,7 +578,7 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
   it("gives at most one turn item for one cause on five nodes, whatever the raise's reason, with or without a Conductor (hide-private docs/missions.md, the principle of 2026-11-11)", () => {
     const gone = { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: false };
     // The reasons only the operator settles stay theirs per node: a gate reached with no Conductor, and a Conductor's failure from before.
-    const operatorFirst: Record<MissionAttentionReason, boolean> = { merged_unproven: false, worker_ended: false, pr_closed: false, unplanned_pr: false, conductor_failed: true, wake_refused: false, close_refused: false, human_gate: true, not_started: false, warning_stood: false, wait_stood: false, ci_failed: false, mission_cancelled: false, node_dropped: false, wait_expired: false };
+    const operatorFirst: Record<MissionAttentionReason, boolean> = { merged_unproven: false, worker_ended: false, pr_closed: false, unplanned_pr: false, conductor_failed: true, wake_refused: false, close_refused: false, human_gate: true, not_started: false, warning_stood: false, wait_stood: false, ci_failed: false, mission_cancelled: false, node_dropped: false, wait_expired: false, work_unlinked: false, work_unread: false };
     const wrong: string[] = [];
     for (const reason of MISSION_ATTENTION_REASONS) {
       const keys = ["a", "b", "c", "d", "e"];
@@ -641,6 +641,8 @@ describe("a finished mission's results and the map's summary (PRD mission-tool B
     expect(conductorState(mission("m"), row("going"))).toBe("working");
     expect(conductorState(mission("m"), row("asleep"))).toBe("asleep");
     expect(conductorState(mission("m"), row("quiet"))).toBe("resting");
+    // A Codex Conductor that asked beside its work wears the question's mark and still works.
+    expect(conductorState(mission("m"), { mark: "turn", activity: "working" } as AgentRow)).toBe("working");
     expect(conductorState(mission("m"), null)).toBe("unknown");
     // A closed mission is never taken over; with no row there is nothing to bring forward.
     expect(conductorState(mission("m", { status: "done", conductor: gone }), row("asleep"))).toBe("asleep");
@@ -778,6 +780,15 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(attentionWords(node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, attention: raised("conductor", "pr_closed", 44) }), t)?.why).toBe("PR #44 closed without a merge");
     expect(attentionWords(node("n", { attention: raised("operator", "unplanned_pr", 50) }), t)?.why).toBe("Unplanned PR #50");
     expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullRefs([])).line).toBe("PR #44 closed without a merge");
+  });
+
+  it("says what a line recorded on other work waits for, with no merge it cannot vouch for (with-hide/hide#4467)", () => {
+    const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+    expect(attentionReasonText("work_unlinked", 7, ko)).toBe("새 작업의 PR이 아직 연결되지 않음");
+    expect(attentionReasonText("work_unread", 7, ko)).toBe("완료 기준을 어느 작업에서 기록했는지 읽지 못함");
+    expect(attentionReasonText("merged_unproven", 7, ko)).toBe("PR #7 머지됨, 통과 안 된 완료 기준이 있음");
+    // One a newer core added has no words here, and asks for a look rather than end the whole screen.
+    expect(attentionReasonText("a_reason_of_a_newer_core" as MissionAttentionReason, 7, ko)).toBe("확인 필요");
   });
 
   it("draws the missions the device scope names as their one Needs You row, in its order, each leading with what the core says was asked first and naming the next after the count (mission-126 A1)", () => {
@@ -1118,6 +1129,17 @@ describe("missionTurn", () => {
     // A mission with a worker at work breathes; one whose nodes all wait or stopped holds a still dot; a merge wait too.
     expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "working" })] }), () => null, held()))).toBe("going");
     expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "planned" })] }), () => null, held()))).toBe("waiting");
+    // One the operator stopped stands still, whatever its steps say, and its line says who stopped it.
+    const stopped = missionEntry(mission("m", { nodes: [node("a", { status: "working" })], halt: { key: 9, since_unix_ms: 1, stage: { at: "stopped" }, moving: [] } }), () => null, held());
+    expect([rowMark(stopped), rowLine(stopped.mission, stopped.lead)]).toEqual(["waiting", { kind: "halted", line: "mission.halt.byYou" }]);
+    // Going on with words it says what its resting steps wait on, never one of them as the step at work; it moves only while the Conductor works.
+    const planning = (waits_on: MissionHaltPlan) => {
+      const entry = missionEntry(mission("m", { nodes: [node("a", { status: "working", work: { state: "stopped", cause: null, since_unix_ms: 1 } })], halt: { key: 9, since_unix_ms: 1, stage: { at: "planning", waits_on }, moving: [] } }), () => null, held());
+      return [rowMark(entry), rowLine(entry.mission, entry.lead), liveNodes(entry.mission)];
+    };
+    expect(planning("conductor")).toEqual(["going", { kind: "halted", line: "mission.halt.line.conductor" }, []]);
+    expect(planning("question")).toEqual(["waiting", { kind: "halted", line: "mission.halt.line.question" }, []]);
+    expect(planning("limit")).toEqual(["waiting", { kind: "halted", line: "mission.halt.line.stuck" }, []]);
     expect(rowMark(missionEntry(mission("m", { status: "done" }), () => null, held()))).toBeNull();
     // An answer kept for an earlier question answers nothing of the one asked now.
     expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }), true)).toBe("decision");

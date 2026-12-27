@@ -34,6 +34,8 @@ If the computer and the phone are on the same Tailscale network, the iOS and And
 For that, Tailscale must be signed in on both, with HTTPS certificates turned on in the tailnet's admin console; Hide then adds its own `tailscale serve` entry on port 47443 while a phone is paired, and removes it when the last phone is gone.
 On Linux, run `sudo tailscale set --operator=$USER` once so Hide may add that entry.
 Nothing asks you to set this up: without it the relay carries the phone, and **연결 정보…** on a phone's ⋯ says which way it is connected now.
+On a network where a company security program inspects connections, Hide accepts what the computer accepts: the company's root certificate has to be in the computer's own trust store (the macOS keychain, the Windows certificate store, or the distribution's CA files on Linux), where the company normally puts it.
+When it is not, `hide phone pair` and Settings › Devices say that this computer does not trust the relay's certificate.
 With no phone paired and no QR open, the computer keeps no Tailscale entry, and no relay link unless a program on another computer is connected to a bot or a bot's connection code is waiting.
 
 ## Connect another computer that runs Hide

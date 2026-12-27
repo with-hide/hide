@@ -274,7 +274,20 @@ fn item(payload: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
             thread.call(Call::new(id, "web_search", ToolKind::Fetch).title(title));
             thread.result(id, Outcome::default());
         }
-        // The operator's and the agent's messages and the reasoning are
+        // What the agent tells the operator while its turn goes on
+        // (`send_message_to_user_async`), which no `message` record repeats;
+        // a persistent turn, open for hours, answers this way.
+        Some("AgentMessage") if item["delivery"] == "async" && item["questions"].is_null() => {
+            for part in item["content"].as_array().into_iter().flatten() {
+                if let Some(text) = part["text"].as_str() {
+                    let text = crate::strip_codex_citations(text);
+                    if !text.is_empty() {
+                        thread.agent(Some(id), Part::Text(&text));
+                    }
+                }
+            }
+        }
+        // The operator's and the agent's other messages and the reasoning are
         // read from their `response_item` records, and a compaction from its
         // `compacted` record; the rest (sleep, subagent activity) is not
         // conversation.
@@ -929,6 +942,52 @@ mod tests {
         assert_eq!(updates.len(), 2);
         assert_eq!(updates[0]["title"], "ls");
         assert_eq!(updates[1]["content"][0]["content"]["text"], "app.js\n");
+    }
+
+    /// What Codex tells the operator while its turn goes on is an item no
+    /// `message` record repeats (`send_message_to_user_async.rs`, 2026-12-25);
+    /// an ordinary reply is both, and an async question is its call's.
+    #[test]
+    fn a_paginated_rollout_draws_an_answer_given_while_the_turn_goes_on_once() {
+        let header =
+            json!({"type":"session_meta","payload":{"cwd":"/work/app","history_mode":"paginated"}});
+        let said = |id: &str, text: &str, more: Value| {
+            let mut item = json!({"type":"AgentMessage","id":id,"content":[{"type":"text","text":text}],"phase":"final_answer"});
+            item.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            json!({"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":item}})
+        };
+        let mut thread = Thread::default();
+        for record in [
+            item(
+                "function_call",
+                json!({"call_id":"c1","name":"send_message_to_user_async","arguments":"{\"message\":\"The build is green.\"}"}),
+            ),
+            said("c1", "The build is green.", json!({"delivery":"async"})),
+            item(
+                "function_call_output",
+                json!({"call_id":"c1","output":"{\"accepted\":true}"}),
+            ),
+            said(
+                "c2",
+                "Deploy?\n- Yes",
+                json!({"delivery":"async","questions":[{"title":"Deploy?","options":["Yes"]}]}),
+            ),
+            item(
+                "message",
+                json!({"id":"m1","role":"assistant","content":[{"type":"output_text","text":"Done."}]}),
+            ),
+            said("m1", "Done.", json!({})),
+        ] {
+            super::record(&record, &header, &mut thread);
+        }
+        let (updates, _) = thread.into_parts();
+        let texts = updates
+            .iter()
+            .map(|update| serde_json::to_value(update).unwrap()["content"]["text"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, [json!("The build is green."), json!("Done.")]);
     }
 
     #[test]

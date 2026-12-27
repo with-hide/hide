@@ -138,12 +138,13 @@ impl Drop for Worker {
 }
 
 fn run(client: &Client, id: &str, token: &str, endpoint: &str) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .build()
-        .into();
+    let agent = hide_tls::https::agent(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(HTTP_TIMEOUT))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build(),
+    );
     loop {
         let capture = {
             let mut state = client

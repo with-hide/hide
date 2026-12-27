@@ -570,7 +570,7 @@
     "example": "hide session show agent-7"
   },
   "session read": {
-    "line": "Reads the raw events of a session around one request, for when the exact words or tool output matter.",
+    "line": "Reads the raw events of a session around one request, or around the time a Memory card says it was said (--at), for when the exact words or tool output matter.",
     "example": "hide session read agent-7 --request 3"
   },
   "session rename": {

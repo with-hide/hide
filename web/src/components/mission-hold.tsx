@@ -1,14 +1,15 @@
 import { PauseIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
-import { missionDelay } from "../missions";
+import { missionDelay, missionHalted } from "../missions";
 import type { Mission, MissionNodeWait } from "../snapshot";
 import { useRemaining } from "./elapsed";
 
-/** A mission delay as a chip says it: its reason, and when it ends by itself. */
-export type MissionDelay = { line: string; until: number | null };
+/** What holds a mission as a chip says it: the operator's stop, or the Conductor's delay with its reason and when it ends by itself. */
+export type MissionDelay = { line: string; until: number | null } | { halted: true; line: null; until: null };
 
-/** The delay an open mission is held by (`missionDelay`) with its end. */
-export function heldBy(mission: Pick<Mission, "status"> & Partial<Pick<Mission, "delay" | "delay_until_unix_ms">>): MissionDelay | null {
+/** What holds an open mission: the operator's stop (`missionHalted`), else its delay (`missionDelay`) with its end. */
+export function heldBy(mission: Pick<Mission, "status"> & Partial<Pick<Mission, "delay" | "delay_until_unix_ms" | "halt">>): MissionDelay | null {
+  if (missionHalted(mission)) return { halted: true, line: null, until: null };
   const line = missionDelay(mission);
   return line ? { line, until: mission.delay_until_unix_ms ?? null } : null;
 }
@@ -23,6 +24,7 @@ export function useDelayPill(mission: Mission): string | null {
   const delay = heldBy(mission);
   const left = useRemaining(delay?.until);
   if (!delay) return null;
+  if (delay.line === null) return t("mission.pill.halted");
   return left && left !== "past" ? t("mission.pill.heldLeft", { left: left.text }) : t("mission.pill.held");
 }
 
@@ -31,6 +33,7 @@ export function useDelayWords(delay: MissionDelay | null): string | null {
   const { t } = useInterfaceTranslation();
   const left = useRemaining(delay?.until);
   if (!delay) return null;
+  if (delay.line === null) return t("mission.halt.byYou");
   return left && left !== "past" ? t("mission.delayLeft", { line: delay.line, left: left.text }) : t("mission.delay", { line: delay.line });
 }
 

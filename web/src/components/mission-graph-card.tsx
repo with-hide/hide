@@ -37,7 +37,7 @@ const FAILED_CARD = "border-border bg-mission-failed/10";
 const ATTENTION_CARD = "border-2 border-mission-hold ring-4 ring-mission-hold/20";
 
 /**
- * The same card frame, state, title and touch target on the desktop and phone; its rows stand one spacing token apart, carry no gaps of their own and all start at the card's left edge (PRD mission-destination D-51).
+ * The same card frame, state, title and touch target wherever a map draws it; its rows stand one spacing token apart, carry no gaps of their own and all start at the card's left edge (PRD mission-destination D-51).
  * A waiting node's border is dotted while it waits and solid once met (option A, operator decision on with-hide/hide pull request 2848).
  * A `tab` stands on the card's top edge flush with its right side, outside the card like a folder's tab, the card's corner under it square, so it takes no width or height from the card; it stands above the map's edges, so a line that arrives from above passes behind it instead of over its words.
  * Its state reaches a screen reader through the name each map gives it, the state's word right after the title, and a test through `data-node-look`, `data-node-pace`, `data-node-failed` and `data-node-yours`.

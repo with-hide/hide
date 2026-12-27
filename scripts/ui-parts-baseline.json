@@ -72,7 +72,7 @@
     "button": 2
   },
   "web/src/PaneHeaderBand.tsx": {
-    "button": 5
+    "button": 3
   },
   "web/src/PaneMissionChip.tsx": {
     "button": 2
@@ -183,12 +183,6 @@
     "button": 1
   },
   "web/src/gallery/AreaFocusScene.tsx": {
-    "textarea": 1
-  },
-  "web/src/mobile/AgentChoice.tsx": {
-    "select": 2
-  },
-  "web/src/mobile/StartSheet.tsx": {
     "textarea": 1
   },
   "web/src/overviewGraphNodes.tsx": {

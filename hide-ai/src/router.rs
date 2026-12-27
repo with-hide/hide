@@ -1667,7 +1667,7 @@ mod tests {
             pick: Some(crate::AiPick {
                 provider: ProviderId::CODEX,
                 model: None,
-                effort: Some("max".into()),
+                effort: Some("unlisted".into()),
             }),
             ..request("p2", "x")
         };

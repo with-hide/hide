@@ -329,9 +329,8 @@ export type HostBridge = {
   openInEditor(path: string): void;
   /**
    * Opens the practice window in `language`, on `chapter` when one is named, or brings the open one forward (`practice/channel.ts`).
-   * `show` opens that chapter's card on the list instead of playing it (the window after an update's 체험하기).
    */
-  openPractice(language: string, chapter?: string, show?: boolean): void;
+  openPractice(language: string, chapter?: string): void;
   browser: BrowserBridge;
   /** This app's own updates (PRD auto-update), which only the desktop host has. */
   updates: UpdatesBridge;

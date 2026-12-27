@@ -21,17 +21,18 @@ use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config,
-    tungstenite::{
-        Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
-    },
+use tokio_tungstenite::tungstenite::{
+    Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
 };
 
 use super::{Mobile, Road, bot_relay, phone, store::RelayKeys};
+use crate::wss;
 
 const DEADLINE: Duration = Duration::from_secs(10);
-type RelayStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+/// The relay answered with a certificate this computer does not trust, as it
+/// does behind a proxy that inspects TLS: the reason of a retrying link's
+/// state, the diagnostic's, and the refusal a command prints.
+pub const CERTIFICATE_UNTRUSTED: &str = "relay_certificate_untrusted";
 /// One budget from peer arrival through Noise and the first credential message.
 const PHONE_AUTH_DEADLINE: Duration = Duration::from_secs(10);
 /// The phones one carrier serves at once. Each carrier has its own cap of
@@ -63,6 +64,9 @@ pub enum State {
     Connecting,
     Connected,
     Retrying,
+    /// Retrying as well, with a reason the operator can act on
+    /// ([`CERTIFICATE_UNTRUSTED`]).
+    Untrusted,
     Refused(Refusal),
     KeyUnavailable,
 }
@@ -73,6 +77,7 @@ impl State {
             Self::Connecting => json!({"state":"connecting"}),
             Self::Connected => json!({"state":"connected"}),
             Self::Retrying => json!({"state":"retrying"}),
+            Self::Untrusted => json!({"state":"retrying", "reason":CERTIFICATE_UNTRUSTED}),
             Self::Refused(reason) => json!({"state":"refused", "reason":reason}),
             Self::KeyUnavailable => json!({"state":"key_unavailable"}),
         }
@@ -218,6 +223,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
             None,
             match &result {
                 Err(LinkError::Refused(_)) => "admission_refused",
+                Err(LinkError::Untrusted) => CERTIFICATE_UNTRUSTED,
                 _ => "link_lost",
             },
         );
@@ -229,6 +235,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         }
         match result {
             Err(LinkError::Refused(reason)) => mobile.relay_state(State::Refused(reason)),
+            Err(LinkError::Untrusted) => mobile.relay_state(State::Untrusted),
             _ => mobile.relay_state(State::Retrying),
         }
         let delay = match backoff(attempt) {
@@ -265,6 +272,7 @@ async fn unwanted(mobile: &Mobile, changes: &mut tokio::sync::watch::Receiver<u6
 
 enum LinkError {
     Closed,
+    Untrusted,
     Refused(Refusal),
 }
 impl From<Error> for LinkError {
@@ -273,8 +281,12 @@ impl From<Error> for LinkError {
     }
 }
 impl From<tokio_tungstenite::tungstenite::Error> for LinkError {
-    fn from(_: tokio_tungstenite::tungstenite::Error) -> Self {
-        Self::Closed
+    fn from(error: tokio_tungstenite::tungstenite::Error) -> Self {
+        if hide_tls::certificate_refused(&error) {
+            Self::Untrusted
+        } else {
+            Self::Closed
+        }
     }
 }
 pub(super) enum Output {
@@ -474,7 +486,7 @@ async fn connect(
 async fn admitted(
     mobile: &Arc<Mobile>,
     keys: &Keys,
-) -> Result<(RelayStream, bool, bool), LinkError> {
+) -> Result<(wss::Socket, bool, bool), LinkError> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
@@ -486,12 +498,7 @@ async fn admitted(
         REGISTERED_FIELDS_HEADER,
         HeaderValue::from_static(REGISTERED_FIELD_FCM),
     );
-    let (mut socket, _) = tokio::time::timeout(
-        DEADLINE,
-        connect_async_with_config(request, Some(config), true),
-    )
-    .await
-    .map_err(|_| LinkError::Closed)??;
+    let mut socket = wss::connect(request, config).await?;
     let hello = DeviceHello::new(&keys.device.public_key(), PHONE_PROTOCOL)?;
     let (push, fcm) = tokio::time::timeout(DEADLINE, async {
         socket
@@ -542,7 +549,7 @@ async fn serve_link(
     keys: Arc<Keys>,
     tasks: &mut JoinSet<u32>,
     changes: &mut tokio::sync::watch::Receiver<u64>,
-    (mut socket, push, fcm): (RelayStream, bool, bool),
+    (mut socket, push, fcm): (wss::Socket, bool, bool),
 ) -> Result<(), LinkError> {
     mobile.relay_state(State::Connected);
     let (outgoing, mut output) = mpsc::channel::<Output>(OUTBOUND_QUEUE);

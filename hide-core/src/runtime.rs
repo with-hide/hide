@@ -101,6 +101,7 @@ mod mission_cleanup;
 pub(crate) mod mission_criteria;
 pub(crate) mod mission_events;
 pub(crate) mod mission_gates;
+pub(crate) mod mission_halt;
 mod mission_health;
 pub(crate) mod mission_landing;
 pub(crate) mod mission_net;
@@ -109,6 +110,7 @@ mod mission_pull;
 mod mission_report;
 pub(crate) mod mission_stills;
 pub(crate) mod mission_views;
+pub(crate) mod mission_work;
 pub(crate) mod missions;
 mod op_timing;
 mod operations;
@@ -218,7 +220,7 @@ use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 
 use crate::agent_state::ReadRecordScope;
 use crate::checkout_owner::{OwnerOpen, TabHost};
-use crate::fork::{ForkRequest, ForkableAgent, fork_name, is_forkable};
+use crate::fork::{ForkRequest, fork_kind, fork_name, forkable, is_forkable};
 use crate::handle::ChangeNotifier;
 use crate::live::{
     LiveContext, PaneControlAction, PaneControlOutcome, PaneResizeDirection, PaneSplitDirection,
@@ -243,8 +245,7 @@ use crate::sidebar::{SessionSnapshotPayload, project_agents};
 use crate::{environment, files, live, persistence, session_sync, workspace};
 
 fn conversation_agent_kind(kind: &str) -> bool {
-    hide_session::Agent::from_kind(kind)
-        .is_some_and(|agent| agent.format().adapter().conversation.is_some())
+    hide_session::Agent::from_kind(kind).is_some_and(|agent| agent.adapter().conversation.is_some())
 }
 
 /// Which engine workspace each tab belongs to, from each workspace's tab order.
@@ -1715,10 +1716,11 @@ pub struct Runtime {
     /// How many Hide AI reads have landed (`ingest_background_ai`), so a
     /// one-shot ask can tell whether a read came since it was made.
     ai_reads: u64,
-    /// `hide agent catalog` asked for one read of the model lists while a
-    /// provider was still unread (PRD mission fixes (b)): the count of reads
-    /// at the ask, which holds the providers observed until the next read
-    /// lands and then clears itself.
+    /// One more read of the sign-ins and the model lists was asked for (Hide
+    /// Bot switched on, settings copied in): the count of reads at the ask,
+    /// which holds the providers observed until the next read lands and then
+    /// clears itself. A list never read needs no ask
+    /// (`Runtime::model_lists_unread`).
     ai_catalog_read_asked: Option<u64>,
     /// What the providers last answered. Held beside the snapshot so a
     /// changed choice can restamp the rows without asking again.
@@ -3605,7 +3607,7 @@ pub fn pane_fork_snapshot(agent: Option<&SidebarAgentSnapshot>) -> PaneForkSnaps
     let available = is_forkable(Some(agent.agent_kind.as_str()), agent.session_id.as_deref());
     PaneForkSnapshot {
         available,
-        reason: (!available && ForkableAgent::parse(&agent.agent_kind).is_some())
+        reason: (!available && forkable(&agent.agent_kind).is_some())
             .then_some(crate::model::AgentActionRefusal::NoConversation),
         forked_from: agent.forked_from.clone(),
     }

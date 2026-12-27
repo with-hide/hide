@@ -187,7 +187,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     const start = signInStart(startTargets(useShellStore.getState().rest, ui.screen, t, true), device.id, agent);
     if (!start) return actions.openStartPanel();
     ui.closeOverlay("settings");
-    actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device.id, provider: start.provider, profile: id, requestId: startRequestId() });
+    actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device.id, provider: start.provider, launch: null, profile: id, requestId: startRequestId() });
   };
 
   const inline = (agent: KitAgent) => {

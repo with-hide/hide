@@ -35,7 +35,7 @@ A field not changed in an open edit follows the automation, so an agent's `hide 
 An edit sends only what changed: the worktree choice is sent only when the folder or the box moved.
 The preview, the make, the edit and a run's reopen are one `automation_call` each, answered to that window alone by an `automation_result` frame; every other press is a window event whose result the snapshot shows.
 
-The detail shows the schedule, the next run, the folder, the agent with its model and effort, the task (`지침`), [지금 실행], [멈춤] or [다시 켜기], [편집], [폴더 열기] (in the desktop app on the core's own machine only) and delete, and the runs newest first (B11, B25).
+The detail shows the schedule, the next run, the folder, the agent with its model and effort (with no model saved, the one the agent runs by default where its list says it, else none), the task (`지침`), [지금 실행], [멈춤] or [다시 켜기], [편집], [폴더 열기] (in the desktop app on the core's own machine only) and delete, and the runs newest first (B11, B25).
 Only the actions stay at the top, whatever the task's length, and the screen's width (`missions-split`, the table's own breakpoint) decides the rest (operator choice 2026-12-02).
 Wide, the detail is two columns under the actions.
 On the left stand the name with its state badge and, under it, `최근 N회 · 토큰 61.5K` (the tokens of the runs Hide's usage ledger read, B39; no price is shown, operator decision 2026-11-21), then the runs' heading with its count and the run list, which scrolls inside its column.

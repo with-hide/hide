@@ -608,13 +608,10 @@ impl Runtime {
         removals: u64,
         current: bool,
     ) -> bool {
-        // Keep the visible values on an Overview refresh. An initial read has
-        // no values to preserve, so accept its slightly old answer and let the
-        // already queued current read correct it; otherwise a moving request
-        // can starve the first catalog entirely.
-        if !current && !self.worktree_catalog.projects.is_empty() {
-            return false;
-        }
+        // An answer something overtook is still newer than the catalog, and
+        // the read already queued corrects it. Waiting for one nothing
+        // overtook left a busy machine's catalog, and the removals it judges,
+        // on an old answer for as long as something moved during every read.
         self.removed_worktrees
             .retain(|(settled, _)| *settled > removals);
         for project in &mut catalog.projects {
@@ -4619,7 +4616,7 @@ impl Runtime {
                 );
                 return true;
             };
-            payload.agent_kind = Some(canonical.to_owned());
+            payload.agent_kind = Some(canonical);
         }
         let branch = payload.branch.trim().to_owned();
         if branch.is_empty() {
@@ -4685,13 +4682,14 @@ impl Runtime {
                 }
             },
         };
-        let model = match agent_choice::chosen_model(
+        let (launch, launch_words) = match agent_choice::chosen_launch(
             payload.agent_kind.as_deref(),
             payload.model.as_deref(),
+            payload.effort.as_deref(),
         ) {
-            Ok(model) => model,
-            Err(message) => {
-                self.set_error("worktree.create_unknown_model", message, false);
+            Ok(chosen) => chosen,
+            Err((refused, message)) => {
+                self.set_error(format!("worktree.create_{refused}"), message, false);
                 return true;
             }
         };
@@ -4735,27 +4733,13 @@ impl Runtime {
                 return true;
             }
         };
-        self.remember_agent_choice(payload.agent_kind.as_deref(), model.as_deref());
-        let permission = payload
-            .agent_kind
-            .as_deref()
-            .map_or_else(Default::default, |kind| {
-                self.agent_permission(device.as_deref().unwrap_or(self.node.as_str()), kind)
-            });
-        self.set_task_agent_launch(
-            id,
-            prompt,
-            agent_choice::agent_arguments(
-                payload.agent_kind.as_deref(),
-                model.as_deref(),
-                &permission,
-            ),
-            hide_agent_adapter::LaunchChoice {
-                model,
-                effort: None,
-            },
-            profile,
-        );
+        self.remember_agent_choice(payload.agent_kind.as_deref(), &launch);
+        let mut arguments = payload.agent_kind.as_deref().map_or_else(Vec::new, |kind| {
+            let machine = device.as_deref().unwrap_or(self.node.as_str());
+            crate::agent_permission::arguments(kind, &self.agent_permission(machine, kind))
+        });
+        arguments.extend(launch_words);
+        self.set_task_agent_launch(id, prompt, arguments, launch, profile);
         if let Some(operation) = self.snapshot.task_operation.as_mut() {
             operation.device_id = device.clone();
             // The task's completion takes the desktop's screen nowhere
@@ -4994,13 +4978,10 @@ impl Runtime {
         // 이어받기 resumes its gone Conductor's session by its id alone, which
         // the mission's record kept with the profile it started with.
         match self.conductor_resume_profile(&payload) {
-            Ok(Some(recorded)) => self.start_in_checkout(
-                payload,
-                true,
-                None,
-                StartProfile::Recorded(recorded.as_ref()),
-            ),
-            Ok(None) => self.start_in_checkout(payload, true, None, StartProfile::Unrecorded),
+            Ok(Some(recorded)) => {
+                self.start_in_checkout(payload, None, StartProfile::Recorded(recorded.as_ref()))
+            }
+            Ok(None) => self.start_in_checkout(payload, None, StartProfile::Unrecorded),
             Err(kind) => {
                 self.set_request_error(
                     kind,
@@ -5013,15 +4994,13 @@ impl Runtime {
         }
     }
 
-    /// A start in a checkout's new tab; `remember` false keeps the start out
-    /// of the remembered agent choice (an archive resume). `cwd` is a folder
-    /// inside the checkout the resumed conversation ran in; one outside it is
-    /// ignored and the tab starts at the checkout. `recorded` says what the
-    /// caller knows of the profile ([`StartProfile`]).
+    /// A start in a checkout's new tab. `cwd` is a folder inside the checkout
+    /// the resumed conversation ran in; one outside it is ignored and the tab
+    /// starts at the checkout. `recorded` says what the caller knows of the
+    /// profile ([`StartProfile`]).
     pub(super) fn start_in_checkout(
         &mut self,
         mut payload: AgentStartInCheckoutPayload,
-        remember: bool,
         cwd: Option<String>,
         recorded: StartProfile<'_>,
     ) -> bool {
@@ -5036,6 +5015,7 @@ impl Runtime {
                 Ok(provider) => {
                     payload.provider = provider;
                     payload.model = None;
+                    payload.effort = None;
                     payload.prompt = None;
                     payload.resume_session_id = None;
                     payload.resume_session_path = None;
@@ -5063,7 +5043,7 @@ impl Runtime {
             "terminal" => None,
             other => {
                 if let Some(kind) = hide_agent_adapter::start_kind(other) {
-                    Some(kind.to_owned())
+                    Some(kind)
                 } else {
                     self.set_request_error(
                         "agent_start.unknown_provider",
@@ -5075,14 +5055,15 @@ impl Runtime {
                 }
             }
         };
-        let model = match agent_choice::chosen_model(
+        let (launch, launch_words) = match agent_choice::chosen_launch(
             agent_kind.as_deref(),
             agent_kind.as_ref().and(payload.model.as_deref()),
+            agent_kind.as_ref().and(payload.effort.as_deref()),
         ) {
-            Ok(model) => model,
-            Err(message) => {
+            Ok(chosen) => chosen,
+            Err((refused, message)) => {
                 self.set_request_error(
-                    "agent_start.unknown_model",
+                    format!("agent_start.{refused}"),
                     message,
                     false,
                     request_id.as_deref(),
@@ -5268,10 +5249,10 @@ impl Runtime {
             operation.device_id = (!local).then(|| device.clone());
             operation.stays_behind = payload.stay_behind;
         }
-        // A resume Hide makes from the archive is not the operator's choice
-        // of agent.
-        if remember && !payload.confirm_only {
-            self.remember_agent_choice(agent_kind.as_deref(), model.as_deref());
+        // A resume goes on with a session's own agent: it is no choice of what
+        // to start next, so it leaves the remembered one as it was.
+        if resume.is_none() && !payload.confirm_only {
+            self.remember_agent_choice(agent_kind.as_deref(), &launch);
         }
         let profile = match (&resume, recorded) {
             (_, StartProfile::Recorded(Some(recorded))) => {
@@ -5281,24 +5262,14 @@ impl Runtime {
             (None, _) => picked,
         };
         let mut arguments = resume.unwrap_or_default();
-        let permission = agent_kind.as_deref().map_or_else(Default::default, |kind| {
-            self.agent_permission(&device, kind)
-        });
-        arguments.extend(agent_choice::agent_arguments(
-            agent_kind.as_deref(),
-            model.as_deref(),
-            &permission,
-        ));
-        self.set_task_agent_launch(
-            id,
-            prompt,
-            arguments,
-            hide_agent_adapter::LaunchChoice {
-                model,
-                effort: None,
-            },
-            profile,
-        );
+        if let Some(kind) = agent_kind.as_deref() {
+            arguments.extend(crate::agent_permission::arguments(
+                kind,
+                &self.agent_permission(&device, kind),
+            ));
+        }
+        arguments.extend(launch_words);
+        self.set_task_agent_launch(id, prompt, arguments, launch, profile);
         if let Some(launch) = self.task_agent_launch.as_mut() {
             launch.resume_reference = resume_reference.clone();
             launch.profile_from_session = from_session;

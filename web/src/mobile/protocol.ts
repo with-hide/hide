@@ -8,11 +8,12 @@
 
 import { taskRowSince } from "../rowSince";
 import type { TFunction } from "i18next";
+import type { AgentLists } from "../agentPicker";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
 import type { DrawnSleep } from "../sleep";
-import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { MissionAttentionReason, MissionHeldNode, MissionSafetyNet, Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { QueueAction } from "../actions";
 import type { Check } from "../checks";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
@@ -22,7 +23,7 @@ import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { AgentUsage, LimitCell, UsagePreferences, DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
 import type { DeskStepKind, DeskAgentId, DeskAnswered, DeskCall, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskDeviceBot, DeskLostWork, DeskMention, DeskMissionMention, DeskLimit, DeskNotice, DeskOption, DeskOptionKind, DeskReplyEnd, DeskReplyState, DeskSessionChip, ChangedFileStatus, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
-import type { AgentCopy, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionAnswerHold, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -100,6 +101,8 @@ export type PhoneAgent = {
   more_children?: PhoneAgent[];
   /** The core opens its children until this phone chooses otherwise: a descendant waits for the operator. */
   children_open?: true;
+  /** Which conversation its pane runs, a short digest that names neither its id nor its file: the phone draws the copy it kept of one (`keptTalk.ts`) only where the row names the same. Absent until the agent reports one, on a device's row, and from a computer before it. */
+  session?: string;
 };
 
 /** Whether the agent works, as the desktop's conversation decides it: its turn's phase; a Mac that predates the turn says it by its row's value, an older one by its status. */
@@ -278,19 +281,37 @@ export type PhoneChecker = { kind: "review" | "verify"; agent: string; state: Mi
  * A step as the frame carries it (PRD node-presets D-11): a general step of the `research` or `verify` preset keeps that preset's
  * name as its kind, so a bundle from before general steps names it as before, and a Hide from before them sends only those names.
  */
-export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external" };
-export type PhoneMissionOnWire = Omit<PhoneMission, "nodes"> & { nodes: PhoneMissionNodeOnWire[] };
+export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind" | "attention"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external"; attention: (NonNullable<PhoneMissionNode["attention"]> & RaisedAs) | null };
+type NetOnWire = Omit<MissionSafetyNet, "nodes"> & { nodes: (MissionHeldNode & RaisedAs)[] };
+export type PhoneMissionOnWire = Omit<PhoneMission, "nodes" | "safety_net" | "answer"> & { nodes: PhoneMissionNodeOnWire[]; safety_net?: NetOnWire | null; answer: (Omit<MissionAnswer, "hold"> & { /** Why it waits, for a hold the 1.5.2 app has no words for. */ held_as?: MissionAnswerHold }) | null };
+/** A raise whose `reason` is the one the 1.5.2 app knows in place of a newer one, which `raised_as` names (`released_reason` in the core). */
+type RaisedAs = { raised_as?: MissionAttentionReason };
+
+/** A raise by its own reason, whatever older one it crossed under. */
+function ownReason<T extends { reason: string }>(raise: T & RaisedAs): T {
+  const { raised_as: own, ...rest } = raise;
+  return (own ? { ...rest, reason: own } : rest) as T;
+}
+
+/** An answer with the hold it crossed under its own name. */
+function ownHold({ held_as: hold, ...answer }: NonNullable<PhoneMissionOnWire["answer"]>): MissionAnswer {
+  return hold ? { ...answer, hold } : answer;
+}
 
 /**
  * The frame's missions with every step read as this bundle names it: an old kind name is a general step of that preset, and a
- * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`.
+ * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`; and a
+ * raise by its own reason (`ownReason`).
  */
 export function missionsOnWire(items: readonly PhoneMissionOnWire[]): PhoneMission[] {
-  return items.map((mission) => ({
+  return items.map(({ safety_net: net, answer, ...mission }) => ({
     ...mission,
-    nodes: mission.nodes.map((node) =>
-      node.kind === "research" || node.kind === "verify" ? { ...node, kind: "general", preset: node.kind } : { ...node, kind: node.kind === "external" ? "wait" : node.kind },
-    ),
+    answer: answer && ownHold(answer),
+    ...(net !== undefined ? { safety_net: net && { ...net, nodes: net.nodes.map(ownReason) } } : {}),
+    nodes: mission.nodes.map((sent) => {
+      const node = { ...sent, attention: sent.attention && ownReason(sent.attention) };
+      return node.kind === "research" || node.kind === "verify" ? { ...node, kind: "general", preset: node.kind } : { ...node, kind: node.kind === "external" ? "wait" : node.kind };
+    }),
   }));
 }
 
@@ -430,11 +451,16 @@ export type LookFile = { path: string; status: LookFileStatus; added: number | n
  * `grant_expired`, `file_replaced` and `no_window` why a file outside every checkout cannot (the desktop app no longer holds its
  * opening, it became a link or a folder, no desktop app is open to read it); `budget_spent` is a View the computer's share of the
  * relay's day has no room for, `opens_at` being when it will; `binary` and `list_changed` answer a `look_code` alone: a file with no
- * lines, and a list that is not the one the computer sent last or a file no longer in it, so the list is to be read again. A bundle
- * from before a state shows it as a failed read. */
+ * lines, and a list that is not the one the computer sent last or a file no longer in it, so the list is to be read again. A
+ * `read_pr_file` is answered `binary` too, `too_large` for a file whose lines its host left out or a read does not reach, `not_found` for one the pull request
+ * no longer changes, and `head_moved` when its head is not the commit asked for any more. A bundle from before a state shows it as a
+ * failed read. */
 export type LookResultState =
   | "page" | "other" | "too_large" | "closed" | "failed" | "gone" | "refused" | "unavailable" | "device_unreachable"
-  | "not_found" | "outside_roots" | "grant_expired" | "file_replaced" | "no_window" | "budget_spent" | "binary" | "list_changed";
+  | "not_found" | "outside_roots" | "grant_expired" | "file_replaced" | "no_window" | "budget_spent" | "binary" | "list_changed" | "head_moved";
+
+/** What a pull request's host says of a changed file beside its lines, on a `read_pr_file`'s head or on the result that has none. */
+export type PrFileChange = { status: ChangedFileStatus; previous: string | null; generated: boolean };
 
 /** Why a page's screen cannot be taken, when the operator can act on it (no desktop app, the window on another computer, a page
  * the app has not drawn); absent for any other reason, and a bundle from before it ignores it and says the screen cannot be taken now. */
@@ -459,6 +485,7 @@ export type LookHead = {
   url?: string;
   taken_at?: number;
   taken_by?: string;
+  change?: PrFileChange;
 };
 
 /** One message of an agent's conversation, as a computer that does not send the thread sends it (hided/src/mobile/conversation.rs). */
@@ -501,6 +528,8 @@ export type StartTarget = {
   branch?: string | null;
   /** The project's main checkout, where choosing the project starts; absent from a Mac that predates it. */
   main?: boolean;
+  /** Whether a start here takes files (`stages`); absent from a computer whose starts take none, which shows no `+` in the sheet. */
+  files?: boolean;
   /** The device's name; null is the core's own machine, named from the catalog's `core_platform`. */
   device_label: string | null;
   connected: boolean;
@@ -508,7 +537,15 @@ export type StartTarget = {
   profiles?: Partial<Record<StartKind, string>>;
 };
 
-export type StartKindEntry = { id: StartKind; models: string[] };
+export type StartKindEntry = {
+  id: StartKind;
+  models: string[];
+  /** The efforts a start of it takes on this computer, none for an agent that takes no effort; absent from a computer that takes no effort from a phone. */
+  efforts?: string[];
+};
+
+/** An agent's model lists on one machine, as the computer's own picker reads them (`agentPicker.ts`): `device_id` null is the computer itself, and a profile's list goes by the profile's name. */
+export type StartAgentLists = Omit<AgentLists, "profile_models"> & { profile_models: (Omit<NonNullable<AgentLists["profile_models"]>[number], "version">)[] };
 
 /** What the start sheet lists, as hided sends it while the sheet is open. */
 export type StartCatalog = {
@@ -516,8 +553,10 @@ export type StartCatalog = {
   /** The core's machine's system as its device row says it (`macos aarch64`), from which the phone says This Mac, This PC or This computer. */
   core_platform: string | null;
   kinds: StartKindEntry[];
-  /** The kind and each kind's model the last start chose, shared with the desktop. */
-  remembered: { kind: StartKind | null; models: Partial<Record<StartKind, string>> };
+  /** The model lists by machine and profile, with their names and defaults; absent from an older computer, whose models are `kinds`' alone. */
+  agents?: StartAgentLists[];
+  /** The kind and each kind's model and effort the last start chose, shared with the desktop. */
+  remembered: { kind: StartKind | null; models: Partial<Record<StartKind, string>>; efforts?: Partial<Record<StartKind, string>> };
   /** How many places past hided's cap were left out, the ones used longest ago; absent from an older Mac. */
   omitted?: number;
 };
@@ -554,7 +593,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`terminalKeys.ts`). */ terminal_keys?: boolean; /** The computer finds words in a session's whole conversation (`find`) and in a Hide Bot thread's (`bot_thread` `find`). */ find?: boolean; /** The computer takes a key with Ctrl, Alt or Shift, and Home, End and their like. */ terminal_chords?: boolean; /** The computer keeps a Hide Bot message's 🎤 (`bot_thread` `send.spoken`), mission-167. */ spoken?: boolean; /** The computer folds a Hide Bot thread's question card in its core (`bot_ask_fold`). */ ask_fold?: boolean; /** It folds several of them in one message (`bot_ask_fold` with `ids`). */ ask_fold_many?: boolean; /** The computer puts an agent's own question away from the phone (`session_ask_fold`). */ session_ask_fold?: boolean; /** The computer takes a person's `@` of bots on a send (`bot_thread` `send.to`) and `3번 더` (`bot_thread` `talk_more`), PRD bot-to-bot-talk. */ bot_talk?: boolean; /** The computer takes the answer to a Hide Bot thread's approval card (`bot_thread` `approval`) and sends a waiting card's `options`; without it the phone shows the card alone. */ bot_approval?: boolean; /** The computer takes ■ on a Hide Bot turn (`bot_thread` `stop` and `stop_taken`) and says which rows it stands on (`PhoneThreadRow.answering`). */ bot_stop?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer sends the changed lines of a change list's file (`look_code`); from one before it a list is its names and counts alone. */ look_code?: boolean; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer's memory of the requests this phone sent, by name: it changes once that memory began anew (Hide restarted) or may have let one of them go, so under the same name an unknown request never came. */ inputs?: string; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`terminalKeys.ts`). */ terminal_keys?: boolean; /** The computer finds words in a session's whole conversation (`find`) and in a Hide Bot thread's (`bot_thread` `find`). */ find?: boolean; /** The computer takes a key with Ctrl, Alt or Shift, and Home, End and their like. */ terminal_chords?: boolean; /** The computer keeps a Hide Bot message's 🎤 (`bot_thread` `send.spoken`), mission-167. */ spoken?: boolean; /** The computer turns the phone's sound into text (`computerVoice.ts`). */ dictation?: boolean; /** The computer folds a Hide Bot thread's question card in its core (`bot_ask_fold`). */ ask_fold?: boolean; /** It folds several of them in one message (`bot_ask_fold` with `ids`). */ ask_fold_many?: boolean; /** The computer puts an agent's own question away from the phone (`session_ask_fold`). */ session_ask_fold?: boolean; /** The computer takes a person's `@` of bots on a send (`bot_thread` `send.to`) and `3번 더` (`bot_thread` `talk_more`), PRD bot-to-bot-talk. */ bot_talk?: boolean; /** The computer takes the answer to a Hide Bot thread's approval card (`bot_thread` `approval`) and sends a waiting card's `options`; without it the phone shows the card alone. */ bot_approval?: boolean; /** The computer takes ■ on a Hide Bot turn (`bot_thread` `stop` and `stop_taken`) and says which rows it stands on (`PhoneThreadRow.answering`). */ bot_stop?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer sends the changed lines of a change list's file (`look_code`); from one before it a list is its names and counts alone. */ look_code?: boolean; /** The computer sends the changed lines of a pull request's file (`read_pr_file`); from one before it the page lists names and counts alone. */ pr_files?: boolean; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -611,6 +650,8 @@ export type ServerFrame =
       updates?: PhoneThreadUpdate[];
       /** On an append, the first id of the updates the computer read again otherwise: those from it on are replaced by `updates`. */
       drop_from?: number | null;
+      /** With the newest words, where they end: a name for what the agent last said (`Detail.said`), null where the computer cannot tell; absent on an older page and from a computer before it. */
+      stand?: string | null;
       /**
        * The Hide parts of those updates' calls, by tool call id, and where the sessions they name run, as the desktop's thread page carries them.
        * An older Mac may leave out a letter's `letter_kind` and `reply_to` and a view's `view_id`, which this build always writes.
@@ -619,18 +660,20 @@ export type ServerFrame =
       sessions?: Record<string, ThreadSession>;
       /** The cursor for the page before the oldest message; null at the start. */
       before?: number | null;
+      /** On a reset, which conversation it is, as the row of the pane that runs it names it (`PhoneAgent.session`); absent from a computer before it. */
+      session?: string | null;
       /** On a reset a find asked for: which hit of the record it stands around, and that hit's update among `updates`. */
       found?: { index: number; id: number };
       /** What the agent runs now, on a reset or an append from a computer that answers (its hello says `answer`); null while nothing does. */
       running?: Running | null;
     }
   /** What the agent asks on its own screen, sent while its detail is open by a computer that answers; null once it asks nothing. */
-  | { type: "ask"; device_id: string; pane_id: string; ask: PhoneAsk | null }
+  | { type: "ask"; device_id: string; pane_id: string; ask: PhoneAsk | null; /** What the agent asks now, in the computer's own words for it, "" for nothing (`Detail.asks`); absent from a computer before it. */ asks?: string }
   /** The agent's open Views, newest first; sent again only when they change. `omitted` counts the ones past hided's cap. */
   | { type: "looks"; device_id: string; pane_id: string; views: LookRow[]; omitted: number }
   /** A Hide Bot thread's 볼 것, answering `thread_looks` (mission-135); `refused` when hided reads none for it (Hide Bot off, a thread it does not hold). */
   | { type: "looks"; thread: number; views: LookRow[]; omitted: number; refused?: boolean }
-  | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason; opens_at?: number }
+  | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason; opens_at?: number; change?: PrFileChange }
   /** The changed files; `request_id` also names this list to a `look_code`, which asks for a file by its place in `files`. `opened` is
    * the place of the file the View was opened on, null once it is not in the change; an older computer does not say. */
   | { type: "look_changes"; request_id: string; view_id: string; files: LookFile[]; count: number; added: number; removed: number; opened?: number | null }
@@ -638,7 +681,7 @@ export type ServerFrame =
   | { type: "look_chunk"; request_id: string; seq: number; data: string }
   | { type: "look_end"; request_id: string; view_id: string }
   /** `queued`: the reply waits in the pane's line for the agent's rest (PRD desk-queue D-01), which the `queue` frame shows. */
-  | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean }
+  | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean; /** On `not_known`, whether the agent has said and asks what the question named. */ stands?: boolean }
   /** The open detail's waiting words, sent when they change; null once none wait (PRD desk-queue D-11). */
   | { type: "queue"; device_id: string; pane_id: string; queue: InputQueue | null }
   /** The words the open detail's terminal input holds, sent when they change; null once it holds none. A computer before the strip sends none. */
@@ -646,6 +689,12 @@ export type ServerFrame =
   /** A press on them was handed to the core, or why not; what it did comes back in the next `queue` frame. */
   | { type: "queue_result"; request_id?: string; ok: boolean; reason: string | null }
   /** An upload frame taken (hided/src/mobile/uploads.rs): a chunk on disk (`seq`), every byte in (`done`), or refused with why (`failed`). */
+  /** The computer's half of the phone's dictation (`computerVoice.ts`): it took the session, it has a sound, a phrase, the whole text, or why it hears no more. */
+  | { type: "voice_started"; session: string }
+  | { type: "voice_taken"; session: string; seq: number }
+  | { type: "voice_phrase"; session: string; index: number; text: string; start_ms: number; end_ms: number }
+  | { type: "voice_final"; session: string; text: string; capped: boolean }
+  | { type: "voice_error"; session: string | null; reason: string }
   | { type: "attach_ack"; stage: string; seq?: number; begun?: boolean; done?: boolean; cancelled?: boolean; failed?: string }
   | { type: "human_turn_result"; request_id?: string; ok: boolean; reason: string | null }
   /** Accepted for dispatch; progress and refusal remain on the core-owned row. A pane's wake answers with `sleepTarget` of its key as `sleep_id`. */
@@ -676,6 +725,8 @@ export type PhoneMessage =
   | { type: "look_open"; request_id: string; thread: number; view_id: string }
   /** The changed lines of file `file` of the change list the View's read `list` answered, to a computer whose hello says `look_code`; it answers as a View's read does. */
   | ({ type: "look_code"; request_id: string; view_id: string; list: string; file: number } & ({ device_id: string; pane_id: string } | { thread: number }))
+  /** The changed lines of the file the card of pull request `pr` lists as `file`, for the head commit the card shows, to a computer whose hello says `pr_files`; it answers as a View's read does. */
+  | { type: "read_pr_file"; request_id: string; pr: string; head: string; file: string }
   /** The 볼 것 of a Hide Bot thread, once; asked again when its row says its Views moved (mission-135). */
   | { type: "thread_looks"; thread: number }
   /** The chunks up to `seq` arrived, to a computer whose hello does not say `acks`; it sends a few ahead of the last one confirmed. */
@@ -701,10 +752,15 @@ export type PhoneMessage =
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
   /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
-  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { /** As `terminalKeys.ts` writes it. */ key: string } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string }))
+  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { /** As `terminalKeys.ts` writes it. */ key: string } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string } | { /** Asks whether the input sent under this request was written, and types nothing: `ok`, `not_known`, or why nobody can say. `stand` and `asks` ask too whether the conversation still stands there (`Detail.said`, `Detail.asks`). To a computer whose hello says `inputs`. */ known: true; stand?: string; asks?: string }))
   /** ✕ or `보내기` on line `id` of the open detail's waiting words, or `▶ 이어 보내기`, `모두 지우기` and `되돌리기` on all of them; answered by a `queue_result`. */
   | { type: "queue"; request_id: string; device_id: string; pane_id: string; action: QueueAction; id?: number }
   /** A file attached to the reply being written, uploaded one phone message at a time; only to a computer whose hello says `attachments`. */
+  | { type: "voice_model_warm" }
+  | { type: "voice_start"; session: string }
+  | { type: "voice_audio"; session: string; seq: number; data: string }
+  | { type: "voice_stop"; session: string }
+  | { type: "voice_cancel"; session: string }
   | { type: "attach_begin"; stage: string; name: string; size: number }
   | { type: "attach_chunk"; stage: string; seq: number; data: string }
   | { type: "attach_end"; stage: string }
@@ -744,9 +800,9 @@ export type PhoneMessage =
   /** The Hide Bot thread whose page the phone shows, or none: the computer reads it as it reads an open agent. */
   | { type: "bot_viewing"; thread: number | null }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
-  | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string }
+  | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string; effort?: string }
   | { type: "start_sheet"; open: boolean }
-  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string }
+  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string; /** The files attached, by their upload stages; only to a target that says `files`. */ stages?: string[] }
   /**
    * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
    * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.
@@ -838,7 +894,7 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "answering" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "limit" | "rev"> &
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "answering" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "limit" | "rev" | "stand"> &
   /** When it last moved between its groups; absent from an older Mac. */
   Partial<Pick<DeskThreadRow, "moved_at_unix_ms">> &
   /** Its lead when not its room's bot, the bots taking part and their talk, as the desktop's row (PRD bot-to-bot-talk); absent while one bot takes part and from an older Mac. */
@@ -921,7 +977,7 @@ export type BotThreadCall =
    * answered or closed already, `approval_option`, `approval_text`.
    */
   | { approval: { thread: number; id: number; option?: string; text?: string } }
-  | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[]; /** Talk mode's turn, to a computer whose hello says `spoken` (an older one refuses the field). */ spoken?: true; /** The bots the person picked with `@`, by id, to a computer whose hello says `bot_talk`. */ to?: string[] } };
+  | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** Asks whether the message sent under `intent` was taken, and sends nothing: its thread, or `not_known`. To a computer whose hello says `inputs`. */ known?: true; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[]; /** Talk mode's turn, to a computer whose hello says `spoken` (an older one refuses the field). */ spoken?: true; /** The bots the person picked with `@`, by id, to a computer whose hello says `bot_talk`. */ to?: string[] } };
 
 /**
  * A file the operator sent with a thread's message: its name, and the name Hide kept it under when it has one (`stored`, the
@@ -1022,7 +1078,7 @@ export function sameKey(a: AgentKey | null, b: AgentKey | null): boolean {
 type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusal.phoneLimit";
 
 /** The other input, refusal, row and start sentences carry no value. */
-type PlainKey = Exclude<Extract<MessageKey, `coreError.notice.input${string}` | `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.net.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
+type PlainKey = Exclude<Extract<MessageKey, "mobile.kept.full" | `coreError.notice.input${string}` | `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.net.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
 /** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
 type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused" | "desk.thread.input.composer_unreadable";
@@ -1288,6 +1344,14 @@ export function inputFailure(reason: string | null, lines = false): Notice {
     case "offline":
       return { key: "mobile.input.offline" };
     // ■ that never left this phone.
+    // Of words that were to wait for the link (`later.ts`): their files went with the page, or this phone could not keep them.
+    case "files_gone":
+      return { key: "mobile.input.filesGone" };
+    case "not_kept":
+      return { key: "mobile.input.notKept" };
+    // As many messages wait as this phone keeps.
+    case "kept_full":
+      return { key: "mobile.kept.full" };
     case "stop_unsent":
       return { key: "mobile.input.stopUnsent" };
     // The pane's waiting line and ■, in the desktop's words (PRD desk-queue B8, B9, B12).
@@ -1517,12 +1581,81 @@ export function mergeConversation(
   return withinCaps(held.length < current.updates.length ? { ...next, ...namedBy(next.updates, next) } : next, false);
 }
 
+type ConversationFrame = Parameters<typeof mergeConversation>[1];
+
+/** `frame` with its updates numbered `shift` past the computer's own numbers, as the conversation the phone held already numbers them. */
+export function renumbered<F extends ConversationFrame>(frame: F, shift: number): F {
+  if (shift === 0) return frame;
+  return {
+    ...frame,
+    ...(frame.updates ? { updates: frame.updates.map((item) => ({ ...item, id: item.id + shift })) } : {}),
+    ...(typeof frame.drop_from === "number" ? { drop_from: frame.drop_from + shift } : {}),
+    ...(typeof frame.before === "number" ? { before: frame.before + shift } : {}),
+  };
+}
+
+/**
+ * Where `page`, a conversation's updates as the computer numbers them now, stands among `held` ones numbered before: how far its
+ * numbers are from theirs; null when they share nothing. The two are matched by what they say.
+ */
+function shiftOf(held: readonly PhoneThreadUpdate[], page: readonly PhoneThreadUpdate[]): number | null {
+  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
+  const places = new Map(held.map((item, at) => [said(item), at]));
+  for (const [at, item] of page.entries()) {
+    const place = places.get(said(item));
+    if (place === undefined) continue;
+    // Two in a row are the same place; one alone may be a word said twice.
+    const [heldNext, pageNext] = [said(held[place + 1]), said(page[at + 1])];
+    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
+    return held[place]!.id - item.id;
+  }
+  return null;
+}
+
+/** The number in `conversation` of the last of `seen`, updates it held once; null while it holds none of them. */
+export function endOf(seen: readonly PhoneThreadUpdate[], conversation: Pick<Conversation, "updates">): number | null {
+  const last = seen.at(-1);
+  const shift = last ? shiftOf(seen, conversation.updates) : null;
+  return last && shift !== null ? last.id - shift : null;
+}
+
+/** The newest `messages` messages of a conversation with the work between them, as a page of it the computer sends. */
+export const newestMessages = (conversation: Conversation, messages: number): Conversation => withinCaps(conversation, false, messages);
+
+/**
+ * The newest page of a conversation read anew, joined to what the phone held of it: the computer numbers a conversation from the page
+ * it opens, so the same words come under other numbers, and the place read in them would be lost. The two are matched by what they
+ * say; `shift` is how far the computer's numbers now stand from the phone's. Null when they share nothing (more was said meanwhile
+ * than one page holds, or another session), or for a computer that sends words alone.
+ */
+export function rejoined(held: Conversation | null, frame: ConversationFrame): { conversation: Conversation; shift: number } | null {
+  const page = frame.updates ?? [];
+  if (!held || held.apart || frame.found || page.length === 0) return null;
+  const shift = shiftOf(held.updates, page);
+  if (shift === null) return null;
+  const next = renumbered(frame, shift);
+  const first = next.updates![0]!.id;
+  const over = held.updates.filter((one) => one.id < first);
+  return {
+    shift,
+    conversation: withinCaps({
+      messages: [],
+      updates: [...over, ...next.updates!],
+      parts: { ...held.parts, ...frame.parts },
+      sessions: { ...held.sessions, ...frame.sessions },
+      // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
+      before: over.length > 0 && held.before === null ? null : (next.before ?? null),
+    }, false),
+  };
+}
+
 /**
  * A conversation within `MAX_MESSAGES` and `MAX_UPDATES`: past either the oldest go, with the parts and sessions only they
- * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is.
+ * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is. `most`
+ * messages stand for `MAX_MESSAGES` where fewer are kept (`newestMessages`).
  */
-function withinCaps(next: Conversation, older: boolean): Conversation {
-  let over = messageCount(next) - MAX_MESSAGES;
+function withinCaps(next: Conversation, older: boolean, most = MAX_MESSAGES): Conversation {
+  let over = messageCount(next) - most;
   if (over <= 0 && next.updates.length <= MAX_UPDATES) return next;
   const keptMessages = next.messages.slice(Math.max(0, Math.min(over, next.messages.length)));
   over -= next.messages.length - keptMessages.length;
@@ -1623,12 +1756,6 @@ export function shownThrough(devices: readonly PhoneDevice[]): PhoneDevice[] {
 /** A computer's name as the home head says it: without the `.local` macOS's network name ends with. */
 export function headName(name: string): string {
   return name.replace(/\.local$/i, "");
-}
-
-/** The list header's second line (B19). */
-export function headerLine(t: TFunction<"translation">, macName: string, otherPhones: number, devices: readonly PhoneDevice[] = []): string {
-  const name = machinesName(macName, devices);
-  return otherPhones > 0 ? t("mobile.otherPhones", { name, count: otherPhones }) : name;
 }
 
 /**

@@ -241,6 +241,7 @@ fn agent_start_choice() -> AgentStartChoice {
     AgentStartChoice {
         kind: Some(text("kind")),
         models: BTreeMap::from([(text("models"), text("models"))]),
+        efforts: BTreeMap::from([(text("efforts"), text("efforts"))]),
     }
 }
 

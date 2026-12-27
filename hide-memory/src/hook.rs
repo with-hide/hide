@@ -100,17 +100,11 @@ pub struct HookRequest<'a> {
     pub event: HookEvent,
     pub session_id: &'a str,
     pub prompt: Option<&'a str>,
-    /// The confirmed task of the caller's checkout, which a brief prompt
-    /// with no Memory of its own, such as "go on", is ranked with.
-    pub task_context: Option<&'a str>,
     /// Whose own Memory this is, when its reader is shown it beside its
     /// project's: a Hide Bot bot's id, which names its cards
     /// ([`crate::owned_card_name`]). None for a project's own reader.
     pub card_owner: Option<&'a str>,
 }
-
-/// The longest prompt read as continuing its task rather than naming one.
-pub const CONTINUATION_PROMPT_CHARS: usize = 80;
 
 /// The Memory context for one hook, with its receipt, or none.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -229,8 +223,11 @@ where
     if request.session_id.is_empty() {
         return base();
     }
-    let mut query = match request.event {
-        HookEvent::SessionStart => RetrievalQuery::session_start(&project.id),
+    let query = match request.event {
+        HookEvent::SessionStart => RetrievalQuery {
+            asked: !crate::own_folder(store_path, &project.root),
+            ..RetrievalQuery::session_start(&project.id)
+        },
         HookEvent::UserPromptSubmit => {
             let excluded = match store.session_given_ids(
                 &project.id,
@@ -254,26 +251,6 @@ where
         }
         return base();
     };
-    // Native hooks give text, not a continuation flag: a prompt whose words
-    // reach any card (`Injection::matched`), even one too weak to fit or one
-    // the session was already given, has its own topic and gets only the
-    // cards that fit it. Only a brief one that reaches none is ranked again,
-    // on the same open store, with its task. No language-specific words
-    // decide it.
-    let continues = request.event == HookEvent::UserPromptSubmit
-        && injection.matched == 0
-        && !prompt.trim().is_empty()
-        && prompt.chars().count() <= CONTINUATION_PROMPT_CHARS;
-    if let Some(task) = request.task_context.filter(|_| continues) {
-        query.text = prompt_prefix(&format!("{prompt}\n{task}")).to_owned();
-        let Ok(continued) = store.retrieve_with_expiry(&query, expired.clone()) else {
-            if expired() {
-                return deadline();
-            }
-            return base();
-        };
-        injection = continued;
-    }
     let Ok(generation) =
         store.context_generation(&project.id, request.runtime_id, request.session_id)
     else {
@@ -462,8 +439,87 @@ mod tests {
             event,
             session_id: session,
             prompt,
-            task_context: None,
             card_owner: None,
+        }
+    }
+
+    /// Hide Bot's own folders record an automation's prompt as they record
+    /// the operator's turn, so a session there starts with no such line.
+    #[test]
+    fn only_a_session_outside_hides_own_folders_starts_with_what_was_asked_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        for (checkout, asked) in [
+            (temp.path().join("project"), true),
+            (state.join("desk/bots/b1"), false),
+        ] {
+            let (path, project) = enabled_store(&state, &checkout, &[]);
+            let mut store = MemoryStore::open(&path).unwrap();
+            for session in ["s1", "s2", "s3"] {
+                let id = format!("{session}-{asked}");
+                let batch = AnalysisBatch {
+                    id: id.clone(),
+                    project_id: project.id.clone(),
+                    provider: "codex".into(),
+                    analysis_provider: "codex".into(),
+                    session_id: session.into(),
+                    content_hash: id.clone(),
+                    created_at_unix_ms: 1,
+                };
+                let target = store.item_by_number(&project.id, 1).unwrap();
+                let card = Candidate {
+                    title: "Merge on green".into(),
+                    text: "Merge once CI passed".into(),
+                    aliases: vec![],
+                    kind: CandidateKind::Rule,
+                    confidence: 0.9,
+                    salience: 0.9,
+                    source_offsets: vec![1],
+                    human_offsets: vec![1],
+                    source_times: Default::default(),
+                    source_words: Default::default(),
+                    cited_paths: vec![],
+                    relation: match &target {
+                        Some(card) => CandidateRelation::Same {
+                            target_id: card.id.clone(),
+                        },
+                        None => CandidateRelation::New,
+                    },
+                };
+                store.apply_candidates(&batch, &[card]).unwrap();
+                let target = store.item_by_number(&project.id, 1).unwrap().unwrap();
+                let options = crate::ApplyOptions {
+                    repeats: vec![crate::RepeatRequest {
+                        meaning: "초록이면 머지".into(),
+                        scope: crate::RepeatScope::Project,
+                        procedure: false,
+                        target_id: Some(target.id),
+                        line: "초록이면 묻지 않고 머지한다.".into(),
+                        sources: vec![(1, 100, Some(id.clone()))],
+                    }],
+                    ..Default::default()
+                };
+                let batch = AnalysisBatch {
+                    id: format!("{id}-asked"),
+                    content_hash: format!("{id}-asked"),
+                    ..batch
+                };
+                store.apply_candidates_with(&batch, &[], &options).unwrap();
+            }
+            let answer = context_for(
+                &path,
+                &project,
+                ask(HookEvent::SessionStart, "new", None),
+                frozen(),
+            );
+            let context = answer.context.unwrap();
+            assert_eq!(
+                context.contains("초록이면 묻지 않고 머지한다. (asked for in 3 sessions)"),
+                asked,
+                "{context}"
+            );
+            assert_eq!(context.contains("Merge on green"), !asked, "{context}");
         }
     }
 
@@ -647,8 +703,9 @@ mod tests {
             assert!(answer.context.unwrap().contains(card), "{prompt}");
         }
         // A third of the cards name PRs: the word alone fits none of them,
-        // though a search for it still lists every one.
-        for prompt in ["이 PR 어때?", "PR 확인"] {
+        // though a search for it still lists every one. A prompt that names
+        // nothing gets nothing: what it goes on with is in the conversation.
+        for prompt in ["이 PR 어때?", "PR 확인", "계속해 주세요", "ㅇㅇ", "??"] {
             assert_eq!(
                 given(prompt, prompt).outcome,
                 HookOutcome::Empty,
@@ -657,36 +714,6 @@ mod tests {
         }
         let store = MemoryStore::open(&path).unwrap();
         assert_eq!(store.search(&project.id, "PR", 10).unwrap().len(), 4);
-    }
-
-    /// A short prompt whose words reach cards but fit none names a topic of
-    /// its own and gets nothing, never the checkout's task's cards; one
-    /// that reaches no card continues the task and gets the task's card.
-    #[test]
-    fn a_short_prompt_that_fits_no_card_gets_its_tasks_card_only_when_it_names_no_topic() {
-        let temp = tempfile::tempdir().unwrap();
-        let (path, project) =
-            enabled_store(temp.path(), &temp.path().join("project"), &project_cards());
-        let given = |prompt: &str| {
-            context_for(
-                &path,
-                &project,
-                HookRequest {
-                    task_context: Some("SSH 서버 추천 목업"),
-                    ..ask(HookEvent::UserPromptSubmit, prompt, Some(prompt))
-                },
-                frozen(),
-            )
-        };
-        assert_eq!(given("PR 확인").outcome, HookOutcome::Empty);
-        let continued = given("계속해 주세요");
-        assert_eq!(continued.outcome, HookOutcome::Provided { count: 1 });
-        assert!(
-            continued
-                .context
-                .unwrap()
-                .contains("두 Hide를 잇는 서버 연결")
-        );
     }
 
     #[test]
@@ -1131,7 +1158,6 @@ mod tests {
                 kind: InjectionKind::Index,
                 items: Vec::new(),
                 token_count: 0,
-                matched: 0,
             },
             None,
             0,

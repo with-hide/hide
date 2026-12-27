@@ -4,9 +4,8 @@
 // daily look at a Jeju flight's fare, made outright under its answer, and this morning's one look at a course's question
 // board; so the room opens on its answer telling both runs' results, each run's thread line under it
 // (`automation_threads`). What the learner asks (`send`) its agent answers a moment later, by the order the asks come: a
-// daily job as a card to register (a draft, `automation_drafts`, registered by `automation_call` `add` naming it), after
-// which the bot asks one question in the conversation; an hourly look at the fare that ends once it is under 100,000 won
-// (an end condition each run's bot checks) and a call for tomorrow 09:00, each made outright under the answer. The morning comes when the learner reaches that step (`enter`): the call's thread rings at once with Hide's own
+// daily job as a card to register (a draft, `automation_drafts`, registered by `automation_call` `add` naming it), and
+// a call for tomorrow 09:00, made outright under the answer. The morning comes when the learner reaches that step (`enter`): the call's thread rings at once with Hide's own
 // two answers, and `했어` ends it. Every word is in the learner's language
 // (`practice.automation.world.*`), since the What's new window's automation highlight opens this chapter. No agent runs
 // and nothing leaves the page: the fares, the board's questions and the papers are invented.
@@ -29,10 +28,10 @@ export const BOT = "hide";
 export const TALK = 4_503_599_627_370_497;
 /** The automations' threads: the fare's daily look, the board's one look, and the call once it rings. */
 export const THREAD = { fare: 2, board: 3, call: 4 } as const;
-/** The automations: the two Hide already has, then the three the learner hands over. */
-export const AUTOMATION = { fare: "jeju-fare", board: "board-look", daily: "board-daily", wait: "jeju-under-100k", call: "tax-papers" } as const;
+/** The automations: the two Hide already has, then the two the learner hands over. */
+export const AUTOMATION = { fare: "jeju-fare", board: "board-look", daily: "board-daily", call: "tax-papers" } as const;
 /** The conversation's items, in the order they come. */
-export const ITEM = { fareAsk: 1, fareMade: 2, told: 3, dailyAsk: 4, dailyCard: 5, question: 6, answer: 7, answered: 8, waitAsk: 9, waitMade: 10, callAsk: 11, callMade: 12 } as const;
+export const ITEM = { fareAsk: 1, fareMade: 2, told: 3, dailyAsk: 4, dailyCard: 5, callAsk: 6, callMade: 7 } as const;
 /** The call's own question in its thread. */
 export const CALL_ITEM = 2;
 /** How long the bot's agent takes to answer the learner. */
@@ -46,8 +45,8 @@ const DAY = 24 * 60 * MINUTE;
 /** This world's words in the learner's language. */
 const say = (key: string) => clientI18n.t(`practice.automation.world.${key}` as MessageKey) as string;
 
-/** What the learner asks, by the order the asks come: a daily job, a wait on a fare, a call tomorrow. */
-export const ASKS = ["daily", "wait", "call"] as const;
+/** What the learner asks, by the order the asks come: a daily job, then a call tomorrow. */
+export const ASKS = ["daily", "call"] as const;
 type Ask = (typeof ASKS)[number];
 /** One thing the learner said: its words, when, and whether the bot answered it. */
 type Said = { text: string; at: number; answered: boolean };
@@ -55,10 +54,8 @@ type Said = { text: string; at: number; answered: boolean };
 export type AutomationModel = DeskModel & {
   openedAt: number;
   said: Partial<Record<Ask, Said>>;
-  /** When the daily card was registered; the bot's question comes with it. */
+  /** When the daily card was registered. */
   registered: number | null;
-  /** The choice the learner picked for the bot's question, and when. */
-  picked: { choice: number; at: number } | null;
   /** When the call rang, the morning come, and when the learner answered it. */
   rang: number | null;
   done: number | null;
@@ -72,10 +69,7 @@ const answeredAt = (model: AutomationModel, ask: Ask) => (asked(model, ask)?.at 
 export const dailyCard = (model: AutomationModel) => answered(model, "daily");
 /** Whether the daily card was registered. */
 export const registered = (model: AutomationModel) => model.registered !== null;
-/** Whether the learner answered the bot's question. */
-export const picked = (model: AutomationModel) => model.picked !== null;
-/** Whether the bot made the wait on the fare, and the call. */
-export const waitMade = (model: AutomationModel) => answered(model, "wait");
+/** Whether the bot made the call. */
 export const callMade = (model: AutomationModel) => answered(model, "call");
 /** Whether the call rings, and whether the learner answered it. */
 export const ringing = (model: AutomationModel) => model.rang !== null;
@@ -83,7 +77,7 @@ export const called = (model: AutomationModel) => model.done !== null;
 
 function initial(): AutomationModel {
   const desk = oneTabDesk({ id: PANE, title: "Read the project", agent: agent({ pane_id: PANE, identity_label: "Read the project", agent_kind: "claude", group: "done", mark: "done", status_code: "done", elapsed: "3m" }) });
-  return { ...desk, openedAt: Date.now(), said: {}, registered: null, picked: null, rang: null, done: null };
+  return { ...desk, openedAt: Date.now(), said: {}, registered: null, rang: null, done: null };
 }
 
 /** Yesterday's ask, and today's report of both runs a few minutes before the chapter opened. */
@@ -93,7 +87,7 @@ const toldAt = (model: AutomationModel) => model.openedAt - 5 * MINUTE;
 /** How many times the conversation and its threads changed, which the window re-reads its pages by. */
 function rev(model: AutomationModel): number {
   const said = ASKS.reduce((sum, ask) => sum + (asked(model, ask) ? 1 : 0) + (answered(model, ask) ? 1 : 0), 0);
-  return 1 + said + [model.registered, model.picked, model.rang, model.done].filter((one) => one !== null).length;
+  return 1 + said + [model.registered, model.rang, model.done].filter((one) => one !== null).length;
 }
 
 /** `at`'s date on the learner's own clock. */
@@ -111,13 +105,6 @@ function tomorrowNine(nowMs: number): { date: string; at: number } {
   return { date: dayOf(at.getTime()), at: at.getTime() };
 }
 
-/** The next full hour on the learner's own clock after `nowMs`. */
-function nextHour(nowMs: number): number {
-  const at = new Date(nowMs);
-  at.setMinutes(0, 0, 0);
-  return at.getTime() + 60 * MINUTE;
-}
-
 /** The next `hour`:00 on the learner's own clock after `nowMs`: tomorrow's once today's has gone. */
 export function nextAt(hour: number, nowMs: number): number {
   const at = new Date(nowMs);
@@ -127,8 +114,6 @@ export function nextAt(hour: number, nowMs: number): number {
 }
 
 const daily = (time: string) => ({ kind: "daily", time }) as const;
-/** The fare's look every hour, which ends once a run reports the fare under 100,000 won. */
-const HOURLY: AutomationSchedule = { kind: "every_hours", hours: 1, time: "00:00" };
 const once = (date: string, time: string): AutomationSchedule => ({ kind: "once", date, time });
 
 const dailyMethod = (): AutomationMethod => ({ line: say("dailyMethod"), steps: [say("dailyStep1"), say("dailyStep2")], miss: say("dailyMiss") });
@@ -144,7 +129,7 @@ const bots = (model: AutomationModel): DeskBot[] => [
 /** Hide's lasting conversation as its row: thinking while an ask waits for its answer. */
 function talk(model: AutomationModel): DeskThreadRow {
   const thinking = ASKS.some((ask) => asked(model, ask) && !answered(model, ask));
-  const times = [toldAt(model), model.picked?.at ?? 0, ...ASKS.flatMap((ask) => { const one = asked(model, ask); return one ? [one.at, ...(one.answered ? [answeredAt(model, ask)] : [])] : []; })];
+  const times = [toldAt(model), ...ASKS.flatMap((ask) => { const one = asked(model, ask); return one ? [one.at, ...(one.answered ? [answeredAt(model, ask)] : [])] : []; })];
   const last = Math.max(...times);
   return {
     number: TALK, bot: BOT, source: "conversation", opener: { kind: "operator" }, at_unix_ms: yesterday(model), last_at_unix_ms: last, last_reply_at_unix_ms: last, agent: "claude",
@@ -184,17 +169,10 @@ function callAsk(model: AutomationModel): DeskThreadAsk | null {
   return { id: `desk:${THREAD.call}:${CALL_ITEM}`, thread: THREAD.call, bot: BOT, title: say("callName"), since_unix_ms: model.rang, ask: { kind: "question", line: say("callRing") }, menu: { replies: 0, unread: false, running: 0 } };
 }
 
-/** What waits on the learner over Hide's box, as the core lists it: the bot's own question, then the call while it rings. */
+/** What waits on the learner over Hide's box, as the core lists it: the call while it rings. */
 export function checks(model: AutomationModel): DeskCheck[] {
-  const list: DeskCheck[] = [];
-  if (model.registered !== null && !model.picked) {
-    list.push({ id: `desk:${TALK}:${ITEM.question}`, thread: TALK, title: "Hide", since_unix_ms: model.registered, folds: true, what: { kind: "question", question: say("question"), choices: questionChoices(), item: ITEM.question, writes: true } });
-  }
   const call = callAsk(model);
-  if (call) {
-    list.push({ id: call.id, thread: call.thread, title: call.title, since_unix_ms: call.since_unix_ms, folds: true, automation: true, what: { kind: "question", question: say("callRing"), choices: callChoices(), item: CALL_ITEM, writes: false } });
-  }
-  return list;
+  return call ? [{ id: call.id, thread: call.thread, title: call.title, since_unix_ms: call.since_unix_ms, folds: true, automation: true, what: { kind: "question", question: say("callRing"), choices: callChoices(), item: CALL_ITEM, writes: false } }] : [];
 }
 
 /** Hide's 개요 part as the core composes it: its start folder, with the threads that went there. */
@@ -216,7 +194,6 @@ function automations(model: AutomationModel, nowMs: number): Automation[] {
     automation(AUTOMATION.board, say("boardName"), say("boardTask"), once(dayOf(at), "08:00"), { done: true, ended_at_unix_ms: at, thread: { number: THREAD.board, bot: BOT, state: "done" }, outcomes: { last: { at_unix_ms: at, outcome: "found", note: say("boardNote") }, found_at_unix_ms: at } }),
   ];
   if (model.registered !== null) list.push(automation(AUTOMATION.daily, say("dailyName"), say("dailyTask"), daily("09:00"), { origin: { thread: TALK, item: ITEM.dailyCard, draft: 0 }, method: dailyMethod(), next_run_at_unix_ms: nextAt(9, nowMs) }));
-  if (waitMade(model)) list.push(automation(AUTOMATION.wait, say("waitName"), say("waitTask"), HOURLY, { origin: { thread: TALK, item: ITEM.waitMade }, until: { done: say("waitUntil") }, method: { line: say("waitMethod") }, next_run_at_unix_ms: nextHour(nowMs) }));
   const call = asked(model, "call");
   if (call?.answered) {
     const nine = tomorrowNine(call.at);
@@ -255,26 +232,15 @@ const run = (id: number, automationId: string, name: string, task: string, at: n
   kind: "user", id, text: task, at_ms: at, mentions: [], attachments: [], author: { kind: "automation", id: automationId, name, day: "", run: { number: 1, ...(outcome ?? {}) } },
 });
 
-/** The bot's question's two answers. */
-const questionChoices = () => [say("questionList"), say("questionDraft")];
-
 /** The conversation's items as far as the day has come. */
 function talkItems(model: AutomationModel): DeskItem[] {
   const items: DeskItem[] = [reply(ITEM.fareMade, say("fareMade"), yesterday(model) + MINUTE), reply(ITEM.told, say("told"), toldAt(model), { automation_threads: [THREAD.fare, THREAD.board] })];
   const dailyAsk = asked(model, "daily");
   if (dailyAsk) items.push(user(ITEM.dailyAsk, dailyAsk.text, dailyAsk.at));
   if (dailyAsk?.answered) items.push(reply(ITEM.dailyCard, say("dailyCard"), answeredAt(model, "daily"), { automation_drafts: [draft()] }));
-  if (model.registered !== null) {
-    const choices = questionChoices();
-    const answer = model.picked ? { choice: model.picked.choice, text: choices[model.picked.choice]!, at_ms: model.picked.at, message: ITEM.answer } : null;
-    items.push({ kind: "ask", id: ITEM.question, question: say("question"), choices, session: null, at_ms: model.registered, answer });
-  }
-  if (model.picked) items.push(user(ITEM.answer, questionChoices()[model.picked.choice]!, model.picked.at), reply(ITEM.answered, say("questionThanks"), model.picked.at + 1));
-  for (const [ask, said, made, words] of [["wait", ITEM.waitAsk, ITEM.waitMade, "waitMade"], ["call", ITEM.callAsk, ITEM.callMade, "callMade"]] as const) {
-    const one = asked(model, ask);
-    if (one) items.push(user(said, one.text, one.at));
-    if (one?.answered) items.push(reply(made, say(words), answeredAt(model, ask)));
-  }
+  const callAsked = asked(model, "call");
+  if (callAsked) items.push(user(ITEM.callAsk, callAsked.text, callAsked.at));
+  if (callAsked?.answered) items.push(reply(ITEM.callMade, say("callMade"), answeredAt(model, "call")));
   return items.sort((a, b) => a.id - b.id);
 }
 
@@ -304,15 +270,10 @@ function page(model: AutomationModel, number: number): DeskThreadPage | null {
 
 const refused = (code: string): CallAnswer<unknown> => ({ ok: false, code });
 
-/** Hide Bot's calls, answered as the core would: words to Hide, an answer to its question or to the call, a page read. */
+/** Hide Bot's calls, answered as the core would: words to Hide, an answer to the call, a page read. */
 function desk(model: AutomationModel, call: DeskThreadCall): { model: AutomationModel | null; answer: CallAnswer<unknown> } {
   if ("send" in call) {
     const { send } = call;
-    // An answer to the bot's question in the conversation.
-    if (send.thread === TALK && send.ask === ITEM.question && model.registered !== null && !model.picked) {
-      const choice = send.text === say("questionDraft") ? 1 : 0;
-      return { model: { ...model, picked: { choice, at: Date.now() } }, answer: { ok: true, value: { thread: TALK } } };
-    }
     // `했어` on the call: Hide's own answer, which ends it.
     if (send.thread === THREAD.call && send.ask === CALL_ITEM && ringing(model) && !called(model) && send.text === say("callDone")) {
       return { model: { ...model, done: Date.now() }, answer: { ok: true, value: { thread: THREAD.call } } };

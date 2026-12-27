@@ -26,7 +26,7 @@ import { Hint } from "./ui/tooltip";
  * `record` is the session record's child, a medium caption title over a micro
  * line, its mark set down to the title's first line.
  * `phone` is the phone list's row (mission-131): the same marks and lines at the phone's text sizes, the title line in
- * `text-title` and the lines under it in `text-body`, each as tall as its own text, and the row at least a touch target tall.
+ * `text-title` and the lines under it in `text-body`, each as tall as its own text and none for a line whose parts drew nothing, and the row at least a touch target tall.
  */
 export function SessionRowBody({
   mark,
@@ -99,7 +99,7 @@ const SIZE: Record<SessionRowSize, { body: string; mark: string; head: string; d
     mark: "min-h-lh items-center gap-xs text-title",
     head: "flex min-h-lh min-w-0 items-center gap-xs text-title",
     detail: "mt-xxs text-body",
-    foot: "mt-xxs min-h-lh text-body",
+    foot: "mt-xxs text-body empty:hidden",
   },
 };
 

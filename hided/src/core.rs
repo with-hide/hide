@@ -392,6 +392,15 @@ enum Command {
         committed: bool,
         reply: Sender<Result<hide_core::PreparedChanges, String>>,
     },
+    /// One changed file of a pull request, prepared as a change list is; its
+    /// host is asked where the caller runs the read.
+    PrFile {
+        workspace_id: String,
+        number: u32,
+        head: String,
+        path: String,
+        reply: Sender<Result<hide_core::PreparedPrFile, String>>,
+    },
     InputGate {
         reply: Sender<Arc<hide_core::input_gate::PaneInputGate>>,
     },
@@ -1980,6 +1989,28 @@ impl CoreHandle {
         rx.recv().map_err(|_| "core_unavailable".to_owned())?
     }
 
+    /// The prepared read of one changed file of a pull request; see
+    /// `Core::prepare_pr_file`.
+    pub fn prepare_pr_file(
+        &self,
+        workspace_id: String,
+        number: u32,
+        head: String,
+        path: String,
+    ) -> Result<hide_core::PreparedPrFile, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::PrFile {
+                workspace_id,
+                number,
+                head,
+                path,
+                reply,
+            })
+            .map_err(|_| "core_unavailable".to_owned())?;
+        rx.recv().map_err(|_| "core_unavailable".to_owned())?
+    }
+
     /// Who answers a call proved only by the folder it was made in; see
     /// `Core::folder_call`. A core that does not answer leaves the call
     /// where it was: with this machine.
@@ -2990,6 +3021,15 @@ fn serve(
                     &checkout_path,
                     committed,
                 ));
+            }
+            Command::PrFile {
+                workspace_id,
+                number,
+                head,
+                path,
+                reply,
+            } => {
+                let _ = reply.send(core.prepare_pr_file(&workspace_id, number, &head, &path));
             }
             Command::InputGate { reply } => {
                 let _ = reply.send(core.input_gate());

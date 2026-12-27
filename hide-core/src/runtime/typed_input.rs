@@ -49,7 +49,7 @@ pub(crate) struct InputWork {
     pub resubmit: Option<Resubmit>,
     /// The agent recorded the brief (`"session"`: among its session's
     /// person messages; `"turn"`: by starting a turn after its typing,
-    /// `AgentId::turn_takes_brief`): the store is told, and nothing else is
+    /// `[launch] turn_takes_brief`): the store is told, and nothing else is
     /// done for it.
     pub recorded: Option<&'static str>,
 }
@@ -351,7 +351,8 @@ impl Runtime {
                 projected.working()
                     && projected.working_since(observation) >= input.typed_at_unix_ms
             }) && hide_agent_adapter::adapter(&spawn.kind)
-                .is_some_and(|row| row.key.turn_takes_brief())
+                .and_then(|row| row.start)
+                .is_some_and(|start| start.turn_takes_brief)
             {
                 work.push(InputWork {
                     key: InputKey::Spawn(spawn.id.clone()),
@@ -731,8 +732,9 @@ impl Runtime {
     /// input is not judged lost (`typed::HOOKS_NOT_CONNECTED`,
     /// `typed::SESSION_UNREAD`).
     pub(super) fn input_source(&self, kind: &str, pane_id: &str) -> Result<(), &'static str> {
-        let hooked =
-            hide_agent_adapter::adapter(kind).is_some_and(|row| row.key.prompt_hook_records());
+        let hooked = hide_agent_adapter::adapter(kind)
+            .and_then(|row| row.start)
+            .is_some_and(|start| start.prompt_hook_records);
         if hooked {
             let not_connected = self
                 .pane_children_of(pane_id)
@@ -790,8 +792,9 @@ impl Runtime {
     /// Whether the recipient's session file records `letter`'s last bell line
     /// in a person message written after that bell was typed. It proves the
     /// line was submitted, not that the letter's body was shown: the bell
-    /// owes no "not taken" notice and no ask, and takes nothing in, so the
-    /// next bell, whose prompt hook prints the body, still rings. An older
+    /// owes no "not taken" notice and no ask, is not typed again while the
+    /// turn it opened works ([`Self::in_the_bells_turn`]), and takes
+    /// nothing in, so a turn that rests without the body is belled again. An older
     /// message with the same line, such as an earlier letter's from the same
     /// sender, is not this bell's.
     pub(super) fn bell_line_recorded(&self, letter: &crate::delivery::ledger::Letter) -> bool {
@@ -800,22 +803,41 @@ impl Runtime {
         else {
             return false;
         };
-        let digest = hide_agent_hooks::delivery::prompt_digest(line);
+        self.line_recorded(&letter.recipient.pane_id, line, typed_at)
+    }
+
+    /// Whether the turn the recipient's agent is in is the one `letter`'s last
+    /// bell opened or went into: the newest message a person's place holds in
+    /// its session file is that bell's line. A prompt that came after it, the
+    /// operator's or another letter's, opened a turn that owes this letter
+    /// nothing.
+    pub(super) fn in_the_bells_turn(&self, letter: &crate::delivery::ledger::Letter) -> bool {
+        let (Some(line), Some(typed_at)) =
+            (letter.bell_line.as_deref(), letter.bell_typed_at_unix_ms)
+        else {
+            return false;
+        };
         self.row_facts_of(&letter.recipient.pane_id)
-            .is_some_and(|facts| {
+            .and_then(|facts| {
                 facts
                     .operator_request
                     .iter()
                     .chain(&facts.other_request)
-                    .any(|request| {
-                        !request.cut
-                            && request
-                                .at_unix_ms
-                                .saturating_add(crate::labels::facts::CLOCK_SLACK_MS)
-                                >= typed_at
-                            && hide_agent_hooks::delivery::prompt_digest(&request.text) == digest
-                    })
+                    .max_by_key(|request| (request.at_unix_ms, request.offset))
             })
+            .is_some_and(|newest| records(newest, line, typed_at))
+    }
+
+    /// Whether the session of the agent in `pane` records `line`, typed there
+    /// at `typed_at`, in a person message written since.
+    pub(super) fn line_recorded(&self, pane: &str, line: &str, typed_at: u64) -> bool {
+        self.row_facts_of(pane).is_some_and(|facts| {
+            facts
+                .operator_request
+                .iter()
+                .chain(&facts.other_request)
+                .any(|request| records(request, line, typed_at))
+        })
     }
 
     fn row_facts_of(&self, pane_id: &str) -> Option<&crate::request_view::RowFacts> {
@@ -994,6 +1016,17 @@ fn turn_took_brief(
                     .bell_typed_at_unix_ms
                     .is_some_and(|at| at >= typed_at)
         })
+}
+
+/// Whether `request` is `line`, typed at `typed_at` or after.
+fn records(request: &crate::labels::facts::Request, line: &str, typed_at: u64) -> bool {
+    use hide_agent_hooks::delivery::prompt_digest;
+    !request.cut
+        && request
+            .at_unix_ms
+            .saturating_add(crate::labels::facts::CLOCK_SLACK_MS)
+            >= typed_at
+        && prompt_digest(&request.text) == prompt_digest(line)
 }
 
 fn subject(input: InputKind, typed_input: &TypedInput, held: bool) -> AskSubject {
@@ -1312,6 +1345,20 @@ pub(crate) mod tests {
         text: &str,
         at: u64,
     ) {
+        record_requests(runtime, pane, kind, [text].into_iter(), at);
+    }
+
+    /// The session file of the agent in `pane` holds another agent's message
+    /// and then, when `texts` has a second, the operator's, a second apart
+    /// from `at`.
+    pub(crate) fn record_requests<'a>(
+        runtime: &mut Runtime,
+        pane: &str,
+        kind: &str,
+        texts: impl Iterator<Item = &'a str>,
+        at: u64,
+    ) {
+        use crate::labels::facts::{Request, Requester};
         let mut row = crate::sidebar::project_agents(
             serde_json::from_value(json!({"agents": [
                 {"pane_id": pane, "agent": kind, "agent_status": "idle", "state_change_seq": 2}
@@ -1320,16 +1367,22 @@ pub(crate) mod tests {
         )
         .agents
         .remove(0);
+        let mut requests = texts.zip(0_u64..).map(|(text, nth)| Request {
+            text: text.into(),
+            offset: Some(1 + nth),
+            cut: false,
+            images: 0,
+            at_unix_ms: at + nth * 1_000,
+            requester: if nth == 0 {
+                Requester::Named("sender".into())
+            } else {
+                Requester::Operator
+            },
+            first: false,
+        });
         row.row_facts = Some(crate::request_view::RowFacts {
-            other_request: Some(crate::labels::facts::Request {
-                text: text.into(),
-                offset: Some(1),
-                cut: false,
-                images: 0,
-                at_unix_ms: at,
-                requester: crate::labels::facts::Requester::Named("sender".into()),
-                first: false,
-            }),
+            other_request: requests.next(),
+            operator_request: requests.next(),
             ..Default::default()
         });
         runtime.snapshot.navigator.agents.push(row);

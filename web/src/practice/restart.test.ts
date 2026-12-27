@@ -28,14 +28,10 @@ import type { MessageKey } from "../i18n/catalogs";
 import type { PracticeChapter } from "./chapter";
 import { CHAPTERS, currentProgress } from "./chapters";
 import { installStandInHost, NOW, removeStandInHost, stage, type StageInput } from "./stage";
-import type { AgentsModel } from "./worlds/agents";
 import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
 import { BOT, CALL_ITEM, ITEM, TALK, THREAD } from "./worlds/automation";
-import { ROOM, SWITCH_TO, TALK as ROOM_TALK } from "./worlds/hide-bots";
-import { PIN_TARGET } from "./worlds/project";
 import type { CoreEvent, PracticeWorld } from "./world";
-import { BOT as THREADS_BOT, ITEM as THREADS_ITEM, TALK as THREADS_TALK } from "./worlds/bot-threads";
 
 // Importing the actions loads xterm; answer its canvas probe at the browser boundary.
 const browserCanvas = vi.hoisted(() => {
@@ -94,33 +90,20 @@ const words = (key: string) => clientI18n.t(key as MessageKey) as string;
 const askHide = (key: string) => event("desk_thread_call", { call: { send: { bot: BOT, text: words(`practice.automation.world.${key}`), mentions: [] } } });
 
 const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
-  "overview/search": [search("")],
-  // The reviewer, once closed and reopened, is the pane the desk numbered after it (`ag<n>`).
-  "agents/look": (model: AgentsModel) => [event("pair_view", { pane_id: model.panes.find((pane) => pane.id.startsWith("ag"))?.id ?? "rev", display_id: "view1" })],
-  "mission/chip": [event("detail_open", { item: { kind: "mission", mission: "practice-mission" } })],
-  "mission/leave": [event("workspace_view", { open: false })],
+  "agents/look": [event("pair_view", { pane_id: "rev", display_id: "view1" })],
+  "mission/turn": [event("detail_open", { item: { kind: "mission", mission: "practice-mission" } })],
   "mission/answer": [event("mission_answer", { mission: "practice-mission", key: 1, option: 1 })],
-  "find/open": [search("")],
   "find/type": [search("login")],
   "find/pick": [event("detail_open", { item: { kind: "record", session: LOGIN_SESSION } })],
-  "find/pr": [search("#3")],
-  "find/prPick": [event("pr_open", { pr_number: PR_NUMBER })],
+  "find/pr": [event("pr_open", { pr_number: PR_NUMBER })],
   "find/star": [event("revisit_star", { pane_id: "copy" })],
-  "project/close": [event("workspace_view", { open: false })],
-  "project/pin": [event("workspace_pin_set", { workspace_id: PIN_TARGET, pinned: true })],
   "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
   "automation/daily": [askHide("dailyAsk")],
   "automation/register": [event("automation_call", { call: { call: "add", name: "Course board questions", task: "Sum up new questions", schedule: { kind: "daily", time: "09:00" }, bot: { id: BOT }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.dailyCard, draft: 0 } } })],
-  "automation/question": [event("desk_thread_call", { call: { send: { thread: TALK, text: words("practice.automation.world.questionDraft"), mentions: [], ask: ITEM.question, way: "choice" } } })],
-  "automation/wait": [askHide("waitAsk")],
   "automation/call": [askHide("callAsk")],
   "automation/morning": [event("desk_thread_call", { call: { send: { thread: THREAD.call, text: words("practice.automation.world.callDone"), mentions: [], ask: CALL_ITEM, way: "choice" } } })],
-  "hide-bots/switch": [event("desk_select", { thread: ROOM_TALK, agent: SWITCH_TO, model: null, effort: null })],
-  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: ROOM, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
-  "bot-threads/send": [event("desk_thread_call", { call: { send: { bot: THREADS_BOT, start: { conversation: THREADS_TALK, item: THREADS_ITEM.opens }, text: clientI18n.t("practice.bot-threads.world.followUp" as MessageKey) as string, mentions: [] } } })],
-  "bot-threads/apart": [event("desk_thread_call", { call: { send: { bot: THREADS_BOT, start: "new", text: clientI18n.t("practice.bot-threads.world.apart" as MessageKey) as string, mentions: [] } } })],
 };
 
 /** The `key` events the coach's typing sends a pane's terminal: the words after ⌃U, then ⏎ (`typeInto`, `PracticeCoach.tsx`). */

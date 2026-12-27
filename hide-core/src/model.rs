@@ -1687,6 +1687,27 @@ pub enum ProfileInstall {
 }
 
 impl ProfileSnapshot {
+    /// Whether an agent of `kind` (any spelling) runs with it: the profile
+    /// is of the same runtime, a copy's included.
+    pub(crate) fn runs(&self, kind: &str) -> bool {
+        runtime_id(&self.kind) == runtime_id(kind)
+    }
+
+    /// The profile is a copy's own (`ProfileId::copy`), so the screens list
+    /// it as the agent it is and never among a built-in agent's profiles.
+    pub(crate) fn copy(&self) -> bool {
+        hide_agent_adapter::ProfileId(self.id.clone())
+            .copy()
+            .is_some()
+    }
+
+    /// Whether its account's pieces found the program they are for; none
+    /// before the kit judged them.
+    pub(crate) fn program_found(&self) -> Option<bool> {
+        let piece = self.hook.as_ref()?;
+        Some(piece.why.as_ref().map(|why| why.cause) != Some(hide_kit::PartCause::ProgramMissing))
+    }
+
     /// The pieces the kit judged in its account, each named as a row names
     /// it.
     fn pieces(&self) -> impl Iterator<Item = (&'static str, &KitPieceSnapshot)> {
@@ -1715,7 +1736,9 @@ impl ProfilesSnapshot {
                 .iter()
                 .map(|profile| ProfileSnapshot {
                     id: profile.id.0.clone(),
-                    kind: profile.kind.clone(),
+                    // A copy's profile is the copy's own, never one of the
+                    // agent it copies.
+                    kind: profile.id.copy().unwrap_or(&profile.kind).to_owned(),
                     name: profile.name.clone(),
                     account: profile.account.as_ref().map(|account| match account {
                         hide_agent_adapter::AccountRef::Folder(text)
@@ -1809,10 +1832,16 @@ impl ProfilesSnapshot {
     /// is refused (`launch::chosen_id`); one an agent's record names is asked
     /// of its machine, which refuses it by name (`launch::resolve`).
     pub(crate) fn startable(&self, kind: &str, id: &str) -> Option<&ProfileSnapshot> {
-        let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+        self.listed(kind, id).filter(|profile| profile.startable)
+    }
+
+    /// The profile `id` as this list holds it, when the agent `kind` (any
+    /// spelling) runs with it: one of its own, or a copy's of the same agent,
+    /// which a session of that copy's account resumes with.
+    pub(crate) fn listed(&self, kind: &str, id: &str) -> Option<&ProfileSnapshot> {
         self.profiles
             .iter()
-            .find(|profile| profile.kind == agent && profile.id == id && profile.startable)
+            .find(|profile| profile.id == id && profile.runs(kind))
     }
 
     /// The profiles of the agent `kind` (any spelling) a new start may take
@@ -1825,20 +1854,26 @@ impl ProfilesSnapshot {
         kind: &str,
         key: &hide_agent_adapter::AccountKey,
     ) -> Vec<&'a ProfileSnapshot> {
-        let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+        let agent = runtime_id(kind);
         let default = self.defaults.get(agent);
         let mut found: Vec<&ProfileSnapshot> = self
             .profiles
             .iter()
             .filter(|profile| {
-                profile.kind == agent
-                    && profile.startable
-                    && profile.account_key.as_ref() == Some(key)
+                profile.runs(kind) && profile.startable && profile.account_key.as_ref() == Some(key)
             })
             .collect();
-        found.sort_by_key(|profile| Some(&profile.id) != default);
+        // The account of a copy is the copy's, whatever profile of the
+        // copied agent an operator put in it too.
+        found.sort_by_key(|profile| (!profile.copy(), Some(&profile.id) != default));
         found
     }
+}
+
+/// The id of the agent whose runtime `kind` (any spelling) speaks, `kind`
+/// itself where this machine knows none.
+fn runtime_id(kind: &str) -> &str {
+    hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id)
 }
 
 /// Why a machine's kit pass stopped, as the screen words it (`hide_kit::KitRefusal`
@@ -6960,11 +6995,12 @@ impl Default for IssueSettingsSnapshot {
 pub const AGENT_KINDS: [&str; hide_agent_adapter::START_KINDS.len()] =
     hide_agent_adapter::START_KINDS;
 
-/// The agent kind and each kind's model the operator last chose, kept in the
-/// core's store so every start surface and every window preselects the same
-/// pair (PRD home-device-rail D-18). A kind with no model here starts with
-/// its CLI's own default, and no kind at all means the first start of this
-/// store.
+/// The agent kind and each kind's model and effort the operator last chose,
+/// kept in the core's store so every start surface and every window
+/// preselects the same ones (PRD home-device-rail D-18). A kind with no model
+/// or no effort here starts with its CLI's own default, and no kind at all
+/// means the first start of this store. A store from before efforts were
+/// chosen has none, and an older Hide passes them by.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentStartChoice {
@@ -6972,6 +7008,8 @@ pub struct AgentStartChoice {
     pub kind: Option<String>,
     #[serde(default)]
     pub models: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts: BTreeMap<String, String>,
 }
 
 impl AgentStartChoice {
@@ -6984,6 +7022,7 @@ impl AgentStartChoice {
                 .filter(|kind| AGENT_KINDS.contains(kind))
                 .map(str::to_owned),
             models: BTreeMap::new(),
+            efforts: BTreeMap::new(),
         }
     }
 }
@@ -9866,6 +9905,8 @@ pub struct CopiedDefinitionSnapshot {
     /// The built-in agent it copies, whose runtime it speaks: its mark, its
     /// model switch and its session reader (ADR 0018).
     pub based_on: String,
+    /// Whether Hide starts it, and what its file lacks when Hide does not.
+    pub start: hide_agent_adapter::definition::CopyStart,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -10252,11 +10293,14 @@ pub struct BackgroundAiProviderSnapshot {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_runs: BTreeMap<String, String>,
     /// The listed model the agent runs with when a start names none, as its
-    /// CLI resolves the account's settings on the row's machine; `None`
-    /// where the CLI does not say or runs one it does not list. Only
-    /// `hide agent catalog` reads it, so no frame carries it.
-    #[serde(skip)]
+    /// CLI resolves the account's settings on the row's machine; absent
+    /// where the CLI does not say or runs one it does not list.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cli_default_model: Option<String>,
+    /// What the CLI says of each listed model's reasoning efforts; a model
+    /// it says nothing of has none here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_efforts: BTreeMap<String, BackgroundAiModelEfforts>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -10279,6 +10323,18 @@ pub struct BackgroundAiProviderSnapshot {
     pub profile_models: Vec<BackgroundAiProfileModels>,
 }
 
+/// What an agent's CLI says of one listed model's reasoning efforts.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiModelEfforts"))]
+pub struct BackgroundAiModelEfforts {
+    /// The one the model runs at when a start names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// The ones the model takes, none for a model that takes no effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Vec<String>>,
+}
+
 /// One profile's model list, beside its agent's built-in default's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiProfileModels"))]
@@ -10298,8 +10354,10 @@ pub struct BackgroundAiProfileModels {
     pub model_runs: BTreeMap<String, String>,
     /// [`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's
     /// own account.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cli_default_model: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_efforts: BTreeMap<String, BackgroundAiModelEfforts>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -10338,8 +10396,15 @@ impl BackgroundAiProviderSnapshot {
             login_checked: true,
             model: provider.default_model().to_owned(),
             cli_default: provider.default_model().is_empty(),
+            models_unavailable_reason: Some(crate::ai::NOT_OBSERVED.to_owned()),
             ..Self::default()
         }
+    }
+
+    /// Whether no read ever asked this row's model lists: neither a list nor
+    /// why there is none, whatever the row says of the agent's sign-in.
+    pub(crate) fn lists_unread(&self) -> bool {
+        self.models_unavailable_reason.as_deref() == Some(crate::ai::NOT_OBSERVED)
     }
 }
 

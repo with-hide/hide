@@ -9,7 +9,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { humanTurnText } from "./humanTurn";
-import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, namesRepositories, nodeRepo, pullRefs, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
+import { attentionReasonText, awaitsOperator, type EscalationCause, haltLine, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, namesRepositories, nodeRepo, pullRefs, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
 import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, RowMark, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
 import { repoName } from "./missionRepos";
@@ -125,6 +125,7 @@ export function rowMark<M extends MissionBrief>(entry: Pick<MissionEntry<M>, "mi
     case "merge_wait":
       return "waiting";
     case "running":
+      if (entry.mission.halt) return entry.mission.halt.stage.at === "planning" && entry.mission.halt.stage.waits_on === "conductor" ? "going" : "waiting";
       return entry.mission.status === "planning" || liveNodes(entry.mission).length > 0 ? "going" : "waiting";
   }
 }
@@ -174,6 +175,8 @@ export type RowLine<N extends MissionNodeBrief = MissionNodeBrief> =
   /** `repos`: the repository name before each node's pull request, null while the mission names no repositories (PRD mission-multi-repo D-18). */
   | { kind: "landing"; nodes: N[]; join: boolean; repos: (string | null)[] }
   | { kind: "planning" }
+  /** The operator stopped it: who stopped it, or what its agents wait on once it goes on with words (`haltLine`). */
+  | { kind: "halted"; line: MessageKey }
   | { kind: "now"; first: N; others: number };
 
 export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["nodes"][number]> | null): RowLine<M["nodes"][number]> | null {
@@ -202,6 +205,8 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
         return { kind: "landing", nodes: turn.nodes, join: turn.git, repos: turn.nodes.map((node) => repoName(mission as Parameters<typeof repoName>[0], turn.git ? nodeRepo(node) : mergePull(node).repo)) };
     }
   }
+  const stopped = haltLine(mission);
+  if (stopped) return { kind: "halted", line: stopped };
   if (mission.status === "planning" && mission.nodes.length === 0) return { kind: "planning" };
   const live = liveNodes(mission);
   const [first] = live;
@@ -246,6 +251,8 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
       }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
+    case "halted":
+      return t(line.line);
     case "now":
       return t("missionScreen.now", { title: line.others > 0 ? t("mission.line.others", { title: line.first.title, count: line.others }) : line.first.title });
   }

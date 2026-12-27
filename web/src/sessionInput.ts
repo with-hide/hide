@@ -6,8 +6,8 @@
 
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
-import { agentAdapter } from "./agentAdapters";
-import { modelLabel, type ModelCatalog } from "./agentPicker";
+import { agentAdapter, agentShortName } from "./agentAdapters";
+import { defaultEffort, defaultModelId, effortsTaken, modelLabel, type AgentKind, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
@@ -75,15 +75,17 @@ function listMissing(catalog: ModelCatalog | null, signedOut: boolean): SessionB
  * a menu of its own, why it cannot change here.
  */
 export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, signedOut: boolean, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
-  const agent = agentAdapter(kind)?.picker_label ?? kind;
+  const agent = agentShortName(kind);
   const can = agentSwitch(kind);
   const listed = catalog?.state === "ready" ? catalog.models : [];
   const runs = catalog?.state === "ready" ? catalog.runs : undefined;
-  const model = shownValue(choice.model, listed.map((id) => ({ id, runs: runs?.[id] })), (id) => modelLabel(catalog, id), t);
-  const effort = shownValue(choice.effort, [], (id) => id, t);
+  const model = shownValue(choice.model, listed.map((id) => ({ id, runs: runs?.[id] })), (id) => modelLabel(catalog, id), defaultModelId(catalog));
+  // A model the session does not name is not taken for the default one, so its effort's default is not known either.
+  const effort = shownValue(choice.effort, [], (id) => id, model.value === null ? null : defaultEffort({ kind: kind as AgentKind, model: model.value }, catalog));
   const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const models: DeskChoice[] = missing ? [] : [...listed, ...(model.value && !listed.includes(model.value) ? [model.value] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
-  const efforts = can?.efforts ?? [];
+  // A model the session does not name is not taken for the default one.
+  const efforts = model.value === null ? (can?.efforts ?? []) : effortsTaken(can?.efforts ?? [], catalog, model.value);
   return {
     model: {
       ...model,
@@ -96,7 +98,7 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
       choices: efforts.map((id) => ({ id, label: id })),
       missing: null,
       // The core makes a line that names the model from any model the session names, proven or not.
-      fixed: efforts.length === 0 ? t("desk.bar.effortFixed", { agent }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
+      fixed: !can?.efforts.length ? t("desk.bar.effortFixed", { agent }) : efforts.length === 0 ? t("desk.bar.effortNone", { model: modelLabel(catalog, model.value ?? "") }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
     },
   };
 }

@@ -35,6 +35,19 @@
       ]
     },
     {
+      "name": "kept-on-the-phone",
+      "title": "What the phone keeps",
+      "code": [
+        "web/src/mobile/keptStore.ts",
+        "web/src/mobile/keptTalk.ts",
+        "web/src/mobile/keptList.ts",
+        "web/src/mobile/keptBoxes.ts"
+      ],
+      "sections": [
+        "What the phone keeps"
+      ]
+    },
+    {
       "name": "frames-and-push",
       "title": "Missions, pull requests, automations and push",
       "code": [

@@ -10,7 +10,7 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 
 | What waits | What answers it |
 | --- | --- |
-| A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기`, which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
+| A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기` (`직접 답하기` on the phone, the one word of its question card in a thread), which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
 | Hide's own question for using the screen, an automation's call, work lost with a device or [cut by an end of Hide](threads.md#a-thread-at-the-right) | Its two answers alone; the first of them has no `×` |
 | A mission's question | The mission's own card with its choices, as over its thread's box, or one line and `미션으로` while the window has nothing of it to answer; the phone opens the mission's page |
 | A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |

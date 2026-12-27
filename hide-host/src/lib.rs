@@ -58,6 +58,7 @@ pub mod save;
 pub mod serve;
 pub mod session_watch;
 pub mod sessions;
+pub mod shared_process;
 pub mod shell_integration;
 pub mod usage;
 pub mod worktrees;

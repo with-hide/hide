@@ -15,9 +15,11 @@
 //! connected device ([`AiMachines`], PRD wsl-device B11), which runs the
 //! provider processes with that machine's logins (`hide_host::ai`).
 //!
-//! It also reads nothing at all while nobody is looking. `observing` is false
-//! unless the Background AI group is on screen, and an unobserved request
-//! answers from no provider, so an idle Hide starts no provider process.
+//! Each model list is read once by the core itself, whichever screen names a
+//! model first (`Runtime::model_lists_unread`); after that it reads nothing at
+//! all while nobody is looking. `observing` is false unless a list is unread
+//! or a screen that chooses a model shows, and an unobserved request answers
+//! from no provider, so an idle Hide starts no provider process.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -38,8 +40,9 @@ use crate::node_access::{LinkError, NodeLink, call_as, call_as_with_progress};
 use crate::model::{BackgroundAiProviderSnapshot, BackgroundAiSnapshot};
 use crate::reader::BackgroundRead;
 
-/// Why a provider row carries no model list: no screen read lists, so none
-/// was asked. The runtime keeps the lists an earlier read gave such a row.
+/// Why a provider row carries no model list: the read asked for none. The
+/// runtime keeps the lists an earlier read gave such a row, so a row that
+/// still says it was never asked (`lists_unread`).
 pub(crate) const NOT_OBSERVED: &str = "not_observed";
 
 /// How stale a provider answer may be while the group is on screen.
@@ -61,8 +64,9 @@ const SELECTING_INTERVAL: Duration = Duration::from_secs(300);
 /// What to ask the providers, and the freshness key for asking again.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AiRequest {
-    /// False unless the Background AI group is on screen. An unobserved
-    /// request starts no provider process; see the module comment.
+    /// False unless a model list is unread or a screen that chooses a model
+    /// shows. An unobserved request starts no provider process; see the
+    /// module comment.
     pub observing: bool,
     /// The model each provider is configured with. Codex reports a model the
     /// account does not offer as an availability state, so a changed choice
@@ -376,6 +380,7 @@ impl ItemReads {
                     model_labels: listed.labels,
                     model_runs: listed.runs,
                     cli_default_model: listed.default,
+                    model_efforts: listed.efforts,
                     models_fixed: catalog.is_fixed(),
                     models_unavailable_reason: catalog.unknown_reason().map(str::to_owned),
                     state: state.to_owned(),
@@ -431,8 +436,9 @@ impl ItemReads {
 /// The models a catalog lists, by the name a start passes, and the name the
 /// agent shows for each where that differs.
 /// A catalog as the screens read it: the ids a start passes, the name a menu
-/// shows for each where it differs, and the model a session started with
-/// each records where that differs.
+/// shows for each where it differs, the model a session started with each
+/// records where that differs, the one a start with none runs and what the
+/// agent says of each one's efforts.
 fn listed(catalog: &ModelCatalog) -> Listed {
     let models = catalog.offered();
     Listed {
@@ -449,6 +455,17 @@ fn listed(catalog: &ModelCatalog) -> Listed {
             .iter()
             .find(|model| model.default)
             .map(|model| model.id.clone()),
+        efforts: models
+            .iter()
+            .filter(|model| model.effort.is_some() || model.efforts.is_some())
+            .map(|model| {
+                let efforts = crate::model::BackgroundAiModelEfforts {
+                    default: model.effort.clone(),
+                    takes: model.efforts.clone(),
+                };
+                (model.id.clone(), efforts)
+            })
+            .collect(),
     }
 }
 
@@ -457,6 +474,7 @@ struct Listed {
     labels: BTreeMap<String, String>,
     runs: BTreeMap<String, String>,
     default: Option<String>,
+    efforts: BTreeMap<String, crate::model::BackgroundAiModelEfforts>,
 }
 
 /// The cached router of one machine, rebuilt when the models or the agents
@@ -1123,6 +1141,7 @@ fn project(
             (row.models, row.model_labels, row.model_runs) =
                 (listed.models, listed.labels, listed.runs);
             row.cli_default_model = listed.default;
+            row.model_efforts = listed.efforts;
             row.models_fixed = catalog.is_fixed();
             row.models_unavailable_reason = catalog.unknown_reason().map(str::to_owned);
         }

@@ -68,6 +68,10 @@ pub fn read_session(payload: &[u8], truncated: bool) -> Result<Option<String>, F
 pub struct Prompt {
     pub digest: Option<String>,
     pub session: Option<String>,
+    /// The agent's own id for the session where `session` is another name of
+    /// it: Pi and omp name theirs by its file for letters. The core knows the
+    /// session by this id, so the plan record is kept under it.
+    pub native: Option<String>,
 }
 
 pub fn read_prompt(payload: &[u8], truncated: bool) -> Result<Prompt, Failure> {
@@ -80,6 +84,7 @@ pub fn read_prompt(payload: &[u8], truncated: bool) -> Result<Prompt, Failure> {
     Ok(Prompt {
         digest: input.prompt.as_deref().map(prompt_digest),
         session: input.session.resolve()?,
+        native: None,
     })
 }
 
@@ -258,7 +263,8 @@ pub fn pull(deadline: Instant, prompt: &Prompt) -> Result<Option<Intake>, Failur
         return Ok(None);
     };
     let intake = intake(answer, prompt.session.as_deref())?;
-    Ok(intake.and_then(|intake| keep_plan(intake, prompt.session.as_deref())))
+    let known_as = prompt.native.as_deref().or(prompt.session.as_deref());
+    Ok(intake.and_then(|intake| keep_plan(intake, known_as)))
 }
 
 /// Keeps the pull's plan summary in the pane's record for the pre-tool
@@ -293,28 +299,22 @@ fn keep_plan(mut intake: Intake, session: Option<&str>) -> Option<Intake> {
     (!intake.ids.is_empty() || !intake.context.is_empty()).then_some(intake)
 }
 
-/// The letters due while the agent works, asked at one of its tool events
-/// for the native session `session` (PRD letters-to-busy-agents D-02): the
-/// bodies a prompt's pull would hand over, once each letter's wait is over,
-/// for a kind whose hook, plugin or extension takes them there. A resting
-/// agent, a letter still waiting and a session that is not the pane's own
-/// get nothing.
-pub fn pull_at_tool(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, session, PullPoint::Tool)
-}
-
-pub fn pull_at_turn_end(deadline: Instant, session: &str) -> Result<Option<Intake>, Failure> {
-    pull_at_gap(deadline, session, PullPoint::TurnEnd)
-}
-
-fn pull_at_gap(
+/// A pull at a tool call or a turn's end for the native session `session`:
+/// the letters due while the agent works, the bodies a prompt's pull would
+/// hand over, once each letter's wait is over (PRD letters-to-busy-agents
+/// D-02). A resting agent, a letter still waiting and a session that is not
+/// the pane's own get nothing. `prompt_digest` names the turn's
+/// prompt when that prompt's own hook ended before it could ask
+/// ([`crate::turn_letters`]): the letters of the bell the prompt was come too.
+pub(crate) fn pull_at_gap(
     deadline: Instant,
+    prompt_digest: Option<String>,
     session: &str,
     point: PullPoint,
 ) -> Result<Option<Intake>, Failure> {
     let Some(answer) = pull_answer(
         HookCommand::LetterPull {
-            prompt_digest: None,
+            prompt_digest,
             session: Some(session.to_owned()),
             point,
             bundle: true,
@@ -521,13 +521,23 @@ pub fn answer_of(
         Ok(state_dir) => state_dir,
         Err(cause) => return (Err(cause.into()), Timing::default()),
     };
-    let pane_id = crate::pane::from_env();
-    let install = crate::route::pane_install();
-    let named = std::env::var_os(CAP_REF_VARIABLE).map(PathBuf::from);
+    let pane_id = crate::pane::from_env().or_else(crate::pane::named);
+    // What a caller that speaks for a conversation finds in its environment
+    // is of the pane that started its agent's shared process first: it asks
+    // the installation that wrote its entry, with no pane's credential.
+    let session = crate::pane::session();
+    let (install, named) = match session {
+        Some(_) => (crate::route::entry_install(), None),
+        None => (
+            crate::route::pane_install(),
+            std::env::var_os(CAP_REF_VARIABLE).map(PathBuf::from),
+        ),
+    };
     let caller = Caller {
         state_dir: &state_dir,
         pane_id: pane_id.as_deref(),
         install: install.as_deref(),
+        session: session.as_deref(),
         named: named.as_deref(),
     };
     let request_id = match crate::hook_request::fresh_request_id() {
@@ -619,7 +629,7 @@ pub struct Stages {
 /// `guardrails_failed`: the hook failed or ran out of time before it judged a
 /// call), the plan record's two, and an owed confirmation's two
 /// (`crate::owed`: its record could not be written, or too many panes owe).
-const CAUSES: [&str; 31] = [
+const CAUSES: [&str; 32] = [
     "session_conflict",
     "cli",
     "deadline",
@@ -651,6 +661,7 @@ const CAUSES: [&str; 31] = [
     "plan_context_format",
     "owed_record",
     "owed_capacity",
+    "prompt_owed_record",
 ];
 
 /// Fixed causes ([`CAUSES`]), private storage and a nonblocking cross-process lock.

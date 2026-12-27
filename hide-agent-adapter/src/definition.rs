@@ -24,13 +24,19 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 pub use hide_screen_rules::{Asks, Rules, State};
 
+#[allow(
+    dead_code,
+    reason = "build.rs reads the rest through its own copy of this module"
+)]
 mod file;
+use crate::{Find, Launch};
 pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
-    Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
-    MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, QuestionKeys, ROW_LABEL,
-    ROW_NUMBER, SCHEMA, Session, Switch, Template, TrustFormat, id_is_valid, is_plain_command,
-    is_typable_word, reserved_variable, switch_effort_is_valid, valid_variable,
+    Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
+    MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, ProofReference,
+    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, Shared, SignIn, Switch, Systems,
+    Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
 
@@ -45,6 +51,15 @@ pub struct Builtin {
     /// The agent's own folder under the account's home, as its parts.
     pub home: Option<&'static [&'static str]>,
     pub hooks: Hooks,
+    /// The command that names a session of an agent that titles none itself.
+    pub title_command: Option<&'static str>,
+    /// The provider the public price table lists the agent's models under.
+    pub price_provider: Option<&'static str>,
+    pub launch: Option<Launch>,
+    /// The agent's own search over its conversation (`[find]`).
+    pub find: Option<Find>,
+    pub input: Input,
+    pub session: Option<Session>,
     pub start_args: &'static [&'static str],
     pub resume_session: Option<&'static [&'static str]>,
     pub resume_last: Option<&'static [&'static str]>,
@@ -52,8 +67,31 @@ pub struct Builtin {
     pub text: &'static str,
 }
 
+impl Builtin {
+    /// `[launch]`, for an agent declared as one Hide starts: a declaration is
+    /// a constant, so a file without the table fails the build.
+    pub(crate) const fn launch(&self) -> Launch {
+        match self.launch {
+            Some(launch) => launch,
+            None => panic!("an agent Hide starts names [launch] in its definition file"),
+        }
+    }
+
+    /// `[session]`, for an agent declared as one whose sessions Hide reads,
+    /// held to the same rule.
+    pub(crate) const fn session(&self) -> Session {
+        match self.session {
+            Some(session) => session,
+            None => {
+                panic!("an agent whose sessions Hide reads names [session] in its definition file")
+            }
+        }
+    }
+}
+
 pub(crate) mod builtin {
-    use super::{Builtin, Hooks};
+    use super::{Builtin, Hooks, Input, ProofReference, Session, Systems};
+    use crate::{AlreadyOpen, Find, FullAccess, Launch, Quit};
     include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
 }
 
@@ -85,7 +123,8 @@ pub struct Definition {
     /// Exact npm package identities for scripts whose file names are generic.
     pub packages: Vec<String>,
     pub aliases: Vec<String>,
-    /// The agent's own folder under the account's home, as its parts.
+    /// The agent's own folder under the account's home, as its parts. A copy
+    /// that names one keeps its account there ([`Self::own_folder`]).
     pub home: Option<Vec<String>>,
     pub hooks: Hooks,
     pub start_args: Vec<String>,
@@ -114,12 +153,13 @@ pub struct Definition {
     /// The keys that interrupt a turn under way (`[interrupt]`); built-in
     /// agents alone, and their copies.
     pub interrupt: Option<Interrupt>,
-    /// What the agent's session file proves (`[session]`); built-in agents
-    /// alone, and their copies.
-    pub session: Session,
-    /// The line the operator runs in a terminal to sign the agent in
-    /// (`[sign_in]`); built-in agents alone, and their copies.
-    pub sign_in: Option<String>,
+    /// That one background process runs the agent's conversations
+    /// (`[shared]`); built-in agents alone, and their copies.
+    pub shared: Option<Shared>,
+    /// The line the operator runs in a terminal to sign the agent in, and
+    /// whether Hide reads that sign-in (`[sign_in]`); built-in agents alone,
+    /// and their copies.
+    pub sign_in: Option<SignIn>,
     pub source: Source,
     /// The built-in agent a user file copied.
     pub based_on: Option<String>,
@@ -136,6 +176,84 @@ impl Definition {
     pub fn runtime_id(&self) -> &str {
         self.based_on.as_deref().unwrap_or(&self.id)
     }
+
+    /// Whether Hide starts a copy (`based_on`), and what stands in the way
+    /// when it does not; `None` for a definition that is no copy.
+    pub fn copy_start(&self) -> Option<CopyStart> {
+        let base = builtin(self.based_on.as_deref()?)?;
+        let moves = crate::builtin_adapter(&base.id).is_some_and(|row| row.start.is_some())
+            && base
+                .account
+                .as_ref()
+                .is_some_and(|rule| rule.by == By::Folder);
+        Some(if !moves {
+            CopyStart::BaseUnsupported
+        } else if self.home.as_deref().is_none_or(|own| {
+            base.home
+                .as_deref()
+                .is_some_and(|its| same_folder(own, its))
+        }) {
+            CopyStart::NoFolder
+        } else {
+            CopyStart::Starts
+        })
+    }
+
+    /// The folder a copy Hide starts keeps its account in, which its file
+    /// names with `home`: it runs as a profile of the copied agent there
+    /// ([`Self::profile`]). `None` for every other definition.
+    pub fn own_folder(&self) -> Option<&[String]> {
+        (self.copy_start()? == CopyStart::Starts)
+            .then_some(self.home.as_deref())
+            .flatten()
+    }
+
+    /// The profile of the copied agent such a copy runs as on the machine
+    /// whose home is `home`: its folder is the account and its first program
+    /// runs in the agent's place. The caller, which keeps it, gives its
+    /// `version`.
+    pub fn profile(&self, home: &std::path::Path) -> Option<crate::Profile> {
+        let folder = self
+            .own_folder()?
+            .iter()
+            .fold(home.to_path_buf(), |at, part| at.join(part));
+        Some(crate::Profile {
+            id: crate::ProfileId::of_copy(&self.id),
+            kind: self.based_on.clone()?,
+            name: self.name.clone(),
+            account: Some(crate::AccountRef::Folder(folder.display().to_string())),
+            program: self.executables.first().cloned(),
+            env: Vec::new(),
+            version: 0,
+        })
+    }
+}
+
+/// Whether two folders of a home are one, by what they are spelled. Case is
+/// passed over on every system, as macOS and Windows find a folder: the same
+/// file then says the same on each.
+fn same_folder(one: &[String], other: &[String]) -> bool {
+    one.len() == other.len()
+        && one
+            .iter()
+            .zip(other)
+            .all(|(one, other)| one.eq_ignore_ascii_case(other))
+}
+
+/// Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`]).
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyStart {
+    /// Its file gives it a folder of its own, so Hide starts it as itself.
+    Starts,
+    /// Its file names no folder of its own (`home`), or the copied agent's:
+    /// it works in the copied agent's account and is only recognized.
+    NoFolder,
+    /// The copied agent is one Hide does not start, or one whose account no
+    /// folder moves, so a copy of it is only recognized.
+    BaseUnsupported,
 }
 
 /// A file of the operator's that was left out, and why, in one line that
@@ -192,20 +310,27 @@ pub struct Catalog {
 /// fails a check is a bug this crate's tests catch, never an operator's
 /// problem, so it stops the process with the reason.
 pub fn builtins() -> &'static [Definition] {
-    static BUILTINS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
-        let mut claims = Claims::default();
-        builtin::ALL
-            .iter()
-            .map(|builtin| {
-                let name = format!("{}.toml", builtin.id);
-                read_file(&name, builtin.text, Origin::Builtin)
-                    .and_then(|file| new_definition(&name, file, Source::Builtin))
-                    .and_then(|definition| claims.claim(&name, &definition).map(|()| definition))
-                    .unwrap_or_else(|reason| panic!("built-in agent definition: {reason}"))
-            })
-            .collect()
-    });
     &BUILTINS
+}
+
+static BUILTINS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
+    let mut claims = Claims::default();
+    builtin::ALL
+        .iter()
+        .map(|builtin| {
+            let name = format!("{}.toml", builtin.id);
+            read_file(&name, builtin.text, Origin::Builtin)
+                .and_then(|file| new_definition(&name, file, Source::Builtin))
+                .and_then(|definition| claims.claim(&name, &definition).map(|()| definition))
+                .unwrap_or_else(|reason| panic!("built-in agent definition: {reason}"))
+        })
+        .collect()
+});
+
+/// Whether this process has read the built-in definitions, which compiles
+/// every agent's screen rules: a program that lives for one question must not.
+pub fn builtins_read() -> bool {
+    LazyLock::get(&BUILTINS).is_some()
 }
 
 /// The `[account]` of the built-in definition with this id, read once from
@@ -233,6 +358,21 @@ pub fn builtin_hooks(id: &str) -> Option<Hooks> {
         .iter()
         .find(|builtin| builtin.id == id)
         .map(|builtin| builtin.hooks)
+}
+
+/// What the text Hide types for the built-in agent `kind` names needs around
+/// it (`[input]`), from its file's constants alone; nothing for a kind no
+/// built-in file names.
+pub fn builtin_input(kind: &str) -> Input {
+    let kind = kind.trim();
+    builtin::ALL
+        .iter()
+        .find(|builtin| {
+            std::iter::once(&builtin.id)
+                .chain(builtin.aliases)
+                .any(|name| name.eq_ignore_ascii_case(kind))
+        })
+        .map_or(Input::default(), |builtin| builtin.input)
 }
 
 /// The built-in definition with this id.
@@ -303,6 +443,25 @@ impl Switch {
             },
         }
     }
+}
+
+/// The definition of the agent a program is, by the name it is known by
+/// (`hide_platform::program::name`) and, after every name, by the package
+/// its script was installed from. Both come from the definitions alone.
+pub fn run_as<'a>(
+    definitions: &'a [Definition],
+    name: &str,
+    package: Option<&str>,
+) -> Option<&'a Definition> {
+    let by = |names: fn(&Definition) -> &[String], known: &str| {
+        definitions.iter().find(|definition| {
+            names(definition)
+                .iter()
+                .any(|one| one.eq_ignore_ascii_case(known))
+        })
+    };
+    by(|definition| &definition.executables, name)
+        .or_else(|| by(|definition| &definition.packages, package?))
 }
 
 /// The definition among `definitions` that `kind` names, by its id or one of
@@ -457,7 +616,7 @@ fn new_definition(
         desk: file.desk.unwrap_or_default(),
         switch: file.switch.unwrap_or_default(),
         interrupt: file.interrupt,
-        session: file.session.unwrap_or_default(),
+        shared: file.shared,
         sign_in: file.sign_in,
         source,
         based_on: None,
@@ -481,11 +640,29 @@ fn based_on(
             "{name}: hooks comes from based_on {base} and cannot be set"
         ));
     }
-    // The hooks a copy keeps are installed where the copied agent's account
-    // keeps them, so the copy reads its folders by the same rule.
+    // A copy's account is laid out as the copied agent's: only the folder it
+    // is in may differ.
     if file.account.is_some() {
         return Err(format!(
-            "{name}: account comes from based_on {base} and cannot be set"
+            "{name}: account comes from based_on {base} and cannot be set; home names the folder a copy keeps its own files in"
+        ));
+    }
+    // Hide's hook goes into the folder a copy names, so it is never another
+    // agent's own; the copied agent's is the copy's when it names none.
+    if let Some(home) = &file.home
+        && let Some(owner) = builtins().iter().find(|other| {
+            other.id != builtin.id
+                && other
+                    .home
+                    .as_deref()
+                    .is_some_and(|its| same_folder(home, its))
+        })
+    {
+        return Err(format!(
+            "{name}: home ~/{} is {}'s own folder; name the folder {} keeps its own files in, or remove home",
+            home.join("/"),
+            owner.name,
+            file.id
         ));
     }
     // A copy is its base's runtime under its own name, and Hide Bot talks to
@@ -534,7 +711,7 @@ fn based_on(
         desk: builtin.desk.clone(),
         switch: builtin.switch.clone(),
         interrupt: builtin.interrupt.clone(),
-        session: builtin.session,
+        shared: builtin.shared.clone(),
         sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),
@@ -601,10 +778,12 @@ fn screen_override(name: &str, (file, screen): (Fields, Option<Rules>)) -> Resul
     })
 }
 
-/// The names and programs already taken: one program is read as one agent
-/// only, and one name (`--kind`) means one agent.
+/// The names, programs and folders already taken: one program is read as one
+/// agent only, one name (`--kind`) means one agent, and one folder is one
+/// copy's account.
 #[derive(Default)]
 struct Claims {
+    folders: BTreeMap<Vec<String>, String>,
     names: BTreeMap<String, String>,
     executables: BTreeMap<String, String>,
     packages: BTreeMap<String, String>,
@@ -633,6 +812,19 @@ impl Claims {
             .find_map(|package| self.packages.get(package).map(|owner| (package, owner)))
         {
             return Err(format!("{file}: package {package} is taken by {owner}"));
+        }
+        if let Some(folder) = definition.own_folder() {
+            let key: Vec<String> = folder
+                .iter()
+                .map(|part| part.to_ascii_lowercase())
+                .collect();
+            if let Some(owner) = self.folders.get(&key) {
+                return Err(format!(
+                    "{file}: home ~/{} is taken by {owner}; each agent needs a folder of its own",
+                    folder.join("/")
+                ));
+            }
+            self.folders.insert(key, definition.id.clone());
         }
         for name in names {
             self.names.insert(name.clone(), definition.id.clone());

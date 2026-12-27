@@ -104,7 +104,9 @@ export type MissionAttentionReason =
   | "ci_failed"
   | "mission_cancelled"
   | "node_dropped"
-  | "wait_expired";
+  | "wait_expired"
+  | "work_unlinked"
+  | "work_unread";
 /**
  * What was typed, for the notice and the row: a spawn's brief or a letter.
  */
@@ -147,6 +149,10 @@ export type AgentStatusCode =
   | "unfinished"
   | "stopped"
   | "attached";
+/**
+ * Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`]).
+ */
+export type CopyStart = "starts" | "no_folder" | "base_unsupported";
 export type Cause =
   ("parent_blocked" | "draft" | "child_blocked" | "observer_unconfirmed") | "input_unconfirmed" | "human_turn";
 /**
@@ -3021,13 +3027,42 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
  * `Forced` is the press of `지금 보내기`, until the doorbell types it or
  * finds text in the input and gives the earlier reason back.
  */
-export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "forced") | "recent";
+export type MissionAnswerHold = ("working" | "typing" | "approval" | "other" | "forced") | "recent" | "halted";
 /**
  * Why the operator's last answer from the banner did not reach the
  * Conductor (B28, B39).
  */
 export type MissionAnswerFailure =
   "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
+/**
+ * How far the mission is on its way to going on.
+ */
+export type MissionHaltStage =
+  | {
+      at: "stopped";
+    }
+  | {
+      at: "telling";
+      words: string;
+      /**
+       * Where their delivery stands; absent for a Hide Bot thread, whose
+       * next turn takes them.
+       */
+      state?: MissionAnswerState;
+      hold?: MissionAnswerHold;
+    }
+  | {
+      at: "planning";
+      waits_on: MissionHaltPlan;
+    };
+/**
+ * What a mission going on with words waits on.
+ */
+export type MissionHaltPlan = "conductor" | "question" | "error" | "limit" | "interrupted" | "gone" | "end";
+/**
+ * Why an agent of a stopped mission is not at rest.
+ */
+export type MissionHaltMovingWhy = ("device_disconnected" | "unsupported" | "unconfirmed") | "background" | "working";
 /**
  * The kind of one ask, which says what the operator does about it.
  */
@@ -3063,7 +3098,7 @@ export type RenamePhase = "pending" | "succeeded" | "failed";
 export type PeerOpens = "active" | "confirming" | "paused" | "paused_there" | "removing" | "unpaired";
 export type PeerOpenedBy = "active" | "paused";
 export type PeerPath = ("direct" | "relay") | "tailscale" | "local" | "ssh";
-export type PeerReason = "relay_unreachable" | "relay_monthly_limit";
+export type PeerReason = "relay_unreachable" | "relay_certificate_untrusted" | "relay_monthly_limit";
 /**
  * How a machine's Hide takes an update, as its app told (or, from a build
  * that tells none, as its hello shows).
@@ -3328,6 +3363,7 @@ export type RemovalNotice =
 export type RemovalStop =
   | {
       code: "registration_unreadable";
+      reason: string;
     }
   | {
       code: "not_registered";
@@ -3351,6 +3387,7 @@ export type RemovalStop =
     }
   | {
       code: "state_unreadable";
+      reason: string;
     }
   | {
       code: "changed";
@@ -3382,10 +3419,10 @@ export type RemovalStop =
  */
 export type SessionsProviderFilter = "all" | SessionFormat;
 /**
- * The local agent session formats supported by Hide, each a file per
- * session.
+ * The local agent session formats Hide reads, each a file per session but
+ * Hermes's, one database of every session.
  */
-export type SessionFormat = "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity";
+export type SessionFormat = "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes";
 /**
  * The right panel's persisted sections. AgentSessions never opens Memory.
  */
@@ -3681,6 +3718,7 @@ export interface SnapshotTypes {
   AgentWait?: AgentWait;
   AgentWorkLeft?: AgentWorkLeft;
   AiFallback?: AiFallback;
+  AiModelEfforts?: AiModelEfforts;
   AiProfileModels?: AiProfileModels;
   AiProvider?: AiProvider;
   AiRefusal?: AiRefusal;
@@ -3802,6 +3840,7 @@ export interface SnapshotTypes {
   CopiedSettings?: CopiedSettings;
   CopiedSleepAfter?: CopiedSleepAfter;
   CopiedStoreItem?: CopiedStoreItem;
+  CopyStart?: CopyStart;
   CoreDiagnostic?: CoreDiagnostic;
   DeclaredHumanTurn?: DeclaredHumanTurn;
   DeletionBlock?: DeletionBlock;
@@ -4161,6 +4200,11 @@ export interface SnapshotTypes {
   MissionGateState?: MissionGateState;
   MissionGateVia?: MissionGateVia;
   MissionGateWhen?: MissionGateWhen;
+  MissionHalt?: MissionHalt;
+  MissionHaltMoving?: MissionHaltMoving;
+  MissionHaltMovingWhy?: MissionHaltMovingWhy;
+  MissionHaltPlan?: MissionHaltPlan;
+  MissionHaltStage?: MissionHaltStage;
   MissionHeldCellReason?: MissionHeldCellReason;
   MissionHeldLetters?: MissionHeldLetters;
   MissionHeldNode?: MissionHeldNode;
@@ -4794,6 +4838,10 @@ export interface AgentCopy {
    * model switch and its session reader (ADR 0018).
    */
   based_on: string;
+  /**
+   * Whether Hide starts it, and what its file lacks when Hide does not.
+   */
+  start: CopyStart;
 }
 /**
  * What the last read of the operator's agent definition folder left out.
@@ -6991,15 +7039,19 @@ export interface AgentSleepAction {
   reason: AgentActionRefusal | null;
 }
 /**
- * The agent kind and each kind's model the operator last chose, kept in the
- * core's store so every start surface and every window preselects the same
- * pair (PRD home-device-rail D-18). A kind with no model here starts with
- * its CLI's own default, and no kind at all means the first start of this
- * store.
+ * The agent kind and each kind's model and effort the operator last chose,
+ * kept in the core's store so every start surface and every window
+ * preselects the same ones (PRD home-device-rail D-18). A kind with no model
+ * or no effort here starts with its CLI's own default, and no kind at all
+ * means the first start of this store. A store from before efforts were
+ * chosen has none, and an older Hide passes them by.
  */
 export interface AgentStartChoice {
   kind: string | null;
   models: {
+    [k: string]: string;
+  };
+  efforts?: {
     [k: string]: string;
   };
 }
@@ -7045,6 +7097,19 @@ export interface AiFallback {
   model: string;
 }
 /**
+ * What an agent's CLI says of one listed model's reasoning efforts.
+ */
+export interface AiModelEfforts {
+  /**
+   * The one the model runs at when a start names none.
+   */
+  default?: string;
+  /**
+   * The ones the model takes, none for a model that takes no effort.
+   */
+  takes?: string[];
+}
+/**
  * One profile's model list, beside its agent's built-in default's.
  */
 export interface AiProfileModels {
@@ -7068,6 +7133,14 @@ export interface AiProfileModels {
   };
   model_runs?: {
     [k: string]: string;
+  };
+  /**
+   * [`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's
+   * own account.
+   */
+  cli_default_model?: string;
+  model_efforts?: {
+    [k: string]: AiModelEfforts;
   };
   models_fixed: boolean;
   models_unavailable_reason: string | null;
@@ -7184,6 +7257,19 @@ export interface AiProvider {
    */
   model_runs?: {
     [k: string]: string;
+  };
+  /**
+   * The listed model the agent runs with when a start names none, as its
+   * CLI resolves the account's settings on the row's machine; absent
+   * where the CLI does not say or runs one it does not list.
+   */
+  cli_default_model?: string;
+  /**
+   * What the CLI says of each listed model's reasoning efforts; a model
+   * it says nothing of has none here.
+   */
+  model_efforts?: {
+    [k: string]: AiModelEfforts;
   };
   /**
    * The list came from documented aliases rather than an account query,
@@ -9540,6 +9626,17 @@ export interface DeskChoice {
    * composed and never kept, as a session offers none.
    */
   runs?: string;
+  /**
+   * The model the agent runs with when nothing names one, as its CLI says
+   * of its built-in account on this machine (`cli_default_model`); added
+   * as `runs` is.
+   */
+  cli_default?: boolean;
+  /**
+   * The effort this model runs at when nothing names one, as the CLI says
+   * (`model_efforts`); added as `runs` is.
+   */
+  default_effort?: string;
 }
 /**
  * One profile of an agent as a bot's box lists it (mission-132): what the
@@ -9559,6 +9656,19 @@ export interface DeskAgentProfile {
    * leaves the profile pickable.
    */
   login_blocked?: boolean;
+  /**
+   * The model the agent runs with in this profile when nothing names one,
+   * as its CLI says there; left out until that list was read at the
+   * profile's version now, and where the CLI does not say.
+   */
+  cli_default_model?: string;
+  /**
+   * The effort each model runs at in this profile when nothing names one,
+   * from the same read.
+   */
+  default_efforts?: {
+    [k: string]: string;
+  };
 }
 /**
  * The answer to a bot's ask (B18, B46): the operator's, or a connection's
@@ -10116,6 +10226,14 @@ export interface DeskThreadRow {
    * that device takes no answer meanwhile. Absent otherwise.
    */
   reconnecting?: DeskReconnecting;
+  /**
+   * Where its conversation stands (`ThreadLine::stand`): it moves when
+   * something is said or asked in it and for nothing else, which a phone
+   * compares before words said with no link go by themselves
+   * (mission-186). Empty while the core does not know it, and from a core
+   * before it.
+   */
+  stand?: string;
   /**
    * Moves on every change of the thread, so a window holding it reads it
    * again.
@@ -13385,6 +13503,11 @@ export interface InputQueue {
    */
   stalled?: boolean;
   /**
+   * The operator stopped its agent's mission, so the line waits until the
+   * mission goes on.
+   */
+  halted?: boolean;
+  /**
    * What `모두 지우기` took, while `되돌리기` can bring it back.
    */
   cleared?: InputQueueCleared;
@@ -14356,6 +14479,12 @@ export interface Mission {
    * closed it yet (`미션 종료`).
    */
   end_asked: boolean;
+  /**
+   * The operator stopped the whole mission (`모두 멈추기`) and it has not
+   * gone on yet; absent for one that goes on. `status` stays `running`,
+   * which is what a phone from before the stop reads.
+   */
+  halt?: MissionHalt;
   /**
    * The letters to the Conductor the doorbell holds for something only
    * the operator can lift (`delivery::held::letters_held`), while the mission
@@ -15415,6 +15544,42 @@ export interface MissionAnswer {
    * and offers `지금 보내기` where pressing could help.
    */
   hold?: MissionAnswerHold;
+}
+/**
+ * A stopped mission as the screens and `hide mission show` draw it.
+ */
+export interface MissionHalt {
+  /**
+   * Names the stop: what `mission_go_on` answers.
+   */
+  key: number;
+  since_unix_ms: number;
+  stage: MissionHaltStage;
+  /**
+   * Why the words of the last press did not reach the Conductor.
+   */
+  failed?: MissionAnswerFailure;
+  /**
+   * The operator's words no turn took yet, which the box starts with.
+   */
+  unsent?: string;
+  /**
+   * The agents not at rest under the stop, each with why.
+   */
+  moving: MissionHaltMoving[];
+}
+/**
+ * One agent of a stopped mission that is not at rest.
+ */
+export interface MissionHaltMoving {
+  agent_id: string;
+  name: string;
+  pane_id: string;
+  /**
+   * The mission's Conductor, which the screens name so.
+   */
+  conductor: boolean;
+  why: MissionHaltMovingWhy;
 }
 /**
  * The letters and notices waiting for one recipient that only the
@@ -16502,17 +16667,13 @@ export interface PairView {
 }
 /**
  * The operator's turn: the pane's own approval, answer, block or stop, or a
- * raised descendant's ask. It stays until it is answered; reading the pane
- * only marks it read.
+ * raised descendant's ask. It stays until it is answered or put away;
+ * reading the pane changes nothing of it.
  */
 export interface PaneBand {
   kind: PaneBandKind;
   reason: string | null;
   since_unix_ms: number | null;
-  /**
-   * The operator has had the pane focused since the ask arrived.
-   */
-  read: boolean;
   /**
    * The pane the band opens: the raised descendant, or for a draft the
    * parent holding it.

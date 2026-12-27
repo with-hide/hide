@@ -31,7 +31,6 @@ pub mod current;
 mod device;
 pub mod holders;
 mod hooks;
-pub mod https;
 pub mod layout;
 pub mod legacy;
 mod local;
@@ -120,6 +119,11 @@ impl ComponentId {
         Self::CodexHook,
         Self::CoordinationRetirement,
     ];
+
+    /// Whether the part is an agent's hook entries.
+    pub const fn is_hook(self) -> bool {
+        matches!(self, Self::ClaudeCodeHook | Self::CodexHook)
+    }
 
     /// The stable name the wire and the record carry.
     pub fn code(self) -> &'static str {

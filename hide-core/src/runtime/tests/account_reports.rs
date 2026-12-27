@@ -67,6 +67,7 @@ fn started(runtime: &mut Runtime, pane: &str, session: &str, folder: Option<&str
         refused: None,
         asked: None,
         background: None,
+        tells_cover: None,
     };
     runtime
         .ingest_hook_status(crate::node::TEST_NODE, pane, &report)
@@ -114,6 +115,46 @@ fn an_alias_typed_in_a_pane_is_read_in_the_profile_account_it_sets() {
         }),
         "a wake starts it in the same account"
     );
+}
+
+/// A copy with a folder of its own typed in a pane sets no variable, since
+/// that folder is where its program works by itself: the pane is read there
+/// and not in the copied agent's default account, and a wake starts the copy
+/// in it again. The copied agent typed beside it stays in its default.
+#[test]
+fn a_copy_typed_in_a_pane_is_read_in_its_own_folder_with_no_variable_set() {
+    use hide_agent_adapter::definition::{Catalog, UserFile};
+    let _tables = crate::test_tables::own();
+    hide_agent_adapter::replace_copies(
+        &Catalog::read(vec![UserFile::Text {
+            name: "mine.toml".to_owned(),
+            text: "schema = 1\nid = \"mine\"\nname = \"Mine\"\nbased_on = \"claude-code\"\nexecutables = [\"mine\"]\nhome = \"~/.mine\"\n".to_owned(),
+        }])
+        .definitions,
+    );
+    let own = ProfileSnapshot {
+        kind: "mine".to_owned(),
+        ..profile("file-mine", "Mine", "/home/me/.mine")
+    };
+    let mut runtime = listed(vec![own]);
+    let mut typed = row("p1");
+    typed.agent_kind = "mine".to_owned();
+    runtime.snapshot.navigator.agents = vec![typed.clone(), row("p2")];
+    started(&mut runtime, "p1", "s-1", None);
+    started(&mut runtime, "p2", "s-2", None);
+
+    assert_eq!(
+        runtime.pane_account("p1", "mine", None, None),
+        AccountKey::Folder("/home/me/.mine".to_owned())
+    );
+    assert_eq!(
+        runtime.launch_profile_of(&typed).map(|profile| profile.id),
+        Some(ProfileId::of_copy("mine"))
+    );
+    assert_eq!(account(&runtime, "p2"), AccountKey::Default);
+    let mut rows = [typed];
+    runtime.lay_profiles(&mut rows);
+    assert_eq!(rows[0].profile, None, "the row is named by the copy alone");
 }
 
 #[test]
@@ -342,6 +383,7 @@ fn a_wrapper_warning_follows_the_profiles_last_start() {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "p2", &status)

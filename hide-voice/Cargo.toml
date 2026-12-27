@@ -9,10 +9,10 @@ publish = false
 # C++ build of whisper.cpp stays in this one crate (docs/build/voice.md).
 
 [dependencies]
-# The stall-bounded HTTPS client the model download uses (`hide_kit::https`).
-hide-kit = { path = "../hide-kit" }
 # The account-private folder the model is kept in.
 hide-platform = { path = "../hide-platform" }
+# The stall-bounded HTTPS client the model download uses.
+hide-tls = { path = "../hide-tls" }
 # `atexit`, so the process's exit ends the engine before whisper.cpp's own
 # teardown (`engine::stop_at_exit`).
 libc = "=0.2.190"

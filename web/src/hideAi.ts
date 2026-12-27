@@ -3,35 +3,18 @@
 // first-run choice makes Hide AI use. The core decides who may be chosen
 // (`AiProvider.selectable`); this module only reads its answer, so the screen
 // never offers a change the core would refuse.
-import { profileCatalog, type ModelCatalog } from "./agentPicker";
+import { listsUnread, profileCatalog, type ModelCatalog } from "./agentPicker";
 import { listedProfiles } from "./agentProfiles";
 import type { AiProvider, BackgroundAi, Device, KitAgent, MachineAgentProfiles } from "./snapshot";
 
-/** A select cannot carry an empty value, so the default, `기본` (the agent asked with no `--model`) is this. */
-export const CLI_DEFAULT = "__cli_default__";
-
-/** The select value for a stored model: an empty one is the CLI's own default. */
-export function modelToValue(model: string): string {
-  return model === "" ? CLI_DEFAULT : model;
-}
-
-/** The model a select value stands for. */
-export function valueToModel(value: string): string {
-  return value === CLI_DEFAULT ? "" : value;
-}
-
 /**
- * The model menu of one agent: what the CLI listed, `기본` (its default) first where
- * the agent can be asked without a model, and the stored model even when the
- * list does not carry it (a failed refresh must never drop the current choice,
- * B36).
+ * The model menu of one agent: what the CLI listed, and the stored model even
+ * when the list does not carry it (a failed refresh must never drop the
+ * current choice, B36). An empty stored model names none: the agent is asked
+ * with no `--model` and runs its default, which the menu marks.
  */
 export function modelChoices(provider: AiProvider, current = provider.model): string[] {
-  const models = [...provider.models];
-  if (current !== "" && !models.includes(current)) models.unshift(current);
-  const choices = models.map(modelToValue);
-  if (provider.cli_default || current === "") choices.unshift(CLI_DEFAULT);
-  return choices;
+  return current !== "" && !provider.models.includes(current) ? [current, ...provider.models] : [...provider.models];
 }
 
 /** A model the screen cannot show is a failed refresh, not an unread list (`not_asked` and `not_observed` are the core's own waiting states). */
@@ -103,7 +86,7 @@ export function profileListsOf(devices: readonly Device[] | undefined): ProfileL
 /** The agent's own list on a row's machine, which a profile's failed read falls back to (B9). */
 function rowCatalog(row: AiProvider): ModelCatalog {
   if (row.models.length > 0) return { state: "ready", models: row.models, ...(row.model_labels ? { labels: row.model_labels } : {}) };
-  return row.state === "unread" ? { state: "loading" } : { state: "unavailable", reason: row.models_unavailable_reason };
+  return listsUnread(row) ? { state: "loading" } : { state: "unavailable", reason: row.models_unavailable_reason };
 }
 
 function builtIn(row: AiProvider): AiItem {
@@ -118,7 +101,7 @@ function builtIn(row: AiProvider): AiItem {
  */
 function profileItem(row: AiProvider, profile: string, lists: ProfileLists, missing = false): AiItem {
   const listed = missing ? undefined : lists(row.device_id ?? null)?.profiles.find((entry) => entry.id === profile && entry.kind === row.agent);
-  const quiet = { retry_at_ms: null, weekly: null, past_limit: false, message: null, selectable: false, models: [], model_labels: undefined, model_runs: undefined, models_fixed: false, models_unavailable_reason: null };
+  const quiet = { retry_at_ms: null, weekly: null, past_limit: false, message: null, selectable: false, models: [], model_labels: undefined, model_runs: undefined, cli_default_model: undefined, models_fixed: false, models_unavailable_reason: null };
   if (!listed) return { ...row, ...quiet, profile, profileName: null, missing, state: missing ? "profile_missing" : "unread" };
   const read = row.profile_models?.find((entry) => entry.profile === profile && entry.version === listed.version);
   const item = { ...row, ...quiet, profile, profileName: listed.name, missing: false };
@@ -132,6 +115,7 @@ function profileItem(row: AiProvider, profile: string, lists: ProfileLists, miss
     models: catalog.state === "ready" ? [...catalog.models] : [],
     model_labels: catalog.state === "ready" ? catalog.labels : undefined,
     model_runs: catalog.state === "ready" ? catalog.runs : undefined,
+    cli_default_model: catalog.state === "ready" ? catalog.runsDefault : undefined,
     models_fixed: read.models_fixed,
     models_unavailable_reason: read.models_unavailable_reason,
     weekly: read.weekly ?? null,
@@ -141,7 +125,12 @@ function profileItem(row: AiProvider, profile: string, lists: ProfileLists, miss
 
 /** Every item on every machine's row: each agent's built-in default first, then its profiles in the machine's order. */
 export function aiItems(ai: BackgroundAi, lists: ProfileLists): AiItem[] {
-  return ai.providers.flatMap((row) => [builtIn(row), ...(row.profile_models ?? []).map((entry) => profileItem(row, entry.profile, lists))]);
+  // A copy's own profile is read beside its base's for its start menu, and is no agent Hide AI asks.
+  const copied = (row: AiProvider, id: string) => {
+    const kind = lists(row.device_id ?? null)?.profiles.find((profile) => profile.id === id)?.kind;
+    return kind !== undefined && kind !== row.agent;
+  };
+  return ai.providers.flatMap((row) => [builtIn(row), ...(row.profile_models ?? []).filter((entry) => !copied(row, entry.profile)).map((entry) => profileItem(row, entry.profile, lists))]);
 }
 
 /** The order: Runs on (null before one is chosen), then the fallback list, each with the machine it runs on. */

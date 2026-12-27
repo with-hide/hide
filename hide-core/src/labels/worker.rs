@@ -2124,7 +2124,7 @@ impl LabelWorker {
         {
             return self.refuse_read(pane_id, "label_session_id_mismatch", now);
         }
-        let pi_name = pane.agent == hide_session::Agent::Pi;
+        let named_by_command = pane.agent.adapter().definition.title_command.is_some();
         let target = self.target.clone();
         let record = self
             .records
@@ -2315,14 +2315,14 @@ impl LabelWorker {
         // Migrate Pi names written by older readers before applying the next
         // name (including an explicit clear). Older remote helpers use that
         // same source-less custom slot, so their reads are demoted too.
-        if pi_name && let Some(name) = record.facts.custom_title.take() {
+        if named_by_command && let Some(name) = record.facts.custom_title.take() {
             record.facts.title = Some(name);
             changed = true;
         }
         changed |= record.facts.fold(
             ReadFacts {
                 events: &transcript.events,
-                title: if pi_name {
+                title: if named_by_command {
                     transcript
                         .title
                         .as_deref()
@@ -2330,7 +2330,7 @@ impl LabelWorker {
                 } else {
                     transcript.title.as_deref()
                 },
-                custom_title: if pi_name {
+                custom_title: if named_by_command {
                     None
                 } else {
                     transcript.custom_title.as_deref()
@@ -3196,12 +3196,13 @@ impl LabelWorker {
                     .rfind(|event| event.kind == LabelEventKind::Human)
             })
             .map_or(0, |event| event.at_unix_ms);
-        let goal_command = pane
-            .agent
-            .is_some_and(|agent| goal_command_agent(agent.as_str()))
-            && turn_events.iter().any(|event| {
-                event.kind == LabelEventKind::Human && operator(event) && goal_command(&event.text)
-            });
+        let goal_command = pane.agent.is_some_and(|agent| {
+            turn_events.iter().any(|event| {
+                event.kind == LabelEventKind::Human
+                    && operator(event)
+                    && crate::links::store::goal_command(agent.as_str(), &event.text).is_some()
+            })
+        });
         // The questions of the sessions a thread started that its reply was
         // handed are judged in the same turn end (D-12, B8): whether the
         // reply put each to the operator.
@@ -3945,19 +3946,6 @@ fn take_relayed(
     relayed
 }
 
-/// Whether the agent has a `/goal` command: Claude Code and Codex.
-fn goal_command_agent(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex")
-}
-
-/// Whether a message is the operator's `/goal` command, as the session
-/// reader writes it.
-fn goal_command(text: &str) -> bool {
-    text.trim_start()
-        .strip_prefix("/goal")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
 /// The requests one analysis summarizes (PRD session-record-goal-flow D-06,
 /// B6, B34): those the ledger says are owed, and those it has not recorded
 /// yet, oldest first, at most [`SUMMARY_BATCH`]; the turn's own request is
@@ -4101,11 +4089,8 @@ fn wake_loss_diagnostic(pane_id: &str, cause: hide_session::turns::WakeLoss) -> 
 fn provider(kind: Option<&str>) -> Option<Agent> {
     let agent = Agent::from_kind(kind?)?;
     // History readers survive retirement from active launch and hook support.
-    let adapter = agent.format().adapter();
-    adapter
-        .titles
-        .or(adapter.conversation)
-        .map(Agent::from_format)
+    let adapter = agent.adapter();
+    adapter.titles.or(adapter.conversation)
 }
 
 /// The worker's one reader thread: reads run one at a time, in the order

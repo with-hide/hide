@@ -103,6 +103,7 @@ const renderers: Renderers = {
     "Default": () => <Button>Create worktree</Button>,
     "Default Hover": () => <Button data-gallery-state="hover">Create worktree</Button>,
     "Default Focus": () => <Button data-gallery-state="focus">Create worktree</Button>,
+    "Default Press": () => <Button data-gallery-state="press">Create worktree</Button>,
     "Default Disabled": () => <Button disabled>Create worktree</Button>,
     "Pending": () => (
       <Button disabled>
@@ -112,14 +113,17 @@ const renderers: Renderers = {
     ),
     "Secondary": () => <Button variant="secondary">Cancel</Button>,
     "Secondary Hover": () => <Button variant="secondary" data-gallery-state="hover">Cancel</Button>,
+    "Secondary Press": () => <Button variant="secondary" data-gallery-state="press">Cancel</Button>,
     "Outline": () => <Button variant="outline">Choose folder</Button>,
     "Ghost": () => <Button variant="ghost">Refresh</Button>,
     "Ghost Hover": () => <Button variant="ghost" data-gallery-state="hover">Refresh</Button>,
+    "Ghost Press": () => <Button variant="ghost" data-gallery-state="press">Refresh</Button>,
     "Destructive": () => <Button variant="destructive">Delete worktree</Button>,
     "Destructive Hover": () => <Button variant="destructive" data-gallery-state="hover">Delete worktree</Button>,
     "Link": () => <Button variant="link">Open log</Button>,
     "Text": () => <Button variant="text" size="inline" className="text-caption">Show 3 more</Button>,
     "Text Hover": () => <Button variant="text" size="inline" className="text-caption" data-gallery-state="hover">Show 3 more</Button>,
+    "Text Press": () => <Button variant="text" size="inline" className="text-caption" data-gallery-state="press">Show 3 more</Button>,
     "Text Link": () => <Button variant="text-link" size="inline" className="text-caption">Open the session</Button>,
     "Text Link Hover": () => <Button variant="text-link" size="inline" className="text-caption" data-gallery-state="hover">Open the session</Button>,
     "Practice": () => <Button variant="practice">Start</Button>,
@@ -169,6 +173,7 @@ const renderers: Renderers = {
   "Row Button": {
     "Default": () => <GalleryRowButton />,
     "Hover": () => <GalleryRowButton state="hover" />,
+    "Press": () => <GalleryRowButton state="press" />,
     "Focus": () => <GalleryRowButton state="focus" />,
     "Disabled": () => <GalleryRowButton disabled />,
     "Overlay": () => <GalleryOverlayRow />,
@@ -223,6 +228,7 @@ const renderers: Renderers = {
     "Extra Small": () => <GalleryToggle size="xs" />,
     "Swatch": () => <GallerySwatch />,
     "Chip": () => <GalleryChips />,
+    "Soft": () => <GallerySoftChips />,
     "Tint": () => <GalleryTintChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
@@ -304,6 +310,7 @@ const renderers: Renderers = {
   "Sheet": {
     "Right": () => <GallerySheet side="right" />,
     "Left": () => <GallerySheet side="left" />,
+    "Bottom": () => <GallerySheet side="bottom" />,
   },
   "Popover": {
     "Open": () => (
@@ -453,6 +460,20 @@ function GalleryChips() {
   );
 }
 
+/** The phone's agents at a finger's height, in one row that scrolls sideways, over a strip of the same height. */
+function GallerySoftChips() {
+  return (
+    <div className="flex w-(--size-picker-popover) flex-col gap-sm">
+      <ToggleGroup type="single" variant="soft" defaultValue="claude" aria-label="Agent" className="w-auto overflow-x-auto">
+        {["Claude", "Codex", "Grok", "Antigravity"].map((name) => <ToggleGroupItem key={name} value={name.toLowerCase()} variant="soft" size="touch">{name}</ToggleGroupItem>)}
+      </ToggleGroup>
+      <ToggleGroup type="single" defaultValue="high" aria-label="Effort" className="w-full">
+        {["low", "high", "max"].map((name) => <ToggleGroupItem key={name} value={name} size="touch" className="flex-1">{name}</ToggleGroupItem>)}
+      </ToggleGroup>
+    </div>
+  );
+}
+
 function GalleryTintChips() {
   return (
     <div className="flex flex-wrap items-center gap-md">
@@ -499,7 +520,7 @@ function GalleryRowAction({ state }: { state?: "hover" }) {
   );
 }
 
-function GalleryRowButton({ disabled, state }: { disabled?: boolean; state?: "hover" | "focus" }) {
+function GalleryRowButton({ disabled, state }: { disabled?: boolean; state?: "hover" | "focus" | "press" }) {
   return (
     <div className="w-(--size-settings-control-w)">
       <RowButton disabled={disabled} data-gallery-state={state}>
@@ -631,7 +652,7 @@ function GalleryAlert({ pending }: { pending?: boolean }) {
   );
 }
 
-function GallerySheet({ side }: { side: "right" | "left" }) {
+function GallerySheet({ side }: { side: "right" | "left" | "bottom" }) {
   return (
     <Sheet open modal={false}>
       <SheetContent side={side} onInteractOutside={(event) => event.preventDefault()}>

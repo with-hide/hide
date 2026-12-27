@@ -1,0 +1,9 @@
+ Tip: Open the model selector with ctrl+l, then use ctrl+f to toggle the highlighted favorite.
+ ↳ Want the full story on any tip? Ask about it: the give-me-tips skill has the tour.
+
+── • Working (3s • esc to interrupt) ───────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work • main • CH20.0% • $0.000+? • 1.1K/128K (0.8%) (auto)                               omo-model
+(😺 OmO Native by Q Kim) running
+

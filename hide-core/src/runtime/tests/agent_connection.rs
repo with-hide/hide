@@ -82,6 +82,7 @@ pub(super) fn hook_reported(
         refused: None,
         asked: None,
         background: None,
+        tells_cover: None,
     };
     runtime
         .ingest_hook_status(crate::node::TEST_NODE, pane, &report)
@@ -105,6 +106,7 @@ pub(super) fn diagnosis(claude: HookStatus, codex: HookStatus) -> hide_agent_hoo
             row(AgentRuntime::Codex, codex),
         ],
         last_report_failure: None,
+        versions: Default::default(),
         records_error: None,
     }
 }
@@ -1333,6 +1335,7 @@ fn a_waiting_hook_report_reaches_the_row_as_an_approval_until_the_turn_runs_agai
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1398,6 +1401,7 @@ fn a_hook_started_turn_dates_the_row_in_the_publish_that_shows_it_working() {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1469,6 +1473,7 @@ fn an_open_approval_outlives_the_main_turns_end_and_closes_with_its_call() {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1533,6 +1538,7 @@ fn an_approval_leaves_needs_you_once_the_screen_shows_its_dialog_answered() {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1580,9 +1586,10 @@ fn an_approval_leaves_needs_you_once_the_screen_shows_its_dialog_answered() {
     );
 }
 
-/// Codex's permission request names no call, so the turn itself waits; its
-/// dialog answered on the screen sets the turn going again before the call
-/// it allowed ends.
+/// Codex's permission request names no call, so the turn itself waits, from
+/// the dialog on its screen on: the request comes before its own reviewer,
+/// which may answer it with no dialog. The dialog answered on the screen sets
+/// the turn going again before the call it allowed ends.
 #[test]
 fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
     use hide_node_link::panes::HookTurn;
@@ -1609,6 +1616,7 @@ fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1629,7 +1637,7 @@ fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
     publish(&mut runtime, "working");
     report(&mut runtime, HookTurn::Waiting);
     publish(&mut runtime, "working");
-    assert_eq!(row(&runtime), ("approval".into(), "stopped".into()));
+    assert_eq!(row(&runtime), ("none".into(), "working".into()));
     publish(&mut runtime, "blocked");
     assert_eq!(row(&runtime), ("approval".into(), "stopped".into()));
     publish(&mut runtime, "working");
@@ -1640,7 +1648,7 @@ fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
     assert_eq!(row(&runtime), ("none".into(), "working".into()));
     // The next request waits again, until its own dialog is answered.
     report(&mut runtime, HookTurn::Waiting);
-    publish(&mut runtime, "working");
+    publish(&mut runtime, "blocked");
     assert_eq!(row(&runtime), ("approval".into(), "stopped".into()));
 }
 
@@ -1677,6 +1685,7 @@ fn a_wait_on_the_question_dialog_stays_a_question_until_its_call_ends() {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1753,6 +1762,7 @@ fn an_agent_started_again_in_its_pane_follows_its_hook_over_the_engine_s_earlier
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
@@ -1966,6 +1976,7 @@ fn turns_a_hook_reports_ask_for_one_read_of_each_open_pane() {
         refused: None,
         asked: None,
         background: None,
+        tells_cover: None,
     };
     let ingest = |runtime: &mut Runtime, pane: &str, turn| {
         runtime
@@ -2005,6 +2016,7 @@ fn turns_a_hook_reports_ask_for_one_read_of_each_open_pane() {
 fn a_hook_diagnosis_whose_records_folder_did_not_read_is_logged_once() {
     let mut runtime = runtime();
     let unreadable = hide_agent_hooks::Diagnosis {
+        versions: Default::default(),
         records_error: Some(
             "the hooks' records folder could not be read: \
              the hooks' state folder /nowhere does not exist"

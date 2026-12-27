@@ -142,6 +142,8 @@ pub(crate) struct StoredNode {
     #[serde(default)]
     criteria: Vec<Criterion>,
     #[serde(default)]
+    line_work: Vec<LineWork>,
+    #[serde(default)]
     steps: Vec<String>,
     #[serde(default)]
     brief: Option<String>,
@@ -311,6 +313,8 @@ pub(crate) struct StoredMission {
     handover: Option<Handover>,
     #[serde(default)]
     given_title: Option<String>,
+    #[serde(default)]
+    halt: Option<crate::mission_halt::Halt>,
 }
 
 /// A node written as the file holds it, borrowed from its plan and its run.
@@ -342,6 +346,8 @@ struct NodeOut<'a> {
     review: Option<&'a String>,
     #[serde(skip_serializing_if = "slice_empty")]
     criteria: &'a [Criterion],
+    #[serde(skip_serializing_if = "slice_empty")]
+    line_work: &'a [LineWork],
     #[serde(skip_serializing_if = "slice_empty")]
     steps: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -495,6 +501,8 @@ struct MissionOut<'a> {
     handover: Option<&'a Handover>,
     #[serde(skip_serializing_if = "Option::is_none")]
     given_title: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    halt: Option<&'a crate::mission_halt::Halt>,
 }
 
 impl<'a> NodeOut<'a> {
@@ -536,6 +544,7 @@ impl<'a> NodeOut<'a> {
             reported,
             review,
             criteria,
+            line_work,
             brief,
             wait_outcome,
             reopened,
@@ -589,6 +598,7 @@ impl<'a> NodeOut<'a> {
             change: change.as_ref(),
             review: review.as_ref(),
             criteria,
+            line_work,
             steps,
             brief: brief.as_ref(),
             wait_target: wait_target.as_ref(),
@@ -677,6 +687,7 @@ impl<'a> MissionOut<'a> {
             reopened_on,
             handover,
             given_title,
+            halt,
         } = mission;
         let Blueprint {
             title,
@@ -744,6 +755,7 @@ impl<'a> MissionOut<'a> {
             reopened_on: reopened_on.as_ref(),
             handover: handover.as_ref(),
             given_title: given_title.as_ref(),
+            halt: halt.as_ref(),
         }
     }
 }
@@ -785,6 +797,7 @@ impl StoredNode {
             reported: self.reported,
             review: self.review,
             criteria: self.criteria,
+            line_work: self.line_work,
             brief: self.brief,
             wait_outcome: self.wait_outcome,
             reopened: self.reopened,
@@ -865,6 +878,7 @@ impl From<StoredMission> for Mission {
             reopened_on: stored.reopened_on,
             handover: stored.handover,
             given_title: stored.given_title,
+            halt: stored.halt,
             blueprint: Blueprint {
                 title: stored.title,
                 scope: stored.scope,

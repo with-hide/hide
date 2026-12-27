@@ -1,6 +1,6 @@
 # Runners by system and the shards of each lane
 
-- Code: `scripts/ci-plan.py`, `.github/workflows/rust.yml`, `scripts/prepare-ignored-tests.sh`, `scripts/tests/test_e2e_shard.py`, `desktop/playwright.config.ts`, `hided/tests/it/wsl_device.rs`, `hide-vt/build.rs`
+- Code: `scripts/ci-plan.py`, `.github/workflows/rust.yml`, `scripts/prepare-ignored-tests.sh`, `scripts/tests/test_e2e_shard.py`, `desktop/playwright.config.ts`, `web/e2e/unit-sequencer.ts`, `hided/tests/it/wsl_device.rs`, `hide-vt/build.rs`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Where the macOS runners went
@@ -18,6 +18,7 @@ The organization runs 60 jobs at once and five of them on macOS, shared by every
 
 Such a pull request runs the macOS jobs its paths plan, as before: the macOS-only lanes `desktop-e2e` and `os-contract-macos` (`MACOS_ONLY_LANES`), and the macOS legs of `vt`, `holder-restart`, `omp-contract` and `package` (`MACOS_LEG_LANES`), which `pr.yml` adds through the plan's `macos` output.
 Every other pull request plans neither: the plan leaves the macOS-only lanes out, `verify` requires them skipped as it does any unplanned lane, and the others run their Linux and Windows legs.
+One lane takes a macOS and a Windows runner without such a path: `agent-journey-fake`, which runs the real CLI of each agent the pull request touches on all three systems ([VERIFICATION.md: The CI lanes](../VERIFICATION.md#the-ci-lanes)).
 A web shell change, a desktop change outside the files above, a crate change and a desktop e2e spec therefore start no macOS job.
 A plan that cannot list the changed paths, or meets a change that is not an add, modify or delete, runs the macOS jobs, since it cannot show they are not needed.
 Main's push run and the nightly's `verify` call plan every lane with every macOS leg; the nightly also runs the macOS web `@platform` tests, the remote mailbox lane on macOS and the performance lane, which no `pr.yml` run starts.
@@ -39,10 +40,11 @@ A pull request that wants its desktop specs run on macOS before it merges can ru
 The desktop `@platform` tests run on Windows in a pull request only when it changes a Windows path `windows desktop` proves ([Where the Windows runners went](#where-the-windows-runners-went)), and on Linux only in the nightly.
 
 The remote mailbox lane runs `hided/tests/it/device_own_engine.rs`, a device of the core's own engine (PRD engine-bundle-3-core-owns B35): it stages the built `hide-holder` (the lane restores the vt lane's Zig inputs for it) beside the shipped `hided`, starts a pane by the node link's pane requests, proves a caller in another pane by that pane's holder record, ends the link and its node, and checks the next link's node finds the pane with the same process and that no file of Herdr's reached the account.
+It runs `hided/tests/it/shared_process.rs` too, the daemon of this machine asked by a program of an agent's shared background process ([ADR 0009](../adr/0009-hided-websocket-boundary.md)); a device's node is asked the same in `device_own_engine.rs`.
 It also runs `hided/tests/it/bot_at_work.rs`, a Hide Bot at work under a daemon that idles, is killed, is stopped and starts again ([holder-lanes.md, A bot's room](holder-lanes.md#a-bots-room)).
 Its asker program waits for the test before it asks the node's pane socket, and the test releases it once the node's proof of the pane says it runs: the holder writes a pane's record as running after its program started, and a program that asks in between is refused as a pane the node does not know yet, once, with no retry (with-hide/hide-private#503).
 Each test's loopback `sshd` (`hided/tests/it/support/sshd.rs`) chooses its port by binding port 0 and letting it go, so another test's server can take the port before this one binds; the server is ready only when its own log says `Server listening on 127.0.0.1 port N.`, never when a connection to the port succeeds, because that reaches whichever server holds it, and a server that lost the bind (`Address already in use`) is started again on another port (with-hide/hide-private#210); a restart on the same port reads only the log lines its own server wrote, since the log is appended to, and names a port another server took while it was down.
-Locally: `bash scripts/verify-cargo.sh cli`, then `HIDE_TEST_HOLDER_BIN=$PWD/target/debug/hide-holder bash scripts/verify-cargo.sh nextest -p hided --test it -E 'test(/^(remote_delivery|node_contract|system_ssh|device_own_engine|bot_at_work|stress_gate_canary)::/) & !test(protocol24)' --run-ignored only`.
+Locally: `bash scripts/verify-cargo.sh cli`, then `HIDE_TEST_HOLDER_BIN=$PWD/target/debug/hide-holder bash scripts/verify-cargo.sh nextest -p hided --test it -E 'test(/^(remote_delivery|node_contract|system_ssh|device_own_engine|bot_at_work|shared_process|stress_gate_canary)::/) & !test(protocol24)' --run-ignored only`.
 
 ## Where the Windows runners went
 
@@ -82,7 +84,12 @@ The plan has no way for a pull request to ask for lanes by name, since every lan
   Between them they build every target of the workspace, which is the proof that it compiles for Windows.
 - `core tests` (two shards) and `other tests` (three) each wait for their own archive alone, so a slow build holds back its own tests and not the other's.
 - `prepared tests` runs the ignored tests that start panes in the built pane holder with its pinned ConPTY runtime, and the one that asks the runner's own OpenSSH, one at a time, with the holder and `hide` the archive holds; beside them it runs every `gh` and `glab` command line through the oldest releases Hide supports ([lanes.md](lanes.md#the-oldest-gh-hide-supports)).
-- `web unit` runs the web and desktop unit suites in two shards.
+- `web unit` runs the web and desktop unit suites in three shards, the desktop one in the first.
+  One runner can be two to three times slower than another: over seven runs on 2026-12-26 the first of two shards took 265 to 477 s of its step's 600, and run 51976029692 was stopped there with no test failing.
+  No one file is the cause: about half the time is tests and the rest is each file reading its modules and its page, so fewer files a shard is what shortens it.
+  `web/e2e/unit-sequencer.ts` deals them by size, the largest left to the shard with the least so far, because vitest's own dealing, equal numbers by the hash of the path, put the three slowest in one shard: it took 319 to 341 s and the others 167 to 242 (run 51985578657), against 146 to 271 for all nine dealt by size (run 51989201372).
+  A fourth worker on the four processors is no way out: on one runner it saved at most 5 % and ran 16 tests of one file into failure (run 51981468575).
+  The relay WebAssembly is built in a step of its own, since its 41 to 77 s are no part of the suite.
 
 Until 2026-12-23 one job built the tests and then ran 49 `nextest` calls in a row, each naming the tests that may run, so a new test ran on Linux alone unless its author also named it there: 1,671 of about 12,600 tests ran on Windows, in 25 minutes.
 All 1,671 run in the new layout, among 7,876, and none failed (run 51207341036).

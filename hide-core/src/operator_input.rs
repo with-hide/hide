@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use hide_node_link::terminal::{InputPermitError, TerminalNode, wait_for_input_permit};
 
-use crate::engine::{EngineError, EngineHandle, PromptBy};
+use crate::engine::{Clear, EngineError, EngineHandle, PromptBy};
 use crate::input_gate::PaneInputGate;
 
 /// The longest text one input carries, in bytes, under the node's 64 KiB
@@ -138,6 +138,16 @@ impl Attach {
         if paths.is_empty() {
             return Ok(text.to_owned());
         }
+        // The caller's answer names no cause, so the log keeps it.
+        let failed = |step: &str, message: String| {
+            crate::diagnostic!(serde_json::json!({
+                "kind": "operator_input.attachment_failed",
+                "request_id": request_id,
+                "step": step,
+                "message": message,
+            }));
+            "attachment_failed"
+        };
         let destinations = if self.on_device {
             let link = self
                 .staging
@@ -151,9 +161,9 @@ impl Attach {
                 paths,
                 &cancelled,
             )
-            .map_err(|_| "attachment_failed")?;
+            .map_err(|message| failed("read", message))?;
             crate::terminal_attachments::stage(link.as_ref(), request_id, &files, &cancelled)
-                .map_err(|_| "attachment_failed")?
+                .map_err(|message| failed("stage", message))?
         } else {
             paths.to_vec()
         };
@@ -177,8 +187,13 @@ pub enum Typed<'a> {
     /// permission or lands in a turn: a session bar's switch of model or
     /// effort, and the operator's words that waited for the agent's rest
     /// (PRD desk-queue D-14). Typed only while the composer holds nothing,
-    /// as [`Typed::Words`].
-    AtRest { text: &'a str, agent: &'a str },
+    /// as [`Typed::Words`]. `clear` looks last, right before the words, that
+    /// no mission the operator stopped holds the agent.
+    AtRest {
+        text: &'a str,
+        agent: &'a str,
+        clear: &'a dyn Fn() -> Result<Clear, &'static str>,
+    },
     /// Keys in order, each an engine key name (`down`, `enter`, `esc`) or
     /// one character typed as a key press, never pasted.
     Keys(&'a [&'a str]),
@@ -321,10 +336,11 @@ pub fn write(
                 .prompt_agent(raw_pane, text, PromptBy::Operator, STEP_TIMEOUT)
                 .map_err(|error| Unwritten::of(&error))
         }
-        Typed::AtRest { text, agent } => {
+        Typed::AtRest { text, agent, clear } => {
             left(&engine, raw_pane, agent)?;
+            let clear = clear().map_err(Unwritten::Unready)?;
             engine
-                .prompt_agent(raw_pane, text, PromptBy::Letter, STEP_TIMEOUT)
+                .prompt_agent(raw_pane, text, PromptBy::Letter(clear), STEP_TIMEOUT)
                 .map_err(|error| Unwritten::of(&error))
         }
         Typed::Keys(keys) => press(&engine, raw_pane, keys, None),
@@ -1125,6 +1141,7 @@ mod tests {
             Typed::AtRest {
                 text: "회원가입도 봐줘",
                 agent: "claude",
+                clear: &|| Ok(Clear::by_operator()),
             },
         ] {
             let held = showing(CLAUDE_TYPED);

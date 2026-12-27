@@ -251,6 +251,8 @@ pub enum PeerPath {
 pub enum PeerReason {
     /// This machine cannot reach the relay.
     RelayUnreachable,
+    /// The relay answered with a certificate this machine does not trust.
+    RelayCertificateUntrusted,
     /// The relay stopped relaying for the rest of the month (B34).
     RelayMonthlyLimit,
 }

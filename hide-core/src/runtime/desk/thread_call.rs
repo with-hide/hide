@@ -513,6 +513,9 @@ impl Runtime {
             }
             return Ok(sent);
         }
+        if send.known {
+            return Err("not_known");
+        }
         if let Some(thread) = send.thread
             && self
                 .desk
@@ -3479,6 +3482,61 @@ pub(super) mod tests {
         assert!(page["queued"].as_array().unwrap().is_empty());
     }
 
+    /// Mission-186: a phone that lost an answer asks whether its message was
+    /// taken (`DeskThreadSend::known`), to a bot's conversation, a new thread
+    /// or a reply. One that was answers its thread, a restart later too; one
+    /// that was not is `not_known`, and the question posts nothing, though
+    /// it carries words that a send would post.
+    #[test]
+    fn a_question_about_a_message_answers_by_its_key_and_never_posts() {
+        fn ask(runtime: &mut Runtime, mut send: Value, text: &str) -> Result<Value, String> {
+            send["text"] = json!(text);
+            let mut send: crate::model::DeskThreadSend =
+                serde_json::from_value(send).expect("a send");
+            send.known = true;
+            let known = crate::model::DeskThreadCall::Send(send);
+            let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&known));
+            let answer =
+                runtime.desk_thread_call(known, crate::product_analytics::ActiveSurface::Phone);
+            runtime.desk_thread_end_call(loaded);
+            answer.map(|(value, ..)| value["thread"].clone())
+        }
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let talk = json!({"source": "conversation", "intent": "talk"});
+        let post = json!({"bot": "hide", "start": "new", "intent": "post"});
+        let reply = json!({"thread": 1, "intent": "reply"});
+        for text in ["", "네"] {
+            for send in [&talk, &post, &reply] {
+                let answer = ask(&mut runtime, send.clone(), text);
+                assert!(answer.is_err(), "{send}: {answer:?}");
+            }
+            assert!(rows(&runtime).is_empty(), "a question makes no thread");
+        }
+        assert_eq!(
+            ask(&mut runtime, talk.clone(), "네"),
+            Err("not_known".into())
+        );
+        let sends = [(&talk, "첫 말"), (&post, "새 글"), (&reply, "답글")];
+        let threads = sends.map(|(send, text)| {
+            let mut sent = send.clone();
+            sent["text"] = json!(text);
+            call(&mut runtime, json!({ "send": sent })).unwrap()["thread"].clone()
+        });
+        let held = |runtime: &mut Runtime| {
+            threads
+                .each_ref()
+                .map(|thread| call(runtime, json!({"read": {"thread": thread}})).unwrap())
+        };
+        let before = held(&mut runtime);
+        for ((send, _), thread) in sends.iter().zip(&threads) {
+            assert_eq!(ask(&mut runtime, (*send).clone(), "네"), Ok(thread.clone()));
+        }
+        let other = json!({"thread": 1, "intent": "other"});
+        assert_eq!(ask(&mut runtime, other, "네"), Err("not_known".into()));
+        assert_eq!(held(&mut runtime), before, "nothing was posted");
+    }
+
     /// Mission-163, W11, W6, W12, G4: another agent picked while a turn
     /// runs moves nothing until that turn ended and the new agent's session
     /// opened; the message that waited goes once, to the new agent, with
@@ -3619,13 +3677,52 @@ pub(super) mod tests {
         );
     }
 
+    /// Mission-186 c1: a message that comes while this machine, its Hide
+    /// just started, still looks for its agents is taken, in a thread and in
+    /// the bot's conversation; it waits and goes once its agent is found.
+    #[test]
+    fn a_message_before_the_agents_are_first_checked_waits_and_goes_once() {
+        use crate::model::DeskAgentState;
+        for send in [
+            json!({"thread": 1, "text": "second", "intent": "i-2"}),
+            json!({"source": "conversation", "text": "second", "intent": "i-2"}),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            call(&mut runtime, json!({"send": {"text": "first"}})).unwrap();
+            let first = sent(&received);
+            opened(&mut runtime, AdapterId::CLAUDE);
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: first.tag,
+                outcome: TurnOutcome::Done,
+            });
+            let is = |runtime: &mut Runtime, state| {
+                runtime.desk_report(Report::Availability(vec![(AdapterId::CLAUDE, state, None)]));
+            };
+            is(&mut runtime, DeskAgentState::Checking);
+            let answered = call(&mut runtime, json!({"send": send.clone()}));
+            assert!(answered.is_ok(), "{send}: {answered:?}");
+            let goes = |received: &Receiver<Order>| -> Vec<String> {
+                received
+                    .try_iter()
+                    .filter_map(|order| match order {
+                        Order::Seat(_, SeatOrder::Send(prompt)) => Some(prompt.text),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(goes(&received), Vec::<String>::new(), "{send}");
+            is(&mut runtime, DeskAgentState::Ready);
+            assert_eq!(goes(&received), ["second"], "{send}");
+        }
+    }
+
     /// Mission-163, review S4: a message with files, checked before its
     /// files are kept, is admitted on the agent the next turn runs on: the
-    /// thread's own agent not taking messages yet does not refuse a send to the
+    /// thread's own agent refusing its profile does not refuse a send to the
     /// ready agent chosen for it, and it is refused while none is chosen.
     #[test]
     fn a_message_with_files_is_admitted_on_the_agent_chosen_for_the_next_turn() {
-        use crate::model::DeskAgentState;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
@@ -3635,16 +3732,14 @@ pub(super) mod tests {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
-        // Claude Code is not looked at yet on this machine.
-        runtime
-            .desk
-            .agents
-            .insert(AdapterId::CLAUDE, (DeskAgentState::Checking, None));
+        // The profile its thread runs in is gone from this machine.
+        super::super::profiles::tests::listed(&mut runtime, Vec::new());
+        runtime.desk.threads.line_mut(1).unwrap().profile = Some("p-gone".into());
         let staged =
             json!({"send": {"thread": 1, "text": "see the file", "staged": 1, "check": true}});
         assert_eq!(
             call(&mut runtime, staged.clone()),
-            Err("agent_not_ready".into())
+            Err("profile_gone".into())
         );
         assert!(event(
             &mut runtime,

@@ -19,6 +19,7 @@ use serde::Deserialize;
 
 pub(crate) mod card;
 mod commits;
+mod file;
 pub(crate) mod host;
 pub(crate) mod runs;
 

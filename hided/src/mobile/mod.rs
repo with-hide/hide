@@ -28,6 +28,7 @@ mod bots;
 pub mod calls;
 pub mod command;
 pub mod conversation;
+pub mod dictation;
 pub mod direct;
 pub mod html_look;
 pub mod look_budget;
@@ -87,8 +88,10 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// once Tailscale is ready and to notice what changed under it; otherwise to
 /// finish a removal that failed.
 const BACKGROUND_INTERVAL: Duration = Duration::from_secs(60);
-/// How many input request ids per phone are remembered to refuse a repeat.
-const REMEMBERED_INPUTS: usize = 64;
+/// How many input request ids per phone are remembered to refuse a repeat: a
+/// day of keys and replies, so the memory's name ([`Mobile::input_memory`])
+/// seldom changes under a phone that comes back.
+const REMEMBERED_INPUTS: usize = 256;
 /// Live connections one phone may hold; a newer one closes the oldest.
 const CONNECTIONS_PER_PHONE: usize = 2;
 
@@ -336,7 +339,7 @@ struct Inner {
     /// ([`Mobile::follower_active`]).
     alone_since: Option<std::time::Instant>,
     /// Input request ids each phone sent, and how each ended (PRD B27).
-    inputs: HashMap<String, VecDeque<(String, InputState)>>,
+    inputs: HashMap<String, Inputs>,
     /// Whether a pass is owed for a change no pass has read yet.
     reconcile_owed: PassOwed,
     /// The last code a phone paired with, by its `command::code_id`, and
@@ -460,6 +463,14 @@ pub enum InputState {
     /// The engine did not answer in time: it may or may not have landed, so a
     /// repeat of this id is never written again.
     Uncertain,
+}
+
+/// The input request ids one phone sent, the newest last, and how many it has
+/// ever claimed here.
+#[derive(Default)]
+struct Inputs {
+    seen: VecDeque<(String, InputState)>,
+    claimed: usize,
 }
 
 /// What a phone's input request id allows.
@@ -619,6 +630,9 @@ pub struct Config {
     /// The store a phone's attached files are uploaded into: the desktop's
     /// uploads' own, with its caps, eviction and release (`uploads.rs`).
     pub attachments: Arc<crate::attachments::Attachments>,
+    /// The engine this computer's windows dictate with, which a phone's
+    /// sound goes to too (`dictation.rs`).
+    pub voice: Arc<crate::voice::Dictation>,
     /// The desktop windows' keyed Hide Bot sends, which a phone's send with
     /// files runs under too (`desk_thread_call::phone_send`), so the same
     /// post is made once whichever screen sent it.
@@ -659,6 +673,9 @@ impl KeysLost {
 pub struct Mobile {
     config: Config,
     inner: Mutex<Inner>,
+    /// Names this process's memory of the phones' input request ids, which
+    /// begins empty with it; none where the system gave no random bytes.
+    input_memory: Option<String>,
     /// One pass of the direct door at a time, so two changes or two startup
     /// passes converge on one serve entry (`Inner::reconcile_owed` keeps the
     /// second from running at all when the first has read what it was asked
@@ -694,6 +711,8 @@ pub struct Mobile {
     /// What the Views took of this computer's day on the relay, every
     /// phone's together (`look_budget.rs`).
     look_budget: Arc<look_budget::LookBudget>,
+    /// The one read of a pull request's file under way (`looks::open_pr_file`).
+    pr_file_turn: Arc<tokio::sync::Semaphore>,
     /// This machine's missions and automations in 내 차례, read in full for
     /// the notifier, past the caps of the phone's frames.
     own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
@@ -836,6 +855,7 @@ impl Mobile {
                 paired_notices: VecDeque::new(),
                 machines: Vec::new(),
             }),
+            input_memory: crate::attachments::random_id(),
             config,
             reconcile_lock: tokio::sync::Mutex::new(()),
             door: direct::Door::default(),
@@ -850,6 +870,7 @@ impl Mobile {
             notices: watch::channel(Arc::new(PhoneNotices::default())).0,
             usage: watch::channel(Arc::new(PhoneUsage::default())).0,
             look_budget: Arc::new(look_budget),
+            pr_file_turn: Arc::new(tokio::sync::Semaphore::new(1)),
             own_asks: watch::channel(Arc::default()).0,
             own_work: watch::channel(hide_core::peer_work::OwnWork::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
@@ -1394,6 +1415,10 @@ impl Mobile {
 
     pub fn subscribe_usage(&self) -> watch::Receiver<Arc<PhoneUsage>> {
         self.usage.subscribe()
+    }
+
+    pub fn pr_file_turn(&self) -> &Arc<tokio::sync::Semaphore> {
+        &self.pr_file_turn
     }
 
     pub fn look_budget(&self) -> &Arc<look_budget::LookBudget> {
@@ -2292,8 +2317,15 @@ impl Mobile {
 
     /// One `start_agent` frame: refused before anything is dispatched when
     /// the phone is no longer admitted, else started through the core and
-    /// answered once the core says how it went (PRD D-24, D-25).
-    pub async fn start_agent(&self, phone_id: &str, message: &Value) -> Value {
+    /// answered once the core says how it went (PRD D-24, D-25). Its files
+    /// are committed as the start leaves for the core, so a repeat of its id
+    /// commits none, and a start refused here leaves them for the next one.
+    pub async fn start_agent(
+        self: &Arc<Self>,
+        connection: u64,
+        phone_id: &str,
+        message: &Value,
+    ) -> Value {
         let refused = |reason: &str| json!({"type": "start_result", "request_id": message.get("request_id"), "ok": false, "reason": reason});
         let Some(request_id) = message
             .get("request_id")
@@ -2313,14 +2345,21 @@ impl Mobile {
         else {
             return refused("invalid_request");
         };
-        let model = match message.get("model") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(model)) => Some(model.as_str()),
-            Some(_) => return refused("invalid_request"),
+        let (Ok(model), Ok(effort)) = (
+            start::chosen(message, "model"),
+            start::chosen(message, "effort"),
+        ) else {
+            return refused("invalid_request");
+        };
+        let stages = match phone::stages_of(message) {
+            Ok(stages) => stages,
+            Err(reason) => return refused(reason),
         };
         let catalog = Arc::clone(&self.catalog.borrow());
-        let core = Arc::clone(&self.config.core);
-        self.starts
+        let mobile = Arc::clone(self);
+        let named = stages.clone();
+        let answer = self
+            .starts
             .start(
                 phone_id,
                 start::Request {
@@ -2329,20 +2368,42 @@ impl Mobile {
                     target,
                     kind,
                     model,
+                    effort,
+                    stages: &stages,
                 },
                 &catalog,
                 self.answers.subscribe(),
                 start::ANSWER_LIMIT,
-                move |event| core.dispatch(event),
+                move |mut event| {
+                    let start = &event["payload"];
+                    let words = phone::attached_words(
+                        &mobile,
+                        connection,
+                        start["device_id"]
+                            .as_str()
+                            .unwrap_or(mobile.node().as_str()),
+                        start["prompt"].as_str().unwrap_or_default(),
+                        &named,
+                    )?;
+                    event["payload"]["prompt"] = json!(words);
+                    mobile.dispatch_start(&event)
+                },
             )
-            .await
+            .await;
+        // Files sent from the phone, counted as a reply's are.
+        if answer["ok"] == true && !stages.is_empty() {
+            self.config
+                .core
+                .note_feature_used(hide_core::product_analytics::Feature::PhoneAttachments);
+        }
+        answer
     }
 
     /// One `delegate_pr` frame (PRD mobile-companion-ui D-13, B44): the
     /// desktop PR card's hand-over for a listed pull request that a checkout
     /// holds, started through the same claim and answered the same way as a
     /// start from the sheet.
-    pub async fn delegate_pr(&self, phone_id: &str, message: &Value) -> Value {
+    pub async fn delegate_pr(self: &Arc<Self>, phone_id: &str, message: &Value) -> Value {
         let Some(request_id) = message
             .get("request_id")
             .and_then(Value::as_str)
@@ -2363,7 +2424,7 @@ impl Mobile {
                 "request": format!("delegate_pr:{reason}"),
             }));
         }
-        let core = Arc::clone(&self.config.core);
+        let mobile = Arc::clone(self);
         self.starts
             .start_event(
                 phone_id,
@@ -2371,9 +2432,22 @@ impl Mobile {
                 event,
                 self.answers.subscribe(),
                 start::ANSWER_LIMIT,
-                move |event| core.dispatch(event),
+                move |event| mobile.dispatch_start(&event),
             )
             .await
+    }
+
+    /// Hands a start's event to the core. Blocks on its owner thread.
+    fn dispatch_start(&self, event: &Value) -> Result<(), &'static str> {
+        self.config
+            .core
+            .dispatch(event.to_string().into_bytes())
+            .map_err(|message| {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "start.core_unavailable", "message": message,
+                }));
+                "unavailable"
+            })
     }
 
     /// The agent this connection has open, or none. An agent a phone has
@@ -2495,6 +2569,7 @@ impl Mobile {
         self.lock()
             .inputs
             .get(phone_id)?
+            .seen
             .iter()
             .find(|(id, _)| id == request_id)
             .map(|(_, state)| *state)
@@ -2504,22 +2579,40 @@ impl Mobile {
     /// repeat on this or another socket of the phone never writes it twice.
     pub fn reserve_input(&self, phone_id: &str, request_id: &str) -> Reservation {
         let mut inner = self.lock();
-        let seen = inner.inputs.entry(phone_id.to_owned()).or_default();
-        if let Some((_, state)) = seen.iter().find(|(id, _)| id == request_id) {
+        let inputs = inner.inputs.entry(phone_id.to_owned()).or_default();
+        if let Some((_, state)) = inputs.seen.iter().find(|(id, _)| id == request_id) {
             return Reservation::Seen(*state);
         }
-        if seen.len() >= REMEMBERED_INPUTS {
-            seen.pop_front();
+        if inputs.seen.len() >= REMEMBERED_INPUTS {
+            inputs.seen.pop_front();
         }
-        seen.push_back((request_id.to_owned(), InputState::InFlight));
+        inputs.claimed += 1;
+        inputs
+            .seen
+            .push_back((request_id.to_owned(), InputState::InFlight));
         Reservation::Write
+    }
+
+    /// The name of what is remembered of `phone_id`'s input request ids, said
+    /// in its hello (`inputs`): while it is the same, every id claimed since
+    /// it was said is still remembered, so an id unknown here was never
+    /// written. It changes with the process, which forgets them all, and once
+    /// in `REMEMBERED_INPUTS` claims, before an id claimed under it is let go.
+    pub fn input_memory(&self, phone_id: &str) -> Option<String> {
+        let claimed = self
+            .lock()
+            .inputs
+            .get(phone_id)
+            .map_or(0, |inputs| inputs.claimed);
+        let memory = self.input_memory.as_ref()?;
+        Some(format!("{memory}.{}", claimed / REMEMBERED_INPUTS))
     }
 
     /// Settles a reserved id; `None` forgets it (nothing was written, so the
     /// phone may send it again).
     pub fn settle_input(&self, phone_id: &str, request_id: &str, state: Option<InputState>) {
         let mut inner = self.lock();
-        let Some(seen) = inner.inputs.get_mut(phone_id) else {
+        let Some(Inputs { seen, .. }) = inner.inputs.get_mut(phone_id) else {
             return;
         };
         match state {
@@ -3006,6 +3099,11 @@ impl Mobile {
 
     pub fn attachments(&self) -> &crate::attachments::Attachments {
         &self.config.attachments
+    }
+
+    /// A phone connection's dictation, whose session ends with it.
+    pub fn dictation(&self) -> crate::voice::Connection {
+        self.config.voice.connection()
     }
 
     pub fn page_stills(&self) -> &crate::page_stills::PageStills {
@@ -3876,6 +3974,7 @@ pub(super) fn test_mobile_from(
         attachments: Arc::new(crate::attachments::Attachments::new(
             &directory.join("state"),
         )),
+        voice: crate::voice::Dictation::new(directory, None, Box::new(|| ())),
         desk_calls: Arc::default(),
         desk_talk: Arc::default(),
         page_stills: Arc::new(crate::page_stills::PageStills::new(

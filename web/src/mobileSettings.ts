@@ -99,7 +99,10 @@ export type PhoneProblemAction = "retry" | "update" | null;
  */
 export function phoneProblem(state: MobileState, t: TFunction<"translation">): { text: string; action: PhoneProblemAction } | null {
   const status = state.relay.state;
-  if (status === "retrying") return { text: t("mobileSetup.relay.retrying"), action: "retry" };
+  if (status === "retrying") {
+    const untrusted = state.relay.reason === "relay_certificate_untrusted";
+    return { text: t(untrusted ? "mobileSetup.relay.certificateUntrusted" : "mobileSetup.relay.retrying"), action: "retry" };
+  }
   if (status === "key_unavailable") return { text: t("mobileSetup.relay.keyUnavailable"), action: "retry" };
   if (status === "refused") {
     const outdated = state.relay.reason === "unsupported_version";

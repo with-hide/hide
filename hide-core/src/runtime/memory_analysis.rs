@@ -131,6 +131,8 @@ pub(super) struct MemoryWork {
     /// stays over its cap is logged once, when it crosses. One entry per
     /// Project the last pass walked, at most.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
+    /// What the last pass left of [`super::memory_verify::UnreadSessions`].
+    unread_words: super::memory_verify::UnreadSessions,
 }
 
 /// A Project's walk that found nothing to read, record or analyze: what its
@@ -207,6 +209,7 @@ struct PassOutcome {
     walks: HashMap<String, WalkMemo>,
     /// The agents each walked Project's session read was cut for.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
+    unread_words: super::memory_verify::UnreadSessions,
 }
 
 impl PassOutcome {
@@ -579,6 +582,7 @@ impl Runtime {
             failed_reads: work.failed_reads.clone(),
             walks: work.walks.clone(),
             cut_stores: work.cut_stores.clone(),
+            unread_words: work.unread_words.clone(),
             suggestions: self.suggestions_work.client.clone(),
         };
         let report_context = context.clone();
@@ -629,6 +633,7 @@ impl Runtime {
         work.failed_reads = outcome.failed_reads;
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
+        work.unread_words = outcome.unread_words;
         if outcome.wants_usage {
             work.usage_wanted_until_unix_ms = now_ms().saturating_add(USAGE_WANTED_MS);
         }
@@ -1014,6 +1019,7 @@ struct PassInput {
     walks: HashMap<String, WalkMemo>,
     /// The agents each Project's session read was cut for in the last pass.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
+    unread_words: super::memory_verify::UnreadSessions,
     /// Where the cards a session taught go as the operator's corrections
     /// (PRD hide-ai-suggestions B4, D-23: only a Project with Memory on has
     /// them).
@@ -1050,6 +1056,7 @@ fn bounded_event_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcome {
     let mut outcome = PassOutcome {
         failed_reads: input.failed_reads.clone(),
+        unread_words: input.unread_words.clone(),
         ..PassOutcome::default()
     };
     // No store yet: Memory was never turned on on this machine.
@@ -1509,6 +1516,9 @@ fn walk_project(
             "message": error.to_string(),
         })),
     }
+    if !hide_memory::own_folder(&input.database, std::path::Path::new(root)) {
+        drop_program_requests(input, node, store, project_id);
+    }
     // Memory walks and analyzes the sessions of agents the node holding them
     // reads for Memory, through their conversation reader: a JSONL file's
     // (Claude Code, Codex, Grok, Pi, omp, agy) by byte offset, each with the
@@ -1731,6 +1741,50 @@ fn walk_project(
     Ok(())
 }
 
+/// Takes the prompts of a session a program ran (`claude -p`, `codex exec`,
+/// another app through an agent's SDK) out of what the operator keeps asking
+/// for, by what the session record, beside the store, holds of each session. A
+/// session it does not hold or cannot tell stays. Hide Bot's own folders are
+/// left alone, where the operator's own turns run through the same programs.
+fn drop_program_requests(
+    input: &PassInput,
+    node: &NodeId,
+    store: &mut MemoryStore,
+    project_id: &str,
+) {
+    let Some(state) = input.database.parent() else {
+        return;
+    };
+    let failed = |message: String| {
+        crate::diagnostic!(json!({
+            "component": "memory", "kind": "repeats.program_check_failed",
+            "project_id": project_id, "message": message,
+        }));
+    };
+    let record = hide_kit::layout::links_store(state);
+    let record = match crate::links::store::LinkStore::open_read_only(&record) {
+        Ok(record) => record,
+        // No session was recorded yet.
+        Err(code) if code == "links_store_missing" => return,
+        Err(message) => return failed(message),
+    };
+    let programs = match record.sessions_by_program(&node.to_string()) {
+        Ok(programs) => programs,
+        Err(message) => return failed(message),
+    };
+    let dropped = store.drop_program_requests(project_id, |agent, id| {
+        programs.contains(&(agent.to_owned(), id.to_owned()))
+    });
+    match dropped {
+        Ok(0) => {}
+        Ok(rows) => crate::diagnostic!(json!({
+            "component": "memory", "kind": "repeats.program_dropped",
+            "project_id": project_id, "rows": rows,
+        })),
+        Err(error) => failed(error.to_string()),
+    }
+}
+
 /// The operator's own instruction files are this machine's.
 fn own_home<'a>(
     input: &'a PassInput,
@@ -1777,8 +1831,9 @@ fn walk_key(input: &PassInput, project_id: &str, sessions: &[ProjectSession]) ->
     ))
 }
 
-/// Re-verifies the Project's unverified cards and checks the ones about to
-/// be suggested (D-07, D-11), after its sessions were analyzed, under the
+/// Keeps the words behind the cards from before Memory kept them, which asks
+/// no model; then re-verifies the Project's unverified cards and checks the ones
+/// about to be suggested (D-07, D-11), after its sessions were analyzed, under the
 /// same call cap, router usage limit and provider-failure stop. Quiet: the
 /// Project never turns "analyzing" for it (D-13).
 #[allow(clippy::too_many_arguments)] // one Project's pass input, store, evidence facts and tallies
@@ -1796,6 +1851,20 @@ fn maintain_cards(
     maintenance_calls: &mut usize,
     report: &mut dyn FnMut(PassReport),
 ) {
+    if let Err(message) = super::memory_verify::keep_words(
+        store,
+        sessions_node,
+        project_id,
+        &input.cancel,
+        &mut outcome.unread_words,
+    ) {
+        crate::diagnostic!(json!({
+            "component": "memory",
+            "kind": "quotes.keep_failed",
+            "project_id": project_id,
+            "message": message,
+        }));
+    }
     let Some(router) = input.router.as_ref() else {
         return;
     };
@@ -3382,7 +3451,8 @@ fn comparison_text(group: &[Value]) -> String {
 /// outside the group is left out, and the operator's own words are the
 /// sources whose event is `human`, which the store needs to let a correction
 /// replace a card (D-14), each with a digest of its text, so the same words a
-/// forked session copied count once. Answers how many were left out.
+/// forked session copied count once, and the sentences of it the card comes
+/// from, which outlive the session file. Answers how many were left out.
 pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Value]) -> usize {
     let offsets = events
         .iter()
@@ -3405,15 +3475,19 @@ pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Val
             ))
         })
         .collect::<HashMap<_, _>>();
-    let words = events
-        .iter()
-        .filter_map(|event| {
-            Some((
-                event.get("offset")?.as_u64()?,
-                hide_memory::words_digest(event.get("text")?.as_str()?),
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    // A message past a group's bytes is several events at one offset, whose
+    // last part the digest has always been of; its words are the whole.
+    let mut words = HashMap::<u64, (&str, String)>::new();
+    for event in events {
+        if let (Some(offset), Some(text)) = (
+            event.get("offset").and_then(Value::as_u64),
+            event.get("text").and_then(Value::as_str),
+        ) {
+            let said = words.entry(offset).or_default();
+            said.0 = text;
+            said.1.push_str(text);
+        }
+    }
     let before = candidates.len();
     candidates.retain(|candidate| {
         candidate
@@ -3436,7 +3510,14 @@ pub(super) fn validate_candidates(candidates: &mut Vec<Candidate>, events: &[Val
         candidate.source_words = candidate
             .human_offsets
             .iter()
-            .filter_map(|offset| Some((*offset, words.get(offset)?.clone())))
+            .filter_map(|offset| {
+                let (last, whole) = words.get(offset)?;
+                let words = hide_memory::SourceWords {
+                    digest: hide_memory::words_digest(last),
+                    quote: Some(hide_memory::quote(whole, &candidate.title, &candidate.text)),
+                };
+                Some((*offset, words))
+            })
             .collect();
     }
     before - candidates.len()
@@ -3743,6 +3824,12 @@ mod tests {
         /// it whose first line is the operator's rule and whose second carries
         /// a prompt hook's signed receipt for that card.
         fn new() -> Self {
+            Self::with_state_in("")
+        }
+
+        /// The same with the state folder at `folder` of the fixture's own, so
+        /// the Project beside it is none of Hide's folders.
+        fn with_state_in(folder: &str) -> Self {
             // Keep learned words younger than the seed as real time passes.
             // Ten days also leaves room for the OMP fork's earlier history.
             let at = now_ms() - 10 * DAY_MS;
@@ -3759,7 +3846,9 @@ mod tests {
                 &root.to_string_lossy(),
             )
             .unwrap();
-            let database = hide_memory::database_path(temp.path());
+            let state = temp.path().join(folder);
+            std::fs::create_dir_all(&state).unwrap();
+            let database = hide_memory::database_path(&state);
             let mut store = MemoryStore::open(&database).unwrap();
             store
                 .ensure_project(&identity.id, &identity.root, crate::node::TEST_NODE)
@@ -3788,7 +3877,14 @@ mod tests {
                         source_offsets: vec![1],
                         human_offsets: vec![1],
                         source_times: Default::default(),
-                        source_words: Default::default(),
+                        source_words: [(
+                            1,
+                            hide_memory::SourceWords {
+                                digest: hide_memory::words_digest("Keep the hook fast"),
+                                quote: Some("Keep the hook fast".to_owned()),
+                            },
+                        )]
+                        .into(),
                         cited_paths: Vec::new(),
                         relation: CandidateRelation::New,
                     }],
@@ -3961,6 +4057,7 @@ mod tests {
                 failed_reads: self.failed_reads.borrow().clone(),
                 walks: self.walks.borrow().clone(),
                 cut_stores: HashMap::new(),
+                unread_words: Default::default(),
                 suggestions: None,
             };
             let mut reports = Vec::new();
@@ -4021,6 +4118,7 @@ mod tests {
                 failed_reads: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
+                unread_words: Default::default(),
                 suggestions: None,
             };
             let mut store = self.store();
@@ -5780,6 +5878,7 @@ mod tests {
             failed_reads: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
+            unread_words: Default::default(),
             suggestions: None,
         };
         let outcome = run_pass(&input, &mut |report| {
@@ -6101,6 +6200,7 @@ mod tests {
             failed_reads: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
+            unread_words: Default::default(),
             suggestions: None,
         };
         let tasks = || {
@@ -6226,6 +6326,7 @@ mod tests {
                 failed_reads: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
+                unread_words: Default::default(),
                 suggestions: None,
             };
             let tasks = || {
@@ -6372,6 +6473,7 @@ mod tests {
             failed_reads: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
+            unread_words: Default::default(),
             suggestions: None,
         };
         let tasks = || {
@@ -6563,7 +6665,7 @@ mod tests {
             source_offsets: vec![1],
             human_offsets: vec![1],
             source_times: [(1, 10)].into(),
-            source_words: [(1, hide_memory::words_digest("한국어로 답해"))].into(),
+            source_words: [(1, hide_memory::words_digest("한국어로 답해").into())].into(),
             cited_paths: Vec::new(),
             relation,
         };
@@ -6589,7 +6691,7 @@ mod tests {
                     source_offsets: vec![4],
                     human_offsets: vec![4],
                     source_times: [(4, 20)].into(),
-                    source_words: [(4, "again".to_owned())].into(),
+                    source_words: [(4, "again".to_owned().into())].into(),
                     ..candidate(CandidateRelation::Same {
                         target_id: card.id.clone(),
                     })
@@ -6663,7 +6765,7 @@ mod tests {
                     source_offsets: vec![7],
                     human_offsets: vec![7],
                     source_times: [(7, 30)].into(),
-                    source_words: [(7, "nextest".to_owned())].into(),
+                    source_words: [(7, "nextest".to_owned().into())].into(),
                     ..candidate(CandidateRelation::New)
                 }],
                 &options,
@@ -7110,6 +7212,73 @@ mod tests {
         );
     }
 
+    /// A scheduled `claude -p` in the Project is no one asking again.
+    #[test]
+    fn a_pass_drops_what_a_program_asked_for_and_keeps_what_was_typed() {
+        let fixture = Fixture::with_state_in("state");
+        let state = fixture.database.parent().unwrap();
+        let path = hide_kit::layout::links_store(state);
+        drop(crate::links::store::LinkStore::open(&path).unwrap());
+        let record = rusqlite::Connection::open(&path).unwrap();
+        for (id, interactive) in [
+            ("script", Some(false)),
+            ("typed", Some(true)),
+            ("untold", None),
+        ] {
+            record
+                .execute(
+                    "INSERT INTO sessions(device,agent,id,interactive) VALUES(?1,'claude',?2,?3)",
+                    rusqlite::params![crate::node::TEST_NODE, id, interactive],
+                )
+                .unwrap();
+        }
+        let mut store = fixture.store();
+        for session in ["script", "typed", "untold", "unrecorded"] {
+            store
+                .apply_candidates_with(
+                    &AnalysisBatch {
+                        id: session.to_owned(),
+                        project_id: fixture.project_id.clone(),
+                        provider: "claude".to_owned(),
+                        analysis_provider: "claude".to_owned(),
+                        session_id: session.to_owned(),
+                        content_hash: session.to_owned(),
+                        created_at_unix_ms: fixture.at,
+                    },
+                    &[],
+                    &hide_memory::ApplyOptions {
+                        repeats: vec![hide_memory::RepeatRequest {
+                            meaning: "초록이면 머지".to_owned(),
+                            scope: hide_memory::RepeatScope::Project,
+                            procedure: false,
+                            target_id: None,
+                            line: "초록이면 머지한다.".to_owned(),
+                            sources: vec![(1, fixture.at, Some(session.to_owned()))],
+                        }],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        drop(store);
+
+        fixture.pass(false, false);
+
+        let left = fixture
+            .store()
+            .repeat_sources(&fixture.project_id)
+            .unwrap()
+            .into_iter()
+            .map(|source| source.session)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            left,
+            ["claude:typed", "claude:unrecorded", "claude:untold"]
+                .map(str::to_owned)
+                .into()
+        );
+    }
+
     #[test]
     fn the_operators_words_and_their_times_come_from_the_sent_events_and_an_unsent_offset_is_left_out()
      {
@@ -7147,6 +7316,23 @@ mod tests {
         assert!(checked[1].human_offsets.is_empty());
         assert_eq!(checked[0].source_times, [(1, 10)].into());
         assert_eq!(checked[1].source_times, [(2, 20)].into());
+        // The operator's words go with the card, an agent's never do.
+        assert_eq!(
+            checked[0].source_words[&1].quote.as_deref(),
+            Some("Use yarn now")
+        );
+        assert!(checked[1].source_words.is_empty());
+
+        // A long message is sent in parts at one offset; the card's sentence
+        // is found in whichever part holds it.
+        let parts = [
+            json!({"offset": 1, "kind": "human", "at_unix_ms": 10, "text": format!("Use yarn from now on.\n{}", "Read the build log. ".repeat(20))}),
+            json!({"offset": 1, "kind": "human", "at_unix_ms": 10, "text": "Read the build log. ".repeat(20)}),
+        ];
+        let mut long = vec![candidate(1)];
+        validate_candidates(&mut long, &parts);
+        let quote = long[0].source_words[&1].quote.as_deref().unwrap();
+        assert!(quote.contains("Use yarn from now on."), "{quote}");
         assert_eq!(checked.len(), 2);
     }
 
@@ -7190,7 +7376,7 @@ mod tests {
                         source_offsets: vec![1],
                         human_offsets: vec![1],
                         source_times: [(1, forked_at)].into(),
-                        source_words: [(1, hide_memory::words_digest(&words))].into(),
+                        source_words: [(1, hide_memory::words_digest(&words).into())].into(),
                         cited_paths: Vec::new(),
                         relation,
                     }],
@@ -7395,7 +7581,8 @@ mod tests {
                     source_offsets: vec![1],
                     human_offsets: vec![1],
                     source_times: [(1, rival_at)].into(),
-                    source_words: [(1, hide_memory::words_digest("Keep commits small"))].into(),
+                    source_words: [(1, hide_memory::words_digest("Keep commits small").into())]
+                        .into(),
                     cited_paths: Vec::new(),
                     relation: CandidateRelation::New,
                 }],

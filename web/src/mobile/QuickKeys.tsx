@@ -61,7 +61,7 @@ export function QuickKeys({ disabled }: { disabled: boolean }) {
   if (!takesMore) {
     return (
       <div className="grid grid-cols-5 gap-sm" role="group" aria-label={t("mobile.quickKeys")}>
-        {FIRST_KEYS.map((name) => <Button key={name} variant="secondary" aria-label={keyName(name, t)} disabled={off} data-phone-key={name} className="h-(--size-touch-target) min-w-0 touch-manipulation rounded-md px-xs font-mono text-body font-normal active:fill-hovered" onClick={() => sendKey(name)}>{keyLabel(name)}</Button>)}
+        {FIRST_KEYS.map((name) => <Button key={name} variant="secondary" aria-label={keyName(name, t)} disabled={off} data-phone-key={name} className="h-(--size-touch-target) min-w-0 touch-manipulation rounded-md px-xs font-mono text-body font-normal" onClick={() => sendKey(name)}>{keyLabel(name)}</Button>)}
       </div>
     );
   }

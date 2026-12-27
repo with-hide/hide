@@ -19,6 +19,8 @@ publish = false
 futures-util = "=0.3.34"
 hide-peer = { path = "../hide-peer" }
 hide-peer-protocol = { path = "../hide-peer-protocol" }
+# Whose certificates the relay's connection accepts.
+hide-tls = { path = "../hide-tls" }
 iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
 iroh-mdns-address-lookup = "=0.6.1"
 noq = { version = "=1.5.0", default-features = false }
@@ -29,5 +31,8 @@ tokio = { version = "=1.53.2", features = ["io-util", "macros", "rt", "sync", "t
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+# The TLS of the relay host a test stands in for.
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.4", default-features = false, features = ["ring", "tls12"] }
 tempfile = "=3.27.0"
 tokio = { version = "=1.53.2", features = ["net", "rt-multi-thread"] }

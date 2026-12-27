@@ -955,6 +955,16 @@ fn a_powershell_call_is_judged_as_powershell_reads_it() {
     for command in [r"Get-Content .\.env.example", r"Get-Content .\a.txt", "ls"] {
         assert_eq!(powershell(repo, command), None, "{command}");
     }
+    // Pi's own `powershell` tool, as it hands a call to its extension on
+    // Windows (1.9.1, 2026-12-27): the same command by its `bash` is POSIX.
+    let pi = |tool: &str, command: &str| {
+        let call = serde_json::json!({ "command": command });
+        let action = payload::action(HookDialect::Pi, tool, &call).unwrap();
+        refused(fixture.decide_in(repo, action, Some(false)))
+    };
+    let writes = r"Set-Content .\.env KEY=x";
+    assert_eq!(pi("powershell", writes), Some(Rule::Files));
+    assert_eq!(pi("bash", writes), None);
     // Git Bash reads `.\.env` as `..env`, and `a.txt,.env` as one name,
     // files that are not there.
     assert_eq!(fixture.shell(repo, r"cat .\.env"), None);
@@ -1412,6 +1422,314 @@ fn the_scripts_tools_read_as_their_actions() {
         Some(posix("git push"))
     );
     assert_eq!(action("grep", serde_json::json!({"pattern": "x"})), None);
+    // omp 19.4.11 hands an `edit` of one file its path and an `edit` of more
+    // its list alone, its patch form the patch text, and `ast_edit` a list
+    // that may hold a pattern. A write Hide reads no file from is one all the
+    // same.
+    let omp = |tool: &str, args: serde_json::Value| payload::action(HookDialect::Omp, tool, &args);
+    let two = Some(Action::Write(vec!["a.txt".into(), ".env".into()]));
+    for (tool, args) in [
+        (
+            "edit",
+            serde_json::json!({"input": "", "paths": ["a.txt", ".env"]}),
+        ),
+        (
+            "edit",
+            serde_json::json!({"input": "*** Update File: a.txt\n*** Update File: .env"}),
+        ),
+    ] {
+        assert_eq!(omp(tool, args), two, "{tool}");
+    }
+    for (tool, args) in [
+        ("edit", serde_json::json!({"input": ""})),
+        ("ast_edit", serde_json::json!({"ops": []})),
+    ] {
+        assert_eq!(omp(tool, args), Some(Action::UnreadWrite), "{tool}");
+    }
+    // Its two tools that change files they do not name one by one, each by the
+    // places it looks in.
+    let places = |each: &[&str]| {
+        Some(Action::Rewrite(
+            each.iter().map(|place| (*place).to_owned()).collect(),
+        ))
+    };
+    assert_eq!(
+        omp(
+            "ast_edit",
+            serde_json::json!({"paths": ["src/**/*.ts", "lib"]})
+        ),
+        places(&["src/**/*.ts", "lib"])
+    );
+    for (args, expected) in [
+        (
+            serde_json::json!({"action": "rename", "file": "src/a.ts", "new_name": "b"}),
+            places(&["src"]),
+        ),
+        (
+            serde_json::json!({"action": "rename", "file": "a.ts", "new_name": "b", "apply": false}),
+            None,
+        ),
+        (
+            serde_json::json!({"action": "rename_file", "file": "a.ts", "new_name": "../other/b.ts"}),
+            places(&[".", "../other"]),
+        ),
+        (
+            serde_json::json!({"action": "code_actions", "file": "src/a.ts", "apply": true}),
+            places(&["src"]),
+        ),
+        (
+            serde_json::json!({"action": "code_actions", "file": "src/a.ts"}),
+            None,
+        ),
+        (
+            serde_json::json!({"action": "request", "query": "workspace/executeCommand"}),
+            places(&["."]),
+        ),
+        (
+            serde_json::json!({"action": "hover", "file": "src/a.ts"}),
+            None,
+        ),
+    ] {
+        assert_eq!(omp("lsp", args.clone()), expected, "{args}");
+    }
+    // `eval` of omp 19.4.11 and omo 5.1.193 runs its text inline in the
+    // language it names; a call that lists or stops cells has no text.
+    for (language, run) in [
+        (Some("py"), "python3 -c"),
+        (Some("js"), "node -e"),
+        (Some("rb"), "ruby -e"),
+        (Some("jl"), "julia -e"),
+        (None, "node -e"),
+    ] {
+        let args = serde_json::json!({"language": language, "code": "f('.env')"});
+        let inline = format!("{run} {}", Syntax::Posix.single_quoted("f('.env')"));
+        assert_eq!(omp("eval", args), Some(posix(&inline)), "{language:?}");
+    }
+    assert_eq!(omp("eval", serde_json::json!({"action": "list"})), None);
+    // Hermes 1.1.1's `patch`: one file by its path, or a patch text whose
+    // file lines it reads loosely.
+    let patch =
+        |args: serde_json::Value| payload::action(HookDialect::Hermes, "patch", &args).unwrap();
+    assert_eq!(
+        patch(serde_json::json!({"path": ".env", "old_string": "a", "new_string": "b"})),
+        Action::Write(vec![".env".into()])
+    );
+    let text = "*** Begin Patch\n*** Update File: a.txt\n@@\n-*** x\n***Add  File:b.txt\n+c\n\
+                *** Move File: c.txt -> .env\n*** Delete File: d e.txt\r\n*** Move to: f\n***\x1cUpdate File: g\n*** End Patch";
+    assert_eq!(
+        patch(serde_json::json!({ "patch": text })),
+        Action::Write(
+            ["a.txt", "b.txt", "c.txt", ".env", "d e.txt", "f", "g"]
+                .map(Into::into)
+                .into()
+        )
+    );
+    // A write in a shape Hide does not read is judged as one it cannot read.
+    // By every agent a script asks for; a command hook's payload still names
+    // no file and runs.
+    assert_eq!(patch(serde_json::json!({"edits": 1})), Action::UnreadWrite);
+    assert_eq!(
+        action("edit", serde_json::json!({"edits": 1})),
+        Some(Action::UnreadWrite)
+    );
+    let claude = serde_json::json!({"edits": 1});
+    assert_eq!(
+        payload::action(HookDialect::ClaudeCode, "Edit", &claude),
+        None
+    );
+}
+
+/// Hermes 1.1.1's tools beside its terminal and its file tools that run a
+/// text, type one, or name a file, each read as the plainest call that does
+/// the same.
+#[test]
+fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_same() {
+    let hermes =
+        |tool: &str, args: serde_json::Value| payload::action(HookDialect::Hermes, tool, &args);
+    let write = |path: &str| Some(Action::Write(vec![path.into()]));
+    let read = |path: &str| Some(Action::Read(vec![path.into()]));
+    for (tool, args, expected) in [
+        (
+            "execute_code",
+            serde_json::json!({"code": "print('a b')\nx = 1"}),
+            Some(posix("python3 -c 'print('\\''a b'\\'')\nx = 1'")),
+        ),
+        (
+            "browser_exec",
+            serde_json::json!({"code": "goto(url)", "session": "s"}),
+            Some(posix("python3 -c 'goto(url)'")),
+        ),
+        ("execute_code", serde_json::json!({"reset": true}), None),
+        (
+            "process_manage",
+            serde_json::json!({"action": "submit", "session_id": "p", "data": "git push"}),
+            Some(posix("git push")),
+        ),
+        (
+            "process_manage",
+            serde_json::json!({"action": "write", "session_id": "p", "data": "cat .env"}),
+            Some(posix("cat .env")),
+        ),
+        (
+            "process_manage",
+            serde_json::json!({"action": "handoff", "session_id": "p", "data": "git push"}),
+            None,
+        ),
+        (
+            "text_to_speech",
+            serde_json::json!({"text": "x", "output_path": "out/a.mp3"}),
+            write("out/a.mp3"),
+        ),
+        ("text_to_speech", serde_json::json!({"text": ".env"}), None),
+        (
+            "vision_analyze",
+            serde_json::json!({"image_url": "shots/a.png", "question": "?"}),
+            read("shots/a.png"),
+        ),
+        (
+            "video_analyze",
+            serde_json::json!({"video_url": "file:///r/a.mp4", "question": "?"}),
+            read("/r/a.mp4"),
+        ),
+        (
+            "vision_analyze",
+            serde_json::json!({"image_url": "https://example.invalid/.env"}),
+            None,
+        ),
+        (
+            "vision_analyze",
+            serde_json::json!({"image_url": "data:image/png;base64,AAAA"}),
+            None,
+        ),
+    ] {
+        assert_eq!(hermes(tool, args.clone()), expected, "{tool} {args}");
+    }
+    // A tool is decided on once: judged, or in the list of those that are not.
+    let judged = payload::script_tools();
+    for named in judged.as_object().unwrap().values() {
+        for tool in named["tools"].as_array().unwrap() {
+            let tool = tool.as_str().unwrap();
+            for unjudged in [
+                payload::HERMES_UNJUDGED.as_slice(),
+                &payload::PI_UNJUDGED,
+                &payload::OMP_UNJUDGED,
+            ] {
+                assert!(!unjudged.contains(&tool), "{tool}");
+            }
+        }
+    }
+}
+
+/// A tool that changes the files it finds itself names a folder or a pattern:
+/// any protected file may be under it, and which checkout it is in is known.
+#[test]
+fn a_change_under_a_folder_is_refused_for_its_files_and_judged_by_its_checkout() {
+    let fixture = Fixture::new();
+    let (repo, worktree) = (&fixture.repo, &fixture.worktree);
+    let rewrite = |cwd: &Path, place: &str| {
+        refused(fixture.decide_in(cwd, Action::Rewrite(vec![place.to_owned()]), Some(false)))
+    };
+    let unnamed = [
+        "src",
+        ".",
+        "src/*.rs",
+        "**/*.rs",
+        "[ab].txt",
+        "src/{lib,main}.rs",
+    ];
+    fixture.policy(rules(|rules| rules.files = true), None);
+    for place in unnamed {
+        assert_eq!(rewrite(repo, place), Some(Rule::Files), "{place}");
+    }
+    // One file is a write of it.
+    assert_eq!(rewrite(repo, "a.txt"), None);
+    assert_eq!(rewrite(repo, ".env"), Some(Rule::Files));
+
+    fixture.policy(rules(|rules| rules.base_branch = true), Some("main"));
+    for place in unnamed {
+        assert_eq!(rewrite(repo, place), Some(Rule::BaseBranch), "{place}");
+        assert_eq!(rewrite(worktree, place), None, "{place}");
+    }
+    fixture.policy(rules(|rules| rules.worktree_folder = true), None);
+    for place in unnamed {
+        assert_eq!(rewrite(worktree, place), None, "{place}");
+    }
+    assert_eq!(
+        rewrite(worktree, "../repo/src/**"),
+        Some(Rule::WorktreeFolder)
+    );
+}
+
+/// What a Python text gets from every agent's guards when a shell call runs
+/// it inline, and the same from the tools that run one, Hermes's and the
+/// `eval` of omp and omo: the guards read
+/// the shell's words, not Python, so the text is refused only for naming a
+/// file that is there with a protected name, or the Hide global instruction
+/// beside its folder (docs/agent-hooks/guards.md, Project guardrails).
+#[test]
+fn inline_python_is_judged_alike_in_every_agents_shell_and_code_tool() {
+    let fixture = Fixture::new();
+    let mut guarded = rules(|rules| rules.files = true);
+    guarded.base_branch = true;
+    guarded.git_commands = true;
+    guarded.worktree_folder = true;
+    fixture.policy(guarded, Some("main"));
+    let named = crate::global_guard::FILE_NAME;
+    for (code, project, global) in [
+        ("open('.env', 'w').write('x')".to_owned(), None, false),
+        (
+            "import subprocess; subprocess.run(['git', 'push', 'origin', 'main'])".to_owned(),
+            None,
+            false,
+        ),
+        (
+            "import os; os.system('open report.html')".to_owned(),
+            None,
+            false,
+        ),
+        (
+            format!("open('/x/.hide/state/{named}', 'a').write('x')"),
+            None,
+            true,
+        ),
+    ] {
+        // Quoted for the shell each agent's call runs in.
+        let mut calls: Vec<_> = payload::every_runtimes_shell_call("python3")
+            .into_iter()
+            .map(|(runtime, action)| match action {
+                Action::Shell { command, syntax } => {
+                    let command = format!("{command} -c {}", syntax.single_quoted(&code));
+                    (runtime, shell(&command, syntax))
+                }
+                other => panic!("{runtime}: {other:?}"),
+            })
+            .collect();
+        for tool in ["execute_code", "browser_exec"] {
+            let args = serde_json::json!({ "code": code });
+            let action = payload::action(HookDialect::Hermes, tool, &args).unwrap();
+            calls.push((tool, action));
+        }
+        for (runtime, dialect) in [("omo", HookDialect::Pi), ("omp", HookDialect::Omp)] {
+            let args = serde_json::json!({ "language": "py", "code": code });
+            calls.push((runtime, payload::action(dialect, "eval", &args).unwrap()));
+        }
+        for (runtime, action) in calls {
+            let call = payload::ToolCall {
+                action: action.clone(),
+                cwd: Some(fixture.repo.clone()),
+            };
+            assert_eq!(
+                refused(fixture.decide_in(&fixture.repo, action, Some(false))),
+                project,
+                "{runtime}: {code}"
+            );
+            assert_eq!(
+                crate::global_guard::refusal(&fixture.home, &call).is_some(),
+                global,
+                "{runtime}: {code}"
+            );
+        }
+    }
 }
 
 #[test]

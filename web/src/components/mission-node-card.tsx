@@ -17,19 +17,16 @@ import { NodeWaitLine, type WaitWords } from "./mission-hold";
 import { BranchLineView, ResultLineView, WaitCardLines, WaitStateMark } from "./mission-line";
 import { ProgressCells, STEP_FILL } from "./mission-tone";
 
-/**
- * Who works a node as its card's worker row names them: the agent, the model alone, and the mark a planned run carries (D-51). `name`
- * stands where the model goes when all that is known is the worker's agent (`worker`: a phone whose Mac sends no run).
- */
-export type NodeCardRun = { agent: string | null; model: string | null; name?: string | null; profile?: string | null; mark: string | null; from: "launch" | "plan" | "worker" };
+/** Who works a node as its card's worker row names them: the agent, the model alone, and the mark a planned run carries (D-51). */
+export type NodeCardRun = { agent: string | null; model: string | null; profile?: string | null; mark: string | null; from: "launch" | "plan" };
 
 /** How a node's work goes, as its card's bar draws it: each step's tone, the step being worked, and a planned node's line before a worker starts. */
 export type NodeCardSteps = { source: "worker" | "plan"; tones: readonly StepTone[]; now: string | null; planned: string | null };
 
 /**
- * What a node's card draws, read by each map from its own node (`MissionMap`'s
- * desktop node, `PhoneMissionMap`'s frame) so both draw one card: every value
- * is already worded, and a row with nothing to hold is not drawn.
+ * What a node's card draws, read by the map from its node
+ * (`MissionMap`): every value is already worded, and a row with nothing to
+ * hold is not drawn.
  */
 export type NodeCardFacts = {
   look: NodeLook;
@@ -50,8 +47,6 @@ export type NodeCardFacts = {
   wait: { wait: MissionNodeWait; words: WaitWords } | null;
   /** A worker's person's turn: a key and what and where. */
   human: string | null;
-  /** Why it waits on someone, where no hover says it (the phone). */
-  reason: string | null;
   steps: NodeCardSteps | null;
   /** The bottom line: a waiting node's condition, else the branch line, else the result line, with the marks at its first row's end. */
   waits: WaitCard | null;
@@ -61,7 +56,7 @@ export type NodeCardFacts = {
 };
 
 /**
- * A node on a mission's map, the same card on the desktop and the phone (PRD
+ * A node's card on a mission's map (PRD
  * mission-node-simple D-07, B1-B3; PRD mission-destination D-51-D-55,
  * B54-B60), its rows apart by one spacing token: its title, after a waiting
  * node's mark, on one line that ends in an ellipsis before anything else does;
@@ -75,20 +70,17 @@ export type NodeCardFacts = {
  * bottom line: for a node that changes code where its branch goes, for one
  * that does not its result, its marks at the end of its first row. A line
  * with nothing to hold is not drawn. What a press does, the hover, a remote
- * device's tab and Hide's own mark are the map's (`MissionMap`, `PhoneMissionMap`).
+ * device's tab and Hide's own mark are the map's (`MissionMap`).
  */
-export function MissionNodeCard({ node, facts, accessory, tab, remote = false, gateVia = null, ...props }: {
+export function MissionNodeCard({ node, facts, accessory, tab, remote = false, ...props }: {
   node: Pick<MissionNode, "key" | "title" | "kind" | "status" | "blocked">;
   facts: NodeCardFacts;
   accessory?: ReactNode;
   tab?: ReactNode;
   /** The worker runs on another device: a stripe down the card's left edge. */
   remote?: boolean;
-  /** How a passed gate was passed, said under the band where no hover says it (the phone). */
-  gateVia?: string | null;
 } & Omit<ComponentProps<typeof MissionGraphCard>, "node" | "look" | "yours" | "pace" | "failed" | "mark" | "title" | "accessory" | "tab" | "children">) {
-  const { t } = useInterfaceTranslation();
-  const { look, word, yours, pace, failed, gate, mergeDue, issues, run, took, doing, wait, human, reason, steps, waits, branch, result, marks } = facts;
+  const { look, word, yours, pace, failed, waits } = facts;
   return (
     <MissionGraphCard
       node={node} look={look} yours={yours} pace={pace} failed={failed}
@@ -103,16 +95,25 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       {...props}
     >
       {remote ? <span aria-hidden="true" className="absolute inset-y-xs left-0 w-xs rounded-r-xs bg-device-remote" data-node-remote="true" /> : null}
+      <CardRows node={node} facts={facts} />
+    </MissionGraphCard>
+  );
+}
+
+function CardRows({ node, facts }: { node: Pick<MissionNode, "status">; facts: NodeCardFacts }) {
+  const { t } = useInterfaceTranslation();
+  const { pace, gate, mergeDue, issues, run, took, doing, wait, human, steps, waits, branch, result, marks } = facts;
+  return (
+    <>
       {/* The issues it works on, right under its title, apart from it (issue 3466). */}
       <NodeIssueLine issues={issues} />
       {/* What the operator does on this node, right under its title (D-51): the gate's strip and a merge that is theirs now. */}
       <OperatorBand gate={gate} mergeDue={mergeDue} />
-      {gateVia ? <span className="text-caption text-muted-foreground" data-node-gate-via="true">{gateVia}</span> : null}
       {/* Its worker: the agent's mark, the model and how long; a waiting node has no worker, its head's mark and its condition say what it waits for. */}
       {run?.agent || run?.model || took ? (
         <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-node-run={run?.from ?? "none"}>
           {run?.agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={run.agent} profile={run.profile ?? undefined} /></span> : null}
-          {run?.model ? <span className="min-w-0 truncate text-subtle-foreground" data-node-model={run.from}>{run.model}</span> : run?.name ? <span className="min-w-0 truncate text-subtle-foreground" data-node-worker-name="true">{run.name}</span> : null}
+          {run?.model ? <span className="min-w-0 truncate text-subtle-foreground" data-node-model={run.from}>{run.model}</span> : null}
           {run?.mark ? <span className="shrink-0" data-run-planned="true">{run.mark}</span> : null}
           {took ? <span className="shrink-0 whitespace-nowrap" data-node-took={took.state}>{run?.model || run?.agent ? "· " : ""}{took.text}</span> : null}
         </span>
@@ -131,7 +132,6 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
           <span className="min-w-0 truncate">{human}</span>
         </span>
       ) : null}
-      {reason ? <span className="truncate text-caption text-muted-foreground" title={reason} data-node-reason="true">{reason}</span> : null}
       {steps ? (
         <span className="flex min-w-0 flex-col gap-xxs" data-node-steps={steps.source}>
           <StepCells tones={steps.tones} pace={pace} pin={gate} className="flex-none" />
@@ -154,7 +154,7 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
           )}
         </span>
       ) : null}
-    </MissionGraphCard>
+    </>
   );
 }
 

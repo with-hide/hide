@@ -34,6 +34,10 @@ pub struct TurnEnd {
     /// It sent its parent a ringing letter during the turn: its parent is
     /// told nothing of it.
     pub spoke: bool,
+    /// The operator's stop of its mission interrupted it: its parent, which
+    /// that stop held too, is told nothing of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// `letter`, just written, is its sender's word to its parent when it rings
@@ -206,6 +210,7 @@ mod tests {
             end: SessionEnd::Done,
             at: turn + 5,
             spoke: false,
+            cut: false,
         }
     }
 
@@ -326,6 +331,7 @@ mod tests {
         let (mut ledger, _, _, id) = family();
         let judged = TurnEnd {
             spoke: true,
+            cut: false,
             ..seen(1_000)
         };
         let recorded = record(&mut ledger, &BTreeMap::from([(id.clone(), judged)]));

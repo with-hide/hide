@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::source::facts::Header;
+use crate::sqlite::SEARCH_ROWS;
 use crate::turns::{ToolTurnMark, TurnMark};
 use crate::{
     ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
@@ -25,8 +26,6 @@ const DATABASE: &str = "conversation_summaries.db";
 /// The index also holds the Antigravity editor's conversations; only this
 /// app's rows are the CLI's.
 const APP: &str = "antigravity-cli";
-/// The rows a cwd search looks at, newest first.
-const SEARCH_ROWS: i64 = 256;
 /// The longest workspace list or title a row may hold to be read.
 const COLUMN_LIMIT_BYTES: i64 = 64 * 1024;
 const SQL_STEPS: usize = 1_000_000;
@@ -393,9 +392,7 @@ pub(crate) fn worked_folders(
     home: &Path,
     since_unix_ms: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, String> {
-    if std::fs::symlink_metadata(home.join(app()).join(DATABASE))
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    {
+    if crate::sqlite::absent(&home.join(app()).join(DATABASE)) {
         return Ok(Vec::new());
     }
     let rows = with_index(home, roots)

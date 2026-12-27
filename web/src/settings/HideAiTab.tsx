@@ -5,11 +5,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "../components/ui/switch";
 import { Group, Note, Row, Status } from "../components/settings-rows";
 import {
-  CLI_DEFAULT,
   NO_USAGE_LIMIT,
   firstEnabledAgent,
-  modelChoices,
-  modelToValue,
   itemKey,
   itemRef,
   modelsFailed,
@@ -22,12 +19,12 @@ import {
   usageLimitChoices,
   usageLimitOf,
   usageLimitToValue,
-  valueToModel,
   valueToUsageLimit,
 } from "../hideAi";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { HideAiFallback } from "./HideAiFallback";
+import { HideAiModel } from "./HideAiModel";
 import { ProviderState, useHideAiWords } from "./hideAiParts";
 import { SignInCommand } from "./SignInCommand";
 import { useAgentsDemand } from "./useAgentsDemand";
@@ -62,7 +59,6 @@ export function HideAiTab({ actions }: { actions: Actions }) {
   const choices = ai ? runsOnChoices(ai, lists) : [];
   // Runs on's model is the core's (an older daemon keeps it on the agent's row only).
   const model = ai?.model ?? selected?.model ?? "";
-  const modelValues = selected && !selected.missing ? modelChoices(selected, model) : [];
   const usageLimit = usageLimitOf(ai);
   // Every item Hide AI would ask is past the limit: the line names the limit, not one item (B5).
   const listed = [selected, ...(ai?.fallback ?? []).map((entry) => orderItem(ai, lists, entry.provider, entry.profile ?? null))];
@@ -145,25 +141,16 @@ export function HideAiTab({ actions }: { actions: Actions }) {
           </Row>
           {selected ? (
             <Row label={t("hideAi.model")} detail={modelsFailed(selected) ? <Note data-ai-models-failed="true">{t("hideAi.modelsFailed")}</Note> : null}>
-              <Select
-                value={modelToValue(model)}
-                disabled={modelValues.length < 2}
-                onValueChange={(value) => {
+              <HideAiModel
+                item={selected}
+                model={model}
+                label={t("hideAi.modelAria")}
+                onChoose={(next) => {
                   changed();
-                  actions.chooseAi(itemRef(selected), valueToModel(value));
+                  actions.chooseAi(itemRef(selected), next);
                 }}
-              >
-                <SelectTrigger aria-label={t("hideAi.modelAria")} data-ai-model="true">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {modelValues.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {value === CLI_DEFAULT ? t("desk.bar.default") : (selected.model_labels?.[value] ?? value)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                data-ai-model="true"
+              />
               {selected.models_fixed ? <Status tone="muted" data-ai-models-fixed="true">{t("hideAi.modelFixed")}</Status> : null}
             </Row>
           ) : null}

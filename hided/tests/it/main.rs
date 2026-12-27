@@ -23,6 +23,7 @@ mod device_own_engine;
 mod fixtures;
 mod guest_node;
 mod handshake;
+mod inspected_network;
 mod installed_command;
 mod mobile;
 mod mobile_relay;
@@ -38,6 +39,7 @@ mod opener_lifecycle;
 mod pairing;
 mod remote_delivery;
 mod seat;
+mod shared_process;
 mod shell_exec;
 #[allow(dead_code)] // `hide agent exec` needs only the table form.
 #[path = "../../../hide-agent-hooks/tests/it/stand_in_daemon.rs"]

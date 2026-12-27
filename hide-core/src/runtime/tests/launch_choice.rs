@@ -388,7 +388,7 @@ fn a_fork_starts_with_the_model_and_effort_its_source_was_started_with() {
 fn a_fork_on_a_choice_its_agent_does_not_take_is_refused_before_a_pane_is_made() {
     let launch = LaunchChoice {
         model: None,
-        effort: Some("ultra".into()),
+        effort: Some("unlisted".into()),
     };
     let (mut runtime, _folder) = started("codex", Some(&launch));
     let (fake, starts) = starting_engine();
@@ -399,7 +399,7 @@ fn a_fork_on_a_choice_its_agent_does_not_take_is_refused_before_a_pane_is_made()
     ));
     let error = runtime.snapshot().status.last_error.clone().unwrap();
     assert_eq!(error.kind, "pane.fork_invalid_launch_choice");
-    assert!(error.message.contains("ultra"), "{}", error.message);
+    assert!(error.message.contains("unlisted"), "{}", error.message);
     assert!(runtime.forks_in_flight.is_empty());
     assert!(starts.recv_timeout(Duration::from_millis(200)).is_err());
     assert!(fake.methods().is_empty(), "{:?}", fake.methods());

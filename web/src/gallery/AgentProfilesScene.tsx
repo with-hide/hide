@@ -174,7 +174,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
           <div className="px-sm pt-sm text-caption text-subtle-foreground">blog › main</div>
           <Textarea bare className="field-sizing-content min-h-(--size-control-lg) px-md pt-xs pb-sm" placeholder={t("shell.instructionPrompt")} />
           <div className="flex min-w-0 items-center gap-xs px-sm pt-xs pb-sm">
-            <AgentPickerView variant="ghost" value={{ kind: "claude", model: null }} catalog={{ state: "ready", models: [] }} onKind={() => {}} onModel={() => {}}
+            <AgentPickerView variant="ghost" value={{ kind: "claude", model: null, effort: null }} catalog={{ state: "ready", models: [] }} onKind={() => {}} onModel={() => {}}
               items={{
                 list: list as never,
                 profile: state === "start" ? "work" : "default",

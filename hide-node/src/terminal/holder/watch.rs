@@ -16,14 +16,19 @@
 //! forgets the pane and tells the node's [`super::Ends`] watch once, so an
 //! unattached pane leaves its engine just as an attached one does. A watch
 //! that ends for a node-requested terminate forgets the pane without telling
-//! [`super::Ends`]. A watch that ends any other way than with its pane
-//! (another watch took it, the connection broke, the holder sent what a watch
-//! never carries) tells the pane once that its screen reads [`WATCH_LOST`],
-//! until a later start of it follows it again.
+//! [`super::Ends`]. A watch that ends any other way than with its pane tells
+//! the pane once that its screen reads [`WATCH_LOST`], and its thread opens
+//! it again after each of [`RETRY_SECONDS`], as the pane's screen connection
+//! is, until its holder is heard: a holder closes a watch it could not write,
+//! which is what a node that was stopped or starved for a few seconds comes
+//! back to. It is not opened again where that cannot help or is not this
+//! node's to do ([`super::super::final_close`]: another watch took the pane,
+//! or the holder speaks a version this build does not), and never once the
+//! pane's record says its holder ended ([`HolderNow`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,18 +43,39 @@ use hide_node_link::holders::{
 use hide_platform::ipc::{LocalStream, ShutdownHandle};
 use serde_json::json;
 
-/// How long opening a watch may take, its connect and its answer: as long
-/// as any connection to a holder.
-use super::{Ends, OPEN_LIMIT};
+use super::super::{RETRY_SECONDS, final_close};
+use super::{Ends, OPEN_LIMIT, category};
 
 /// How long one rule set may take to reach a holder.
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
 
+/// What a pane's record says of its holder before a lost watch of it is
+/// opened again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HolderNow {
+    /// Nothing says it ended.
+    Runs,
+    /// The pane's program exited on its own while no watch heard it.
+    ProgramExited,
+    /// It ended any other way.
+    Ended,
+}
+
+/// Reads [`HolderNow`] of a pane; `None` once the node that follows it is
+/// gone.
+type HolderRead = Box<dyn Fn(&str) -> Option<HolderNow> + Send + Sync>;
+
 /// The watches of a node's holder panes, one entry per pane started, found
 /// running or found too old, so no more than the holders the node keeps.
-#[derive(Default)]
 pub(super) struct Watches {
     panes: Mutex<BTreeMap<String, Watched>>,
+    /// Told when a pane's watch gives way to a later one or to none, so a
+    /// thread waiting to open it again ends.
+    replaced: Condvar,
+    /// The wait before each time a lost watch is opened again, until its
+    /// holder is heard; past the last it is left lost.
+    waits: [Duration; RETRY_SECONDS.len()],
+    holder: HolderRead,
     sink: Mutex<Option<PaneFactsSink>>,
     ends: Arc<Ends>,
     /// Held across each call of the sink, so the sink hears a pane's facts
@@ -68,8 +94,13 @@ struct Watched {
     /// No core decision yet, or its explicit rules/removal. Reconnecting
     /// must not turn an undecided value into a removal on a live holder.
     rules: Option<Option<ScreenRules>>,
-    /// A thread follows the pane: opening its watch or reading it.
+    /// A thread follows the pane: opening its watch or reading it. One that
+    /// waits to open a lost watch again does not, so a start of the pane
+    /// meanwhile opens it at once.
     following: bool,
+    /// How many times its lost watch was opened again since its holder was
+    /// last heard.
+    tries: usize,
     /// The watch open now, if one is.
     open: Option<Open>,
     /// The generation of the pane's latest watch, never one given before
@@ -95,10 +126,19 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Watches {
-    pub(super) fn new(ends: Arc<Ends>) -> Self {
+    pub(super) fn new(
+        ends: Arc<Ends>,
+        holder: impl Fn(&str) -> Option<HolderNow> + Send + Sync + 'static,
+    ) -> Self {
         Self {
+            panes: Mutex::default(),
+            replaced: Condvar::new(),
+            waits: RETRY_SECONDS.map(Duration::from_secs),
+            holder: Box::new(holder),
+            sink: Mutex::default(),
             ends,
-            ..Self::default()
+            order: Mutex::default(),
+            generations: Mutex::default(),
         }
     }
 
@@ -191,7 +231,9 @@ impl Watches {
             return None;
         }
         watched.following = true;
+        watched.tries = 0;
         watched.generation = self.next_generation();
+        self.replaced.notify_all();
         Some(watched.generation)
     }
 
@@ -212,6 +254,7 @@ impl Watches {
             };
             watched.following = false;
             watched.generation = self.next_generation();
+            self.replaced.notify_all();
             watched.open.take()
         };
         if let Some(open) = open {
@@ -223,6 +266,7 @@ impl Watches {
     /// kept.
     pub(super) fn forget(&self, pane: &str) {
         let removed = locked(&self.panes).remove(pane);
+        self.replaced.notify_all();
         if let Some(open) = removed.and_then(|watched| watched.open) {
             open.shutdown.shutdown();
         }
@@ -264,10 +308,75 @@ impl Watches {
 
     /// One watch's thread: opens it, gives the holder its rules, and tells
     /// the sink each facts the holder sends until the watch ends, then what
-    /// its end means for the pane.
+    /// its end means for the pane; and all of it again after a wait, when it
+    /// was lost and its holder may still run.
     fn follow(&self, pane: &str, socket: &Path, generation: u64) {
-        let ended = self.read_watch(pane, socket, generation);
-        self.ended(pane, generation, ended);
+        loop {
+            let ended = self.read_watch(pane, socket, generation);
+            let again = matches!(ended, Ended::Lost { again: true, .. });
+            self.ended(pane, generation, ended);
+            if !again || !self.wait_to_follow_again(pane, generation) {
+                return;
+            }
+            let Some(holder) = (self.holder)(pane) else {
+                return;
+            };
+            // Taken up only now, so a watch of the pane that began while its
+            // record was read is never replaced by this one.
+            if !self.take_up(pane, generation) {
+                return;
+            }
+            let ended = match holder {
+                HolderNow::Runs => continue,
+                HolderNow::ProgramExited => Ended::ProgramExited,
+                HolderNow::Ended => Ended::Told,
+            };
+            not_followed_again(pane, "holder_ended");
+            self.ended(pane, generation, ended);
+            return;
+        }
+    }
+
+    /// The thread of the pane's lost watch `generation` follows it again,
+    /// unless the pane was forgotten or a later watch of it began.
+    fn take_up(&self, pane: &str, generation: u64) -> bool {
+        let mut panes = locked(&self.panes);
+        let Some(watched) = panes
+            .get_mut(pane)
+            .filter(|watched| watched.generation == generation)
+        else {
+            return false;
+        };
+        watched.following = true;
+        watched.tries += 1;
+        true
+    }
+
+    /// Waits out the next of the waits before the pane's lost watch, of
+    /// `generation`, is opened again. Answers whether it may be: not past the
+    /// last wait, and not once the pane was forgotten or a later watch of it
+    /// began, which ends the wait at once.
+    fn wait_to_follow_again(&self, pane: &str, generation: u64) -> bool {
+        let of_pane = |panes: &BTreeMap<String, Watched>| {
+            panes
+                .get(pane)
+                .filter(|watched| watched.generation == generation)
+                .map(|watched| watched.tries)
+        };
+        let panes = locked(&self.panes);
+        let Some(tries) = of_pane(&panes) else {
+            return false;
+        };
+        let Some(wait) = self.waits.get(tries) else {
+            drop(panes);
+            not_followed_again(pane, "retries_exhausted");
+            return false;
+        };
+        self.replaced
+            .wait_timeout_while(panes, *wait, |panes| of_pane(panes).is_some())
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
+            .timed_out()
     }
 
     /// What the end of the pane's watch of `generation` means for the pane;
@@ -276,7 +385,7 @@ impl Watches {
         let current = locked(&self.panes)
             .get(pane)
             .is_some_and(|watched| watched.generation == generation);
-        if let Ended::Lost(why) = &ended
+        if let Ended::Lost { why, .. } = &ended
             && current
         {
             crate::diagnostic!(json!({
@@ -310,16 +419,19 @@ impl Watches {
                     None
                 }
                 // What the holder last said may have moved since: the pane
-                // stays known, its screen read as unknown with why, and the
-                // next start of it follows it again.
-                Ended::Lost(_) => {
-                    let mut last = watched.last.take().unwrap_or_default();
+                // stays known, its screen read as unknown with why, told once
+                // however often opening it again fails.
+                Ended::Lost { .. } => {
+                    let mut last = watched.last.clone().unwrap_or_default();
                     last.program_status = None;
                     last.screen = ScreenRead::Unknown {
                         reason: WATCH_LOST.to_owned(),
                     };
-                    watched.last = Some(last);
                     watched.no_fit = false;
+                    if watched.last.as_ref() == Some(&last) {
+                        return None;
+                    }
+                    watched.last = Some(last);
                     watched.told()
                 }
                 Ended::Told => None,
@@ -350,8 +462,13 @@ impl Watches {
         }
         let (mut stream, watching) = match opened {
             Ok(opened) => opened,
-            Err(OpenError::Refused(closed)) => return Ended::of(&closed.reason),
-            Err(error) => return Ended::Lost(format!("the watch did not open: {error}")),
+            Err(OpenError::Refused(closed)) => return Ended::of(closed.reason),
+            Err(error) => {
+                return Ended::Lost {
+                    again: !matches!(error, OpenError::Unsupported { .. }),
+                    why: format!("the watch did not open: {error}"),
+                };
+            }
         };
         let writer = Arc::new(Mutex::new(stream.duplicate()));
         // Reserve the first write before publishing Open. A newer decision
@@ -394,6 +511,7 @@ impl Watches {
                 Ok(HolderMessage::Facts(facts)) => {
                     let facts = pane_facts(pane, facts);
                     let mut current = true;
+                    let mut tries = 0;
                     self.deliver(pane, |panes| {
                         let Some(watched) = panes
                             .get_mut(pane)
@@ -402,18 +520,35 @@ impl Watches {
                             current = false;
                             return None;
                         };
+                        tries = std::mem::take(&mut watched.tries);
                         watched.last = Some(facts);
                         watched.told()
                     });
                     if !current {
                         return Ended::Told;
                     }
+                    if tries > 0 {
+                        crate::diagnostic!(json!({
+                            "component": "pane_holder",
+                            "kind": "pane_holder.watch_followed_again",
+                            "pane_id": pane,
+                            "tries": tries,
+                        }));
+                    }
                 }
-                Ok(HolderMessage::Closed(closed)) => return Ended::of(&closed.reason),
+                Ok(HolderMessage::Closed(closed)) => return Ended::of(closed.reason),
                 Ok(other) => {
-                    return Ended::Lost(format!("a watch was sent {}", message_name(&other)));
+                    return Ended::Lost {
+                        why: format!("a watch was sent {}", message_name(&other)),
+                        again: true,
+                    };
                 }
-                Err(error) => return Ended::Lost(format!("the watch broke: {error}")),
+                Err(error) => {
+                    return Ended::Lost {
+                        why: format!("the watch broke: {error}"),
+                        again: true,
+                    };
+                }
             }
         }
     }
@@ -430,18 +565,32 @@ enum Ended {
     /// The pane was told what it reads (its holder sends no facts), or the
     /// watch is no longer the pane's: nothing more is said.
     Told,
-    /// Any other way, with why: the pane's facts are no longer followed.
-    Lost(String),
+    /// Any other way, with why, and whether opening the watch again may
+    /// help: the pane's facts are not followed meanwhile.
+    Lost { why: String, again: bool },
 }
 
 impl Ended {
-    fn of(reason: &CloseReason) -> Self {
+    fn of(reason: CloseReason) -> Self {
         match reason {
             CloseReason::ProgramExited => Self::ProgramExited,
             CloseReason::Terminated => Self::Terminated,
-            other => Self::Lost(format!("the holder closed the watch: {}", other.name())),
+            other => Self::Lost {
+                why: format!("the holder closed the watch: {}", other.name()),
+                again: final_close(category(other)).is_none(),
+            },
         }
     }
+}
+
+/// Says that the pane's lost watch is not opened again, with why.
+fn not_followed_again(pane: &str, reason: &str) {
+    crate::diagnostic!(json!({
+        "component": "pane_holder",
+        "kind": "pane_holder.watch_not_followed_again",
+        "pane_id": pane,
+        "reason": reason,
+    }));
 }
 
 /// The version of a holder built before what a node opened a connection for,
@@ -625,7 +774,7 @@ mod tests {
     /// its rules, and tells the sink nothing.
     #[test]
     fn an_earlier_watch_that_ends_late_leaves_the_next_watch_of_its_pane_alone() {
-        let watches = Watches::default();
+        let watches = Watches::new(Arc::default(), |_| Some(HolderNow::Runs));
         let told = Arc::new(Mutex::new(Vec::<String>::new()));
         watches.set_sink(Arc::new({
             let told = Arc::clone(&told);
@@ -669,6 +818,277 @@ mod tests {
         assert!(locked(&watches.panes).get("w1:p1").is_none());
     }
 
+    /// What a holder does with one opening of its watch.
+    #[derive(Clone, Copy)]
+    enum Opens {
+        /// Sends the pane's facts, and ends the connection once they are
+        /// told, or closes it with a reason.
+        Breaks,
+        Closes(CloseReason),
+        /// Ends the connection before it answers.
+        Unanswered,
+    }
+
+    /// A holder's watch end on this thread's clock: it does with each
+    /// opening, in order, what `opens` says, and answers the rules each
+    /// answered one was given. The nth answered opening titles the pane `n`.
+    struct FakeHolder {
+        socket: PathBuf,
+        closer: hide_platform::ipc::ListenerCloser,
+        serving: Option<thread::JoinHandle<Vec<Option<String>>>>,
+        _folder: tempfile::TempDir,
+    }
+
+    impl FakeHolder {
+        fn start(opens: Vec<Opens>, told: Arc<Told>) -> Self {
+            use hide_holder_protocol::{Closed, read_opening, read_watch, write_holder};
+            let folder = tempfile::tempdir().unwrap();
+            let socket = folder.path().join("h");
+            let listener = hide_platform::ipc::LocalListener::bind(&socket).unwrap();
+            let closer = listener.closer();
+            let serving = thread::spawn(move || {
+                let mut rules = Vec::new();
+                for opens in opens {
+                    let Ok(mut stream) = listener.accept() else {
+                        break;
+                    };
+                    let ends = match opens {
+                        Opens::Unanswered => continue,
+                        Opens::Breaks => None,
+                        Opens::Closes(reason) => Some(reason),
+                    };
+                    read_opening(&mut stream).unwrap();
+                    let watching = HolderMessage::Watching(Watching {
+                        version: hide_holder_protocol::PROTOCOL_VERSION,
+                        rules_engine: 1,
+                        sends: vec![Capability::Facts],
+                    });
+                    write_holder(&mut stream, &watching).unwrap();
+                    let Ok(WatchMessage::Rules(given)) = read_watch(&mut stream) else {
+                        panic!("a watch gave no rules");
+                    };
+                    rules.push(given);
+                    let title = rules.len().to_string();
+                    let facts = Facts {
+                        title: Some(title.clone()),
+                        ..Facts::default()
+                    };
+                    write_holder(&mut stream, &HolderMessage::Facts(facts)).unwrap();
+                    told.wait(&title);
+                    if let Some(reason) = ends {
+                        let closed = HolderMessage::Closed(Closed::new(reason, ""));
+                        write_holder(&mut stream, &closed).unwrap();
+                        // The node reads the reason before the stream ends.
+                        let _ = read_watch(&mut stream);
+                    }
+                }
+                rules
+            });
+            Self {
+                socket,
+                closer,
+                serving: Some(serving),
+                _folder: folder,
+            }
+        }
+
+        /// The rules each answered opening was given.
+        fn given(mut self) -> Vec<Option<String>> {
+            self.closer.close();
+            self.serving.take().unwrap().join().unwrap()
+        }
+    }
+
+    /// What the sink was told, in order: each facts' title, or `lost`.
+    #[derive(Default)]
+    struct Told {
+        said: Mutex<Vec<String>>,
+        changed: Condvar,
+    }
+
+    impl Told {
+        fn sink(self: &Arc<Self>) -> PaneFactsSink {
+            let told = Arc::clone(self);
+            Arc::new(move |_: &str, facts: &PaneFacts| {
+                let lost = ScreenRead::Unknown {
+                    reason: WATCH_LOST.to_owned(),
+                };
+                locked(&told.said).push(if facts.screen == lost {
+                    "lost".to_owned()
+                } else {
+                    facts.title.clone().unwrap_or_default()
+                });
+                told.changed.notify_all();
+            })
+        }
+
+        fn wait(&self, what: &str) {
+            let said = locked(&self.said);
+            let waited = self
+                .changed
+                .wait_timeout_while(said, Duration::from_secs(30), |said| {
+                    !said.iter().any(|said| said == what)
+                })
+                .unwrap_or_else(PoisonError::into_inner)
+                .1;
+            assert!(!waited.timed_out(), "{what} was never told");
+        }
+
+        fn said(&self) -> Vec<String> {
+            locked(&self.said).clone()
+        }
+    }
+
+    /// Follows `w1:p1` on this thread until its watch ends for good: what
+    /// the sink was told, the rules each answered opening was given, and
+    /// the panes told ended.
+    fn followed(
+        opens: &[Opens],
+        holder: HolderNow,
+    ) -> (Vec<String>, Vec<Option<String>>, Vec<String>) {
+        let told = Arc::new(Told::default());
+        let fake = FakeHolder::start(opens.to_vec(), Arc::clone(&told));
+        let ends = Arc::new(Ends::default());
+        let ended = Arc::new(Mutex::new(Vec::<String>::new()));
+        ends.track("w1:p1");
+        ends.set(Arc::new({
+            let ended = Arc::clone(&ended);
+            move |pane: &str| locked(&ended).push(pane.to_owned())
+        }));
+        let mut watches = Watches::new(ends, move |_| Some(holder));
+        watches.waits = [Duration::from_millis(1); RETRY_SECONDS.len()];
+        watches.set_sink(told.sink());
+        let generation = watches.begin("w1:p1").expect("a watch begins");
+        let rules = ScreenRules {
+            agent: "x".to_owned(),
+            sets: vec![set(1, "rules")],
+        };
+        watches.set_rules("w1:p1", Some(rules)).unwrap();
+        watches.follow("w1:p1", &fake.socket, generation);
+        let ended = locked(&ended).clone();
+        (told.said(), fake.given(), ended)
+    }
+
+    /// A watch that broke, or that its holder closed for a reason that may
+    /// pass, is opened again and given the pane's rules again; one whose
+    /// pane is another's now or whose holder this build cannot speak to is
+    /// opened once.
+    #[test]
+    fn a_lost_watch_is_opened_again_only_where_that_can_help() {
+        use Opens::{Breaks, Closes, Unanswered};
+        let end = Closes(CloseReason::Terminated);
+        for (first, again) in [
+            (Breaks, true),
+            (Closes(CloseReason::HolderFailed), true),
+            (Closes(CloseReason::TakenOver), false),
+            (Closes(CloseReason::UnsupportedVersion), false),
+        ] {
+            let (told, given, ended) = followed(&[first, Unanswered, end], HolderNow::Runs);
+            let rules = Some("rules".to_owned());
+            if again {
+                assert_eq!(told, ["1", "lost", "2"]);
+                assert_eq!(given, [rules.clone(), rules]);
+            } else {
+                assert_eq!(told, ["1", "lost"]);
+                assert_eq!(given, [rules]);
+            }
+            assert!(ended.is_empty(), "{ended:?}");
+        }
+    }
+
+    /// A holder that never answers is asked once and once more after each
+    /// wait, and one that is heard has every wait before it again.
+    #[test]
+    fn a_holder_that_stays_unheard_is_asked_a_bounded_number_of_times() {
+        use Opens::{Breaks, Unanswered};
+        let unheard = [Unanswered; RETRY_SECONDS.len()];
+        let opens = [
+            &[Breaks][..],
+            &unheard[1..],
+            &[Breaks],
+            &unheard,
+            // Never opened: the waits are over.
+            &[Breaks],
+        ]
+        .concat();
+        let (told, given, _) = followed(&opens, HolderNow::Runs);
+        assert_eq!(told, ["1", "lost", "2", "lost"]);
+        assert_eq!(given.len(), 2);
+    }
+
+    /// A pane whose record says its holder ended is never opened again, and
+    /// one whose program exited while no watch heard it is told ended.
+    #[test]
+    fn a_lost_watch_of_an_ended_holder_is_not_opened_again() {
+        for (holder, ends) in [
+            (HolderNow::Ended, vec![]),
+            (HolderNow::ProgramExited, vec!["w1:p1".to_owned()]),
+        ] {
+            let (told, given, ended) = followed(&[Opens::Breaks, Opens::Breaks], holder);
+            assert_eq!(told, ["1", "lost"], "{holder:?}");
+            assert_eq!(given.len(), 1, "{holder:?}");
+            assert_eq!(ended, ends, "{holder:?}");
+        }
+    }
+
+    /// A pane forgotten, renewed or started again while its lost watch waits
+    /// to be opened again ends that wait at once: nothing of the wait
+    /// outlives the pane, and the next watch is not held up by it.
+    #[test]
+    fn a_pane_forgotten_renewed_or_started_again_ends_the_wait_of_its_lost_watch() {
+        let mut watches = Watches::new(Arc::default(), |_| Some(HolderNow::Runs));
+        watches.waits = [Duration::from_secs(60); RETRY_SECONDS.len()];
+        let next: [fn(&Watches); 3] = [
+            |watches| watches.retire("w1:p1"),
+            |watches| assert!(watches.begin("w1:p1").is_some(), "its start waits"),
+            |watches| watches.forget("w1:p1"),
+        ];
+        for next in next {
+            watches.forget("w1:p1");
+            let told = Arc::new(Told::default());
+            watches.set_sink(told.sink());
+            let generation = watches.begin("w1:p1").expect("a watch begins");
+            let folder = tempfile::tempdir().unwrap();
+            let nobody = folder.path().join("h");
+            thread::scope(|scope| {
+                let (done, finished) = std::sync::mpsc::channel();
+                let watches = &watches;
+                scope.spawn(move || {
+                    watches.follow("w1:p1", &nobody, generation);
+                    let _ = done.send(());
+                });
+                told.wait("lost");
+                next(watches);
+                finished
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("the wait went on");
+            });
+        }
+    }
+
+    /// A watch of the pane that begins while the record is read before an
+    /// attempt is the pane's: the earlier thread opens nothing over it.
+    #[test]
+    fn a_watch_begun_while_the_record_is_read_is_not_replaced() {
+        let told = Arc::new(Told::default());
+        let fake = FakeHolder::start(vec![Opens::Breaks; 2], Arc::clone(&told));
+        let watches = Arc::new_cyclic(|own: &std::sync::Weak<Watches>| {
+            let own = own.clone();
+            let mut watches = Watches::new(Arc::default(), move |pane: &str| {
+                own.upgrade()?.begin(pane).expect("a start begins a watch");
+                Some(HolderNow::Runs)
+            });
+            watches.waits = [Duration::from_millis(1); RETRY_SECONDS.len()];
+            watches
+        });
+        watches.set_sink(told.sink());
+        let generation = watches.begin("w1:p1").expect("a watch begins");
+        watches.set_rules("w1:p1", None).unwrap();
+        watches.follow("w1:p1", &fake.socket, generation);
+        assert_eq!(told.said(), ["1", "lost"]);
+        assert_eq!(fake.given().len(), 1);
+    }
+
     #[test]
     fn a_holder_gets_the_first_rule_set_its_evaluator_reads_and_none_when_none_fits() {
         let rules = ScreenRules {
@@ -701,7 +1121,7 @@ mod tests {
             let told = Arc::clone(&told);
             move |pane: &str| locked(&told).push(pane.to_owned())
         }));
-        let watches = Watches::new(Arc::clone(&ends));
+        let watches = Watches::new(Arc::clone(&ends), |_| Some(HolderNow::Runs));
 
         // Active watch ending with ProgramExited removes the pane and tells Ends once.
         ends.track("w1:p1");
@@ -738,7 +1158,14 @@ mod tests {
         // A lost watch keeps the pane known and tells Ends nothing.
         ends.track("w1:p4");
         let gen4 = watches.begin("w1:p4").expect("watch begins");
-        watches.ended("w1:p4", gen4, Ended::Lost("broken".to_owned()));
+        watches.ended(
+            "w1:p4",
+            gen4,
+            Ended::Lost {
+                why: "broken".to_owned(),
+                again: false,
+            },
+        );
         assert!(locked(&watches.panes).contains_key("w1:p4"));
         assert_eq!(*locked(&told), ["w1:p1"]);
     }

@@ -6,6 +6,8 @@
  * (`BridgeGate.appPlugins` on iOS, `BridgeGate.APP_PLUGINS` on Android); an app bundle without `HidePush` is asked nothing
  * about notifications (`appPushAvailable()`).
  */
+import { SHEET_PULLED } from "../components/ui/sheet-pull";
+import type { Hears } from "../voice/onDevice";
 import { appHost } from "./appHost";
 
 interface Bridge {
@@ -68,10 +70,46 @@ export async function takeLink(): Promise<string | null> {
   return typeof answer.link === "string" ? answer.link : null;
 }
 
-/** Whether this app has the in-app browser, asked before each call: an app built before it has no `openWeb` in what Capacitor lists of its plugins, and its gate would leave the call unanswered. */
-export function canOpenWeb(): boolean {
+/** Whether this app's `HideApp` answers `method`, asked before each call: an app built before it does not list it in what Capacitor says of its plugins, and its gate would leave the call unanswered. */
+function appTakes(method: string): boolean {
   const headers = (window as unknown as { Capacitor?: { PluginHeaders?: { name?: unknown; methods?: { name?: unknown }[] }[] } }).Capacitor?.PluginHeaders;
-  return Array.isArray(headers) && headers.some((plugin) => plugin.name === "HideApp" && Array.isArray(plugin.methods) && plugin.methods.some((method) => method.name === "openWeb"));
+  return appHost() && Array.isArray(headers) && headers.some((plugin) => plugin.name === "HideApp" && Array.isArray(plugin.methods) && plugin.methods.some((one) => one.name === method));
+}
+
+export const canOpenWeb = (): boolean => appTakes("openWeb");
+
+/**
+ * One light tap of the phone's own under the finger, for the four things that go out or give way for good: words sent, an approval or
+ * an answer, a merge, and a sheet pulled closed (operator decision 2026-12-24). Nothing in a browser or in an app built before it.
+ */
+export function tapFelt(): void {
+  if (!appTakes("tapFelt")) return;
+  void bridge().nativePromise("HideApp", "tapFelt").catch((error: unknown) => console.warn("phone.tap_unfelt", nativeCode(error)));
+}
+
+/** Taps as a finger's pull closes a sheet, on the app's screens and the start pages alike. */
+export function followPulledSheets(): void {
+  document.addEventListener(SHEET_PULLED, tapFelt);
+}
+
+/**
+ * What goes up or down with the keyboard: all from `from` down, passing under what stands above `under`, in the page's pixels from its
+ * top; or a sheet, which stands on the web view's foot (`"sheet"`).
+ */
+export type Riding = { under: number; from: number } | "sheet";
+
+/** Tells the iPhone's app what goes with its keyboard, should that come or go now; the app carries it, as the page is not drawn anew in time. */
+export function tellRiding(riding: Riding | null): void {
+  if (!appTakes("ride")) return;
+  const said = riding === "sheet" ? { sheet: true } : { ...riding };
+  void bridge().nativePromise("HideApp", "ride", said).catch((error: unknown) => console.warn("phone.ride_untold", nativeCode(error)));
+}
+
+/** Whether the app asks to be told if there is anything to go back from (`tellBack`): the Android app, whose system back leaves it otherwise. */
+export const canTellBack = (): boolean => appTakes("back");
+
+export async function tellBack(can: boolean): Promise<void> {
+  await bridge().nativePromise("HideApp", "back", { can });
 }
 
 /** Opens a page of the internet over the app; answers once it is up. Rejects `refused_address`, `busy` or `unavailable`. */
@@ -186,18 +224,26 @@ export function speechRefusal(code: string): SpeechRefusal {
 export type SpeechEvent =
   | { kind: "heard"; session: string; text: string }
   | { kind: "level"; session: string; level: number }
+  | { kind: "sound"; session: string; bytes: Uint8Array; last: boolean }
+  | { kind: "wordless"; session: string; reason: SpeechRefusal }
   | { kind: "ended"; session: string; reason: SpeechRefusal; text: string };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /**
- * The phone's own speech recognition and voice (`HideSpeech`, docs/ui-behavior/voice-input.md, On the phone): no sound
- * reaches the page, only words. The microphone and recognition are asked on the first `start`, from a person's press.
+ * The phone's own speech recognition and voice (`HideSpeech`, docs/ui-behavior/voice-input.md, On the phone): the page gets
+ * words, and the microphone's sound (`sound`) only while the computer hears too, for `computerVoice.ts` to send it there. The
+ * microphone and recognition are asked on the first `start`, from a person's press.
  */
 export const speech = {
+  /** Whether one microphone feeds the phone's recognizer for `language` and the computer at once. */
+  async both(language: string): Promise<boolean> {
+    const answer = await bridge().nativePromise("HideSpeech", "abilities", { language }) as { both?: unknown };
+    return answer.both === true;
+  },
   /** Listens for session `session` in `language` (`ko-KR`); `talk` turns the input's echo cancellation on. Rejects with a `SpeechRefusal`. */
-  async start(session: string, language: string, talk: boolean): Promise<{ onDevice: boolean }> {
-    const answer = await bridge().nativePromise("HideSpeech", "start", { session, language, talk }) as { onDevice?: unknown };
+  async start(session: string, language: string, talk: boolean, hears: Hears): Promise<{ onDevice: boolean }> {
+    const answer = await bridge().nativePromise("HideSpeech", "start", { session, language, talk, hears }) as { onDevice?: unknown };
     return { onDevice: answer.onDevice === true };
   },
   /** Ends the listening; answers the session's last words once the recognizer wrote them. */
@@ -231,6 +277,14 @@ export const speech = {
       bridge().addListener("HideSpeech", "level", (data) => {
         const { session, level } = (data ?? {}) as { session?: unknown; level?: unknown };
         if (typeof session === "string" && typeof level === "number") callback({ kind: "level", session, level });
+      }),
+      bridge().addListener("HideSpeech", "sound", (data) => {
+        const { session, data: sound, last } = (data ?? {}) as { session?: unknown; data?: unknown; last?: unknown };
+        if (typeof session === "string") callback({ kind: "sound", session, bytes: Uint8Array.from(atob(text(sound)), (one) => one.charCodeAt(0)), last: last === true });
+      }),
+      bridge().addListener("HideSpeech", "wordless", (data) => {
+        const { session, reason } = (data ?? {}) as { session?: unknown; reason?: unknown };
+        if (typeof session === "string") callback({ kind: "wordless", session, reason: speechRefusal(text(reason)) });
       }),
       bridge().addListener("HideSpeech", "ended", (data) => {
         const { session, reason, text: said } = (data ?? {}) as { session?: unknown; reason?: unknown; text?: unknown };

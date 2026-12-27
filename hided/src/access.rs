@@ -19,6 +19,7 @@ use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
 
 use crate::core::CoreHandle;
+use crate::mobile::relay::CERTIFICATE_UNTRUSTED;
 use crate::pane_auth::Registry;
 
 mod origin;
@@ -58,6 +59,7 @@ pub const REFUSALS: &[&str] = &[
     "access_unavailable",
     "hide_offline",
     "relay_unreachable",
+    CERTIFICATE_UNTRUSTED,
     "relay_answer_lost",
     "relay_busy",
     "bot_invite_stale",
@@ -65,6 +67,10 @@ pub const REFUSALS: &[&str] = &[
     "bot_files_unsupported",
     origin::UNAVAILABLE,
 ];
+
+/// What a relay's certificate this computer does not trust says to do, for
+/// `hide bot` and `hide phone pair` alike.
+pub(crate) const CERTIFICATE_UNTRUSTED_NEXT_ACTION: &str = "This computer does not trust the certificate Hide's relay answered with. If a company security program inspects this network, its root certificate has to be trusted on this computer: ask the people who run it, then run the same command again";
 
 /// What each tool refusal says to do, in the words the CLI, `hide guide`
 /// and the contract use (B36); `None` for a reason that is not a tool's.
@@ -137,6 +143,7 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
         "relay_unreachable" => {
             "Hide's relay could not be reached from this computer; check its network, then run the same command again"
         }
+        CERTIFICATE_UNTRUSTED => CERTIFICATE_UNTRUSTED_NEXT_ACTION,
         "relay_answer_lost" => {
             "The command was sent but its answer did not arrive. Run the same command again: a post with the same --intent is not sent twice"
         }
@@ -353,6 +360,11 @@ pub(crate) fn in_a_pane(
         {
             return Ok(true);
         }
+    }
+    // What an agent runs from its shared background process descends from no
+    // pane, and is an agent's all the same.
+    if hide_host::shared_process::serves(Some(core.state_dir()), core.home(), peer) {
+        return Ok(true);
     }
     let entries = match std::fs::read_dir(hide_kit::layout::pane_records(core.state_dir())) {
         Ok(entries) => entries,

@@ -212,8 +212,12 @@ pub struct Stopped {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum RemovalStop {
-    /// Git's worktree list could not be read again.
-    RegistrationUnreadable,
+    /// Git's worktree list could not be read again; `reason` is Git's words,
+    /// empty from a node that sends none.
+    RegistrationUnreadable {
+        #[serde(default)]
+        reason: String,
+    },
     NotRegistered,
     Main,
     /// Git's lock; `reason` is the text it was given, empty for none.
@@ -224,8 +228,12 @@ pub enum RemovalStop {
     IdentityChanged,
     HoldsBase,
     Nested,
-    /// The worktree's status or folder could not be read again.
-    StateUnreadable,
+    /// The worktree's status or folder could not be read again; `reason` is
+    /// Git's or the system's words, empty from a node that sends none.
+    StateUnreadable {
+        #[serde(default)]
+        reason: String,
+    },
     /// Files changed after the operator confirmed.
     Changed {
         files: u32,
@@ -362,16 +370,55 @@ pub enum GitWatchReport {
     Quiet,
 }
 
+/// The one line of `reason`, a failed Git command's words, that an answer
+/// carries: the line that ended Git, else the first. The log keeps them all.
+pub fn git_words(reason: &str) -> &str {
+    let mut lines = reason.lines();
+    lines
+        .clone()
+        .find(|line| line.contains("fatal: "))
+        .or_else(|| lines.next())
+        .unwrap_or(reason)
+}
+
 /// Whether `relative`, a path under a repository's common directory, names
 /// one of the Git facts the worktree reader reads: the head, the index, the
-/// refs and the worktrees' own folders. Object writes during a fetch or a gc
-/// are not.
+/// refs, the branches' settings and the worktrees' own folders. Object writes
+/// during a fetch or a gc are not.
 pub fn git_fact_path(relative: &std::path::Path) -> bool {
     relative.as_os_str().is_empty()
         || matches!(
             relative.to_str(),
-            Some("HEAD" | "index" | "packed-refs" | "FETCH_HEAD")
+            Some("HEAD" | "index" | "packed-refs" | "FETCH_HEAD" | "config")
         )
         || relative.starts_with("refs")
         || relative.starts_with("worktrees")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device's node from before `reason` names the stop alone.
+    #[test]
+    fn a_stop_without_its_reason_still_reads() {
+        for (code, stop) in [
+            (
+                "state_unreadable",
+                RemovalStop::StateUnreadable {
+                    reason: String::new(),
+                },
+            ),
+            (
+                "registration_unreadable",
+                RemovalStop::RegistrationUnreadable {
+                    reason: String::new(),
+                },
+            ),
+        ] {
+            let read: RemovalStop =
+                serde_json::from_value(serde_json::json!({ "code": code })).unwrap();
+            assert_eq!(read, stop);
+        }
+    }
 }

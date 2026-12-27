@@ -174,7 +174,7 @@ fn log_record_refused(
 }
 
 /// Whether `pull` is merged, so its head is the work that reached main.
-fn merged(pull: &PullRequestSnapshot) -> bool {
+pub(super) fn merged(pull: &PullRequestSnapshot) -> bool {
     pull.badge == PullRequestBadge::Merged
 }
 
@@ -202,8 +202,9 @@ impl Runtime {
     /// catalog reads for the checkout its check command ran in, whoever
     /// works the node now, or, once its pull request is merged, that pull
     /// request's head, which is the work that reached main. None when Hide
-    /// cannot read it, its machine not answering included, and then no
-    /// check passes.
+    /// cannot read it, its machine not answering included, and then a check
+    /// passes only for the head of the node's pull request
+    /// (`Criterion::shown`).
     pub(super) fn node_head(
         &self,
         mission: &Mission,
@@ -352,8 +353,9 @@ impl Runtime {
         out
     }
 
-    /// The node's view of each line now: a check command passed for another
-    /// commit, or for a folder Hide cannot read, shows open (B7, B32).
+    /// The node's view of each line now: a check command passed for a commit
+    /// that is neither its folder's nor its pull request's head shows open
+    /// (B7, B32).
     pub(super) fn shown_criteria(
         &self,
         mission: &Mission,
@@ -581,7 +583,7 @@ impl Runtime {
     /// The mission a line command from `caller` acts on (B5): the one it
     /// names, or the one it means (`mission_meant`), where it conducts the
     /// mission or works or checks its node `node`.
-    fn line_mission(
+    pub(super) fn line_mission(
         &self,
         caller: &Caller<'_>,
         named: Option<&str>,
@@ -617,7 +619,8 @@ impl Runtime {
         Ok(mission.id.clone())
     }
 
-    /// `hide mission record` (B5-B7, B13): the owner's result for one line.
+    /// `hide mission record` (B5-B7, B13): the owner's result for one line,
+    /// with the work a worker's folder answered for it (`record_work_ask`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record_criterion(
         &mut self,
@@ -626,6 +629,7 @@ impl Runtime {
         node: &str,
         key: &str,
         result: (bool, String, Option<String>, Option<String>, bool),
+        work: Option<super::mission_work::RecordedWork>,
         now: u64,
     ) -> Result<(Value, bool), String> {
         let (pass, evidence, summary, commit, rerun) = result;
@@ -744,36 +748,10 @@ impl Runtime {
                 if line.kind == CriterionKind::Check {
                     // The check is the folder it ran in, on the machine the
                     // worker works on: its head later is what the line is
-                    // held against (D-16).
-                    // A Hide Bot thread Conductor has no pane: its own check
-                    // runs in the folder its mission works in (PRD
-                    // bot-thread-conductor D-20).
-                    let folder = match actor.desk_thread_number() {
-                        Some(_) => mission.checkout_path.clone(),
-                        None => self
-                            .pane_checkout(&actor.device_id, &actor.pane_id)
-                            .map(|checkout| checkout.path.clone())
-                            .ok_or("mission_checkout_unknown")?,
-                    };
-                    // A node of another repository than the folder's is
-                    // checked in that repository: a checkout of it where the
-                    // check ran, else its main worktree on the mission's
-                    // machine (PRD mission-multi-repo D-16, review S9).
-                    let (device, folder) = match mission
-                        .node_repository(row)
-                        .filter(|repository| repository.git && repository.root != mission.project)
-                    {
-                        Some(repository)
-                            if self
-                                .catalog_project_of(&actor.device_id, &folder)
-                                .is_none_or(|project| project.root_path != repository.root)
-                                && (actor.device_id == mission.device_id
-                                    || actor.desk_thread_number().is_some()) =>
-                        {
-                            (mission.device_id.clone(), repository.root)
-                        }
-                        _ => (actor.device_id.clone(), folder),
-                    };
+                    // held against, beside the pull request's (D-16).
+                    let (device, folder) = self
+                        .record_folder(mission, row, actor)
+                        .ok_or("mission_checkout_unknown")?;
                     let moved = next.set_check_folder(&mission.device_id, &device, &folder);
                     let mut effect = next.criteria[at]
                         .record(pass, evidence, summary, commit, rerun, recorder)?;
@@ -791,14 +769,20 @@ impl Runtime {
                 }
             }
         };
-        if !effect.changed {
+        // The same result recorded again on other work is a change of what
+        // it stands on.
+        let mut changed = effect.changed;
+        if kind.worker_answers() {
+            let work = (pass && worker && super::mission_work::judges_work(mission, row))
+                .then(|| work.unwrap_or_default().of_line(key))
+                .flatten();
+            changed |= next.note_line_work(key, work);
+        }
+        if !changed {
             if let Some(agent) = &reported {
                 self.checker_reported(agent, &id, node, key);
             }
-            return Ok((
-                json!({"mission": self.mission_view_for(&id, &caller)}),
-                false,
-            ));
+            return Ok((self.record_answer(&id, node, key, &caller), false));
         }
         next.note_own_met(row.own_lines_met(), now);
         let mut events = Vec::new();
@@ -841,10 +825,20 @@ impl Runtime {
         if let Some(agent) = &reported {
             self.checker_reported(agent, &id, node, key);
         }
-        Ok((
-            json!({"mission": self.mission_view_for(&id, &caller)}),
-            true,
-        ))
+        Ok((self.record_answer(&id, node, key, &caller), true))
+    }
+
+    /// What `hide mission record` answers: why the line it recorded does not
+    /// count now, when it does not (`not_counted`), then the mission. A big
+    /// mission's answer is hundreds of kilobytes on one line, which an
+    /// agent's shell cuts at its end, so what its worker has to act on goes
+    /// first.
+    fn record_answer(&self, id: &str, node: &str, key: &str, caller: &Caller<'_>) -> Value {
+        let mission = self.mission_view_for(id, caller);
+        match self.not_counted(id, node, key) {
+            Some(why) => json!({"not_counted": why, "mission": mission}),
+            None => json!({"mission": mission}),
+        }
     }
 
     /// `hide mission skip` (B11, B12): the Conductor goes past a line with
@@ -1144,7 +1138,10 @@ pub(super) fn back_to_work(status: NodeStatus) -> bool {
     status == NodeStatus::Planned
 }
 
-fn pull_in(pulls: Option<&GithubProjectSnapshot>, number: u32) -> Option<&PullRequestSnapshot> {
+pub(super) fn pull_in(
+    pulls: Option<&GithubProjectSnapshot>,
+    number: u32,
+) -> Option<&PullRequestSnapshot> {
     pulls?
         .pull_requests
         .iter()

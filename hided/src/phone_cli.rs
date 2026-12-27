@@ -358,6 +358,9 @@ impl Words {
             (Korean, "mobile_unreachable" | "phone_unavailable") => Some(
                 "이 컴퓨터에서 Hide 중계 서버에 닿지 못했어요. 네트워크를 확인하고 hide phone pair를 다시 실행하세요.",
             ),
+            (Korean, "relay_certificate_untrusted") => Some(
+                "이 컴퓨터가 Hide 중계 서버의 인증서를 신뢰하지 않아요. 회사 보안 프로그램이 네트워크를 검사하고 있다면 그 회사 인증서가 이 컴퓨터에 신뢰하도록 등록돼 있어야 해요. 담당자에게 확인한 뒤 hide phone pair를 다시 실행하세요.",
+            ),
             (Korean, "mobile_failed") => Some(
                 "이 컴퓨터에서 모바일을 켜지 못했어요. hide status나 설정 › 기기에서 이유를 볼 수 있어요.",
             ),
@@ -375,6 +378,9 @@ impl Words {
             ),
             (Japanese, "mobile_unreachable" | "phone_unavailable") => Some(
                 "このコンピューターから Hide の中継サーバーに届きませんでした。ネットワークを確認して、hide phone pair をもう一度実行してください。",
+            ),
+            (Japanese, "relay_certificate_untrusted") => Some(
+                "このコンピューターは Hide の中継サーバーの証明書を信頼していません。会社のセキュリティソフトがネットワークを検査している場合は、その会社の証明書をこのコンピューターで信頼する必要があります。管理者に確認してから、hide phone pair をもう一度実行してください。",
             ),
             (Japanese, "mobile_failed") => Some(
                 "このコンピューターでモバイルを有効にできませんでした。理由は hide status か 設定 › デバイスで確認できます。",
@@ -394,6 +400,9 @@ impl Words {
             (SimplifiedChinese, "mobile_unreachable" | "phone_unavailable") => {
                 Some("这台电脑无法连接 Hide 的中继服务器。请检查网络后重新运行 hide phone pair。")
             }
+            (SimplifiedChinese, "relay_certificate_untrusted") => Some(
+                "这台电脑不信任 Hide 中继服务器的证书。如果公司的安全软件会检查网络，这台电脑必须信任该公司的证书。请先向管理员确认，然后重新运行 hide phone pair。",
+            ),
             (SimplifiedChinese, "mobile_failed") => {
                 Some("无法在这台电脑上开启移动端。原因可在 hide status 或 设置 › 设备 中查看。")
             }
@@ -617,6 +626,7 @@ mod tests {
                 "phone_limit",
                 "mobile_unreachable",
                 "phone_unavailable",
+                "relay_certificate_untrusted",
                 "mobile_failed",
             ] {
                 assert!(

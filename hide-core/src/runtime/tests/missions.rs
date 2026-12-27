@@ -35,6 +35,83 @@ pub(super) struct Fixture {
     _worker: Worker,
 }
 
+/// The machine a worker's folder is on, as a record asks it for the commit
+/// the folder has out and which revisions hold it: `head`, and for each
+/// commit in `held` the only revisions that do. Every other commit is held
+/// by whatever is asked, as the work of a pull request on its way to main
+/// is, and any other call is this machine's own.
+pub(super) struct WorkFolder {
+    head: Option<String>,
+    held: Vec<(String, Vec<String>)>,
+}
+
+impl WorkFolder {
+    pub(super) fn on(head: &str, held: &[(&str, &[&str])]) -> Self {
+        Self {
+            head: Some(head.into()),
+            held: held
+                .iter()
+                .map(|(commit, by)| {
+                    (
+                        (*commit).to_owned(),
+                        by.iter().map(|name| (*name).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// A folder whose machine cannot read it.
+    fn unread() -> Self {
+        Self {
+            head: None,
+            held: Vec::new(),
+        }
+    }
+}
+
+impl crate::node_access::NodeLink for WorkFolder {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        timeout: Duration,
+    ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+        use hide_node_link::{git::GitCommand, protocol::Call};
+        let answer = match &call {
+            Call::Git {
+                command: GitCommand::RefCommit { name },
+                ..
+            } => match name.as_str() {
+                "HEAD" => self.head.clone(),
+                // A branch stands for itself in `held`.
+                branch => Some(branch.to_owned()),
+            },
+            Call::Git {
+                command: GitCommand::CountCommits { base, head },
+                ..
+            } => {
+                let apart = self
+                    .held
+                    .iter()
+                    .any(|(commit, by)| commit == head && !by.contains(base));
+                Some(if apart { "2" } else { "0" }.to_owned())
+            }
+            _ => {
+                return crate::node_access::NodeLink::call(
+                    &hide_node::Local::of_process(),
+                    call,
+                    timeout,
+                );
+            }
+        };
+        answer
+            .map(|answer| crate::node_access::LinkAnswer::Parsed(json!(answer)))
+            .ok_or_else(|| {
+                crate::node_access::LinkError::NotConnected("the folder does not read".into())
+            })
+    }
+}
+
 /// The fixture's `sender` pane conducts in the project `/checkouts/fixture`.
 pub(super) fn conducting() -> Fixture {
     let root = tempfile::tempdir().unwrap();
@@ -44,6 +121,7 @@ pub(super) fn conducting() -> Fixture {
     {
         let mut guard = runtime.lock().unwrap();
         guard.install_delivery_client(client);
+        guard.use_own_node(Arc::new(WorkFolder::on(HEAD, &[])));
         guard
             .worktree_catalog
             .projects
@@ -3627,25 +3705,24 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     assert!(items.iter().any(|item| item["takes_model"] == true));
 }
 
-/// The catalog on the core's own machine asks for one read of the model
-/// lists when a list is unread, as the start panel does, and says a read is
-/// pending; once the read lands it names the models and asks no more, and
-/// a caller whose wait is over gets `models_read_timeout`, with no default
-/// model named that nobody read (with-hide/hide#3846).
+/// The core reads each model list once with no screen open, and the catalog
+/// says that read is pending; once every list was read it names the models
+/// and reads no more, and a caller whose wait is over gets
+/// `models_read_timeout`, with no default model named that nobody read
+/// (with-hide/hide#3846).
 #[test]
-fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
+fn every_model_list_is_read_once_with_no_screen_open_and_a_wait_for_it_times_out() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let node = crate::node::TEST_NODE;
-    assert!(!runtime.ai_request().observing, "nobody is looking yet");
+    assert!(
+        runtime.ai_request().observing,
+        "no list was read yet, and no screen has to ask"
+    );
 
     let catalog = runtime.agent_catalog(node, None, false).unwrap();
     assert_eq!(catalog["machine"], node);
     assert_eq!(catalog["models_read_pending"], true);
-    assert!(
-        runtime.ai_request().observing,
-        "the catalog's ask observes the providers until a read lands"
-    );
     let item = |catalog: &Value, id: &str| {
         catalog["items"]
             .as_array()
@@ -3669,16 +3746,25 @@ fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
         "models_read_timeout"
     );
     assert!(item(&late, "claude-code")["cli_default_model"].is_null());
-    assert!(
-        runtime.ai_request().observing,
-        "the ask stands until a read lands"
+
+    // A read that asked only whether the agents are signed in read no list.
+    let mut signed_in = super::agents_settings_remote::ready_read(&["claude", "codex"]);
+    for row in &mut signed_in.providers {
+        row.models.clear();
+        row.models_unavailable_reason = Some(crate::ai::NOT_OBSERVED.to_owned());
+    }
+    runtime.ingest_background_ai(signed_in);
+    let still = runtime.agent_catalog(node, None, false).unwrap();
+    assert_eq!(
+        item(&still, "claude-code")["models_unavailable_reason"],
+        "models_unread"
     );
 
-    // The read lands: the models are named and nothing observes any more.
+    // Two lists land: their models are named, and the others are still owed.
     runtime.ingest_background_ai(super::agents_settings_remote::ready_read(&[
         "claude", "codex",
     ]));
-    assert!(!runtime.ai_request().observing);
+    assert!(runtime.ai_request().observing);
     let read = runtime.agent_catalog(node, None, false).unwrap();
     assert_eq!(
         read["models_read_pending"], true,
@@ -3687,7 +3773,7 @@ fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
     assert_eq!(item(&read, "claude-code")["models"], json!(["m-1", "m-2"]));
     assert!(item(&read, "claude-code")["models_unavailable_reason"].is_null());
     assert_eq!(item(&read, "codex")["models"], json!(["m-1", "m-2"]));
-    // Every list read: no ask is made.
+    // Every list was read: an idle Hide asks no more.
     runtime.ingest_background_ai(super::agents_settings_remote::ready_read(
         &hide_ai::PROVIDERS
             .iter()
@@ -4905,7 +4991,7 @@ fn a_conductor_whose_agent_the_doorbell_does_not_ring_takes_no_banner_answer() {
     .unwrap();
     runtime.refresh_missions();
     assert!(runtime.snapshot.missions.items[0].conductor.takes_answers);
-    runtime.missions.book.missions[0].conductor.actor.kind = "pi".into();
+    runtime.missions.book.missions[0].conductor.actor.kind = "cursor".into();
     runtime.missions.book_edit += 1;
     runtime.refresh_missions();
     assert!(!runtime.snapshot.missions.items[0].conductor.takes_answers);
@@ -5608,10 +5694,13 @@ fn a_node_is_done_only_once_its_owners_met_every_line() {
         .collect();
     assert_eq!(by, ["worker", "worker", "hide", "checker"]);
 
-    // A commit in the worktree after the check passed opens the line again
-    // (B7).
+    // A commit after the check passed opens the line again once the pull
+    // request has it (B7).
     let next = "f".repeat(40);
     checkout_at(&mut runtime, &next);
+    let pushed = github(vec![pull(7, &next, PullRequestBadge::Open, None)], false);
+    runtime.github = pushed.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &pushed);
     let view = runtime.mission_view_of("mission-1").unwrap();
     let check = view.nodes[0]
         .criteria
@@ -6183,9 +6272,18 @@ fn a_check_holds_only_on_its_folders_current_commit_and_its_command() {
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
 
-    // A folder Hide no longer reads has no head, and nothing passes on it.
+    // A folder Hide no longer reads has no head; the check still stands for
+    // the head of the node's pull request (with-hide/hide#4469), and no
+    // longer once that moves on.
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission.nodes[0].folder = Some("/checkouts/fixture-removed".into());
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
+    let pushed = github(
+        vec![pull(7, OTHER_HEAD, PullRequestBadge::Open, None)],
+        false,
+    );
+    runtime.github = pushed.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &pushed);
     assert_eq!(line_state(&runtime, "check"), CriterionState::Open);
     let refused = command(
         &mut runtime,
@@ -8018,6 +8116,7 @@ fn see(node: &mut NodeState, merged: bool, closed: bool) {
         changes_requested: false,
         ci_told: Vec::new(),
         ready_owed: None,
+        idle_told: false,
     });
 }
 
@@ -8667,6 +8766,340 @@ fn a_check_passed_before_the_head_moved_stands_once_the_pull_request_lands_with_
     assert_eq!(line_state(&runtime, "check"), CriterionState::Open);
     assert_eq!(fix.status, NodeStatus::Working);
     assert!(fix.attention.is_some());
+}
+
+/// The head of the work the worker went on to after its last pull request.
+const NEXT_HEAD: &str = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+
+/// The code host's answer, read into the missions and judged.
+fn read_pulls(runtime: &mut Runtime, pulls: Vec<PullRequestSnapshot>) {
+    let read = github(pulls, false);
+    runtime.github = read.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+}
+
+/// `running_criteria_mission` as #4467 found it: the node holds three merged
+/// pull requests with its check, CI and review met at the last one's head,
+/// its own line is still open, and every other node is dropped.
+fn three_merged(runtime: &mut Runtime) {
+    running_criteria_mission(runtime);
+    command(
+        runtime,
+        "sender",
+        json!({"op": "node", "node": "docs", "patch": {"status": "dropped"}}),
+    )
+    .unwrap();
+    for number in [5, 6] {
+        command(
+            runtime,
+            "sender",
+            json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2", "pr": number}}),
+        )
+        .unwrap();
+    }
+    met_fix(runtime);
+    command(
+        runtime,
+        "recipient",
+        json!({"op": "record", "node": "fix", "line": "c1", "pass": false, "evidence": "one part is left"}),
+    )
+    .unwrap();
+    read_pulls(runtime, merged_three());
+    assert_eq!(node_view(runtime, "fix").status, NodeStatus::Working);
+    // The Conductor was told of the line open at the merge, and read it.
+    assert_eq!(raised_letters(runtime).len(), 1);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.wakes.clear();
+}
+
+/// The letters waiting for the Conductor about the mission's raises.
+fn raised_letters(runtime: &Runtime) -> Vec<String> {
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    mission
+        .wakes
+        .iter()
+        .filter(|wake| wake.event == WakeEvent::Attention)
+        .map(|wake| crate::runtime::missions::wake_body(mission, wake))
+        .collect()
+}
+
+fn merged_three() -> Vec<PullRequestSnapshot> {
+    vec![
+        pull(5, &"5".repeat(40), PullRequestBadge::Merged, None),
+        pull(6, &"6".repeat(40), PullRequestBadge::Merged, None),
+        pull(7, HEAD, PullRequestBadge::Merged, None),
+    ]
+}
+
+/// The worker's folder on `NEXT_HEAD`, held only by the branch of the pull
+/// request to come.
+fn on_next_work(runtime: &mut Runtime) {
+    checkout_at(runtime, NEXT_HEAD);
+    runtime.use_own_node(Arc::new(WorkFolder::on(NEXT_HEAD, &[(NEXT_HEAD, &[])])));
+}
+
+/// with-hide/hide#4467: the worker went on to its next pull request, which
+/// the node does not hold yet, and recorded the node's last line there. The
+/// three merged pull requests do not finish the node on it: the worker is
+/// told, the Conductor reads why, and once the node holds that pull request
+/// its merge finishes the node with nothing recorded again.
+#[test]
+fn a_line_recorded_on_work_no_pull_request_of_the_node_holds_does_not_finish_it() {
+    use crate::missions::AttentionReason;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    three_merged(&mut runtime);
+    on_next_work(&mut runtime);
+    let (answer, _) =
+        command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    let mut draft = pull(8, NEXT_HEAD, PullRequestBadge::Open, None);
+    draft.is_draft = true;
+    draft.head_branch = "feat/next".into();
+    let mut listed = merged_three();
+    listed.push(draft.clone());
+    read_pulls(&mut runtime, listed.clone());
+    read_pulls(&mut runtime, listed.clone());
+    let fix = node_view(&runtime, "fix");
+    assert_eq!(fix.status, NodeStatus::Working);
+    assert_eq!(mission_status(&runtime), MissionStatus::Running);
+    assert_eq!(
+        fix.attention.map(|attention| attention.reason),
+        Some(AttentionReason::WorkUnlinked)
+    );
+    // What the worker does next leads an answer its shell may cut.
+    assert!(answer.to_string().starts_with(r#"{"not_counted":"#));
+    assert_eq!(answer["not_counted"]["line"], "c1");
+    assert_eq!(answer["not_counted"]["commit"], NEXT_HEAD);
+    assert_eq!(answer["not_counted"]["judged_by"], HEAD);
+    assert!(
+        answer["not_counted"]["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("hide mission node fix --pr")
+    );
+    // Two evaluations after the record, one new letter.
+    let letters = raised_letters(&runtime);
+    let [letter] = letters.as_slice() else {
+        panic!("{letters:?}");
+    };
+    assert!(
+        letter.contains(&format!("c1 at {}", &NEXT_HEAD[..10])) && letter.contains("--pr <n>"),
+        "{letter}"
+    );
+    // A restart keeps what the line was recorded on.
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let bytes = crate::missions::encode_mission(mission).unwrap();
+    let read = crate::missions::decode(&bytes)
+        .unwrap()
+        .book
+        .missions
+        .remove(0);
+    assert_eq!(read.nodes, mission.nodes);
+
+    // The worker links it: nothing is recorded again, and it finishes once
+    // it merges, as any pull request of the node does.
+    command(
+        &mut runtime,
+        "recipient",
+        json!({"op": "node", "node": "fix", "patch": {"pr": 8}}),
+    )
+    .unwrap();
+    read_pulls(&mut runtime, listed);
+    let fix = node_view(&runtime, "fix");
+    assert_eq!((fix.status, fix.attention), (NodeStatus::Working, None));
+    let mut landed = merged_three();
+    draft.is_draft = false;
+    draft.badge = PullRequestBadge::Merged;
+    landed.push(draft);
+    read_pulls(&mut runtime, landed.clone());
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Done);
+    read_pulls(&mut runtime, landed);
+    assert_eq!(mission_status(&runtime), MissionStatus::Done);
+}
+
+/// The same record keeps nothing from its Conductor, whose word finishes the
+/// node, and a worker that goes back to the merged work finishes it by
+/// recording the line there, the same evidence included.
+#[test]
+fn a_line_recorded_on_other_work_leaves_the_conductors_word_and_a_record_on_the_merged_work() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    three_merged(&mut runtime);
+    on_next_work(&mut runtime);
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "done"}}),
+    )
+    .unwrap();
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Done);
+    drop(runtime);
+
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    three_merged(&mut runtime);
+    on_next_work(&mut runtime);
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    // The folder moved on to main after the merge, which holds its commit.
+    runtime.use_own_node(Arc::new(WorkFolder::on(
+        OTHER_HEAD,
+        &[(OTHER_HEAD, &["origin/main"])],
+    )));
+    let (answer, changed) =
+        command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    assert!(changed && answer["not_counted"].is_null(), "{answer}");
+    read_pulls(&mut runtime, merged_three());
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Done);
+}
+
+/// A folder Hide cannot read proves no work, so the node waits for its
+/// Conductor, who is told that is why; a commit the record names is judged
+/// by itself, wherever the folder is.
+#[test]
+fn a_line_recorded_from_a_folder_hide_cannot_read_does_not_finish_the_node() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    three_merged(&mut runtime);
+    runtime.use_own_node(Arc::new(WorkFolder::unread()));
+    let (answer, _) =
+        command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    read_pulls(&mut runtime, merged_three());
+    let fix = node_view(&runtime, "fix");
+    assert_eq!(fix.status, NodeStatus::Working);
+    assert_eq!(
+        fix.attention.map(|attention| attention.reason),
+        Some(crate::missions::AttentionReason::WorkUnread)
+    );
+    assert_eq!(answer["not_counted"]["line"], "c1");
+    assert!(answer["not_counted"]["commit"].is_null());
+    let letters = raised_letters(&runtime);
+    assert!(
+        letters.len() == 1 && letters[0].contains("c1 at a commit Hide could not read"),
+        "{letters:?}"
+    );
+
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "c1", json!({"commit": HEAD})),
+    )
+    .unwrap();
+    read_pulls(&mut runtime, merged_three());
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Done);
+}
+
+/// A node whose pull request the operator merges is finished once that is
+/// ready, before its merge: a line recorded on other work keeps it, and its
+/// Conductor is told rather than left with a node that waits on no one.
+#[test]
+fn a_ready_node_the_operator_merges_is_raised_for_a_line_recorded_on_other_work() {
+    use crate::missions::AttentionReason;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    met_fix(&mut runtime);
+    on_next_work(&mut runtime);
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "c1", json!({"evidence": "the next part"})),
+    )
+    .unwrap();
+    read_pulls(
+        &mut runtime,
+        vec![pull(7, HEAD, PullRequestBadge::Open, None)],
+    );
+    let fix = node_view(&runtime, "fix");
+    assert_eq!(fix.status, NodeStatus::Working);
+    assert_eq!(
+        fix.attention.map(|attention| attention.reason),
+        Some(AttentionReason::WorkUnlinked)
+    );
+    let letters = raised_letters(&runtime);
+    assert!(
+        letters.len() == 1 && letters[0].contains("is ready, but its worker recorded"),
+        "{letters:?}"
+    );
+}
+
+/// A line recorded on the work of a pull request the node holds is not for
+/// the others: closed without its merge, that work reached nothing, and the
+/// ones merged before it do not finish the node.
+#[test]
+fn a_line_recorded_for_a_pull_request_closed_unmerged_does_not_finish_the_node() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    three_merged(&mut runtime);
+    command(
+        &mut runtime,
+        "recipient",
+        json!({"op": "node", "node": "fix", "patch": {"pr": 8}}),
+    )
+    .unwrap();
+    let mut next = pull(8, NEXT_HEAD, PullRequestBadge::Open, None);
+    let mut listed = merged_three();
+    listed.push(next.clone());
+    read_pulls(&mut runtime, listed);
+    checkout_at(&mut runtime, NEXT_HEAD);
+    runtime.use_own_node(Arc::new(WorkFolder::on(
+        NEXT_HEAD,
+        &[(NEXT_HEAD, &[NEXT_HEAD])],
+    )));
+    for (line, extra) in [("c1", json!({})), ("check", json!({"commit": NEXT_HEAD}))] {
+        let (answer, _) =
+            command(&mut runtime, "recipient", record_of("fix", line, extra)).unwrap();
+        assert!(answer["not_counted"].is_null(), "{answer}");
+    }
+    next.badge = PullRequestBadge::Closed;
+    let mut closed = merged_three();
+    closed.push(next);
+    read_pulls(&mut runtime, closed);
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Working);
+}
+
+/// with-hide/hide#4469: the branch is checked out in a second worktree, so
+/// the pane's folder stays on another commit. A check recorded for the head
+/// of the node's pull request counts; one the code host's answer has not
+/// reached yet says so, and counts by itself once it does.
+#[test]
+fn a_check_for_the_pull_requests_head_counts_wherever_the_folder_is() {
+    use crate::mission_criteria::CriterionState;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    met_fix(&mut runtime);
+    checkout_at(&mut runtime, OTHER_HEAD);
+    let (answer, _) = command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": HEAD, "evidence": "again"})),
+    )
+    .unwrap();
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
+    assert!(answer["not_counted"].is_null(), "{answer}");
+
+    let (answer, _) = command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": NEXT_HEAD})),
+    )
+    .unwrap();
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Open);
+    assert_eq!(answer["not_counted"]["commit"], NEXT_HEAD);
+    assert_eq!(answer["not_counted"]["judged_by"], HEAD);
+    assert!(
+        answer["not_counted"]["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("nothing has to be recorded again")
+    );
+    read_pulls(
+        &mut runtime,
+        vec![pull(7, NEXT_HEAD, PullRequestBadge::Open, None)],
+    );
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
 }
 
 /// PRD mission-node-simple B6, B13, B14: a merge with a line unmet is
@@ -10191,6 +10624,7 @@ fn record_far_check(runtime: &mut Runtime) -> (Actor, String) {
                 Some(HEAD.into()),
                 false,
             ),
+            None,
             1,
         )
         .unwrap();
@@ -11959,6 +12393,40 @@ fn a_hold_on_another_node_keeps_a_workers_stop_time() {
     }
     assert!(runtime.warn_missions(STOPPED_SINCE + 5 * MINUTE));
     assert_eq!(warnings_of(&runtime).0, [WarningKind::Stopped]);
+}
+
+/// Operator decision 2026-12-24: a hold on a node at work holds its merge
+/// alone, so its worker's stop keeps its time and is warned of all the same.
+#[test]
+fn a_hold_on_a_node_at_work_still_warns_that_its_worker_stopped() {
+    use crate::missions::WarningKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    runtime.snapshot.navigator.agents = vec![resting_row(&runtime, "recipient")];
+    runtime.warn_missions(STOPPED_SINCE);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"hold": {"why": "after the release", "for_minutes": 1440}}}),
+    )
+    .unwrap();
+    assert!(runtime.warn_missions(STOPPED_SINCE + 5 * MINUTE));
+    assert_eq!(warnings_of(&runtime).0, [WarningKind::Stopped]);
+}
+
+/// The row of `pane`'s registered agent at rest with nothing of its own left.
+fn resting_row(runtime: &Runtime, pane: &str) -> crate::model::SidebarAgentSnapshot {
+    let mut row = shown_row(pane, pane, "idle");
+    row.lineage_session = runtime.delivery_observations[pane].actor.session.clone();
+    row.changed_at_unix_ms = Some(STOPPED_SINCE);
+    row
 }
 
 /// PRD letters-missions-simplify D-07, B21: a mission's delay and a node's
@@ -16151,20 +16619,51 @@ fn a_held_node_raises_no_stall_cannot_start_and_ends_by_itself() {
         node(&runtime).attention.map(|attention| attention.reason),
         Some(AttentionReason::NotStarted)
     );
-    // A node at work cannot be held.
+}
+
+/// Operator decision 2026-12-24, replacing the 2026-11-10 one that held only
+/// a node not started: a node at work says why its merge waits and until
+/// when, which its card and `hide mission show` read, and goes on taking its
+/// Conductor's changes; a node done or dropped has nothing left to hold.
+#[test]
+fn a_node_at_work_says_why_its_merge_waits() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    let hold = json!({"op": "node", "node": "fix", "patch": {"hold": {"why": "after the release", "for_minutes": 30}}});
     command(
         &mut runtime,
         "sender",
-        json!({"op": "node", "node": "docs", "patch": {"status": "working"}}),
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2"}}),
     )
     .unwrap();
-    let refused = command(
+    command(&mut runtime, "sender", hold.clone()).unwrap();
+    let wait = node_view(&runtime, "fix").wait.expect("the merge is held");
+    assert_eq!(
+        (wait.why.as_str(), wait.mission),
+        ("after the release", false)
+    );
+    command(
         &mut runtime,
         "sender",
-        json!({"op": "node", "node": "docs", "patch": {"hold": {"why": "later", "for_minutes": 30}}}),
+        json!({"op": "node", "node": "fix", "patch": {"line": "the paired docs go first"}}),
     )
-    .unwrap_err();
-    assert!(refused.contains("mission_node_started"), "{refused}");
+    .unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"hold": null}}),
+    )
+    .unwrap();
+    assert!(node_view(&runtime, "fix").wait.is_none());
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "dropped"}}),
+    )
+    .unwrap();
+    let refused = command(&mut runtime, "sender", hold).unwrap_err();
+    assert!(refused.contains("mission_node_finished"), "{refused}");
 }
 
 /// Desk's mission card marks the operator's turn and a delay as every
@@ -17077,6 +17576,9 @@ fn expected_for(reason: crate::missions::AttentionReason) -> Expected {
         AttentionReason::MissionCancelled => conductors_raise(),
         AttentionReason::NodeDropped => conductors_raise(),
         AttentionReason::WaitExpired => conductors_raise(),
+        // Lines recorded on other work (with-hide/hide#4467).
+        AttentionReason::WorkUnlinked => conductors_raise(),
+        AttentionReason::WorkUnread => conductors_raise(),
         // A planned gate is the operator's own card (PRD mission-human-gate).
         AttentionReason::HumanGate => operators_raise(),
         // Only on a record from before schema 3.
@@ -19585,6 +20087,7 @@ fn an_operator_merge_report_names_all_open_held_pull_requests() {
                 changes_requested: false,
                 ci_told: vec![],
                 ready_owed: None,
+                idle_told: false,
             });
         }
         let projected =
@@ -23744,6 +24247,172 @@ fn a_ready_node_with_no_review_decision_tells_its_conductor_to_merge_it_once_per
         again.len() == 1 && again[0].starts_with("PR #7 is ready on commit f0e1d2c"),
         "{again:?}"
     );
+}
+
+/// The lines a Conductor reads that say nobody moves a pull request
+/// (`crate::missions::RoundWake::Idle`).
+fn idle_lines(runtime: &mut Runtime) -> Vec<String> {
+    runtime
+        .take_conductor_cells("mission-1")
+        .into_iter()
+        .map(|cell| cell.line)
+        .filter(|line| line.contains("Nobody moves "))
+        .collect()
+}
+
+/// A mission whose one pull request is ready and in no queue, with its
+/// Conductor, its worker and its reviewer at rest since `now` and the ready
+/// news already read.
+fn standing_still(runtime: &mut Runtime, now: u64) {
+    merge_owner_mission(runtime, "merge", None);
+    let mut open = pull(7, HEAD, PullRequestBadge::Open, None);
+    open.work.queue = crate::model::MergeQueuePlace::NotQueued;
+    let read = github(vec![open], false);
+    runtime.github = read.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    runtime.snapshot.navigator.agents = vec![
+        conductor_row(),
+        resting_row(runtime, "recipient"),
+        resting_row(runtime, "reviewer"),
+    ];
+    runtime.drive_mission_health(now);
+    assert_eq!(ready_lines(runtime).len(), 1, "told once that it is ready");
+}
+
+/// The operator's report of 2026-12-24: a Conductor told its pull request
+/// was ready said it would hold the merge and ended its turn, with nobody at
+/// work and nothing recorded, and Hide said nothing more for an hour. Ten
+/// minutes after everyone came to rest it is told once what to do about it,
+/// and that news asks nothing of the operator.
+#[test]
+fn a_merge_nobody_moves_is_told_once_to_its_resting_conductor() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    standing_still(&mut runtime, now);
+    runtime.stall_missions(now);
+    assert!(!runtime.stall_missions(now + 10 * MINUTE - 1));
+    assert!(idle_lines(&mut runtime).is_empty());
+    assert!(runtime.stall_missions(now + 10 * MINUTE));
+    let told = idle_lines(&mut runtime);
+    assert!(
+        told.len() == 1
+            && told[0].starts_with("Nobody moves PR #7 on commit a1b2c3d")
+            && told[0].contains("merge it, or take the step it still needs")
+            && told[0].contains("`hide mission node fix --hold <why> --for <30m|2h>`"),
+        "{told:?}"
+    );
+    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
+    assert_eq!(node.attention, None, "it is no raise");
+    runtime.stall_missions(now + 11 * MINUTE);
+    runtime.stall_missions(now + 40 * MINUTE);
+    assert!(idle_lines(&mut runtime).is_empty(), "told once per head");
+}
+
+/// A pull request list that could not be read is no move: GitHub's limit had
+/// 68 of 252 reads of one project fail within hours on 2026-12-24, and each
+/// started the wait again. A wait is counted on the kept answer from its
+/// start, nothing is told or raised on it, and the first current one is.
+#[test]
+fn a_failed_read_keeps_the_time_a_merge_has_stood() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    standing_still(&mut runtime, now);
+    let stale = |runtime: &mut Runtime, stale: bool| {
+        for project in &mut runtime.github.projects {
+            project.status.stale = stale;
+        }
+    };
+    stale(&mut runtime, true);
+    for minute in [0, 5, 10, 11] {
+        assert!(!runtime.stall_missions(now + minute * MINUTE));
+    }
+    assert!(
+        idle_lines(&mut runtime).is_empty(),
+        "nothing current says it"
+    );
+    stale(&mut runtime, false);
+    assert!(runtime.stall_missions(now + 12 * MINUTE));
+    assert_eq!(idle_lines(&mut runtime).len(), 1);
+
+    let raised = |runtime: &Runtime| runtime.missions.book.missions[0].nodes[0].attention.clone();
+    stale(&mut runtime, true);
+    runtime.stall_missions(now + 61 * MINUTE);
+    assert_eq!(raised(&runtime), None);
+    stale(&mut runtime, false);
+    runtime.stall_missions(now + 62 * MINUTE);
+    assert_eq!(
+        raised(&runtime).map(|attention| attention.reason),
+        Some(crate::missions::AttentionReason::WaitStood)
+    );
+}
+
+/// Someone at work is someone moving: while the Conductor, the worker or the
+/// reviewer works nothing is told, and the ten minutes start again once the
+/// last of them rests. An agent asleep or ended moves nothing.
+#[test]
+fn an_agent_at_work_keeps_a_merge_from_standing_idle() {
+    for busy in ["sender", "recipient", "reviewer"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let now = crate::runtime::unix_milliseconds();
+        standing_still(&mut runtime, now);
+        runtime.stall_missions(now);
+        let rested = runtime.snapshot.navigator.agents.clone();
+        for row in &mut runtime.snapshot.navigator.agents {
+            if row.pane_id == busy {
+                let working = shown_row(busy, busy, "working");
+                row.turn = working.turn;
+                row.activity = working.activity;
+            }
+        }
+        runtime.drive_mission_health(now + 9 * MINUTE);
+        runtime.stall_missions(now + 10 * MINUTE);
+        assert!(idle_lines(&mut runtime).is_empty(), "{busy} works");
+        runtime.snapshot.navigator.agents = rested;
+        runtime.drive_mission_health(now + 20 * MINUTE);
+        runtime.stall_missions(now + 20 * MINUTE);
+        runtime.stall_missions(now + 29 * MINUTE);
+        assert!(
+            idle_lines(&mut runtime).is_empty(),
+            "{busy} rested just now"
+        );
+        runtime.stall_missions(now + 30 * MINUTE);
+        assert_eq!(idle_lines(&mut runtime).len(), 1, "{busy} rests");
+    }
+}
+
+/// A merge its Conductor holds with a reason is told of nothing while the
+/// hold lasts, the hour's stall included, and once it ends the ten minutes
+/// start and it is told, though it had been told before the hold.
+#[test]
+fn a_held_merge_is_quiet_until_its_hold_ends() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    standing_still(&mut runtime, now);
+    runtime.stall_missions(now);
+    runtime.stall_missions(now + 10 * MINUTE);
+    assert_eq!(idle_lines(&mut runtime).len(), 1);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"hold": {"why": "after the release", "for_minutes": 120}}}),
+    )
+    .unwrap();
+    let node = |runtime: &Runtime| runtime.missions.book.get("mission-1").unwrap().nodes[0].clone();
+    let until = node(&runtime).hold.expect("held").until_unix_ms;
+    for at in [until - 100 * MINUTE, until - MINUTE] {
+        runtime.stall_missions(at);
+    }
+    assert!(idle_lines(&mut runtime).is_empty());
+    assert_eq!(node(&runtime).attention, None);
+    assert!(runtime.stall_missions(until));
+    runtime.stall_missions(until + 10 * MINUTE - 1);
+    assert!(idle_lines(&mut runtime).is_empty());
+    runtime.stall_missions(until + 10 * MINUTE);
+    assert_eq!(idle_lines(&mut runtime).len(), 1);
 }
 
 /// A check recorded on a node with no live checker rings the Conductor, who

@@ -59,6 +59,7 @@ For the next change, run `git fetch upstream` and add another worktree from `ups
   Fix it by editing the description; the label goes away on its own, and a pull request still missing it after 3 days is closed.
 - The label `needs-triage` marks a pull request from an account younger than 30 days. It closes nothing.
 - A person whose pull requests were closed by a maintainer three times without merging has their next pull request closed on opening.
+  One its author closed does not count.
 - A pull request the gate closed carries the label `closed-by-gate`, which does not count against its author.
 - A maintainer who reopens a closed pull request keeps it open.
 - Being listed in the approved-contributor list grants no maintainer authority, approves no feature scope, and does not promise a merge.
@@ -164,6 +165,7 @@ python3 scripts/check-poisoned-locks.py  # no place in the daemon that stops wor
 python3 scripts/check-ai-prompt-language.py
 python3 scripts/check-agent-screen-rules.py          # a changed built-in [screen] raised its version and has a captured screen
 python3 scripts/check-device-kits-single-source.py   # a device platform is named only in contracts/device-kits.json
+python3 scripts/check-agent-seam.py                  # an agent is named only in its definition file, its own code and the script's listed exceptions
 bash scripts/check-agent-folders.sh                 # an agent's account folder is named only in its definition's [account] and its own modules
 python3 scripts/check-docs.py                        # every Markdown file stays within 60 KB or on its exception list, every docs/adr/ record and guide piece keeps its fields, and each table of contents links its pieces
 python3 scripts/check-retired-spellings.py           # no retired hide spelling in a tracked text file (contracts/hide-cli.json's retired_words and retired_for)
@@ -201,13 +203,13 @@ What makes them want to try it is seeing the feature itself work, so its pull re
 - Its scene, `web/src/components/whats-new-scenes/<name>.tsx`, listed in that folder's `index.ts` and in `RELEASE_DRAWINGS` (`web/src/releases.ts`): the feature's real screen at its real size, from its own parts and words, playing one short loop of example work from the first press to the result, with a still moment for the gallery and reduced motion.
 - Its place in the practice, only when it belongs to work a newcomer does: a step in the chapter that already teaches that work, in the place of one that matters less, and the window's `Try it` (`체험하기`) opens that chapter.
   A feature that is one press, a setting, or a tool only some people use gets none, and its highlight names the Settings page that holds it (`settings`) or nothing.
-  A chapter of its own is for a new way of working a newcomer would start with; it is `web/src/practice/chapters/<id>.ts` with `since` set to the version it ships in, its id named in `PracticeChapter::of` (`hide-core/src/product_analytics.rs`), so its start and end are counted.
+  A chapter of its own is for a new way of working a newcomer would start with; it is `web/src/practice/chapters/<id>.ts` with its id named in `PracticeChapter::of` (`hide-core/src/product_analytics.rs`), so its start and end are counted.
   One chapter for every feature had grown the list to fifteen, most of which almost nobody opened (operator decision 2026-12-24).
 - Its measure: how its use is counted in the usage statistics, named as the highlight's `measure` in `web/src/releases.json`. It is an event of its own in `hide-core/src/product_analytics.rs` (such as `hide_automation_created`), or a `Feature` the core notes on its first use of a day (`hide_feature_used:<feature>`, `Runtime::note_feature_used`), sent from the core where the operator's action lands, never from the shell. The event's properties stay a closed list spelled in that module, with no content, name or path; the same pull request adds its row to the usage-statistics table of `site/public/privacy.html` in each language, and the release that ships it names the change in its notes.
 
 These are app code, so they must be merged before the release candidate is cut; the release itself only writes the version's words in `web/src/releases.json` and names the scene, the chapter and the measure there.
 `scripts/check-shell-structure.py` refuses the omission, reading `hide-core/src/product_analytics.rs` as text: a chapter whose id `PracticeChapter::of` does not name, and a highlight from 1.2.11 on with no `measure` or one `measures()` does not list.
-A feature merged without its scene ships with a practice card's move for its drawing, and the release's draft says so.
+A feature merged without its scene ships with a small move in outline (`release-moves.tsx`) for its drawing, and the release's draft says so.
 Check the scene in the gallery (`/gallery?scene=whats-new&version=<version>&state=dialog`) with the entry that names it, and each of its beats with `state=scene&drawing=<name>&at=<ms>`, and put its capture in the pull request; `feed=draft` adds the version in `web/src/gallery/whatsNewDraft.ts`, for a window whose entry the releases file does not have yet.
 
 ### Waiting for CI

@@ -75,7 +75,7 @@ type GateEnds = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 type Gate = Arc<std::sync::Mutex<Option<GateEnds>>>;
 
 /// A dictation service whose model is in place when `ready`.
-fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
+pub(crate) fn dictation(ready: bool) -> (Arc<Dictation>, tempfile::TempDir) {
     let (dictation, dir, _) = rig(ready, true);
     (dictation, dir)
 }
@@ -115,7 +115,7 @@ fn rig_using(ready: bool, cpu: bool, used: Used) -> (Arc<Dictation>, tempfile::T
     (Dictation::around(voice, model, used), dir, gate)
 }
 
-fn speech(ms: usize) -> Vec<u8> {
+pub(crate) fn speech(ms: usize) -> Vec<u8> {
     hide_voice::sample::pcm(&hide_voice::sample::speech(ms))
 }
 

@@ -33,6 +33,11 @@ const MERGED_OF_BRANCH: &str = include_str!("../../tests/fixtures/gitlab/merged-
 const BASE_CONTAINED: &str = include_str!("../../tests/fixtures/gitlab/merge-base-contained.json");
 const BASE_NOT_CONTAINED: &str =
     include_str!("../../tests/fixtures/gitlab/merge-base-not-contained.json");
+/// Changed files as gitlab.com answered them on 2026-12-25 for public merge
+/// requests (gitlab-org/gitaly!9845, gitlab-org/gitlab!269558, !282567,
+/// !234540 and !275888), in one list; the last is the second with the mark
+/// `collapsed`, which the API documents and none of those carried.
+const DIFFS: &str = include_str!("../../tests/fixtures/gitlab/merge-request-diffs.json");
 const LISTED_FAILED: &str =
     include_str!("../../tests/fixtures/gitlab/merge-request-listed-failed.json");
 const LISTED_MERGED: &str =
@@ -660,5 +665,118 @@ fn a_merge_request_by_its_number_stands_and_names_its_branch() {
     assert!(matches!(
         unit.head(&node, &place(), 23),
         Err(ChangeHeadFailure::Unread(_))
+    ));
+}
+
+fn file_read(
+    reads: Vec<Answer>,
+    head: &str,
+    path: &str,
+) -> Result<ChangedFile, ChangedFileFailure> {
+    let node = Scripted::new(reads, vec![]);
+    let repository = host::GITLAB.repository("gitlab.com/acme/app").unwrap();
+    let answer = changed_file(&node, &repository, 23, head, path);
+    assert!(node.reads.borrow().is_empty(), "every answer was asked for");
+    answer
+}
+
+#[test]
+fn a_changed_file_is_its_lines_or_the_reason_gitlab_left_them_out() {
+    let head = head_of(OPEN);
+    let file = |path: &str| file_read(vec![output(DIFFS), output(OPEN)], &head, path).unwrap();
+    let generated = file("proto/go/gitalypb/repository.pb.go");
+    assert!(generated.generated);
+    assert_eq!(generated.status, ChangedFileStatus::Modified);
+    let ChangedLines::Hunks { text, cut: false } = &generated.lines else {
+        panic!("a small file has its lines whole: {:?}", generated.lines);
+    };
+    assert!(text.starts_with("@@ -4117,6 +4117,12 @@"));
+    for path in ["locale/bg/gitlab.po", "locale/zz/gitlab.po"] {
+        assert_eq!(file(path).lines, ChangedLines::LeftOut, "{path}");
+    }
+    let renamed = file("ee/spec/services/ee/lfs/unlock_file_service_spec.rb");
+    assert_eq!(renamed.status, ChangedFileStatus::Renamed);
+    assert_eq!(
+        renamed.previous.as_deref(),
+        Some("ee/spec/services/lfs/unlock_file_service_spec.rb")
+    );
+    assert_eq!(renamed.lines, ChangedLines::hunks(String::new()));
+    let image = file("doc/ci/testing/img/load_performance_testing_v18_11.png");
+    assert_eq!(
+        (image.status, image.lines),
+        (ChangedFileStatus::Added, ChangedLines::Binary)
+    );
+    let deleted =
+        file("ee/config/feature_flags/beta/prevent_duplicate_sast_vulnerability_resolutions.yml");
+    assert_eq!(deleted.status, ChangedFileStatus::Deleted);
+}
+
+/// A full page is followed by the next, and the head is read after the last
+/// page, so lines of a later commit never stand for the one asked for.
+#[test]
+fn a_changed_file_past_the_first_page_is_found_and_a_moved_head_or_a_missing_file_says_so() {
+    let head = head_of(OPEN);
+    let one: serde_json::Value = serde_json::from_str(DIFFS).unwrap();
+    let full = serde_json::to_string(&vec![one[1].clone(); DIFFS_PAGES[0]]).unwrap();
+    let image = "doc/ci/testing/img/load_performance_testing_v18_11.png";
+    let second = file_read(
+        vec![output(&full), output(DIFFS), output(OPEN)],
+        &head,
+        image,
+    );
+    assert_eq!(second.unwrap().lines, ChangedLines::Binary);
+    assert_eq!(
+        file_read(vec![output(DIFFS), output(OPEN)], &"b".repeat(40), image),
+        Err(ChangedFileFailure::HeadMoved)
+    );
+    assert_eq!(
+        file_read(vec![output(DIFFS), output(OPEN)], &head, "src/gone.rs"),
+        Err(ChangedFileFailure::Gone)
+    );
+    assert_eq!(
+        file_read(
+            vec![output(&full), output(&full), output(&full), output(OPEN)],
+            &head,
+            "src/past.rs"
+        ),
+        Err(ChangedFileFailure::PastReach)
+    );
+    assert!(matches!(
+        file_read(vec![glab_failed("connection reset")], &head, image),
+        Err(ChangedFileFailure::Unread(_))
+    ));
+}
+
+/// A page whose lines pass the node's cap is asked for again in small ones,
+/// so one heavy merge request does not keep its small files from being read.
+#[test]
+fn a_page_past_the_answer_cap_is_read_in_small_pages() {
+    let too_large = || -> Answer {
+        Ok(serde_json::to_value(GlabAnswer::Output {
+            stdout: String::new(),
+            cut: true,
+        })
+        .unwrap()
+        .into())
+    };
+    let one: serde_json::Value = serde_json::from_str(DIFFS).unwrap();
+    let small = serde_json::to_string(&vec![one[1].clone(); DIFFS_PAGES[1]]).unwrap();
+    let node = Scripted::new(
+        vec![too_large(), output(&small), output(DIFFS), output(OPEN)],
+        vec![],
+    );
+    let repository = host::GITLAB.repository("gitlab.com/acme/app").unwrap();
+    let image = "doc/ci/testing/img/load_performance_testing_v18_11.png";
+    let read = changed_file(&node, &repository, 23, &head_of(OPEN), image).unwrap();
+    assert_eq!(read.lines, ChangedLines::Binary);
+    let pages: Vec<(String, String)> = node.asked.borrow()[..3]
+        .iter()
+        .map(|line| (line[7].clone(), line[9].clone()))
+        .collect();
+    let page = |size: &str, at: &str| (format!("per_page={size}"), format!("page={at}"));
+    assert_eq!(pages, [page("100", "1"), page("20", "1"), page("20", "2")]);
+    assert!(matches!(
+        file_read(vec![too_large(), too_large()], &head_of(OPEN), image),
+        Err(ChangedFileFailure::Unread(_))
     ));
 }

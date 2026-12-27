@@ -73,7 +73,7 @@ One deadline in Python bounds the whole download: no curl run starts without tim
 A failed download ends the step with curl's exit code and its last error, and what the file must be is still checked in Python: a file that does not match its pin is refused there, since no retry can repair it.
 Grok's installer is downloaded to a file and run from that file, so a failed download ends the step with the download's own error rather than as a missing program later.
 The weekly `agent pins` job moves agy's row with the others, from the release the canary measured; by hand, copy agy's row from the table `python3 scripts/agent-cli-latest.py <out.json>` writes: it reads the same manifests the daily agent canary installs agy's latest release from.
-Move a pin in a pull request: a change to this file or an installer plans the `agent CLIs` lane, which installs every pinned CLI on Linux and Windows; no workflow restates a version.
+Move a pin in a pull request: a change to this file or an installer plans the `agent CLIs` lane, which installs every pinned CLI on Linux and Windows, and a moved pin the `agent journey fake model` lane, which runs that agent's cells on all three systems; no workflow restates a version.
 The daily agent canary measures each CLI's latest release in place of these pins and keeps the result in the "Agent CLI support record" issue ([VERIFICATION.md: The agent canary](../docs/VERIFICATION.md#the-agent-canary)); once a week the `agent pins` job (`.github/workflows/agent-pins.yml`) opens a pull request that moves each pin to the latest release that passed there on every system, and a pin also moves when a change needs it, such as the fix for a release the canary found failing.
 
 # hide CLI contract

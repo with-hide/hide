@@ -9,7 +9,7 @@
 ### Agent adapters
 
 `hide-agent-adapter` is the data-only leaf shared by the hook helper, session readers, kit, core, daemon and device helper.
-One static row per supported agent declares its canonical id and aliases, labels and programs (read from its [definition file](0018-agent-definition-files.md#agent-definition-files)), skill location, installation and hook dialects, session format, launch/find/usage selectors, links and logo id.
+One static row per supported agent declares its canonical id and aliases, labels and programs (read from its [definition file](0018-agent-definition-files.md#agent-definition-files)), skill location, installation and hook dialects, session format, usage selectors, links and logo id, and points at that file's constants for how Hide starts the agent and reads its sessions.
 Prompt intake, spawn refusal, subagent counts, Memory, bell eligibility and passive tool-result observation are independent fields: gaining a prompt hook does not make an agent a bell target or make its session readable.
 Every row must choose a native or plugin observation dialect, or explicitly declare observation unsupported with a reason.
 Guidance, automatic Memory injection and native titles also require an explicit supported route or reader, or an absence with its reason, repository evidence and closure condition, using the same `Support` sum type as usage.
@@ -24,6 +24,9 @@ Delegated and handed-off starts use the same known-kind identity for live detect
 Canonical kind names are the agent definition files' ids (`hide-agent-adapter/agents/*.toml`), never a second protocol vocabulary.
 
 The leaf selects dialects but does not implement them.
+It keeps three lists of agents: `AgentId`, the rows' key; `HookDialect`, which chooses how a hook's payload is read; and `SessionFormat`, which chooses a session reader and whose names the wire and the stores carry (`hide_session::Agent` is that type).
+A list that would only name an agent's values is not one of them: a value goes into the definition file, and `start` on the row (`Launch`, the file's `[launch]`) is present for an agent Hide starts, puts to sleep, wakes and forks, all four or none.
+Common code asks the row, never which agent it has; code only one agent needs sits in a file named after it, and `scripts/check-agent-seam.py` fails on a name anywhere else but its listed exceptions.
 `hide-agent-hooks` still owns installed hook bytes and command arguments, input/output formats and the only writes to operator hook files.
 `hide-session` owns session location and parsing, including whether a format reports user turns; the delivery gate conservatively holds a letter when such a reader cannot establish the current turn.
 `hide-session::thread` reads a session as the ACP session updates an editor would receive (PRD session-thread-acp): message and thought chunks, tool calls with their kind, input, diffs and output, and plans, in the official `agent-client-protocol-schema` types it re-exports.
@@ -103,7 +106,17 @@ Cursor advertises identity, labels, conversation, search and activity only; nati
 Its generated goal remains title authority, optional recorded message times are rounded down to minutes, and missing times stay unknown rather than adopting file modification time.
 The adapters enable conversation, title, exact resume/fork and the common durable distinct sleeping-session lifecycle; omp uses `--resume <id>` and `--fork <id>`, Grok `--resume <id>` and `--resume <id> --fork-session`, while Cursor remains a historical reader only, with no new start, resume or Sleep support.
 Authenticated reader facts distinguish an intermediate Pi-only protocol25 helper from one implementing omp, Grok or Cursor; matching protocol numbers alone grant nothing, and protocol24 never gains these readers.
-Provider databases are read through one guarded read (`hide_session::sqlite`): agy's conversation index, which alone proves an agy conversation's checkout, and Cursor's store.
+Hermes Agent uses `hide-session::hermes`: one database, `state.db` in the account's folder (`HERMES_HOME`), keeps every session, so a session is named by the path `<…>/state.db/<session id>`, which no file has, and every reader that takes a session's path takes that one, in the account whose database it lies below.
+A row of `messages` becomes one record whose offset is the row's id, and the conversation, turn, tool, link and thread readers read it as they read a line of a session file; a reader of another agent that keeps its messages as rows joins them the same way (`parse_values`), with a shape of its own.
+Ids only grow, so a new message leaves a position as it was; a change Hermes makes to a message it already wrote reads the session from its start again and makes a page's cursor stale.
+Hermes takes messages back (`rewind_count`), rewrites one in place or shows a reply it held back (`transcript_revision`), withdraws one alone (counted from the rows) and writes a whole conversation anew (no message before the position is left).
+A session shows the messages in use and the ones a compaction archived, each once: a compaction writes the messages it keeps again, as copies that carry the first one's place (`display_order`), and only the first is read; its summary is the place the context was replaced, never a message.
+`parent_session_id` names a parent for a subagent's session, a branched one and one a compaction carried on alike; only the subagent's (`_delegate_from`, or `created_source` `subagent`) is refused as `label_session_not_root`.
+The session's own row proves its checkout, and one that names none (a conversation `/new` opened, 1.1.1) is proven by its id alone, which only its own pane reports; no file is its own, so none is watched.
+The shape of the database is told by the columns the reads need and never by `schema_version`, which Hermes raises for changes of data alone and leaves when it adds a column: a newer number with those columns reads, and a database without one of them is refused as `hermes_db_schema_unknown`, which a node answers as unsupported.
+The gateway quits when it is idle and takes its WAL with it, which the guarded read below meets as it meets agy's.
+Its row stands outside `ADAPTERS`, as retired Cursor's does, until Hide can start Hermes: every listing walks `SessionFormat::supported`, which holds no format whose row is not listed, so no screen, search, usage page or reader advertisement names it, while a read that names a session of its own answers.
+Provider databases are read through one guarded read (`hide_session::sqlite`): agy's conversation index, which alone proves an agy conversation's checkout, Cursor's store and Hermes's.
 Reads of the same canonical database path are serialized from admission through handle destruction, so closing a validation handle cannot release a peer SQLite connection's process locks; contention is refused as busy, and the gate registry retains at most 64 live paths.
 Its private SQLite VFS allows only existing main and WAL files opened read-only, refuses deletion and temporary or journal files, and keeps shared memory read-only; SQLite cannot create a missing WAL even if the provider removes it during admission.
 A nonempty WAL requires its existing shared-memory index and normal locking; a checkpointed WAL-mode main with absent or empty WAL uses an immutable read, with mmap disabled, while a rollback-mode database retains its normal locks.
@@ -127,12 +140,12 @@ Its reads by the clock come 3, 15, 30, 60 and 120 seconds apart, so 3, 18, 48, 1
 It holds for every agent whose session is read only on its state changes; a native-file agent's three-second reads already come again.
 Definitive invalid-source refusals still revoke proof, and a changed requested owner never inherits it.
 A subagent's child session is never cataloged, read into the root conversation or titled as it; the link graph alone reads it, as its own line under its parent (`Owner::Recorded`).
-`SessionFormat::requires_native_proof` (every native-file reader) is the one predicate the core's lifecycle gates read: launch confirmation, durable sleep and wake, the proven-id sidebar rule, the fork's route proof and current-execution check (for either placement), task resume scope and resume arguments; `proof_reference_kind` says whether that proof names a path (Pi, omp, Grok, Cursor) or an id (Antigravity, whose hooks report its conversation id).
+`SessionFormat::requires_native_proof` (every native-file reader) is the one predicate the core's lifecycle gates read: launch confirmation, durable sleep and wake, the proven-id sidebar rule, the fork's route proof and current-execution check (for either placement), task resume scope and resume arguments; `proof_reference_kind` says whether that proof names a path (Pi, omp, Grok, Cursor) or an id (Antigravity, whose hooks report its conversation id, and Hermes).
 Hide AI retains its separate provider registry; its adapter id only associates a provider with an agent identity and logo.
 
 The web shell reads `contracts/agent-adapters.json`, generated by the leaf's `export_web_contract` example, for support order, aliases, names, Docs/Install links, logo ids, start/resume eligibility and each bell target's echo of the doorbell's line.
 Its normalized lookup drives marks and canonical resume requests; desktop and phone start choices share that projection.
-The leaf contract test compares that file with the current projection, checks independent hook/session fixtures, links and logos, and rejects a bell target with no prompt hook or no declared `bell_echo` (how its transcript echoes the doorbell's line, which the shell dims).
+The leaf contract test compares that file with the current projection, checks independent hook/session fixtures, links and logos, and rejects a bell target with no prompt hook or no composer; how its transcript echoes the doorbell's line, which the shell dims, is part of the `Bell` it declares.
 Pre-migration byte fixtures pin Claude Code and Codex commands and complete installed files, separately from feature-gate and isolated Settings tests.
 
 `hide-session::turns::UserTurnFact` carries a turn kind and optional bounded structured content when Claude Code, Codex, Grok or omp native records supply it.

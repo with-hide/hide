@@ -39,7 +39,8 @@ export function unsaidTurn(t: ReturnType<typeof useInterfaceTranslation>["t"], w
  * height is fixed, so the conversation does not jump when it goes. The caller draws it from the moment a message is
  * sent until its turn ends, and not while the turn waits on the operator; a Hide Bot thread's says `불러오는 중` while
  * its seat's process opens and `대기 n번째` (`place`) while it waits for a seat (mission-132). `beside` stands right
- * after the word, as a room's reply bar puts its thread's PR mark there (`생각 중 · ⑂#12`, operator 2026-12-10).
+ * after the word, as a room's reply bar puts its thread's PR mark there (`생각 중 · ⑂#12`, operator 2026-12-10) and a
+ * conversation the command that runs now (`LiveCall`), so a command that comes and goes moves nothing around the line.
  * `dense`, a line of two under a thread's title in a list, is as tall as its words with the time after a `·` beside
  * them and no ring, since the row's own mark already turns. A step's word never gives way; Hide AI's line (`line`)
  * does, cut with `…` so the mark beside it and the time stay whole in a reply bar too narrow for it.
@@ -49,7 +50,7 @@ export function WorkingLine({ phase, since, place, line, dense = false, beside =
   return (
     <p role="status" className={cn("flex min-w-0 items-center gap-xs whitespace-nowrap text-caption text-muted-foreground", dense ? "h-lh gap-xxs" : "h-(--size-control-compact)", !line && "shrink-0", className)} data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
       {dense ? null : <WaitRing className="size-(--size-icon-sm) border-t-muted-foreground" />}
-      <span className="working-shimmer min-w-0 truncate">{workingWords(t, phase, place, line)}</span>
+      <span className={cn("working-shimmer min-w-0 truncate", !line && "shrink-0")}>{workingWords(t, phase, place, line)}</span>
       {beside}
       {since === null ? null : dense ? <><span aria-hidden="true">·</span><Elapsed since={since} /></> : <span className="ml-auto shrink-0 pl-sm tabular-nums" data-working-line-time="true"><Elapsed since={since} /></span>}
     </p>

@@ -4,7 +4,10 @@ codex-cli 0.164.0 recorded a 429 on 2026-10-26, for the agent's own
 conversation since the step began (with-hide/hide-private#38); for every
 agent, read from the screen the cell's pane shows, where Grok 1.0.52 showed
 "You hit your free usage limit." over its composer on 2026-12-02
-(with-hide/hide#3134). Codex's offer of a cheaper model near the limit is
+(with-hide/hide#3134); for Grok, read first from its session file, which
+ends the refused turn at `rate_limit` while its 80-column screen cut the
+per-minute limit to "is — Requests per Minute (actual/limit): 21/21" on
+2026-12-21 (with-hide/hide#4259). Codex's offer of a cheaper model near the limit is
 answered as the operator does, and only while Hide reads it as the agent
 asking (with-hide/hide#3346)."""
 
@@ -35,6 +38,27 @@ REFUSED = ("session_loop{thread_id=01a1}:run_sampling_request{model=gpt}: stream
            "sampling request (1/5 in 500.99994175s)... last status: 429 Too Many Requests")
 TIMED_OUT = ("session_loop{thread_id=01a1}:run_sampling_request{model=gpt}: stream disconnected - retrying "
              "sampling request (2/5 in 181ms)... sampling_error=IO error: Operation timed out (os error 60)")
+# Grok 1.0.52's session records of a turn its per-minute limit refused, as
+# the journey account's `updates.jsonl` kept them on 2026-12-19 (the team id
+# and the reason's tail left out).
+GROK_PROMPT = ('{"timestamp":1797659952,"method":"session/update","params":{"sessionId":"01a28ce2","update":'
+               '{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Reply with exactly JOURNEY-1"}}}}')
+GROK_RETRY = ('{"timestamp":1797659953,"method":"_x.ai/session/update","params":{"sessionId":"01a28ce2","update":'
+              '{"sessionUpdate":"retry_state","type":"retrying","attempt":1,"max_retries":15,"reason":"API error '
+              '(status 429 Too Many Requests)","error_type":"rate_limited"}}}')
+GROK_EXHAUSTED = ('{"timestamp":1797659955,"method":"_x.ai/session/update","params":{"sessionId":"01a28ce2","update":'
+                  '{"sessionUpdate":"retry_state","type":"exhausted","attempts":0,"reason":"API error (status 429 Too '
+                  'Many Requests): resource-exhausted","is_rate_limited":true}}}')
+GROK_LIMITED = ('{"timestamp":1797659955,"method":"_x.ai/session/update","params":{"sessionId":"01a28ce2","update":'
+                '{"sessionUpdate":"turn_completed","prompt_id":"f511bfe7","stop_reason":"rate_limit","elapsed_ms":2740},'
+                '"_meta":{"agentTimestampMs":1797659955429}}}')
+GROK_ENDED = GROK_LIMITED.replace("rate_limit", "end_turn")
+# The screen the launch_brief cell's pane showed at its failure on
+# 2026-12-21 (daily-20261221T050002): the limit's line cut at both ends.
+GROK_CUT_SCREEN = """     ❯ @journey-missing-file.md names no file of this repository.    5:11 AM   █
+           It needs no change.                                                 █
+  ┃  is — Requests per Minute (actual/limit): 21/21. Your ...                  █
+  ╰──────────────────────────────────────── Grok 4.7 (high) · always-approve ─╯"""
 # The same second on both sides of a step's start.
 SECOND = 1_793_000_000
 
@@ -160,14 +184,36 @@ class ScreenLimit(unittest.TestCase):
         self.assertIs(dict(daily.AGENT_STATES)["usage limit"], provider_limit.USAGE_LIMIT)
 
 
+class GrokRecord(unittest.TestCase):
+    def refusal(self, *lines):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "updates.jsonl"
+            path.write_text("".join(line + "\n" for line in lines))
+            return provider_limit.grok_refusal(path)
+
+    def test_a_turn_grok_ended_at_its_rate_limit_is_a_refusal(self):
+        self.assertIn("rate limit", self.refusal(GROK_PROMPT, GROK_RETRY, GROK_EXHAUSTED, GROK_LIMITED))
+
+    def test_a_finished_turn_or_one_still_waiting_after_an_older_limit_is_none(self):
+        self.assertIsNone(self.refusal(GROK_PROMPT, GROK_ENDED))
+        self.assertIsNone(self.refusal(GROK_PROMPT, GROK_RETRY))
+        self.assertIsNone(self.refusal(GROK_PROMPT, GROK_LIMITED, GROK_PROMPT, GROK_RETRY))
+        self.assertIsNone(self.refusal())
+
+    def test_a_missing_file_or_a_torn_line_reads_no_refusal(self):
+        self.assertIsNone(provider_limit.grok_refusal(Path("/nonexistent/updates.jsonl")))
+        self.assertIn("rate limit", self.refusal(GROK_PROMPT, GROK_LIMITED, '{"timestamp":17976'))
+
+
 class RefusedCell(unittest.TestCase):
     """What the journey settles a Codex cell as when its conversation logged
     a 429 since the step began."""
 
-    def settled(self, verdict, kind="codex", screen="screen\n", pane=None):
+    def settled(self, verdict, kind="codex", screen="screen\n", pane=None, session=None):
         """What `verdict` settles as for an agent of `kind` whose cell's pane
         (`pane`, else the agent's own) shows `screen`, an exception to raise
-        or a text, while Codex's log holds a 429 since the step began."""
+        or a text, while Codex's log holds a 429 since the step began, and
+        the session file Hide's reader read last holds `session`, lines."""
         with tempfile.TemporaryDirectory() as folder:
             read = []
 
@@ -187,6 +233,9 @@ class RefusedCell(unittest.TestCase):
             journey.pane, journey.session = "w1:p1", THREAD
             journey.provider_mark = journey.mark_provider()
             log(Path(folder) / ".codex", [retry(REFUSED)])
+            if session is not None:
+                journey.read_path = Path(folder) / "updates.jsonl"
+                journey.read_path.write_text("".join(line + "\n" for line in session))
             journey.settle("resume", verdict, pane=pane)
             record["read"] = read
             record["kept"] = sorted(path.name for path in Path(folder).glob("*-pane.txt"))
@@ -241,6 +290,44 @@ class RefusedCell(unittest.TestCase):
         self.assertIn(("w2:p1", True), record["read"])
         self.assertEqual(record["kept"], ["grok-resume-pane.txt"])
         self.assertIn("grok-resume-pane.txt", table["resume"]["evidence"])
+
+    def test_groks_unanswered_turn_its_session_ended_at_the_limit_is_not_measured_whatever_the_screen(self):
+        # with-hide/hide#4259: the screen cut the limit's words away.
+        unanswered = cells.start_verdict((cells.PASS, "spawned"),
+                                         cells.turn_verdict([], [{"role": "user", "text": "go"}], "JOURNEY-1"))
+        table, record = self.settled(unanswered, kind="grok", screen=GROK_CUT_SCREEN,
+                                     session=(GROK_PROMPT, GROK_RETRY, GROK_EXHAUSTED, GROK_LIMITED))
+        self.assertEqual((table["resume"]["status"], table["title"]["status"]),
+                         (cells.NOT_MEASURED, cells.NOT_MEASURED))
+        self.assertIn("rate limit", table["resume"]["reason"])
+        self.assertEqual(record["provider_limit"]["failure"], "Hide's reader found no answer to the prompt")
+        self.assertEqual(record["kept"], ["grok-resume-pane.txt"])
+        # A turn Grok ended or still works on leaves the failure standing.
+        for session in ((GROK_PROMPT, GROK_ENDED), (GROK_PROMPT, GROK_LIMITED, GROK_PROMPT)):
+            table, record = self.settled(unanswered, kind="grok", screen=GROK_CUT_SCREEN, session=session)
+            self.assertEqual((table["resume"]["status"], table["title"]["status"]), (cells.FAIL, cells.PENDING))
+            self.assertNotIn("provider_limit", record)
+
+    def test_the_session_file_read_is_the_one_hides_reader_read_last(self):
+        answers = iter(['{"path": "/s/one/updates.jsonl", "events": []}',
+                        '{"path": "/s/two/updates.jsonl", "events": []}'])
+        runtime = SimpleNamespace(env={}, run=Path("/run"), home=Path("/home"), state=Path("/state"),
+                                  owner=SimpleNamespace(run=lambda *a, **k: (0, next(answers), "")))
+        journey = Journey(runtime, None, None, {}, {"id": "grok", "agent_cli": "grok", "model_flag": []},
+                          Path("/repo"), {}, Path("/reader"), branch="b", created=[], sessions=Path("/s"),
+                          route={}, composer_judge=None, failure_logs=FailureLogs(None))
+        journey.reference, journey.checkout = {"kind": "id", "value": THREAD}, Path("/repo")
+        journey.conversation()
+        journey.conversation()
+        self.assertEqual(journey.read_path, "/s/two/updates.jsonl")
+
+    def test_groks_limit_never_explains_a_failure_of_hides_own(self):
+        answered = {"session": THREAD, "events": [{"role": "user", "text": "Reply with exactly JOURNEY-1"},
+                                                  {"role": "assistant", "text": "something else"}]}
+        table, record = self.settled(cells.reply_verdict(answered, THREAD, "JOURNEY-1"), kind="grok",
+                                     session=(GROK_PROMPT, GROK_LIMITED))
+        self.assertEqual((table["resume"]["status"], table["title"]["status"]), (cells.FAIL, cells.PENDING))
+        self.assertNotIn("provider_limit", record)
 
     def test_a_screen_without_a_limit_or_unreadable_leaves_the_failure_standing(self):
         unanswered = cells.reply_verdict({"session": THREAD, "events": [{"role": "user", "text": "go"}]},

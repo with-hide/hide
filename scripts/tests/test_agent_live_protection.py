@@ -31,9 +31,11 @@ from agent_live_check.process_table import (BsdInfo, Process, ProcessState, Proc
 from agent_live_check.processes import (Limits, OwnedProcesses, ProcessError, ProcessSafetyError, RssSamples, guard,
                                        control_plane, largest, linux_children_remain, owner_registry, reap_adopted,
                                        signal_reserved_group)
-from agent_live_check.protection import ConfigGuard, ProtectionError, stamp, validate_isolation
+from agent_live_check.protection import KEYCHAINS, ConfigGuard, ProtectionError, private_directory, stamp, validate_isolation
 from agent_live_check.sandbox import WriteSandbox
 from agent_live_check.runtime import Runtime
+from agent_live_check.system import exe, remove_tree
+from agent_journey.routes import operator_routing
 
 
 class Paneless(Runtime):
@@ -41,7 +43,10 @@ class Paneless(Runtime):
 
     def stop_panes(self):
         pass
-from agent_journey.routes import operator_routing
+
+
+class Started(Exception):
+    """The start went past its refusals."""
 
 
 def procargs(*environment, argv=(b"fixture",), pointer_width=8):
@@ -471,6 +476,65 @@ raise SystemExit('FIFO was accepted as configuration')
             short.chmod(0o755)
             with self.assertRaises(ProtectionError):
                 validate_isolation(self.run, home, state, self.home, short)
+
+
+class PrivateHomeLinks(unittest.TestCase):
+    """The home a test Hide runs in reaches none of the operator's folders."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="aclp-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.operator = root / "operator"
+        for folder in (".claude/projects/-work", ".codex/sessions/2026", ".pi/agent/sessions", KEYCHAINS):
+            (self.operator / folder).mkdir(parents=True)
+        (self.operator / ".claude/projects/-work/a.jsonl").write_text("private")
+        checkout, run = root / "checkout", root / "run"
+        private_directory(run)
+        for name in ("hided", "hide"):
+            program = checkout / "target/debug" / exe(name)
+            program.parent.mkdir(parents=True, exist_ok=True)
+            program.write_bytes(b"")
+            program.chmod(0o700)
+        self.runtime = Paneless(checkout, run, self.operator, Mock())
+        self.addCleanup(remove_tree, self.runtime.short)
+        self.home = self.runtime.home
+        # The first thing a start runs; a refused start never reaches it.
+        self.runtime.shell = Mock()
+        self.runtime.shell.ready.side_effect = Started
+
+    def link(self, name, target):
+        path = self.home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target, target_is_directory=target.is_dir())
+        return path
+
+    def test_a_home_made_beside_a_used_operator_home_holds_no_link(self):
+        self.assertEqual([path for path in self.home.rglob("*") if path.is_symlink()], [])
+        with self.assertRaises(Started):
+            self.runtime.start()
+
+    def test_a_link_out_of_the_home_stops_the_start_and_is_named(self):
+        for name, target in ((".claude/projects", ".claude/projects"), (".codex/sessions", ".codex/sessions"),
+                             (".pi/agent/sessions", ".pi/agent/sessions"), (".gemini", ".claude"),
+                             (".codex/history.jsonl", ".claude/projects/-work/a.jsonl"),
+                             (".grok/sessions", ".grok/not-there"), (KEYCHAINS, ".claude")):
+            with self.subTest(name=name, target=target):
+                path = self.link(name, self.operator / target)
+                with self.assertRaises(ProtectionError) as refused:
+                    self.runtime.start()
+                self.assertEqual(str(refused.exception), "private_home_link_leaves_home: " + name)
+                self.assertEqual(refused.exception.path, str(path))
+                self.runtime.shell.ready.assert_not_called()
+                path.unlink()
+
+    def test_the_keychain_login_a_program_and_a_link_inside_the_home_still_start(self):
+        (self.home / "projects").mkdir()
+        self.link("projects/CLAUDE.md", self.home / "projects/AGENTS.md")
+        self.link(KEYCHAINS, self.operator / KEYCHAINS)
+        self.link(".codex/tmp/arg0/apply_patch", Path(sys.executable))
+        with self.assertRaises(Started):
+            self.runtime.start()
 
 
 @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"),

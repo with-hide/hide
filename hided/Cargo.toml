@@ -36,6 +36,8 @@ hide-session = { path = "../hide-session" }
 # The retired-words table every reader of a `hide` command shares
 # (`hide_shell::retired`).
 hide-shell = { path = "../hide-shell" }
+# Whose certificates every connection to the internet accepts.
+hide-tls = { path = "../hide-tls" }
 # Dictation: a window's microphone stream turned into text on this machine
 # (`voice`).
 hide-voice = { path = "../hide-voice" }
@@ -87,6 +89,9 @@ hide-relay = { path = "../hide-relay" }
 http-body-util = "=0.1.5"
 hyper = { version = "=1.12.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "service", "tokio"] }
+# The TLS a company proxy speaks, for the test that stands in for one.
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.4", default-features = false, features = ["ring", "tls12"] }
 tower = "=0.5.3"
 # The dictation frames checked against their contract (`voice::tests`).
 jsonschema = { version = "=0.58.6", default-features = false }

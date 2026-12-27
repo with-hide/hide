@@ -609,6 +609,8 @@ pub fn allowed(arguments: &[&str]) -> bool {
         || is_pull_digest_read(arguments)
         || is_checks_verdict_read(arguments)
         || is_merge_commit_read(arguments)
+        || is_pr_head_read(arguments)
+        || is_pr_file_read(arguments)
         || is_compare_read(arguments)
         || is_branch_push_read(arguments)
         || is_required_approvals_read(arguments)
@@ -787,6 +789,116 @@ fn is_merge_commit_read(arguments: &[&str]) -> bool {
         .strip_prefix("repos/")
         .and_then(|rest| rest.rsplit_once("/pulls/"))
         .is_some_and(|(repository, number)| is_repository(repository) && is_number(number))
+}
+
+/// The changed files one read of a pull request's file looks through: GitHub's
+/// largest page, and as many as a card lists ([`CARD_FILE_LIMIT`]).
+pub const PR_FILE_PAGE: usize = 100;
+
+/// The most characters of one file's lines `gh` prints: one more than the
+/// core keeps, so a file past the core's cap is known to be cut.
+const PR_FILE_PATCH_CHARS: usize = crate::git::DIFF_BYTES + 1;
+
+/// `gh api --jq FILTER ENDPOINT` for `repository`'s server: `OWNER/NAME` is
+/// github.com's, which `gh` asks by itself, and `HOST/OWNER/NAME` names its
+/// own, since `gh api` reads no server from a repository. `endpoint` is what
+/// follows the repository's name.
+fn repository_api(repository: &str, filter: String, endpoint: &str) -> Option<Vec<String>> {
+    if !valid_repository(repository) {
+        return None;
+    }
+    let (server, repository) = match repository.split_once('/') {
+        Some((server, name)) if name.contains('/') => (Some(server), name),
+        _ => (None, repository),
+    };
+    let mut arguments = vec!["api".to_owned()];
+    if let Some(server) = server {
+        arguments.extend(["--hostname".to_owned(), server.to_owned()]);
+    }
+    arguments.extend([
+        "--jq".to_owned(),
+        filter,
+        format!("repos/{repository}/{endpoint}"),
+    ]);
+    Some(arguments)
+}
+
+/// The repository, with its server when the line names one, the filter and
+/// the pull request's endpoint after `/pulls/` of a [`repository_api`] line.
+fn pull_request_api<'a>(arguments: &[&'a str]) -> Option<(String, &'a str, &'a str)> {
+    let (server, filter, endpoint) = match arguments {
+        ["api", "--jq", filter, endpoint] => (None, *filter, *endpoint),
+        ["api", "--hostname", server, "--jq", filter, endpoint] => {
+            (Some(*server), *filter, *endpoint)
+        }
+        _ => return None,
+    };
+    let (repository, rest) = endpoint.strip_prefix("repos/")?.rsplit_once("/pulls/")?;
+    let repository = match server {
+        Some(server) => format!("{server}/{repository}"),
+        None => repository.to_owned(),
+    };
+    Some((repository, filter, rest))
+}
+
+/// The filter that prints one changed file of a page and nothing of the
+/// others: `head`, the commit the page is of, from the first file it says it
+/// for (a removed file names the commit it was removed from); `full`, that the
+/// page may not hold every file; and `file`, the named one.
+fn pr_file_jq(path: &str) -> String {
+    let path = serde_json::Value::from(path);
+    format!(
+        "{{head:([.[]|select(.status!=\"removed\")|(.contents_url//\"\")|split(\"?ref=\")|.[1]//empty]|.[0]),full:(length>={PR_FILE_PAGE}),file:([.[]|select(.filename=={path})|{{status,previous_filename,sha,changes,patch:(if .patch then .patch[:{PR_FILE_PATCH_CHARS}] else null end)}}]|.[0])}}"
+    )
+}
+
+/// `gh api --jq FILTER repos/OWNER/NAME/pulls/NUMBER/files?per_page=100`: the
+/// changed lines of the one file `path` of a pull request. The path is a jq
+/// string literal, in which JSON's escapes leave nothing jq would run.
+pub fn pr_file_arguments(repository: &str, number: u32, path: &str) -> Option<Vec<String>> {
+    if number == 0 || path.is_empty() {
+        return None;
+    }
+    repository_api(
+        repository,
+        pr_file_jq(path),
+        &format!("pulls/{number}/files?per_page={PR_FILE_PAGE}"),
+    )
+}
+
+/// Whether a line is the one [`pr_file_arguments`] makes: rebuilt from the
+/// repository, number and path it names, and compared whole.
+fn is_pr_file_read(arguments: &[&str]) -> bool {
+    let rebuilt = || {
+        let (repository, filter, rest) = pull_request_api(arguments)?;
+        let number = rest.split_once('/')?.0.parse().ok()?;
+        let literal = filter.split_once("select(.filename==")?.1;
+        let path = serde_json::Deserializer::from_str(literal)
+            .into_iter::<String>()
+            .next()?
+            .ok()?;
+        pr_file_arguments(&repository, number, &path)
+    };
+    rebuilt().is_some_and(|rebuilt| rebuilt == arguments)
+}
+
+/// A pull request's head commit.
+const PR_HEAD_JQ: &str = ".head.sha";
+
+/// `gh api --jq PR_HEAD_JQ repos/OWNER/NAME/pulls/NUMBER`.
+pub fn pr_head_arguments(repository: &str, number: u32) -> Option<Vec<String>> {
+    repository_api(
+        repository,
+        PR_HEAD_JQ.to_owned(),
+        &format!("pulls/{number}"),
+    )
+}
+
+/// Whether a line is the one [`pr_head_arguments`] makes.
+fn is_pr_head_read(arguments: &[&str]) -> bool {
+    pull_request_api(arguments)
+        .and_then(|(repository, _, number)| pr_head_arguments(&repository, number.parse().ok()?))
+        .is_some_and(|rebuilt| rebuilt == arguments)
 }
 
 /// How a head stands against a commit: `ahead` or `identical` when the head
@@ -1893,6 +2005,62 @@ mod tests {
             ".files",
             &format!("repos/acme/app/compare/{MERGE}...{HEAD}")
         ]));
+    }
+
+    /// One file of a pull request, whatever its name holds: a quote, a
+    /// backslash or jq's own `\(…)` stays a string, and a filter that says
+    /// anything beyond that name is refused.
+    #[test]
+    fn a_pull_request_file_is_read_by_one_filter_that_only_its_name_changes() {
+        for path in ["src/a.rs", "a \"b\" \\(env).rs", "문서/읽기.md"] {
+            let line = pr_file_arguments("acme/app", 12, path).expect("a file");
+            let borrowed: Vec<&str> = line.iter().map(String::as_str).collect();
+            assert!(allowed(&borrowed), "{borrowed:?}");
+            assert_eq!(borrowed[3], "repos/acme/app/pulls/12/files?per_page=100");
+        }
+        let head = pr_head_arguments("acme/app", 12).expect("a pull request");
+        assert!(allowed(
+            &head.iter().map(String::as_str).collect::<Vec<_>>()
+        ));
+        // Another server is asked by its own name, never github.com in its place.
+        for line in [
+            pr_file_arguments("ghe.example.com/acme/app", 12, "a"),
+            pr_head_arguments("ghe.example.com/acme/app", 12),
+        ] {
+            let line = line.expect("a repository of another server");
+            let borrowed: Vec<&str> = line.iter().map(String::as_str).collect();
+            assert_eq!(borrowed[..3], ["api", "--hostname", "ghe.example.com"]);
+            assert!(borrowed[5].starts_with("repos/acme/app/pulls/12"));
+            assert!(allowed(&borrowed), "{borrowed:?}");
+        }
+        assert!(!allowed(&[
+            "api",
+            "--hostname",
+            "-X",
+            "--jq",
+            PR_HEAD_JQ,
+            "repos/acme/app/pulls/12"
+        ]));
+        assert!(pr_file_arguments("../app", 12, "a").is_none());
+        assert!(pr_file_arguments("acme/app", 12, "").is_none());
+        let built = pr_file_arguments("acme/app", 12, "a").unwrap();
+        let refused = |filter: &str, endpoint: &str| {
+            assert!(
+                !allowed(&["api", "--jq", filter, endpoint]),
+                "{filter} {endpoint}"
+            );
+        };
+        refused(".", &built[3]);
+        refused(
+            &built[2].replace("==\"a\")", "==\"a\" or env.HOME)"),
+            &built[3],
+        );
+        refused(&format!("{}|env", built[2]), &built[3]);
+        refused(
+            &built[2],
+            "repos/acme/app/pulls/12/files?per_page=100&page=2",
+        );
+        refused(&built[2], "repos/acme/app/pulls/12/reviews?per_page=100");
     }
 
     #[test]

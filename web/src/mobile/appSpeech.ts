@@ -7,12 +7,14 @@ import { clientI18n } from "../i18n/translator";
 import { installOwnVoice, recognitionLanguage, type Recognizer } from "../voice/onDevice";
 import { configureSpeech, type SpeechHost, type UtteranceMaker } from "../voice/speech";
 import { speech } from "./appBridge";
+import { computerVoice } from "./computerVoice";
 import { appPlatform, appSpeechAvailable } from "./appHost";
 
 /** The phone's recognizer as the voice controller takes it. */
 const recognizer = (system: Recognizer["system"]): Recognizer => ({
   system,
-  start: (session, language, talk) => speech.start(session, language, talk),
+  both: (language) => speech.both(language),
+  start: (session, language, talk, hears) => speech.start(session, language, talk, hears),
   stop: (session) => speech.stop(session),
   cancel: (session) => speech.cancel(session),
   listen: (callback) => speech.listen(callback),
@@ -88,6 +90,6 @@ export function nativeVoice(voice: Pick<typeof speech, "speak" | "stopSpeaking" 
 export function followAppSpeech(): void {
   const system = appPlatform();
   if (!system || !appSpeechAvailable()) return;
-  installOwnVoice(recognizer(system), () => recognitionLanguage(clientI18n.language, navigator.languages ?? [navigator.language]));
+  installOwnVoice(recognizer(system), () => recognitionLanguage(clientI18n.language, navigator.languages ?? [navigator.language]), computerVoice);
   configureSpeech(nativeVoice());
 }

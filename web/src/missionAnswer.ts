@@ -63,7 +63,7 @@ export function answerView(mission: AnswerSource, device: string | null, pressed
   // A thread takes the answer on its own next turn. Neither a local press nor a saved answer has a delivery step.
   const sent: AnswerView["sent"] = !shown ? null : thread || !shown.state
     ? { text: shown.text, state: null, line: null, word: null, canNow: false }
-    : { text: shown.text, state: shown.state, ...sentLine(shown.state, mission.answer_failed, shown.hold), canNow: shown.state === "waiting" && (shown.hold === "working" || shown.hold === "typing" || shown.hold === "recent") };
+    : { text: shown.text, state: shown.state, ...sentLine(shown.state, mission.answer_failed, shown.hold), canNow: canSendNow(shown.state, shown.hold) };
   const gone = !mission.conductor.present;
   const offline = mission.stale;
   const unsupported = !mission.conductor.takes_answers;
@@ -80,12 +80,18 @@ export function answerView(mission: AnswerSource, device: string | null, pressed
   return { key, options: question?.options ?? [], recommend: question?.recommend ?? null, sent, resending, closed: unreachable || sent !== null, unreachable, reason, refused: reason?.kind === "failed" };
 }
 
+/** Whether `지금 보내기` can lift what words on their way to a Conductor wait for. */
+export function canSendNow(state: MissionAnswerState | undefined, hold: MissionAnswerHold | undefined): boolean {
+  return state === "waiting" && (hold === "working" || hold === "typing" || hold === "recent");
+}
+
 /** What a waiting answer says it waits for; a wait that ends on its own, and an older core's, keep the plain `차례 기다림`. */
-const HOLD_WORD: Record<MissionAnswerHold, MessageKey> = {
+export const HOLD_WORD: Record<MissionAnswerHold, MessageKey> = {
   working: "mission.banner.hold.working",
   typing: "mission.banner.hold.typing",
   recent: "mission.banner.hold.recent",
   approval: "mission.banner.hold.approval",
+  halted: "mission.banner.hold.halted",
   forced: "mission.banner.hold.forced",
   other: "mission.banner.waitingTurn",
 };

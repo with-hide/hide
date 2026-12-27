@@ -1054,6 +1054,9 @@ pub(super) struct AgentStartInCheckoutPayload {
     /// default (PRD home-device-rail D-18).
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The start surface's own id for this request, stamped on the task
     /// receipt and on a refusal so that surface reads its own answer.
     #[serde(default)]
@@ -1106,6 +1109,9 @@ pub(super) struct CreateWorktreePayload {
     /// The model the agent CLI is started with; absent is its own default.
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The start comes from a surface that is not the operator's own screen
     /// (the phone): the tab is made and listed, but the desktop's visible tab,
     /// keyboard focus and the engine's focus stay where they are.
@@ -1170,6 +1176,26 @@ pub(super) struct MissionAnswerPayload {
     /// names as where the answer came from (PRD mission-human-gate D-21).
     #[serde(default)]
     pub(super) phone: bool,
+}
+
+/// `mission_halt`: the operator's `모두 멈추기` on a running mission, and one
+/// more press on a stopped one, which tries the agents that did not stop
+/// again.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionHaltPayload {
+    pub(super) mission: String,
+}
+
+/// `mission_go_on`: the operator's `다시 시작` on the stop `key`, with what
+/// they change in `text`; empty, everyone goes on where they were.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionGoOnPayload {
+    pub(super) mission: String,
+    pub(super) key: u64,
+    #[serde(default)]
+    pub(super) text: String,
 }
 
 /// `mission_material`: the operator's `자료 요청` on the question with `key`:
@@ -1397,6 +1423,9 @@ pub(super) struct PrDelegatePayload {
     /// The model the agent CLI is started with; absent is its own default.
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The id the page follows this start's answer by, as for any start.
     #[serde(default)]
     pub(super) request_id: Option<String>,
@@ -2074,6 +2103,8 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionHalt(MissionHaltPayload),
+    MissionGoOn(MissionGoOnPayload),
     MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
@@ -2517,6 +2548,8 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_halt" => decode!(MissionHaltPayload, MissionHalt),
+        "mission_go_on" => decode!(MissionGoOnPayload, MissionGoOn),
         "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
@@ -3957,10 +3990,9 @@ impl Runtime {
                     );
                     return true;
                 };
-                let (Some(agent_kind), Some(session_id)) = (
-                    ForkableAgent::parse(&agent.agent_kind),
-                    agent.session_id.clone(),
-                ) else {
+                let (Some(agent_kind), Some(session_id)) =
+                    (fork_kind(&agent.agent_kind), agent.session_id.clone())
+                else {
                     self.set_error(
                         "pane.fork_unsupported_agent",
                         format!(
@@ -3995,9 +4027,9 @@ impl Runtime {
                 // is made for the fork.
                 let launch = self.launch_choice_of(agent);
                 let profile = self.launch_profile_of(agent);
-                let permission = self.agent_permission_for_pane(&pane_id, agent_kind.kind());
+                let permission = self.agent_permission_for_pane(&pane_id, &agent_kind);
                 if let Err(detail) =
-                    super::agent_choice::launch_arguments(agent_kind.kind(), &launch, &permission)
+                    super::agent_choice::launch_arguments(&agent_kind, &launch, &permission)
                 {
                     self.set_error(
                         "pane.fork_invalid_launch_choice",
@@ -4769,6 +4801,10 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionHalt(payload) => self.mission_halt_event(&payload.mission),
+            Event::MissionGoOn(payload) => {
+                self.mission_go_on_event(&payload.mission, payload.key, &payload.text)
+            }
             Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)

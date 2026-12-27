@@ -5,6 +5,16 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError, Weak};
 
 use crate::ReadRefusal;
 
+/// The most sessions a listing of a provider's database answers with, newest
+/// first.
+pub(crate) const SEARCH_ROWS: i64 = 256;
+
+/// Whether no database is at `path`, which holds no session rather than one
+/// that cannot be read.
+pub(crate) fn absent(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 type ReadGate = (std::path::PathBuf, Weak<Mutex<()>>);
 static READ_GATES: Mutex<Vec<ReadGate>> = Mutex::new(Vec::new());
 

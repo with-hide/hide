@@ -9,12 +9,12 @@
 // whether to start; the next words approve it, and the Conductor starts each
 // part's worker in a tab of its own as the part's turn and the cap allow. A
 // while in, it asks one decision (`hide mission decide`) with its choices,
-// whether to keep password sign-in, which reaches the sidebar's 내 차례; a
-// choice pressed on the map's banner, an answer written there, or the next
+// whether to keep password sign-in, which stands in the sidebar's 내 차례 on a
+// row of the mission's own, whose press opens the map; a choice pressed on the map's banner, an answer written there, or the next
 // words said to the Conductor answer it, and the answer changes the plan:
 // keeping it gives the screen both ways, dropping it adds a part that takes
-// password sign-in out. The rest runs, the check passes, the Conductor
-// reports, and the Project's Memory keeps what was decided. Every word the
+// password sign-in out. The rest runs, the check passes and the Conductor
+// reports. Every word the
 // world shows is in the learner's language (`practice.mission.world.*`), since
 // this is the flow a newcomer meets first.
 
@@ -22,9 +22,9 @@ import type { ProjectTasksScope } from "../../agentScope";
 import type { MessageKey } from "../../i18n/catalogs";
 import { clientI18n } from "../../i18n/translator";
 import { noticeItem } from "../../noticeStandIn";
-import { nextSidebarLens, type AgentChip, type AgentRow, type AgentState, type MemorySection, type Mission, type MissionNode, type PaneFocusRequest, type PaneHeader, type SidebarLens, type DetailItem } from "../../snapshot";
+import { nextSidebarLens, type AgentChip, type AgentRow, type AgentState, type Mission, type MissionNode, type PaneFocusRequest, type PaneHeader, type SidebarLens, type DetailItem } from "../../snapshot";
 import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
-import { agent, applyDesk, cardDesk, closedCard, counted, deskSnapshot, focusedPane, hideAiOn, shellScreen, typed, typedText, withLineage, withTasks, type DeskModel, type PracticePlace } from "./kit";
+import { agent, applyDesk, cardDesk, closedCard, counted, deskSnapshot, focusedPane, shellScreen, typed, typedText, withLineage, withMissionAsk, withTasks, type DeskModel, type PracticePlace } from "./kit";
 import { blankMission } from "../../blankRows";
 
 const PLACE: PracticePlace = { project: "hide-practice", label: "hide-practice", branch: "main" };
@@ -34,7 +34,7 @@ const ROOT = `/work/${PLACE.project}`;
 /** The Conductor's pane. */
 export const CONDUCTOR = "cd";
 
-const MISSION_ID = "practice-mission";
+export const MISSION_ID = "practice-mission";
 
 /**
  * Where the mission stands: 0 before it, 1 the Conductor planning, 2 the plan
@@ -50,7 +50,7 @@ const ASKING: MissionStage = 5;
 const DONE: MissionStage = 9;
 
 /** How long each of the Conductor's own turns takes before the next stage, by the stage it ends. */
-export const BEATS: Partial<Record<MissionStage, number>> = { 1: 3500, 3: 3000, 4: 4000, 6: 3000, 7: 3500, 8: 3000 };
+export const BEATS: Partial<Record<MissionStage, number>> = { 1: 3000, 3: 2000, 4: 2500, 6: 1800, 7: 1800, 8: 1800 };
 /** Between two lines the Conductor writes. */
 const LINE_MS = 450;
 /** The event a Conductor's turn ending plays: the stage it moves to. */
@@ -100,25 +100,15 @@ export type MissionModel = {
   laneCalls: number;
   /** Which list the sidebar shows (`sidebar_lens_set`). */
   lens: SidebarLens;
-  /** The lane's tool: the Project's Memory. */
-  tool: "memory" | null;
-  /** Whether the learner opened the Conductor while it asked, from 내 차례 or anywhere else. */
-  looked: boolean;
   /** The core's receipt for the last focus asked by relationship. */
   focus: PaneFocusRequest | null;
 };
-
-/** Whether the lane shows the Memory tool. */
-export const showsMemory = (model: MissionModel) => model.tool === "memory";
 
 /** The pane holding the keyboard. */
 export const focusedOn = (model: MissionModel) => focusedPane(model.desk);
 
 /** Whether a desk shows this chapter's mission as a card beside the pane. */
 export const missionShown = (model: MissionModel) => model.card;
-
-/** Whether the mission's card was put away again. */
-export const missionLeft = (model: MissionModel) => !model.card;
 
 const since = (model: MissionModel, stage: MissionStage) => model.times[stage] ?? Date.now();
 
@@ -169,8 +159,10 @@ function asking(row: AgentRow, what: string, at: number): AgentRow {
 
 const COUNTS = (working: number) => ({ error: 0, approval: 0, question: 0, working, done: 0 });
 
-/** Whether the Conductor waits on the learner: its go, then its decision. */
-const asks = (stage: MissionStage) => stage === 2 || stage === ASKING;
+/** Whether the Conductor's own row waits on the learner: its go, asked in conversation. Its decision stands on the mission's row, never on its own (ownership.md). */
+const asks = (stage: MissionStage) => stage === 2;
+/** Whether the mission asks on its own row: the decision, then the merge its finished pull requests wait for. */
+const missionAsks = (stage: MissionStage) => stage === ASKING || stage === DONE;
 /** Whether the Conductor is at work: planning, or watching its workers. */
 const conductorWorks = (stage: MissionStage) => stage !== 0 && stage !== DONE && !asks(stage);
 
@@ -184,7 +176,7 @@ function conductorRow(model: MissionModel): AgentRow {
     pane_id: CONDUCTOR, identity_label: title(), agent_kind: "claude", session_id: "practice-conductor",
     group: working ? "working" : "seen", mark: working ? "going" : "quiet", status_code: working ? "working" : "idle", activity: working ? "working" : "idle", elapsed: working ? "1s" : "8m",
   });
-  const row = model.stage === 2 ? asking(base, say("approveQuestion"), since(model, 2)) : model.stage === ASKING ? asking(base, decision(), since(model, ASKING)) : working ? base : resting(base);
+  const row = model.stage === 2 ? asking(base, say("approveQuestion"), since(model, 2)) : working ? base : resting(base);
   const children = begun(model).map((part) => part.pane);
   if (!children.length) return row;
   return { ...row, lineage_child_pane_ids: children, lineage_collapsed: false, direct_child_counts: COUNTS(busy(model)), descendant_counts: COUNTS(busy(model)) };
@@ -220,7 +212,7 @@ function initial(): MissionModel {
     operations: [],
   };
   // The sidebar starts on its 태스크 list, where a question lands in 내 차례.
-  return { desk, stage: 0, times: { 0: Date.now() }, draft: "", said: [], noted: [], drop: false, card: false, laneCalls: 0, lens: "tasks", tool: null, looked: false, focus: null };
+  return { desk, stage: 0, times: { 0: Date.now() }, draft: "", said: [], noted: [], drop: false, card: false, laneCalls: 0, lens: "tasks", focus: null };
 }
 
 /** The desk with a tab for each worker that has started and has none yet. */
@@ -247,7 +239,6 @@ function withAgents(model: MissionModel): DeskModel {
 // --- The mission ---------------------------------------------------------------------
 
 const PR_URL = (number: number) => `https://example.com/${PLACE.project}/pull/${number}`;
-const MINUTE = 60_000;
 
 const NODE: Omit<MissionNode, "key" | "title" | "status" | "worker" | "kind" | "depends_on" | "delivery"> = {
   blocked: null, agent_id: null, pane_id: null, machine: null,
@@ -290,6 +281,8 @@ function mission(model: MissionModel): Mission | null {
     nodes: plan.map((part) => node(model, part)), merge_order: plan.filter((part) => part.pr !== null).sort((a, b) => a.pr! - b.pr!).map((part) => part.key), landing_order: landed, stack_waiting: 0, check: "pnpm test:e2e", github: "practice-bot",
     decision: model.stage === ASKING ? decision() : null,
     question: model.stage === ASKING ? { key: 1, why: say("why"), options: options(), recommend: 1, node: "screen", asked_at_unix_ms: since(model, ASKING) } : null,
+    // What its own row in 내 차례 stands for, as the core lists it.
+    asks: model.stage === ASKING ? [{ kind: "decision", since_unix_ms: since(model, ASKING) }] : model.stage === DONE ? [{ kind: "merge", nodes: landed, since_unix_ms: since(model, DONE) }] : [],
     answer: null, answer_failed: null, delay: null, report: model.stage === DONE ? say("report", { count: landed.length }) : null,
     created_at_unix_ms: since(model, 1), started_at_unix_ms: model.stage >= 3 ? since(model, 3) : null, closed_at_unix_ms: null,
     running: busy(model), stale: false, github_stale: false, github_read_at_unix_ms: now,
@@ -350,15 +343,13 @@ function later(model: MissionModel): { at: number; event: CoreEvent } | null {
 
 // --- The events --------------------------------------------------------------------------
 
-/** A focus moved, by a click, a key, a 내 차례 row or a relationship; opening the Conductor while it asks, by any of them, is looking at the question, as the core reads it. */
+/** A focus moved, by a click, a key, a row or a relationship. */
 function focused(model: MissionModel, event: CoreEvent): MissionModel | null {
   const desk = applyDesk(model.desk, event);
-  const paneId = String(event.payload.pane_id);
   const requestId = event.payload.request_id;
-  const focus: PaneFocusRequest | null = typeof requestId === "string" ? { request_id: requestId, target_pane_id: paneId, phase: "succeeded", message: null, retryable: false } : model.focus;
-  const looked = model.looked || (model.stage === ASKING && paneId === CONDUCTOR);
-  if (!desk && looked === model.looked && focus === model.focus) return null;
-  return { ...model, desk: desk ?? model.desk, focus, looked };
+  const focus: PaneFocusRequest | null = typeof requestId === "string" ? { request_id: requestId, target_pane_id: String(event.payload.pane_id), phase: "succeeded", message: null, retryable: false } : model.focus;
+  if (!desk && focus === model.focus) return null;
+  return { ...model, desk: desk ?? model.desk, focus };
 }
 
 function apply(model: MissionModel, event: CoreEvent): MissionModel | null {
@@ -387,17 +378,9 @@ function apply(model: MissionModel, event: CoreEvent): MissionModel | null {
       const lens = (p.lens as SidebarLens | undefined) ?? nextSidebarLens(model.lens);
       return lens === model.lens ? null : { ...model, lens };
     }
-    // The Memory tool shown, by ⇧⌘L, its rail icon or from elsewhere.
-    case "project_memory_navigate":
-      return p.workspace_id === PLACE.project && model.tool !== "memory" ? { ...model, tool: "memory" } : null;
-    // The Memory tool shown or taken down, or the lane put away with what it showed, the mission's card too.
-    case "workspace_view": {
-      let tool = model.tool;
-      if ("tool" in p) tool = p.tool === "memory" ? p.tool : null;
-      const card = p.open === false ? false : model.card;
-      if (p.open === false) tool = null;
-      return tool === model.tool && card === model.card ? null : { ...model, tool, card };
-    }
+    // The lane put away takes the mission's card with it.
+    case "workspace_view":
+      return p.open === false && model.card ? { ...model, card: false } : null;
     default: {
       const desk = applyDesk(model.desk, event);
       return desk ? { ...model, desk } : null;
@@ -411,7 +394,6 @@ function apply(model: MissionModel, event: CoreEvent): MissionModel | null {
 function conductorHeader(model: MissionModel): PaneHeader {
   const band = (reason: string, at: number) => ({ kind: "answer" as const, reason, since_unix_ms: at, read: false, action: null, more: 0 });
   if (model.stage === 2) return { working: false, notice: null, band: band(say("approveQuestion"), since(model, 2)), progress: null };
-  if (model.stage === ASKING) return { working: false, notice: null, band: band(decision(), since(model, ASKING)), progress: null };
   if (conductorWorks(model.stage)) return { working: true, notice: null, band: null, request: { text: model.said.at(-1)!, images: 0 }, progress: null };
   return { working: false, notice: null, band: null, progress: null };
 }
@@ -434,7 +416,8 @@ function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {
   const restingCount = doneWorkers + (model.stage === 0 || model.stage === DONE ? 1 : 0);
   const asked = asks(model.stage) ? counted(lineage, "needs_you") : lineage;
   const counts = restingCount ? counted(asked, "seen", restingCount) : asked;
-  const base = withTasks(counts, tasks(model, nowMs));
+  const listed = withTasks(counts, tasks(model, nowMs));
+  const base = missionAsks(model.stage) ? withMissionAsk(listed, MISSION_ID) : listed;
   const navigator = base.navigator!;
   // A worker's head carries the way back to its parent, as the core lists a child's lineage.
   const conductor = desk.panes.find((pane) => pane.id === CONDUCTOR)!.agent!;
@@ -459,47 +442,18 @@ function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {
       workspace_view: cardDesk(viewOf(model, base.workspace_view!), model.card ? [{ kind: "mission", mission: MISSION_ID }] : []),
       ui_state: { ...base.ui_state!, sidebar_lens: model.lens },
       terminal: { headers },
-      // Hide AI on, so the Memory tool reads as it does for an operator who keeps one; the relationship focus answered.
-      status: { ...base.status, pane_focus_request: model.focus, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } },
+      status: { ...base.status, pane_focus_request: model.focus },
     },
-    frames: { memory: memory(model, nowMs), suggestions: hideAiOn(PLACE.project) },
     // While its decision waits, and once its pull requests wait for the operator's merge, the mission stands in 내 차례 on the core's notice list.
-    notices: model.stage === ASKING || model.stage === DONE ? [noticeItem("mission_ask", { kind: "mission", device: "local", id: MISSION_ID }, "needs_you")] : [],
+    notices: missionAsks(model.stage) ? [noticeItem("mission_ask", { kind: "mission", device: "local", id: MISSION_ID }, "needs_you")] : [],
   };
 }
 
 // --- The lane ------------------------------------------------------------------------------
 
-/** The lane as the core draws it: open on the mission's card while the desk holds it, and on the Project's Memory once the learner asks for it. */
+/** The lane as the core draws it: open on the mission's card while the desk holds it. */
 function viewOf(model: MissionModel, view: NonNullable<WorldSnapshot["rest"]["workspace_view"]>): NonNullable<WorldSnapshot["rest"]["workspace_view"]> {
-  return { ...view, open: model.card || model.tool !== null, tool: model.tool, lane_called: model.laneCalls, lane_calls: model.laneCalls, lane_called_side: "view" };
-}
-
-// --- The Project's Memory ------------------------------------------------------------------
-
-const DAY_MS = 24 * 60 * MINUTE;
-
-/** The card the learner's answer becomes once the work is done, the newest in the Project's Memory. */
-export const DECISION_CARD = 3;
-
-/**
- * What the Project's Memory keeps: two older memories, and once the mission is
- * done the one Hide AI made of the decision, newest first, from the learner's own words.
- */
-function memory(model: MissionModel, nowMs: number): MemorySection {
-  type Card = [number: number, kind: "decision" | "rule" | "lesson", key: string, ageMs: number, mine: number];
-  const decided: Card[] = model.stage === DONE ? [[DECISION_CARD, "decision", model.drop ? "memoryDrop" : "memoryKeep", MINUTE, 1]] : [];
-  const cards: Card[] = [...decided, [2, "lesson", "memoryLesson", 3 * DAY_MS, 0], [1, "rule", "memoryRule", 6 * DAY_MS, 1]];
-  return {
-    project: {
-      workspace_id: PLACE.project, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-      rows: cards.map(([number, kind, key, ageMs, mine], index) => ({
-        number, title: say(key), kind, human_source_count: mine, provided_session_count: index, pull_count: index, updated_at_unix_ms: nowMs - ageMs, verifying: false, stale: false, promotion: null,
-      })),
-      questions: [], analysis: "idle", consent_required: false, usable_cards: cards.length, checking_card: null, check_resume_at_unix_ms: null,
-      forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
-    },
-  };
+  return { ...view, open: model.card, tool: null, lane_called: model.laneCalls, lane_calls: model.laneCalls, lane_called_side: "view" };
 }
 
 // --- What the terminals show -----------------------------------------------------------------

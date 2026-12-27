@@ -1,0 +1,80 @@
+[
+  {
+    "diff": "@@ -4117,6 +4117,12 @@ type Remote struct {\n \t//   - \"tags\" gets translated to \"+refs/tags/*:refs/tags/*\", which mirrors all\n \t//     tags of the source repository.\n \t//\n+\t// A refspec that consists only of an object ID (40 or 64 hexadecimal\n+\t// characters, optionally preceded by \"+\", with no \":\" destination) is\n+\t// rejected with InvalidArgument, because the fetched object would not be\n+\t// referenced and would eventually be garbage collected. A refspec with a\n+\t// destination, such as \"<oid>:refs/keep-around/<oid>\", is still accepted.\n+\t//\n \t// If no refspecs are given, this defaults to \"all_refs\".\n \tMirrorRefmaps []string `protobuf:\"bytes,4,rep,name=mirror_refmaps,json=mirrorRefmaps,proto3\" json:\"mirror_refmaps,omitempty\"`\n \t// resolved_address holds the resolved IP address of the remote_url. This is\n",
+    "collapsed": false,
+    "too_large": false,
+    "new_path": "proto/go/gitalypb/repository.pb.go",
+    "old_path": "proto/go/gitalypb/repository.pb.go",
+    "a_mode": "100644",
+    "b_mode": "100644",
+    "new_file": false,
+    "renamed_file": false,
+    "deleted_file": false,
+    "generated_file": true
+  },
+  {
+    "diff": "",
+    "collapsed": false,
+    "too_large": true,
+    "new_path": "locale/bg/gitlab.po",
+    "old_path": "locale/bg/gitlab.po",
+    "a_mode": "100644",
+    "b_mode": "100644",
+    "new_file": false,
+    "renamed_file": false,
+    "deleted_file": false,
+    "generated_file": false
+  },
+  {
+    "diff": "",
+    "collapsed": false,
+    "too_large": false,
+    "new_path": "ee/spec/services/ee/lfs/unlock_file_service_spec.rb",
+    "old_path": "ee/spec/services/lfs/unlock_file_service_spec.rb",
+    "a_mode": "100644",
+    "b_mode": "100644",
+    "new_file": false,
+    "renamed_file": true,
+    "deleted_file": false,
+    "generated_file": false
+  },
+  {
+    "diff": "Binary files /dev/null and b/doc/ci/testing/img/load_performance_testing_v18_11.png differ\n",
+    "collapsed": false,
+    "too_large": false,
+    "new_path": "doc/ci/testing/img/load_performance_testing_v18_11.png",
+    "old_path": "doc/ci/testing/img/load_performance_testing_v18_11.png",
+    "a_mode": "0",
+    "b_mode": "100644",
+    "new_file": true,
+    "renamed_file": false,
+    "deleted_file": false,
+    "generated_file": false
+  },
+  {
+    "diff": "@@ -1,10 +0,0 @@\n----\n-name: prevent_duplicate_sast_vulnerability_resolutions\n-description: Refuse to start Agentic SAST Vulnerability Resolution for a vulnerability that already has a running resolution session or an open merge request from one\n-feature_issue_url: https://gitlab.com/gitlab-org/gitlab/-/work_items/636049\n-introduced_by_url: https://gitlab.com/gitlab-org/gitlab/-/merge_requests/274422\n-rollout_issue_url: https://gitlab.com/gitlab-org/gitlab/-/work_items/642689\n-milestone: '19.7'\n-group: group::agentic security flows\n-type: beta\n-default_enabled: true\n",
+    "collapsed": false,
+    "too_large": false,
+    "new_path": "ee/config/feature_flags/beta/prevent_duplicate_sast_vulnerability_resolutions.yml",
+    "old_path": "ee/config/feature_flags/beta/prevent_duplicate_sast_vulnerability_resolutions.yml",
+    "a_mode": "100644",
+    "b_mode": "0",
+    "new_file": false,
+    "renamed_file": false,
+    "deleted_file": true,
+    "generated_file": false
+  },
+  {
+    "diff": "",
+    "collapsed": true,
+    "too_large": false,
+    "new_path": "locale/zz/gitlab.po",
+    "old_path": "locale/zz/gitlab.po",
+    "a_mode": "100644",
+    "b_mode": "100644",
+    "new_file": false,
+    "renamed_file": false,
+    "deleted_file": false,
+    "generated_file": false
+  }
+]

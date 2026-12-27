@@ -80,11 +80,12 @@ pub fn fetch(
 pub fn fetch_prices() -> hide_node_link::usage::PriceFetch {
     use hide_node_link::usage::{PRICE_BODY_LIMIT, PriceFailure};
     const URL: &str = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .max_redirects(0)
-        .build()
-        .into();
+    let agent = hide_tls::https::agent(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .max_redirects(0)
+            .build(),
+    );
     agent
         .get(URL)
         .header("Accept", "application/json")
@@ -171,7 +172,7 @@ fn get_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, LimitFailure> 
         .timeout_global(Some(Duration::from_secs(10)))
         .http_status_as_error(false)
         .build();
-    let agent: ureq::Agent = config.into();
+    let agent = hide_tls::https::agent(config);
     let mut request = agent.get(url);
     for (name, value) in headers {
         request = request.header(*name, *value);

@@ -1,5 +1,6 @@
 package me.grab.hide.android;
 
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -19,11 +20,22 @@ import java.util.function.Consumer;
 final class ShellWebViewClient extends BridgeWebViewClient {
 
     private final Consumer<Uri> openOutside;
+    private final Runnable started;
 
-    /** {@code openOutside} takes an address the page may not load but the phone may open: its browser, in the app. */
-    ShellWebViewClient(Bridge bridge, Consumer<Uri> openOutside) {
+    /**
+     * {@code openOutside} takes an address the page may not load but the phone may open: its browser, in the app.
+     * {@code started} runs as another page takes this one's place, which nothing the last one said is about.
+     */
+    ShellWebViewClient(Bridge bridge, Consumer<Uri> openOutside, Runnable started) {
         super(bridge);
         this.openOutside = openOutside;
+        this.started = started;
+    }
+
+    @Override
+    public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        started.run();
+        super.onPageStarted(view, url, favicon);
     }
 
     /**

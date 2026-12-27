@@ -404,11 +404,15 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_typing")).toEqual([{ thread: TALK, typing: true }, { thread: TALK, typing: false }, { thread: 1, typing: true }]);
   });
 
-  it("draws again only the line of the thread that changed", async () => {
+  it("draws again only the line of the thread that changed, and none as a minute passes", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date(2026, 11, 15, 12) });
+    onTestFinished(() => { vi.useRealTimers(); });
     const listed = await manyDrawn();
     await act(async () => useUiStore.getState().setDeskRoom((now) => selectTab(now, "overview")));
     await settle();
     const once = drawn.lines;
+    await act(async () => void vi.advanceTimersByTime(60_000));
+    expect(drawn.lines - once, "a minute drew no line whose words stood").toBe(0);
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed.map((row) => (row.number === 5 ? { ...row, title: "post 5 renamed", text: "post 5 renamed" } : row)) } }));
     await settle();
     expect(document.body.querySelector("[data-desk-line='5']")?.textContent).toContain("post 5 renamed");

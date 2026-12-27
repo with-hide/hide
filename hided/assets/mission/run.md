@@ -17,6 +17,7 @@
   A node is ready when every one of its lines is met (its `ci` line on the newest commit and its checkers' lines included) and nothing is left for its worker on any of its open pull requests: its CI passed on the newest commit or it has none, no conflict with its base and no changes asked for.
   The letter names what a person still owes before the merge, an approval the branch rule asks for or a pull request still a draft, and says how to get it: ask the operator for the approval (`hide mission help gates`), take it out of draft.
   It comes once per newest commit and what is owed, so a new commit that passes again brings it again, and so does the approval coming.
+  When you do not merge on it, say why and until when with `hide mission node <key> --hold <why> --for <30m|2h>`: a reason only in conversation is one Hide cannot read, and it asks you again after 10 minutes with nobody at work (`hide mission help health`).
   With scope `merge` it says to merge the node, naming the pull request below it first when it is stacked; on a node with `operator_merge` it says the merge is the operator's: merge nothing and start what waits on it; with scope `pr` it also says to report once every node is ready.
   A node whose gate waits on the operator is not ready until they pass it.
   A new commit alone sends no letter: wait for its CI letter or the node's ready letter rather than watching the checks in a shell.

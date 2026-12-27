@@ -551,6 +551,17 @@ pub fn primary_language_from(variables: Variables) -> io::Result<String> {
     Ok(name.replace('_', "-"))
 }
 
+/// The variable a program knows its terminal by on a system whose terminals
+/// have no device to name, which is Windows: one that keeps something for each
+/// terminal keeps it under this. `None` where a terminal has a device.
+pub const fn terminal_name_variable() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("TERM_SESSION_ID")
+    } else {
+        None
+    }
+}
+
 /// The locale variable, and its value, that a terminal gives a program whose
 /// environment (`variables`) sets none of `LC_ALL`, `LC_CTYPE` and `LANG`,
 /// the variables a program reads its character set from, so the program

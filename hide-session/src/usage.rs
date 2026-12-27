@@ -173,7 +173,8 @@ pub struct Step {
 /// them.
 fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
     match agent {
-        Agent::Cursor => Err(Refusal::Unsupported),
+        // Hermes keeps totals with no day, which its declaration says.
+        Agent::Cursor | Agent::Hermes => Err(Refusal::Unsupported),
         // Codex moves a session it archives out of its sessions folder.
         Agent::Codex => Ok(crate::session_roots(accounts, agent)
             .into_iter()
@@ -321,7 +322,7 @@ pub fn read(
     saved: Option<Checkpoint>,
 ) -> Result<Step, Refusal> {
     let started = Instant::now();
-    if agent == Agent::Cursor {
+    if matches!(agent, Agent::Cursor | Agent::Hermes) {
         return Err(Refusal::Unsupported);
     }
     let file = checked_file(accounts, agent, path)?;

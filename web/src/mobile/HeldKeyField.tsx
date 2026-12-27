@@ -13,8 +13,8 @@ const reply = () => document.querySelector<HTMLElement>("[data-phone-reply]");
 /** Puts the keyboard's next character where a held key takes it. */
 export const focusHeldKey = (): void => document.querySelector<HTMLElement>("[data-phone-held-key]")?.focus();
 
-/** `className` is the reply field's own look; `onFocus` and `onBlur` are the reply's, for which this is the same field. */
-export function HeldKeyField({ className, off, onFocus, onBlur }: { className: string; /** Nobody is there to press a key for. */ off: boolean; onFocus: () => void; onBlur: () => void }) {
+/** `className` is the reply field's own look. */
+export function HeldKeyField({ className, off }: { className: string; /** Nobody is there to press a key for. */ off: boolean }) {
   const { t } = useInterfaceTranslation();
   const held = useTerminalKeys((s) => s.held);
   const holding = off ? undefined : held.at(-1);
@@ -45,8 +45,6 @@ export function HeldKeyField({ className, off, onFocus, onBlur }: { className: s
       rows={1}
       value=""
       onChange={(event) => press(event.target.value)}
-      onFocus={onFocus}
-      onBlur={onBlur}
       placeholder={hint}
       aria-label={hint}
       aria-hidden={!holding}

@@ -10,7 +10,7 @@ import type { ProviderKind } from "./agentPicker";
 import type { MessageKey } from "./i18n/catalogs";
 import { coreErrorKey } from "./coreError";
 import { startReason } from "./startReason";
-import type { AgentSelection } from "./agentPicker";
+import type { AgentSelection, Launch } from "./agentPicker";
 import type { AgentStartTarget } from "./agentLayout";
 
 /**
@@ -161,7 +161,7 @@ export const useStartPanel = create<StartPanelState>((set) => ({
 export type InlineStartDraft = {
   text: string;
   selection: AgentSelection;
-  request: null | { id: string; sentAt: number; provider: AgentSelection["kind"]; model: string | null; prompt: string | null; target: AgentStartTarget; restored?: boolean; beforeAnswer?: string };
+  request: null | { id: string; sentAt: number; provider: AgentSelection["kind"]; /** What it names of the model and effort; null for a terminal. */ launch: Launch | null; prompt: string | null; target: AgentStartTarget; restored?: boolean; beforeAnswer?: string };
   phase: "editing" | "pending" | "unknown" | "failed" | "agent_failed";
   taskId: number | null;
   failure: StartFailure | null;

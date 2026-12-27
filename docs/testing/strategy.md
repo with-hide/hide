@@ -120,6 +120,9 @@ Keep one representative journey per user-visible flow; when a long spec carries 
 - A row the snapshot shows is not a state the core has acted on.
   A pane is drawn before the engine confirms its split or close, so `splitPane` and `closePane` return once the tab's geometry line is empty (`tabGeometrySettled`), or an operation sent next starts beside it and is never answered (with-hide/hide-private#537).
   An agent's row names its session before a session pass has laid the delivery observation that lets the pane call `hide agent spawn`, so the family fixture polls the read-only `hide agent show here`, which resolves its caller the same way, before the parent spawns its child (#130).
+- A file that exists is not a file that is written: a write creates it first and fills it after.
+  A script that tells a test something through a file writes it under another name and renames it, so the name the test waits for never holds half an answer (`waiting` in `web/e2e/bounded-child.unit.ts`).
+  A pid file read between the two gave pid 0, which `kill` answers for the caller's own process group, so the test waited out its limit for a process that had already ended (#4461).
 - To prove that something stayed unchanged, wait for the action that could change it to finish.
   For example, a file can still hold its original text while a save is in flight.
   Wait for the refusal before checking both the text on disk and the unsaved edit in the tab.
@@ -134,6 +137,7 @@ Keep one representative journey per user-visible flow; when a long spec carries 
   `memory-reconcile-fixture.ts` seeded its Memory cards on 2026-10-13, and on 2026-12-12, 60 days later, the daemon archived the lesson and preference cards the Memory tab test reads (main's push run 48911490433).
 - A test's time limit does not pay for loading the runtime it runs on.
   Every web unit test file has a thread of its own in one Node process (`pool` in `web/vite.config.ts`): with a process each, the first ones on a Windows runner read the Node binary from the slow system disk while their first test's limit ran (with-hide/hide-private#354).
+  On the Windows lane the unit suites' temporary folder is the runner's own (`RUNNER_TEMP`, `web` in `windows-check.yml`), on the disk of the checkout: the system disk, where Windows keeps it otherwise, can stand full of work for ten seconds, and a test that writes there runs out of its 5 s (with-hide/hide#3909).
   The iOS tests start WebKit's processes once (`WebKitStart` in `mobile/ios/App/HideShell/Tests/HideShellTests/`) before the first web view test's limit runs: in the new simulator each build creates, that start took 11 to 13 s of the test's 20 s, and 22 s once while the build machine ran other work.
   A phone test file imports the whole phone app once, in a hook of its own (`importAppFirst` in `web/src/mobile/testPage.ts`), whose budget guards against a hang and does not bound the import's speed: under vitest's 10 s default for a hook it ran past it on a Windows runner.
   A test of it does not import the app again: `vi.resetModules()` before each cost 0.3 to 1 s a test, and two to four on a Windows runner beside other files, where tests ran past 5 s (with-hide/hide#4070).

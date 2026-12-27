@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::definition::{
-    ACCOUNT_PART, AccountPath, AccountRule, Base, By, Definition, PathRule, Template,
+    ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Base, By, Definition, PathRule, Template,
     reserved_variable, valid_variable,
 };
 
@@ -54,7 +54,23 @@ impl ProfileId {
     pub fn is_default(&self) -> bool {
         self.0 == "default"
     }
+
+    /// The profile a copy of a built-in agent (`based_on`) with a folder of
+    /// its own runs as ([`Definition::profile`]), by the copy's id. The id
+    /// says whose the profile is, so nothing beside it has to: the ones an
+    /// operator adds start with `p-`.
+    pub fn of_copy(copy: &str) -> Self {
+        Self(format!("{COPY}{copy}"))
+    }
+
+    /// The copy whose profile this is; `None` for one the operator added.
+    pub fn copy(&self) -> Option<&str> {
+        self.0.strip_prefix(COPY)
+    }
 }
+
+/// What the id of a copy's profile starts with.
+const COPY: &str = "file-";
 
 /// The account a profile runs in, fixed when it is added.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -406,7 +422,7 @@ pub fn resolve_rule(
             Some(_) => Err(Refusal::NodeVariable {
                 variable: var.name.clone(),
             }),
-            None => match &var.default {
+            None => match default_of(var, node.os) {
                 Some(default) => expand(default, &BTreeMap::new(), None, node),
                 None => continue,
             },
@@ -462,6 +478,14 @@ pub fn resolve_rule(
     Ok(Account { key, env, paths })
 }
 
+/// Where the agent puts `var`'s folder on `os` when the variable is unset.
+fn default_of(var: &AccountVar, os: Os) -> Option<&Template> {
+    match os {
+        Os::Windows => var.windows_default.as_ref().or(var.default.as_ref()),
+        Os::Unix => var.default.as_ref(),
+    }
+}
+
 /// The folders below the home where `path` is for the default profile of a
 /// node that honours no variable: what a fake home lays out for the agent
 /// (`journey::JourneyAdapter::home_folder`). `None` when the agent has no
@@ -477,7 +501,7 @@ pub fn default_folder(rule: &AccountRule, path: AccountPath) -> Option<Vec<Strin
     let mut parts = match &template.base {
         Base::Home => Vec::new(),
         Base::Var(name) => {
-            let default = rule.var(name)?.default.as_ref()?;
+            let default = default_of(rule.var(name)?, Os::current())?;
             debug_assert_eq!(default.base, Base::Home);
             default.parts.clone()
         }

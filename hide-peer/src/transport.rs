@@ -113,6 +113,9 @@ pub enum RelayState {
     /// The relay answers that it stopped relaying for the rest of the month
     /// (B34). Nothing is gained by dialing through it until it resumes.
     MonthlyLimit,
+    /// The relay's host answered with a certificate this machine does not
+    /// trust, as one does behind a proxy that inspects TLS.
+    CertificateUntrusted,
     /// The relay could not be reached, or answered something else.
     Unreachable,
 }

@@ -29,11 +29,11 @@ import { Hint } from "../ui/tooltip";
  * with the model's download as a thin band under the icon. In a box that talks its hint adds that the chord twice is talk
  * mode (`twice`).
  */
-export function VoiceButton({ chord, on, downloading, twice = false, size = "desktop", onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; /** The phone's: a round touch target with no hover hint. */ size?: "desktop" | "phone"; onPress: () => void }) {
+export function VoiceButton({ chord, on, downloading, twice = false, size = "desktop", disabled, onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; /** The phone's: a round touch target with no hover hint. */ size?: "desktop" | "phone"; /** Off on the phone while what was written is on its way, which takes the box's words with it. */ disabled?: boolean; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
   if (size === "phone") {
     return (
-      <Button variant="ghost" size="icon" type="button" className="size-(--size-touch-target) shrink-0 rounded-full text-muted-foreground" aria-label={t("voice.button")} onClick={onPress} data-voice-button="true">
+      <Button variant="ghost" size="icon" type="button" className="size-(--size-touch-target) shrink-0 rounded-full text-muted-foreground" aria-label={t("voice.button")} disabled={disabled} onClick={onPress} data-voice-button="true">
         <MicIcon aria-hidden="true" className="size-(--size-icon-lg)" />
       </Button>
     );
@@ -293,24 +293,24 @@ const PHASE_ICONS = { listening: MicIcon, reading: Volume2Icon } as const;
 /**
  * The phone's talk mode (approved mockup section 4, panel 3): a sheet over the dimmed conversation with an orb, the state in
  * words, that speaking stops the reading and that the app leaving the screen ends the talk, and `대화 끝`. The orb's ring
- * breathes while it listens or reads, and a spinner stands in its core while it waits; a press on the dim ends the talk
- * too, as the sheet's own close does. The line the box would show under it (`line`, from `voiceLine`) stands under the
+ * breathes while it listens or reads, and a spinner stands in its core while it waits; a press on the dim or a pull down ends
+ * the talk too, as the sheet's own close does. The line the box would show under it (`line`, from `voiceLine`) stands under the
  * note, since the sheet covers the box for the whole talk.
  */
-export function TalkSheet({ phase, line = null, onEnd }: { phase: TalkPhase; line?: { words: ReactNode; warns: boolean } | null; onEnd: () => void }) {
+export function TalkSheet({ phase, line = null, onEnd }: { /** Null while no talk runs: the sheet is closed, or on its way down. */ phase: TalkPhase | null; line?: { words: ReactNode; warns: boolean } | null; onEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const waits = phase === "converting" || phase === "answering";
-  const Icon = waits ? LoaderCircleIcon : PHASE_ICONS[phase];
+  const Icon = phase === "listening" || phase === "reading" ? PHASE_ICONS[phase] : LoaderCircleIcon;
   return (
-    <Sheet open onOpenChange={(open) => { if (!open) onEnd(); }}>
-      <SheetContent side="bottom" className="phone-safe-bottom items-center gap-md rounded-t-xl px-lg pt-xl" data-talk-sheet={phase} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
+    <Sheet open={phase !== null} onOpenChange={(open) => { if (!open) onEnd(); }}>
+      <SheetContent side="bottom" className="items-center gap-md" data-talk-sheet={phase ?? undefined} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
         <span aria-hidden="true" className="relative flex size-(--size-talk-orb) items-center justify-center">
           <span className={cn("absolute inset-0 rounded-full bg-primary opacity-(--opacity-dictated-fill)", !waits && "motion-safe:animate-working-pulse")} />
           <span className="relative flex size-(--size-talk-orb-core) items-center justify-center rounded-full bg-primary text-primary-foreground">
             <Icon className={cn("size-(--size-icon-lg)", waits && "motion-safe:animate-spin")} />
           </span>
         </span>
-        <SheetTitle aria-live="polite" className="text-title font-semibold text-foreground" data-talk-phase={phase}>{t(PHASE_WORDS[phase])}</SheetTitle>
+        <SheetTitle aria-live="polite" data-talk-phase={phase}>{phase ? t(PHASE_WORDS[phase]) : null}</SheetTitle>
         <SheetDescription className="break-keep text-center text-caption text-muted-foreground">
           {t("voice.talk.phoneHint")}
           <br />

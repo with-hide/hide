@@ -383,14 +383,15 @@ pub fn prepare(
 
 impl Prepared {
     pub fn send(self) -> SendOutcome {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(HTTP_TIMEOUT))
-            .http_status_as_error(false)
-            // The allowlisted service answers itself; a redirect could send the
-            // signed request anywhere.
-            .max_redirects(0)
-            .build()
-            .into();
+        let agent = hide_tls::https::agent(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(HTTP_TIMEOUT))
+                .http_status_as_error(false)
+                // The allowlisted service answers itself; a redirect could send
+                // the signed request anywhere.
+                .max_redirects(0)
+                .build(),
+        );
         let result = agent
             .post(&self.endpoint)
             .header("Authorization", &self.authorization)

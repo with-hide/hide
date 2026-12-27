@@ -105,6 +105,7 @@ fn hook(runtime: &mut Runtime, turn: HookTurn) {
                 refused: None,
                 asked: None,
                 background: None,
+                tells_cover: None,
             },
         )
         .unwrap();

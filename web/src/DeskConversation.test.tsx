@@ -1060,7 +1060,7 @@ describe("a bot's lasting conversation", () => {
     await open();
     const stopped = (opens: number, extra: { fixed?: boolean } = {}): DeskCheck => ({ id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped", limit: { agent: "codex", opens_at_unix_ms: opens, ...extra } } });
     const acts = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check] [data-desk-talk-continue], [data-desk-check] [data-desk-check-act]")].map((one) => one.textContent);
-    const agents = [{ id: "claude", label: "Claude Code", state: "ready", signed_in: true }, { id: "codex", label: "Codex", state: "ready", signed_in: true }] as unknown as typeof DESK.agents;
+    const agents = [agent("claude", "Claude Code"), agent("codex", "Codex")];
     await act(async () => useShellStore.setState({ desk: { ...DESK, agents } }));
     await waits(stopped(Date.now() + 3 * 86_400_000));
     expect(find("[data-desk-check-question]")?.textContent).toMatch(/^Codex 사용 한도를 다 썼어요 · .+에 풀려요$/);

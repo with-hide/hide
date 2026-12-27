@@ -125,8 +125,8 @@ export function MissionReposScene({ at }: SceneProps) {
   const lookOf = (state: MissionNodeStatus): NodeLook => (state === "done" ? "done" : state === "working" ? "working" : "waiting");
   const facts = (state: MissionNodeStatus, tones: StepTone[], now: string, agent: string, branch: BranchLine | null): NodeCardFacts => ({
     look: lookOf(state), word: lookWord(lookOf(state), t), yours: false, issues: [], pace: state === "working" ? "working" : null, failed: false, gate: null, mergeDue: false,
-    run: state === "planned" ? null : { agent, model: null, mark: null, from: "worker" },
-    took: null, doing: null, wait: null, human: null, reason: null,
+    run: state === "planned" ? null : { agent, model: null, mark: null, from: "launch" },
+    took: null, doing: null, wait: null, human: null,
     steps: { source: state === "planned" ? "plan" : "worker", tones, now, planned: null },
     waits: null, branch, result: null, marks: null,
   });

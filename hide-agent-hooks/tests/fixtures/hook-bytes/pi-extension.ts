@@ -1,4 +1,4 @@
-// hide-extension@17 sha256=948d01d507e2298369a9caea5a88a7cb2634f6276a6fe47efb253ea91dc57312
+// hide-extension@20 sha256=6796737eb2d08811c169eedfc901244f17e8ca3b1676423552b2ed635f375d94
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "pi";
-const VERSION = 17;
+const VERSION = 20;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -25,6 +25,10 @@ const TOOL_BUDGET_MS = 2500;
 const START_BUDGET_MS = 8000;
 const CONFIRM_BUDGET_MS = 2000;
 const COUNT_BUDGET_MS = 2000;
+const TURN_TRIES = 3;
+// The first omp whose extensions cannot leave its empty prompt on show under a panel of theirs (`ctx.ui.custom`): omp
+// reports no dialog or panel, so an earlier one's would take a letter's line.
+const OMP_COVERS = [19, 2, 0];
 // A tool result's letters: the helper's budget, and how often the pane's agent asks while it works. A burst of tool
 // calls asks once per interval, so the cost per tool stays bounded, and a letter that is due waits at most this
 // much longer.
@@ -43,14 +47,16 @@ const CUSTOM_TYPE = "hide";
 // The project guardrails' policy, which Hide's core writes for this machine (`guardrails::policy_path`). A tool
 // call reaches the helper for them only while some project has a protection on, read again when the file changes,
 // so a machine with none starts no helper for a file tool (PRD agent-guardrails B27).
-const POLICY = path.join(homedir(), ".hide", "agent-hooks", "guardrails.json");
+// Its place and the keys any of which is a protection come from the guards (`hide_agent_hooks::guardrails`).
+const PROTECTIONS = {"path":[".hide","agent-hooks","guardrails.json"],"protections":["worktree_folder","base_branch","git_commands","files"]};
+const POLICY = path.join(homedir(), ...PROTECTIONS.path);
 // A call naming the Hide global instruction always asks the helper, which refuses its write whatever the guardrails
 // say (PRD memory-self-improve D-07); the name is matched as the helper's guard matches it.
 const GLOBAL_INSTRUCTION = "global-instruction.md";
-const FILE_TOOLS = new Set(["read", "edit", "write"]);
-// The arguments that name a file; the rest of a write (its content) is not sent.
-const PATH_ARGS = ["filePath", "path", "file_path"];
-const policy = { mtimeMs: -1, size: -1, on: null };
+// The tools the guards judge, by what each does, and the arguments that say to what: the guards' own list
+// (`guardrails::payload::script_tools`). The rest of a write (its content) is not sent.
+const GUARDED = {"shell":{"tools":["Bash","PowerShell","powershell","run_terminal_command","Shell","bash","run_command","terminal"],"keys":["command","CommandLine"],"bound":"shell"},"code":{"tools":["execute_code","browser_exec","eval"],"keys":["code","language"]},"input":{"tools":["process_manage"],"keys":["data"],"bound":"shell","actions":["write","submit"]},"write":{"tools":["Edit","Write","MultiEdit","NotebookEdit","apply_patch","search_replace","write","edit","StrReplace","Delete","EditNotebook","write_to_file","replace_file_content","multi_replace_file_content","write_file","patch"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"],"bound":"write","lists":["paths"],"patch":["command","patch","input"]},"rewrite":{"tools":["ast_edit"],"keys":[],"bound":"write","lists":["paths"]},"server":{"tools":["lsp"],"keys":["action","file","new_name","apply"],"bound":"write","actions":["rename","rename_file","code_actions","request"]},"output":{"tools":["text_to_speech"],"keys":["output_path"],"bound":"write"},"read":{"tools":["Read","read_file","read","view_file"],"keys":["file_path","path","notebook_path","target_file","TargetFile","AbsolutePath"]},"media":{"tools":["vision_analyze","video_analyze"],"keys":["image_url","video_url"],"skip":["data:","http://","https://"]}};
+const policy = {};
 
 // The state folders the helper's guard knows: the one Hide installed this file for, `HIDE_STATE_DIR`,
 // `$XDG_STATE_HOME/hide` and `~/.hide/state`.
@@ -63,8 +69,9 @@ const STATE_DIRS = [
 
 /** Whether a shell command can hand a result to the system opener: a word of an opener and a target Hide's View
  * shows, the helper's own byte test (`opener_guard::may_hold_opening`), whose reading of the call decides. */
-const OPENER_WORD = /open|start|saps|invoke-item|explorer|browser|wslview|(?:^|[^a-z0-9])ii(?![a-z0-9])/i;
-const VIEWABLE = /https?:|file:|\.(?:html?|png|jpe?g|gif|webp|bmp|avif|svg|ico|pdf|md|markdown|mdx|txt|log|csv|json|ya?ml|mp4|webm|mov)(?![a-z0-9])/i;
+const OPENERS = {"words":["open","start","saps","invoke-item","explorer","browser","wslview"],"schemes":["http:","https:","file:"],"extensions":["html","htm","xhtml","png","jpg","jpeg","gif","webp","bmp","avif","svg","ico","pdf","md","markdown","mdx","txt","log","csv","json","yaml","yml","mp4","webm","mov"]};
+const OPENER_WORD = new RegExp([...OPENERS.words, "(?:^|[^a-z0-9])ii(?![a-z0-9])"].join("|"), "i");
+const VIEWABLE = new RegExp(`${OPENERS.schemes.join("|")}|\\.(?:${OPENERS.extensions.join("|")})(?![a-z0-9])`, "i");
 function mayOpen(command) {
   return OPENER_WORD.test(command) && VIEWABLE.test(command);
 }
@@ -94,34 +101,51 @@ function guardrailsOn(state) {
   return on ?? !state.guardOnly;
 }
 
-function policyOn() {
+/** What `read` makes of a small file Hide keeps, read again only when the file changed; null when it does not read. */
+function readKept(file, seen, read) {
   let stat;
   try {
-    stat = statSync(POLICY);
-  } catch {
-    return null;
+    stat = statSync(file);
+  } catch (error) {
+    return error?.code === "ENOENT" ? undefined : null;
   }
-  if (stat.mtimeMs === policy.mtimeMs && stat.size === policy.size) return policy.on;
-  let on = null;
+  if (stat.mtimeMs === seen.mtimeMs && stat.size === seen.size && stat.ino === seen.ino) return seen.value;
+  let value = null;
   try {
-    const read = JSON.parse(readFileSync(POLICY, "utf8"));
-    if (read?.version === 1 && Array.isArray(read.projects)) {
-      on = read.projects.some((project) => {
-        const rules = project?.rules;
-        return Boolean(rules?.worktree_folder || rules?.base_branch || rules?.git_commands || rules?.files);
-      });
-    }
+    value = read(JSON.parse(readFileSync(file, "utf8"))) ?? null;
   } catch {}
-  Object.assign(policy, { mtimeMs: stat.mtimeMs, size: stat.size, on });
-  return on;
+  Object.assign(seen, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, value });
+  return value;
 }
 
-/** A file tool's arguments that name its files: its paths, and a patch's file lines. */
-function fileArgs(args) {
+function policyOn() {
+  const on = readKept(POLICY, policy, (read) => {
+    if (read?.version !== 1 || !Array.isArray(read.projects)) return null;
+    return read.projects.some((project) => PROTECTIONS.protections.some((key) => project?.rules?.[key]));
+  });
+  return on ?? null;
+}
+
+/**
+ * Whether the pane's plan waits for review, or a mission bounds what its agent may do, so that a call of the kind
+ * `bound` could be refused: by the record Hide writes at each prompt and at every `hide task` command, so a plan put
+ * up or approved in the middle of a turn counts from the next call. No record is no plan; one that does not read, or
+ * that no answer of the helper's has placed yet, is asked about.
+ */
+function planBounds(state, bound) {
+  if (!bound || state.guardOnly || SEAT) return false;
+  if (typeof shared.planRecord !== "string") return true;
+  const bounds = readKept(shared.planRecord, shared.plan, (read) => read?.bounds);
+  return bounds === undefined ? false : (bounds?.[bound] ?? true);
+}
+
+/** A guarded call's arguments that say what it does to which files: a patch by the lines that name its files. */
+function namedArgs(guarded, args) {
   const named = {};
-  for (const key of PATH_ARGS) if (typeof args?.[key] === "string") named[key] = args[key];
-  if (typeof args?.patchText === "string") {
-    named.patchText = args.patchText.split("\n").filter((line) => line.startsWith("*** ")).join("\n");
+  for (const key of guarded.keys) if (["string", "boolean"].includes(typeof args?.[key])) named[key] = args[key];
+  for (const key of guarded.lists ?? []) if (Array.isArray(args?.[key])) named[key] = args[key].filter((item) => typeof item === "string");
+  for (const key of guarded.patch ?? []) {
+    if (typeof args?.[key] === "string") named[key] = args[key].split("\n").filter((line) => line.startsWith("***")).join("\n");
   }
   return named;
 }
@@ -131,7 +155,8 @@ const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
 // omp's subagents run in the same process and get their own binding of this factory, sharing the module: the
 // counts live here, and the main session's binding reports them. `asked` holds the tasks a `task` call asked for that
 // no subagent has taken yet, oldest first.
-const shared = { children: new Map(), asked: [], publish: null, rootSession: null };
+// `planRecord` is where Hide keeps the pane's plan, once a prompt's answer said, and `plan` what was read there last.
+const shared = { children: new Map(), asked: [], publish: null, rootSession: null, rootNative: null, planRecord: null, plan: {} };
 
 function helperPresent() {
   try {
@@ -291,7 +316,7 @@ function sessionFile(ctx) {
   }
 }
 
-/** The host's own id for the session, which Memory knows it by, or null. */
+/** The host's own id for the session, which Memory and the pane's plan record know it by, or null. */
 function nativeSession(ctx) {
   try {
     const id = ctx?.sessionManager?.getSessionId?.();
@@ -344,28 +369,68 @@ function publishCounts(state, force) {
 }
 
 /**
- * Sends the pane's own session's turn when it moved: working, done, or idle after an abort (PRD engine-bundle-1
- * D-10). It carries the pane's counts. One report runs at a time and only the newest waiting one follows it.
+ * Sends the pane's own session's turn when what Hide was told last no longer says it: working, done, or idle after an
+ * abort (PRD engine-bundle-1 D-10), and waiting for as long as a dialog stands over it. It carries the pane's counts.
+ * One report runs at a time, after the session's start, and only the newest waiting one follows it.
  */
-function publishTurn(state, ctx, turn) {
+function tellTurn(state, ctx) {
   const session = sessionFile(ctx);
-  if (!session || (turn === state.turn && session === state.turnSession)) return;
-  state.turn = turn;
-  state.turnSession = session;
-  state.nextTurn = { session, turn };
+  const turn = state.dialog && !state.beside ? "waiting" : (state.turn ?? "idle");
+  if (!session || (turn === state.told?.turn && session === state.told.session)) return;
+  state.told = { session, turn };
+  state.nextTurn = state.told;
   state.turning ??= (async () => {
     try {
+      await state.starting;
       while (state.nextTurn) {
         const next = state.nextTurn;
         state.nextTurn = null;
-        const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn }, COUNT_BUDGET_MS);
+        let taken = false;
+        // A report that was lost is made again: nothing after a dialog's opening or its close would name it.
+        for (let tries = 0; !taken && tries < TURN_TRIES && !state.nextTurn; tries += 1) {
+          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn, tells_cover: state.tellsCover }, COUNT_BUDGET_MS);
+          taken = answer?.reported === true;
+          // A helper that took no part in it, such as a later build's, answers nothing however often it is asked.
+          if (answer && answer.reported === undefined) break;
+        }
         // A turn the core did not take is sent again with the next event that names it.
-        if (answer?.reported !== true && state.turn === next.turn) state.turn = null;
+        if (!taken && state.told === next) state.told = null;
       }
     } finally {
       state.turning = null;
     }
   })();
+}
+
+/**
+ * Whether Hide hears of everything that can cover the prompt while it stays on show, which it asks before it types a
+ * letter's line there: Pi says when a dialog or panel opens and closes, and omp has none that does since 19.2.0. An
+ * omp that names no version has not said so.
+ */
+function tellsCover(pi) {
+  if (AGENT !== "omp") return true;
+  const version = /^(\d+)\.(\d+)\.(\d+)/.exec(String(pi?.pi?.VERSION ?? ""));
+  if (!version) return false;
+  const at = OMP_COVERS.findIndex((part, index) => Number(version[index + 1]) !== part);
+  return at < 0 || Number(version[at + 1]) > OMP_COVERS[at];
+}
+
+/** The pane's own turn moved. A run that starts under an open dialog works beside it, and rests under it again. */
+function setTurn(state, ctx, turn) {
+  state.turn = turn;
+  state.beside = state.dialog && turn === "working";
+  tellTurn(state, ctx);
+}
+
+/**
+ * An extension's dialog or panel waits for the person (`ui_prompt_start`, `ui_prompt_end`, which Pi has and omp does
+ * not). It takes the keys, and one drawn over the screen leaves the empty composer on show under it, so only this
+ * event tells a letter's bell that the line would go into it. Its close brings back the turn as it is by then.
+ */
+function onDialog(state, ctx, open) {
+  state.dialog = open;
+  state.beside = false;
+  tellTurn(state, ctx);
 }
 
 /** Whether the run `agent_end` closes was aborted: the host ends it with an assistant message that says so. */
@@ -442,6 +507,7 @@ async function onPrompt(state, event, ctx) {
   const session = sessionFile(ctx);
   if (!session) return undefined;
   shared.rootSession = session;
+  shared.rootNative = nativeSession(ctx);
   const deadline = Date.now() + PROMPT_BUDGET_MS;
   // Until the host writes a message that carried it, a session's prompts carry the start guidance, as Claude Code's
   // SessionStart does for a new or resumed session.
@@ -463,6 +529,7 @@ async function onPrompt(state, event, ctx) {
     },
     Math.max(0, deadline - Date.now()),
   );
+  if (answer !== null) shared.planRecord = answer.plan_record;
   const sections = [];
   let guided = false;
   if (first && answer !== null) {
@@ -514,15 +581,19 @@ function handoverOpen(state) {
 }
 
 /**
- * The letters due while the pane's agent works, added to the tool's result so the agent reads them before its next
+ * The letters due while the pane's agent works, and those of the bell that opened its turn when the prompt had no time
+ * for them, added to the tool's result so the agent reads them before its next
  * step (PRD letters-to-busy-agents D-02); confirmed as a prompt's letters are, once the host has written the result
  * with Hide's text still in it and then the reply that follows (`message_end` can still replace the result itself).
- * Only the pane's own agent asks, at every tool result (a `--now` letter goes at the next one, D-05), except while
- * letters it handed over still wait for their receipt: those are not added twice, and the receipt comes with the
- * reply, before the next result.
+ * Only the pane's own agent asks, at the result of every tool call its model made (a `--now` letter goes at the next
+ * one, D-05), except while letters it handed over still wait for their receipt: those are not added twice, and the
+ * receipt comes with the reply, before the next result. A tool that calls other tools itself, as a script tool does,
+ * brings their results here too: such a result goes to the script, not into the conversation, so it takes no letter,
+ * and the script's own result does. The model's message says which calls are its own; the event's `parentToolCallId`
+ * does not, since a program built on Pi may leave it off its script's calls (measured 2026-12-26).
  */
 async function onToolResult(state, event, ctx) {
-  if (!root(ctx) || typeof event?.toolCallId !== "string") return undefined;
+  if (!root(ctx) || !state.called.has(event?.toolCallId)) return undefined;
   const session = sessionFile(ctx);
   if (!session) return undefined;
   if (handoverOpen(state)) return undefined;
@@ -565,7 +636,10 @@ function onMessageEnd(state, event, ctx) {
     }
     return;
   }
-  if (message?.role !== "assistant" || state.written.length === 0) return;
+  if (message?.role !== "assistant") return;
+  const parts = Array.isArray(message.content) ? message.content : [];
+  state.called = new Set(parts.filter((part) => part?.type === "toolCall" && typeof part.id === "string").map((part) => part.id));
+  if (state.written.length === 0) return;
   // The host wrote the prompt and Hide's message before the reply: only now are the letters received.
   const written = state.written;
   state.written = [];
@@ -597,24 +671,32 @@ function confirmWritten(state, written) {
 
 async function onTool(state, event, ctx) {
   const tool = event?.toolName;
+  const does = Object.keys(GUARDED).find((kind) => GUARDED[kind].tools.includes(tool));
+  if (!does) return null;
+  // Every such call comes here, and asks the helper only when a guard could refuse it: a guardrail is on, the pane's
+  // plan bounds it, or, in the pane's own agent, a shell call can hand a result to the system opener.
+  const guarded = GUARDED[does];
+  if (guarded.actions && !guarded.actions.includes(event?.input?.action)) return null;
+  const bounded = () => guardrailsOn(state) || planBounds(state, guarded.bound);
   let request;
-  if (tool === "bash") {
+  if (does === "shell") {
     const command = event?.input?.command;
-    // Every shell call comes here: one asks the helper while a guardrail is on, or, in the pane's own agent, when
-    // it can hand a result to the system opener.
     if (typeof command !== "string") return null;
     const opens = !state.guardOnly && mayOpen(command);
-    if (!opens && !namesGlobal(command) && !guardrailsOn(state)) return null;
+    if (!opens && !namesGlobal(command) && !bounded()) return null;
     const cwd = typeof event.input.cwd === "string" && event.input.cwd ? event.input.cwd : ctx?.cwd;
     request = { tool, command, cwd };
-  } else if (FILE_TOOLS.has(tool)) {
-    if (!namesGlobal(JSON.stringify(event?.input ?? {})) && !guardrailsOn(state)) return null;
-    request = { tool, args: fileArgs(event?.input), cwd: ctx?.cwd };
   } else {
-    return null;
+    const args = namedArgs(guarded, event?.input);
+    if (does === "code" && !args.code) return null;
+    if (!namesGlobal(JSON.stringify(event?.input ?? {})) && !bounded()) return null;
+    request = { tool, args, cwd: ctx?.cwd };
   }
   // A guard-only session asks for the guardrails alone, whatever pane its shell inherited.
-  const answer = await helper(state, "tool", state.guardOnly ? { ...request, guard_only: true } : request, TOOL_BUDGET_MS);
+  // The plan's record is the root session's, whichever of its subagents calls.
+  const asker = state.guardOnly ? { guard_only: true } : { native_session: shared.rootNative };
+  const answer = await helper(state, "tool", { ...request, ...asker }, TOOL_BUDGET_MS);
+  if (typeof answer?.plan_record === "string") shared.planRecord = answer.plan_record;
   return typeof answer?.deny === "string" && answer.deny ? answer.deny : null;
 }
 
@@ -635,9 +717,15 @@ function onSessionStart(state, ctx) {
   if (!root(ctx)) return;
   state.root = true;
   shared.rootSession = sessionFile(ctx);
+  shared.rootNative = nativeSession(ctx);
   state.guidance ??= startGuidance(state, ctx);
   // The pane's session from its start, so letters and the inbox reach it before its first turn.
-  if (shared.rootSession) void helper(state, "session", { session_id: shared.rootSession }, COUNT_BUDGET_MS);
+  if (shared.rootSession) {
+    state.starting = helper(state, "session", { session_id: shared.rootSession, tells_cover: state.tellsCover }, COUNT_BUDGET_MS);
+    // A start clears the turn Hide keeps, so a dialog another extension opened as the session started is told after it.
+    state.told = null;
+    if (state.dialog) tellTurn(state, ctx);
+  }
   if (AGENT === "omp") {
     // A new session in the pane starts its counts at zero, as Claude Code's SessionStart does.
     shared.children.clear();
@@ -676,13 +764,20 @@ export default function hide(pi) {
     memoryStarted: new Set(),
     pending: new Map(),
     written: [],
+    // The tool calls in the model's last message, whose results are messages of the conversation.
+    called: new Set(),
     confirmed: new Set(),
     confirming: new Set(),
     published: null,
     counting: null,
     nextCount: null,
+    // The session's own turn, whether a dialog stands over it or it runs beside one, and what Hide was last told.
     turn: null,
-    turnSession: null,
+    dialog: false,
+    beside: false,
+    told: null,
+    starting: null,
+    tellsCover: tellsCover(pi),
     nextTurn: null,
     turning: null,
   };
@@ -713,7 +808,7 @@ export default function hide(pi) {
   });
   on("agent_start", (_event, ctx) => {
     if (subagent(ctx)) setChild(ctx.agent.id, true, ctx.agent.name);
-    else if (root(ctx)) publishTurn(state, ctx, "working");
+    else if (root(ctx)) setTurn(state, ctx, "working");
   });
   on("agent_end", (event, ctx) => {
     if (subagent(ctx)) {
@@ -725,13 +820,20 @@ export default function hide(pi) {
     state.written = [];
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
-    if (aborted(event)) publishTurn(state, ctx, "idle");
-    else if (AGENT === "omp") publishTurn(state, ctx, "done");
+    if (aborted(event)) setTurn(state, ctx, "idle");
+    else if (AGENT === "omp") setTurn(state, ctx, "done");
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (AGENT === "omp") void publishCounts(state, true);
   });
   on("agent_settled", (_event, ctx) => {
-    if (root(ctx) && state.turn === "working") publishTurn(state, ctx, "done");
+    if (!root(ctx)) return;
+    if (state.turn === "working") setTurn(state, ctx, "done");
+  });
+  on("ui_prompt_start", (_event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, true);
+  });
+  on("ui_prompt_end", (_event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, false);
   });
   on("before_subagent_spawn", (event, ctx) => {
     if (!root(ctx)) return undefined;

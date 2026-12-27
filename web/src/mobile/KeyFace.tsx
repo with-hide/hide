@@ -6,7 +6,7 @@ import { cn } from "../lib/utils";
 import { ARROWS, keyLabel } from "./terminalKeys";
 
 /** A key on the rows: at least a touch target wide and as wide as its word, whose size lets six stand side by side on a 320 px phone. */
-export const KEY = "h-(--size-mobile-key) min-w-(--size-touch-target) touch-manipulation rounded-lg px-none font-mono text-micro font-normal active:fill-hovered";
+export const KEY = "h-(--size-mobile-key) min-w-(--size-touch-target) touch-manipulation rounded-lg px-none font-mono text-micro font-normal";
 
 export const GAP = "gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]";
 const HALF = cn("grid flex-1 grid-cols-[repeat(3,minmax(max-content,1fr))]", GAP);
