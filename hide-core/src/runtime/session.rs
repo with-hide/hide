@@ -7041,9 +7041,9 @@ impl Runtime {
         self.republish_waker = Some(waker);
     }
 
-    /// Asks the local coordinator to read the session again now: the core
-    /// drew a created tab or a predicted pane geometry ahead of the engine, or
-    /// took one back, and the overlay rides the next ingest.
+    /// Asks the local coordinator to read the session again, once the room
+    /// publishes leave between them allows. What is drawn ahead of the engine
+    /// or taken back asks with `request_drawn_republish`.
     pub(super) fn request_republish(&mut self) {
         #[cfg(test)]
         {
@@ -7061,6 +7061,7 @@ impl Runtime {
         #[cfg(test)]
         {
             self.republish_requested = true;
+            self.drawn_republish_requested = true;
         }
         if let Some(waker) = &self.republish_waker {
             waker.wake_now();
@@ -7069,6 +7070,15 @@ impl Runtime {
 
     #[cfg(test)]
     pub(crate) fn take_republish_request(&mut self) -> bool {
+        self.drawn_republish_requested = false;
         std::mem::take(&mut self.republish_requested)
+    }
+
+    /// `take_republish_request` for one that does not wait out the room
+    /// between publishes.
+    #[cfg(test)]
+    pub(crate) fn take_drawn_republish_request(&mut self) -> bool {
+        self.republish_requested = false;
+        std::mem::take(&mut self.drawn_republish_requested)
     }
 }

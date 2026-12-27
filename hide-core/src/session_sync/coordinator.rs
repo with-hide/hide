@@ -2207,12 +2207,12 @@ mod worktree_observer_tests {
         let coordinator = spawn(context, None).unwrap();
         let waker = coordinator.republish_waker();
         engine.wait_for_calls(1, Duration::from_secs(20));
-        let began = Instant::now();
+        let (from, began) = (engine.calls_of("session").len(), Instant::now());
         while began.elapsed() < PUBLISH_GAP * 5 {
             waker.wake();
             std::thread::yield_now();
         }
-        let read = engine.calls_of("session").len();
+        let read = engine.calls_of("session").len() - from;
         let room = began.elapsed().as_millis() / PUBLISH_GAP.as_millis();
         assert!(read as u128 <= room + 2, "{read} reads in {room} gaps");
         assert_eq!(agents(), 0);

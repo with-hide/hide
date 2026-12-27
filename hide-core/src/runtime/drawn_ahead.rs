@@ -200,7 +200,7 @@ impl Runtime {
         });
         let expired = self.provisional_tabs.len() != before;
         if expired {
-            self.request_republish();
+            self.request_drawn_republish();
         }
         expired
     }

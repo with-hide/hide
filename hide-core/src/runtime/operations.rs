@@ -1255,7 +1255,7 @@ impl Runtime {
                 "checkout_start_failed",
             );
         }
-        self.request_republish();
+        self.request_drawn_republish();
         self.sync_async_operations();
     }
 
@@ -2157,7 +2157,7 @@ impl Runtime {
                         // A close that did not start is refused like any other
                         // step of the line: what waited behind it goes too.
                         self.drop_geometry_queue(scope_id, "close_refused");
-                        self.request_republish();
+                        self.request_drawn_republish();
                         break;
                     }
                 }
@@ -2269,7 +2269,7 @@ impl Runtime {
             current.prediction = None;
         }
         self.drop_geometry_queue(&operation.scope_id, "refused");
-        self.request_republish();
+        self.request_drawn_republish();
         self.set_error(
             "pane.operation_failed",
             format!(
@@ -2308,7 +2308,7 @@ impl Runtime {
         // An unknown result draws what the engine confirmed and drops what waited
         // behind it, the same as a refusal; it does not hold the line.
         self.drop_geometry_queue(&scope_id, "unknown");
-        self.request_republish();
+        self.request_drawn_republish();
         self.op_timings.finish(&operation_id, "unknown");
         self.discard_input_request(
             &super::terminal_input::InputOrigin::Split(operation_id.clone()),
@@ -2446,7 +2446,7 @@ impl Runtime {
                     ),
                 );
                 if operation.prediction.is_some() {
-                    self.request_republish();
+                    self.request_drawn_republish();
                 }
             }
             Ok(PaneControlOutcome::Projected { .. }) => self.fail_pane_operation(
@@ -2841,7 +2841,7 @@ impl Runtime {
             self.drop_geometry_queue(scope_id, "unknown");
         }
         if !expired_scopes.is_empty() {
-            self.request_republish();
+            self.request_drawn_republish();
         }
         if changed {
             self.sync_recent_closed_snapshot();

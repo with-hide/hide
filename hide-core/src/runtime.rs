@@ -1851,6 +1851,9 @@ pub struct Runtime {
     /// A republish was asked for since a test last looked.
     #[cfg(test)]
     republish_requested: bool,
+    /// One of them was `request_drawn_republish`.
+    #[cfg(test)]
+    drawn_republish_requested: bool,
     /// The clock the birth window is measured on: monotonic, so a wall-clock
     /// step cannot end it early, and replaceable so a test moves it rather
     /// than waiting (`session.rs`, `BirthClock`).
@@ -2869,6 +2872,8 @@ impl Runtime {
             republish_waker: None,
             #[cfg(test)]
             republish_requested: false,
+            #[cfg(test)]
+            drawn_republish_requested: false,
             birth_clock: Arc::new(Instant::now),
             next_async_operation_id: 0,
             workspace_creations_in_flight: HashSet::new(),
