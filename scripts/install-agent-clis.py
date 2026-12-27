@@ -298,10 +298,16 @@ def hermes(row, prefix):
 INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy, "hermes": hermes}
 
 
-def answered(program):
+def home_of(kind, prefix):
+    """The variables a check of an installed CLI runs with: Hermes answers
+    nothing in a home its packages were not put in place for."""
+    return {**os.environ, **(home_env(prefix / "hermes") if kind == "hermes" else {})}
+
+
+def answered(program, env=None):
     """What the program says its version is."""
     result = subprocess.run([str(program), "--version"], capture_output=True, text=True, timeout=120,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, env=env)
     return (result.stdout + result.stderr).strip().splitlines()[0][:120] if result.stdout + result.stderr else ""
 
 
@@ -355,10 +361,10 @@ def full_access_flags():
     return {row["agent_cli"]: row.get("full_access_flag") or [] for row in rows}
 
 
-def helped(program):
+def helped(program, env=None):
     """What the program's `--help` prints."""
     result = subprocess.run([str(program), "--help"], capture_output=True, text=True, timeout=120,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, env=env)
     return result.stdout + result.stderr
 
 
@@ -407,7 +413,8 @@ def main(argv=None):
             notes.append(f"{kind}: installed pin; journey must check version")
             lines.append(f"{kind}={program}")
             continue
-        version = answered(program)
+        env = home_of(kind, prefix)
+        version = answered(program, env)
         notes.append(f"{kind} {version}")
         if not matches(rows[kind]["version"], version):
             mismatches.append(f"{kind} answered {version!r}, {TABLE.name} pins {rows[kind]['version']}")
@@ -419,7 +426,7 @@ def main(argv=None):
                                   f"{' '.join(full_access_words(kind))} do not give full access: "
                                   f"its {' '.join(FULL_ACCESS_PROOF[kind][0])} lacks {'; '.join(lacking)}")
         else:
-            missing = unknown_flags(flags, helped(program)) if flags else []
+            missing = unknown_flags(flags, helped(program, env)) if flags else []
             if missing:
                 mismatches.append(f"{kind} {version}: --help lists no {', '.join(missing)}, "
                                   "which its adapter declares as full access")
