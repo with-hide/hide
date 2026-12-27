@@ -26,9 +26,11 @@ pub struct WebAdapter {
     /// it: empty for an agent that asks no permission question, absent for
     /// one Hide does not start.
     pub full_access: Option<&'static [&'static [&'static str]]>,
-    /// What Settings calls the agent's hook piece: a hook entry, a plugin
-    /// file or an extension file; absent for an agent Hide writes no hook for.
-    pub hook_kind: Option<HookKind>,
+    /// What Settings calls the agent's hook piece: `hook` for a hook entry,
+    /// or the agent's own word for a script file
+    /// ([`super::PluginDialect::noun`]); absent for an agent Hide writes no
+    /// hook for.
+    pub hook_kind: Option<&'static str>,
     /// How the agent keeps one account apart from another, which the
     /// profile form's account field follows (PRD agent-profiles D-14, B3):
     /// absent for an agent Hide keeps no profiles for (D-25).
@@ -74,13 +76,6 @@ pub struct WebBellEcho {
     pub chrome: &'static [char],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HookKind {
-    Hook,
-    Extension,
-}
-
 pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
     super::ADAPTERS.iter().map(|row| WebAdapter {
         usage: row.usage,
@@ -99,12 +94,8 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         program: row.executables[0],
         full_access: row.start.map(|start| start.full_access.options()),
         hook_kind: match row.hook {
-            super::HookInstall::Runtime(_) | super::HookInstall::Guidance(_) => {
-                Some(HookKind::Hook)
-            }
-            super::HookInstall::Plugin(
-                super::PluginDialect::Pi | super::PluginDialect::Omp | super::PluginDialect::Hermes,
-            ) => Some(HookKind::Extension),
+            super::HookInstall::Runtime(_) | super::HookInstall::Guidance(_) => Some("hook"),
+            super::HookInstall::Plugin(dialect) => Some(dialect.noun()),
             super::HookInstall::None => None,
         },
         account_by: row

@@ -41,7 +41,6 @@ OWNERS = {
     "hide-agent-adapter/src/journey.rs": "what the agent journey measured of one CLI",
     "hide-agent-adapter/src/lib.rs": "the lists of agents themselves",
     "hide-agent-adapter/src/usage.rs": "each agent's usage record and limits source",
-    "hide-agent-adapter/src/web.rs": "what a kind of hook is called on a screen",
     # Hooks, plugins, folder trust and MCP files.
     "hide-agent-hooks/src/basic.rs": "Grok's and Cursor's hook events, read and answered",
     "hide-agent-hooks/src/bin/hide-agent-hooks.rs": "the hook program, which every agent's hook starts",

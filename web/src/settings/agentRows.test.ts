@@ -1,5 +1,6 @@
 import { emptyScope } from "../../test/legacyAgentScope";
 import { describe, expect, it } from "vitest";
+import { AGENT_ADAPTERS } from "../agentAdapters";
 import type { Device, Kit, KitAgent, KitPiece, KitWhy } from "../snapshot";
 import { agentHookWait, agentInstalled, agentLeftover, agentUnsupportedHere, systemName, checkFailedReason, docsUrl, agentMachines, agentProblems, agentStatus, installDocUrl, supportedAgents, SUPPORTED_AGENTS } from "./agentRows";
 
@@ -155,6 +156,17 @@ describe("what a row says (B13, B14, B16, B19, B20)", () => {
     // Pi's and omp's hook piece is Hide's extension, and each row says so.
     expect(agentProblems(agent("pi", { hook: piece("outdated", "edited") })).map(({ part }) => part)).toEqual(["extension"]);
     expect(agentProblems(agent("omp", { hook: piece("removed") })).map(({ part }) => part)).toEqual(["extension"]);
+  });
+
+  it("calls a script file by the word the agent's contract gives it (mission-187)", () => {
+    const row = AGENT_ADAPTERS.find(({ id }) => id === "omp")!;
+    const word = row.hook_kind;
+    row.hook_kind = "plugin";
+    try {
+      expect(agentProblems(agent("omp", { hook: piece("removed") })).map(({ part }) => part)).toEqual(["plugin"]);
+    } finally {
+      row.hook_kind = word;
+    }
   });
 
   it("says why an agent's hook is not in while the agent is on and found, without a repair (opencode-plugin B14)", () => {

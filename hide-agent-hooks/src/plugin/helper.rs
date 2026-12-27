@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::usage::{Support, TokenSource};
-use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect, SessionFormat};
+use hide_agent_adapter::{
+    AgentAdapter, HookDialect, HookInstall, PluginDialect, SessionFormat, declared,
+};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
 use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
@@ -98,38 +100,46 @@ struct Input {
     guard_only: bool,
 }
 
-/// The agent a script speaks for: its adapter row and the runtime id the
-/// guard log and Memory know it by.
-struct Agent {
+/// The agent a script speaks for: its adapter row, whose id the guard log and
+/// Memory know it by, and what that row says of its script.
+pub struct Agent {
     adapter: &'static AgentAdapter,
     dialect: PluginDialect,
+    /// The hook dialect its tool calls are read in.
+    hook_dialect: HookDialect,
 }
 
 impl Agent {
-    fn parse(name: &str) -> Option<Self> {
-        // By its declaration, not by the list of agents Hide offers: a script
-        // of an agent that is not offered yet is the same script.
-        let adapter = [AgentId::Pi, AgentId::Omp, AgentId::Hermes]
-            .into_iter()
-            .map(AgentId::adapter)
-            .find(|row| row.id == name)?;
-        match adapter.hook {
-            hide_agent_adapter::HookInstall::Plugin(dialect) => Some(Self { adapter, dialect }),
-            _ => None,
-        }
+    /// The agents with a script, the ones Hide does not offer yet included.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::among(declared())
     }
 
-    fn runtime(&self) -> &'static str {
+    /// The agents of `rows` whose hook is a script of Hide's.
+    fn among(rows: impl Iterator<Item = &'static AgentAdapter>) -> impl Iterator<Item = Self> {
+        rows.filter_map(|adapter| match (adapter.hook, adapter.guard) {
+            (HookInstall::Plugin(dialect), Some(hook_dialect)) => Some(Self {
+                adapter,
+                dialect,
+                hook_dialect,
+            }),
+            _ => None,
+        })
+    }
+
+    /// The agent whose script calls the helper by `name`.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::all().find(|agent| agent.runtime() == name)
+    }
+
+    pub fn runtime(&self) -> &'static str {
         self.adapter.id
     }
 
-    /// The hook dialect its tool calls are read in.
-    fn hook_dialect(&self) -> HookDialect {
-        match self.dialect {
-            PluginDialect::Pi => HookDialect::Pi,
-            PluginDialect::Omp => HookDialect::Omp,
-            PluginDialect::Hermes => HookDialect::Hermes,
-        }
+    /// Whether the agent's conversations share one background process, so its
+    /// script runs in no pane.
+    fn shares_a_process(&self) -> bool {
+        self.adapter.definition.shared.is_some()
     }
 
     /// Whether a script of `version` is answered: the one this build writes,
@@ -170,8 +180,8 @@ fn placed(home: &Path, deadline: Instant) -> Option<String> {
     Some(pane.to_owned())
 }
 
-/// Answers one operation of the script of `agent` (`pi`, `omp`, `hermes`).
-pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
+/// Answers one operation of `agent`'s script.
+pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
     let Some(home) = hide_platform::host::home_dir().ok() else {
         answer(&json!({}));
         return;
@@ -190,10 +200,6 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     if input.lost > 0 {
         delivery::diagnose(&home, "plugin");
     }
-    let Some(agent) = Agent::parse(agent) else {
-        answer(&json!({}));
-        return;
-    };
     // Tokens are an account's, whichever pane shows the conversation or none.
     // A script of another build tells them too: it can run on for days in a
     // process an update found open, and nothing can count those days later.
@@ -205,10 +211,10 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     }
     if !agent.answers(input.version) {
         if operation == Some("turn") {
-            if agent.dialect.shares_a_process() {
+            if agent.shares_a_process() {
                 placed(&home, started + LETTERS_BUDGET);
             }
-            untold(&home, &agent, &input, started);
+            untold(&home, agent, &input, started);
         }
         answer(&json!({}));
         return;
@@ -216,7 +222,6 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     // Outside every pane but the guards, which hold in any session of a
     // guarded project.
     let shown = agent
-        .dialect
         .shares_a_process()
         .then(|| placed(&home, started + LETTERS_BUDGET));
     if shown == Some(None) && operation != Some("tool") {
@@ -225,26 +230,26 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     }
     let mut output = match operation {
         Some("start") => start(),
-        Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
+        Some("prompt") => prompt(&home, agent, input, started + PROMPT_BUDGET),
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
         Some("tool") => {
             // A session no prompt places, such as a print run in a pane, is
             // told by its first call's answer.
             let guard_only = input.guard_only;
-            let mut answer = tool(&home, &agent, input, started + TOOL_BUDGET);
+            let mut answer = tool(&home, agent, input, started + TOOL_BUDGET);
             if !guard_only {
                 place_plan(&home, &mut answer);
             }
             answer
         }
         Some("letters") if agent.adapter.tool_letters.is_some() => {
-            letters(&home, &agent, input, started + LETTERS_BUDGET)
+            letters(&home, agent, input, started + LETTERS_BUDGET)
         }
         Some("subagents") if agent.adapter.subagent_counts.is_some() => {
-            subagents(&home, &agent, input, started)
+            subagents(&home, agent, input, started)
         }
-        Some("turn") => turn(&home, &agent, input, started),
-        Some("session") => session_start(&home, &agent, input, started),
+        Some("turn") => turn(&home, agent, input, started),
+        Some("session") => session_start(&home, agent, input, started),
         _ => json!({}),
     };
     if let Some(shown) = shown {
@@ -342,7 +347,7 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
                 .map_err(|_| ())
         });
         let pulled = delivery::pull(deadline, &prompt);
-        if let Some(turn) = Turn::of(home, agent.hook_dialect(), &session) {
+        if let Some(turn) = Turn::of(home, agent.hook_dialect, &session) {
             let answered = !pulled.as_ref().is_err_and(delivery::Failure::transient);
             turn.prompted(prompt.digest.as_deref(), answered);
         }
@@ -458,7 +463,7 @@ fn letters(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value
     let Some(session) = session(&input) else {
         return json!({});
     };
-    let later = Turn::of(home, agent.hook_dialect(), &session).and_then(|turn| {
+    let later = Turn::of(home, agent.hook_dialect, &session).and_then(|turn| {
         turn.pull(PullPoint::Tool, deadline, |_, letters| {
             Some(letters.to_owned())
         })
@@ -496,7 +501,7 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
                 .map(|command| json!({ "command": command }))
         })?;
         Some(guardrails::payload::ToolCall {
-            action: guardrails::payload::action(agent.hook_dialect(), tool, &args)?,
+            action: guardrails::payload::action(agent.hook_dialect, tool, &args)?,
             cwd: input.cwd.clone(),
         })
     };
@@ -763,5 +768,64 @@ fn reporter<'a>(agent: &Agent, input: &'a Input) -> counters::Reporter<'a> {
             .session_id
             .as_deref()
             .filter(|id| delivery::valid_session(id)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent as the next one with a script comes: one more row. Its `hook`
+    /// and its `guard` are two agents', so neither can be taken for the other.
+    static NEXT: AgentAdapter = AgentAdapter {
+        id: "next-agent",
+        hook: hide_agent_adapter::AgentId::Pi.adapter().hook,
+        ..*hide_agent_adapter::AgentId::Hermes.adapter()
+    };
+
+    #[test]
+    fn a_new_row_with_a_script_is_all_the_helper_and_the_guards_know_an_agent_by() {
+        assert!(Agent::parse("next-agent").is_none());
+        let agent = Agent::among(declared().chain([&NEXT]))
+            .find(|agent| agent.runtime() == "next-agent")
+            .expect("the row is the agent's whole entry");
+        // The script is the one its `hook` names, not its `guard`'s.
+        assert!(agent.answers(Some(hide_agent_hooks::pi_extension::VERSION)));
+        assert!(!agent.answers(Some(hide_agent_hooks::hermes_plugin::VERSION)));
+
+        let folder = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(folder.path()).unwrap();
+        let (home, project) = (root.join("home"), root.join("project"));
+        std::fs::create_dir_all(&project).unwrap();
+        let policy = guardrails::policy_path(&home);
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        let rules = json!({
+            "worktree_folder": false, "base_branch": false, "agent_merge": false,
+            "git_commands": false, "files": true, "paths": ["*.key"],
+        });
+        std::fs::write(
+            policy,
+            json!({ "version": 1, "projects": [{ "root": project, "rules": rules }] }).to_string(),
+        )
+        .unwrap();
+        // A tool only the dialect its `guard` names judges.
+        let spoken = |name: &str| {
+            let call = Input {
+                tool: Some("text_to_speech".to_owned()),
+                args: Some(json!({ "text": "words", "output_path": project.join(name) })),
+                cwd: Some(project.clone()),
+                guard_only: true,
+                ..Input::default()
+            };
+            tool(&home, &agent, call, Instant::now() + TOOL_BUDGET)
+        };
+        let refused = spoken("server.key");
+        assert!(
+            refused["deny"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("\"Guard files\" protection is on")),
+            "{refused}"
+        );
+        assert_eq!(spoken("speech.mp3"), json!({}));
     }
 }
