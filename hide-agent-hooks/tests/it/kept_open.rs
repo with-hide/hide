@@ -1,8 +1,9 @@
 //! An agent kept open through an update of Hide runs the script it loaded
-//! until it is started again. Each script here is the oldest one the helper
-//! still answers, in the bytes Hide wrote then, run by a stand-in for its host
-//! against today's helper: a request or an answer that changed its meaning
-//! fails here, and the oldest answered version is raised with a new copy.
+//! until it is started again. The scripts here are the oldest one the helper
+//! still answers and the last released, in the bytes Hide wrote then, run by a
+//! stand-in for their host against today's helper: a request or an answer that
+//! changed its meaning fails here, and the oldest answered version is raised
+//! with a new copy.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -92,22 +93,29 @@ fn run(program: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
     assert!(reports.contains("\"turn\":\"working\""), "{reports}");
 }
 
+/// The extension of Hide 1.5.4, which an update past it finds in most panes.
+const LAST_RELEASED: u32 = 18;
+
 #[test]
-fn the_oldest_answered_extension_still_gets_its_guards_letters_and_guidance() {
-    let version = hide_agent_hooks::pi_extension::OLDEST_ANSWERED;
-    let pi = kept("pi-extension", version, "ts", |line| {
-        format!("{} = 60000;", line.split(" = ").next().unwrap())
-    });
-    // The two agents' files differ in the agent's name alone.
-    let omp = pi.replace("const AGENT = \"pi\";", "const AGENT = \"omp\";");
-    for script in [&pi, &omp] {
-        run(
-            &["node", "-p", "process.execPath"],
-            "pi-extension/kept-open.mjs",
-            script,
-            "hide.mjs",
-            &[("HIDE_PANE_ID", crate::plugin_helper::PANE)],
-        );
+fn an_earlier_extension_still_gets_its_guards_letters_and_guidance() {
+    for version in [
+        hide_agent_hooks::pi_extension::OLDEST_ANSWERED,
+        LAST_RELEASED,
+    ] {
+        let pi = kept("pi-extension", version, "ts", |line| {
+            format!("{} = 60000;", line.split(" = ").next().unwrap())
+        });
+        // The two agents' files differ in the agent's name alone.
+        let omp = pi.replace("const AGENT = \"pi\";", "const AGENT = \"omp\";");
+        for script in [&pi, &omp] {
+            run(
+                &["node", "-p", "process.execPath"],
+                "pi-extension/kept-open.mjs",
+                script,
+                "hide.mjs",
+                &[("HIDE_PANE_ID", crate::plugin_helper::PANE)],
+            );
+        }
     }
 }
 
