@@ -1038,6 +1038,7 @@ mod tests {
             resolved: None,
             resolved_recent: false,
             revisit: None,
+            pinned_at_unix_ms: None,
             escalation: None,
             mission_carried: false,
             letters_waiting: None,
