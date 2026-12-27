@@ -322,6 +322,9 @@ pub enum Action {
     /// A file write whose target was cut off with the rest of a payload too
     /// large to read whole (agy names the call after its content).
     UnreadWrite,
+    /// A change to files the call does not name one by one: each place is a
+    /// file, a folder or a pattern of files under one.
+    Rewrite(Vec<String>),
 }
 
 /// The protection a refusal names, and the code its log line carries.
@@ -473,6 +476,9 @@ pub fn decide_with(
         Action::Read(paths) => paths
             .iter()
             .find_map(|path| protected(&facts, &cwd, &absolute(home, &cwd, Path::new(path)))),
+        Action::Rewrite(places) => places
+            .iter()
+            .find_map(|place| rewrite(&facts, &cwd, &absolute(home, &cwd, Path::new(place)))),
         Action::UnreadWrite => unread_write(&facts, &cwd),
     };
     if facts.word_limit.get() {
@@ -499,6 +505,38 @@ fn unread_write(facts: &Facts<'_>, cwd: &Path) -> Option<Refusal> {
         rule,
         "the file this call writes, which Hide could not read from the call",
     ))
+}
+
+/// A change to the files a tool finds at `place`: one file is a write of it.
+/// Under a folder or a pattern any file may change, so the files protection
+/// refuses it, and the two that read no file name judge the folder.
+fn rewrite(facts: &Facts<'_>, cwd: &Path, place: &Path) -> Option<Refusal> {
+    if place.is_file() {
+        return write(facts, cwd, place);
+    }
+    let pattern = |part: &Component<'_>| {
+        matches!(part, Component::Normal(name)
+            if name.to_string_lossy().contains(['*', '?', '{', '[']))
+    };
+    let folder: PathBuf = place
+        .components()
+        .take_while(|part| !pattern(part))
+        .collect();
+    let guarded = [facts::canonical_prefix(&folder), cwd.to_path_buf()]
+        .iter()
+        .any(|at| {
+            let located = facts.locate(at);
+            located
+                .project(facts)
+                .is_some_and(|project| project.policy.rules.files)
+        });
+    if guarded {
+        return Some(Refusal::unread(
+            Rule::Files,
+            "the files this call changes, which it does not name one by one",
+        ));
+    }
+    write(facts, cwd, &folder)
 }
 
 /// A file tool's write of `target` (B7, B8, B15).

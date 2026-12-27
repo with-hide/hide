@@ -48,9 +48,9 @@ const INPUT_LIMIT: u64 = 256 * 1024;
 #[serde(default)]
 struct Input {
     session_id: Option<String>,
-    /// The agent's own id for the session, which Memory and its receipts know
-    /// it by; Pi's and omp's extension names the session by its file for
-    /// letters and sends this beside it.
+    /// The agent's own id for the session, which Memory with its receipts and
+    /// the pane's plan record know it by; Pi's and omp's extension names the
+    /// session by its file for letters and sends this beside it.
     native_session: Option<String>,
     prompt: Option<String>,
     cwd: Option<PathBuf>,
@@ -136,10 +136,10 @@ impl Agent {
             })
     }
 
-    /// The session Memory knows: Pi's and omp's file path is not what their
-    /// session reader keys a receipt by, so it is the agent's own id the
-    /// extension sends beside it.
-    fn memory_session(&self, input: &Input) -> Option<String> {
+    /// The session Memory, the core and the plan record know: Pi's and omp's
+    /// file path is not what their session reader keys a receipt by, so it is
+    /// the agent's own id the extension sends beside it.
+    fn native_session_of(&self, input: &Input) -> Option<String> {
         input
             .native_session
             .clone()
@@ -206,7 +206,16 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         Some("start") => start(),
         Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
-        Some("tool") => tool(&home, &agent, input, started + TOOL_BUDGET),
+        Some("tool") => {
+            // A session no prompt places, such as a print run in a pane, is
+            // told by its first call's answer.
+            let guard_only = input.guard_only;
+            let mut answer = tool(&home, &agent, input, started + TOOL_BUDGET);
+            if !guard_only {
+                place_plan(&home, &mut answer);
+            }
+            answer
+        }
         Some("letters") if agent.adapter.tool_letters.is_some() => {
             letters(&home, &agent, input, started + LETTERS_BUDGET)
         }
@@ -268,6 +277,7 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
     let prompt = Prompt {
         digest: input.prompt.as_deref().map(delivery::prompt_digest),
         session: Some(session.clone()),
+        native: agent.native_session_of(&input),
     };
     let memory_deadline = (Instant::now() + memory::MEMORY_BUDGET).min(deadline);
     let (memory, memory_start, intake) = std::thread::scope(|scope| {
@@ -309,16 +319,20 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
     let mut answer = json!({
         "context": context, "letters": letters, "memory_start": memory_start,
     });
-    // The pull above wrote the pane's plan record, which holds until the next
-    // one: a script that asks only about calls a guard could refuse asks about
-    // every write and command meanwhile.
-    if pane().is_some_and(|pane| {
-        hide_agent_hooks::plan_record::read(home, &pane, Some(&session))
-            .is_some_and(|context| context.bounds())
-    }) {
-        answer["plan"] = json!(true);
-    }
+    place_plan(home, &mut answer);
     answer
+}
+
+/// Says where a prompt's pull and every `hide task` command keep the pane's
+/// plan: a script looks at it before a write or a command, so a plan put up or
+/// approved in the middle of a turn counts from the next call. A script that
+/// was not told, or whose path is no text, asks about each.
+fn place_plan(home: &Path, answer: &mut Value) {
+    let record =
+        pane().and_then(|pane| hide_agent_hooks::plan_record::record_path(home, &pane).ok());
+    if let Some(record) = record.as_deref().and_then(Path::to_str) {
+        answer["plan_record"] = json!(record);
+    }
 }
 
 /// The Memory capsule for this prompt, signed for the session Memory knows,
@@ -332,7 +346,7 @@ fn prompt_memory(
     input: &Input,
     deadline: Instant,
 ) -> (Option<String>, bool) {
-    let Some(memory_session) = agent.memory_session(input) else {
+    let Some(memory_session) = agent.native_session_of(input) else {
         // A script of this build always sends the host's id; Memory without
         // it would be signed for a session no reader knows.
         delivery::diagnose(home, "plugin");
@@ -451,8 +465,11 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     // and Hide's own history rule (PRD hide-plan D-15), read from the file
     // the prompt's pull wrote for the same session.
     if let Some(pane) = pane.as_deref().filter(|_| !input.guard_only)
-        && let Some(context) =
-            hide_agent_hooks::plan_record::read(home, pane, session(&input).as_deref())
+        && let Some(context) = hide_agent_hooks::plan_record::read(
+            home,
+            pane,
+            agent.native_session_of(&input).as_deref(),
+        )
         && let Some(refused) =
             call().and_then(|call| hide_agent_hooks::plan_record::refusal(&context, &call.action))
     {

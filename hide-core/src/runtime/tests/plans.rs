@@ -268,6 +268,8 @@ fn a_plan_put_up_for_review_waits_on_the_operator_until_the_agent_approves_it() 
     assert_eq!(answer["plan"]["review"], "proposed");
     assert_eq!(answer["context"]["plan"]["review"], "proposed");
     assert_eq!(answer["context"]["plan"]["current"]["key"], "core");
+    // The pane the summary is kept for, which a caller may be unable to name.
+    assert_eq!(answer["pane_id"], "sender");
     assert_eq!(answer["context"]["plan"]["next"]["key"], "pr");
     assert_eq!(
         (
@@ -993,7 +995,11 @@ fn a_handed_step_done_or_taken_back_asks_its_child_to_sleep() {
 
     // Another plan whose step the main takes back from its blocked child.
     runtime.missions.sleep_marks.clear();
-    command(&mut runtime, &sender, json!({"verb": "drop"})).unwrap();
+    let (dropped, _) = command(&mut runtime, &sender, json!({"verb": "drop"})).unwrap();
+    assert_eq!(
+        (&dropped["plan"], &dropped["pane_id"]),
+        (&serde_json::Value::Null, &json!("sender"))
+    );
     command(&mut runtime, &sender, handing("done", false)).unwrap();
     linked(&mut runtime, "web", 1, Some("agent-2"));
     letter(&mut runtime, &child, &main, "block");
