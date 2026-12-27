@@ -337,6 +337,7 @@ fn pi_or_omp_usage(agent: Agent) {
     fs::create_dir_all(&root).unwrap();
     let file = root.join("session.jsonl");
     fs::write(&file, concat!(
+        // A header without a time tells no copy apart: every call counts.
         "{\"type\":\"session\",\"id\":\"native-session\",\"cwd\":\"/work/app\"}\n",
         "{\"type\":\"message\",\"id\":\"native-message\",\"timestamp\":\"2026-10-01T12:00:00Z\",\"message\":{\"role\":\"assistant\",\"model\":\"native-model\",\"provider\":\"openai-codex\",\"usage\":{\"input\":10,\"output\":20,\"cacheRead\":900,\"cacheWrite\":30,\"cost\":{\"total\":0.25}}}}\n"
     )).unwrap();
@@ -394,9 +395,11 @@ fn a_pi_or_omp_fork_counts_only_the_calls_made_in_it() {
             "{{\"type\":\"message\",\"id\":\"{id}\",\"timestamp\":\"{at}\",\"message\":{{\"role\":\"assistant\",\"model\":\"native-model\",\"usage\":{{\"input\":10,\"output\":20}}}}}}\n"
         )
     };
-    // The fork was made in the same second as the source's last call.
+    // The fork was made in the same second as the source's last call, and its
+    // own first call in the very millisecond its header names: a tie is the
+    // fork's, so no call is ever lost to it.
     let first = call("aaaaaaaa", "2026-10-01T12:00:01.100Z");
-    let second = call("bbbbbbbb", "2026-10-01T12:00:02.200Z");
+    let second = call("bbbbbbbb", "2026-10-01T12:00:01.900Z");
     let third = call("cccccccc", "2026-10-01T12:00:03.300Z");
     let files = [
         (
@@ -429,7 +432,7 @@ fn a_pi_or_omp_fork_counts_only_the_calls_made_in_it() {
             counted,
             [
                 ("source".to_owned(), 1_790_856_001_000),
-                ("fork".to_owned(), 1_790_856_002_000),
+                ("fork".to_owned(), 1_790_856_001_000),
                 ("fork-of-fork".to_owned(), 1_790_856_003_000),
             ],
             "{agent:?}"
