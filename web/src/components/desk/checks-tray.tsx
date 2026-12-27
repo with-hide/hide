@@ -6,10 +6,11 @@
 // desktop's window and the phone draw this one part and hand it what their presses do.
 
 import { ChevronRightIcon } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type SyntheticEvent } from "react";
 import { checkThread, checkWords, LOST_ANSWERS, type Check } from "../../checks";
 import { firstLine } from "../conversation/rows";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { DOUBLE_TAP_MS } from "../../keys";
 import { cn } from "../../lib/utils";
 import { limitStands } from "../../deskLimit";
 import type { DeskAgent } from "../../snapshot";
@@ -90,6 +91,14 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const folds = presses.onFold ? open.filter((line) => checkOf.get(line.id)?.folds) : [];
   const shown = open.find((line) => line.id === (answering ?? picked)) ?? open[0];
   const list = useOpenInSight(shown?.id, folded);
+  // Its buttons come under the finger that answered the one before, so a second press there would answer it unread.
+  const [stands, setStands] = useState<{ id: string | undefined; held: boolean }>({ id: shown?.id, held: false });
+  if (stands.id !== shown?.id) setStands({ id: shown?.id, held: stands.id !== undefined && !open.some((line) => line.id === stands.id) });
+  useEffect(() => {
+    if (!stands.held) return;
+    const timer = setTimeout(() => setStands((now) => (now === stands ? { ...now, held: false } : now)), DOUBLE_TAP_MS);
+    return () => clearTimeout(timer);
+  }, [stands]);
   // Folded, the line is the first question's but the one the box answers, which stands over its words already.
   const waiting = open.filter((line) => line.id !== answering);
   const first = fold?.folded ? waiting[0] : undefined;
@@ -127,7 +136,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
             const onAway = folds.includes(line) ? () => putAway(line) : null;
             return (
               <li key={line.id} className="min-w-0 not-first:border-t not-first:border-hairline">
-                {line === shown ? <OpenCheck check={check} own={own} answering={answering === check.id} agents={agents} now={now} missionCard={missionCard} presses={presses} phone={phone} onAway={onAway} />
+                {line === shown ? <OpenCheck check={check} own={own} held={stands.held} answering={answering === check.id} agents={agents} now={now} missionCard={missionCard} presses={presses} phone={phone} onAway={onAway} />
                   : <CheckRow check={check} own={own} text={line.text} phone={phone} column={presses.onFold !== undefined} onAway={onAway} onPress={() => setPicked(line.id)} />}
               </li>
             );
@@ -207,7 +216,7 @@ function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check:
   );
 }
 
-function OpenCheck({ check, own, answering, agents, now, missionCard, presses, phone, onAway }: { check: Check; own: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
+function OpenCheck({ check, own, held, answering, agents, now, missionCard, presses, phone, onAway }: { check: Check; own: boolean; /** It just took the place of one answered or put away, so no press reaches what it draws, a mission's card too. */ held: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -280,8 +289,9 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
       </div>
     </div>
   );
+  const hold = held ? (event: SyntheticEvent) => { event.preventDefault(); event.stopPropagation(); } : undefined;
   return (
-    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined}>
+    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined} data-held={held || undefined} onPointerDownCapture={hold} onClickCapture={hold}>
       {what.kind === "mission" && thread !== null && missionCard ? missionCard(what.mission, thread, line) : line}
     </div>
   );

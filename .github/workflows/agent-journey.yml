@@ -243,7 +243,7 @@ jobs:
     # Seven agents of eleven cells each, about 4 to 7 minutes an agent on
     # macOS and up to 9 on Windows (2026-10-18), inside the journey step's 85;
     # the job's cap is its steps' caps summed.
-    timeout-minutes: 191
+    timeout-minutes: 193
     strategy:
       fail-fast: false
       matrix:
@@ -287,6 +287,12 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: "3.12"
+      - name: Tell our processes from another user's on macOS
+        # The guardian below ends the run when it cannot say whose a process
+        # is, and `policy` runs its tests on Linux only.
+        if: runner.os == 'macOS'
+        timeout-minutes: 2
+        run: python3 -m unittest scripts/tests/test_agent_live_process_state.py -v
       - name: Install zsh on Linux
         if: runner.os == 'Linux'
         # The step keeps the 5 minutes it had, which the job's cap is summed

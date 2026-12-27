@@ -21,10 +21,10 @@ import threading
 import time
 
 if __package__:
-    from .process_table import ProcessState, ProcessTable, descendants, group_state, identity_state, live_members, marked_descendants, owned_group_member_state, require_complete, retain_owned, snapshot
+    from .process_table import ProcessState, ProcessTable, descendants, group_state, identity_state, live_members, marked_descendants, require_complete, retain_owned, snapshot
     from .system import WINDOWS
 else:
-    from process_table import ProcessState, ProcessTable, descendants, group_state, identity_state, live_members, marked_descendants, owned_group_member_state, require_complete, retain_owned, snapshot
+    from process_table import ProcessState, ProcessTable, descendants, group_state, identity_state, live_members, marked_descendants, require_complete, retain_owned, snapshot
     from system import WINDOWS
 
 if WINDOWS:
@@ -141,19 +141,19 @@ def signal_identity(process, signum):
     """Signal only the proven birth; one fresh denial check can end its duty.
 
     A birth check narrows PID reuse races; it does not make kill(pid) atomic.
+    One of ours that runs as another user is signalled too, and a refusal
+    while it still runs is raised, never taken for its end.
     """
-    def current():
-        return identity_state(process.pid, process.birth, uid=process.uid)
-    state = current()
-    if state is not ProcessState.LIVE:
+    state = identity_state(process.pid, process.birth)
+    if not state.running:
         return state
     try:
         os.kill(process.pid, signum)
     except ProcessLookupError:
         return ProcessState.VANISHED
     except PermissionError:
-        state = current()
-        if state is ProcessState.LIVE:
+        state = identity_state(process.pid, process.birth)
+        if state.running:
             raise
     return state
 
@@ -206,7 +206,10 @@ class RssSamples:
     def measure(self, table):
         # snapshot refreshes identity after a failed RSS read. Only a still
         # live birth accrues a miss; success/exit/replacement resets its streak.
-        missing = {(p.pid, p.birth) for p in table.values() if p.rss < 0 and not p.zombie}
+        # A process that runs as another user tells nobody else its memory on
+        # macOS: the sum is incomplete without it, and no sample was missed.
+        unread = [p for p in table.values() if p.rss < 0 and not p.zombie]
+        missing = {(p.pid, p.birth) for p in unread if p.uid == os.getuid()}
         self.consecutive = {key: self.consecutive.get(key, 0) + 1 for key in missing}
         self.missed += len(missing)
         self.max_consecutive = max(self.max_consecutive, max(self.consecutive.values(), default=0))
@@ -218,7 +221,7 @@ class RssSamples:
                     {"pid": pid, "birth": birth} for pid, birth in sorted(exhausted)[:16]],
                  **self.summary()}, separators=(",", ":")))
         return {"rss_bytes": sum(p.rss for p in table.values() if p.rss >= 0 and not p.zombie),
-                "rss_complete": not missing, "rss_samples_missed": self.missed}
+                "rss_complete": not unread, "rss_samples_missed": self.missed}
 
 
 def owner_registry():
@@ -253,11 +256,6 @@ def control_plane(table, root):
             return excluded
         parent = table.get(ancestor.parent)
         if parent is None:
-            # Darwin can positively identify its foreign-UID system init
-            # without full metadata. A same-UID namespace PID 1 is instead
-            # a real controller whose birth must be excluded like any other.
-            if ancestor.parent == 1 and 1 in getattr(table, "foreign_uid_pids", ()):
-                return excluded
             raise ProcessError("control_plane_ancestry_unavailable")
         ancestor = parent
     raise ProcessError("control_plane_ancestry_cycle")
@@ -888,7 +886,7 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
         # another live guardian's token belongs to concurrent work.
         if sys.platform == "darwin" or sys.platform.startswith("linux"):
             all_processes = snapshot()
-            retained = retain_owned(table, all_processes, observed, group if include_group else None)
+            retained = retain_owned(all_processes, observed)
 
             def matches(entry):
                 prefix = b"HIDE_LIVE_CHECK_OWNER="
@@ -908,7 +906,7 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
                 except RuntimeError:
                     # Unknown prior supervision grants no adoption authority.
                     return False
-                return state is not ProcessState.LIVE
+                return not state.running
 
             candidates = {pid: process for pid, process in all_processes.items()
                           if excluded.get(pid) != process.birth}
@@ -939,10 +937,7 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
         errors = []
         try:
             table = collect()
-            # A member left unmeasured (a set-user-ID program) still needs
-            # the group's signal, which its real UID lets us send.
-            needs_group = (any(process.group == group and not process.zombie for process in table.values())
-                           or bool(getattr(table, "unmeasured", ())))
+            needs_group = any(process.group == group and not process.zombie for process in table.values())
             skip_group = True
         except Exception as error:
             # Metadata failure still ends the reserved group and remains a
@@ -987,10 +982,12 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
                     sys.stderr.write(verdict[2] + "\n")
             if sys.platform.startswith("linux"):
                 reap_adopted(child.pid)
-            root_state = owned_group_member_state(table, child.pid, group)
-            if root_state is ProcessState.VANISHED:
+            root = table.get(child.pid)
+            if root is None:
                 raise ProcessError("unreaped_owned_root_missing")
-            if root_state is ProcessState.ZOMBIE:
+            if root.group != group:
+                raise ProcessError("owned_group_unconfirmed")
+            if root.zombie:
                 root_exited = True
                 break
             if time.monotonic() >= deadline:
@@ -1018,13 +1015,11 @@ def guard(reader: int, argv: list[str], diagnostic: str = "", family: str = "",
                     if root_exited:
                         current = snapshot(group)
                         require_complete(current)
-                        unmeasured = current.unmeasured
                         observed.update(current)
                         current = dict(observed)
                     else:
                         current = collect()
-                        unmeasured = getattr(current, "unmeasured", ())
-                    active = live_members(current) or bool(unmeasured)
+                    active = live_members(current)
                 except BaseException:
                     active = True
                     failed = True
