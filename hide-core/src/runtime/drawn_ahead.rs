@@ -6,7 +6,7 @@
 //! confirmations have read the engine's own layout, so every reader of the session
 //! sees one layout and nothing drawn here can confirm what it predicts. The
 //! core asks the coordinator for a republish whenever what is drawn changes
-//! (`request_drawn_republish`), and the engine's own layout replaces each drawing when
+//! (`request_republish`), and the engine's own layout replaces each drawing when
 //! it arrives.
 
 use super::*;
@@ -61,7 +61,7 @@ impl Runtime {
             return;
         }
         self.hold_created_tab(tab);
-        self.request_drawn_republish();
+        self.request_republish();
     }
 
     /// The first tab of a project just opened, whose `pane_id` the opening
@@ -166,7 +166,7 @@ impl Runtime {
             "tab_id": tab.tab_id,
             "pane_id": tab.pane_id,
         }));
-        self.request_drawn_republish();
+        self.request_republish();
     }
 
     /// The engine workspace that holds the checkout at `path`, as the session
@@ -200,7 +200,7 @@ impl Runtime {
         });
         let expired = self.provisional_tabs.len() != before;
         if expired {
-            self.request_drawn_republish();
+            self.request_republish();
         }
         expired
     }

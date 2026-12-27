@@ -36,8 +36,8 @@ use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 
 use super::keys::{PaneKey, chord_bytes};
 use super::{
-    AgentLaunch, AgentState, Answer, Change, CreatedWorktree, DeliveryAgent, Engine, EngineError,
-    Env, Gate, OpenedWorktree, PaneJoinResult, PanePlace, PaneProcessGroup, PaneProof, PaneSession,
+    AgentLaunch, AgentState, Answer, CreatedWorktree, DeliveryAgent, Engine, EngineError, Env,
+    Gate, OpenedWorktree, PaneJoinResult, PanePlace, PaneProcessGroup, PaneProof, PaneSession,
     PaneSessionKind, PaneText, PreparedStart, PromptBy, ServerPong, StartedAgent, Wait, Wake, Zoom,
 };
 use crate::model::PaneLayoutDirection;
@@ -231,14 +231,14 @@ impl Restored {
 }
 
 /// Tells the engine's watcher the session changed.
-fn wake_watcher(shared: &Shared, change: Change) {
+fn wake_watcher(shared: &Shared) {
     let wake = shared
         .wake
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     if let Some(wake) = wake {
-        wake(change);
+        wake();
     }
 }
 
@@ -364,7 +364,7 @@ impl OwnEngine<'static> {
             },
             move || {
                 if let Some(shared) = told.upgrade() {
-                    wake_watcher(&shared, Change::Other);
+                    wake_watcher(&shared);
                 }
             },
         )?;
@@ -695,12 +695,7 @@ impl OwnEngine<'_> {
     /// Tells the watcher the session changed, once per change, and has it
     /// saved.
     fn changed(&self) {
-        self.announce(false, Change::Other);
-    }
-
-    /// [`Self::changed`] for a change that made a pane.
-    fn pane_made(&self) {
-        self.announce(false, Change::PaneMade);
+        self.announce(false);
     }
 
     /// [`Self::changed`] for a change that names an agent's session: it is
@@ -708,14 +703,14 @@ impl OwnEngine<'_> {
     /// write, so what the core learns of an agent's session a next daemon
     /// restores, however this one ends. Nothing here waits for the disk.
     fn session_named(&self) {
-        self.announce(true, Change::Other);
+        self.announce(true);
     }
 
-    fn announce(&self, session_named: bool, change: Change) {
+    fn announce(&self, session_named: bool) {
         let early_named = self.settle_early();
         let Some(saving) = self.shared.saving.get() else {
             // An engine that saves nothing tells at once.
-            wake_watcher(&self.shared, change);
+            wake_watcher(&self.shared);
             return;
         };
         if session_named || early_named {
@@ -726,7 +721,7 @@ impl OwnEngine<'_> {
         // A change that named a session is told of after its write; facts
         // laid with it are its own.
         if !session_named {
-            wake_watcher(&self.shared, change);
+            wake_watcher(&self.shared);
         }
     }
 
@@ -1268,7 +1263,7 @@ impl OwnEngine<'_> {
             self.cancel_start(ticket)?;
             return Err(error);
         }
-        self.pane_made();
+        self.changed();
         if hangs {
             self.start_drawn(ticket, starting)?;
         } else {
@@ -1322,7 +1317,7 @@ impl OwnEngine<'_> {
             self.cancel_start(ticket)?;
             return Err(error);
         }
-        self.pane_made();
+        self.changed();
         if self.places() {
             self.start_drawn(ticket, starting)?;
         } else {
@@ -1368,7 +1363,7 @@ impl OwnEngine<'_> {
                 return Err(error);
             }
         };
-        self.pane_made();
+        self.changed();
         self.end_panes(&dropped)?;
         Ok(made)
     }
@@ -2142,7 +2137,7 @@ impl<'g> Engine for OwnEngine<'g> {
             Pane::started(cwd, None, None, &env),
             focus,
         );
-        self.pane_made();
+        self.changed();
         Ok((reserved.workspace, reserved.tab, reserved.pane))
     }
 
@@ -4038,32 +4033,6 @@ mod tests {
         }
     }
 
-    /// Whatever makes a pane says so, so the core knows it before its program
-    /// asks for its place; another change does not.
-    #[test]
-    fn a_wake_says_whether_a_pane_was_made() {
-        let engine = OwnEngine::new(Arc::new(Holders::default()));
-        let told: Arc<Mutex<Vec<Change>>> = Arc::default();
-        let tell = Arc::clone(&told);
-        engine.changes(Arc::new(move |change| tell.lock().unwrap().push(change)));
-        let made = |what: &str| {
-            let told = std::mem::take(&mut *told.lock().unwrap());
-            assert!(told.contains(&Change::PaneMade), "{what}: {told:?}");
-        };
-        let (workspace, tab, pane) = engine
-            .create_workspace(WAIT, "/w", "w", true, Env::new())
-            .unwrap();
-        made("a workspace");
-        engine
-            .create_tab(WAIT, &workspace, "/w", "t", false, Env::new())
-            .unwrap();
-        made("a tab");
-        engine.split_beside(WAIT, &pane, None, Env::new()).unwrap();
-        made("a split");
-        engine.rename_tab(WAIT, &tab, "named").unwrap();
-        assert!(!told.lock().unwrap().contains(&Change::PaneMade));
-    }
-
     #[test]
     fn a_new_tab_or_split_is_answered_and_shown_before_its_holder_starts() {
         let holders = Arc::new(Holders::default());
@@ -4776,7 +4745,7 @@ mod tests {
         holders.say(&hooked, &running("2.1.318", ScreenState::Working));
         let (tell, told) = std::sync::mpsc::channel();
         let tell = Mutex::new(tell);
-        engine.changes(Arc::new(move |_| {
+        engine.changes(Arc::new(move || {
             let _ = tell.lock().unwrap().send(());
         }));
         let saved_on_telling = |pane: &str| {

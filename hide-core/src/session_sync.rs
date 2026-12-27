@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::engine::{Change, EngineError, SharedEngine, Wait};
+use crate::engine::{EngineError, SharedEngine, Wait};
 use crate::handle::ChangeNotifier;
 use crate::live::{LiveContext, SessionFetchError};
 use crate::model::{
@@ -27,12 +27,6 @@ use crate::workspace;
 const SYNC_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 const REMOTE_SYNC_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const ASYNC_OPERATION_TICK_INTERVAL: Duration = Duration::from_millis(250);
-/// The room a publish that a wake asked for leaves before the next such one.
-/// Each rebuilds every pane and agent under the runtime lock, so publishes
-/// back to back leave the letter store and the commands waiting on that lock
-/// no turn until they time out. A pane just made, or a pane or tab drawn ahead
-/// of the engine, does not wait it out (`RepublishWaker::wake_now`).
-const PUBLISH_GAP: Duration = Duration::from_millis(100);
 const CATALOG_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 const RECONNECT_INITIAL_DELAY: Duration = Duration::from_millis(100);
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(5);
@@ -297,9 +291,6 @@ pub(crate) struct RepublishFlags {
     /// next publish (`RepublishWaker::asking`); without one, a read equal to
     /// the last one published is not published again.
     asked: AtomicBool,
-    /// One of them cannot wait (`RepublishWaker::wake_now`), so the publish
-    /// does not wait out `PUBLISH_GAP`.
-    now: AtomicBool,
 }
 
 impl RepublishFlags {
@@ -307,20 +298,12 @@ impl RepublishFlags {
     /// lands during the publish asks for the next one rather than being
     /// lost; answers whether one of them asked for a publish.
     fn take(&self) -> bool {
-        self.now.store(false, Ordering::Release);
         self.pending.store(false, Ordering::Release);
         self.asked.swap(false, Ordering::AcqRel)
     }
-
-    /// Whether a wake not taken yet is published without the gap.
-    fn now(&self) -> bool {
-        self.now.load(Ordering::Acquire)
-    }
 }
 
-/// Wakes the local coordinator to publish its session again: at once after a
-/// quiet moment, and within `PUBLISH_GAP` of the last publish when that gap
-/// ends, except for a pane just made or drawn ahead (`wake_now`). The
+/// Wakes the local coordinator to publish its session again at once. The
 /// engine wakes it when its session changed; the core when it has drawn a
 /// created tab or a predicted pane geometry ahead of the engine, or taken one
 /// back, and the overlay rides the next ingest (PRD instant-pane-topology
@@ -366,22 +349,6 @@ impl RepublishWaker {
             self.flags.asked.store(true, Ordering::Release);
         }
         if !self.flags.pending.swap(true, Ordering::AcqRel) {
-            let _ = self.sender.send(CoordinatorMessage::Republish);
-        }
-    }
-
-    /// `wake` published at once, whatever the last publish left: for a pane or
-    /// a tab drawn ahead of the engine, which the operator is looking at, and
-    /// for a pane the engine just made, whose agent's start hook is refused,
-    /// and not sent again, while the core does not know the pane. A wake
-    /// already held back has no message in the mailbox, so this sends its own,
-    /// one until the coordinator takes it.
-    pub(crate) fn wake_now(&self) {
-        if self.asks {
-            self.flags.asked.store(true, Ordering::Release);
-        }
-        self.flags.pending.store(true, Ordering::Release);
-        if !self.flags.now.swap(true, Ordering::AcqRel) {
             let _ = self.sender.send(CoordinatorMessage::Republish);
         }
     }

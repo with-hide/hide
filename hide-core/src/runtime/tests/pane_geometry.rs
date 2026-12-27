@@ -255,7 +255,7 @@ fn a_zoom_sends_its_pty_size_at_the_drawing_and_nothing_more_when_the_engine_con
     let (mut runtime, terminals) = runtime_on(&fake, session(Some(0.5), false));
     zoom(&mut runtime, LEFT);
     assert!(
-        runtime.take_drawn_republish_request(),
+        runtime.take_republish_request(),
         "the zoom asks to be drawn"
     );
     runtime.ingest_session(Ok(session(Some(0.5), false)));
@@ -772,7 +772,7 @@ fn a_split_is_drawn_with_the_pane_the_engine_named_before_its_layout_arrives() {
             created_pane_id: Some(CREATED.to_owned()),
         }),
     );
-    assert!(runtime.take_drawn_republish_request());
+    assert!(runtime.take_republish_request());
     // The coordinator's republish carries the session the engine last sent.
     runtime.ingest_session(Ok(session(None, false)));
     let layout = drawn(&runtime);
@@ -1053,7 +1053,7 @@ fn a_refused_operation_drops_the_line_behind_it_and_draws_what_the_engine_confir
         zoom_action(LEFT),
         Err("pane is gone".to_owned()),
     );
-    assert!(runtime.take_drawn_republish_request());
+    assert!(runtime.take_republish_request());
     runtime.ingest_session(Ok(session(Some(0.5), false)));
     let layout = drawn(&runtime);
     assert!(!layout.zoomed);
@@ -1093,13 +1093,11 @@ fn a_zoom_the_engine_says_changed_nothing_ends_and_the_next_operation_leaves() {
     zoom(&mut runtime, LEFT);
     zoom(&mut runtime, LEFT);
     fake.wait_for_calls(1, Duration::from_secs(5));
-    runtime.take_republish_request();
     answer(
         &mut runtime,
         zoom_action(LEFT),
         Ok(PaneControlOutcome::Unchanged),
     );
-    assert!(runtime.take_drawn_republish_request());
     fake.wait_for_calls(2, Duration::from_secs(5));
     assert_eq!(sent(&fake, "toggle_zoom"), 2);
 }
@@ -1113,10 +1111,8 @@ fn an_operation_past_its_deadline_draws_what_the_engine_confirmed_and_frees_the_
     zoom(&mut runtime, LEFT);
     zoom(&mut runtime, RIGHT);
     fake.wait_for_calls(1, Duration::from_secs(5));
-    runtime.take_republish_request();
     let late = unix_milliseconds() + CLOSE_STAGE_TIMEOUT_MS + 1;
     runtime.tick_async_operations(late);
-    assert!(runtime.take_drawn_republish_request());
     assert_eq!(
         runtime
             .pane_operations
@@ -1201,66 +1197,6 @@ fn a_pane_close_waits_behind_a_resize_and_is_drawn_gone_at_once() {
         "the close started once the resize was confirmed"
     );
     assert_eq!(drawn(&runtime).pane_ids(), [LEFT], "still drawn gone");
-}
-
-/// D-07: a pane closed beside another, with nothing ahead of it in the tab's
-/// line, is drawn gone without the room between publishes.
-#[test]
-fn a_pane_closed_beside_another_asks_to_be_drawn_gone_at_once() {
-    let fake = fake_engine();
-    let (mut runtime, _) = runtime_on(&fake, session(Some(0.5), false));
-    dispatch(
-        &mut runtime,
-        "close_pane",
-        serde_json::json!({"pane_id": RIGHT, "confirmed": true}),
-    );
-    assert_eq!(runtime.close_operations.len(), 1, "the close started");
-    assert!(runtime.take_drawn_republish_request());
-    runtime.ingest_session(Ok(session(Some(0.5), false)));
-    assert_eq!(drawn(&runtime).pane_ids(), [LEFT]);
-}
-
-/// D-09: a zoom whose result is unknown is taken back at once, as a refused
-/// one is.
-#[test]
-fn an_operation_with_an_unknown_result_is_taken_back_at_once() {
-    let fake = fake_engine();
-    let (mut runtime, _) = runtime_on(&fake, session(Some(0.5), false));
-    zoom(&mut runtime, LEFT);
-    fake.wait_for_calls(1, Duration::from_secs(5));
-    let id = runtime.pane_operations.keys().next().unwrap().clone();
-    runtime.take_republish_request();
-    runtime.mark_pane_operation_unknown(&id, "no answer".to_owned());
-    assert!(runtime.take_drawn_republish_request());
-}
-
-/// D-10: a close refused when its turn comes puts back the pane it had drawn
-/// gone, at once.
-#[test]
-fn a_close_refused_at_its_turn_is_taken_back_at_once() {
-    let fake = fake_engine();
-    let (mut runtime, _) = runtime_on(&fake, session(Some(0.5), false));
-    zoom(&mut runtime, LEFT);
-    fake.wait_for_calls(1, Duration::from_secs(5));
-    dispatch(
-        &mut runtime,
-        "close_pane",
-        serde_json::json!({"pane_id": RIGHT, "confirmed": true}),
-    );
-    assert!(
-        runtime.close_operations.is_empty(),
-        "the close waits its turn"
-    );
-    answer(&mut runtime, zoom_action(LEFT), accepted());
-    // The engine's connection is gone when the turn comes.
-    runtime.live = None;
-    runtime.take_republish_request();
-    runtime.ingest_session(Ok(session(Some(0.5), true)));
-    assert!(
-        runtime.pane_operations.is_empty() && runtime.close_operations.is_empty(),
-        "the close was refused at its turn"
-    );
-    assert!(runtime.take_drawn_republish_request());
 }
 
 /// D-10: a pane drawn alone because a close ahead took its sibling is still
@@ -1412,7 +1348,7 @@ fn a_created_tab_is_drawn_at_its_answer_until_the_engine_lays_it_out() {
         7,
     );
     assert!(
-        runtime.take_drawn_republish_request(),
+        runtime.take_republish_request(),
         "the answer asks to be drawn"
     );
     runtime.ingest_session(Ok(session(None, false)));
@@ -1470,7 +1406,7 @@ fn a_created_tab_is_drawn_at_its_answer_until_the_engine_lays_it_out() {
     runtime.tick_async_operations(unix_milliseconds() + CLOSE_STAGE_TIMEOUT_MS + 1);
     assert!(runtime.provisional_tabs.is_empty());
     assert!(
-        runtime.take_drawn_republish_request(),
+        runtime.take_republish_request(),
         "the taken-back tab is redrawn"
     );
 }

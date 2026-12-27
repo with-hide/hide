@@ -216,19 +216,12 @@ fn run_coordinator(
     // is read whole on each wake and published as it is (`pulled.rs`).
     {
         let waker = RepublishWaker::engine(sender.clone(), Arc::clone(&republish));
-        context.engine.changes(Arc::new(move |change| match change {
-            Change::PaneMade => waker.wake_now(),
-            Change::Other => waker.wake(),
-        }));
+        context.engine.changes(Arc::new(move || waker.wake()));
     }
     let mut pulled: Option<super::pulled::PulledSession> = None;
     // When the session is read again because the lineage writer's last plan
     // left a wait to a later list (`list_owed_at`).
     let mut list_owed: Option<Instant> = None;
-    // When the last publish ended, and when the one it holds back is due
-    // (`PUBLISH_GAP`).
-    let mut published_at: Option<Instant> = None;
-    let mut republish_at: Option<Instant> = None;
 
     loop {
         if context.runtime.upgrade().is_none() {
@@ -270,7 +263,6 @@ fn run_coordinator(
                         );
                         list_owed = list_owed_at(writer.owes_a_list(), Instant::now());
                     }
-                    published_at = Some(Instant::now());
                     pulled = Some(session);
                 }
                 Err(error) => {
@@ -569,7 +561,7 @@ fn run_coordinator(
             pulled.is_some(),
             reconnect_at,
             next_operation_tick,
-            earliest(settles_at, republish_at),
+            settles_at,
             Instant::now(),
         );
         // A settle that comes due is published whatever the read shows.
@@ -577,10 +569,6 @@ fn run_coordinator(
             Err(RecvTimeoutError::Timeout) if settle_due(settles_at, Instant::now()) => {
                 list_owed = None;
                 (Ok(CoordinatorMessage::Republish), true)
-            }
-            // The wake held back below, whose mark is not taken yet.
-            Err(RecvTimeoutError::Timeout) if settle_due(republish_at, Instant::now()) => {
-                (Ok(CoordinatorMessage::Republish), false)
             }
             message => (message, false),
         };
@@ -597,19 +585,6 @@ fn run_coordinator(
                 return;
             }
             Ok(CoordinatorMessage::Republish) => {
-                // A wake right after a publish waits out the gap with its
-                // mark untaken, so the wakes that follow join it, and the
-                // read made when it is due carries the last of them. A pane
-                // just made or drawn goes now, and takes them with it.
-                if pulled.is_some()
-                    && !settle
-                    && !republish.now()
-                    && let Some(at) = held_until(published_at, Instant::now())
-                {
-                    republish_at = Some(at);
-                    continue;
-                }
-                republish_at = None;
                 let asked = republish.take() || settle;
                 // The engine woke this thread because its session changed, or
                 // the core asked: the session is read again, whole, and
@@ -644,7 +619,6 @@ fn run_coordinator(
                         ) {
                             return;
                         }
-                        published_at = Some(Instant::now());
                         if let Some(writer) = lineage_writer.as_mut() {
                             observe_pulled(
                                 writer,
@@ -1824,14 +1798,6 @@ fn earliest(first: Option<Instant>, second: Option<Instant>) -> Option<Instant> 
     }
 }
 
-/// When a wake that arrives at `now` may be published: `None` for at once,
-/// which a wake after a quiet moment always is.
-fn held_until(published_at: Option<Instant>, now: Instant) -> Option<Instant> {
-    published_at
-        .map(|at| at + PUBLISH_GAP)
-        .filter(|due| *due > now)
-}
-
 /// Whether the moment the published read named for a pending start to settle
 /// (`ProjectionState::settles_at`) has come, so the session is read and
 /// published again.
@@ -1865,20 +1831,6 @@ mod republish_tests {
         assert_eq!(receiver.try_iter().count(), 1);
         assert!(flags.take());
         assert!(!flags.take());
-    }
-
-    /// The first wake after a quiet moment is published at once; one within the
-    /// gap waits for the rest of it.
-    #[test]
-    fn a_wake_waits_only_for_the_rest_of_the_gap_after_a_publish() {
-        let now = Instant::now();
-        assert_eq!(held_until(None, now), None);
-        assert_eq!(held_until(Some(now), now), Some(now + PUBLISH_GAP));
-        assert_eq!(
-            held_until(Some(now), now + PUBLISH_GAP / 2),
-            Some(now + PUBLISH_GAP)
-        );
-        assert_eq!(held_until(Some(now), now + PUBLISH_GAP), None);
     }
 
     /// An engine wake whose read equals the last publish (a title whose
@@ -2171,122 +2123,6 @@ mod worktree_observer_tests {
             std::thread::yield_now();
         }
         drop(coordinator);
-    }
-
-    /// A publish holds the runtime lock, which the letter store and every
-    /// command wait on, so wakes without a pause must leave them room; the
-    /// last of the wakes is still published.
-    #[test]
-    fn wakes_without_a_pause_are_paced_and_the_last_change_is_published() {
-        use crate::engine::fake::{self, FakeEngine, reply, unanswered};
-        let fixture = ObserverFixture::new();
-        let agents = || lock(&fixture.runtime).snapshot().navigator.agents.len();
-        let started = Arc::new(AtomicBool::new(false));
-        let answered = Arc::clone(&started);
-        let engine = FakeEngine::start(move |method, _| match method {
-            "session" => {
-                let agents = if answered.load(Ordering::Acquire) {
-                    json!([{"id": "w1:p1", "pane_id": "w1:p1", "workspace_id": "w1",
-                        "tab_id": "w1:t1", "agent": "codex", "agent_status": "working"}])
-                } else {
-                    json!([])
-                };
-                reply(fake::session(json!({
-                    "workspaces": [{"workspace_id": "w1", "active_tab_id": "w1:t1"}],
-                    "tabs": [{"workspace_id": "w1", "tab_id": "w1:t1"}],
-                    "panes": [{"pane_id": "w1:p1", "workspace_id": "w1", "tab_id": "w1:t1"}],
-                    "agents": agents,
-                })))
-            }
-            _ => unanswered("no other session work"),
-        });
-        let context = SessionSyncContext {
-            engine: engine.engine(),
-            ..fixture.context.clone()
-        };
-        let coordinator = spawn(context, None).unwrap();
-        let waker = coordinator.republish_waker();
-        engine.wait_for_calls(1, Duration::from_secs(20));
-        let (from, began) = (engine.calls_of("session").len(), Instant::now());
-        while began.elapsed() < PUBLISH_GAP * 5 {
-            waker.wake();
-            std::thread::yield_now();
-        }
-        let read = engine.calls_of("session").len() - from;
-        let room = began.elapsed().as_millis() / PUBLISH_GAP.as_millis();
-        assert!(read as u128 <= room + 2, "{read} reads in {room} gaps");
-        assert_eq!(agents(), 0);
-        // What is drawn ahead of the engine is published inside the gap: more
-        // of them end in some stretch than the gaps in it would let through.
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let (from, began) = (engine.calls_of("session").len(), Instant::now());
-            while began.elapsed() < PUBLISH_GAP * 3 {
-                waker.wake_now();
-                std::thread::yield_now();
-            }
-            let read = engine.calls_of("session").len() - from;
-            if read as u128 > began.elapsed().as_millis() / PUBLISH_GAP.as_millis() + 2 {
-                break;
-            }
-            assert!(Instant::now() < deadline, "a drawn pane waited out the gap");
-        }
-        started.store(true, Ordering::Release);
-        waker.wake();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while agents() == 0 {
-            assert!(
-                Instant::now() < deadline,
-                "the last change was not published"
-            );
-            std::thread::yield_now();
-        }
-        drop(coordinator);
-    }
-
-    /// A split the operator presses while agents keep the coordinator busy is
-    /// drawn at once, not when the gap ends, and takes the held wake with it.
-    #[test]
-    fn a_drawn_pane_is_published_inside_the_gap() {
-        let (sender, mailbox) = std::sync::mpsc::channel();
-        let flags = Arc::new(RepublishFlags::default());
-        let waker = RepublishWaker::asking(sender, Arc::clone(&flags));
-        // Held back: its message is spent and its mark stands.
-        waker.wake();
-        assert!(matches!(
-            mailbox.try_recv(),
-            Ok(CoordinatorMessage::Republish)
-        ));
-        assert!(!flags.now());
-        waker.wake_now();
-        waker.wake_now();
-        assert!(matches!(
-            mailbox.try_recv(),
-            Ok(CoordinatorMessage::Republish)
-        ));
-        assert!(mailbox.try_recv().is_err(), "a burst is one message");
-        assert!(flags.now());
-        assert!(flags.take());
-        assert!(!flags.now(), "the next wake waits out the gap again");
-    }
-
-    /// A pane the engine makes right after a publish is known inside the gap:
-    /// its agent's start hook asks for the pane's place once, and is refused
-    /// for good while the core does not know the pane.
-    #[test]
-    fn a_pane_the_engine_makes_is_published_inside_the_gap() {
-        let (sender, mailbox) = std::sync::mpsc::channel();
-        let flags = Arc::new(RepublishFlags::default());
-        let waker = RepublishWaker::engine(sender, Arc::clone(&flags));
-        // Held back: its message is spent and its mark stands.
-        waker.wake();
-        assert!(mailbox.try_recv().is_ok());
-        waker.wake();
-        assert!(mailbox.try_recv().is_err(), "a held wake sends no other");
-        waker.wake_now();
-        assert!(mailbox.try_recv().is_ok());
-        assert!(flags.now());
-        assert!(!flags.take(), "the session itself shows the pane");
     }
 
     #[test]

@@ -1481,7 +1481,7 @@ impl Runtime {
         self.close_capture_order.push_back(request.key.clone());
         self.bind_dormant_close(&target_id, &request.key);
         // A pane closing beside others is drawn gone at once (D-07).
-        self.request_drawn_republish();
+        self.request_republish();
         if let crate::recent_closed::capture::CloseCaptureTarget::Pane { pane_id } = &request.target
         {
             self.begin_op_timing(

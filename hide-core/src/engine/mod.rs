@@ -718,18 +718,7 @@ impl<'a> Gate<'a> {
 }
 
 /// What an engine calls once its session changed ([`Engine::changes`]).
-pub(crate) type Wake = Arc<dyn Fn(Change) + Send + Sync>;
-
-/// What an engine's wake says of the change it follows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Change {
-    /// A pane was made. The program it runs may ask the core for its place
-    /// at once and only once, as an agent's start hook does, so the core has
-    /// to know the pane before then.
-    PaneMade,
-    /// Anything else the session shows.
-    Other,
-}
+pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Whether a tab is to be zoomed on a pane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
