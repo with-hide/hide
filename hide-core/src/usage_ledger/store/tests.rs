@@ -1368,7 +1368,7 @@ fn hermes_calls_told_twice_and_made_with_hide_closed_count_once() {
             "session": session, "cwd": folder, "model": model, "provider": "custom",
             "usage": {"input_tokens": 800, "output_tokens": 50, "cache_read_tokens": 200,
                 "cache_write_tokens": 0, "cache_write_by_ttl": [], "reasoning_tokens": 10,
-                "cache_reported": true, "cache_write_reported": true, "prompt_reported": true},
+                "prompt_reported": true},
         }))
         .unwrap()
     };

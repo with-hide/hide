@@ -66,10 +66,10 @@ CALLS_AT_ONCE = 16
 # How long a process that ends waits for the count of its last call.
 LAST_CALLS = 1.0
 FOLDER_LIMIT = 4096
-# What Hermes says a model call spent: the counters, and whether the provider said them.
+# What Hermes says a model call spent: the counters, and whether the provider said the whole prompt.
 COUNTERS = (
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_by_ttl", "reasoning_tokens",
-    "cache_reported", "cache_write_reported", "prompt_reported",
+    "prompt_reported",
 )
 
 # The tools whose calls the guards judge, by what they do, and the arguments that say it: the guards' own list
@@ -650,6 +650,8 @@ class Plugin:
             "provider": provider or None,
             "usage": {name: usage.get(name) for name in COUNTERS} if usage else None,
         }
+        # As the helper reads it: one call it could not read would hold up every other of its run.
+        call = json.loads(json.dumps(call, ensure_ascii=False, allow_nan=False).encode("utf-8", "replace"))
         with self.lock:
             self.calls.append(call)
             if len(self.calls) > CALLS_LIMIT:

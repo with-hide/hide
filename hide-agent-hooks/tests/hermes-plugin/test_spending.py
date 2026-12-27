@@ -41,8 +41,7 @@ class Spending(Case):
             {"request": "api:1", "started_at": 1798275858.5, "ended_at": 1798275859.25, "session": ONE, "cwd": FOLDER,
              "model": "m", "provider": "custom", "usage": {
                  "input_tokens": 800, "output_tokens": 50, "cache_read_tokens": 200, "cache_write_tokens": 0,
-                 "cache_write_by_ttl": [], "reasoning_tokens": 10, "cache_reported": True, "cache_write_reported": False,
-                 "prompt_reported": True}},
+                 "cache_write_by_ttl": [], "reasoning_tokens": 10, "prompt_reported": True}},
         )
         self.assertEqual(len(self.counted(4)), 4)
 
@@ -59,6 +58,12 @@ class Spending(Case):
             with mock.patch.object(self.context, "session_cwd", lambda: folder):
                 self.spend(call=f"api:{number}")
         self.assertEqual([call["cwd"] for call in self.counted(len(folders))], [None] * len(folders))
+
+    def test_a_call_no_helper_could_read_holds_up_no_other(self):
+        self.spend(call="api:1", model="cut\udcff")
+        self.spend(call="api:2", started_at=float("nan"))
+        self.spend(call="api:3")
+        self.assertEqual([(call["request"], call["model"]) for call in self.counted(2)], [("api:1", "cut?"), ("api:3", "m")])
 
     def test_calls_the_helper_did_not_write_are_told_again(self):
         self.start(LOOK_EVERY=0.01, SAY_AGAIN=0.02)

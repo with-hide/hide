@@ -97,7 +97,7 @@ fn hermes_call(more: serde_json::Value) -> serde_json::Value {
         "model": "journey-model", "provider": "custom",
         "usage": {"input_tokens": 800, "output_tokens": 50, "cache_read_tokens": 200,
             "cache_write_tokens": 0, "cache_write_by_ttl": [], "reasoning_tokens": 10,
-            "cache_reported": true, "cache_write_reported": true, "prompt_reported": true},
+            "prompt_reported": true},
     });
     for (key, value) in more.as_object().unwrap() {
         call[key] = value.clone();
@@ -194,22 +194,29 @@ fn a_hermes_call_is_known_by_its_request_and_its_start() {
     }
 }
 
-/// A counter the provider did not give marks the call, which then is a lower
-/// bound, and a call that says something impossible is refused.
+/// A call is a lower bound only when its provider did not say the whole
+/// prompt; one that says something impossible is refused.
 #[test]
-fn a_hermes_call_with_a_counter_unsaid_is_incomplete_and_never_zero() {
+fn a_hermes_call_whose_prompt_was_not_said_is_incomplete_and_never_zero() {
     let usage_with = |key: &str, value: serde_json::Value| {
         let mut call = hermes_call(serde_json::json!({}));
         call["usage"][key] = value;
         usage::hermes::event(call)
     };
-    for unsaid in ["cache_reported", "cache_write_reported", "prompt_reported"] {
-        let event = usage_with(unsaid, false.into()).unwrap();
-        assert!(event.incomplete, "{unsaid}");
-        assert_eq!(event.tokens.input, 800);
-    }
+    let unsaid = usage_with("prompt_reported", false.into()).unwrap();
+    assert!(unsaid.incomplete);
+    assert_eq!(unsaid.tokens.input, 800);
     let none = usage::hermes::event(hermes_call(serde_json::json!({"usage": null}))).unwrap();
     assert!(none.incomplete);
+    // The whole of what Hermes 1.1.1 told of a provider that names no
+    // cache-write counter, as most do: nothing is missing.
+    let told = serde_json::json!({"input_tokens": 800, "output_tokens": 50,
+        "cache_read_tokens": 200, "cache_write_tokens": 0, "reasoning_tokens": 10,
+        "request_count": 1, "cache_write_by_ttl": [], "cache_reported": true,
+        "cache_write_reported": false, "prompt_reported": true, "prompt_tokens": 1000,
+        "total_tokens": 1050});
+    let event = usage::hermes::event(hermes_call(serde_json::json!({"usage": told}))).unwrap();
+    assert!(!event.incomplete);
     let mut written = hermes_call(serde_json::json!({}));
     written["usage"]["cache_write_tokens"] = 300.into();
     written["usage"]["cache_write_by_ttl"] = serde_json::json!([["5m", 100], ["1h", 200]]);

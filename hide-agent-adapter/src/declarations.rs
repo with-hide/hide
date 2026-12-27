@@ -1021,7 +1021,7 @@ pub(super) const HERMES: AgentAdapter = {
             cost: absent(
                 AbsenceKind::NoSuchData,
                 "Hermes's hook gives no cost, and the price table lists models by one provider an agent, while Hermes goes through any, most often a router.",
-                "A price for a call by the provider the call names, once the price table knows the routers.",
+                "Hermes gives a call's price with its hook, or the price table knows the routers and a call is priced by the provider it names.",
             ),
             models: Support::Supported(ModelFrom::UsageRecord),
             attribution: Attribution {

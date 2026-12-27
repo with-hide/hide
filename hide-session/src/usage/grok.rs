@@ -129,11 +129,6 @@ pub(super) fn parse(bytes: &[u8], summary: &Summary) -> Result<Vec<Event>, &'sta
                 .checked_sub(u.cached_read_tokens)
                 .and_then(|n| n.checked_sub(u.cache_creation_tokens))
                 .ok_or("tokens_inconsistent")?;
-            if u.reasoning_tokens.is_some_and(|n| n > u.output_tokens)
-                || u.input_tokens.checked_add(u.output_tokens).is_none()
-            {
-                return Err("tokens_inconsistent");
-            }
             let incomplete =
                 usage.usage_is_incomplete || usage.cost_is_partial || u.cost_is_partial;
             // A tick is 10^-10 USD, a microdollar is 10^4 ticks.
@@ -160,7 +155,8 @@ pub(super) fn parse(bytes: &[u8], summary: &Summary) -> Result<Vec<Event>, &'sta
                     cache_write: u.cache_creation_tokens,
                     cache_write_1h: 0,
                     reasoning: u.reasoning_tokens,
-                },
+                }
+                .consistent()?,
             })
         })
         .collect()

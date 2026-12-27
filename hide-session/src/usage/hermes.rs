@@ -28,8 +28,7 @@ struct Call {
     usage: Option<Usage>,
 }
 
-/// Counters the provider did not give read zero beside a `..._reported` that
-/// says so.
+/// A counter the provider did not give reads zero.
 #[derive(Deserialize)]
 struct Usage {
     /// Without what was read from or written to the cache.
@@ -39,13 +38,11 @@ struct Usage {
     cache_write_tokens: u64,
     cache_write_by_ttl: Vec<(String, u64)>,
     reasoning_tokens: u64,
-    cache_reported: bool,
-    cache_write_reported: bool,
     prompt_reported: bool,
 }
 
-/// The call the plugin told, normalized; a call the provider gave no or not
-/// every counter of is incomplete, never one that spent nothing. Its key is
+/// The call the plugin told, normalized; a call whose provider did not say
+/// what it read is incomplete, never one that spent nothing. Its key is
 /// the same in every build (`super::kept`).
 pub fn event(call: serde_json::Value) -> Result<Event, &'static str> {
     let call: Call = serde_json::from_value(call).map_err(|_| "record_invalid")?;
@@ -56,34 +53,30 @@ pub fn event(call: serde_json::Value) -> Result<Event, &'static str> {
     } else {
         required(Some(call.session), 128)?
     };
-    let (tokens, incomplete) = call.usage.map_or_else(
-        || (Tokens::default(), true),
-        |usage| {
-            (
-                Tokens {
-                    input: usage.input_tokens,
-                    output: usage.output_tokens,
-                    cache_read: usage.cache_read_tokens,
-                    cache_write: usage.cache_write_tokens,
-                    cache_write_1h: usage
-                        .cache_write_by_ttl
-                        .iter()
-                        .find(|(kept, _)| kept == "1h")
-                        .map_or(0, |(_, tokens)| *tokens),
-                    reasoning: Some(usage.reasoning_tokens).filter(|n| *n > 0),
-                },
-                !(usage.cache_reported && usage.cache_write_reported && usage.prompt_reported),
-            )
-        },
-    );
-    if !tokens.consistent() {
-        return Err("tokens_inconsistent");
-    }
+    // The provider's whole prompt, cached or not, is what Hermes vouches for
+    // with `prompt_reported`; a cache counter unsaid beside it only leaves the
+    // cached part among the input, as it does for every agent.
+    let incomplete = call
+        .usage
+        .as_ref()
+        .is_none_or(|usage| !usage.prompt_reported);
+    let tokens = call.usage.map_or_else(Tokens::default, |usage| Tokens {
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        cache_read: usage.cache_read_tokens,
+        cache_write: usage.cache_write_tokens,
+        cache_write_1h: usage
+            .cache_write_by_ttl
+            .iter()
+            .find(|(kept, _)| kept == "1h")
+            .map_or(0, |(_, tokens)| *tokens),
+        reasoning: Some(usage.reasoning_tokens).filter(|n| *n > 0),
+    });
     Ok(Event {
         key: key(&[&session, &request, &started.to_string()]),
         at_ms: micros(call.ended_at)? / 1000,
         model: required(Some(call.model), 128)?,
-        tokens,
+        tokens: tokens.consistent()?,
         recorded_cost_micro_usd: None,
         session,
         // A folder no project can be found by is no folder.

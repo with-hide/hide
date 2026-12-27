@@ -59,14 +59,20 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// Whether each part fits what it is a part of, and the whole a count.
-    fn consistent(&self) -> bool {
-        self.cache_write_1h <= self.cache_write
+    /// The tokens, when each part fits what it is a part of and the whole is
+    /// a count.
+    fn consistent(self) -> Result<Self, &'static str> {
+        let fits = self.cache_write_1h <= self.cache_write
             && self.reasoning.is_none_or(|n| n <= self.output)
             && [self.output, self.cache_read, self.cache_write]
                 .into_iter()
                 .try_fold(self.input, u64::checked_add)
-                .is_some()
+                .is_some();
+        if fits {
+            Ok(self)
+        } else {
+            Err("tokens_inconsistent")
+        }
     }
 }
 

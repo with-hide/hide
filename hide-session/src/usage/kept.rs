@@ -118,11 +118,15 @@ fn keep_within(folder: &Path, events: &[Event], now_ms: u64, limits: &Limits) ->
     let mut early = 0;
     for (file, size) in files.iter().filter(|(file, _)| *file != current) {
         let over = file.day + KEPT_DAYS < today;
-        if over || total > limits.total {
-            fs::remove_file(folder.join(file.name()))?;
+        // One that cannot go now stays, tried again at the next write, and
+        // the next oldest makes the room.
+        if (over || total > limits.total) && fs::remove_file(folder.join(file.name())).is_ok() {
             total -= size;
             early += usize::from(!over);
         }
+    }
+    if total > limits.total {
+        return Err(io::ErrorKind::StorageFull.into());
     }
     let mut file = private::open_own_file(&folder.join(current.name()), true)?;
     // A write that was cut off left part of a line, which its writer writes
@@ -142,7 +146,7 @@ fn keep_within(folder: &Path, events: &[Event], now_ms: u64, limits: &Limits) ->
 /// A line as its writer left it. A line that says less than a call must is
 /// skipped alone rather than failing the file it stands in.
 pub(super) fn parse(bytes: &[u8]) -> Result<Event, &'static str> {
-    let event: Event = serde_json::from_slice(bytes).map_err(|_| "record_invalid")?;
+    let mut event: Event = serde_json::from_slice(bytes).map_err(|_| "record_invalid")?;
     if event.key.len() != 64 || !event.key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("identity_missing");
     }
@@ -150,9 +154,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Event, &'static str> {
     required(Some(event.model.clone()), 128)?;
     bounded(event.cwd.clone(), 4096)?;
     bounded(event.provider.clone(), 128)?;
-    if !event.tokens.consistent() {
-        return Err("tokens_inconsistent");
-    }
+    event.tokens = event.tokens.consistent()?;
     Ok(event)
 }
 
@@ -209,6 +211,29 @@ mod tests {
         assert_eq!(numbers(&folder), [(102, 0), (103, 0), (146, 0)]);
         let kept: u64 = files(&folder).unwrap().iter().map(|(_, size)| size).sum();
         assert!(kept <= limits.total);
+    }
+
+    #[test]
+    fn a_file_that_cannot_go_holds_up_no_write_and_the_limit_stands() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = folder(home.path(), Agent::Hermes);
+        let line = serde_json::to_vec(&call(0)).unwrap().len() as u64 + 1;
+        // A folder at a file's name is removed as no file is, on any system.
+        fs::create_dir_all(folder.join("1-0.jsonl")).unwrap();
+        let stuck = files(&folder).unwrap()[0].1;
+        let limits = Limits {
+            file: line,
+            total: 2 * line + stuck,
+        };
+        let keep = |number| keep_within(&folder, &[call(number)], 100 * DAY_MS, &limits);
+        assert_eq!([0, 1, 2].map(|number| keep(number).unwrap()), [0, 0, 1]);
+        assert_eq!(numbers(&folder), [(1, 0), (100, 1), (100, 2)]);
+        let none = Limits {
+            file: line,
+            total: line - 1,
+        };
+        let refused = keep_within(&folder, &[call(3)], 100 * DAY_MS, &none).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
     }
 
     #[test]

@@ -147,7 +147,7 @@ fn calls_told_by_several_helpers_at_once_are_all_kept_and_known_as_one_each() {
             "ended_at": started, "session": "local-one", "cwd": "/work/app", "model": "m",
             "provider": "custom", "usage": {"input_tokens": 1, "output_tokens": 1,
             "cache_read_tokens": 0, "cache_write_tokens": 0, "cache_write_by_ttl": [],
-            "reasoning_tokens": 0, "cache_reported": true, "cache_write_reported": true,
+            "reasoning_tokens": 0, 
             "prompt_reported": true}})
     };
     // Each helper tells eight calls, four of which the next one tells too,
