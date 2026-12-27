@@ -6,10 +6,11 @@
 // desktop's window and the phone draw this one part and hand it what their presses do.
 
 import { ChevronRightIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type SyntheticEvent } from "react";
 import { checkThread, checkWords, LOST_ANSWERS, type Check } from "../../checks";
 import { firstLine } from "../conversation/rows";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { DOUBLE_TAP_MS } from "../../keys";
 import { cn } from "../../lib/utils";
 import { limitStands } from "../../deskLimit";
 import type { DeskAgent } from "../../snapshot";
@@ -48,9 +49,6 @@ export type CheckPresses = {
   /** `×`, `모두 치우기` and `되돌리기`, one call for one press; absent where the core keeps no fold from this screen. */
   onFold?: (ids: readonly string[], status: "open" | "dismissed") => void;
 };
-
-/** How long the question that takes an answered one's place holds its buttons, longer than the space between the presses of a double tap. */
-export const NEXT_CHECK_HOLD_MS = 500;
 
 /** The part's height at most, its lines and room for them; on a short screen less than half of it. */
 const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
@@ -98,7 +96,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   if (stands.id !== shown?.id) setStands({ id: shown?.id, held: stands.id !== undefined && !open.some((line) => line.id === stands.id) });
   useEffect(() => {
     if (!stands.held) return;
-    const timer = setTimeout(() => setStands((now) => (now === stands ? { ...now, held: false } : now)), NEXT_CHECK_HOLD_MS);
+    const timer = setTimeout(() => setStands((now) => (now === stands ? { ...now, held: false } : now)), DOUBLE_TAP_MS);
     return () => clearTimeout(timer);
   }, [stands]);
   // Folded, the line is the first question's but the one the box answers, which stands over its words already.
@@ -218,7 +216,7 @@ function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check:
   );
 }
 
-function OpenCheck({ check, own, held, answering, agents, now, missionCard, presses, phone, onAway }: { check: Check; own: boolean; /** It just took the place of one answered or put away. */ held: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
+function OpenCheck({ check, own, held, answering, agents, now, missionCard, presses, phone, onAway }: { check: Check; own: boolean; /** It just took the place of one answered or put away, so no press reaches what it draws, a mission's card too. */ held: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -226,7 +224,7 @@ function OpenCheck({ check, own, held, answering, agents, now, missionCard, pres
   const thread = checkThread(check);
   // A bot of another device that is away takes no answer until the two are connected again.
   const waits = check.device_bot?.unreachable === "not_connected" ? check.device_bot.device : null;
-  const still = held || sending || waits !== null;
+  const still = sending || waits !== null;
   const press = (sent: Promise<CheckAnswer>) => {
     setSending(true);
     setRefused(null);
@@ -291,8 +289,9 @@ function OpenCheck({ check, own, held, answering, agents, now, missionCard, pres
       </div>
     </div>
   );
+  const hold = held ? (event: SyntheticEvent) => { event.preventDefault(); event.stopPropagation(); } : undefined;
   return (
-    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined}>
+    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined} onPointerDownCapture={hold} onClickCapture={hold}>
       {what.kind === "mission" && thread !== null && missionCard ? missionCard(what.mission, thread, line) : line}
     </div>
   );
