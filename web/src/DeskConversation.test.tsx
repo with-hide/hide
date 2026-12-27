@@ -1080,6 +1080,26 @@ describe("a bot's lasting conversation", () => {
     expect(find("[data-desk-check-question]")?.textContent).toBe("Codex 사용 한도가 풀릴 때가 지났어요. 다시 시도할까요?");
   });
 
+  it("opens a thread at the question whose name was pressed, and one that stopped or whose guest asks where it was read", async () => {
+    rows = [row(7, "모바일"), row(8, "릴리스"), row(9, "검사")];
+    side = { items: [bot(24, "이슈로 남길까요?"), me(25, "잠깐만"), bot(26, "기다릴게요")] };
+    await open();
+    // Each thread holds messages 24 to 26, so a number that names none of its messages would light one of them.
+    const read = (id: string, thread: number, extra: Partial<DeskCheck> = {}): DeskCheck => ({ id, thread, title: "릴리스", since_unix_ms: 25, folds: true, what: { kind: "question", question: "언제 낼까요?", choices: [], writes: true }, ...extra });
+    await waits(question(7, 24, "이슈로 남길까요?"), read("desk:8:24", 8), read("desk:80:24", 80, { in_thread: 8 }), { id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped" } });
+    const opens = async (id: string, thread: number) => {
+      if (opened() !== id) await press(`[data-desk-check-row='${id}']`);
+      await press(`[data-desk-check-open='${thread}']`);
+      const panel = `[data-hide-bot-thread='${thread}']`;
+      expect(find(`${panel} [data-scroll-anchor='26']`), id).not.toBeNull();
+      return find(`${panel} [data-desk-quoted='true']`)?.dataset.scrollAnchor ?? null;
+    };
+    expect(await opens("desk:7:24", 7)).toBe("24");
+    expect(await opens("desk:9:26", 9), "a stop's number is when").toBeNull();
+    expect(await opens("desk:80:24", 8), "a guest's own number is its seat's").toBeNull();
+    expect(await opens("desk:8:24", 8), "a reply read as a question").toBe("24");
+  });
+
   it("keeps the keyboard in the part when the button it was on is gone", async () => {
     rows = [row(7, "모바일"), row(8, "릴리스")];
     await open();
