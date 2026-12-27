@@ -136,14 +136,13 @@ impl Agent {
     /// or an older one an agent loaded before an update of Hide and still
     /// runs. A newer build's is not, whose words this one does not know.
     fn answers(&self, version: Option<u32>) -> bool {
-        use hide_agent_hooks::{hermes_plugin, pi_extension};
-        let answered = match self.dialect {
-            PluginDialect::Pi | PluginDialect::Omp => {
-                pi_extension::OLDEST_ANSWERED..=pi_extension::VERSION
-            }
-            PluginDialect::Hermes => hermes_plugin::OLDEST_ANSWERED..=hermes_plugin::VERSION,
-        };
-        version.is_some_and(|version| answered.contains(&version))
+        let script = self.script();
+        version.is_some_and(|version| (script.oldest_answered..=script.version).contains(&version))
+    }
+
+    /// The script this build writes for the agent.
+    fn script(&self) -> &'static hide_agent_hooks::plugin::PluginFile {
+        hide_agent_hooks::plugin::of(self.dialect).entry()
     }
 
     /// The session Memory, the core and the plan record know: Pi's and omp's
@@ -206,6 +205,9 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     }
     if !agent.answers(input.version) {
         if operation == Some("turn") {
+            if agent.dialect.shares_a_process() {
+                placed(&home, started + LETTERS_BUDGET);
+            }
             untold(&home, &agent, &input, started);
         }
         answer(&json!({}));
@@ -508,7 +510,13 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     }
     // The guardrails hold in any session of a guarded project, a pane or not
     // (PRD agent-guardrails B22); the guards after them only in one.
-    if let Some(reason) = guardrails::refusal_for(home, runtime, pane.as_deref(), call) {
+    if let Some(mut reason) = guardrails::refusal_for(home, runtime, pane.as_deref(), call) {
+        let unnamed = call().is_some_and(|call| call.action == guardrails::Action::UnreadWrite);
+        if unnamed && input.version < Some(agent.script().names_every_file) {
+            reason.push_str(
+                " This agent runs the script of an earlier Hide, which hands on no name of a change to several files; once the operator starts the agent again, it does.",
+            );
+        }
         return json!({ "deny": reason });
     }
     // The pane's plan record: a plan waiting for review, a mission's scope

@@ -88,6 +88,12 @@ pub struct PluginFile {
     pub source_name: &'static str,
     /// Raised when the file's text changes.
     pub version: u32,
+    /// The oldest version the helper still answers: an agent runs the script
+    /// it loaded until it is started again.
+    pub oldest_answered: u32,
+    /// The first version that hands the helper every name a file tool's call
+    /// has. An older one asks about a change to several files and names none.
+    pub names_every_file: u32,
     /// The agent whose own folder holds the file: its default account's
     /// (`AccountPath::State`), which Hide never creates, and the folder in
     /// it the agent loads scripts from (`AccountPath::Plugins`), which Hide

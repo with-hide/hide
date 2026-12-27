@@ -594,38 +594,44 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
         true,
     );
     assert_eq!(answer, json!({"reported": true}));
-    // A script too old to be answered, still running after an update: its turns
-    // are not taken, so the pane can no longer say what covers its prompt, and
-    // Settings and `doctor` say why.
-    let answer = machine.run_as(
-        "omp",
-        "turn",
-        &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true,
-            "version": hide_agent_hooks::pi_extension::OLDEST_ANSWERED - 1}),
-        true,
-    );
-    assert_eq!(answer, json!({}));
-    let failure = hide_agent_hooks::report::last_failure_at(&machine.records())
-        .unwrap()
-        .unwrap();
-    assert!(
-        failure.error.contains("start the agent again"),
-        "{}",
-        failure.error
-    );
-    assert_eq!(
-        reports(),
-        [
-            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
-                "session": "ses_root", "counts": {"working": 2, "done": 1},
-                "subagents": [explore.clone()], "session_start": false}),
-            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
-                "session": "ses_root", "turn": "waiting", "counts": {"working": 2, "done": 1},
-                "subagents": [explore.clone()], "session_start": false, "tells_cover": true}),
-            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
-                "session": "ses_root", "session_start": false, "tells_cover": false}),
-        ]
-    );
+    // A script too old to be answered, of a newer Hide or that names no
+    // version: its turns are not taken, so the pane can no longer say what
+    // covers its prompt, and Settings and `doctor` say why.
+    let unanswered = [
+        json!(hide_agent_hooks::pi_extension::OLDEST_ANSWERED - 1),
+        json!(hide_agent_hooks::pi_extension::VERSION + 1),
+        Value::Null,
+    ];
+    for version in &unanswered {
+        let answer = machine.run_as(
+            "omp",
+            "turn",
+            &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true,
+                "version": version}),
+            true,
+        );
+        assert_eq!(answer, json!({}), "{version}");
+        let failure = hide_agent_hooks::report::last_failure_at(&machine.records())
+            .unwrap()
+            .unwrap();
+        assert!(
+            failure.error.contains("start the agent again"),
+            "{version}: {}",
+            failure.error
+        );
+    }
+    let untold = json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
+        "session": "ses_root", "session_start": false, "tells_cover": false});
+    let mut expected = vec![
+        json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
+            "session": "ses_root", "counts": {"working": 2, "done": 1},
+            "subagents": [explore.clone()], "session_start": false}),
+        json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
+            "session": "ses_root", "turn": "waiting", "counts": {"working": 2, "done": 1},
+            "subagents": [explore.clone()], "session_start": false, "tells_cover": true}),
+    ];
+    expected.extend(std::iter::repeat_n(untold, unanswered.len()));
+    assert_eq!(reports(), expected);
 
     std::fs::write(root.join("status-down"), "").unwrap();
     let answer = machine.run(

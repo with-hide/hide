@@ -1,49 +1,142 @@
 //! An agent kept open through an update of Hide runs the script it loaded
-//! until it is started again. The scripts here are the oldest one the helper
-//! still answers and the last released, in the bytes Hide wrote then, run by a
-//! stand-in for their host against today's helper: a request or an answer that
-//! changed its meaning fails here, and the oldest answered version is raised
-//! with a new copy.
+//! until it is started again. The scripts here are earlier ones the helper
+//! still answers, in the bytes Hide wrote then, run by a stand-in for their
+//! host against today's helper: a request or an answer that changed its
+//! meaning fails here.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use base64::Engine as _;
+use hide_agent_hooks::{hermes_plugin, pi_extension};
 use serde_json::Value;
 
-use crate::plugin_helper::Machine;
+use crate::plugin_helper::{Machine, PANE};
 
-/// The kept copy of `name` at `version`, its helper this test's and its
-/// budgets wide: the words are tested here, not a loaded machine's speed.
-fn kept(name: &str, version: u32, extension: &str, budget: fn(&str) -> String) -> String {
-    let file = tests().join(format!("fixtures/kept-open/{name}-{version}.{extension}"));
-    let text = std::fs::read_to_string(&file).unwrap_or_else(|error| {
-        panic!("{}: {error}: keep the released script here", file.display())
-    });
-    let marker = text.lines().next().unwrap();
-    assert!(marker.contains(&format!("@{version} ")), "{marker}");
-    text.lines()
-        .map(|line| {
-            if line.contains("BUDGET") && line.contains(" = ") && !line.starts_with(' ') {
-                budget(line)
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+/// The versions of Pi's and omp's extension kept without a copy, and why.
+const EXTENSIONS_WITHOUT: &[(u32, &str)] = &[
+    (16, "asks as 18 does"),
+    (17, "asks as 18 does"),
+    (19, "never released"),
+];
 
 fn tests() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
 
-/// Checks what the host was given, run by `program` (Node or Python) in a guarded
-/// project with `driver` playing the host.
-fn run(program: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &str)]) {
+/// The kept copies of `name` from the oldest answered version to the one
+/// before today's. Raising a version asks for the copy of the one it follows.
+fn kept(
+    name: &str,
+    extension: &str,
+    versions: std::ops::Range<u32>,
+    without: &[(u32, &str)],
+) -> Vec<(u32, String)> {
+    let mut copies = Vec::new();
+    for version in versions {
+        let file = tests().join(format!("fixtures/kept-open/{name}-{version}.{extension}"));
+        let listed = without.iter().any(|(each, _)| *each == version);
+        assert_ne!(
+            file.is_file(),
+            listed,
+            "keep the text Hide wrote as {}, or say why that version needs no copy",
+            file.display()
+        );
+        if !listed {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let marker = text.lines().next().unwrap();
+            assert!(marker.contains(&format!("@{version} ")), "{marker}");
+            copies.push((version, text));
+        }
+    }
+    copies
+}
+
+/// `script` with each limit of its own a `minute`: the words are tested here,
+/// not a loaded machine's speed.
+fn unhurried(script: &str, minute: &str) -> String {
+    script
+        .lines()
+        .map(|line| match line.split_once(" = ") {
+            Some((name, _)) if name.contains("BUDGET") && !line.starts_with(' ') => {
+                format!("{name} = {minute}")
+            }
+            _ => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a host was given and what Hide was told.
+struct Turn {
+    given: Value,
+    calls: Vec<String>,
+    reports: Vec<Value>,
+}
+
+impl Turn {
+    fn text(&self, key: &str) -> &str {
+        self.given[key].as_str().unwrap_or_default()
+    }
+
+    /// The project's protection refuses a protected file and nothing else.
+    fn guarded(&self) {
+        for call in ["guarded", "written"] {
+            let refused = self.text(call).contains("\"Guard files\"");
+            assert!(refused, "{call}: {}", self.given);
+        }
+        assert!(self.given["free"].is_null(), "{}", self.given);
+    }
+
+    /// The guidance, the letters at the prompt and at work, each confirmed
+    /// once the host kept it, the opener guard, and the pane's own reports,
+    /// which say that the script tells what covers the prompt only where it
+    /// does.
+    fn whole(&self, tells_cover: bool) {
+        for (given, said) in [
+            ("prompt", "LETTER-FOR-THIS-PANE"),
+            ("prompt", "hide guide"),
+            ("work", "LETTER-FOR-THIS-PANE"),
+            ("opened", "browser open report.html"),
+        ] {
+            assert!(self.text(given).contains(said), "{given}: {}", self.given);
+        }
+        for letter in ["letter-1", "letter-2"] {
+            let confirmed = format!("hook letter_confirm {letter}");
+            assert!(
+                self.calls.contains(&confirmed),
+                "{letter}: {:?}",
+                self.calls
+            );
+        }
+        let turns: Vec<_> = self
+            .reports
+            .iter()
+            .filter(|report| report["turn"].is_string() || report["session_start"] == true)
+            .collect();
+        assert!(turns.iter().any(|report| report["turn"] == "working"));
+        for report in turns {
+            assert_eq!(report["tells_cover"], tells_cover, "{report}");
+        }
+    }
+
+    /// The subagent the script saw start is counted, and by its kind where the
+    /// script names it.
+    fn counted(&self, named: bool) {
+        let counted = |report: &Value| {
+            report["counts"]["working"] == 1
+                && (!named || report["subagents"][0]["kind"] == "explore")
+        };
+        assert!(self.reports.iter().any(counted), "{:?}", self.reports);
+    }
+}
+
+/// Plays one turn in a guarded project: `driver` is the host, run by the
+/// program `finder` names, in the environment `env` adds.
+fn play(finder: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &str)]) -> Turn {
     // The program by its own path: the script runs with a PATH of its own.
-    let found = Command::new(program[0]).args(&program[1..]).output();
-    let found = found.unwrap_or_else(|error| panic!("{}: {error}", program[0]));
+    let found = Command::new(finder[0]).args(&finder[1..]).output();
+    let found = found.unwrap_or_else(|error| panic!("{}: {error}", finder[0]));
     let found = String::from_utf8(found.stdout).unwrap();
 
     let machine = Machine::new();
@@ -79,68 +172,85 @@ fn run(program: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let given: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let text = |key: &str| given[key].as_str().unwrap_or_default().to_owned();
-
-    // The guidance and the letter at the prompt, and the letter while it works.
-    assert!(text("prompt").contains("LETTER-FOR-THIS-PANE"), "{given}");
-    assert!(text("prompt").contains("hide guide"), "{given}");
-    assert!(text("work").contains("LETTER-FOR-THIS-PANE"), "{given}");
-    // Each is confirmed once the host kept it.
-    let calls = machine.calls();
-    for letter in ["letter-1", "letter-2"] {
-        let confirmed = format!("hook letter_confirm {letter}");
-        assert!(calls.contains(&confirmed), "{letter}: {calls:?}");
+    let reports = std::fs::read_to_string(folder.join("status")).unwrap_or_default();
+    Turn {
+        given: serde_json::from_slice(&output.stdout).unwrap(),
+        calls: machine.calls(),
+        reports: reports
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect(),
     }
-    // The project's protection and the opener guard still refuse, and nothing else.
-    assert!(text("guarded").contains("\"Guard files\""), "{given}");
-    assert!(
-        text("opened").contains("browser open report.html"),
-        "{given}"
-    );
-    assert!(given["free"].is_null(), "{given}");
-    // Its turns still reach Hide.
-    let reports = std::fs::read_to_string(folder.join("status")).unwrap();
-    assert!(reports.contains("\"turn\":\"working\""), "{reports}");
 }
 
-/// The extension of Hide 1.5.4, which an update past it finds in most panes.
-const LAST_RELEASED: u32 = 18;
+/// A turn of `script` as Pi or omp runs it, in a pane or outside every one.
+fn hosted(script: &str, env: &[(&str, &str)]) -> Turn {
+    play(
+        &["node", "-p", "process.execPath"],
+        "pi-extension/kept-open.mjs",
+        &unhurried(script, "60000;"),
+        "hide.mjs",
+        env,
+    )
+}
 
 #[test]
 fn an_earlier_extension_still_gets_its_guards_letters_and_guidance() {
-    for version in [
-        hide_agent_hooks::pi_extension::OLDEST_ANSWERED,
-        LAST_RELEASED,
-    ] {
-        let pi = kept("pi-extension", version, "ts", |line| {
-            format!("{} = 60000;", line.split(" = ").next().unwrap())
-        });
+    let versions = pi_extension::OLDEST_ANSWERED..pi_extension::VERSION;
+    let mut scripts = kept("pi-extension", "ts", versions, EXTENSIONS_WITHOUT);
+    let today = include_str!("../fixtures/hook-bytes/pi-extension.ts");
+    scripts.push((pi_extension::VERSION, today.to_owned()));
+    for (version, pi) in scripts {
         // The two agents' files differ in the agent's name alone.
         let omp = pi.replace("const AGENT = \"pi\";", "const AGENT = \"omp\";");
-        for script in [&pi, &omp] {
-            run(
-                &["node", "-p", "process.execPath"],
-                "pi-extension/kept-open.mjs",
-                script,
-                "hide.mjs",
-                &[("HIDE_PANE_ID", crate::plugin_helper::PANE)],
-            );
+        for (agent, script) in [("pi", &pi), ("omp", &omp)] {
+            let turn = hosted(script, &[("HIDE_PANE_ID", PANE)]);
+            turn.guarded();
+            // 19 is the first that says what covers the prompt.
+            turn.whole(version >= 19);
+            if agent == "omp" {
+                // 16 is the first that names the running ones.
+                turn.counted(version >= 16);
+            }
+            // One that names no file of a change to several is refused with
+            // the way on, and never told to ask again.
+            let several = turn.text("several");
+            if version >= pi_extension::PI.names_every_file {
+                assert!(several.is_empty(), "{version}: {several}");
+            } else {
+                assert!(
+                    several.contains("Change one file in each call"),
+                    "{several}"
+                );
+                assert!(several.contains("starts the agent again"), "{several}");
+                assert!(!several.contains("Try again"), "{several}");
+            }
         }
+        // Outside every pane a session only guards.
+        let outside = hosted(&pi, &[]);
+        outside.guarded();
+        for given in ["prompt", "work", "opened"] {
+            assert!(outside.given[given].is_null(), "{}", outside.given);
+        }
+        assert!(outside.reports.is_empty(), "{:?}", outside.reports);
     }
 }
 
 #[test]
-fn the_oldest_answered_hermes_plugin_still_gets_its_guards_letters_and_guidance() {
-    let version = hide_agent_hooks::hermes_plugin::OLDEST_ANSWERED;
-    let script = kept("hermes-plugin", version, "py", |line| {
-        format!("{} = 60.0", line.split(" = ").next().unwrap())
-    });
-    run(
-        &["python3", "-c", "import sys; print(sys.executable)"],
-        "hermes-plugin/kept_open.py",
-        &script,
-        "__init__.py",
-        &[],
-    );
+fn an_earlier_hermes_plugin_still_gets_its_guards_letters_and_guidance() {
+    let versions = hermes_plugin::OLDEST_ANSWERED..hermes_plugin::VERSION;
+    for (version, script) in kept("hermes-plugin", "py", versions, &[]) {
+        let turn = play(
+            &["python3", "-c", "import sys; print(sys.executable)"],
+            "hermes-plugin/kept_open.py",
+            &unhurried(&script, "60.0"),
+            "__init__.py",
+            &[],
+        );
+        turn.guarded();
+        turn.whole(false);
+        turn.counted(true);
+        assert!(turn.given["several"].is_null(), "{version}: {}", turn.given);
+    }
 }

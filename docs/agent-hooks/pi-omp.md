@@ -61,24 +61,27 @@ A tool of omo's own names, of another extension or of an MCP server is not judge
 ### An agent kept open through an update
 
 An agent runs the script it loaded until it is started again, and Hermes's background process longer than any pane, so an update of Hide finds older scripts at work.
-The helper answers every version from `OLDEST_ANSWERED` to its own (`pi_extension`, 15, the extension of Hide 1.2.0; `hermes_plugin`, 2): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
+The helper answers every version from the oldest answered to its own (`PluginFile::oldest_answered`: 15 for Pi and omp, the extension of Hide 1.2.0, and 2 for Hermes): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
 
-- What an older script does not say is taken as not said, so two things come back only once the agent is started again:
+- What an older script does not say is taken as not said, so some things come only once the agent is started again (19 was never released):
 
   | In an agent kept open | Extension 15 to 18 (Hide 1.2.0 to 1.5.4) | Extension 20 and later; Hermes's plugin |
   | --- | --- | --- |
-  | The project's protections, the opener guard, the global instruction | hold | hold |
+  | The project's protections, the global instruction | hold for `bash`, `read`, `write` and `edit`; not asked about: `powershell`, omp's `ast_edit`, `lsp` and `eval` | hold for every tool the guards judge |
+  | An omp `edit` of several files or by a patch, with a protection on | refused, since these hand on none of its names; one file in each call goes on | judged by its files |
+  | The opener guard | holds | holds |
   | Letters while it works, guidance, Memory | go on | go on |
   | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes is rung by no version |
+  | What a Hermes model call spends | | counted from plugin 3; one process of plugin 2 counts none of its panes' |
   | Writes while its plan waits for review | held only while some project of the machine has a protection on, since these never look at the pane's plan record | held |
 
   The sender of a letter that waits so reads `pending` in `hide letter show`, never `undelivered` while the agent lives.
   omo 5.1.193 loads the new extension by itself while it is open, so it is as one started again.
 
-- `OLDEST_ANSWERED` is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
-  `hide-agent-hooks/tests/it/kept_open.rs` runs the oldest answered script and the last released one, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks it fails there; raising the version takes a copy of the new oldest one.
-- A script older than that, or of a newer Hide than the helper's, gets nothing: no guard, no letter, no bell.
-  Its first turn leaves a hook failure that says to start the agent again, which Settings and `hide doctor` show; `hide inbox` still reads its letters.
+- The oldest answered version is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
+  `hide-agent-hooks/tests/it/kept_open.rs` runs earlier scripts, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks one fails there; raising a script's version takes a copy of the one before it, or a line in that test that says why it needs none.
+- A script older than that, of a newer Hide than the helper's, or whose version is no whole number gets nothing: no guard, no letter, no bell; what a Hermes model call spent is counted all the same.
+  Each of its turns leaves a hook failure that says to start the agent again, for Hermes under the pane that shows the conversation, and Settings and `hide doctor` show it until the next report of any pane's hook that succeeds; `hide inbox` still reads its letters.
 
 Each handler has a budget: 1.85 seconds for a prompt (the Claude Code prompt hook's), 2.5 seconds for a tool call (the opener guard's), 1.5 seconds for a tool result's letters, 2 seconds for a confirmation or a count and 8 seconds for the guidance read at a session's start.
 Both hosts wait on a handler far longer (omp blocks the tool call after 30 seconds), so the extension enforces them: past the budget the helper is killed, the prompt goes on unchanged and the tool call runs.

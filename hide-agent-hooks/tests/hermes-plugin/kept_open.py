@@ -67,13 +67,20 @@ given = {
     "guarded": tool("read_file", {"path": ".env"}),
     "opened": tool("terminal", {"command": "open report.html"}),
     "free": tool("read_file", {"path": "README.md"}),
+    "written": tool("write_file", {"path": ".env", "content": "KEY=2"}),
+    "several": tool("patch", {"patch": "*** Update File: a.txt\n*** Update File: b.txt"}),
 }
+fire("subagent_start", parent_session_id="shown-1", child_session_id="one", child_role="explore", child_goal="look")
 # Another letter comes while the agent works.
 with open(LETTER, "w", encoding="utf-8") as file:
     file.write("letter-2")
-given["work"] = fire(
-    "transform_tool_result", tool_name="terminal", args={}, result="{}", tool_call_id="call_1", status="ok"
-)
+given["work"], until = None, time.monotonic() + 60
+# A result that comes before the prompt's letters are confirmed takes none, and a later one does.
+while given["work"] is None and time.monotonic() < until:
+    given["work"] = fire(
+        "transform_tool_result", tool_name="terminal", args={}, result="{}", tool_call_id="call_1", status="ok"
+    )
+    time.sleep(0.02)
 messages = [{"role": "user", "content": text or ""} for text in (prompt, given["work"])]
 fire("pre_api_request", api_request_id="api:2", request_messages=messages)
 fire("post_api_request", api_request_id="api:2", usage={})

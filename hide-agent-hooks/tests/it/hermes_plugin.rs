@@ -401,6 +401,25 @@ mod answers {
         assert!(refused["deny"].is_string(), "{refused}");
     }
 
+    /// A background process kept running past the versions Hide answers says so
+    /// for the pane that shows the conversation, as Settings and `doctor` read.
+    #[test]
+    fn a_plugin_too_old_to_answer_leaves_word_to_start_it_again() {
+        let machine = Machine::new();
+        let old = hide_agent_hooks::hermes_plugin::OLDEST_ANSWERED - 1;
+        let more = json!({"turn": "working", "version": old});
+        assert_eq!(ask(&machine, "turn", "shown-1", more), json!({}));
+        let failure = hide_agent_hooks::report::last_failure_at(&machine.records())
+            .unwrap()
+            .unwrap();
+        assert_eq!(failure.pane_id, "w1:p7");
+        assert!(
+            failure.error.contains("start the agent again"),
+            "{}",
+            failure.error
+        );
+    }
+
     /// With Hide closed every operation is answered at once with no pane, and
     /// the project's guards still hold.
     #[test]
