@@ -381,16 +381,16 @@ fn a_compacted_session_reads_each_message_once_and_none_that_was_taken_back() {
 #[test]
 fn a_session_is_proven_by_the_id_its_pane_reports_and_else_by_its_folder() {
     let laid = Laid::new("state.sql");
-    let read = laid.label(NEW).unwrap();
+    let opened = laid.label(NEW).unwrap();
     assert_eq!(
-        said(&read, LabelEventKind::Human),
+        said(&opened, LabelEventKind::Human),
         [
             "OK라고만 답해. 새 대화",
             "끝나면 알려 달라",
             "멈출 일을 해 줘"
         ]
     );
-    assert_eq!(read.turns.unwrap().ended(), Some(TurnEnded::Interrupted));
+    assert_eq!(opened.turns.unwrap().ended(), Some(TurnEnded::Interrupted));
 
     let elsewhere = LabelTranscriptRequest {
         cwd: Some(laid.home.to_str().unwrap().to_owned()),
