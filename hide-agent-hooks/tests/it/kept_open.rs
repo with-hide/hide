@@ -176,11 +176,11 @@ fn play(finder: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
     Turn {
         given: serde_json::from_slice(&output.stdout).unwrap(),
         calls: machine.calls(),
-        reports: reports
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect(),
+        // One after another, whatever stands between two told at once.
+        reports: serde_json::Deserializer::from_str(&reports)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap(),
     }
 }
 
