@@ -35,7 +35,6 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
   A script tool that calls other tools, as the `eval` of omo, a program built on Pi, calls `bash`, brings their results to the same event under ids of their own; such a result goes to the script and is never a message, so it carries no letter and the script's own result does (measured with omo 5.1.193 on 2026-12-26: a letter added to the inner result was never confirmed, held every later letter for ten minutes and came again with the next prompt).
 - `tool_call` sends a `bash` call that can hand a result to the system opener to the [opener guard](guards.md#the-opener-guard), and returns `{block: true, reason}`, which the host hands to the model as the tool's result.
   While some project of the machine has a protection on, every shell, read and write tool of the guards' list goes to the helper too, for the [project guardrails](guards.md#project-guardrails), and while the pane's plan waits for review or a mission binds the agent, every shell and write tool ([the pane's plan record](guards.md#the-panes-plan-record)); the extension reads the policy file and the plan's record again only when they change, so with neither it starts no helper for them (PRD agent-guardrails B27).
-  The text omp or omo runs in `eval` is judged as [any agent's inline code](guards.md#project-guardrails) is, by its language's `python3 -c`, `node -e`, `ruby -e` or `julia -e`; a tool the code calls (omo's `tool.bash`) comes to the same event and is judged there as itself.
 - `ui_prompt_start` and `ui_prompt_end`, which Pi sends around a dialog or a panel an extension opens (`ctx.ui.select`, `confirm`, `input`, `editor` and `custom`; 1.0.4 has them, omp does not), report the pane's turn as waiting for the person and then as it is by the time it closes: a run that settled meanwhile as done, and a turn that had finished as finished still.
   A panel drawn over the screen takes the keys while the empty prompt stays on show under it, so no read of the screen can tell a letter's bell to stay out; this report does.
   Pi sends the panel's end itself, so neither the session file's end of the turn under it nor the screen ends the wait (`Hooks::ends_waits`); a report Hide did not take is made up to three times, since no later event would say it.
@@ -44,19 +43,17 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
 
 ### The tools the guards judge
 
-The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit writes into the extension, holds every built-in tool of Pi 1.9.1 and omp 19.4.11, judged or not; one in neither part is one nobody has decided on.
+The built-in tools of Pi 1.9.1 and omp 19.4.11; what being judged means and what no guard sees is [one rule for every agent](guards.md#what-the-guards-judge).
 
 | Tool | Judged as |
 | --- | --- |
 | `bash`; Pi's `powershell`, off unless a start names it | a shell command, the second read as PowerShell |
-| `eval` of omp and omo | the shell command that runs the same text inline, by its language |
-| `edit`, `write` | a write of the files it names; refused where Hide cannot read which |
+| `eval` of omp and omo | code run inline, by its language's `python3 -c`, `node -e`, `ruby -e` or `julia -e` |
+| `edit`, `write` | a write of the files it names |
 | omp's `ast_edit`; its `lsp` where it renames, applies a code action or sends a request of its own | a change to files it does not name one by one: under a waiting plan refused, with Guard files on refused unless it names one file, and for the other two protections judged by the folder it names |
 | `read` | a read of that file |
-| Pi's `find`, `grep`, `ls`; omp's other tools (`OMP_UNJUDGED`): search, questions, plans, waits, services, its own notes, memory and skills | not judged, as such tools of every agent; `github` and `gitlab`, off by default, can push |
+| Pi's `find`, `grep`, `ls`; omp's other tools (`OMP_UNJUDGED`), a tool of omo's own names | not judged; `github` and `gitlab`, off by default, can push |
 | omp's `task` and `debug` | not judged: the first starts an agent whose own calls are, the second runs a program as a script a shell runs does |
-
-A tool of omo's own names, of another extension or of an MCP server is not judged.
 
 Each handler has a budget: 1.85 seconds for a prompt (the Claude Code prompt hook's), 2.5 seconds for a tool call (the opener guard's), 1.5 seconds for a tool result's letters, 2 seconds for a confirmation or a count and 8 seconds for the guidance read at a session's start.
 Both hosts wait on a handler far longer (omp blocks the tool call after 30 seconds), so the extension enforces them: past the budget the helper is killed, the prompt goes on unchanged and the tool call runs.

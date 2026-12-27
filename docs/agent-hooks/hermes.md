@@ -24,6 +24,7 @@ The settings are read again right before they are replaced, and an edit made mea
 A link to them stays a link.
 With no `config.yaml` the row reads not installed yet, as it does for an agent that never ran; Hide never makes the file.
 
+Settings names the piece Plugin.
 `hermes plugins disable hide` moves the name to `plugins.disabled`: the row reads edited, a pass leaves it, and Reinstall puts it back.
 A switch-off takes the name out and then the two files; with an edited file both files stay and the name alone goes, so Hermes loads the plugin no more.
 A name `hide` with none of Hide's files stays as well: it is another plugin's.
@@ -91,21 +92,19 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 
 ## The tools the guards judge
 
-The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit writes into the module, holds every tool of Hermes 1.1.1 and of its own plugins, judged or not; a tool in neither part is one nobody has decided on.
+The tools of Hermes 1.1.1 and of its own plugins; what being judged means and what no guard sees is [one rule for every agent](guards.md#what-the-guards-judge).
 
 | Hermes's tool | Judged as |
 | --- | --- |
 | `terminal` | a shell command |
-| `execute_code`, `browser_exec` (their `code` runs as Python) | the shell command that runs the same text inline, `python3 -c <code>` |
+| `execute_code`, `browser_exec` | code run inline, `python3 -c <code>` |
 | `process_manage`, its `write` and `submit` | the typed text as a shell command of its own, in the folder the session is in |
-| `write_file`, `patch` | a write of the files it names; refused where Hide cannot read which |
+| `write_file`, `patch` | a write of the files it names |
 | `text_to_speech` with an `output_path` | a write of that file |
 | `read_file`; `vision_analyze` and `video_analyze` of a file | a read of that file |
-| every other one (`HERMES_UNJUDGED`): search, web, browser pages, other programs' windows, messages, Hermes's own memory, skills, jobs and board, and tools of MCP servers | not judged, as such tools of every agent |
+| every other one (`HERMES_UNJUDGED`), other programs' windows and Hermes's board among them | not judged |
 
-- `execute_code` is judged as [any agent's inline code](guards.md#project-guardrails) is.
-  What a script does through Hermes's own tools (`from hermes_tools import terminal`) is a call of that tool and is judged as one.
-- A text typed into a running program is read as a shell command whatever that program is, and one typed in pieces is judged piece by piece.
+A text typed into a running program is read as a shell command whatever that program is, and one typed in pieces is judged piece by piece.
 
 ## What its model calls spent
 
