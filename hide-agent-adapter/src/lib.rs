@@ -131,6 +131,17 @@ pub enum PluginDialect {
     Hermes,
 }
 
+impl PluginDialect {
+    /// Whether the plugin runs in the one background process its agent's
+    /// conversations share, and so in no pane (`definition::Shared`, which
+    /// the contract test holds equal). Said here since a helper that lives for
+    /// one question asks it, and reading the definitions compiles every
+    /// agent's screen rules.
+    pub const fn shares_a_process(self) -> bool {
+        matches!(self, Self::Hermes)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HookInstall {
     Runtime(HookDialect),

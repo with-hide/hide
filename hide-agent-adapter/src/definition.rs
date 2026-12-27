@@ -310,20 +310,27 @@ pub struct Catalog {
 /// fails a check is a bug this crate's tests catch, never an operator's
 /// problem, so it stops the process with the reason.
 pub fn builtins() -> &'static [Definition] {
-    static BUILTINS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
-        let mut claims = Claims::default();
-        builtin::ALL
-            .iter()
-            .map(|builtin| {
-                let name = format!("{}.toml", builtin.id);
-                read_file(&name, builtin.text, Origin::Builtin)
-                    .and_then(|file| new_definition(&name, file, Source::Builtin))
-                    .and_then(|definition| claims.claim(&name, &definition).map(|()| definition))
-                    .unwrap_or_else(|reason| panic!("built-in agent definition: {reason}"))
-            })
-            .collect()
-    });
     &BUILTINS
+}
+
+static BUILTINS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
+    let mut claims = Claims::default();
+    builtin::ALL
+        .iter()
+        .map(|builtin| {
+            let name = format!("{}.toml", builtin.id);
+            read_file(&name, builtin.text, Origin::Builtin)
+                .and_then(|file| new_definition(&name, file, Source::Builtin))
+                .and_then(|definition| claims.claim(&name, &definition).map(|()| definition))
+                .unwrap_or_else(|reason| panic!("built-in agent definition: {reason}"))
+        })
+        .collect()
+});
+
+/// Whether this process has read the built-in definitions, which compiles
+/// every agent's screen rules: a program that lives for one question must not.
+pub fn builtins_read() -> bool {
+    LazyLock::get(&BUILTINS).is_some()
 }
 
 /// The `[account]` of the built-in definition with this id, read once from

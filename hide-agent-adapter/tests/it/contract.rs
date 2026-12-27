@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::composer::Region;
-use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter};
+use hide_agent_adapter::{
+    ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter, definition,
+};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -49,6 +51,14 @@ fn declarations_match_independent_support_samples() {
                 adapter(&format!(" {} ", name.to_ascii_uppercase())).map(|found| found.id),
                 (row.key != AgentId::Hermes).then_some(row.id),
                 "a name finds an agent Hide offers and no other"
+            );
+        }
+        if let HookInstall::Plugin(dialect) = row.hook {
+            assert_eq!(
+                dialect.shares_a_process(),
+                definition::builtin(row.id).is_some_and(|agent| agent.shared.is_some()),
+                "{}: the plugin's helper and the agent's definition say alike where it runs",
+                row.id
             );
         }
         assert!(
