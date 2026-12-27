@@ -18,8 +18,8 @@ use crate::yaml_list::ListAt;
 
 /// The plugin's version: the markers', the manifest's and the one the module
 /// tells the helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 2;
-const VERSION_TEXT: &str = "2";
+pub const VERSION: u32 = 3;
+const VERSION_TEXT: &str = "3";
 
 /// The marker's name, one for both files.
 pub const SOURCE_NAME: &str = "hide-hermes-plugin";
@@ -70,7 +70,7 @@ mod tests {
         let module = MODULE.text(helper);
         // The module as this version writes it. Another text is another version:
         // raise `VERSION` with it, or a copy this one wrote reads as edited.
-        let pinned = "420a57f037c7f831dee80e837a3e7be790d69c3435704f75d2b71e72bc3b955f";
+        let pinned = "a52511d70d515cf7de2dc1505b4375533629d6ef6d7d9b812342cb742f8efe43";
         assert_eq!(
             module.lines().next(),
             Some(format!("# {SOURCE_NAME}@{VERSION} sha256={pinned}").as_str())

@@ -224,20 +224,22 @@ mod answers {
         let start = ask(&machine, "start", "shown-1", json!({}));
         assert!(!start["context"].as_str().unwrap().is_empty());
         assert_eq!(start["pane"], "w1:p7");
-        let prompt = ask(
+        let mut prompt = ask(
             &machine,
             "prompt",
             "shown-1",
             json!({"prompt": "Fix it", "first": true, "memory_first": true}),
         );
+        let record = prompt["plan_record"].take();
+        assert!(record.as_str().unwrap().ends_with("w1_p7.json"), "{record}");
         assert_eq!(
             prompt,
-            json!({"pane": "w1:p7", "letters": ["letter-1"], "memory_start": true,
+            json!({"pane": "w1:p7", "plan_record": null, "letters": ["letter-1"], "memory_start": true,
                 "context": "MEMORY-SessionStart\nMEMORY-UserPromptSubmit\nLETTER-FOR-THIS-PANE"})
         );
-        // The plugin asks about each write and command only while the pane's
-        // plan or mission could refuse one.
-        for (review, bounds) in [("approved", None), ("proposed", Some(true))] {
+        // The plugin reads where the plan is kept before a write or a command,
+        // and asks only while the pane's plan or mission could refuse one.
+        for (review, bounds) in [("approved", false), ("proposed", true)] {
             let kept = json!({"mission": null, "conductor": null, "plan": {"review": review,
                 "current": null, "next": null, "done": 0, "total": 1, "finished": false,
                 "updated_at_unix_ms": 0}});
@@ -247,10 +249,12 @@ mod answers {
             )
             .unwrap();
             let answer = ask(&machine, "prompt", "shown-1", json!({"prompt": "Go on"}));
+            let record = std::fs::read(answer["plan_record"].as_str().unwrap()).unwrap();
+            let record: Value = serde_json::from_slice(&record).unwrap();
             assert_eq!(
-                answer.get("plan").and_then(Value::as_bool),
-                bounds,
-                "{answer}"
+                record["bounds"],
+                json!({"write": bounds, "shell": bounds}),
+                "{record}"
             );
         }
         let late = ask(&machine, "letters", "shown-1", json!({}));

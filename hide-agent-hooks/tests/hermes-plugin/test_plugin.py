@@ -575,7 +575,8 @@ class Guarding(Case):
             self.assertIsNone(self.tool("terminal", {"command": "ls"}), answer)
 
     def test_only_a_call_a_guard_could_refuse_starts_the_helper(self):
-        self.answer({"prompt": {"pane": "w1:p1"}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        record = os.path.join(FOLDER, "plan.json")
+        self.answer({"prompt": {"pane": "w1:p1", "plan_record": record}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         asked = lambda name, args: self.tool(name, args) == self.BLOCKED
         opening = {"command": "open report.html"}
         self.prompt()
@@ -584,6 +585,7 @@ class Guarding(Case):
         self.assertEqual(self.calls("tool"), [])
         self.assertTrue(asked("terminal", opening))
         self.assertTrue(asked("process_manage", {"action": "submit", "data": "open report.html"}))
+        self.assertFalse(asked("execute_code", {"code": "open('report.html')"}), "no text of code is refused as an opener")
         for command, opens in {
             "OPEN a.HTML": True,
             "ii shot.png": True,
@@ -597,13 +599,32 @@ class Guarding(Case):
         name = self.module.GLOBAL_INSTRUCTION
         self.assertTrue(asked("write_file", {"path": f"/x/{name.upper()}"}))
         self.assertTrue(asked("patch", {"patch": f"*** Update File: {name}"}))
-        # A plan that waits for review bounds writes and commands, and no read.
-        self.answer({"prompt": {"pane": "w1:p1", "plan": True}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        # A plan that waits for review bounds writes and commands, and no read, from the call after it went up until the
+        # call after it was approved, both in the middle of a turn.
+        self.addCleanup(lambda: os.path.exists(record) and os.remove(record))
+
+        def keep(text):
+            with open(record, "w", encoding="utf-8") as file:
+                file.write(text)
+
+        write = ("write_file", {"path": "a.txt"})
+        self.answer({"prompt": {"pane": "w1:p1", "plan_record": record}, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
         self.prompt(turn="t2")
-        self.assertTrue(asked("terminal", {"command": "ls"}) and asked("write_file", {"path": "a.txt"}))
-        self.assertTrue(asked("execute_code", {"code": "x"}) and asked("text_to_speech", {"output_path": "a.mp3"}))
+        self.assertFalse(asked(*write), "no record is no plan")
+        keep(json.dumps({"version": 1, "bounds": {"write": True, "shell": True}}))
+        self.assertTrue(asked("terminal", {"command": "ls"}) and asked(*write))
+        self.assertTrue(asked("text_to_speech", {"output_path": "a.mp3"}))
+        self.assertFalse(asked("execute_code", {"code": "x"}), "no plan refuses a text of code")
         self.assertTrue(asked("process_manage", {"action": "submit", "data": "ls"}))
         self.assertFalse(asked("read_file", {"path": "a.txt"}) or asked("vision_analyze", {"image_url": "a.png"}))
+        keep(json.dumps({"version": 1, "bounds": {"write": False, "shell": True}}))
+        self.assertTrue(asked("terminal", {"command": "ls"}) and not asked(*write), "a mission bounds its commands alone")
+        keep(json.dumps({"version": 1, "bounds": {"write": False, "shell": False}}))
+        self.assertFalse(asked(*write) or asked("terminal", {"command": "ls"}))
+        # Half written, or of an older `hide` that says no such word: asked about, never let pass.
+        for text in ('{"version": 1, "bou', '{"version": 1}'):
+            keep(text)
+            self.assertTrue(asked(*write), text)
         # Outside every pane only the guards of any session are asked, and one protection anywhere asks for each call.
         self.answer({"prompt": {"pane": None}, "tool": {"pane": None, "deny": "NOT HERE"}})
         self.prompt(turn="t3")

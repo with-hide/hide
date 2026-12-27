@@ -955,6 +955,16 @@ fn a_powershell_call_is_judged_as_powershell_reads_it() {
     for command in [r"Get-Content .\.env.example", r"Get-Content .\a.txt", "ls"] {
         assert_eq!(powershell(repo, command), None, "{command}");
     }
+    // Pi's own `powershell` tool, as it hands a call to its extension on
+    // Windows (1.9.1, 2026-12-27): the same command by its `bash` is POSIX.
+    let pi = |tool: &str, command: &str| {
+        let call = serde_json::json!({ "command": command });
+        let action = payload::action(HookDialect::Pi, tool, &call).unwrap();
+        refused(fixture.decide_in(repo, action, Some(false)))
+    };
+    let writes = r"Set-Content .\.env KEY=x";
+    assert_eq!(pi("powershell", writes), Some(Rule::Files));
+    assert_eq!(pi("bash", writes), None);
     // Git Bash reads `.\.env` as `..env`, and `a.txt,.env` as one name,
     // files that are not there.
     assert_eq!(fixture.shell(repo, r"cat .\.env"), None);
@@ -1412,6 +1422,90 @@ fn the_scripts_tools_read_as_their_actions() {
         Some(posix("git push"))
     );
     assert_eq!(action("grep", serde_json::json!({"pattern": "x"})), None);
+    // omp 19.4.11 hands an `edit` of one file its path and an `edit` of more
+    // its list alone, its patch form the patch text, and `ast_edit` a list
+    // that may hold a pattern. A write Hide reads no file from is one all the
+    // same.
+    let omp = |tool: &str, args: serde_json::Value| payload::action(HookDialect::Omp, tool, &args);
+    let two = Some(Action::Write(vec!["a.txt".into(), ".env".into()]));
+    for (tool, args) in [
+        (
+            "edit",
+            serde_json::json!({"input": "", "paths": ["a.txt", ".env"]}),
+        ),
+        (
+            "edit",
+            serde_json::json!({"input": "*** Update File: a.txt\n*** Update File: .env"}),
+        ),
+    ] {
+        assert_eq!(omp(tool, args), two, "{tool}");
+    }
+    for (tool, args) in [
+        ("edit", serde_json::json!({"input": ""})),
+        ("ast_edit", serde_json::json!({"ops": []})),
+    ] {
+        assert_eq!(omp(tool, args), Some(Action::UnreadWrite), "{tool}");
+    }
+    // Its two tools that change files they do not name one by one, each by the
+    // places it looks in.
+    let places = |each: &[&str]| {
+        Some(Action::Rewrite(
+            each.iter().map(|place| (*place).to_owned()).collect(),
+        ))
+    };
+    assert_eq!(
+        omp(
+            "ast_edit",
+            serde_json::json!({"paths": ["src/**/*.ts", "lib"]})
+        ),
+        places(&["src/**/*.ts", "lib"])
+    );
+    for (args, expected) in [
+        (
+            serde_json::json!({"action": "rename", "file": "src/a.ts", "new_name": "b"}),
+            places(&["src"]),
+        ),
+        (
+            serde_json::json!({"action": "rename", "file": "a.ts", "new_name": "b", "apply": false}),
+            None,
+        ),
+        (
+            serde_json::json!({"action": "rename_file", "file": "a.ts", "new_name": "../other/b.ts"}),
+            places(&[".", "../other"]),
+        ),
+        (
+            serde_json::json!({"action": "code_actions", "file": "src/a.ts", "apply": true}),
+            places(&["src"]),
+        ),
+        (
+            serde_json::json!({"action": "code_actions", "file": "src/a.ts"}),
+            None,
+        ),
+        (
+            serde_json::json!({"action": "request", "query": "workspace/executeCommand"}),
+            places(&["."]),
+        ),
+        (
+            serde_json::json!({"action": "hover", "file": "src/a.ts"}),
+            None,
+        ),
+    ] {
+        assert_eq!(omp("lsp", args.clone()), expected, "{args}");
+    }
+    // `eval` of omp 19.4.11 and omo 5.1.193 runs its text inline in the
+    // language it names; a call that lists or stops cells has no text.
+    for (language, run) in [
+        (Some("py"), "python3 -c"),
+        (Some("js"), "node -e"),
+        (Some("rb"), "ruby -e"),
+        (Some("jl"), "julia -e"),
+        (None, "node -e"),
+    ] {
+        let args = serde_json::json!({"language": language, "code": "f('.env')"});
+        let inline = format!("{run} {}", Syntax::Posix.single_quoted("f('.env')"));
+        assert_eq!(omp("eval", args), Some(posix(&inline)), "{language:?}");
+    }
+    assert_eq!(omp("eval", serde_json::json!({"action": "list"})), None);
     // Hermes 1.1.1's `patch`: one file by its path, or a patch text whose
     // file lines it reads loosely.
     let patch =
@@ -1431,8 +1525,18 @@ fn the_scripts_tools_read_as_their_actions() {
         )
     );
     // A write in a shape Hide does not read is judged as one it cannot read.
+    // By every agent a script asks for; a command hook's payload still names
+    // no file and runs.
     assert_eq!(patch(serde_json::json!({"edits": 1})), Action::UnreadWrite);
-    assert_eq!(action("edit", serde_json::json!({"edits": 1})), None);
+    assert_eq!(
+        action("edit", serde_json::json!({"edits": 1})),
+        Some(Action::UnreadWrite)
+    );
+    let claude = serde_json::json!({"edits": 1});
+    assert_eq!(
+        payload::action(HookDialect::ClaudeCode, "Edit", &claude),
+        None
+    );
 }
 
 /// Hermes 1.1.1's tools beside its terminal and its file tools that run a
@@ -1505,18 +1609,65 @@ fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_sam
     for named in judged.as_object().unwrap().values() {
         for tool in named["tools"].as_array().unwrap() {
             let tool = tool.as_str().unwrap();
-            assert!(!payload::HERMES_UNJUDGED.contains(&tool), "{tool}");
+            for unjudged in [
+                payload::HERMES_UNJUDGED.as_slice(),
+                &payload::PI_UNJUDGED,
+                &payload::OMP_UNJUDGED,
+            ] {
+                assert!(!unjudged.contains(&tool), "{tool}");
+            }
         }
     }
 }
 
+/// A tool that changes the files it finds itself names a folder or a pattern:
+/// any protected file may be under it, and which checkout it is in is known.
+#[test]
+fn a_change_under_a_folder_is_refused_for_its_files_and_judged_by_its_checkout() {
+    let fixture = Fixture::new();
+    let (repo, worktree) = (&fixture.repo, &fixture.worktree);
+    let rewrite = |cwd: &Path, place: &str| {
+        refused(fixture.decide_in(cwd, Action::Rewrite(vec![place.to_owned()]), Some(false)))
+    };
+    let unnamed = [
+        "src",
+        ".",
+        "src/*.rs",
+        "**/*.rs",
+        "[ab].txt",
+        "src/{lib,main}.rs",
+    ];
+    fixture.policy(rules(|rules| rules.files = true), None);
+    for place in unnamed {
+        assert_eq!(rewrite(repo, place), Some(Rule::Files), "{place}");
+    }
+    // One file is a write of it.
+    assert_eq!(rewrite(repo, "a.txt"), None);
+    assert_eq!(rewrite(repo, ".env"), Some(Rule::Files));
+
+    fixture.policy(rules(|rules| rules.base_branch = true), Some("main"));
+    for place in unnamed {
+        assert_eq!(rewrite(repo, place), Some(Rule::BaseBranch), "{place}");
+        assert_eq!(rewrite(worktree, place), None, "{place}");
+    }
+    fixture.policy(rules(|rules| rules.worktree_folder = true), None);
+    for place in unnamed {
+        assert_eq!(rewrite(worktree, place), None, "{place}");
+    }
+    assert_eq!(
+        rewrite(worktree, "../repo/src/**"),
+        Some(Rule::WorktreeFolder)
+    );
+}
+
 /// What a Python text gets from every agent's guards when a shell call runs
-/// it inline, and the same from Hermes's tools that run one: the guards read
+/// it inline, and the same from the tools that run one, Hermes's and the
+/// `eval` of omp and omo: the guards read
 /// the shell's words, not Python, so the text is refused only for naming a
 /// file that is there with a protected name, or the Hide global instruction
 /// beside its folder (docs/agent-hooks/guards.md, Project guardrails).
 #[test]
-fn inline_python_is_judged_alike_in_every_agents_shell_and_in_hermes_own_tools() {
+fn inline_python_is_judged_alike_in_every_agents_shell_and_code_tool() {
     let fixture = Fixture::new();
     let mut guarded = rules(|rules| rules.files = true);
     guarded.base_branch = true;
@@ -1557,6 +1708,10 @@ fn inline_python_is_judged_alike_in_every_agents_shell_and_in_hermes_own_tools()
             let args = serde_json::json!({ "code": code });
             let action = payload::action(HookDialect::Hermes, tool, &args).unwrap();
             calls.push((tool, action));
+        }
+        for (runtime, dialect) in [("omo", HookDialect::Pi), ("omp", HookDialect::Omp)] {
+            let args = serde_json::json!({ "language": "py", "code": code });
+            calls.push((runtime, payload::action(dialect, "eval", &args).unwrap()));
         }
         for (runtime, action) in calls {
             let call = payload::ToolCall {

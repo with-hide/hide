@@ -645,7 +645,11 @@ impl Runtime {
             .map(|plan| self.plan_view(plan, &pane));
         let context = self.plan_context_of(device, &actor, &session);
         Ok(PlanTurn::Answered {
-            answer: json!({"session": session, "plan": plan, "context": context}),
+            // The pane whose hook keeps the summary, which a caller from an
+            // agent's shared process cannot name itself.
+            answer: json!({
+                "session": session, "plan": plan, "context": context, "pane_id": pane,
+            }),
             changed,
         })
     }

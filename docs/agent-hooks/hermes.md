@@ -81,9 +81,8 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 
 - Hermes keeps what a prompt hook adds apart from the person's words, in the message as it was sent (`messages.api_content`), so the screen, the title and the next turn's prompt never show it.
   The session reader reads it as context the provider injected, where the Memory pass finds its receipt.
-- A guard could refuse a call that names the Hide global instruction, any call while some project has a protection on, a write or a command while the pane's plan waits for review or a mission bounds it, and a command that can hand a result to the system opener.
-  Whether a plan bounds the pane is taken with each prompt, so a plan put up in the middle of a turn bounds the pane's calls from the next prompt.
-  Every other call starts no program and costs Hermes 0.1 to 0.2 milliseconds; one the helper judges costs about 27.
+- A guard could refuse a call that names the Hide global instruction, any call while some project has a protection on, a write or a command while the pane's plan waits for review or a mission bounds it, by [the pane's plan record](guards.md#the-panes-plan-record) as it stands at that call, and a command that can hand a result to the system opener.
+  Every other call, a text of code that names no global instruction among them, starts no program and costs Hermes 0.1 to 0.2 milliseconds, the module's own part of it 6 to 7 microseconds; one the helper judges costs about 27 milliseconds.
   In a pane each tool's result costs about 27 more for the letters that are due, and a prompt about 40; outside every pane a result costs nothing to speak of unless it asks again, and a prompt about 28 (measured on macOS on 2026-12-27, one chat at a time).
 - The guidance and the Memory index are given while the conversation's history does not hold them, so a compaction that dropped them or a message taken back brings them again, and a plain next prompt, a resume in another pane or a gateway that started anew does not.
 - A subagent is a conversation of its own that belongs to the pane of the one that asked for it: its tools are judged and its end is counted there, and it is given no letters.
@@ -104,7 +103,7 @@ The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit wr
 | `read_file`; `vision_analyze` and `video_analyze` of a file | a read of that file |
 | every other one (`HERMES_UNJUDGED`): search, web, browser pages, other programs' windows, messages, Hermes's own memory, skills, jobs and board, and tools of MCP servers | not judged, as such tools of every agent |
 
-- The guards read a shell command's words and no Python, in every agent: a script that writes a protected file, pushes to the base branch or opens a page by its own calls runs, by `execute_code` as by `python3 -c` in any agent's shell, and is refused only for naming the Hide global instruction beside its folder, or a protected file by a text that is that file's path.
+- `execute_code` is judged as [any agent's inline code](guards.md#project-guardrails) is.
   What a script does through Hermes's own tools (`from hermes_tools import terminal`) is a call of that tool and is judged as one.
 - A text typed into a running program is read as a shell command whatever that program is, and one typed in pieces is judged piece by piece.
 

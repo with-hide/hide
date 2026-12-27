@@ -476,8 +476,56 @@ fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
                 "args": {"path": project.join("README.md")}, "cwd": project}),
         true,
     );
-    assert_eq!(answer, json!({}));
+    assert!(answer["deny"].is_null(), "{answer}");
+    // The answer says where the pane's plan is kept, for a session that no
+    // prompt told, such as a print run in the pane.
+    let record = answer["plan_record"].as_str().unwrap();
+    assert!(record.ends_with("w1_p1.json"), "{record}");
     assert!(machine.calls().is_empty(), "no protection asks the daemon");
+}
+
+/// Pi and omp name a session by its file for letters and by its own id for
+/// everything else. The core knows it by the id, so a record kept under the
+/// file was another session's to the `hide task` that rewrote it, and a plan
+/// put up in the middle of a turn was not seen (real Pi and omp, 2026-12-27).
+#[test]
+fn the_pane_plan_record_is_kept_and_read_by_the_sessions_own_id() {
+    for agent in ["pi", "omp"] {
+        let machine = Machine::new();
+        let version = hide_agent_hooks::pi_extension::VERSION;
+        let plan = json!({"mission": null, "conductor": null, "plan": {"review": "proposed",
+            "current": null, "next": null, "done": 0, "total": 1, "finished": false,
+            "updated_at_unix_ms": 0}});
+        std::fs::write(
+            machine.home.parent().unwrap().join("plan"),
+            plan.to_string(),
+        )
+        .unwrap();
+        let prompt = machine.run_as(
+            agent,
+            "prompt",
+            &json!({"session_id": "/sessions/one.jsonl", "native_session": "one",
+                "prompt": "Go on", "version": version}),
+            true,
+        );
+        let record = std::fs::read(prompt["plan_record"].as_str().unwrap()).unwrap();
+        let record: Value = serde_json::from_slice(&record).unwrap();
+        assert_eq!(record["session"], "one", "{agent}");
+        for (session, refused) in [("one", true), ("two", false)] {
+            let answer = machine.run_as(
+                agent,
+                "tool",
+                &json!({"native_session": session, "tool": "write", "args": {"path": "a.txt"},
+                    "cwd": machine.home, "version": version}),
+                true,
+            );
+            assert_eq!(
+                answer["deny"].is_string(),
+                refused,
+                "{agent} {session}: {answer}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -690,6 +690,7 @@ fn antigravity_prompt(
             &hide_agent_hooks::delivery::Prompt {
                 digest: digest.clone(),
                 session: Some(conversation.to_owned()),
+                native: None,
             },
         )
         .unwrap_or_else(|failure| {
