@@ -291,7 +291,7 @@ function OpenCheck({ check, own, held, answering, agents, now, missionCard, pres
   );
   const hold = held ? (event: SyntheticEvent) => { event.preventDefault(); event.stopPropagation(); } : undefined;
   return (
-    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined} onPointerDownCapture={hold} onClickCapture={hold}>
+    <div data-desk-check={check.id} data-desk-check-kind={what.kind} data-answering={answering || undefined} data-held={held || undefined} onPointerDownCapture={hold} onClickCapture={hold}>
       {what.kind === "mission" && thread !== null && missionCard ? missionCard(what.mission, thread, line) : line}
     </div>
   );
