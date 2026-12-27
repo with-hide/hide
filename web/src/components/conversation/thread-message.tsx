@@ -109,7 +109,7 @@ const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 export const MessageSide = createContext<"left" | "right">("left");
 
 /**
- * The operator's own message in a bot's conversation, its thread and on the phone (Doop 16, `MineBubble`): no face, name or
+ * The operator's own message in a bot's conversation and its thread, and in every conversation on the phone (Doop 16, `MineBubble`): no face, name or
  * time, its words a bubble at the right (`DeskUserMessage`), held to 72% of the conversation's width (`MINE_WIDTH`) so it
  * never reaches the left edge where the bot's messages stand, and the lines of the threads started from it hanging under it
  * at the right, as wide as they need.
@@ -118,6 +118,9 @@ const MINE = "flex min-w-0 flex-col items-end px-lg";
 
 /** How wide the operator's words and files may grow in `MINE`; the lines under them take what they need. */
 export const MINE_WIDTH = "max-w-[72%]";
+
+/** The operator's bubble (Doop 16, `MineBubble`): the card's fill, the round corners, the words' own size. */
+export const MINE_BUBBLE = "rounded-xl bg-card px-[calc(var(--spacing-md)+var(--spacing-xxs))] py-[calc(var(--spacing-sm)+var(--size-hairline))]";
 
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`; `mine`, the operator's own, a bubble at the

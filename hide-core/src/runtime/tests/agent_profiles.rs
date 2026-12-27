@@ -793,6 +793,7 @@ fn a_finished_wrapper_start_frees_the_profile_it_did_not_run_in() {
                 refused: None,
                 asked: None,
                 background: None,
+                tells_cover: None,
             },
         )
         .unwrap();
@@ -1366,6 +1367,11 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         .unwrap();
     claude.model_labels = BTreeMap::from([("m-1".to_owned(), "Model One".to_owned())]);
     claude.cli_default_model = Some("m-2".to_owned());
+    let takes = |efforts: &[&str]| crate::model::BackgroundAiModelEfforts {
+        default: None,
+        takes: Some(efforts.iter().map(|&effort| effort.to_owned()).collect()),
+    };
+    claude.model_efforts = BTreeMap::from([("m-1".to_owned(), takes(&["low", "max"]))]);
     claude.profile_models = vec![
         BackgroundAiProfileModels {
             profile: "p-work".to_owned(),
@@ -1373,6 +1379,7 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
             models: vec!["opus".to_owned()],
             model_labels: BTreeMap::from([("opus".to_owned(), "glm-4.6".to_owned())]),
             cli_default_model: Some("opus".to_owned()),
+            model_efforts: BTreeMap::from([("opus".to_owned(), takes(&["high"]))]),
             ..BackgroundAiProfileModels::default()
         },
         BackgroundAiProfileModels {
@@ -1428,12 +1435,18 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
     assert_eq!(default["model_labels"], json!({"m-1": "Model One"}));
     assert_eq!(default["models_from_default"], false);
     assert_eq!(default["cli_default_model"], "m-2");
+    assert_eq!(
+        default["model_efforts"],
+        json!({"m-1": {"takes": ["low", "max"]}}),
+        "a model the CLI says nothing of is absent"
+    );
 
     let work = row("claude-code", "work");
     assert_eq!(work["models"], json!(["opus"]), "a start passes the value");
     assert_eq!(work["model_labels"], json!({"opus": "glm-4.6"}));
     assert_eq!(work["models_from_default"], false);
     assert_eq!(work["cli_default_model"], "opus", "its own account's");
+    assert_eq!(work["model_efforts"], json!({"opus": {"takes": ["high"]}}));
     assert_eq!(work["signed_in"], true);
     assert_eq!(work["weekly_used_percent"], 95.0);
     assert!(work["weekly_resets_at_ms"].is_u64());
@@ -1446,6 +1459,7 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         "a list that could not be read is the agent's"
     );
     assert_eq!(side["models_from_default"], true);
+    assert_eq!(side["model_efforts"], json!({}), "another account's list");
     assert!(
         side["cli_default_model"].is_null(),
         "what an unread account runs is unknown"
@@ -1544,4 +1558,160 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         "models_read_timeout"
     );
     assert!(late_gateway["cli_default_model"].is_null());
+}
+
+/// A copy the operator's definition folder gives a folder of its own is an
+/// agent of its own (mission-187): it starts under its own id in its own
+/// account whatever the copied agent's defaults, switch and hook are, a
+/// session found in that account comes back as it, and the copied agent's own
+/// starts and items name nothing of it. Its file changed puts a kit pass in
+/// line, and its file gone leaves nothing that starts it.
+#[test]
+fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies() {
+    use crate::runtime::start_hook::{HookRefusal, StartHook};
+    use hide_agent_adapter::definition::{Catalog, UserFile};
+    let _tables = crate::test_tables::own();
+    let mut runtime = listed();
+    let node = runtime.node.to_string();
+    let read = |files: &[(&str, &str)]| {
+        let files = files.iter().map(|(id, rest)| UserFile::Text {
+            name: format!("{id}.toml"),
+            text: format!(
+                "schema = 1\nid = \"{id}\"\nname = \"Mine\"\nbased_on = \"claude-code\"\nexecutables = [\"{id}\"]\n{rest}"
+            ),
+        });
+        Catalog::read(files.collect())
+    };
+    let settle = |runtime: &mut Runtime, catalog: Catalog| {
+        hide_agent_adapter::replace_copies(&catalog.definitions);
+        runtime.settle_agent_definitions(PathBuf::from("/home/me"), Ok(catalog));
+    };
+    settle(&mut runtime, read(&[]));
+    runtime.local_kit_pending = None;
+    settle(&mut runtime, read(&[("mine", "home = \"~/.mine\"\n")]));
+    assert!(
+        runtime.local_kit_pending.take().is_some(),
+        "a pass is queued"
+    );
+    settle(&mut runtime, read(&[("mine", "home = \"~/.mine\"\n")]));
+    assert!(runtime.local_kit_pending.is_none(), "nothing moved");
+
+    // The node's list, as `hide_host::profiles` makes it from the file.
+    let account = AccountKey::Folder("/home/me/.mine".to_owned());
+    let mine = serde_json::json!({
+        "id": "file-mine", "kind": "claude-code", "name": "Mine", "version": 9,
+        "account": {"folder": "/home/me/.mine"}, "program": "mine",
+        "account_key": {"folder": "/home/me/.mine"},
+    });
+    let list = |runtime: &mut Runtime, profiles: serde_json::Value| {
+        let list = serde_json::json!({"version": 4, "profiles": profiles,
+            "defaults": {"claude-code": "p-side"}});
+        runtime.ingest_profiles(
+            &node,
+            crate::runtime::kit::ProfilesRead::Listed(serde_json::from_value(list).unwrap()),
+        );
+    };
+    let side = serde_json::json!({"id": "p-side", "kind": "claude-code", "name": "side",
+        "version": 1, "account_key": {"folder": "/home/me/accounts/side"}});
+    list(&mut runtime, serde_json::json!([side, mine]));
+    let own = Some((ProfileId::of_copy("mine"), "Mine".to_owned()));
+
+    // Whatever a start names, the copy has its one way to run.
+    for chosen in [None, Some("default"), Some("file-mine")] {
+        assert_eq!(
+            runtime.new_start_profile(&node, Some("mine"), Some(ROOT), chosen),
+            Ok(own.clone()),
+            "{chosen:?}"
+        );
+    }
+    let request = crate::launch::Request::new("mine", None);
+    assert_eq!((request.kind(), request.shown().as_str()), ("mine", "Mine"));
+    assert_eq!(request.profile(), own);
+    // A session Hide lists as the copied agent's comes back as the copy it
+    // ran in, and one in the copied agent's account as that agent.
+    let from = runtime.session_profile(&node, "claude", &account).unwrap();
+    let back = crate::launch::Request::new("claude", from);
+    assert_eq!((back.kind(), back.profile()), ("mine", own));
+    assert_eq!(
+        runtime.new_start_profile(&node, Some("claude"), None, None),
+        Ok(Some((ProfileId("p-side".to_owned()), "side".to_owned())))
+    );
+    assert!(crate::agent_sleep::sleeps_kind("mine"));
+    assert!(crate::fork::forkable("mine").is_some());
+
+    // The copied agent off, which a kit report says, stops its own starts and
+    // not the copy's, whose own hook decides.
+    let piece = |state| hide_kit::PieceReport {
+        state,
+        reason: None,
+        why: None,
+        location: None,
+    };
+    runtime.ingest_kit_report(
+        &node,
+        &hide_kit::KitReport {
+            agents: vec![hide_kit::AgentReport {
+                id: "claude-code".to_owned(),
+                label: "Claude Code".to_owned(),
+                availability: hide_kit::Availability::NotInstalled,
+                enabled: false,
+                chosen: true,
+                skill: piece(hide_kit::ComponentState::Off),
+                hook: None,
+                update: None,
+                doc_url: String::new(),
+            }],
+            profiles: vec![hide_kit::ProfileReport {
+                id: ProfileId::of_copy("mine"),
+                version: 9,
+                place: hide_kit::ProfilePlace::Own {
+                    folder: "/home/me/.mine".to_owned(),
+                    hook: Some(piece(hide_kit::ComponentState::Installed)),
+                    skill: None,
+                },
+            }],
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        runtime.start_hook(&node, "claude", None),
+        StartHook::Refused(HookRefusal::Off)
+    );
+    let hook = |runtime: &Runtime| runtime.start_hook(&node, "mine", Some("file-mine"));
+    assert_eq!(hook(&runtime), StartHook::Ready);
+
+    let catalog = runtime.agent_catalog(&node, None, true).unwrap();
+    let items: Vec<(&str, &str, bool)> = catalog["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["spawn"] == true)
+        .filter(|item| ["claude", "mine"].contains(&item["agent"].as_str().unwrap()))
+        .map(|item| {
+            (
+                item["agent"].as_str().unwrap(),
+                item["profile"].as_str().unwrap(),
+                item["installed"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("claude", "default", false),
+            ("claude", "side", false),
+            ("mine", "default", true)
+        ]
+    );
+
+    list(&mut runtime, serde_json::json!([side]));
+    assert_eq!(
+        hook(&runtime),
+        StartHook::Pass(HookRefusal::Unchecked),
+        "a machine that does not have it yet is asked"
+    );
+    settle(&mut runtime, read(&[]));
+    assert!(runtime.local_kit_pending.take().is_some(), "its hook goes");
+    assert!(!crate::agent_sleep::sleeps_kind("mine"));
+    assert_eq!(hide_agent_adapter::start_kind("mine"), None);
 }

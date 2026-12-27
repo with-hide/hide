@@ -57,8 +57,7 @@ test("a planned review stays quiet until arrival and the phone's answer passes t
     await phone.locator('[data-phone-tab="missions"]').tap();
     await expect(phone.locator("[data-mission-row-gates]")).toHaveAttribute("data-mission-row-gates", "1");
     await phone.locator("[data-phone-mission]").tap();
-    // A plan that asks nothing yet opens on its map; where the operator will look is listed over its steps.
-    await phone.locator('[data-phone-mission-map-toggle="map"]').tap();
+    // Where the operator will look is listed over the plan's steps.
     await expect(phone.locator("[data-mission-gates]")).toHaveAttribute("data-mission-gates", "1");
     await screenshot(phone, "mission-gate-plan-phone");
     // The Conductor starts only after the operator's conversational approval.
@@ -75,15 +74,14 @@ test("a planned review stays quiet until arrival and the phone's answer passes t
     await expect(phone.locator('[data-phone-step="screen"][data-phone-step-turn]')).toBeVisible();
     await screenshot(page, "mission-gate-open-desktop");
     await screenshot(phone, "mission-gate-open-phone");
-    await phone.locator('[data-phone-option="1"]').tap();
-    await phone.locator("[data-phone-choice-send]").tap();
+    await phone.locator('[data-phone-ask-choice="1"]').tap();
+    await phone.locator("[data-phone-ask-send]").tap();
     await expect(map.locator('[data-node-gate="passed"]')).toHaveText("계획과 결과 화면");
     await expect(map.locator('[data-panel-gate-via="phone"]')).toContainText("Go on");
-    // The map keeps the completed step visible, including when the last
+    // The page keeps the completed step visible, including when the last
     // research line closes the mission (UI_BEHAVIOR.md, The phone app).
-    await phone.locator('[data-phone-mission-map-toggle="steps"]').tap();
-    await expect(phone.locator('[data-mission-node="screen"][data-node-look="done"]')).toBeVisible();
-    await expect(phone.locator('[data-mission-node="screen"]')).toHaveAttribute("aria-label", /계획과 결과 화면 · (Looked at|확인함)/);
+    await expect(phone.locator('[data-phone-step="screen"][data-phone-step-look="done"]')).toBeVisible();
+    await expect(phone.locator('[data-phone-step="screen"]')).toHaveAttribute("aria-label", /계획과 결과 화면 · (Looked at|확인함)/);
     await screenshot(page, "mission-gate-passed-desktop");
     await screenshot(phone, "mission-gate-passed-phone");
   } finally {
@@ -109,9 +107,9 @@ async function expectPins(map: Locator, pins: Record<string, [string, number]>) 
   }
 }
 
-/** The phone's small card draws no steps bar: its accessible name says where the gate stands and how. */
+/** The phone's step draws no steps bar: its accessible name says where the gate stands and how. */
 async function expectPhoneGate(phone: Page, key: string, words: RegExp) {
-  await expect(phone.locator(`[data-mission-node="${key}"]`)).toHaveAttribute("aria-label", words);
+  await expect(phone.locator(`[data-phone-step="${key}"]`)).toHaveAttribute("aria-label", words);
 }
 
 test("a gate's pin stands after the step the plan names and stays there when the worker puts its own plan up, on the desktop and the phone", async ({ page, browser }) => {
@@ -178,12 +176,9 @@ test("a gate's pin stands after the step the plan names and stays there when the
     await expectPhoneGate(phone, "screen", /(1단계 뒤 확인 · 내 차례|Check after step 1 · Needs you)$/);
     await screenshot(page, "mission-gate-pin-open-desktop");
     await screenshot(phone, "mission-gate-pin-open-phone");
-    // The map's one line about what is asked goes to the list, where it is answered.
-    await phone.locator("[data-phone-mission-ask]").tap();
-    await phone.locator('[data-phone-option="1"]').tap();
-    await phone.locator("[data-phone-choice-send]").tap();
+    await phone.locator('[data-phone-ask-choice="1"]').tap();
+    await phone.locator("[data-phone-ask-send]").tap();
     await expectPins(map, { screen: ["passed", 1] });
-    await phone.locator('[data-phone-mission-map-toggle="steps"]').tap();
     await expectPhoneGate(phone, "screen", /1단계 뒤 확인 · 확인함|Check after step 1 · Looked at/);
     await screenshot(page, "mission-gate-pin-passed-desktop");
     await screenshot(phone, "mission-gate-pin-passed-phone");

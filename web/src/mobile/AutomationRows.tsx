@@ -12,6 +12,7 @@ import { Loader2Icon } from "lucide-react";
 import { LookLine } from "../automationMarks";
 import { nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
 import { AutomationMark } from "../components/automation-mark";
+import { motionKey } from "../components/list-motion";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
@@ -100,7 +101,7 @@ export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; c
   return (
     <ul data-phone-automation-asks={asking.length}>
       {asking.map(({ automation, paused }) => (
-        <li key={automation.id} className="relative" data-phone-automation-ask={automation.id}>
+        <li key={automation.id} className="relative" data-motion-key={motionKey("automation", "", automation.id)} data-phone-automation-ask={automation.id}>
           <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} onClick={() => openAutomation(automation.id)} />
           {/* One line of 내 차례 on the desktop's row (`SidebarAutomationAskRow`): the turn mark and the automation's mark, the name,
               then `자동화 <why> · 고치고`, the computer's letters, and [다시 켜기] at the right. */}
@@ -131,7 +132,7 @@ export function AutomationLookRows({ ids, computer, group }: { ids: readonly str
   return (
     <ul data-phone-automation-looks={looking.length}>
       {looking.map((automation) => (
-        <li key={automation.id} className="relative" data-phone-automation-look={automation.id}>
+        <li key={automation.id} className="relative" data-motion-key={motionKey("automation", "", automation.id)} data-phone-automation-look={automation.id}>
           <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} onClick={() => { if (automation.look_run !== undefined) seeAutomationLook(automation.id, automation.look_run); openAutomation(automation.id); }} />
           <div className="pointer-events-none relative flex">
             <AutomationLookBody name={automation.name} group={group} automation={automation} computer={computer} />

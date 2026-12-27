@@ -271,12 +271,27 @@ impl SessionCatalog {
             if identity.id != project.id {
                 continue;
             }
-            let session = if file_cache::keeps(agent) {
-                Some(file_cache::session(&path, kept_stamp, |earlier| {
-                    list_transcript(agent, &path, &cwd, earlier.and_then(|(_, kept)| kept))
-                }))
-            } else {
-                read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
+            let session = match agent {
+                Agent::Claude | Agent::Codex => file_cache::session(
+                    &path,
+                    kept_stamp,
+                    |_| true,
+                    |earlier| {
+                        let kept = earlier.and_then(|(_, kept)| kept);
+                        Some(list_transcript(agent, &path, &cwd, kept))
+                    },
+                ),
+                // `kept_stamp` is `None` for an agent whose files are read
+                // each time, so nothing of them is kept.
+                _ => file_cache::session(
+                    &path,
+                    kept_stamp,
+                    |kept| still_proven(&self.accounts, kept, stamp.as_deref()),
+                    |_| {
+                        read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
+                            .map(|session| (session, None))
+                    },
+                ),
             }
             .map(|session| ProjectSession {
                 stamp,
@@ -325,7 +340,7 @@ impl SessionCatalog {
             Agent::Pi | Agent::Omp | Agent::Grok | Agent::Cursor => {
                 crate::native_file::roots(&self.accounts, agent)
             }
-            Agent::Antigravity => Vec::new(),
+            Agent::Antigravity | Agent::Hermes => Vec::new(),
         }
     }
 
@@ -349,7 +364,7 @@ impl SessionCatalog {
                 Agent::Codex => collect_jsonl(&root, agent, 4, &mut files, &mut walk)?,
                 Agent::Pi | Agent::Omp => collect_jsonl(&root, agent, 1, &mut files, &mut walk)?,
                 Agent::Grok => collect_grok(&root, &mut files, &mut walk)?,
-                Agent::Antigravity => {}
+                Agent::Antigravity | Agent::Hermes => {}
             }
         }
         if files.len() <= self.limit {
@@ -390,7 +405,8 @@ impl SessionCatalog {
     /// The folders agents worked in on this machine since `since_unix_ms`,
     /// each agent's folder once with when its newest session there last
     /// changed, read from the same walk as [`Self::project_sessions`] plus
-    /// the store that keeps no file per session (Antigravity's index). Only a session file changed since then is
+    /// the stores that keep no file per session (Antigravity's index and
+    /// Hermes's database). Only a session file changed since then is
     /// opened. Each agent is read on its own, its newest sessions up to
     /// [`SESSION_DISCOVERY_LIMIT`]: one whose store cannot be listed, or
     /// whose session files cannot be read, is a refusal beside what the
@@ -479,6 +495,24 @@ impl SessionCatalog {
                 }
             }
             Err(reason) => refuse(Agent::Antigravity, reason),
+        }
+        if Agent::supported().any(|agent| agent == Agent::Hermes) {
+            for (_, root) in self.accounts.roots(Agent::Hermes) {
+                let rows = if late() {
+                    Err(LATE.to_owned())
+                } else {
+                    crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
+                };
+                match rows {
+                    Ok(rows) => {
+                        for (cwd, at) in rows {
+                            let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
+                            *entry = (*entry).max(at);
+                        }
+                    }
+                    Err(reason) => refuse(Agent::Hermes, reason),
+                }
+            }
         }
         let mut folders = newest
             .into_iter()
@@ -666,7 +700,7 @@ pub(crate) enum HeaderError {
 fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError> {
     let unreadable = |error: &dyn Display| HeaderError::Unreadable(error.to_string());
     match agent {
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity => {
+        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity | Agent::Hermes => {
             crate::source::facts::header(agent, path)
                 .map(|header| Some(header.cwd))
                 .map_err(|error| {
@@ -698,8 +732,28 @@ fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError
     }
 }
 
+/// Whether `kept`, a Pi or omp file's session, may still answer for the file
+/// at its path: the whole native file proof, made again as a read makes it,
+/// still names that session and checkout. The proof reads the header, so a
+/// file whose stamp says it is unchanged but which names another session is
+/// not listed as the kept one; no record past the header is read. The stamp
+/// is looked at again after the proof, so a file replaced meanwhile is read
+/// instead.
+fn still_proven(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>) -> bool {
+    crate::confirm_session_file(
+        accounts,
+        kept.agent,
+        &kept.locator,
+        Some(&kept.id),
+        kept.checkout_path.to_str(),
+    )
+    .is_ok()
+        && crate::stamp::stamp_at(&kept.locator).as_deref() == stamp
+}
+
 /// A session of an agent other than Claude Code and Codex
-/// ([`list_transcript`]), read whole on every listing.
+/// ([`list_transcript`]), read whole: a Pi or omp file once per change, the
+/// others on every listing.
 fn read_project_session(
     accounts: &Accounts,
     agent: Agent,
@@ -795,7 +849,9 @@ fn read_project_session(
     if let Some(Ok(before)) = pi_before {
         let after = crate::confirm_session_file(accounts, agent, &path, Some(&id), cwd.to_str());
         if !after
-            .map(|after| crate::label_owner::same_read(&path, &before, &after, stamp.as_deref()))
+            .map(|after| {
+                crate::label_owner::same_read(agent, &path, &before, &after, stamp.as_deref())
+            })
             .unwrap_or(false)
         {
             parsed = None;
@@ -1642,6 +1698,46 @@ mod tests {
             Some("alpha request")
         );
         assert_eq!(crate::file_cache::kept(&home), (1, 1));
+    }
+
+    #[test]
+    fn a_listing_forgets_a_pi_or_omp_session_whose_file_it_no_longer_finds() {
+        for agent in [Agent::Pi, Agent::Omp] {
+            let root = tempdir().unwrap();
+            // The walk names these files below the resolved home.
+            let home = hide_platform::fs::identity::canonical(root.path()).unwrap();
+            let checkout = home.join("project");
+            fs::create_dir_all(&checkout).unwrap();
+            let project = hide_project::resolve(&checkout, "local").unwrap();
+            let accounts = Accounts::new(&home);
+            let folder =
+                crate::native_file::default_directory(&accounts, agent, &checkout).unwrap();
+            fs::create_dir_all(&folder).unwrap();
+            let file = |id: &str| {
+                let path = folder.join(format!("{id}.jsonl"));
+                let header = serde_json::json!({"type": "session", "version": 3, "id": id,
+                    "timestamp": "2026-10-03T01:00:00.000Z", "cwd": checkout});
+                let request = serde_json::json!({"type": "message", "id": "a1", "parentId": null,
+                    "timestamp": "2026-10-03T01:00:01.000Z",
+                    "message": {"role": "user", "content": [{"type": "text", "text": id}]}});
+                fs::write(&path, format!("{header}\n{request}\n")).unwrap();
+                path
+            };
+            file("kept");
+            let removed = file("removed");
+            let catalog = SessionCatalog::new(&accounts, "local");
+            assert_eq!(
+                catalog.project_sessions(&project).unwrap().sessions.len(),
+                2
+            );
+            assert_eq!(crate::file_cache::kept(&home), (2, 2), "{agent:?}");
+
+            fs::remove_file(&removed).unwrap();
+            let listed = catalog.project_sessions(&project).unwrap().sessions;
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, "kept");
+            assert_eq!(crate::file_cache::kept(&home), (1, 1), "{agent:?}");
+        }
     }
 
     /// A home with one project, whose Claude and Codex transcripts a test

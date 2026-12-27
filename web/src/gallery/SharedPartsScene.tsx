@@ -31,7 +31,7 @@ import { planFixture } from "./PlanScene";
 import { threadLines, type AcpSessionUpdate } from "../desk";
 import { runCounts } from "../components/conversation/rows";
 import { RunList, RunTrail } from "../components/conversation/run-list";
-import { LiveToolLine } from "../components/conversation/tool-lines";
+import { LiveCall } from "../components/conversation/tool-lines";
 import { WorkingLine } from "../components/desk/working-line";
 import { DeskChat } from "../components/desk/desk-chat";
 import type { DeskItem, DeskTurnLine } from "../desk";
@@ -154,7 +154,7 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
         </Part>
         <Part name="Status marks · StatusMark, MissionNodeMark">
           <State name="An agent's: turn, read turn, working, waiting, done, unread, quiet, asleep, unknown"><span className="flex flex-wrap items-center gap-md text-caption">{([["turn", false], ["turn", true], ["going", false], ["waiting", false], ["done", false], ["unread", false], ["quiet", false], ["asleep", false], ["unknown", false]] as const).map(([mark, read]) => <span key={`${mark}${read ? "-read" : ""}`} className="flex items-center gap-xs"><StatusMark mark={mark} read={read} /><span className="text-muted-foreground">{read ? `${mark} · read` : mark}</span></span>)}</span></State>
-          <State name="A mission node's, on its panel's head and the phone's step list (a map card has none): waiting, working, resting, stopped, done, failed, outside, cancelled, dropped"><span className="flex flex-wrap items-center gap-md text-caption">{([["waiting", null, false], ["working", "working", false], ["working", "waiting", false], ["working", "stopped", false], ["done", null, false], ["done", null, true], ["external", null, false], ["cancelled", null, false], ["dropped", null, false]] as const).map(([look, pace, failed]) => { const word = failed ? "failed" : pace && pace !== "working" ? `working · ${pace}` : look; return <span key={word} className="flex items-center gap-xs"><MissionNodeMark look={look} pace={pace} failed={failed} label={word} hint={false} /><span className="text-muted-foreground">{word}</span></span>; })}</span></State>
+          <State name="A mission node's, on its panel's head (a map card has none): waiting, working, resting, stopped, done, failed, outside, cancelled, dropped"><span className="flex flex-wrap items-center gap-md text-caption">{([["waiting", null, false], ["working", "working", false], ["working", "waiting", false], ["working", "stopped", false], ["done", null, false], ["done", null, true], ["external", null, false], ["cancelled", null, false], ["dropped", null, false]] as const).map(([look, pace, failed]) => { const word = failed ? "failed" : pace && pace !== "working" ? `working · ${pace}` : look; return <span key={word} className="flex items-center gap-xs"><MissionNodeMark look={look} pace={pace} failed={failed} label={word} /><span className="text-muted-foreground">{word}</span></span>; })}</span></State>
         </Part>
         <Part name="Profile badge · AgentMark profile, ProfileBadge">
           <State name="Default and profile tabs"><span className="flex items-center gap-md text-caption"><span className="flex items-center gap-xs"><StatusMark mark="going" /><AgentMark kind="claude" /><span>Claude</span></span><span className="flex items-center gap-xs"><StatusMark mark="going" /><AgentMark kind="claude" profile="work" /><span>Claude</span></span><span className="flex items-center gap-xs"><StatusMark mark="done" /><AgentMark kind="codex" profile="personal" /><span>Fix login redirect</span></span></span></State>
@@ -209,9 +209,9 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="In a sentence"><p className="min-w-0"><MentionChip kind="session" name="record-now" onPress={open} label="record-now 스레드 열기" /> 갤러리 숫자 줄인 거 다크에서도 확인해줘</p></State>
           <State name="Long, narrow"><div className="w-(--size-tab-title-min) min-w-0"><MentionChip kind="project" name="herdr-ide-desk-shared-parts" /></div></State>
         </Part>
-        <Part name="Work trail · WorkingLine, LiveToolLine, RunTrail, RunList (Doop frame fXcC-a1HGH, candidate A)">
-          <State name="Working: the ring, the word and the time at the right, the command inset under it">
-            <div className="flex min-w-0 flex-col gap-xs"><WorkingLine phase="other" since={Date.now() - 42_000} />{WORK_RUNNING ? <LiveToolLine line={WORK_RUNNING} /> : null}</div>
+        <Part name="Work trail · WorkingLine, LiveCall, RunTrail, RunList (Doop frame fXcC-a1HGH, candidate A)">
+          <State name="Working: the ring, the word, the command beside it and the time at the right">
+            <WorkingLine phase="other" since={Date.now() - 42_000} beside={WORK_RUNNING ? <LiveCall line={WORK_RUNNING} /> : null} />
           </State>
           <State name="Finished: one quiet line over the answer"><RunTrail run={WORK_RUN} open={false} onToggle={noop} thoughtMs={18_000} /></State>
           <State name="Opened: one bordered list"><RunTrail run={WORK_RUN} open onToggle={noop} thoughtMs={18_000} /></State>

@@ -515,6 +515,11 @@ pub(crate) struct ThreadLine {
     /// [`ThreadLine::stopped_limit`]. An older Hide reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<crate::model::DeskLimit>,
+    /// What its bots last said, the reply's item and how much it says, and
+    /// every approval that waits ([`Self::stand`]); none in an index from
+    /// before it until the body is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
     /// Its agent's question to the operator still waiting (`hide thread
     /// ask`, PRD Hide Bot 2 B18), the whole card, kept on the line so Needs
     /// You reads it without the body and it lasts across restarts. It is the
@@ -896,6 +901,7 @@ impl ThreadLine {
             last_reply_to_read: None,
             last_reply_at_ms: None,
             last_reply_cut: false,
+            said: None,
             seen: 0,
             run_read: 0,
             bot_told: 0,
@@ -1032,6 +1038,21 @@ impl ThreadLine {
     /// ones too, the oldest first.
     pub(crate) fn waiting_asks(&self) -> impl DoubleEndedIterator<Item = &ThreadAsk> {
         self.earlier_asks.iter().chain(&self.ask)
+    }
+
+    /// Where the conversation stands, as a phone compares it (mission-186):
+    /// what its bots last said and all of theirs that waits for the
+    /// operator's answer, by item, so it moves whenever one says or asks
+    /// something and for nothing else: not the operator's own words, a name
+    /// or a restart. Empty while it is not known.
+    pub(crate) fn stand(&self) -> String {
+        self.said.as_ref().map_or_else(String::new, |said| {
+            let asks: Vec<_> = self
+                .waiting_asks()
+                .map(|ask| ask.item.to_string())
+                .collect();
+            format!("{said}/{}", asks.join(","))
+        })
     }
 
     /// The waiting question on card `item`.
@@ -1423,6 +1444,29 @@ impl ThreadLine {
             })
             .unwrap_or(self.at_ms);
         self.last_at_ms = self.last_at_ms.max(newest);
+        let last_said = items.iter().rev().find_map(|item| match item {
+            DeskItem::Reply { id, text, .. } if !item.holds_only_its_end() => {
+                Some((*id, text.len()))
+            }
+            _ => None,
+        });
+        // With every reply in the archive none was said since; with none at
+        // all the conversation has said nothing yet.
+        if last_said.is_some() || !archived {
+            let (id, length) = last_said.unwrap_or_default();
+            let approvals: Vec<_> = items
+                .iter()
+                .filter_map(|item| match item {
+                    DeskItem::Approval {
+                        id,
+                        state: crate::model::DeskApprovalState::Waiting,
+                        ..
+                    } => Some(id.to_string()),
+                    _ => None,
+                })
+                .collect();
+            self.said = Some(format!("{id}:{length}/{}", approvals.join(",")));
+        }
     }
 
     /// Settles the line's questions with `body` as it was read: those that

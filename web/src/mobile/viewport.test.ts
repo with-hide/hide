@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { followVisualViewport, VIEWPORT_HEIGHT } from "./viewport";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import type { BoxFold } from "../components/desk/thread-asks";
+import { usePhone, type PhoneTab } from "./store";
+import { foldOverBox, followVisualViewport, useOverBoxFold, VIEWPORT_HEIGHT } from "./viewport";
 
 // A browser keeps its page as tall when the keyboard shows and shrinks only the visual viewport; the page takes its height.
 // The visual viewport also shrinks and grows while a list scrolls, as the browser folds its toolbar away and brings it back.
@@ -37,7 +41,11 @@ function pageScrolls(view: Window & { scrolled: number }, to: number) {
   view.dispatchEvent(new Event("scroll"));
 }
 
+const app = vi.hoisted(() => ({ on: false }));
+vi.mock("./appHost", () => ({ appHost: () => app.on }));
+
 afterEach(() => {
+  app.on = false;
   document.body.replaceChildren();
 });
 
@@ -53,6 +61,19 @@ describe("the phone page's height", () => {
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
     resize(viewport, 300);
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
+  });
+
+  // The Android app's visual viewport loses the keyboard twice for a moment, and the iPhone's is told a frame after its web view.
+  it("is the web view's own in the apps, which make that shorter themselves", () => {
+    app.on = true;
+    const viewport = fakeViewport(844);
+    const root = document.createElement("html");
+    const stop = followVisualViewport(fakeView(viewport), root);
+    for (const height of [508, 172, 508]) {
+      resize(viewport, height);
+      expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
+    }
+    stop();
   });
 
   it("keeps the page at its top when the browser moved it before the keyboard's resize", () => {
@@ -122,5 +143,89 @@ describe("the phone page's height", () => {
     const root = document.createElement("html");
     followVisualViewport(fakeView(null), root)();
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
+  });
+});
+
+// What stands over a conversation's box stands folded on the phone, with or without the keyboard, and opens at a press on the screen it
+// was pressed on, until the person goes back to the words.
+describe("what stands over a conversation's box", () => {
+  async function phone() {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const viewport = fakeViewport(800);
+    const stop = followVisualViewport(fakeView(viewport), document.createElement("html"));
+    const box = document.body.appendChild(document.createElement("footer"));
+    box.setAttribute("data-phone-box", "");
+    const reply = box.appendChild(document.createElement("textarea"));
+    const find = document.body.appendChild(document.createElement("input"));
+    let fold!: BoxFold;
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(function Probe() { fold = useOverBoxFold(); return null; })));
+    return {
+      reply, find,
+      folded: () => fold.folded,
+      open: () => act(async () => fold.onUnfold()),
+      again: () => act(async () => foldOverBox()),
+      show: (height: number) => act(async () => resize(viewport, height)),
+      enter: (field: HTMLElement) => act(async () => field.focus()),
+      leave: (field: HTMLElement) => act(async () => field.blur()),
+      tab: (tab: PhoneTab) => act(async () => usePhone.setState({ tab })),
+      end: async () => { await act(async () => root.unmount()); stop(); usePhone.setState({ tab: "agents" }); },
+    };
+  }
+
+  it("stands folded at rest, as the box is entered, as the keyboard changes height and as it goes", async () => {
+    const { reply, folded, show, enter, leave, end } = await phone();
+    expect(folded()).toBe(true);
+    await enter(reply);
+    // The browser's own bar comes back before the keyboard does, then Korean and the taller emoji keyboard, then Android's back key.
+    for (const height of [760, 464, 430, 464, 800]) {
+      await show(height);
+      expect(folded()).toBe(true);
+    }
+    await leave(reply);
+    expect(folded()).toBe(true);
+    await end();
+  });
+
+  it("opens at a press, with or without the keyboard, until the person goes back to the words", async () => {
+    const { reply, folded, open, again, show, enter, leave, end } = await phone();
+    await open();
+    expect(folded()).toBe(false);
+    await again();
+    expect(folded()).toBe(true);
+    await enter(reply);
+    await show(470);
+    await open();
+    expect(folded()).toBe(false);
+    // The keyboard going leaves it as the person left it.
+    await show(800);
+    await leave(reply);
+    expect(folded()).toBe(false);
+    await enter(reply);
+    expect(folded()).toBe(true);
+    await end();
+  });
+
+  it("opens on the screen it was pressed on alone, which stands so when gone back to", async () => {
+    const { folded, open, tab, end } = await phone();
+    await open();
+    await tab("missions");
+    expect(folded()).toBe(true);
+    await tab("agents");
+    expect(folded()).toBe(false);
+    await end();
+  });
+
+  it("stands as it is under the keyboard of another field, such as the find's", async () => {
+    const { reply, find, folded, open, show, enter, end } = await phone();
+    await enter(find);
+    await show(470);
+    expect(folded()).toBe(true);
+    await open();
+    await enter(find);
+    expect(folded()).toBe(false);
+    await enter(reply);
+    expect(folded()).toBe(true);
+    await end();
   });
 });

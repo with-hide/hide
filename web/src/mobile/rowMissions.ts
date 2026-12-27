@@ -1,6 +1,7 @@
-// The missions a gathered list's rows wear, from the computer each row came from: another computer's missions and notice list by
-// its room, from its own frames (`Presence.frames`, `Presence.notices`), so a row's mission ids, its computer's own, find that
-// computer's missions and whether one waits on the operator, never the open computer's; and what a thread's mission does now, in
+// What a gathered list's rows need of the computer each came from (`OtherComputers`), by its room: another computer's missions and
+// notice list, from its own frames (`Presence.frames`, `Presence.notices`), so a row's mission ids, its computer's own, find that
+// computer's missions and whether one waits on the operator, never the open computer's, and its devices and the way a row's Done goes
+// to it; and what a thread's mission does now, in
 // the one line its thread says (`useMissionWords`).
 
 import { createContext, useMemo } from "react";
@@ -8,10 +9,11 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { missionOpen } from "../missions";
 import { missionListed, type Notices } from "../notices";
 import { childMissionLine, childProgress } from "../threadChildWork";
+import type { Presence } from "./presence";
 import type { PhoneMission } from "./protocol";
 import { usePhone } from "./store";
 
-export const OtherRowMissions = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Pick<Notices, "items"> | null }>>>({});
+export const OtherComputers = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Pick<Notices, "items"> | null } & Pick<Presence, "devices" | "finishTurn">>>>({});
 
 /**
  * What a thread's mission (`ids`, its row's) does now, the line's second line while it works (drawing 14-1): `미션 2/5 · 자막 넣는 중`, from the missions

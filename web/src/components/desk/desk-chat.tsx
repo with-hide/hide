@@ -47,22 +47,24 @@ import { useTalkStore } from "../../voice/talk";
 import { ReadingMark, SpeakingTurn } from "./voice-parts";
 import { useVoiceStore, type VoiceSession } from "../../voice/dictation";
 import { RuleLine } from "../conversation/rule-line";
+import { onItsWay, RING_BESIDE, SendingRing, SentChoiceRow, type SentChoice } from "../conversation/sending-ring";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
+import { NewWordsLine } from "../conversation/new-words-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { pickedWords } from "../../ask/ask";
-import { JOINED_ROOM, MESSAGE_COLUMN, MINE_WIDTH, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
+import { JOINED_ROOM, MESSAGE_COLUMN, MINE_BUBBLE, MINE_WIDTH, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import { rowEstimate, type ConversationRow, type Letter, type RowGap, type RunCounts } from "../conversation/rows";
-import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveCall } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
-import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
+import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type DeskBotAsk, type QuestionFold } from "./bot-ask-card";
 import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
 import { cardWaitsFor, cardWords, lostWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
@@ -327,9 +329,6 @@ export function SentFileList({ files: sent, device, reads, small, size, more, me
 }
 
 /** The operator's message in the small ask window (Doop 리디자인 ②, AskMine): a quiet bubble whose corner points at who said it. */
-/** The operator's bubble in a bot's conversation (Doop 16, `MineBubble`): the card's fill, the round corners, the words' own size. */
-const MINE_BUBBLE = "rounded-xl bg-card px-[calc(var(--spacing-md)+var(--spacing-xxs))] py-[calc(var(--spacing-sm)+var(--size-hairline))]";
-
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
 /**
@@ -413,7 +412,7 @@ export function SpokenMark() {
  */
 export const DeskUserMessage = memo(UserMessage);
 
-function UserMessage({ text, mentions, attachments = [], mine = false, spoken = false, queued, onMention, menu, onFind, found = null, picked = null }: {
+function UserMessage({ text, mentions, attachments = [], mine = false, spoken = false, sending, queued, onMention, menu, onFind, found = null, picked = null }: {
   text: string;
   /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
@@ -422,6 +421,8 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   mine?: boolean;
   /** Spoken in talk mode: `🎤 말로` heads its words (`SpokenMark`). */
   spoken?: boolean;
+  /** Drawn by this screen before the computer's page holds it: true until the computer took it, or what the person can do with one that waits for them. */
+  sending?: boolean | SentChoice;
   /**
    * A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요`, `지금 전달`
    * where the running turn takes it (`first`, the one ↵ in the empty box gives) and `취소`, or `전달하는 중` on its way.
@@ -438,7 +439,8 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   picked?: string | null;
 }) {
   const { t } = useInterfaceTranslation();
-  const inWindow = useContext(ChatSize) === "window";
+  const chat = useContext(ChatSize);
+  const inWindow = chat === "window";
   const { quote, words } = splitQuote(text);
   const said = (
     <>
@@ -451,7 +453,7 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
     <div className="min-w-0 whitespace-pre-wrap break-keep text-foreground" data-desk-user-words="true">{said}</div>
   ) : (
     <div className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", mine && MINE_BUBBLE)} data-desk-user-words={mine ? "mine" : "true"}>
-      <FoldedWords found={found !== null}>{said}</FoldedWords>
+      <FoldedWords found={found !== null} touch={chat === "phone"}>{said}</FoldedWords>
     </div>
   );
   if (inWindow) {
@@ -465,10 +467,12 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   }
   return (
     <div className={cn("flex min-w-0 flex-col gap-xs", mine && cn("items-end", MINE_WIDTH))} data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
-      <div className={cn(MESSAGE_COLUMN, "gap-xs", mine && "max-w-full items-end", queued && "opacity-(--opacity-secondary)")}>
+      <div className={cn(MESSAGE_COLUMN, "gap-xs", mine && "max-w-full items-end", sending !== undefined && "relative", queued && "opacity-(--opacity-secondary)")}>
+        {sending === undefined ? null : <SendingRing on={onItsWay(sending)} className={RING_BESIDE} />}
         {body && menu ? <PostMenu post={menu.post} menu={menu.actions}>{body}</PostMenu> : body}
         <SentFiles attachments={attachments} menu={menu} />
       </div>
+      {typeof sending === "object" ? <SentChoiceRow choice={sending} /> : null}
       {queued ? (
         <p className="flex items-center gap-sm text-caption text-muted-foreground">
           {queued.failure ? null : <StatusMark mark="quiet" read />}
@@ -938,6 +942,8 @@ export type DeskChatActions = DeskJobCardActions & {
   questionFold?: QuestionFold;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
+  /** The phone's `직접 답하기` on a question card: the box answers it with its next message; the desktop's card has a field of its own. */
+  onAskWrite?: (card: DeskBotAsk) => void;
   /** Absent where a notice's answer is the desktop's (the phone): the notice says what happened and offers nothing. */
   onNoticeAction?: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
@@ -1213,8 +1219,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
       // operator 2026-12-11).
       return context.working ? (
         <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} />
-          {row.live ? <LiveToolLine line={row.live} /> : null}
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} beside={row.live ? <LiveCall line={row.live} /> : null} />
         </div>
       ) : null;
     default:
@@ -1302,7 +1307,7 @@ function deskRowEstimate(row: DeskRow, headed: boolean, lined: boolean): number 
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  * With `opens` only the rows near the viewport are drawn, by a session's conversation's own rule (`useDrawnRows`).
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, asked = NO_ASKED, size = "desktop", named, days = false, lines, hold, opens, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, asked = NO_ASKED, size = "desktop", named, sending, days = false, newWords = null, lines, hold, opens, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1312,8 +1317,12 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   size?: DeskChatSize;
   /** What the small ask window's messages with no picture were about, by item. */
   named?: ReadonlyMap<number, string>;
+  /** The items this screen drew itself, before the computer's page holds them, by whether each is still on its way or waits for the person (`sentWords.ts` on the phone). */
+  sending?: ReadonlyMap<number, boolean | SentChoice>;
   /** Each day's line stands over its first message (a bot's lasting conversation). */
   days?: boolean;
+  /** The first item that came since the person last had the conversation in sight (the phone), over which `여기부터 새 말` stands. */
+  newWords?: number | null;
   /** What stands under messages: the lines of the threads started from them (contract B5). */
   lines?: MessageLines;
   /**
@@ -1388,8 +1397,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const footed = working !== null;
   const inWindow = size === "window";
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
-  // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
-  const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
+  // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers. One left to the agent names nothing.
+  const choice = (id: string | null, of: "models" | "efforts") => id === null ? null : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
   // A reply's quote pressed, or an item gone to from outside (`goTo`): the row drawing it comes to the middle and
   // lights once (B14), by its key (`deskItemRow`), since a card the bot asked with inside its answer is one of the
   // answer's rows.
@@ -1636,7 +1645,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   /** The message a row belongs to, as a hold opens it: mine, or the answer the row came in; none for a line between messages. */
   const heldPost = (row: DeskRow): QuotedPost | null => {
     if (!hold) return null;
-    if (row.kind === "item" && row.item.kind === "user") return { item: row.item.id, who: toldBy(row.item.author), at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions };
+    if (row.kind === "item" && row.item.kind === "user") return sending?.has(row.item.id) ? null : { item: row.item.id, who: toldBy(row.item.author), at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions };
     const turn = row.kind === "item" ? row.turn : row.kind === "segment" ? row.segment.source.key : undefined;
     return (turn === undefined ? undefined : replies.get(turn)) ?? null;
   };
@@ -1659,16 +1668,18 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         const head = runs.heads.get(item.id);
         if (head) return <RunHeadLine head={head} size={size === "phone" ? "phone" : "desktop"} />;
         const menu = posts ? { post: { item: item.id, who: toldBy(item.author), at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={lostAnswers.get(item.id) ?? item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} spoken={item.spoken === true} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
+        return <DeskUserMessage text={lostAnswers.get(item.id) ?? item.text} mentions={item.mentions} attachments={item.attachments} mine={mineHere(item.author)} spoken={item.spoken === true} sending={sending?.get(item.id)} onMention={actions.onMention} menu={menu} onFind={quotePress(item.text)} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }
-      case "model":
+      case "model": {
         // A line between messages that changes no state: the model changed (B8, B9).
+        const chosen = [choice(item.model, "models"), choice(item.effort, "efforts")].filter(Boolean).join(" · ");
         return (
           <RuleLine align="center" className="px-lg py-sm" data-desk-item="model">
             <SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-            <span className="truncate">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</span>
+            <span className="truncate">{chosen ? t("desk.model", { choice: chosen }) : t("desk.modelUnnamed")}</span>
           </RuleLine>
         );
+      }
       case "topic":
         // `새 주제로 시작` (mission-163): the one boundary the core reads too, so what stands under it is the new topic's.
         return <TopicLine />;
@@ -1726,7 +1737,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         if (asked.has(item.id) && !item.answer && !item.replaced && !questionFolded(item, actions.questionFold)) {
           return <div className={cn("py-xs", alone && "px-lg")}><BotAskOver question={item.lost ? lostWords(placeOf(item.bot), t, i18n.language).question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
         }
-        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} onWrite={actions.onAskWrite ? () => actions.onAskWrite!(item) : undefined} size={size === "phone" ? "touch" : "compact"} />;
         return alone ? <div className="px-lg py-sm">{card}</div> : card;
       }
       case "job":
@@ -1765,6 +1776,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   }
   if (earlier) top.push(<li key="~earlier" className="flex justify-center py-sm">{earlier}</li>);
   const rows: ChatRow[] = [];
+  // Over the item's row; one a finished reply folds into its line has none, and the reply's own first row follows it.
+  const newKey = newWords === null ? null : deskItemRow(built.rows, newWords);
+  const newAt = newWords === null ? -1 : built.rows.findIndex((row) => (newKey === null ? Number(row.key) > newWords : row.key === newKey));
   const push = (key: string, estimate: number, draw: ChatRow["draw"], aliases?: readonly string[]) => rows.push({ key, estimate, draw, aliases });
   built.rows.forEach((row, index) => {
     const by = writers[index]!;
@@ -1772,6 +1786,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     const { grouped, ends, at, head, timed } = groups[index]!;
     // One key through a turn's end (`drawnKey`), so the line being read is never drawn again; its place and a quote find it by its own.
     const key = drawnKey(row, handed);
+    if (index === newAt) push("~new-words", 48, (place) => <li {...place} key="~new-words"><NewWordsLine /></li>);
     if (day !== null) push(`~day-${key}`, 32, (place) => <li {...place} key={`~day-${key}`}><DayCaption at={day} className="px-lg" /></li>);
     push(key, deskRowEstimate(row, by !== null && !grouped, under[index] !== null), (place) => {
       const folded = row.kind === "item" && row.item.kind === "ask" && questionFolded(row.item, actions.questionFold);

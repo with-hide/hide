@@ -19,10 +19,10 @@ use hide_platform::process::GuardedSpawnError;
 use hide_platform::process::{
     CaptureFailureKind, FOREIGN_PANE_IDENTITY, GroupEnd, MAX_CAPTURE_BYTES, OWNER_LAUNCH_KEYS,
     OwnedChild, OwnerWatch, RUN_OUTPUT_CAP, RunFailure, argv_of, boot_id, cpu_time, cwd_of,
-    descendants, descends_from, detach, group_members, image_of, is_alive,
+    descendants, descends_from, detach, front_of, group_members, image_of, is_alive,
     is_foreign_pane_identity, kill_tree, lineage, measure_tree, name_of, observed_cwd_of,
     parent_of, restrict_to_login_environment, run_to_end, run_to_end_tied, running,
-    set_output_aside, start_time, terminate, terminate_group,
+    set_output_aside, start_time, started_at, terminate, terminate_group,
 };
 
 const ROLE: &str = "HIDE_PLATFORM_PROC_ROLE";
@@ -2606,6 +2606,40 @@ fn ending_a_job_whose_leader_has_ended_finds_it_gone() {
     drop(child);
 }
 
+/// An agent asked to quit with its own key can be anywhere in its exit when
+/// its job is told to end: no such point is a failure to end it. macOS answers
+/// the group's signal there as it answers one that is not allowed
+/// (with-hide/hide#4519).
+#[cfg(unix)]
+#[test]
+fn ending_a_job_on_its_way_out_is_no_failure() {
+    let _serial = serial();
+    // The leader is the last to hold a terminal whose output nobody reads: on
+    // macOS its exit waits there a moment before it gives the output up.
+    let terminal = line_input::terminal();
+    let mut output = terminal.slave;
+    output.write_all(b"unread").unwrap();
+    let mut leader = OwnedChild::spawn(role_command("sleep").stderr(output)).unwrap();
+    ready_number(leader.take_stdout().unwrap());
+
+    terminate(leader.id()).unwrap();
+
+    let asked = Instant::now();
+    loop {
+        // Read before the end is asked, so the last one meets a leader that
+        // has ended and is not collected yet.
+        let exiting = is_alive(leader.id());
+        if let Err(error) = terminate_group(leader.id()) {
+            panic!("refused, the leader still exiting = {exiting}: {error}");
+        }
+        if !exiting {
+            break;
+        }
+        assert!(asked.elapsed() < HANG_LIMIT, "the leader never ended");
+        thread::yield_now();
+    }
+}
+
 #[test]
 fn liveness_is_what_the_system_says() {
     let _serial = serial();
@@ -3199,6 +3233,86 @@ fn a_consoles_foreground_is_the_program_its_shell_runs_or_the_shell() {
     );
 }
 
+/// The program in front of a pane's terminal and the clock it started on:
+/// what says whose pane it is for an agent that runs its conversations
+/// outside every pane (`hide_host::shared_process`).
+#[cfg(unix)]
+#[test]
+#[allow(clippy::disallowed_methods)] // a poll between observations of a state, bounded by a deadline: the kernel tells nobody when a program comes to the front
+fn the_program_in_front_of_a_terminal_and_its_start_are_the_kernels_word() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+    let _serial = serial();
+    let (mut master, mut slave) = (-1, -1);
+    let none = std::ptr::null_mut();
+    // SAFETY: both outputs are writable and the optional arguments are null.
+    assert_eq!(
+        unsafe { libc::openpty(&mut master, &mut slave, none, none.cast(), none.cast()) },
+        0
+    );
+    // SAFETY: `openpty` just answered both, owned by nobody else.
+    let (_master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let before = std::time::SystemTime::now();
+    // A shell with job control puts what it runs in front of the terminal.
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "set -m; sleep 30"])
+        .stdin(slave.try_clone().unwrap())
+        .stdout(slave.try_clone().unwrap())
+        .stderr(slave.try_clone().unwrap());
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut shell = command.spawn().unwrap();
+    let until = Instant::now() + HANG_LIMIT;
+    let front = loop {
+        let front = front_of(shell.id()).unwrap();
+        if front != shell.id() && name_of(front).is_ok_and(|name| name == "sleep") {
+            break front;
+        }
+        assert!(
+            Instant::now() < until,
+            "the shell's program never came to the front"
+        );
+        thread::sleep(Duration::from_millis(20)); // wait-ok: the kernel tells nobody when a program comes to the front
+    };
+    assert!(descends_from(front, shell.id()));
+    // Linux counts a start in hundredths of a second.
+    let slack = Duration::from_millis(50);
+    let started = started_at(front).unwrap();
+    assert!(started + slack >= before && started <= std::time::SystemTime::now() + slack);
+    assert!(started_at(shell.id()).unwrap() <= started + slack);
+    terminate_group(front).unwrap();
+    let _ = shell.kill();
+    shell.wait().unwrap();
+    assert_eq!(
+        front_of(shell.id()).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
+
+/// On Windows the program the shell runs stands in front, and its start reads
+/// on the clock.
+#[cfg(windows)]
+#[test]
+fn a_consoles_front_program_has_a_start_on_the_clock() {
+    let _serial = serial();
+    let before = std::time::SystemTime::now();
+    let (mut shell, program) = owned_tree();
+    assert_eq!(front_of(shell.id()).unwrap(), program);
+    let slack = Duration::from_millis(50);
+    let started = started_at(program).unwrap();
+    assert!(started + slack >= before && started <= std::time::SystemTime::now() + slack);
+    shell.kill_tree().unwrap();
+    shell.wait().unwrap();
+}
+
 #[test]
 fn a_helper_that_left_the_group_is_still_ended_with_its_owner() {
     let _serial = serial();
@@ -3688,12 +3802,12 @@ mod line_input {
     };
 
     /// The terminal side a session reads from; its master stays open with it.
-    struct Terminal {
+    pub(super) struct Terminal {
         _master: File,
-        slave: File,
+        pub(super) slave: File,
     }
 
-    fn terminal() -> Terminal {
+    pub(super) fn terminal() -> Terminal {
         // SAFETY: plain calls on descriptors this test owns; `ptsname`'s
         // buffer is read before anything else in the process could call it.
         unsafe {

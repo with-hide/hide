@@ -56,14 +56,14 @@ Its popover groups the feature table into basics, session reading and multi-agen
 | `guidance` | Hide's hook or extension prints the session guidance | yes | yes | yes | no | yes |
 | `letters` | its prompt dialect declaration (a new prompt's letters; while the agent works, `tool_letters` names the dialect whose tool event hands them over: Pi, omp, Grok and Antigravity; a kind with this path is belled only at rest) | yes | yes | yes | no | yes |
 | `memory` | its Memory dialect declaration | yes | yes | yes | no | yes |
-| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | no | no | yes (at rest) | no |
+| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) |
 | `start` | its launch declaration | yes | yes | yes | yes | yes |
 | `sleep` | its Sleep declaration | yes | yes | yes | yes | yes |
 | `fork` | its Fork declaration | yes | yes | yes | yes | yes |
 | `titles` | its conversation declaration enables generated labels | yes | yes | yes | yes | yes |
 
 Claude Code, Codex, Grok, Pi, omp and Antigravity are the agents whose session files Hide reads for these features, so only they get a per-agent session count, and the count is per machine and only of the sessions running now: one number of open panes holding an awake agent, never an accumulation of warnings.
-`hide-core/src/runtime/tests/agent_features.rs` ties each flag to the gate in the core that decides it (`runtime_of`, `sleeps_kind`, `ForkableAgent`, `AGENT_KINDS`, `conversation_agent_kind`), so a flag cannot say yes where the core says no, and holds each row's kind name to the kind the engine reports its panes as.
+`hide-core/src/runtime/tests/agent_features.rs` ties each flag to the gate in the core that decides it (`runtime_of`, `sleeps_kind`, `forkable`, `AGENT_KINDS`, `conversation_agent_kind`), so a flag cannot say yes where the core says no, and holds each row's kind name to the kind the engine reports its panes as.
 
 An agent is a row only when its documentation confirms where it reads skills and the name of the program it installs.
 The other sixteen agents earlier builds supported are no longer rows (see Retired agents below).

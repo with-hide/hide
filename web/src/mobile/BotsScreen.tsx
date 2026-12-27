@@ -12,6 +12,7 @@ import { mentionWords } from "../desk";
 import { useContext, useMemo } from "react";
 import { useElapsed } from "../components/elapsed";
 import { QUIET_LINE_TONE } from "../agentRow";
+import { motionKey } from "../components/list-motion";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { BotTileBody, botTileClass } from "../components/sidebar-bots";
@@ -26,7 +27,7 @@ import { threadRowName, threadWorkWords } from "../deskThreads";
 import { BotFace, ThreadBotFace } from "./BotFace";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag, MissionRowChip } from "./parts";
-import { OtherRowMissions } from "./rowMissions";
+import { OtherComputers } from "./rowMissions";
 import { missionListed } from "../notices";
 import { botLink } from "./hosts";
 import type { Presence } from "./presence";
@@ -116,7 +117,7 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
   const { t } = useInterfaceTranslation();
   const since = useElapsed(ask.since_unix_ms);
   return (
-    <li className="relative" data-phone-bot-ask={ask.id} data-phone-bot-ask-rest={rest ? "true" : undefined}>
+    <li className="relative" data-motion-key={motionKey("thread", room ?? "", ask.thread)} data-phone-bot-ask={ask.id} data-phone-bot-ask-rest={rest ? "true" : undefined}>
       <RowOverlayButton aria-label={`${ask.title} · ${askBotLine(ask, bot, t)}${computer ? `, ${computer}` : ""}`} hover={false} onClick={onOpen} />
       {/* The desktop's line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
           title and time, what it asks, and in the gathered view the computer's letters; no line names the bot, whose face says it. */}
@@ -139,12 +140,12 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
 
 /**
  * The missions a thread's row stands for, each with whether it waits on the operator, from the computer the row came from: the open
- * computer's frames, or in the gathered view another computer's (`room`, `OtherRowMissions`), whose mission ids are its own.
+ * computer's frames, or in the gathered view another computer's (`room`, `OtherComputers`), whose mission ids are its own.
  */
 function useRowMissions(ids: readonly string[] | undefined, room: string | undefined): { mission: PhoneMission; turn: boolean }[] {
   const own = usePhone((s) => s.missions);
   const ownNotices = usePhone((s) => s.notices);
-  const other = useContext(OtherRowMissions)[room ?? ""];
+  const other = useContext(OtherComputers)[room ?? ""];
   const missions = room ? other?.missions ?? null : own;
   const notices = room ? other?.notices ?? null : ownNotices;
   return useMemo(() => (ids ?? []).flatMap((id) => {
@@ -177,7 +178,7 @@ export function BotReadRow({ row, bot, work = false, computer, room, onMission, 
   const reply = work ? null : threadLine(row, t);
   const title = threadRowName(row);
   return (
-    <li className="relative" {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
+    <li className="relative" data-motion-key={motionKey("thread", room ?? "", row.number)} {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
       <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} onClick={onOpen} />
       <div className="pointer-events-none relative flex">
         <SessionRowBody

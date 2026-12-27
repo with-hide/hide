@@ -333,7 +333,7 @@ impl UsageDriver {
                         SourceRead::new(
                             row.engine_kind,
                             source,
-                            paths.root(source),
+                            limits::root(&paths, source),
                             None,
                             Arc::clone(&node),
                             cancel.clone(),
@@ -368,15 +368,11 @@ impl UsageDriver {
         {
             let Some(row) = hide_agent_adapter::ADAPTERS
                 .iter()
-                .find(|row| row.engine_kind == profile.agent)
+                .find(|row| row.engine_kind == profile.agent && row.keeps_profile_accounts())
             else {
                 continue;
             };
             for source in row.usage.limit_sources() {
-                // agy keeps no account apart.
-                if source == LimitSource::AntigravityUsage {
-                    continue;
-                }
                 wanted
                     .entry((row.engine_kind, source, profile.account.clone()))
                     .or_insert(profile);
@@ -394,7 +390,7 @@ impl UsageDriver {
             let read = SourceRead::new(
                 key.0,
                 key.1,
-                self.paths.root(key.1),
+                limits::root(&self.paths, key.1),
                 Some(profile.id.clone()),
                 Arc::clone(&self.node),
                 self.cancel.clone(),
@@ -495,19 +491,6 @@ impl Drop for UsageDriver {
     }
 }
 
-impl UsagePaths {
-    /// The folder a read of `source` runs in: Claude's working folder, or
-    /// the default Codex home.
-    fn root(&self, source: LimitSource) -> Option<PathBuf> {
-        match source {
-            LimitSource::ClaudeUsage => self.claude_cwd.clone(),
-            LimitSource::CodexUsage => self.codex_home.clone(),
-            // agy's `/usage` reads no workspace; it runs in Hide's own
-            // folder as Claude's does.
-            LimitSource::AntigravityUsage => self.claude_cwd.clone(),
-        }
-    }
-}
 fn merge(current: Cell<LimitReading>, next: Cell<LimitReading>) -> Cell<LimitReading> {
     match (current, next) {
         (

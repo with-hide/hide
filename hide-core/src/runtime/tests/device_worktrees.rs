@@ -437,8 +437,19 @@ fn a_device_worktree_for_a_branch_that_exists_there_is_refused_by_its_helper() {
     dispatch(
         &shared,
         "create_worktree",
-        serde_json::json!({"device_id": DEVICE, "repository_root": repo.root, "branch": "parked"}),
+        serde_json::json!({"device_id": DEVICE, "repository_root": repo.root, "branch": "parked",
+            "agent_kind": "claude", "model": "opus", "effort": "high"}),
     );
+    {
+        // The choice is the launch's from the ask on, whatever becomes of the branch.
+        let runtime = shared.lock().unwrap();
+        let id = runtime.snapshot.task_operation.as_ref().unwrap().id;
+        let launch = runtime.task_agent_choice(id);
+        assert_eq!(
+            (launch.model.as_deref(), launch.effort.as_deref()),
+            (Some("opus"), Some("high"))
+        );
+    }
     wait(&shared, "the create to settle", |runtime| {
         runtime
             .snapshot
@@ -1120,6 +1131,34 @@ fn the_remove_command_refuses_what_the_dialog_refuses_and_closes_nothing() {
 
     set_row(&|row| {
         row.agent_line.agents.clear();
+        row.unavailable_reason =
+            Some("git status: warning: planted\nfatal: planted refusal\nhint: more".to_owned());
+        row.deletion_gate = crate::worktrees::deletion_gate(row, false, 0);
+    });
+    let (code, detail) = refused(removal(&repo.linked));
+    assert_eq!(code, "worktree_remove_needs_force");
+    assert_eq!(
+        detail.as_deref(),
+        Some("a status Git could not read: fatal: planted refusal")
+    );
+    // The refusal had the device read again; its answer replaces the row.
+    let reread = || {
+        wait(&shared, "the refusal's own read to land", |runtime| {
+            runtime.device_worktrees[DEVICE].in_flight.is_none()
+        });
+    };
+    reread();
+
+    set_row(&|row| {
+        row.ignored_scan_unavailable = Some("planted scan refusal".to_owned());
+        row.deletion_gate = crate::worktrees::deletion_gate(row, false, 0);
+    });
+    let (code, detail) = refused(removal(&repo.linked));
+    assert_eq!(code, "worktree_remove_blocked");
+    assert!(detail.unwrap().contains("planted scan refusal"));
+    reread();
+
+    set_row(&|row| {
         row.deletion_gate.blocked = Some(crate::model::WorktreeDeletionBlock::Main);
     });
     assert_eq!(

@@ -41,13 +41,14 @@ Grok's version 7 also starts one helper per `UserPromptSubmit`, which sends the 
 A root `Stop` with a session and `stopHookActive: false` adds one letter pull at the `turn_end` point, and one confirmation only when it printed letters.
 Both events share the helper's total 2.5 second budget, including a 400 ms confirmation reserve; the subagent count runs after the Stop intake, so a stalled intake can delay that count by up to 2.5 seconds.
 A repeated Stop with `stopHookActive: true` makes no pull and still updates the count.
-The core saves only changed bell claims or handover counts; repeated observation of the same bell turn adds no claim write.
+The core saves only changed handover counts; a prompt it hands nothing changes no letter.
 agy's `PreInvocation` hook already runs per model call; a call after the prompt's first adds the same `hide inbox` call inside the prompt hook's 1.65 second budget.
 On Windows, agy's command starts one Windows PowerShell process between its existing `cmd` shell and the helper, at each selected hook event, to carry the command through agy's quote escaping ([agent-hooks.md](../agent-hooks.md#antigravity-hides-hook-block)).
 This shell runs only for that event; it adds no resident worker, timer, retained state, pending queue or notification, and leaves the helper's input and deadlines unchanged.
 agy owns the command's existing eight-second timeout; this wrapper adds no separate descendant-cancellation guarantee.
 Measure its cold call and warmed caller-side p50, p95 and maximum against a cmd command that actually runs the same helper, reporting the old escaped command's skipped helper separately rather than counting that skipped work as a working baseline.
 Claude Code and Codex start no tool-letter helper: their letters are typed by the doorbell, on its own thread, as at rest.
+The guard hook that already runs at each of their tool calls, and their `Stop` hook, read the pane's small record once more to see whether the turn's prompt is still owed its letters, as Grok's and agy's hooks do before the pull they make there anyway, and ask the core only then; a prompt whose hook brought its letters adds the same one read, and only a prompt that is owed or was takes the records' lock, which for Grok, whose prompt hook brings none, is every prompt, after the report that takes it already ([delivery.md](../delivery/letters-while-working.md#a-letter-its-prompt-hook-did-not-bring)).
 Nothing here keeps state, runs a timer or publishes; the retained data is the throttled delivery diagnostic.
 
 Measure it at the command boundary as the opener guard is measured: the helper's `letters` operation with its JSON on stdin, and the hook with each agent's documented tool payload, against a real daemon that holds no letter for the pane, wall time per call from the caller's side with the first calls discarded as warm-up, p50 and p95, the load average before and after; that is the cost per tool call, since every call asks.

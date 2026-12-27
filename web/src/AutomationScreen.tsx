@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { agentProductName } from "./agentAdapters";
+import { defaultModel, modelLabel, type AgentKind } from "./agentPicker";
 import { callAutomations } from "./automationCall";
 import { AUTOMATION_EXAMPLE_KEYS, AUTOMATION_EXAMPLES, shownOwnFolder, type AutomationExample } from "./automationDraft";
 import { AutomationForm, EXAMPLE_WORDS } from "./AutomationForm";
@@ -20,6 +21,7 @@ import { deskAgentText } from "./AutomationBotFields";
 import { deskOn } from "./desk";
 import { LookChip } from "./components/linked-view";
 import { EmptyWelcome } from "./components/empty-welcome";
+import { useStartCatalog } from "./components/agent-picker";
 import { AutomationRemoveDialog } from "./components/automation-remove-dialog";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -34,7 +36,7 @@ import { agentProps } from "./PaneGrid";
 import { PaneView } from "./PaneView";
 import { ViewAreas } from "./ViewAreas";
 import { workspaceViewOf } from "./workspace";
-import { catalogWorkspaces, type Automation, type AutomationMethod, type AutomationRecord, type AutomationRun, type AutomationSpend, type AutomationsSection, type PaneRow, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, localDeviceId, type Automation, type AutomationMethod, type AutomationRecord, type AutomationRun, type AutomationSpend, type AutomationsSection, type PaneRow, type SnapshotRest } from "./snapshot";
 import { focusedPaneOf, useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -520,7 +522,11 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
   const folder = automation.folder;
   const runner = useRunner(automation);
   const canOpenFolder = folder !== undefined && hostBridge() !== null && actions.onCoreMachine();
-  const agent = [agentProductName(automation.agent.kind), automation.agent.model ?? t("desk.bar.default"), automation.agent.effort].filter(Boolean).join(" · ");
+  // The model by its list's name, the default by what it runs now; one the list does not say is left out.
+  const machine = useShellStore((s) => localDeviceId(s.rest));
+  const catalog = useStartCatalog(automation.agent.kind as AgentKind, { device_id: machine, id: "" }, automation.agent.profile ?? undefined);
+  const model = automation.agent.model ? modelLabel(catalog, automation.agent.model) : defaultModel(catalog);
+  const agent = [agentProductName(automation.agent.kind), model, automation.agent.effort].filter(Boolean).join(" · ");
   const runCount = automation.records.filter((record) => record.kind === "run").length;
   // Its own folder reads `~/hide/automations/<이름>-<id>` as the form named it, so the name at its end is not cut (B5).
   const ownRoot = useShellStore((s) => s.automations?.own_folder_root);

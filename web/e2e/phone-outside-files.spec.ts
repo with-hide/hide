@@ -19,6 +19,7 @@ import { startHided, type Daemon } from "./hided-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startLoopbackRelay, type LoopbackRelay } from "./loopback-relay";
 import { pairPhone, phoneRow } from "./phone-pair";
+import { openLooks } from "./phone-head";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: pairing a phone and a native agent start precede three opens and four reads.
 test.use({ actionTimeout: 15_000 });
@@ -108,7 +109,7 @@ test("a file outside every project that the agent opened reads on the phone afte
     fs.symlinkSync(path.join(scratch, "secret"), path.join(scratch, "linked"), "junction");
 
     await (await phoneRow(phone, pane)).tap();
-    await phone.locator('[data-phone-view="looks"]').tap();
+    await openLooks(phone);
     await expect(phone.locator("[data-phone-look]")).toHaveCount(4);
     await onPhone(phone, "report.txt", () => expect(phone.locator('[data-phone-look-state="text"]')).toContainText("written after the window closed"));
     await onPhone(phone, "gone.txt", () => expect(phone.locator('[data-phone-look-state="not_found"]')).toBeVisible());
@@ -154,7 +155,7 @@ test("with no Hide window open, what the agent opens comes onto the phone as it 
       expect(opened.status, opened.out).toBe(0);
     };
     await open("file", "open", path.join(project, "plan.txt"));
-    await phone.locator('[data-phone-view="looks"]').tap();
+    await openLooks(phone);
     await expect(phone.locator("[data-phone-look]")).toHaveCount(1);
     // The list is on the phone's screen, and each open comes onto it.
     await open("browser", "open", path.join(project, "page.html"));

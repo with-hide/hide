@@ -1,6 +1,7 @@
 import { Loader2Icon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { drawsCopy } from "./keptTalk";
 import { outOfReach, quietRetry, usePhone } from "./store";
 
 /** Why the computer is out of reach: the relay is busy, it is being reached again, or by now it has Hide off or sleeps (`link.ts`). */
@@ -43,11 +44,11 @@ export function ListConnectionLine({ waiting }: { waiting?: boolean }) {
 
 /**
  * The dot beside a screen's title while its computer is being reached and nothing needs saying yet: the one sign of a loss that ends by
- * itself, which moves nothing under it. `on` is for a head that speaks for more than the open computer.
+ * itself, which moves nothing under it; over a conversation's kept copy it stands until the computer has said its own (`drawsCopy`). `on` is for a head that speaks for more than the open computer.
  */
 export function LinkDot({ on }: { on?: boolean }) {
   const { t } = useInterfaceTranslation();
-  const retrying = usePhone(quietRetry);
+  const retrying = usePhone((s) => quietRetry(s) || (s.connected && drawsCopy(s)));
   if (!(on ?? retrying)) return null;
   return <span role="img" aria-label={t("mobile.relay.connecting")} className="size-(--size-status-mark) shrink-0 rounded-full bg-muted-foreground motion-safe:animate-working-pulse" data-phone-link-dot="true" />;
 }

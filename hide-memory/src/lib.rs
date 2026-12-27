@@ -40,7 +40,7 @@ pub use store::{
     InputFailure, MemoryDetail, MemoryError, MemoryItem, MemoryLifecycle, MemorySource,
     MemoryStore, PendingCard, PreviousRevision, ProjectMemoryState, Promotion, PromotionState,
     PromotionSuggestion, ReceiptRecord, RetrievalQuery, SessionCursorRecord, SessionSourceRecord,
-    StoreMode, branch_name, card_name, card_owner, owned_card_name, parse_card_name,
+    StoreMode, branch_name, card_name, card_owner, escape_markup, owned_card_name, parse_card_name,
     parse_owned_card_name, repository_path, words_digest,
 };
 /// The bounds an analysis answer's repeats and merges are held to (PRD
@@ -50,9 +50,10 @@ pub mod store_limits {
     pub use crate::store::repeats_limits::{LINE_CHARS, MEANING_CHARS, REPEATS_PER_ANSWER};
 }
 pub use store::{
-    Aging, AgingReport, CHANGE_LIMIT, CardChange, CardMiss, ChangeKind, Merge, Miss, RECHECK_LIMIT,
-    RepeatRequest, RepeatScope, RepeatSource, Requester, SourceRef, SourceVerdicts, SourcesOutcome,
-    instruction_line,
+    Aging, AgingReport, CHANGE_LIMIT, CardChange, CardMiss, ChangeKind, Merge, Miss,
+    QUOTE_LIMIT_CHARS, RECHECK_LIMIT, RepeatRequest, RepeatScope, RepeatSource, Requester,
+    SourceRef, SourceVerdicts, SourceWords, SourcesOutcome, UnquotedSession, UnquotedSource,
+    instruction_line, quote,
 };
 pub use verify::{
     Correction, DOCUMENT_EXCERPT_BYTES, DOCUMENT_LIMIT, EXCERPT_SOURCE_BYTES, Excerpt,
@@ -70,6 +71,16 @@ pub const DATABASE_FILE: &str = "project-memory.sqlite3";
 /// folder; the core alone opens it, and a hook asks the core ([`hook`]).
 pub fn database_path(state_dir: &std::path::Path) -> std::path::PathBuf {
     state_dir.join(DATABASE_FILE)
+}
+
+/// Whether the Project at `root` is one of Hide's own folders, in the state
+/// folder that holds the store at `database`: a bot's, or the one its threads
+/// work in. The operator's turns and an automation's prompts run through the
+/// same program there, so nothing in it is known to be the operator asking.
+pub fn own_folder(database: &std::path::Path, root: &std::path::Path) -> bool {
+    database
+        .parent()
+        .is_some_and(|state| hide_platform::fs::identity::below(root, state).is_some())
 }
 
 pub const ACTIVE_MEMORY_LIMIT: usize = 10_000;
@@ -101,6 +112,9 @@ pub const HOOK_INPUT_LIMIT_BYTES: usize = 256 * 1024;
 pub const HOOK_CANDIDATE_LIMIT: usize = 60;
 /// Index lines a session start gets (D-04).
 pub const INDEX_LINE_LIMIT: usize = 20;
+/// How many of them say what the operator keeps asking for: on two past two-week
+/// spans of one Project, eight held as much of what was asked again as twenty.
+pub const INDEX_ASKED_LIMIT: usize = 8;
 /// Lines `hide memory search` answers with (B15).
 pub const SEARCH_RESULT_LIMIT: usize = 10;
 /// Cards one analysis compares new text against (D-13).

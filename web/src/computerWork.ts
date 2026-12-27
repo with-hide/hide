@@ -8,7 +8,7 @@
 // handed it keeps the operator's words until it went.
 
 import type { Actions } from "./actions";
-import type { AgentKind } from "./agentPicker";
+import type { AgentKind, Launch } from "./agentPicker";
 import { openOwnLine } from "./agentNotices";
 import { guestPaneAddress } from "./guestWork";
 import { pairedMachines } from "./pairing";
@@ -31,9 +31,9 @@ export const HANDED_ANSWER_MS = HAND_WITHIN_MS + TAKE_WITHIN_MS + START_ANSWER_T
 type Start = Extract<RemoteWork, { op: "start" }>;
 
 /** The start the panel would make, as the other computer's page makes it. */
-export function startWork(target: StartTarget, start: { request: string; provider: string; model: string | null; prompt: string | null; profile: string | null; branch: string; base: string | null }): Start {
+export function startWork(target: StartTarget, start: { request: string; provider: string; launch: Launch; prompt: string | null; profile: string | null; branch: string; base: string | null }): Start {
   const place: RemotePlace = target.kind === "worktree" ? { repository: target.repositoryRoot, branch: start.branch, base: start.base } : { checkout: target.checkoutPath };
-  return { op: "start", request: start.request, place, provider: start.provider, model: start.model, prompt: start.prompt, profile: start.profile };
+  return { op: "start", request: start.request, place, provider: start.provider, ...start.launch, prompt: start.prompt, profile: start.profile };
 }
 
 /**
@@ -159,7 +159,7 @@ export function placeListed(workspaces: readonly Workspace[], place: RemotePlace
 }
 
 function makeStart(actions: Pick<Actions, "startAgent" | "createWorktree">, rest: SnapshotRest, work: Start): void {
-  const common = { model: work.model, prompt: work.prompt, profile: work.profile };
+  const common = { launch: { model: work.model, effort: work.effort ?? null }, prompt: work.prompt, profile: work.profile };
   if ("checkout" in work.place) {
     actions.startAgent({ target: { checkoutPath: work.place.checkout }, provider: work.provider as AgentKind, requestId: work.request, ...common });
     return;

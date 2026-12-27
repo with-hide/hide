@@ -5,7 +5,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn, onView } from "./testPage";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 
 vi.hoisted(() => {
@@ -82,7 +82,7 @@ async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queu
   const pressed = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "input").map((message) => `${String(message.pane_id)} ${message.interrupt ? "stop" : String(message.key)}`);
   /** The computer's answer to the last key it was sent. */
   const answer = (ok = true, reason: string | null = null) => serve({ type: "input_result", request_id: String(socket().sent.findLast((message) => message.type === "input")!.request_id), ok, reason });
-  const names = () => [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key], [data-phone-arrows]")].filter((one) => !one.closest("[hidden]")).map((one) => one.getAttribute("aria-label"));
+  const names = () => [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key], [data-phone-arrows]")].filter((one) => onView(one) && !one.closest("[hidden]")).map((one) => one.getAttribute("aria-label"));
   return { container, connection, serve, open, reconnect, key, tap, pressed, answer, names, arrows: () => container.querySelector<HTMLButtonElement>("[data-phone-arrows]")! };
 }
 
@@ -208,7 +208,7 @@ it("draws an ask's Answer off until the last key that waits was taken, so its pr
   const send = () => container.querySelector<HTMLButtonElement>("[data-phone-ask-send]")!;
   // A choice can be marked meanwhile.
   await act(async () => container.querySelector<HTMLElement>("[data-phone-ask-choice='allow']")!.click());
-  expect(container.querySelector("[data-phone-ask-hint]")).not.toBeNull();
+  expect(send().closest("[inert]")).toBeNull();
   expect(send().disabled).toBe(true);
   await answer();
   expect(send().disabled).toBe(true);

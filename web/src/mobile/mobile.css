@@ -15,6 +15,28 @@ body,
   -webkit-text-size-adjust: 100%;
 }
 
+/* In the apps, under a sheet whose field has the keyboard, the page stands as it was, clear of the home bar the keyboard covers (`appKeyboard.ts`). */
+#root {
+  height: var(--phone-page-height, var(--phone-viewport-height, 100%));
+  --phone-inset-bottom: var(--phone-page-inset, env(safe-area-inset-bottom));
+}
+
+/*
+ * Such a sheet as it rises: laid out over the keyboard that comes with it, and down behind it to the foot of the screen, so nothing shows
+ * between the two whichever is first. Once the keyboard is there the web view ends at it, and the sheet stands on that again.
+ */
+html[data-phone-keyboard-comes] .sheet-rise {
+  top: var(--phone-page-height);
+  bottom: auto;
+  max-height: calc(var(--phone-page-height) - env(safe-area-inset-top) - var(--size-touch-target));
+  padding-bottom: var(--phone-keyboard-height);
+  translate: 0 -100%;
+}
+
+html[data-phone-keyboard-comes] .sheet-rise .phone-safe-bottom {
+  padding-bottom: var(--phone-foot);
+}
+
 .phone-safe-top {
   padding-top: env(safe-area-inset-top);
 }
@@ -57,6 +79,19 @@ html[data-phone-demo] .phone-safe-top {
   opacity: var(--opacity-bar);
 }
 
+/* The bar at the foot of the lists, which they go under all along. */
+.phone-bar-foot::before {
+  opacity: 1;
+  -webkit-backdrop-filter: blur(var(--blur-bar));
+  backdrop-filter: blur(var(--blur-bar));
+}
+
+.phone-bar-foot::after {
+  opacity: var(--opacity-bar);
+  border-top: thin solid var(--border);
+  border-bottom: 0;
+}
+
 .phone-bar-title {
   transition: font-size calc(var(--motion-press-fade) * 1s) var(--ease-glide);
 }
@@ -75,7 +110,54 @@ html[data-phone-demo] .phone-safe-top {
 
 /* What stands at the foot of the screen keeps a little room under it, and the home bar's inset with it: a phone with none has no button on its edge. `--phone-foot` is a place's own room. */
 .phone-safe-bottom {
-  padding-bottom: calc(var(--phone-foot, var(--spacing-sm)) + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--phone-foot, var(--spacing-sm)) + var(--phone-inset-bottom, env(safe-area-inset-bottom)));
+}
+
+/*
+ * A sheet that turns to a page of its own (SheetPages.tsx): the words go a little to the left and out while the page comes in over
+ * them from the right, and back the same way, the sheet's height moving with them.
+ */
+.phone-slide {
+  position: relative;
+  /* The sheet's whole width, so a row that scrolls sideways goes under its edges. */
+  margin-inline: calc(-1 * var(--spacing-xl));
+  overflow: hidden;
+  /* Clipped, so the list bringing its chosen row into sight as it comes does not scroll the box sideways under the slide; hidden where a web view (iOS 15) has no clip. */
+  overflow: clip;
+  transition: height calc(var(--motion-list-move) * 1s) var(--ease-glide);
+}
+
+.phone-slide-words,
+.phone-slide-page {
+  padding-inline: var(--spacing-xl);
+  transition: transform calc(var(--motion-list-move) * 1s) var(--ease-glide), opacity calc(var(--motion-list-move) * 1s) var(--ease-glide);
+}
+
+.phone-slide-page {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  max-height: min(var(--size-search-sheet-h), calc(var(--phone-viewport-height, 100vh) - env(safe-area-inset-top) - 3 * var(--size-touch-target)));
+}
+
+.phone-slide[data-phone-sheet-side="words"] .phone-slide-page {
+  transform: translateX(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.phone-slide[data-phone-sheet-side="page"] .phone-slide-words {
+  transform: translateX(-30%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-slide,
+  .phone-slide-words,
+  .phone-slide-page {
+    transition: none;
+  }
 }
 
 /*

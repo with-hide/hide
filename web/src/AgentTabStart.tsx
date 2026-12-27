@@ -2,8 +2,9 @@ import { BriefcaseBusinessIcon, TerminalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import type { AgentStartTarget } from "./agentLayout";
-import { rememberedSelection, modelToSend, selectKind, type AgentKind } from "./agentPicker";
-import { AgentPicker } from "./components/agent-picker";
+import { launchToSend, rememberedSelection, selectKind, type AgentKind } from "./agentPicker";
+import { projectAt } from "./agentProfiles";
+import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { Button } from "./components/ui/button";
 import { deviceConnected } from "./devices";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -44,7 +45,7 @@ export function InlineStartHost() {
         const key = inlineStartKey(device, path, target);
         if (store.retarget(device, path, receipt.request_id, target) || useInlineStarts.getState().drafts[key]) continue;
         const selection = selectKind((receipt.agent_kind ?? "terminal") as AgentKind, rest?.ui_state?.agent_start);
-        store.put(key, { text: "", selection, request: { id: receipt.request_id, sentAt: 0, provider: selection.kind, model: selection.model, prompt: null, target, restored: true }, phase: "unknown", taskId: null, failure: null });
+        store.put(key, { text: "", selection, request: { id: receipt.request_id, sentAt: 0, provider: selection.kind, launch: launchToSend(selection, null), prompt: null, target, restored: true }, phase: "unknown", taskId: null, failure: null });
       }
       for (const [key, draft] of Object.entries(useInlineStarts.getState().drafts)) {
         if (!draft.request) continue;
@@ -94,6 +95,8 @@ export function AgentTabStart({ workspace, target, groupName, actions }: { works
   const held = useInlineStarts((state) => state.drafts[key]);
   const [initial] = useState<InlineStartDraft>(() => ({ text: "", selection: rememberedSelection(useShellStore.getState().rest?.ui_state?.agent_start), request: null, phase: "editing", taskId: null, failure: null }));
   const draft = held ?? initial;
+  const project = useShellStore((state) => projectAt(state.rest, workspace.device_id, workspace.path));
+  const catalog = useStartCatalog(draft.selection.kind, { device_id: workspace.device_id, id: project });
   const [full, setFull] = useState(false);
   const connected = useShellStore((state) => state.connection === "live" && deviceConnected(state.rest, workspace.device_id));
   const busy = draft.phase === "pending" || draft.phase === "unknown";
@@ -111,9 +114,10 @@ export function AgentTabStart({ workspace, target, groupName, actions }: { works
       if (update({ ...latest, request: latest.request ? { ...latest.request, sentAt: Date.now(), beforeAnswer } : null, phase: "pending", failure: null })) actions.retryTaskAgent(latest.taskId);
       return;
     }
-    const request = latest.request ? { ...latest.request, sentAt: Date.now(), beforeAnswer, ...(latest.request.restored && !confirmOnly ? { prompt: latest.request.provider === "terminal" ? null : latest.text.trim() || null, model: latest.request.provider === "terminal" ? null : modelToSend(latest.selection), restored: false } : {}) } : { id: startRequestId(), sentAt: Date.now(), provider: terminal ? "terminal" : latest.selection.kind, model: terminal ? null : modelToSend(latest.selection), prompt: terminal ? null : latest.text.trim() || null, target };
+    const launch = launchToSend(latest.selection, catalog);
+    const request = latest.request ? { ...latest.request, sentAt: Date.now(), beforeAnswer, ...(latest.request.restored && !confirmOnly ? { prompt: latest.request.provider === "terminal" ? null : latest.text.trim() || null, launch: latest.request.provider === "terminal" ? null : launch, restored: false } : {}) } : { id: startRequestId(), sentAt: Date.now(), provider: terminal ? "terminal" : latest.selection.kind, launch: terminal ? null : launch, prompt: terminal ? null : latest.text.trim() || null, target };
     if (!update({ ...latest, request, phase: "pending", failure: null })) return;
-    actions.startAgent({ target: { checkoutPath: workspace.path }, deviceId: workspace.device_id, provider: request.provider, model: request.model, prompt: request.prompt, requestId: request.id, tabTarget: request.target, confirmOnly });
+    actions.startAgent({ target: { checkoutPath: workspace.path }, deviceId: workspace.device_id, provider: request.provider, launch: request.launch, prompt: request.prompt, requestId: request.id, tabTarget: request.target, confirmOnly });
   };
   const failure = draft.failure ? "key" in draft.failure ? t(draft.failure.key) : draft.failure.message : null;
   return <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-lg" data-agent-tab-start={target.tab_id ?? "empty"}>
@@ -121,7 +125,7 @@ export function AgentTabStart({ workspace, target, groupName, actions }: { works
       <div className="flex items-start justify-between gap-sm"><div className="min-w-0"><p className="flex items-center gap-xs text-caption text-muted-foreground" title={groupName}><BriefcaseBusinessIcon className="size-(--size-icon-sm) shrink-0" /><span className="truncate">{groupName}</span></p><h2 className="mt-xs text-title font-semibold">{t(target.tab_id ? "groups.draftTitle" : "groups.firstTitle")}</h2></div></div>
       <div className="overflow-hidden rounded-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring">
         <textarea rows={3} value={draft.text} readOnly={locked && !editingRestored} aria-label={t("shell.firstInstruction")} placeholder={t("groups.prompt")} className="block w-full resize-none bg-transparent p-md text-body text-foreground outline-none placeholder:text-muted-foreground" onChange={(event) => update({ ...draft, text: event.target.value, phase: editingRestored ? draft.phase : "editing", failure: null })} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !composingKey(event)) { event.preventDefault(); if (!busy && !terminalIntent) start(false); } }} />
-        <div className="flex flex-wrap items-center justify-between gap-sm px-sm pb-sm"><AgentPicker actions={actions} value={draft.selection} onChange={(selection) => update({ ...draft, selection, phase: "editing", failure: null })} disabled={locked} /><Button disabled={!connected || busy || terminalIntent || draft.selection.kind === "terminal"} onClick={() => start(false)} data-group-start-agent="true">{t(busy ? "shell.starting" : "common.start")}</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-sm px-sm pb-sm"><AgentPicker actions={actions} value={draft.selection} catalog={catalog} onChange={(selection) => update({ ...draft, selection, phase: "editing", failure: null })} disabled={locked} /><Button disabled={!connected || busy || terminalIntent || draft.selection.kind === "terminal"} onClick={() => start(false)} data-group-start-agent="true">{t(busy ? "shell.starting" : "common.start")}</Button></div>
       </div>
       {/* Starting a terminal here is the quiet way out of the agent start; the tab bar's New tab opens one too. */}
       <Button variant="text" size="inline" className="self-center text-caption" disabled={!connected || (locked && !terminalRetry)} onClick={() => start(true)} data-group-start-terminal="true"><TerminalIcon />{t(terminalRetry ? "groups.retryTerminal" : "groups.terminal")}</Button>

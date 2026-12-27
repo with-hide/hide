@@ -144,6 +144,17 @@ if (a === "api" && args[1] === "--method" && args[2] === "PUT") {
   out({ message: "Updating pull request branch." });
   process.exit(0);
 }
+// The one file a filter names, as \`gh --jq\` prints it: src/app.ts was renamed and has lines, src/lib.ts is a file GitHub sends no patch for.
+const opened = a === "api" && b === "--jq" ? /^repos\\/acme\\/repo\\/pulls\\/(\\d+)\\/files\\?/.exec(args[3]) : null;
+if (opened) {
+  const files = {
+    "src/app.ts": { status: "renamed", previous_filename: "src/main.ts", sha: "a1", changes: 2, patch: "@@ -1,2 +1,2 @@\\n const app = start();\\n-app.run();\\n+app.listen();" },
+    "src/lib.ts": { status: "modified", previous_filename: null, sha: "b1", changes: 4, patch: null },
+  };
+  const named = Object.keys(files).find((name) => args[2].includes(JSON.stringify(name)));
+  out({ head: read("heads.json")[opened[1]], full: false, file: named ? files[named] : null });
+  process.exit(0);
+}
 if (process.argv.slice(2).join(" ").includes("HideHeadRuns")) { const repository = {}; for (let i = 0; i < process.argv.slice(2).join(" ").split("object(oid:").length - 1; i++) repository["c" + i] = { checkSuites: { totalCount: 0, nodes: [] } }; console.log(JSON.stringify({ data: { repository } })); process.exit(0); }
 if (a === "api" && b === "graphql") {
   const query = args.join(" ");

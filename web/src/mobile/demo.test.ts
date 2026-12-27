@@ -34,11 +34,11 @@ afterEach(async () => {
 /** A fresh copy of the modules (the socket and the store are module state), started on the demo address and let to answer. */
 async function demoPhone() {
   const connection = await import("./connection");
-  const { usePhone } = await import("./store");
+  const { usePhone, setTab } = await import("./store");
   connection.start();
   const settle = (ms = 400) => vi.advanceTimersByTimeAsync(ms);
   await settle();
-  return { connection, usePhone, settle, state: usePhone.getState };
+  return { connection, usePhone, setTab, settle, state: usePhone.getState };
 }
 
 const titles = (agents: PhoneAgent[]) => agents.map((agent) => agent.title);
@@ -93,13 +93,19 @@ describe("the sample host", () => {
     expect(after.at(-1)!.text).toMatch(/sample answer/i);
   });
 
-  it("starts a sample agent from the start sheet and opens its detail", async () => {
-    const { connection, settle, state } = await demoPhone();
+  it("starts a sample agent from the start sheet, which lands on the list its row comes into", async () => {
+    const { connection, settle, setTab, state } = await demoPhone();
+    setTab("prs");
     connection.openStartSheet();
     await settle();
     // One sample project, with the branches its sample agents work on, its main checkout marked.
     const targets = state().startCatalog?.targets ?? [];
     expect(new Set(targets.map((target) => target.project_id))).toEqual(new Set(["demo"]));
+    // Its pull requests are of that project, so a hand-over of one says the model the start sheet says.
+    const { NO_CHOICE, delegateSelection, selectionOf } = await import("./start");
+    const starts = selectionOf(state().startCatalog, NO_CHOICE).catalog;
+    expect(starts && (await import("../agentPicker")).defaultModel(starts)).toBe("Opus 5.6");
+    for (const pr of state().prs!.items) expect(delegateSelection(state().startCatalog, NO_CHOICE, pr.project).catalog).toEqual(starts);
     expect(targets.filter((target) => target.main).map((target) => target.branch)).toEqual(["main"]);
     connection.editStartSheet({ text: "Tidy the changelog" });
     expect(connection.submitStart()).toBe(true);
@@ -107,7 +113,8 @@ describe("the sample host", () => {
     const listed = titles(listedAgents(state().groups!));
     expect(listed).toContain("Tidy the changelog");
     expect(state().startSheet.open).toBe(false);
-    expect(state().detail?.key.pane_id).toMatch(/^s\d+$/);
+    expect(state()).toMatchObject({ tab: "agents", detail: null });
+    expect(state().startedAgent?.pane_id).toMatch(/^s\d+$/);
   });
 
   it("draws an HTML result, an image, a PDF and a change's lines through the phone's own look transfer", async () => {

@@ -1,19 +1,21 @@
 // The phone's shared layout parts (docs/DESIGN_GUIDE.md, The phone): a list
 // screen's head, a list section's head, a page's one-line head, the two-line row of a list that is no session's,
-// the state strip under a page's head, the line at the foot of a
+// the line at the foot of a
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
 
-import { ArrowUpIcon, ChevronLeftIcon, SquareIcon, TerminalIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, SquareIcon, TerminalIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { Elapsed, useRunningClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
+import { RowOverlayButton } from "../components/ui/row-button";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { WorkingOwl } from "../WorkingOwl";
-import { scrollerOf } from "./keptTop";
+import { StatusMark } from "../components/status-mark";
+import { scrollerOf, scrollToTop } from "./keptTop";
 import { LinkDot } from "./OfflineText";
 
 /** The column a row's second line starts in: under the title, after the lead column. */
@@ -35,27 +37,22 @@ function useScrolled() {
 }
 
 /**
- * A list screen's head: the big title with its action at the right, which stays at the top while the list goes under it, and one line
- * under them, the head's width, which goes with the list. Once the list is off its top the head is low, its title small, and what
+ * A list screen's head: the big title with its action at the right, which stays at the top while the list goes under it. Once the list is off its top the head is low, its title small, and what
  * passes under it shows blurred over a line (`phone-bar`, mobile.css); it keeps its place in the list all along, so nothing under it
- * moves. Beside the title stands `LinkDot`: `retrying` says it for more than the open computer, and `ownDot` leaves it to a title that
- * has the connection's dot in it (`HostPicker`).
+ * moves. Beside the title stands `LinkDot`, and `retrying` says it for more than the open computer.
  */
-export function ScreenHead({ title, line, action, retrying, ownDot = false, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode; retrying?: boolean; ownDot?: boolean } & DataProps) {
+export function ScreenHead({ title, action, retrying, ...data }: { title: ReactNode; action?: ReactNode; retrying?: boolean } & DataProps) {
   const { ref, scrolled } = useScrolled();
   return (
-    <>
-      <header ref={ref} className="phone-bar phone-safe-top sticky -top-sm z-10 min-w-0 shrink-0 px-xl" data-scrolled={scrolled} {...data}>
-        <div className="flex min-h-(--size-touch-target) min-w-0 items-center gap-md pt-md pb-xs">
-          <div className="flex min-w-0 flex-1 items-center gap-sm">
-            <h1 className={cn("phone-bar-title min-w-0 break-keep text-headline font-semibold text-foreground", ownDot && "flex-1")}>{title}</h1>
-            {ownDot ? null : <LinkDot on={retrying} />}
-          </div>
-          {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
+    <header ref={ref} className="phone-bar phone-safe-top sticky -top-sm z-10 min-w-0 shrink-0 px-xl" data-scrolled={scrolled} {...data}>
+      <div className="flex min-w-0 items-center gap-md pt-md pb-xs">
+        <div className="flex min-h-(--size-touch-target) min-w-0 flex-1 items-center gap-sm">
+          <h1 className="phone-bar-title min-w-0 break-keep text-headline font-semibold text-foreground">{title}</h1>
+          <LinkDot on={retrying} />
         </div>
-      </header>
-      {line ? <div className="min-w-0 px-xl pb-sm text-subhead text-muted-foreground">{line}</div> : null}
-    </>
+        {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
+      </div>
+    </header>
   );
 }
 
@@ -63,12 +60,12 @@ export function ScreenHead({ title, line, action, retrying, ownDot = false, ...d
  * A list section's head (a group of the agent list, the 에이전트 tab's bot section): its title and how many it holds, 내 차례's in
  * the warning colour. One part draws every head of a list, so none folds or reads apart from the others. `end` stands the count at
  * the row's right, over the numbers and times its rows end with. `fold` is a section the person folds and unfolds from its head,
- * where the press stays in place however long the section is.
+ * where the press stays in place however long the section is; `action` is a press that leaves the section otherwise, such as 끝남's 모두 ›.
  */
-export function SectionHead({ title, count, warning = false, end = false, fold }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string } }) {
+export function SectionHead({ title, count, warning = false, end = false, fold, action, ...data }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string }; action?: { label: string; onPress: () => void; tag: string } } & DataProps) {
   const { t } = useInterfaceTranslation();
   return (
-    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", fold && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="">
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", (fold || action) && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="" {...data}>
       <span>{title}</span>
       {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
       {fold ? (
@@ -77,33 +74,64 @@ export function SectionHead({ title, count, warning = false, end = false, fold }
           {t(fold.open ? "taskLens.fold.close" : "mobile.mission.unfold")}
         </Button>
       ) : null}
+      {action ? (
+        <Button variant="text" size="inline" className="-my-sm ml-auto min-h-(--size-touch-target) gap-0 text-body" data-phone-fold={action.tag} onClick={action.onPress}>
+          {action.label}
+          <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
+        </Button>
+      ) : null}
     </h2>
   );
 }
+
+type HeadBase = {
+  back: { label: string; onClick: () => void; tag: string };
+  title: ReactNode;
+  line?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+} & DataProps;
+type SmallHead = HeadBase & {
+  lead?: ReactNode;
+  titleEnd?: ReactNode;
+  /** The title and the line under it as one press, which opens what the head leaves out (`TalkHead`). */
+  press?: { label: string; open: boolean; onPress: () => void };
+  /** As tall with its title alone as with the line under it, so a conversation stands still as the line comes. */
+  roomy?: boolean;
+};
+type LargeHead = HeadBase & {
+  /** What the page asks at its top, which the bar's title says and goes up to while it is out of sight. */
+  asks?: string | null;
+  /** What stays under the bar, the line of a computer out of reach. */
+  under?: ReactNode;
+};
 
 /**
  * A page's head, two lines beside the back button: the marks that lead the title (`lead`, an agent's status mark and logo) and the
  * title, cut with `…`; under them one line (`line`, an agent's project · branch) and then what never shrinks after it (`titleEnd`, an
  * agent's chips). An action stands at the right of both, and what the page keeps under its head (cells, buttons) comes as `children`,
  * a third line only where a page has one. `LinkDot` stands beside the title. `back.tag` marks the back press for tests and names the
- * list it returns to.
+ * list it returns to. `large` is a page that is one scroller, head and all (`LargePageHead`).
  */
-export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
+export function PageHead({ large, ...props }: (SmallHead & { large?: false }) | (LargeHead & { large: true })) {
+  if (large) return <LargePageHead {...(props as LargeHead)} />;
+  const { back, lead, title, titleEnd, line, action, press, roomy = false, children, ...data } = props as SmallHead;
+  // The words lie over the press they are part of.
+  const over = press ? "pointer-events-none relative" : undefined;
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-xs">
-        <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
-          <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-        </Button>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-w-0 items-center gap-sm">
+        <BackButton back={back} />
+        <div className={cn("relative flex min-w-0 flex-1 flex-col justify-center", roomy ? "min-h-[max(var(--size-touch-target),calc(1.5*(var(--text-title)+var(--text-body))))]" : "min-h-(--size-touch-target)")}>
+          {press ? <RowOverlayButton aria-label={press.label} aria-haspopup="dialog" aria-expanded={press.open} hover={false} className="rounded-sm" data-phone-head-press="" onClick={press.onPress} /> : null}
+          <div className={cn("flex min-w-0 items-center gap-sm", over)}>
             {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
             <h1 className="min-w-0 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
             <LinkDot />
           </div>
           {line || titleEnd ? (
             // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
-            <div className="flex min-w-0 items-center gap-sm" data-phone-head-line="">
+            <div className={cn("flex min-w-0 items-center gap-sm", over)} data-phone-head-line="">
               {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
               {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
             </div>
@@ -116,8 +144,59 @@ export function PageHead({ back, lead, title, titleEnd, line, action, children, 
   );
 }
 
+function BackButton({ back }: { back: HeadBase["back"] }) {
+  return (
+    <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
+      <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+    </Button>
+  );
+}
+
 /**
- * A row of a phone list that is no session's (an automation, a run, a mission step; a session's row is the desktop's
+ * The head of a page that scrolls as one: back and the action on a low bar that stays, and under it the title on two lines at most, its
+ * `line` and `children`, which go up with the page. Once the title is out of sight the bar says it small, and with something the page
+ * `asks` a turn mark before it and a press on it goes back up there.
+ */
+function LargePageHead({ back, title, line, action, asks, under, children, ...data }: LargeHead) {
+  const { ref, scrolled } = useScrolled();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [past, setPast] = useState(false);
+  useLayoutEffect(() => {
+    const read = () => setPast((heading.current?.getBoundingClientRect().bottom ?? 0) < (ref.current?.getBoundingClientRect().bottom ?? 0));
+    read();
+    window.addEventListener("scroll", read, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", read, { capture: true });
+  }, [ref]);
+  const small = <span className="min-w-0 truncate text-body font-semibold text-foreground">{title}</span>;
+  return (
+    <>
+      <header ref={ref} className="phone-bar phone-safe-top sticky top-0 z-10 shrink-0" data-scrolled={scrolled} {...data}>
+        <div className="flex min-w-0 items-center gap-xs px-lg py-xxs">
+          <BackButton back={back} />
+          <div className={cn("flex min-w-0 flex-1 justify-center transition-opacity duration-[calc(var(--motion-press-fade)*1s)] motion-reduce:transition-none", past ? "opacity-100" : "invisible opacity-0")} aria-hidden={!past || undefined} data-phone-head-small={past}>
+            {asks ? (
+              <Button variant="text" size="inline" className="min-h-(--size-touch-target) min-w-0 max-w-full" aria-label={asks} data-phone-head-asks="true" onClick={scrollToTop}>
+                <StatusMark mark="turn" />
+                {small}
+              </Button>
+            ) : <span className="flex min-w-0 items-center">{small}</span>}
+          </div>
+          <LinkDot />
+          <div className="-mr-md flex min-w-(--size-touch-target) shrink-0 justify-end">{action}</div>
+        </div>
+        {under}
+      </header>
+      <div className="flex min-w-0 shrink-0 flex-col px-xl pb-lg">
+        <h1 ref={heading} className="line-clamp-2 min-w-0 break-keep text-headline leading-tight font-semibold text-foreground" data-phone-head-title="">{title}</h1>
+        {line ? <div className="pt-xs text-caption text-muted-foreground" data-phone-head-line="">{line}</div> : null}
+        {children}
+      </div>
+    </>
+  );
+}
+
+/**
+ * A row of a phone list that is no session's (an automation, a run; a session's row is the desktop's
  * `SessionRowBody` at `size="phone"`): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined` leaves it
  * out), the head (a title with what never shrinks after it), the time at the right; under them, from the title's column, the
  * second line, what the row says now, and `foot`, the third. A line with nothing in it is not drawn. The caller makes it a press.
@@ -134,21 +213,6 @@ export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; 
       {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)}>{line}</span> : null}
       {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)} data-phone-row-foot="">{foot}</span> : null}
     </span>
-  );
-}
-
-/**
- * The state of what a page is about, under its head (Doop 02, 09, 10): what leads it (`lead`, an agent's children chip), the
- * state's word in its colour (`tone`), one line of what it does now, and how long ago it changed at the right.
- */
-export function StatusStrip({ lead, word, tone, line, since }: { lead?: ReactNode; word: string; tone: string; line: string | null; since: number | null | undefined }) {
-  return (
-    <div className="flex min-h-(--size-touch-target) shrink-0 items-center gap-sm border-b border-border bg-background px-lg text-body" data-phone-status-strip={word}>
-      {lead}
-      <span className={cn("shrink-0 font-medium", tone)}>{word}</span>
-      <span className="min-w-0 flex-1 truncate text-foreground" data-phone-status-line="true">{line}</span>
-      <Elapsed since={since} className="shrink-0 font-mono text-muted-foreground" />
-    </div>
   );
 }
 
@@ -192,15 +256,17 @@ const keepCursor = (event: MouseEvent<HTMLElement>) => {
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  * With the computer out of reach (`away`) it is off as `disabled` makes it, but not under what is being written: a field switched off
- * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off.
+ * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off. A field that `keeps` what is
+ * sent with no link (`later.ts`) stays on, and so does its send as `sendDisabled` says.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, sendDisabled, lines = false, ring = false, over, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, keeps = false, sendDisabled, lines = false, ring = false, over, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
   placeholder: string;
   disabled: boolean;
   away?: boolean;
+  keeps?: boolean;
   sendDisabled: boolean;
   lines?: boolean;
   /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
@@ -225,7 +291,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   const [writing, setWriting] = useState(false);
   // A browser takes the focus from a field that is switched off and says nothing of it.
   if (disabled && writing) setWriting(false);
-  const off = disabled || (away && !writing);
+  const off = disabled || (away && !keeps && !writing);
   const focus: Pick<ComponentProps<typeof Input>, "onFocus" | "onBlur"> = {
     onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },
     onBlur: (event) => { setWriting(false); input?.onBlur?.(event); },

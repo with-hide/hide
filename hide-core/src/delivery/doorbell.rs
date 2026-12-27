@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::agent_state::agent_turn::{self, KeysRefused, ScreenUnsettled};
-use crate::engine::{Engine, EngineError, Readiness, Wait};
+use crate::engine::{Clear, Engine, EngineError, Readiness, Wait};
 use crate::model::TurnPhase;
 use crate::recover::lock;
 use crate::runtime::Runtime;
@@ -66,6 +66,10 @@ pub(crate) const WAITING_MARK_REST_MS: u64 = 120_000;
 pub(crate) enum Hold {
     /// The agent kind is not one whose menus were seen to read `blocked`.
     Kind,
+    /// Something can cover the agent's prompt unseen, and the pane's hook has
+    /// not said it tells when that happens ([`rings`]): the letter rides the
+    /// next prompt.
+    CoverUntold,
     /// No positive native session, or the pane now hosts another one.
     Session,
     /// The pane or its device is not observed.
@@ -101,6 +105,9 @@ pub(crate) enum Hold {
     /// every waiting letter, and mid-turn the next bell waits until the agent
     /// has taken the letter it was typed for.
     Announced,
+    /// The agent works in the turn the letter's own bell opened or went into,
+    /// by its session file: that turn's hooks bring the letter.
+    InBellTurn,
     /// The engine is still starting the agent it launched (`launch_pending`).
     Launching,
     /// The engine's agent in the pane has another name, kind or native session
@@ -144,6 +151,9 @@ pub(crate) enum Hold {
     /// pane's node before ringing a retry bell (bounded by
     /// `PRE_RING_OWED_FAILURES`).
     OwedConfirmations,
+    /// The operator stopped the recipient's mission: nothing of Hide's
+    /// starts it until the mission goes on (`runtime/mission_halt.rs`).
+    Halted,
 }
 
 impl Hold {
@@ -157,6 +167,7 @@ impl Hold {
             Self::Draft | Self::ComposerUnread => AnswerHold::Typing,
             Self::Quiet => AnswerHold::Recent,
             Self::Blocked | Self::AwaitingOperator => AnswerHold::Approval,
+            Self::Halted => AnswerHold::Halted,
             _ => AnswerHold::Other,
         }
     }
@@ -164,6 +175,7 @@ impl Hold {
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Kind => "kind_not_belled",
+            Self::CoverUntold => "cover_untold",
             Self::Session => "session_changed",
             Self::Absent => "pane_unavailable",
             Self::Working => "working",
@@ -176,6 +188,7 @@ impl Hold {
             Self::NotReady => "not_ready",
             Self::Unprojected => "turn_unprojected",
             Self::Announced => "announced",
+            Self::InBellTurn => "in_bell_turn",
             Self::Launching => "launch_pending",
             Self::Identity => "identity_changed",
             Self::Moved => "sequence_moved",
@@ -188,6 +201,7 @@ impl Hold {
             Self::Queued => "operator_line_first",
             Self::Background => "in_background",
             Self::OwedConfirmations => "owed_confirmations",
+            Self::Halted => "mission_halted",
         }
     }
 }
@@ -198,7 +212,22 @@ impl Hold {
 /// `docs/delivery.md` records the observed menu states and the residual
 /// for input that bypasses Hide.
 pub(crate) fn bell_target(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell)
+    hide_agent_adapter::adapter(kind).is_some_and(|row| row.bell.is_some())
+}
+
+/// Whether the bell rings for an agent of `kind` in `pane`, the pane as last
+/// observed: a kind the adapter rings, and, where something can cover its
+/// prompt unseen (`Bell::covered_unseen`), a pane whose hook tells of it. A
+/// pane it does not ring gets its letters with whatever prompt comes next.
+pub(crate) fn rings(kind: &str, pane: Option<&Observation>) -> bool {
+    hide_agent_adapter::adapter(kind)
+        .and_then(|row| row.bell)
+        .is_some_and(|bell| {
+            !bell.covered_unseen
+                || pane
+                    .and_then(|pane| pane.projected)
+                    .is_some_and(|projected| projected.turn.tells_cover)
+        })
 }
 
 /// Whether the agent's session read settled the engine's current state (PRD
@@ -336,6 +365,9 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
         }
         Err(hold) => return Err(hold),
     };
+    if letter.is_some() && !forced && !rings(&observation.actor.kind, Some(observation)) {
+        return Err(Hold::CoverUntold);
+    }
     // A turn that waits on work of its own (a background task, children,
     // subagents) leaves the agent's prompt free: it is not working.
     match phase {
@@ -1516,7 +1548,7 @@ impl Doorbell {
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
             }
-            let verdict = lock(owner).delivery_bell_verdict(&work.conductor, work.patience(), now);
+            let verdict = lock(owner).mission_answer_verdict(&work, now);
             let observed = match verdict {
                 Ok(observed) => observed,
                 Err(reason) => {
@@ -2048,6 +2080,7 @@ fn resubmit_brief(
 ) -> Result<Resubmitted, &'static str> {
     let (engine, delivery) = {
         let guard = lock(owner);
+        guard.line_clear(&observed.actor).map_err(Hold::code)?;
         guard
             .delivery_engine(&observed.actor.device_id)
             .zip(guard.hide_delivery(super::typed::INPUT_ROLE).ok())
@@ -2113,18 +2146,22 @@ fn resubmit_brief(
     // The reservation saved the route as `lost`; the outcome corrects it. A
     // correction that is not saved leaves it `lost`, so nothing is sent
     // again on a failed save (engineering principle 11).
-    let (outcome, sent) = match route {
-        None => match engine.send_keys(Wait::Small(RPC_TIMEOUT), &observed.raw_pane_id, &["Enter"])
-        {
-            Ok(()) => (Some(super::typed::SendRoute::Typed), Ok(())),
-            Err(EngineError::Request(_)) => (None, Err("prompt_failed")),
-            Err(_) => (Some(super::typed::SendRoute::Lost), Err("prompt_failed")),
-        },
-        Some(target) => match crate::coordination::executor::send_brief(
+    let clear = lock(owner).line_clear(&observed.actor).map_err(Hold::code);
+    let (outcome, sent) = match (clear, route) {
+        (Err(held), _) => (None, Err(held)),
+        (Ok(_), None) => {
+            match engine.send_keys(Wait::Small(RPC_TIMEOUT), &observed.raw_pane_id, &["Enter"]) {
+                Ok(()) => (Some(super::typed::SendRoute::Typed), Ok(())),
+                Err(EngineError::Request(_)) => (None, Err("prompt_failed")),
+                Err(_) => (Some(super::typed::SendRoute::Lost), Err("prompt_failed")),
+            }
+        }
+        (Ok(clear), Some(target)) => match crate::coordination::executor::send_brief(
             engine.as_ref(),
             &target,
             id,
             &resubmit.brief,
+            clear,
         ) {
             Ok(route) => (Some(route), Ok(())),
             Err(_) => (None, Err("prompt_failed")),
@@ -2424,9 +2461,10 @@ fn deliver(
     }
     // The ladder's route is decided before a bell is spent.
     let target = lock(owner).input_target(observed);
-    if let Some(held) = reserve(owner, client, engine, letter, observed, line, stop)? {
-        return Ok(held);
-    }
+    let clear = match reserve(owner, client, engine, letter, observed, line, stop)? {
+        Ok(clear) => clear,
+        Err(held) => return Ok(held),
+    };
     // The line is the one the reservation saved, so the prompt hook of the
     // turn it opens is recognized by it (`mailbox::rang`).
     // The engine owns submission for each input reader, including Windows paste
@@ -2443,12 +2481,12 @@ fn deliver(
     }
     // Arrival is not intake. Only a flushed prompt-hook confirmation clears
     // it, even where the agent's own way in took the line.
-    sent(super::ladder::deliver(engine, &target, line))
+    sent(super::ladder::deliver(engine, &target, line, clear))
 }
 
 /// Spends one of `letter`'s bells on `line`, saved before anything is typed,
 /// then checks again that the engine reports the agent the verdict was read
-/// for and that the letter still waits for this bell. `Some` is how the
+/// for and that the letter still waits for this bell. An `Err` is how the
 /// attempt ends before typing: held, with that result recorded so the bell
 /// is not read as on its way (`Letter::bell_ended`), or stopped, which
 /// leaves it on its way for the next core's doorbell to end
@@ -2461,7 +2499,7 @@ fn reserve(
     observed: &Observation,
     line: &str,
     stop: &AtomicBool,
-) -> Result<Option<Outcome>, SendFailure> {
+) -> Result<Result<Clear, Outcome>, SendFailure> {
     let id = &letter.id;
     let reservation = client
         .submit(
@@ -2494,26 +2532,26 @@ fn reserve(
                 maybe_typed: false,
             },
         );
-        Ok(Some(Outcome::Held(reason)))
+        Ok(Err(Outcome::Held(reason)))
     };
     // The durable save may wait. Reinspect the native owner afterwards
     // instead of treating the pre-save answer as current evidence.
     if stop.load(Ordering::Acquire) {
-        return Ok(Some(Outcome::Stopped));
+        return Ok(Err(Outcome::Stopped));
     }
     if let Err(reason) = native_current(engine, observed).map_err(SendFailure::NotTyped)? {
         return held(reason);
     }
     if stop.load(Ordering::Acquire) {
-        return Ok(Some(Outcome::Stopped));
+        return Ok(Err(Outcome::Stopped));
     }
     // Own the verdict before recording it: the writer also takes Runtime's
     // lock, including when the reservation became stale while it was saved.
     let current = lock(owner).delivery_bell_current(id, observed, Some(attempt));
-    if let Err(reason) = current {
-        return held(reason);
+    match current {
+        Ok(clear) => Ok(Ok(clear)),
+        Err(reason) => held(reason),
     }
-    Ok(None)
 }
 
 /// The code of a bell left on its way: reserved, and its result never
@@ -2620,13 +2658,14 @@ fn after_lost(
         Ok(super::composer::Shows::Typed) => {}
     }
     let target = lock(owner).input_target(observed);
-    if let Some(held) = reserve(owner, client, engine, letter, observed, held, stop)? {
-        return Ok(Some(held));
-    }
+    let clear = match reserve(owner, client, engine, letter, observed, held, stop)? {
+        Ok(clear) => clear,
+        Err(held) => return Ok(Some(held)),
+    };
     lock(owner).note_hide_typing(&observed.actor.pane_id);
     crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.entered",
         "letter_id":letter.id,"pane_id":observed.actor.pane_id}));
-    sent(super::ladder::press_enter(engine, &target)).map(Some)
+    sent(super::ladder::press_enter(engine, &target, clear)).map(Some)
 }
 
 /// A ladder's answer as one attempt's outcome: a lost answer may have
@@ -2671,11 +2710,12 @@ fn ring_status(
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
-    let target = {
+    let (target, clear) = {
         let mut guard = lock(owner);
-        if let Err(reason) = guard.status_ring_current(ring, observed, patience, now) {
-            return Ok(Outcome::Held(reason));
-        }
+        let clear = match guard.status_ring_current(ring, observed, patience, now) {
+            Ok(clear) => clear,
+            Err(reason) => return Ok(Outcome::Held(reason)),
+        };
         // The label reads the line as Hide's, never the operator's request.
         guard.record_bell(
             &observed.actor.pane_id,
@@ -2689,9 +2729,9 @@ fn ring_status(
             },
         );
         guard.note_hide_typing(&observed.actor.pane_id);
-        guard.input_target(observed)
+        (guard.input_target(observed), clear)
     };
-    sent(super::ladder::deliver(engine, &target, line))
+    sent(super::ladder::deliver(engine, &target, line, clear))
 }
 
 fn type_answer(
@@ -2709,23 +2749,25 @@ fn type_answer(
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
-    {
+    let clear = {
         let mut guard = lock(owner);
-        if let Err(reason) = guard.mission_answer_current(work, observed) {
-            return Ok(Outcome::Held(reason));
-        }
+        let clear = match guard.mission_answer_current(work, observed) {
+            Ok(clear) => clear,
+            Err(reason) => return Ok(Outcome::Held(reason)),
+        };
         // From here the answer may reach the conversation.
         guard.mission_answer_typing(&work.mission, work.key);
         guard.note_hide_typing(&observed.actor.pane_id);
-    }
+        clear
+    };
     // The operator's own words: typed, as the operator types them, down the
     // same rung every other typed input takes.
     let target = lock(owner).input_target(observed);
-    sent(super::ladder::deliver(engine, &target, &work.line))
+    sent(super::ladder::deliver(engine, &target, &work.line, clear))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::delivery::Actor;
     use hide_session::turns::Waiting;
@@ -2903,7 +2945,7 @@ mod tests {
     fn each_missing_condition_alone_holds_the_letter_for_its_own_reason() {
         type Change = fn(&mut Observation);
         let cases: [(&str, Change, Hold); 9] = [
-            ("kind", |pane| pane.actor.kind = "pi".into(), Hold::Kind),
+            ("kind", |pane| pane.actor.kind = "cursor".into(), Hold::Kind),
             ("session", |pane| pane.actor.session = None, Hold::Session),
             (
                 "working",
@@ -3102,7 +3144,7 @@ mod tests {
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Working));
         // A kind no bell rings for is never typed into, working or not.
-        let mut pane = at_rest("pi");
+        let mut pane = at_rest("cursor");
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Kind));
     }
@@ -3431,6 +3473,7 @@ mod tests {
                     },
                 }],
                 last_report_failure: None,
+                versions: Default::default(),
                 records_error: None,
             });
             if let Some(passed) = checked {
@@ -3752,6 +3795,85 @@ mod tests {
         assert_eq!(retry_pull["ids"], json!([bell.letter]));
         prompt_confirm(&bell, vec![bell.letter.clone()]);
         assert_eq!(letter_state(&bell), (State::Delivered, Some(true)));
+    }
+
+    /// The bell opened a turn whose prompt hook ended before it could ask for
+    /// the letter, as on a loaded machine, and the agent's session file says
+    /// the agent took the line. While that turn works the line is not typed a
+    /// second time, `--now` letter or not: the turn's own hooks ask again. It
+    /// is typed again once that turn rests without the letter, once it worked a
+    /// bell round without it, and into the work of a prompt that came after it;
+    /// a line the agent never took is typed again into the same work.
+    #[test]
+    fn a_bell_the_agent_took_is_not_typed_again_while_its_turn_works() {
+        // What the session file holds after the bell, and the typings after a
+        // look inside the round, and after one past it.
+        for (recorded, inside, past) in [
+            (&["bell"][..], 1, 2),
+            (&["another prompt"][..], 2, 2),
+            (&["bell", "another prompt"][..], 2, 2),
+        ] {
+            let bell = Bell::start(json!({}));
+            bell.runtime
+                .lock()
+                .unwrap()
+                .install_delivery_client(bell.client.clone());
+            bell.ack(&bell.letter);
+            let urgent = bell.send_another("urgent", true);
+            let mut doorbell = Doorbell::default();
+            let start = now();
+            bell.pass(&mut doorbell, start);
+            assert_eq!(bell.typed().len(), 1);
+            let line = {
+                let guard = bell.runtime.lock().unwrap();
+                let ledger = guard.delivery_state().unwrap();
+                let letter = ledger.letters.iter().find(|letter| letter.id == urgent);
+                letter.unwrap().bell_line.clone().unwrap()
+            };
+            crate::runtime::typed_input::tests::record_requests(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                "codex",
+                recorded.iter().map(|text| {
+                    if *text == "bell" {
+                        line.as_str()
+                    } else {
+                        *text
+                    }
+                }),
+                now(),
+            );
+            // Its turn has worked past the quiet period, dated in the past so
+            // the store's own clock reads it so too.
+            bell.working_since(start - 60_000);
+            bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
+            assert_eq!(bell.typed().len(), inside, "{recorded:?}");
+            bell.pass(&mut doorbell, start + BELL_ROUND_MS + 60_000);
+            assert!(bell.typed().len() >= past, "{recorded:?}: a round later");
+        }
+        let bell = Bell::start(json!({}));
+        bell.runtime
+            .lock()
+            .unwrap()
+            .install_delivery_client(bell.client.clone());
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        let line = bell.line().unwrap();
+        crate::runtime::typed_input::tests::record_requests(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            "codex",
+            [line.as_str()].into_iter(),
+            now(),
+        );
+        crate::runtime::delivery::tests::observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 60_000,
+        );
+        bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
+        assert_eq!(bell.typed().len(), 2, "the turn rested without the letter");
     }
 
     /// Even if the recipient's pane never changes episode after an unconfirmed
@@ -7135,6 +7257,7 @@ mod tests {
             (Hold::Quiet, AnswerHold::Recent),
             (Hold::Blocked, AnswerHold::Approval),
             (Hold::AwaitingOperator, AnswerHold::Approval),
+            (Hold::Halted, AnswerHold::Halted),
             (Hold::NotReady, AnswerHold::Other),
         ] {
             assert_eq!(hold.answer_hold(), shown, "{hold:?}");
@@ -7883,10 +8006,18 @@ mod tests {
 
     #[test]
     fn the_bell_targets_match_the_reviewed_adapter_declarations() {
-        for kind in ["claude", "claude-code", "claude_code", "codex", "grok"] {
+        for kind in [
+            "claude",
+            "claude-code",
+            "claude_code",
+            "codex",
+            "grok",
+            "pi",
+            "omp",
+        ] {
             assert!(bell_target(kind), "{kind}");
         }
-        for kind in ["opencode", "pi", "omp", "cursor", "gemini", "amp", ""] {
+        for kind in ["opencode", "cursor", "gemini", "amp", ""] {
             assert!(!bell_target(kind), "{kind}");
         }
     }
@@ -7970,6 +8101,79 @@ mod tests {
                 input_of(&owner.lock().unwrap(), &spawn).attempts,
                 2,
                 "{kind}"
+            );
+        }
+    }
+
+    /// A brief is neither typed again nor given its Enter once the operator
+    /// stopped its agent's mission, before the composer is read or while it
+    /// is.
+    #[test]
+    fn a_brief_is_not_typed_again_to_an_agent_of_a_stopped_mission() {
+        use crate::delivery::typed::{RECORD_WAIT_MS, REREAD_WAIT_MS};
+        use crate::engine::fake::{FakeEngine, delivery_agent, reply};
+        use crate::runtime::typed_input::tests::{input_of, spawned_with};
+        const EMPTY: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/codex-0-empty.ansi");
+        const T: u64 = 100_000;
+        for stopped_at in ["the start", "read_screen"] {
+            let (root, mut runtime, spawn) =
+                spawned_with("codex", "Node api: add the call.", false, T, false);
+            let agent = crate::runtime::delivery::tests::observed(&runtime, "child").actor;
+            let held: Arc<Mutex<std::sync::Weak<Mutex<Runtime>>>> = Arc::default();
+            let owner = Arc::clone(&held);
+            let stopped = agent.clone();
+            let fake = FakeEngine::start(move |method, _| {
+                if method == stopped_at
+                    && let Some(runtime) = owner.lock().unwrap().upgrade()
+                {
+                    runtime.lock().unwrap().stopped_mission_for_test(&stopped);
+                }
+                match method {
+                    "delivery_agent" => reply(delivery_agent(&json!({
+                        "pane_id": "child", "agent": "codex", "agent_status": "idle",
+                        "interactive_ready": true, "launch_pending": false,
+                    }))),
+                    "read_screen" => reply(crate::engine::PaneText {
+                        text: EMPTY.to_owned(),
+                        truncated: false,
+                    }),
+                    other => panic!("{stopped_at}: nothing is typed, got {other}"),
+                }
+            });
+            crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+            runtime.typed_input_work(T + RECORD_WAIT_MS);
+            runtime.take_session_rereads();
+            let work = runtime.typed_input_work(T + RECORD_WAIT_MS + REREAD_WAIT_MS);
+            let item = work.into_iter().next().expect("its composer is read");
+            let resubmit = item.resubmit.expect("its composer is read");
+            if stopped_at == "the start" {
+                runtime.stopped_mission_for_test(&agent);
+            }
+            let owner = Arc::new(Mutex::new(runtime));
+            *held.lock().unwrap() = Arc::downgrade(&owner);
+            let (_worker, client) = crate::delivery::worker::Worker::store(
+                Arc::downgrade(&owner),
+                crate::handle::ChangeNotifier::noop(),
+                root.path().join("delivery.sqlite3"),
+            )
+            .unwrap();
+            owner.lock().unwrap().install_delivery_client(client);
+            assert_eq!(
+                resubmit_brief(&owner, &spawn, &item.observation, &resubmit),
+                Err("mission_halted"),
+                "{stopped_at}"
+            );
+            assert_eq!(
+                fake.calls_of("read_screen").len(),
+                usize::from(stopped_at == "read_screen"),
+                "nothing is read for one stopped before"
+            );
+            // One stopped before spends none of the brief's typings.
+            assert_eq!(
+                input_of(&owner.lock().unwrap(), &spawn).attempts,
+                1 + u8::from(stopped_at == "read_screen"),
+                "{stopped_at}"
             );
         }
     }

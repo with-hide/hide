@@ -53,7 +53,7 @@ export function MessageSheet({ post, box, onStart, onLift, onClose }: { post: Qu
         return void copyOnPhone(namedText(post.text, post.mentions), "thread post");
       case "quote":
         setBotDraft(box, { quote: quoteOf(post.item, post.who, post.at_ms, post.text, post.mentions) });
-        return focusBotBox(box);
+        return focusBotBox(box, true);
     }
   };
   const row = (action: PostAction, Icon: LucideIcon, label: string, strong = false) => (

@@ -1,13 +1,14 @@
-// The files attached to the message being written (Doop 08, 09), on the open detail's reply bar and on each Hide Bot box, every box
-// holding its own (`ComposerFile.box`, contract B22): each one uploaded to the computer as soon as it is picked, one at a time, in `attach_chunk` frames of one phone
-// message each (hided/src/mobile/uploads.rs owns the frames and their numbers), and sent with the words as one `input` or one
-// `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
+// The files attached to the message being written (Doop 08, 09), on the open detail's reply bar, in the start sheet and on each Hide
+// Bot box, every box holding its own (`ComposerFile.box`, contract B22): each one uploaded to the computer as soon as it is picked,
+// one at a time, in `attach_chunk` frames of one phone message each (hided/src/mobile/uploads.rs owns the frames and their numbers),
+// and sent with the words as one `input`, `start_agent` or `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
 // frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
 // computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
 // under a new stage once the phone is back; the relay's daily limit ends the upload with its own line. A reply owns the files it
-// named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; each photo is
-// kept by its stage as the desktop keeps a file it sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
+// named when it was sent, in a box of the message's own from the press (`sendFiles`) where the message stands in its conversation
+// meanwhile: a file picked while it was on its way is the next one's; each photo is kept by its stage as the desktop keeps a file it
+// sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
 
 import { useMemo } from "react";
 import { keepSent } from "../deskComposer";
@@ -34,7 +35,7 @@ const NAME_BYTES = 96;
 /** A file on the reply bar: a photo shows its thumbnail, any other file its name and size. */
 export type ComposerFile = {
   id: string;
-  /** The box it was picked in: the reply bar (`REPLY_BAR`) or a bot's (`boxKey`). */
+  /** The box it was picked in: the reply bar (`REPLY_BAR`), the start sheet (`START_BOX`) or a bot's (`boxKey`). */
   box: string;
   name: string;
   /** The bytes that leave the phone: a photo's after it was made smaller. */
@@ -121,6 +122,9 @@ function update(id: string, change: Partial<ComposerFile>): void {
 /** The files picked in `box`, in the order picked. */
 const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.box === box);
 
+/** Whether any file stands in `box`. */
+export const hasFiles = (box: string): boolean => filesIn(box).length > 0;
+
 /** The one line under `box`'s files; null clears it. */
 function say(box: string, notice: FileNotice | null): void {
   const others = Object.entries(usePhone.getState().fileNotices).filter(([one]) => one !== box);
@@ -201,6 +205,9 @@ export function dropFiles(): void {
 /** The open detail's reply bar, as the box its files are picked in; a Hide Bot box is its `boxKey`. */
 export const REPLY_BAR = "reply";
 
+/** The start sheet's words, whose files start with them. */
+export const START_BOX = "start";
+
 /** The files picked in `box` go, with their uploads: the detail closed, or its message was cleared. Every other box's stay. */
 export function dropFilesOf(box: string): void {
   generation += 1;
@@ -215,7 +222,7 @@ export function dropFilesOf(box: string): void {
   pump();
 }
 
-/** What `from` still holds goes on as `to`'s, its uploads with it: a new thread's box once its first message made the thread. */
+/** What `from` still holds goes on as `to`'s, its uploads with it: a new thread's box once its first message made the thread, and a message's own that was not taken. */
 export function moveFiles(from: string, to: string): void {
   patch({ files: files().map((file) => (file.box === from ? { ...file, box: to } : file)) });
   const notice = usePhone.getState().fileNotices[from];
@@ -355,17 +362,20 @@ export function reuploadFiles(box: string): void {
 }
 
 /**
- * The computer took the files `ids` with the words that named them, a session's reply or a bot's post: they leave the bar, a file
- * picked since stays, and each photo is kept by its stage with the bytes that went up, as the desktop keeps what it sent
- * (`keepSent`), so the message draws it at once and opens it large.
+ * Keeps each photo of `ids` by its stage with the bytes that went up, as the desktop keeps what it sent (`keepSent`), so the message
+ * draws it at once and opens it large.
  */
-export function filesTaken(ids: readonly string[]): void {
+function keepShown(ids: readonly string[]): void {
   for (const file of files()) {
     const stage = stages.get(file.id);
     const bytes = held.get(file.id);
     if (!ids.includes(file.id) || !stage) continue;
     keepSent(stage, file.name, file.kind === "photo" && bytes ? new Blob([bytes as BlobPart], { type: "image/jpeg" }) : null);
   }
+}
+
+/** The files `ids` leave their box for good: their bytes go, and the line under a box emptied by it. */
+function letGo(ids: readonly string[]): void {
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
@@ -373,6 +383,27 @@ export function filesTaken(ids: readonly string[]): void {
   const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
   patch({ files: files().filter((file) => !ids.includes(file.id)) });
   for (const box of boxes) if (filesIn(box).length === 0) say(box, null);
+}
+
+/** The computer took the files `ids` with the words that named them, a session's reply, a start's or a bot's post: they leave the bar, and a file picked since stays. */
+export function filesTaken(ids: readonly string[]): void {
+  keepShown(ids);
+  letGo(ids);
+}
+
+/** The files of `box` leave it for `to`, the box of the message they were sent with, which draws them under these names until it is taken (`sentFilesTaken`) or they go back (`moveFiles`). */
+export function sendFiles(box: string, to: string): { name: string; path: string }[] {
+  const sent = filesIn(box);
+  if (sent.length === 0) return [];
+  say(box, null);
+  keepShown(sent.map((file) => file.id));
+  moveFiles(box, to);
+  return sent.map((file) => ({ name: file.name, path: `${stages.get(file.id) ?? ""}-${file.name}` }));
+}
+
+/** The computer took the message whose files `box` held. */
+export function sentFilesTaken(box: string): void {
+  letGo(filesIn(box).map((file) => file.id));
 }
 
 /**

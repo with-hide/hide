@@ -213,6 +213,7 @@ impl Runtime {
             provider,
             prompt: Some(words),
             model: None,
+            effort: None,
             request_id: Some(payload.request_id.clone()),
             resume_session_id: None,
             resume_session_path: None,
@@ -321,7 +322,7 @@ fn spawn_stray_prompt(
                     crate::live::CONTROL_WAIT,
                     engine_pane_id,
                     &text,
-                    crate::engine::PromptBy::Letter,
+                    crate::engine::PromptBy::Letter(crate::engine::Clear::by_operator()),
                 )
                 .map_err(crate::live::failed("agent.prompt"))
         },

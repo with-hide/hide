@@ -17,7 +17,7 @@ function ListBox({ scrolled = 0 }: { scrolled?: number }) {
   useLayoutEffect(() => { box.current!.scrollTop = scrolled; }, [scrolled]);
   return (
     <div ref={box} className="h-[25vh] overflow-y-auto border-b border-border" data-phone-scroller="" data-phone-part={scrolled ? "head-scrolled" : "head"}>
-      <ScreenHead title="모든 기기" line="컴퓨터 2대" action={<Button variant="ghost" size="icon" aria-label="추가" className="size-(--size-touch-target)"><PlusIcon className="size-(--size-icon-lg)" /></Button>} />
+      <ScreenHead title="모든 기기" action={<Button variant="ghost" size="icon" aria-label="추가" className="size-(--size-touch-target)"><PlusIcon className="size-(--size-icon-lg)" /></Button>} />
       <div className="px-xl"><SectionHead title="작업 중" count={ROWS.length} />{ROWS.map((row) => <p key={row} className="py-md text-title">{row}</p>)}</div>
     </div>
   );

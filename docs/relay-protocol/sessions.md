@@ -1,11 +1,11 @@
 # Encrypted sessions, files and the pairing QR
 
-- Code: `hide-relay-protocol/src/noise.rs`, `hide-relay-protocol/src/frame.rs`, `hide-relay-protocol/src/qr.rs`, `hided/src/mobile/phone.rs`
+- Code: `hide-relay-protocol/src/noise.rs`, `hide-relay-protocol/src/frame.rs`, `hide-relay-protocol/src/qr.rs`, `hided/src/mobile/phone.rs`, `hided/src/mobile/uploads.rs`, `hided/src/mobile/dictation.rs`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Files a phone attaches
 
-A reply's files travel in the phone's own application messages, inside the same Noise session and the same relay budgets as every other phone frame; the relay sees only envelopes and has no message of its own for them.
+A reply's files, a start's and a bot post's travel in the phone's own application messages, inside the same Noise session and the same relay budgets as every other phone frame; the relay sees only envelopes and has no message of its own for them.
 `hided/src/mobile/uploads.rs` owns the frames and their numbers, and `web/src/mobile/uploads.ts` mirrors them.
 A phone offers files only to a computer whose `hello` carries `attachments: true`; an older computer never sees these frames, and an older phone bundle ignores the field, so `PHONE_PROTOCOL` stays 5.
 
@@ -17,7 +17,7 @@ A phone offers files only to a computer whose `hello` carries `attachments: true
 | `attach_cancel` | `stage` | `attach_ack {stage, cancelled: true}` once the stage and its file are dropped |
 
 Every upload frame is answered exactly once; a refusal is `attach_ack {stage, failed}` with the store's reason (`too_large`, `too_many_files`, `batch_too_large`, `staging_full`, `size_mismatch`, `invalid_request` and the store's others); a frame that names no stage of the phone's shape is refused as a request is, with no `attach_ack`.
-The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty), and a Hide Bot post's in its `bot_thread` `send` the same way to a computer whose `hello` carries `sent_files: true`; hided commits them from the store when the reply is written, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
+The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty), and a Hide Bot post's in its `bot_thread` `send` the same way to a computer whose `hello` carries `sent_files: true`, and a start's in its `start_agent` to a target whose `start_catalog` row says `files: true`; hided commits them from the store when the reply is written or the start leaves for the core, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
 
 Pacing keeps every hop inside its cap without a new limit:
 
@@ -28,6 +28,24 @@ Pacing keeps every hop inside its cap without a new limit:
 
 One file uploads at a time, in the order it was picked.
 A lost connection releases the stages that phone uploaded and no reply committed, as a desktop window's are released (`Attachments::release`), so after the phone is back it uploads every file on its bar that was in or on its way again under new stages; a file whose upload failed waits for a press on it.
+
+## The sound a phone dictates
+
+A phone's dictation travels the same way ([voice-input.md, Who writes the words](../ui-behavior/voice-input.md#who-writes-the-words)): 16 kHz mono 16-bit samples inside the Noise session, which the relay cannot read.
+`hided/src/mobile/dictation.rs` owns the frames and their numbers, and `web/src/mobile/computerVoice.ts` mirrors them.
+A phone sends them only to a computer whose `hello` carries `dictation: true`, so `PHONE_PROTOCOL` stays 5.
+
+| Frame | Fields | Answer |
+| --- | --- | --- |
+| `voice_model_warm` | none | none; a downloaded model is loaded |
+| `voice_start` | `session`, an id the phone makes | `voice_started {session}`, or `voice_error {session, reason}` (`busy`, `model_missing`, `cpu_unsupported`, `model_failed`) |
+| `voice_audio` | `session`; `seq`, counted from 0; `data`, the base64 of at most 12,000 bytes (`CHUNK`) | `voice_taken {session, seq}` once the engine has it |
+| `voice_stop` | `session` | the phrases left, then `voice_final {session, text, capped}` |
+| `voice_cancel` | `session` | none |
+
+`voice_phrase {session, index, text, start_ms, end_ms}` comes after each pause, and a failure on the way ends the session with `voice_error`.
+The phone keeps at most two `voice_audio` frames (`WINDOW`) unanswered, beside an upload's four still under the eight hided takes from one phone; what a stalled link held goes on joined into full frames.
+Speech is about 32 KB a second, 43 KB as sent, so an hour of it takes about 150 MB of the room's 1 GiB a day.
 
 ## Encrypted frames and messages
 

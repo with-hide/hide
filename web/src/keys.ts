@@ -7,6 +7,9 @@ export const COMMAND_DELETE = new Uint8Array([0x15]);
 export const LINE_START = new Uint8Array([0x01]);
 export const LINE_END = new Uint8Array([0x05]);
 
+/** A press this soon after another is the second of a double tap, never one of its own (operator 2026-12-22). */
+export const DOUBLE_TAP_MS = 500;
+
 /**
  * What a modified key does in a terminal on `system`, or null when xterm
  * handles it as typed input:

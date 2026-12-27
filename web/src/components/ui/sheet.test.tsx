@@ -118,6 +118,13 @@ describe("a sheet from the phone's bottom", () => {
     expect(sheet()).toBeNull();
   });
 
+  it("lets the phone's keyboard go as it starts to, not once it is gone", async () => {
+    sheet()!.querySelector("textarea")!.focus();
+    await act(async () => document.querySelector<HTMLElement>("[data-slot=sheet-close]")!.click());
+    expect(sheet()!.dataset.state).toBe("closed");
+    expect(sheet()!.contains(document.activeElement)).toBe(false);
+  });
+
   it("draws one head and one room whatever its caller's class says, and one close, read alone", () => {
     const body = sheet()!.querySelector<HTMLElement>("[data-slot=sheet-body]")!;
     expect([...body.classList]).toEqual(expect.arrayContaining(["gap-md", "px-xl", "pt-none"]));

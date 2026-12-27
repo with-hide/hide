@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { openNoticed } from "./connection";
 import { patch, usePhone } from "./store";
+import { ON_VIEW } from "./testPage";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 const initial = usePhone.getState();
@@ -19,9 +20,9 @@ it("opens a notification on the conversation without drawing guidance or the age
   const root = createRoot(container);
   await act(async () => root.render(<App />));
   const noLanding = () => {
-    expect(container.querySelector("[data-phone-guidance]")).toBeNull();
-    expect(container.querySelector("[data-phone-connected]")).toBeNull();
-    expect(container.querySelector("[data-phone-tabs]")).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-guidance]`)).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-connected]`)).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-tabs]`)).toBeNull();
   };
   try {
     noLanding();

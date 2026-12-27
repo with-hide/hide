@@ -567,7 +567,6 @@ impl Runtime {
                     .map(|reference| reference.value.as_str()),
             );
             let session = session_kind
-                .filter(|kind| kind.has_session_file())
                 .zip(agent.agent_session.as_ref())
                 .filter(|(_, reference)| {
                     reference.value.len() <= 4096
@@ -720,6 +719,11 @@ impl Runtime {
         let mut laid = payload.clone();
         if let Some(labels) = labels {
             labels.apply(&mut laid);
+        }
+        // Such a test rings by the kind alone, so the word some kinds need of
+        // their hook first is given.
+        for agent in &mut laid.agents {
+            agent.hook = agent.hook.tells_cover(true);
         }
         self.lay_delivery_turns(device, pass, delivery_turns(&laid));
     }
@@ -2048,9 +2052,8 @@ impl Runtime {
     /// The agent version Hide knows for `actor`, as the hook diagnosis of
     /// the machine its pane is on read it from the installed runtime's
     /// `--version`: this machine's own, or a registered device's that its
-    /// coordinator read ([`Runtime::ingest_device_hook_diagnosis`]). An agent
-    /// with no hook runtime, a device not read yet, or a read that found no
-    /// version has none known.
+    /// coordinator read ([`Runtime::ingest_device_hook_diagnosis`]). A device
+    /// not read yet or a read that found no version has none known.
     fn composer_version(&self, actor: &Actor) -> Option<String> {
         use hide_agent_hooks::MemoryCompatibility;
         let diagnosis = if self.node == actor.device_id.as_str() {
@@ -2059,6 +2062,12 @@ impl Runtime {
             self.device_hook_diagnoses.get(actor.device_id.as_str())
         }?;
         let id = hide_agent_adapter::adapter(&actor.kind)?.id;
+        if let Some(version) = diagnosis.versions.get(id) {
+            return Some(version.clone())
+                .filter(|version| crate::composer_checks::valid_version(version));
+        }
+        // A device's helper older than the map names two agents' in their
+        // hooks' rows. Remove this once no kit older than the map can run.
         let row = diagnosis
             .runtimes
             .iter()
@@ -2100,6 +2109,9 @@ impl Runtime {
     ) -> Result<crate::delivery::composer::Read, &'static str> {
         let row = hide_agent_adapter::adapter(&observation.actor.kind).ok_or("kind_undeclared")?;
         let composer = row.composer.supported().ok_or("kind_undeclared")?;
+        if !composer.pickers_measured {
+            return Err("pickers_unmeasured");
+        }
         let version = self
             .composer_version(&observation.actor)
             .ok_or("version_unknown")?;
@@ -2972,6 +2984,9 @@ impl Runtime {
                     }
                 } else if own {
                     self.note_prompt_submitted(&actor.pane_id);
+                    if let Some(digest) = prompt_digest {
+                        self.halt_words_prompted(&actor, digest);
+                    }
                 }
             } else if *point != hide_node_link::panes::PullPoint::Prompt {
                 return Err("session_mismatch".into());
@@ -3097,13 +3112,9 @@ impl Runtime {
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
             Command::Send { .. } if core_target.is_some() => core_target,
-            // A tool event's ask is judged by the caller's own pane: whether
-            // it works, and since when.
-            Command::Pull {
-                point:
-                    hide_node_link::panes::PullPoint::Tool | hide_node_link::panes::PullPoint::TurnEnd,
-                ..
-            } => self.delivery_observations.get(actor_pane).cloned(),
+            // A hook's ask is judged by the caller's own pane: whether the
+            // bell rings there, whether it works, and since when.
+            Command::Pull { .. } => self.delivery_observations.get(actor_pane).cloned(),
             // No letter reaches an agent that moved its conversation to its
             // own background session: it is refused at once with why, never
             // stored to be typed into whatever its pane shows (#4066).
@@ -3245,6 +3256,12 @@ impl Runtime {
                 _ => {}
             }
         }
+        // The operator stopped its mission: its hooks hand it nothing, so a
+        // prompt they type to it moves it alone. `hide inbox` still reads.
+        let halted = matches!(command, Command::Pull { .. }) && self.halt_holds(&actor);
+        let queued = queued.or_else(|| {
+            halted.then(|| serde_json::json!(crate::delivery::mailbox::Intake::default()))
+        });
         let also_reads = self.node_exchanges(&actor, &command);
         // Pane agents register automatically once their session is observed
         // (`observe_unregistered_agents`), and the store's upkeep registers
@@ -3858,8 +3875,21 @@ impl Runtime {
         if !letter.rings() && !patience.answers {
             return Err(crate::delivery::doorbell::Hold::Rides);
         }
-        self.delivery_bell_verdict(&letter.recipient, patience, now)
-            .map(|observed| (observed, patience.answers))
+        let observed = self.delivery_bell_verdict(&letter.recipient, patience, now)?;
+        // The agent works in the turn its bell opened or went into, by its own
+        // record: that turn's hooks bring the letter, asking again for what the
+        // prompt's hook missed. A rest without it has the bell typed again, and
+        // so has another prompt's turn, or a round of work without the letter,
+        // as any bell its agent did not take (B6).
+        if observed
+            .projected_turn()
+            .is_some_and(ProjectedTurn::working)
+            && now.saturating_sub(letter.last_bell_at()) < crate::delivery::ledger::BELL_ROUND_MS
+            && self.in_the_bells_turn(letter)
+        {
+            return Err(crate::delivery::doorbell::Hold::InBellTurn);
+        }
+        Ok((observed, patience.answers))
     }
 
     /// Whether a bell may be typed into the recipient's pane now for a letter
@@ -3867,6 +3897,21 @@ impl Runtime {
     /// read from. The refusal says which fact
     /// held the letter, for the diagnostic log.
     pub(crate) fn delivery_bell_verdict(
+        &self,
+        recipient: &Actor,
+        patience: crate::delivery::doorbell::Patience,
+        now: u64,
+    ) -> Result<Observation, crate::delivery::doorbell::Hold> {
+        // The operator stopped its mission: a letter and a notice wait as
+        // they are until the mission goes on.
+        self.line_clear(recipient)?;
+        self.delivery_bell_verdict_past_halt(recipient, patience, now)
+    }
+
+    /// [`Self::delivery_bell_verdict`] for the operator's own words to a
+    /// mission's Conductor, which a stop lets through where it holds the
+    /// rest (`mission_events::mission_answers_due` names only those).
+    pub(super) fn delivery_bell_verdict_past_halt(
         &self,
         recipient: &Actor,
         patience: crate::delivery::doorbell::Patience,
@@ -3973,9 +4018,10 @@ impl Runtime {
         id: &str,
         observed: &Observation,
         reserved: Option<u8>,
-    ) -> Result<(), crate::delivery::doorbell::Hold> {
+    ) -> Result<crate::engine::Clear, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self.delivery_pane_unmoved(observed)?;
+        let clear = self.line_clear(&observed.actor)?;
         if self.input_queue_holds_bell(current) {
             return Err(Hold::Queued);
         }
@@ -3998,7 +4044,8 @@ impl Runtime {
                 })
             })
             .ok_or(Hold::Letter)?;
-        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)
+        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)?;
+        Ok(clear)
     }
 
     pub(crate) fn delivery_watch_work(&mut self) -> Vec<crate::delivery::worker::WatchWork> {
@@ -4117,6 +4164,7 @@ impl Runtime {
                     folder,
                     asking,
                     rests,
+                    held: self.halt_holds(&watch.target),
                 }
             })
             .collect()
@@ -6479,6 +6527,243 @@ pub(crate) mod tests {
         drop(worker);
     }
 
+    /// The Conductor's own prompt hook, run for the line with the operator's
+    /// words, says it has them; another session's or another prompt's does
+    /// not (hide-private docs/missions-stop.md).
+    #[test]
+    fn a_conductors_prompt_hook_takes_the_operators_words() {
+        use crate::mission_halt::HaltStage;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _, _, path) = fixture(root.path());
+        let (worker, client) =
+            Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        let own = crate::engine::tokens::session_digest("hook-session");
+        let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+            {"id":"recipient","pane_id":"recipient","agent":"claude","agent_status":"working",
+             "state_change_seq":2,"lineage_session":own},
+        ]}))
+        .unwrap();
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        let conductor = guard.delivery_observations["recipient"].actor.clone();
+        guard.stopped_mission_for_test(&conductor);
+        guard.missions.book.missions[0].halt.as_mut().unwrap().stage =
+            serde_json::from_value(json!({"at": "telling", "typed": true,
+                "words": {"key": 1, "text": "Only the token table", "at_unix_ms": 5}}))
+            .unwrap();
+        let line = super::super::mission_halt::words_line(
+            "Only the token table",
+            guard.interface_language(),
+        );
+        let context = authority(&conductor).context;
+        // An agent that asks for letters at a tool asks as it starts one, which
+        // says nothing of the words (Grok, Antigravity).
+        use hide_node_link::panes::PullPoint;
+        for (prompt, session, point, stands) in [
+            (
+                "Only the token table",
+                "hook-session",
+                PullPoint::Prompt,
+                None,
+            ),
+            (line.as_str(), "another-session", PullPoint::Prompt, None),
+            (line.as_str(), "hook-session", PullPoint::Prompt, Some(true)),
+            ("", "hook-session", PullPoint::Tool, Some(true)),
+        ] {
+            drop(guard.prepare_delivery(
+                crate::node::TEST_NODE,
+                "recipient",
+                &context,
+                None,
+                Command::Pull {
+                    prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                    session: Some(session.into()),
+                    point,
+                    bundle: true,
+                },
+            ));
+            let stage = &guard.missions.book.missions[0].halt.as_ref().unwrap().stage;
+            let queued = match stage {
+                HaltStage::Planning {
+                    since_unix_ms: 5,
+                    queued,
+                } => Some(*queued),
+                _ => None,
+            };
+            assert_eq!(queued, stands, "{prompt} of {session} at {point:?}");
+        }
+        drop(guard);
+        drop(worker);
+    }
+
+    /// No turn of Hide's own brings the letters of a pane the bell does not
+    /// ring, such as an older omp's or one whose extension is older than the
+    /// word, so the prompt the operator types there does. Where the bell rings
+    /// that prompt only hears that letters wait.
+    #[test]
+    fn a_prompt_in_a_pane_no_bell_rings_for_brings_its_letters() {
+        for (kind, tells_cover, brought) in [
+            ("pi", false, true),
+            ("omp", false, true),
+            ("pi", true, false),
+            ("claude", false, false),
+        ] {
+            let what = format!("{kind} {tells_cover}");
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, sender, _, path) = fixture(root.path());
+            let (worker, client) =
+                Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+            let mut guard = runtime.lock().unwrap();
+            guard.install_delivery_client(client);
+            let own = crate::engine::tokens::session_digest("hook-session");
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+                {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                {"id":"recipient","pane_id":"recipient","agent":kind,"agent_status":"idle","state_change_seq":2,"lineage_session":own},
+            ]})).unwrap();
+            guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+            let observation = guard.delivery_observations.get_mut("recipient").unwrap();
+            observation.projected.as_mut().unwrap().turn.tells_cover = tells_cover;
+            let recipient = observation.actor.clone();
+            let ask = |guard: std::sync::MutexGuard<'_, Runtime>, caller: &Actor, command| {
+                let mut guard = guard;
+                let prepared = guard
+                    .prepare_delivery(
+                        crate::node::TEST_NODE,
+                        &caller.pane_id,
+                        &authority(caller).context,
+                        None,
+                        command,
+                    )
+                    .unwrap();
+                drop(guard);
+                prepared.run(Duration::from_secs(5)).unwrap()
+            };
+            let send = Command::Send {
+                target: "recipient".into(),
+                intent: "read".into(),
+                body: "read this".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            };
+            let letter = ask(guard, &sender, send);
+            let digest = hide_agent_hooks::delivery::prompt_digest("the operator's own words");
+            let pull = Command::Pull {
+                prompt_digest: Some(digest),
+                session: Some("hook-session".into()),
+                point: hide_node_link::panes::PullPoint::Prompt,
+                bundle: true,
+            };
+            let given = ask(runtime.lock().unwrap(), &recipient, pull);
+            let context = given["context"].as_str().unwrap();
+            assert_eq!(context.contains("read this"), brought, "{what}: {given}");
+            assert_eq!(context.contains("letters waiting"), !brought, "{what}");
+            let ids = if brought {
+                json!([letter["id"]])
+            } else {
+                json!([])
+            };
+            assert_eq!(given["ids"], ids, "{what}");
+            drop(worker);
+        }
+    }
+
+    /// A bell's turn whose prompt hook ran out of time asks again at its next
+    /// tool call or its end, naming that prompt: through the core's own
+    /// command, every agent a bell rings for gets the bell's letter, whatever
+    /// its mid-turn wait. Another session's ask is refused, a stopped mission's
+    /// agent and a prompt that was no bell get nothing, and nothing counts as
+    /// submitted.
+    #[test]
+    fn a_later_hook_that_names_the_bell_gets_its_letter() {
+        use hide_node_link::panes::PullPoint;
+        const LINE: &str = "🦉 sender request: read this";
+        let belled = hide_agent_adapter::ADAPTERS
+            .iter()
+            .filter(|row| row.bell.is_some());
+        for (row, point) in
+            belled.flat_map(|row| [(row, PullPoint::Tool), (row, PullPoint::TurnEnd)])
+        {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, sender, _, path) = fixture(root.path());
+            let (worker, client) =
+                Worker::store(Arc::downgrade(&runtime), ChangeNotifier::noop(), path).unwrap();
+            let mut guard = runtime.lock().unwrap();
+            guard.install_delivery_client(client);
+            let own = crate::engine::tokens::session_digest("hook-session");
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+                {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                {"id":"recipient","pane_id":"recipient","agent":row.engine_kind,"agent_status":"working","state_change_seq":2,"lineage_session":own},
+            ]})).unwrap();
+            guard.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+            let recipient = guard.delivery_observations["recipient"].actor.clone();
+            let sent = guard
+                .prepare_delivery(
+                    crate::node::TEST_NODE,
+                    "sender",
+                    &authority(&sender).context,
+                    None,
+                    Command::Send {
+                        target: "recipient".into(),
+                        intent: "read".into(),
+                        body: "read this".into(),
+                        kind: "request".into(),
+                        now: false,
+                        force: false,
+                    },
+                )
+                .unwrap();
+            drop(guard);
+            let letter = sent.run(Duration::from_secs(5)).unwrap();
+            let mut guard = runtime.lock().unwrap();
+            let mut ledger = (*guard.delivery_state().unwrap()).clone();
+            ledger.letters[0].reserve_bell(LINE.into()).unwrap();
+            guard.publish_delivery(Arc::new(ledger), false);
+            clocks(&mut guard, "recipient", true);
+            guard.stopped_mission_for_test(&recipient);
+            drop(guard);
+            let ask = |prompt: &str, session: &str| {
+                let prepared = runtime.lock().unwrap().prepare_delivery(
+                    crate::node::TEST_NODE,
+                    "recipient",
+                    &authority(&recipient).context,
+                    None,
+                    Command::Pull {
+                        prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
+                        session: Some(session.into()),
+                        point,
+                        bundle: true,
+                    },
+                )?;
+                prepared.run(Duration::from_secs(5))
+            };
+            let none =
+                |answer: &serde_json::Value| answer["ids"].as_array().is_none_or(Vec::is_empty);
+            let what = format!("{} {point:?}", row.id);
+            assert!(none(&ask(LINE, "hook-session").unwrap()), "{what}: stopped");
+            runtime.lock().unwrap().missions.book.missions.clear();
+            assert_eq!(
+                ask(LINE, "another-session").unwrap_err(),
+                "session_mismatch",
+                "{what}"
+            );
+            assert!(
+                none(&ask("please run the tests", "hook-session").unwrap()),
+                "{what}"
+            );
+            let given = ask(LINE, "hook-session").unwrap();
+            assert_eq!(given["ids"], json!([letter["id"]]), "{what}");
+            assert!(
+                given["context"].as_str().unwrap().contains("read this"),
+                "{what}: {given}"
+            );
+            let (_, submitted, _) = clocks(&mut runtime.lock().unwrap(), "recipient", false);
+            assert_eq!(submitted, 0, "{what}: nothing submitted");
+            drop(worker);
+        }
+    }
+
     /// PRD letters-to-busy-agents D-02, D-05, D-09: a tool event's ask from
     /// the pane's own session is answered from that pane as the core
     /// observes it, with a `--now` letter at once and one still waiting left
@@ -6536,6 +6821,30 @@ pub(crate) mod tests {
             bundle: true,
         };
         clocks(&mut guard, "recipient", true);
+        // While the operator holds its mission stopped, its hooks are handed
+        // nothing and the letters stay as they are.
+        guard.stopped_mission_for_test(&recipient);
+        let held = guard
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                "recipient",
+                &recipient_context,
+                None,
+                pull("hook-session"),
+            )
+            .unwrap();
+        drop(guard);
+        let handed = held.run(Duration::from_secs(5)).unwrap();
+        assert!(
+            handed["ids"].as_array().is_none_or(Vec::is_empty),
+            "{handed}"
+        );
+        assert!(
+            handed["context"].as_str().is_none_or(str::is_empty),
+            "{handed}"
+        );
+        let mut guard = runtime.lock().unwrap();
+        guard.missions.book.missions.clear();
         let prepared = guard
             .prepare_delivery(
                 crate::node::TEST_NODE,
@@ -8563,6 +8872,7 @@ pub(crate) mod tests {
                 },
             }],
             last_report_failure: None,
+            versions: Default::default(),
             records_error: None,
         }
     }
@@ -8596,6 +8906,85 @@ pub(crate) mod tests {
             .delivery_observations
             .insert(actor.pane_id.clone(), observation);
         actor
+    }
+
+    /// Pi and omp have no hook runtime: the version their draft is read by is
+    /// the one the diagnosis carries beside the runtimes', and like any other
+    /// it is read by once its check passed.
+    #[test]
+    fn a_draft_in_pi_is_read_by_the_version_the_diagnosis_carries_for_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ..) = fixture(root.path());
+        let mut runtime = runtime.lock().unwrap();
+        register_device(&mut runtime, "mini");
+        let actor = draft_on_device(&mut runtime, "mini");
+        let actor = {
+            let pane = runtime
+                .delivery_observations
+                .get_mut(&actor.pane_id)
+                .unwrap();
+            pane.actor.kind = "pi".into();
+            pane.actor.clone()
+        };
+        let now = unix_milliseconds();
+        let due = |runtime: &Runtime| {
+            runtime
+                .composer_release_due(&actor, now)
+                .map(|(_, read)| read.map(|read| read.version))
+        };
+        assert!(runtime.ingest_device_hook_diagnosis("mini", claude_at("2.1.319")));
+        assert_eq!(due(&runtime), Some(Err("version_unknown")));
+        let diagnosis = hide_agent_hooks::Diagnosis {
+            versions: [("pi".to_owned(), "1.9.1".to_owned())].into(),
+            ..claude_at("2.1.319")
+        };
+        assert!(runtime.ingest_device_hook_diagnosis("mini", diagnosis));
+        assert_eq!(due(&runtime), Some(Err("version_unchecked")));
+        runtime.record_composer_check("pi", "1.9.1", None, now);
+        assert_eq!(due(&runtime), Some(Ok("1.9.1".to_owned())));
+    }
+
+    /// A read lets a held draft go only where the agent's pickers were seen
+    /// not to read as its empty prompt, whatever version its machine answers.
+    #[test]
+    fn a_draft_is_let_go_by_a_read_only_where_the_agents_pickers_were_measured() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ..) = fixture(root.path());
+        let mut runtime = runtime.lock().unwrap();
+        register_device(&mut runtime, "mini");
+        let actor = draft_on_device(&mut runtime, "mini");
+        let now = unix_milliseconds();
+        let version = "9.9.9".to_owned();
+        let diagnosis = hide_agent_hooks::Diagnosis {
+            versions: hide_agent_adapter::ADAPTERS
+                .iter()
+                .map(|row| (row.id.to_owned(), version.clone()))
+                .collect(),
+            ..claude_at("2.1.319")
+        };
+        assert!(runtime.ingest_device_hook_diagnosis("mini", diagnosis));
+        let mut held = Vec::new();
+        for row in hide_agent_adapter::ADAPTERS {
+            if row.bell.is_none() {
+                continue;
+            }
+            runtime.record_composer_check(row.id, &version, None, now);
+            let pane = runtime
+                .delivery_observations
+                .get_mut(&actor.pane_id)
+                .unwrap();
+            pane.actor.kind = row.id.into();
+            let actor = pane.actor.clone();
+            match runtime.composer_release_due(&actor, now) {
+                Some((_, Ok(read))) => assert_eq!(read.version, version, "{}", row.id),
+                Some((_, Err(reason))) => {
+                    assert_eq!(reason, "pickers_unmeasured", "{}", row.id);
+                    held.push(row.id);
+                }
+                None => panic!("{}: no draft due", row.id),
+            }
+        }
+        assert_eq!(held, ["grok", "antigravity"]);
     }
 
     /// A pane on a device is read by the agent version its own machine

@@ -92,6 +92,11 @@ export async function smallerPhoto(file: File): Promise<PreparedFile> {
   }
 }
 
+/** The `+` of `box`: the system's picker, and what is picked in it. */
+export function pickInto(box: string): void {
+  void pickFiles().then((picked) => attachPicked(box, picked));
+}
+
 /** Puts the picked files in `box` in the order picked, each one uploading once it is ready. */
 export async function attachPicked(box: string, picked: readonly File[]): Promise<void> {
   const slots = picked.map((file) => ({ file, id: reserveFile(box, file.name, isPhoto(file) ? "photo" : "file") }));

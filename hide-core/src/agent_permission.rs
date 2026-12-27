@@ -109,7 +109,7 @@ pub(crate) fn every_agent_asks() -> AgentPermissions {
 pub(crate) fn full_access(kind: &str) -> &'static [&'static [&'static str]] {
     hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| row.start)
-        .map_or(&[], |start| start.options().full_access.options())
+        .map_or(&[], |start| start.full_access.options())
 }
 
 /// `kind`'s choice in a machine's `permissions`. A kind with no row of

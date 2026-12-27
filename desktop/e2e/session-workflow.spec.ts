@@ -61,12 +61,16 @@ test("the 태스크 list and raised-child pane bands preserve native terminal ge
     await expect(pane.locator(`[data-pane-own-progress="${parent}"]`)).toHaveCount(0);
     const raisedRow = pane.locator('[data-pane-header-band="raised"]');
     const raisedWho = raisedRow.locator(`[data-pane-band-who="${child}"]`);
-    // A raised ask names no verb: the warning rail says whose turn it is, and the child's name leads.
-    await expect(raisedRow.locator("[data-verb]")).toHaveCount(0);
+    // A raised ask leads with its word, then the child's name; the button names their relation.
+    await expect(raisedRow.locator("[data-pane-ask-lead]")).not.toBeEmpty();
     await expect(raisedWho).toContainText("자식의 긴 한국어 검증 요청");
-    await expect(raisedWho).toContainText("(child)");
-    // The raised ask leads with the parent's request, its own first line while the label gave no summary (PRD pane-last-request B1, B3).
-    await expect(raisedRow.locator("[data-pane-turn-request-text]")).toContainText("한국어 입력과 세션 복귀 경계를 검토하는 긴 작업 제목 진행해줘");
+    await expect(raisedRow.locator(`[data-pane-ask-open="${parent}"]`)).toHaveAttribute("aria-label", /\(child\)/);
+    // The request it was raised under stands in the sheet, its own first line while the label gave no summary (PRD pane-last-request B1, B3).
+    await raisedRow.locator(`[data-pane-ask-open="${parent}"]`).click();
+    const sheet = page.locator(`[data-pane-ask-sheet="${parent}"]`);
+    await expect(sheet.locator("[data-pane-ask-request]")).toContainText("한국어 입력과 세션 복귀 경계를 검토하는 긴 작업 제목 진행해줘");
+    await sheet.locator("[data-pane-ask-fold]").click();
+    await expect(sheet).toHaveCount(0);
     const terminal = await host.boundingBox();
     const facts = { head: execFileSync("git", ["rev-parse", "HEAD"], { cwd: path.resolve(__dirname, "../.."), encoding: "utf8" }).trim(), parent, child, home: run.env.HOME, state: run.env.HIDE_STATE_DIR, provider: "synthetic agent transcript and lifecycle" };
     for (const theme of ["light", "dark"] as const) {

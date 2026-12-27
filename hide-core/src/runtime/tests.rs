@@ -139,6 +139,8 @@ mod links;
 mod look_table;
 #[path = "tests/memory.rs"]
 mod memory;
+#[path = "tests/mission_halt.rs"]
+mod mission_halt;
 #[path = "tests/mission_letters.rs"]
 mod mission_letters;
 #[path = "tests/mission_names.rs"]

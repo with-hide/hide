@@ -113,6 +113,47 @@ it("counts a layer that replaces another in one commit as opened after the other
   expect(document.activeElement).toBe(document.body);
 });
 
+/** Presses as the browser says them: a finger's or a mouse's pointer, or a key. */
+const pressed = (by: "touch" | "mouse" | "key") => {
+  const event = by === "key" ? new KeyboardEvent("keydown", { key: "Escape", bubbles: true }) : new MouseEvent("pointerdown", { bubbles: true });
+  if (by !== "key") Object.defineProperty(event, "pointerType", { value: by });
+  document.body.dispatchEvent(event);
+};
+/** Closes a layer over `opener` by one press, hands the focus back, and says whether its ring is kept off it (`index.css`, `focus-visible`). */
+function closedBy(by: "touch" | "mouse" | "key", opener: HTMLElement) {
+  opener.focus();
+  let handback: Handback = () => {};
+  const close = mountLayer((next) => { handback = next; });
+  opener.blur();
+  pressed(by);
+  close();
+  handBack(handback);
+  expect(document.activeElement).toBe(opener);
+  return opener.hasAttribute("data-focus-quiet");
+}
+
+it("gives the focus back without its ring where a finger closed the layer, and with it where a key or a mouse did", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const opener = holder("opener");
+  expect([closedBy("touch", opener), closedBy("key", opener), closedBy("touch", opener), closedBy("mouse", opener)]).toEqual([true, false, true, false]);
+});
+
+it("draws the ring again at the next key and wherever the focus goes next, and never keeps it off a field", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const opener = holder("opener");
+  const quiet = () => opener.hasAttribute("data-focus-quiet");
+  closedBy("touch", opener);
+  // The app went behind another, which blurs what still holds the focus.
+  opener.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  expect(quiet()).toBe(true);
+  pressed("key");
+  expect(quiet()).toBe(false);
+  closedBy("touch", opener);
+  holder("elsewhere");
+  expect(quiet()).toBe(false);
+  expect(closedBy("touch", document.body.appendChild(document.createElement("textarea")))).toBe(false);
+});
+
 /** A layer whose owner names where the keyboard goes, as Overview does with its own return target. */
 function mountNamedLayer(target: () => HTMLElement | null, onHandback: (handback: Handback) => void) {
   const surface = document.createElement("div");

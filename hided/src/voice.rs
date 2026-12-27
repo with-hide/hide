@@ -10,7 +10,9 @@
 //! Another machine's view of this one sends none of these kinds (its class
 //! is `OwnWindow`): the daemon of the machine that shows the view serves
 //! them on its own (`remote_screen::join_view`), so the computer whose
-//! window has the microphone is the one that transcribes.
+//! window has the microphone is the one that transcribes. A phone's sound
+//! comes in its own session's messages (`mobile::dictation`), over the same
+//! [`Connection`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -532,4 +534,4 @@ fn log_ended(session: &str, how: &str, stop_ms: Option<u64>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

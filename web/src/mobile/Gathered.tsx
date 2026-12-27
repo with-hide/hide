@@ -1,19 +1,15 @@
-// The list tabs of a phone paired with two computers or more (PRD
-// device-connect-iroh D-56, D-69, B55, B62; mission-131): the device line,
-// `모든 기기 · N ▾`, that folds open in place into 모든 기기, each computer and
-// 기기 추가, and under 모든 기기 every computer's groups of that tab in one list.
+// The 에이전트 list of a phone paired with two computers or more (PRD
+// device-connect-iroh D-56, D-69, B55, B62; mission-131): 모든 기기 is every
+// computer's groups in one list, chosen in the device sheet (`HostPicker`).
 // Another computer is watched only while 모든 기기 is on screen, each on its
 // own connection, so one that is slow or out of reach shows its own line and
 // never holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckIcon, ChevronDownIcon, Loader2Icon, PlusIcon } from "lucide-react";
-import { tileMonogram } from "../tileMonogram";
-import { DeviceTile } from "../components/device-tile";
-import { Button } from "../components/ui/button";
-import { RowButton, RowOverlayButton } from "../components/ui/row-button";
+import { Loader2Icon } from "lucide-react";
+import { RowOverlayButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { cn } from "../lib/utils";
+import { motionKey } from "../components/list-motion";
 import { StatusMark } from "../components/status-mark";
 import { SubagentLine } from "../components/subagent-row";
 import { ThreadAutos } from "../components/desk/thread-face";
@@ -24,14 +20,14 @@ import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
 import { computerChip, drawnGroups, gatherGroups, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, rowsShown, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
 import { openAddress } from "./connection";
-import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
+import { automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { useRestFold } from "./keptFold";
-import { FoldButton, GatheredRowItem, GroupHead } from "./ListRows";
-import { OtherRowMissions } from "./rowMissions";
+import { FoldButton, GatheredRowItem, GroupHead, rowMotion } from "./ListRows";
+import { OtherComputers } from "./rowMissions";
 import { keptFrames } from "./keptList";
 import { atRest, keptPresence, overLast, watchHost, type Presence } from "./presence";
 import { botAskTag, keyTag, ownCount, type PhoneAutomation, type PhoneNotices } from "./protocol";
-import { foldKey, openFold, patch, quietRetry, setListScope, useOwnRows, usePhone } from "./store";
+import { foldKey, openFold, patch, quietRetry, useOwnRows, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
@@ -83,70 +79,6 @@ export function useConnectableHosts(): ConnectableHost[] | null {
   return useMemo(() => connectable(saved), [saved]);
 }
 
-/**
- * The device line of a list tab (mission-131, in place of the sideways chips): `모든 기기 · N ▾`, or the chosen computer's name,
- * which folds open in place into 모든 기기, each computer with its tile, name and 내 차례 count while it is known, each one that let
- * this phone go with the press that pairs it again (operator 2026-12-22), and 기기 추가.
- * 모든 기기 and this computer stay on this page; another computer opens its own list in its place (`openAddress`), or through the
- * start page when it needs another phone protocol's bundle (B55).
- */
-export function DeviceFold({ hosts, revoked = [], activeRoom, needs }: { hosts: readonly GatheredHost[]; revoked?: readonly GatheredHost[]; activeRoom: string; /** Each computer's 내 차례 count, by room, while it is known. */ needs: Readonly<Record<string, number>> }) {
-  const { t } = useInterfaceTranslation();
-  const scope = usePhone((s) => s.listScope);
-  const [open, setOpen] = useState(false);
-  const chosen = scope === "all" ? "all" : activeRoom;
-  const choose = (value: string) => {
-    setOpen(false);
-    if (value === "all") setListScope("all");
-    else if (value === activeRoom) setListScope("one");
-    else openAddress(hostLink({ room: value }, undefined, true));
-  };
-  const row = "min-h-(--size-touch-target) gap-sm px-sm text-body text-foreground";
-  return (
-    <div className="mt-xs" data-phone-device-fold={open ? "open" : "closed"}>
-      <Button variant="secondary" size="sm" aria-expanded={open} aria-label={t("mobile.gather.computers")} className="max-w-full gap-xs font-normal text-subtle-foreground" data-phone-device-fold-toggle={chosen} onClick={() => setOpen(!open)}>
-        <span className="min-w-0 truncate text-foreground">{chosen === "all" ? t("mobile.gather.all") : hosts.find((host) => host.room === activeRoom)?.name}</span>
-        {chosen === "all" ? <span className="shrink-0">· {hosts.length}</span> : null}
-        <ChevronDownIcon aria-hidden="true" className={cn("size-(--size-icon) shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
-      </Button>
-      {open ? (
-        <div role="group" aria-label={t("mobile.gather.computers")} className="mt-xs flex flex-col rounded-md bg-secondary px-xs py-xxs" data-phone-computers={scope}>
-          <RowButton className={row} aria-pressed={chosen === "all"} data-phone-computer-choice="all" onClick={() => choose("all")}>
-            <span className="flex size-(--size-control) shrink-0 items-center justify-center">{chosen === "all" ? <CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" /> : null}</span>
-            <span className={cn("min-w-0 flex-1 truncate", chosen === "all" && "font-semibold")}>{t("mobile.gather.all")}</span>
-          </RowButton>
-          {hosts.map((host) => {
-            const here = chosen === host.room;
-            const count = needs[host.room];
-            return (
-              <RowButton key={host.room} className={row} aria-pressed={here} data-phone-computer-choice={host.room} onClick={() => choose(host.room)}>
-                <span className="flex size-(--size-control) shrink-0 items-center justify-center">{here ? <CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" /> : null}</span>
-                {/* The letters a row of this computer leads its place line with (`DeviceTag`), beside its name to learn them by. */}
-                <DeviceTile letters={tileMonogram(host.name)} compact />
-                <span className={cn("min-w-0 flex-1 truncate", here && "font-semibold")} data-phone-computer-name="">{host.name}</span>
-                {count ? <span className="shrink-0 font-mono text-caption text-warning" data-phone-computer-needs={count}>{count}</span> : null}
-              </RowButton>
-            );
-          })}
-          {revoked.map((host) => (
-            <RowButton key={host.room} className={row} data-phone-host-reconnect={host.room} onClick={() => window.location.assign(ADD_DEVICE_LINK)}>
-              <span className="size-(--size-control) shrink-0" />
-              <span className="shrink-0 opacity-(--opacity-dimmed)"><DeviceTile letters={tileMonogram(host.name)} compact /></span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">{host.name}</span>
-              <span className="shrink-0 text-muted-foreground">{t("mobile.relay.revoked")}</span>
-              <span className="shrink-0">{t("mobile.relay.reconnect")}</span>
-            </RowButton>
-          ))}
-          <RowButton className={row} data-phone-add="true" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>
-            <span className="flex size-(--size-control) shrink-0 items-center justify-center"><PlusIcon aria-hidden="true" className="size-(--size-icon)" /></span>
-            <span className="min-w-0 flex-1 truncate">{t("mobile.relay.add")}</span>
-          </RowButton>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 /** The name a row's computer chip shows, or none while the list holds one computer's rows (`computerChip`). */
 type Chip = (host: GatheredHost) => string | undefined;
 
@@ -157,32 +89,23 @@ export type Watch = (host: ConnectableHost, changed: (presence: Presence) => voi
 export type GatheredStage = { room: string; watch: Watch };
 
 /**
- * The computers a tab's `모든 기기 ▾` line chooses between, with what the line counts (mission-131): a hosted phone paired with
- * two computers or more whose open one offers connections between Hides (PRD device-connect-iroh B55), else none. The other
- * computers are watched only while 모든 기기 is on screen (B62), for the list and the line's counts alike.
+ * The computers the 에이전트 list gathers, none (`computers` null) but on a hosted phone paired with two or more whose open one offers
+ * connections between Hides (PRD device-connect-iroh B55). The other computers are watched only while 모든 기기 is on screen (B62).
  */
-export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
-  const saved = useSavedHosts();
-  const hosts = useMemo(() => connectable(saved), [saved]);
+export function useComputers(hosted: boolean, gathered?: GatheredStage) {
+  const hosts = useConnectableHosts();
   const room = usePhone((s) => s.room);
   const scope = usePhone((s) => s.listScope);
   const deviceConnect = usePhone((s) => s.deviceConnect);
-  // A computer in the fold counts what choosing it shows: its whole 내 차례, its connected machines' included.
-  const local = usePhone((s) => s.notices?.needs_you);
   const activeRoom = gathered?.room ?? room;
   const open = hosts?.find((host) => host.room === activeRoom);
   // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
   const offered = deviceConnect ?? open?.deviceConnect === true;
   const computers = offered && hosted && open && activeRoom && hosts && hosts.length > 1 ? hosts : null;
   const presence = usePresences(computers ?? [], activeRoom ?? "", gathered?.watch, computers !== null && scope === "all");
-  const needs: Record<string, number> = {};
-  for (const [one, seen] of Object.entries(presence)) if (seen.notices) needs[one] = seen.notices.needs_you;
-  if (activeRoom && local !== undefined) needs[activeRoom] = local;
-  // The computers that let this phone go: one that just said so is still among `hosts` until its credential is gone from the phone.
-  const letGo = (host: PairedHost) => host.credential === null || presence[host.room]?.revoked === true;
   // The head's dot (`LinkDot`) speaks for every computer whose rows the list draws.
   const retrying = usePhone(quietRetry) || (scope === "all" && Object.values(presence).some((seen) => !seen.online && seen.away === "retrying" && seen.gathered));
-  return { hosts, computers, activeRoom, presence, needs, retrying, line: computers && activeRoom ? <DeviceFold hosts={computers.filter((host) => !letGo(host))} revoked={saved?.filter(letGo)} activeRoom={activeRoom} needs={needs} /> : null };
+  return { hosts, computers, activeRoom, presence, retrying };
 }
 
 /** What a watcher connects with: a change to anything else of a computer, such as its name, keeps its watcher as it is. */
@@ -267,7 +190,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
     ...(here && groups ? [{ host: here, here: true, groups }] : []),
     ...listed.map((host) => ({ host, here: false, groups: presence[host.room]!.gathered! })),
   ]);
-  const rowMissions = Object.fromEntries(listed.map((host) => [host.room, { missions: presence[host.room]?.frames?.missions ?? [], notices: presence[host.room]?.notices ?? null }]));
+  const otherComputers = Object.fromEntries(listed.map((host) => [host.room, { missions: presence[host.room]?.frames?.missions ?? [], notices: presence[host.room]?.notices ?? null, devices: presence[host.room]?.devices, finishTurn: presence[host.room]?.finishTurn }]));
   // Every computer's own lines, each in the group its own core's notice list stands it in (operator decision 2026-12-03,
   // mission-135), read by the one rule the open computer's list reads (`ownRowsOf`).
   const allRows: HostRows[] = [
@@ -321,7 +244,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
     }),
   ];
   return (
-    <OtherRowMissions.Provider value={rowMissions}>
+    <OtherComputers.Provider value={otherComputers}>
       <div data-phone-gathered-list="">
         {drawnGroups(gathered.map((group) => group.group), ownLines, beyondCount).map((id) => {
           const group = gathered.find((one) => one.group === id);
@@ -341,7 +264,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
           </ul>
         ) : null}
       </div>
-    </OtherRowMissions.Provider>
+    </OtherComputers.Provider>
   );
 }
 
@@ -374,9 +297,9 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
       );
     case "automation_asks":
       return (
-        <ul className="divide-y divide-border border-b border-border" data-phone-gathered-asks={own.rows.length}>
+        <ul data-phone-gathered-asks={own.rows.length}>
           {own.rows.map((ask) => (
-            <li key={key(ask.id)} className="relative" data-phone-gathered-ask={key(ask.id)}>
+            <li key={key(ask.id)} className="relative" data-motion-key={motionKey("automation", host.room, ask.id)} data-phone-gathered-ask={key(ask.id)}>
               <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} onClick={() => openAddress(automationLink(host, ask.id))} />
               <div className="pointer-events-none relative flex">
                 <AutomationAskBody name={ask.name} reason={ask.reason} computer={computer} />
@@ -389,7 +312,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
       return (
         <ul data-phone-gathered-looks={own.rows.length}>
           {own.rows.map((look) => (
-            <li key={key(look.id)} className="relative" data-phone-gathered-look={key(look.id)}>
+            <li key={key(look.id)} className="relative" data-motion-key={motionKey("automation", host.room, look.id)} data-phone-gathered-look={key(look.id)}>
               <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} onClick={() => openAddress(automationLink(host, look.id))} />
               <div className="pointer-events-none relative flex">
                 <AutomationLookBody name={look.name} group={own.group} automation={look} computer={computer} />
@@ -402,7 +325,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
       return (
         <ul data-phone-gathered-missions={own.rows.length}>
           {own.rows.map((mission) => (
-            <li key={key(mission.id)} data-phone-gathered-mission={key(mission.id)}>
+            <li key={key(mission.id)} data-motion-key={motionKey("mission", host.room, mission.id)} data-phone-gathered-mission={key(mission.id)}>
               <OtherMissionAskRow mission={mission} notices={notices} computer={computer} onOpen={() => openAddress(missionLink(host, mission.id))} />
             </li>
           ))}
@@ -424,9 +347,9 @@ function GatheredSection({ group, own, owns, dimmed, chip, beyond }: { group: Ga
   const { runs, folded } = groupLines(id, [...group.rows, ...group.more], owns, (item) => item.row, rowsShown(group, rest, opened));
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
-      <GroupHead group={id} count={group.count + own} />
+      <GroupHead group={id} count={group.count + own} holds={[...group.rows, ...group.more].map((item) => rowMotion(item.row, item.here ? "" : item.host.room))} />
       {runs.map((run) => ("rows" in run ? (
-        <ul key={rowKey(run.rows[0]!)} className="divide-y divide-border border-b border-border">
+        <ul key={rowKey(run.rows[0]!)}>
           {run.rows.map((item) => <GatheredRowItem key={rowKey(item)} item={item} dim={dimmed(item.host)} computer={chip(item.host)} />)}
         </ul>
       ) : <OwnLineRun key={`${run.own.host.room}|${ownRunKey(run.own.own)}`} run={run.own} chip={chip} />))}

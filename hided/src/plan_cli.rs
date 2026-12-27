@@ -11,6 +11,7 @@
 #![allow(clippy::disallowed_macros)] // the terminal is this command's output: it prints to the operator's own terminal and holds no lock
 
 use crate::env::Env;
+use hide_agent_hooks::pane;
 use hide_core::plans::{PlanCommand, PlanInput, StepStatus, next_action};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -263,6 +264,17 @@ fn refuse(reason: &str, next: &str) -> Result<(), String> {
     Err(reason.to_owned())
 }
 
+/// The pane whose record the summary goes in: the one the caller's environment
+/// names or, for a caller that names a conversation of an agent's shared
+/// process (ADR 0009), the one the core found to show it, never the name such
+/// a caller carries. A core that does not say names none.
+fn record_pane(get: impl Fn(&str) -> Option<String>, result: &Value) -> Option<String> {
+    match get(pane::HIDE_SESSION).filter(|session| !session.is_empty()) {
+        Some(_) => result["pane_id"].as_str().map(str::to_owned),
+        None => pane::named_by(get),
+    }
+}
+
 /// Writes the answer's summary into this pane's record, so the hook's next
 /// refusal and hint read it (D-30). A failed write is said on stderr and
 /// the command still answers: the next prompt writes the record again.
@@ -278,7 +290,7 @@ fn keep_context(result: &Value) {
     else {
         return;
     };
-    let Some(pane) = hide_agent_hooks::pane::from_env() else {
+    let Some(pane) = record_pane(|key| std::env::var(key).ok(), result) else {
         return;
     };
     let written = hide_platform::host::home_dir()
@@ -360,6 +372,26 @@ mod tests {
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    /// A Hermes pane's `hide task` took itself for no pane's and wrote no
+    /// record, so a plan put up or approved in the middle of a turn counted
+    /// only from the next prompt (real Hermes 1.1.1, 2026-12-27).
+    #[test]
+    fn a_conversations_plan_is_kept_for_the_pane_the_core_found_and_not_the_one_it_names() {
+        let caller = |session: &'static str| {
+            move |key: &str| match key {
+                pane::HIDE_PANE_ID => Some("w9:p9".to_owned()),
+                pane::HIDE_SESSION => Some(session.to_owned()),
+                _ => None,
+            }
+        };
+        let found = json!({"pane_id": "h3:p1"});
+        assert_eq!(record_pane(caller("one"), &found).as_deref(), Some("h3:p1"));
+        // A core before the answer named the pane.
+        assert_eq!(record_pane(caller("one"), &json!({})), None);
+        // An agent that runs in its pane, whatever the answer says.
+        assert_eq!(record_pane(caller(""), &found).as_deref(), Some("w9:p9"));
     }
 
     #[test]

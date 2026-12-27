@@ -432,6 +432,8 @@ fn desk_choice_snapshot() -> DeskChoiceSnapshot {
         id: text("id"),
         label: text("label"),
         runs: Some(text("runs")),
+        cli_default: true,
+        default_effort: Some(text("default_effort")),
     }
 }
 
@@ -442,6 +444,8 @@ fn desk_agent_profile_snapshot() -> DeskAgentProfileSnapshot {
         name: text("name"),
         refused: Some(DeskProfileRefusal::Gone),
         login_blocked: true,
+        cli_default_model: Some(text("cli_default_model")),
+        default_efforts: BTreeMap::from([(text("model"), text("effort"))]),
     }
 }
 
@@ -1040,6 +1044,7 @@ fn desk_thread_row() -> DeskThreadRow {
         talk: Some(desk_thread_talk()),
         device_bots: vec![desk_device_bot()],
         reconnecting: Some(desk_reconnecting()),
+        stand: text("stand"),
         rev: 1,
     }
 }

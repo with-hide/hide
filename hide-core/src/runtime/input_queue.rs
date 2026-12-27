@@ -156,11 +156,18 @@ impl Runtime {
     /// The lines changed: saved, and the open thread's section redrawn.
     fn input_queue_changed(&mut self) -> bool {
         self.save_input_queue();
+        self.show_input_queue();
+        true
+    }
+
+    /// The open thread's section draws its pane's line as it stands now: the
+    /// line changed, or the stop that holds it began or ended.
+    pub(super) fn show_input_queue(&mut self) {
         let snapshot = self
             .session_thread_pane()
-            .and_then(|pane| self.input_queue.queues.snapshot(pane));
+            .map(str::to_owned)
+            .and_then(|pane| self.input_queue_snapshot(&pane));
         self.set_session_thread(|thread| thread.queue = snapshot);
-        true
     }
 
     /// What a screen draws of `pane`'s waiting words.
@@ -168,7 +175,14 @@ impl Runtime {
         &self,
         pane: &str,
     ) -> Option<crate::model::InputQueueSnapshot> {
-        self.input_queue.queues.snapshot(pane)
+        let mut snapshot = self.input_queue.queues.snapshot(pane)?;
+        snapshot.halted = snapshot.state == crate::model::InputQueueState::Waiting
+            && !snapshot.lines.is_empty()
+            && self
+                .delivery_observations
+                .get(pane)
+                .is_some_and(|observation| self.line_clear(&observation.actor).is_err());
+        Some(snapshot)
     }
 
     /// Every file a waiting line names, which hided's folder for waiting
@@ -214,6 +228,11 @@ impl Runtime {
         id: Option<u64>,
         observation: &delivery::Observation,
     ) -> Result<(), Hold> {
+        // A line that waited for its turn waits for a stopped mission to go
+        // on too; one the operator sends now is their own press.
+        if id.is_none() {
+            self.line_clear(&observation.actor)?;
+        }
         if self.input_queue.queues.starts(pane, id) {
             crate::delivery::doorbell::takes_keys(observation)
         } else {
@@ -288,6 +307,26 @@ impl Runtime {
         stage_id: String,
     ) -> Result<u64, &'static str> {
         self.queue_line(pane, text, paths, bytes, stage_id, false)
+    }
+
+    /// Holds Hide's `text` telling the agent in `pane` to go on after a stop
+    /// at the head of its line, past a pause of the operator's own lines
+    /// ([`Queues::push_go_on`]).
+    pub(super) fn queue_go_on(&mut self, pane: &str, text: String) -> Result<u64, &'static str> {
+        let observation = self.delivery_observations.get(pane).ok_or("pane_gone")?;
+        let kind = observation.actor.kind.clone();
+        let seq = observation.state_change_seq;
+        let id = self
+            .input_queue
+            .queues
+            .push_go_on(pane, &kind, text, seq, unix_milliseconds())?;
+        crate::diagnostic!(serde_json::json!({
+            "component": "input_queue", "kind": "input_queue.go_on_queued",
+            "pane_id": pane, "line_id": id,
+        }));
+        self.input_queue.seen.insert(pane.to_owned());
+        self.input_queue_changed();
+        Ok(id)
     }
 
     /// Puts a task start's first prompt, which the agent took no input for
@@ -557,39 +596,11 @@ impl Runtime {
             }
             return false;
         }
-        let Some((raw_pane, device)) = self
-            .session_thread_is(payload.generation, &payload.pane_id)
-            .then(|| self.delivery_observations.get(&payload.pane_id))
-            .flatten()
-            .map(|observation| {
-                (
-                    observation.raw_pane_id.clone(),
-                    observation.actor.device_id.clone(),
-                )
-            })
-        else {
+        if !self.session_thread_is(payload.generation, &payload.pane_id)
+            || !self.delivery_observations.contains_key(&payload.pane_id)
+        {
             return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
-        };
-        let Some(engine) = self
-            .delivery_engine(&device)
-            .map(crate::engine::EngineHandle::new)
-        else {
-            return self.settle_thread_input_answered(
-                &payload.request_id,
-                Err("device_unreachable"),
-                reply,
-            );
-        };
-        let keys = match self.interrupt_keys(&payload.pane_id) {
-            Ok(keys) => keys,
-            Err(reason) => {
-                return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
-            }
-        };
-        let terminals: Arc<dyn hide_node_link::terminal::TerminalRoutes> =
-            Arc::clone(&self.terminals);
-        let gate = Arc::clone(&self.input_gate);
-        let pane = payload.pane_id.clone();
+        }
         let request_id = payload.request_id.clone();
         self.set_session_thread(|thread| {
             thread.input = Some(crate::model::ThreadInputSnapshot {
@@ -598,14 +609,67 @@ impl Runtime {
                 reason: None,
             });
         });
+        let pane_id = payload.pane_id.clone();
+        let pressed = self.press_interrupt(
+            &pane_id,
+            reply.clone(),
+            move |runtime, pressed: Result<(), &'static str>| {
+                if let Err(reason) = pressed {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "input_queue", "kind": "input_queue.interrupt_failed",
+                        "pane_id": payload.pane_id, "request_id": payload.request_id,
+                        "reason": reason,
+                    }));
+                }
+                runtime.settle_thread_input(&payload.request_id, pressed)
+            },
+        );
+        match pressed {
+            Ok(()) => true,
+            Err(reason) => self.settle_thread_input_answered(&request_id, Err(reason), reply),
+        }
+    }
+
+    /// Presses `pane`'s own interrupt as ■ does: its keys (`interrupt_keys`)
+    /// typed off the lock by a worker that looks last that the agent still
+    /// works, then the press's answer laid on its line and its turn
+    /// (`interrupt_answered`). `heard` hears the answer first, off the lock;
+    /// `settled` applies it, and says whether the screens are told. Refused,
+    /// with nothing typed and neither called, while the agent asks, rests or
+    /// has no keys, or while its machine does not answer.
+    pub(super) fn press_interrupt(
+        &mut self,
+        pane: &str,
+        heard: Option<ThreadInputReply>,
+        settled: impl FnOnce(&mut Runtime, Result<(), &'static str>) -> bool + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let (raw_pane, device) = self
+            .delivery_observations
+            .get(pane)
+            .map(|observation| {
+                (
+                    observation.raw_pane_id.clone(),
+                    observation.actor.device_id.clone(),
+                )
+            })
+            .ok_or("pane_gone")?;
+        let engine = self
+            .delivery_engine(&device)
+            .map(crate::engine::EngineHandle::new)
+            .ok_or("device_unreachable")?;
+        let keys = self.interrupt_keys(pane)?;
+        let terminals: Arc<dyn hide_node_link::terminal::TerminalRoutes> =
+            Arc::clone(&self.terminals);
+        let gate = Arc::clone(&self.input_gate);
+        let pane_id = pane.to_owned();
         // The keys' answer: the write as it came back, which the line and
         // the turn take, and what the box says.
-        let press = move |still: &dyn Fn() -> Result<(), &'static str>| {
+        let press = move |pane: &str, still: &dyn Fn() -> Result<(), &'static str>| {
             let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
             let written = crate::operator_input::write(
                 terminals.as_ref(),
                 &gate,
-                &pane,
+                pane,
                 &raw_pane,
                 crate::operator_input::Typed::Interrupt(&keys),
                 &|| still().map(|()| engine.clone()),
@@ -614,16 +678,18 @@ impl Runtime {
                 Ok(()) => Ok(()),
                 Err(unwritten) => Err(unwritten.reason()),
             };
+            if let Some(heard) = heard {
+                heard(pressed.map(|()| crate::model::ThreadInputState::Sent));
+            }
             (written, pressed)
         };
-        let pane_id = payload.pane_id.clone();
         let Some(context) = self.worker_context.clone() else {
-            let still = self.interrupt_still(&pane_id);
-            let (written, pressed) = press(&|| still);
-            self.interrupt_answered(&pane_id, written);
-            return self.settle_thread_input_answered(&request_id, pressed, reply);
+            let still = self.interrupt_still(pane);
+            let (written, pressed) = press(pane, &|| still);
+            self.interrupt_answered(pane, written);
+            settled(self, pressed);
+            return Ok(());
         };
-        let worker_reply = reply.clone();
         let spawned = thread::Builder::new()
             .name("hide-interrupt".to_owned())
             .spawn(move || {
@@ -634,33 +700,42 @@ impl Runtime {
                     let runtime = lock(&runtime);
                     runtime.interrupt_still(&pane_id)
                 };
-                let (written, pressed) = press(&still);
-                if let Some(reply) = worker_reply {
-                    reply(pressed.map(|()| crate::model::ThreadInputState::Sent));
-                }
-                if let Err(reason) = pressed {
-                    crate::diagnostic!(serde_json::json!({
-                        "component": "input_queue", "kind": "input_queue.interrupt_failed",
-                        "pane_id": pane_id, "request_id": request_id, "reason": reason,
-                    }));
-                }
+                let (written, pressed) = press(&pane_id, &still);
                 apply_queue(&context, move |runtime| {
                     runtime.interrupt_answered(&pane_id, written);
-                    runtime.settle_thread_input(&request_id, pressed)
+                    settled(runtime, pressed)
                 });
             });
         if spawned.is_err() {
             self.interrupt_answered(
-                &payload.pane_id,
+                pane,
                 Err(crate::operator_input::Unwritten::Unready("unavailable")),
             );
-            return self.settle_thread_input_answered(
-                &payload.request_id,
-                Err("unavailable"),
-                reply,
-            );
+            return Err("unavailable");
         }
-        true
+        Ok(())
+    }
+
+    /// Whether the operator's own words wait in `pane`'s line, not paused.
+    pub(super) fn input_queue_runs(&self, pane: &str) -> bool {
+        self.input_queue
+            .queues
+            .panes
+            .get(pane)
+            .is_some_and(|queue| !queue.paused && !queue.lines.is_empty())
+    }
+
+    /// The operator's line in `pane` is paused, as their ■ leaves it.
+    #[cfg(test)]
+    pub(super) fn pause_input_queue_for_test(&mut self, pane: &str) -> bool {
+        self.input_queue.queues.pause(pane)
+    }
+
+    /// `▶ 이어 보내기` on `pane`'s line, for a stop that paused it.
+    pub(super) fn input_queue_resume(&mut self, pane: &str) -> bool {
+        self.input_queue_event(QueueEvent::Resume(PanePayload {
+            pane_id: pane.to_owned(),
+        }))
     }
 
     /// One look at every pane's line, from the doorbell's pass before any
@@ -808,7 +883,9 @@ impl Runtime {
         let actor = observation.actor.clone();
         let line_id = line.id;
         let kind = self.composer_kind(&actor.pane_id);
-        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Typing {
+        let write = move |still: &dyn Fn() -> Result<(), &'static str>,
+                          clear: &dyn Fn() -> Result<crate::engine::Clear, &'static str>|
+              -> Typing {
             // Off the lock: nothing is typed before the file says the line
             // is on its way; a save that failed types nothing.
             if let Some(saved) = &saved
@@ -835,13 +912,15 @@ impl Runtime {
                 crate::operator_input::Typed::AtRest {
                     text: &words,
                     agent: &kind,
+                    clear,
                 },
                 &|| still().map(|()| engine.clone()),
             );
             typing_of(written)
         };
         let Some(context) = self.worker_context.clone() else {
-            let typed = write(&|| Ok(()));
+            let clear = self.queued_clear(&observation.actor, id);
+            let typed = write(&|| Ok(()), &|| clear);
             self.ingest_typed_line(pane, line_id, typed, seq);
             return true;
         };
@@ -862,7 +941,12 @@ impl Runtime {
                         .map(|_| ())
                         .ok_or("moved")
                 };
-                let typed = write(&still);
+                let clear = || {
+                    let runtime = context.runtime.upgrade().ok_or("closed")?;
+                    let runtime = lock(&runtime);
+                    runtime.queued_clear(&actor, id)
+                };
+                let typed = write(&still, &clear);
                 apply_queue(&context, move |runtime| {
                     runtime.ingest_typed_line(&pane_key, line_id, typed, seq)
                 });
@@ -871,6 +955,19 @@ impl Runtime {
             self.ingest_queued_line(pane, line_id, Sent::NotNow, seq);
         }
         true
+    }
+
+    /// The last look before a waiting line's words: the head of a line waits
+    /// for a stopped mission, and one the operator sends now (`id`) does not.
+    fn queued_clear(
+        &self,
+        actor: &crate::delivery::Actor,
+        id: Option<u64>,
+    ) -> Result<crate::engine::Clear, &'static str> {
+        match id {
+            Some(_) => Ok(crate::engine::Clear::by_operator()),
+            None => self.line_clear(actor).map_err(Hold::code),
+        }
     }
 
     /// A line's write came back: the words the terminal's input was read to

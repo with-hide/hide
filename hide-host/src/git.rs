@@ -20,7 +20,7 @@ use crate::root::Root;
 /// The diff text is carried whole on the snapshot wire, so it is bounded. A
 /// diff past this is cut with its reason stated rather than either silently
 /// cut or allowed to dominate the wire.
-pub const MAX_DIFF_BYTES: usize = 256 * 1024;
+pub const MAX_DIFF_BYTES: usize = hide_node_link::git::DIFF_BYTES;
 
 pub use hide_node_link::git::{
     ChangedFile, Changes, ChangesQuery, Diff, DiffNotice, DiffTarget, FileStatus, GroupDiff,

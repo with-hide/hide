@@ -513,12 +513,16 @@ use crate::error::HostError;
 /// session's first frame, which only the core's own hold waited for; a node on
 /// 113 would refuse that wheel, so it is refused at Hello and upgraded with
 /// its core.
-/// 115: a node carries a sleeping agent's conversation from one of its
+/// 115: a hook's report says whether the agent's hook tells when something
+/// covers its prompt (`panes::HookStatusReport::tells_cover`), without which
+/// a letter's bell does not ring a Pi or omp; a core on 114 refuses a report
+/// with a field it does not know, so a helper upgrades with its core.
+/// 116: a node carries a sleeping agent's conversation from one of its
 /// accounts to another of the same agent (`SessionCarry`,
 /// with-hide/hide#3359), so the agent wakes on another profile with its
-/// history; a node on 114 does not know the call, so it is refused at Hello
+/// history; a node on 115 does not know the call, so it is refused at Hello
 /// and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 115;
+pub const PROTOCOL_VERSION: u32 = 116;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.

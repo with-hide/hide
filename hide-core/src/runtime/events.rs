@@ -453,6 +453,14 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
+/// Pin or Unpin on a session's row (with-hide/hide#3587).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SessionPinSetPayload {
+    pub(super) pane_id: String,
+    pub(super) pinned: bool,
+}
+
 /// A phone's write that typed nothing; `held` when it read the terminal's
 /// input: the words it held, which the reply would have joined, or empty
 /// when it held none (`runtime/leftover.rs`).
@@ -1054,6 +1062,9 @@ pub(super) struct AgentStartInCheckoutPayload {
     /// default (PRD home-device-rail D-18).
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The start surface's own id for this request, stamped on the task
     /// receipt and on a refusal so that surface reads its own answer.
     #[serde(default)]
@@ -1106,6 +1117,9 @@ pub(super) struct CreateWorktreePayload {
     /// The model the agent CLI is started with; absent is its own default.
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The start comes from a surface that is not the operator's own screen
     /// (the phone): the tab is made and listed, but the desktop's visible tab,
     /// keyboard focus and the engine's focus stay where they are.
@@ -1170,6 +1184,26 @@ pub(super) struct MissionAnswerPayload {
     /// names as where the answer came from (PRD mission-human-gate D-21).
     #[serde(default)]
     pub(super) phone: bool,
+}
+
+/// `mission_halt`: the operator's `모두 멈추기` on a running mission, and one
+/// more press on a stopped one, which tries the agents that did not stop
+/// again.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionHaltPayload {
+    pub(super) mission: String,
+}
+
+/// `mission_go_on`: the operator's `다시 시작` on the stop `key`, with what
+/// they change in `text`; empty, everyone goes on where they were.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionGoOnPayload {
+    pub(super) mission: String,
+    pub(super) key: u64,
+    #[serde(default)]
+    pub(super) text: String,
 }
 
 /// `mission_material`: the operator's `자료 요청` on the question with `key`:
@@ -1397,6 +1431,9 @@ pub(super) struct PrDelegatePayload {
     /// The model the agent CLI is started with; absent is its own default.
     #[serde(default)]
     pub(super) model: Option<String>,
+    /// The reasoning effort it is started with; absent is its own default.
+    #[serde(default)]
+    pub(super) effort: Option<String>,
     /// The id the page follows this start's answer by, as for any start.
     #[serde(default)]
     pub(super) request_id: Option<String>,
@@ -1924,6 +1961,7 @@ pub(super) enum Event {
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
+    SessionPinSet(SessionPinSetPayload),
     HumanTurnDone(HumanTurnDonePayload),
     StrayDismiss(super::strays::StrayPayload),
     StrayRestore(super::strays::StrayPayload),
@@ -2074,6 +2112,8 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionHalt(MissionHaltPayload),
+    MissionGoOn(MissionGoOnPayload),
     MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
@@ -2263,6 +2303,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
+        "session_pin_set" => decode!(SessionPinSetPayload, SessionPinSet),
         "human_turn_done" => decode!(HumanTurnDonePayload, HumanTurnDone),
         "stray_dismiss" => decode!(super::strays::StrayPayload, StrayDismiss),
         "stray_restore" => decode!(super::strays::StrayPayload, StrayRestore),
@@ -2517,6 +2558,8 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_halt" => decode!(MissionHaltPayload, MissionHalt),
+        "mission_go_on" => decode!(MissionGoOnPayload, MissionGoOn),
         "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
@@ -2810,6 +2853,9 @@ impl Runtime {
             ),
             Event::RevisitStar(payload) => self.star_session(&payload.pane_id),
             Event::RevisitDone(payload) => self.finish_revisit(&payload.pane_id),
+            Event::SessionPinSet(payload) => {
+                self.set_session_pinned(&payload.pane_id, payload.pinned)
+            }
             Event::HumanTurnDone(payload) => self.human_turn_done(&payload.declaration),
             Event::StrayDismiss(payload) => self.dismiss_stray(payload),
             Event::StrayRestore(payload) => self.restore_stray(payload),
@@ -3957,10 +4003,9 @@ impl Runtime {
                     );
                     return true;
                 };
-                let (Some(agent_kind), Some(session_id)) = (
-                    ForkableAgent::parse(&agent.agent_kind),
-                    agent.session_id.clone(),
-                ) else {
+                let (Some(agent_kind), Some(session_id)) =
+                    (fork_kind(&agent.agent_kind), agent.session_id.clone())
+                else {
                     self.set_error(
                         "pane.fork_unsupported_agent",
                         format!(
@@ -3995,9 +4040,9 @@ impl Runtime {
                 // is made for the fork.
                 let launch = self.launch_choice_of(agent);
                 let profile = self.launch_profile_of(agent);
-                let permission = self.agent_permission_for_pane(&pane_id, agent_kind.kind());
+                let permission = self.agent_permission_for_pane(&pane_id, &agent_kind);
                 if let Err(detail) =
-                    super::agent_choice::launch_arguments(agent_kind.kind(), &launch, &permission)
+                    super::agent_choice::launch_arguments(&agent_kind, &launch, &permission)
                 {
                     self.set_error(
                         "pane.fork_invalid_launch_choice",
@@ -4769,6 +4814,10 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionHalt(payload) => self.mission_halt_event(&payload.mission),
+            Event::MissionGoOn(payload) => {
+                self.mission_go_on_event(&payload.mission, payload.key, &payload.text)
+            }
             Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)
@@ -5088,6 +5137,7 @@ impl Runtime {
                     explorer_shown: current.explorer_shown,
                     resolved_sessions: current.resolved_sessions,
                     revisit_sessions: current.revisit_sessions,
+                    pinned_sessions: current.pinned_sessions,
                     stray_dismissals: current.stray_dismissals,
                     session_resolution_inputs: current.session_resolution_inputs,
                     session_collapsed_checkout_ids: current.session_collapsed_checkout_ids,

@@ -534,12 +534,19 @@ pub(super) fn ready_read(ids: &[&str]) -> crate::model::BackgroundAiSnapshot {
                     headline: "Signed in".to_owned(),
                     selectable: true,
                     models: vec!["m-1".to_owned(), "m-2".to_owned()],
+                    models_unavailable_reason: None,
                     ..crate::model::BackgroundAiProviderSnapshot::unread(provider)
                 }
             })
             .collect(),
         ..crate::model::BackgroundAiSnapshot::default()
     }
+}
+
+/// Every agent's list as read, after which only a screen has them read again.
+fn every_list_read() -> crate::model::BackgroundAiSnapshot {
+    let everyone: Vec<_> = hide_ai::PROVIDERS.iter().map(|one| one.as_str()).collect();
+    ready_read(&everyone)
 }
 
 /// Switches the named agents on in this Mac's kit snapshot, as the first-run
@@ -633,7 +640,7 @@ fn the_snapshot_carries_the_choice_the_providers_and_their_models() {
 fn a_chosen_agent_and_model_move_the_snapshot_and_queue_one_write() {
     let mut runtime = runtime();
     runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
-    runtime.ingest_background_ai(ready_read(&["claude"]));
+    runtime.ingest_background_ai(every_list_read());
     assert!(
         runtime.take_ai_settings_save().is_none(),
         "nothing is written until the operator chooses"
@@ -1033,6 +1040,8 @@ fn a_start_surface_reads_the_catalog_without_the_settings_diagnosis() {
         }))
         .expect("the event encodes")
     };
+    runtime.ingest_background_ai(every_list_read());
+    assert!(!runtime.ai_request().observing, "every list was read");
     assert!(runtime.dispatch_json(&event(serde_json::json!({"start_observing": true}))));
     assert!(runtime.ai_request().observing);
     assert!(!runtime.settings_observed());

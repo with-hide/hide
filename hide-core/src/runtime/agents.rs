@@ -2980,7 +2980,7 @@ impl Runtime {
     /// order: the ones Hide AI's read asks, and a first run may choose from.
     /// A paired machine is none of them: it keeps its own Settings, so its
     /// agents are never read or offered for this core's Hide AI.
-    fn ai_connected_devices(&self) -> Vec<String> {
+    pub(super) fn ai_connected_devices(&self) -> Vec<String> {
         self.snapshot
             .ui_state
             .device_registrations
@@ -3004,9 +3004,9 @@ impl Runtime {
 
     /// What the provider probe should ask, and whether it should ask at all.
     ///
-    /// An empty answer while the tab is off screen and an agent is chosen is
-    /// intentional, the same way an empty disk request is: an idle Hide must
-    /// never start a provider process. With nobody chosen it asks only the
+    /// An empty answer while the tab is off screen, every list was read and an
+    /// agent is chosen is intentional, the same way an empty disk request is:
+    /// an idle Hide must never start a provider process. With nobody chosen it asks only the
     /// agents that are switched on, for their sign-in, so the first one that
     /// is signed in can be chosen by itself (D-18, D-27).
     pub fn ai_request(&self) -> crate::ai::AiRequest {
@@ -3036,7 +3036,7 @@ impl Runtime {
     /// beside their agents' (PRD agent-profiles-phase2 D-07, D-09): each a
     /// start may take, of an agent Hide AI has a provider for, in the
     /// machine's list order, asked for the model Hide AI would ask it for.
-    fn ai_items(&self, machine: &str) -> Vec<crate::ai::ItemAsk> {
+    pub(super) fn ai_items(&self, machine: &str) -> Vec<crate::ai::ItemAsk> {
         let settings = self.ai_settings.clone().unwrap_or_default();
         self.machine_profiles(machine)
             .map(|profiles| {
@@ -3045,7 +3045,9 @@ impl Runtime {
                     .iter()
                     .filter(|profile| profile.startable)
                     .filter_map(|profile| {
-                        let provider = hide_ai::ProviderId::for_agent(&profile.kind)?;
+                        let provider = hide_ai::ProviderId::for_agent(
+                            hide_agent_adapter::runtime_kind(&profile.kind),
+                        )?;
                         let id = hide_agent_adapter::ProfileId(profile.id.clone());
                         let item = hide_ai::Item::of(provider, Some(id.clone()));
                         Some(crate::ai::ItemAsk {
@@ -3107,7 +3109,9 @@ impl Runtime {
             .flat_map(|(machine, profiles)| {
                 let machine = (machine != self.node.as_str()).then(|| machine.clone());
                 profiles.profiles.iter().filter_map(move |profile| {
-                    let provider = hide_ai::ProviderId::for_agent(&profile.kind)?;
+                    let provider = hide_ai::ProviderId::for_agent(
+                        hide_agent_adapter::runtime_kind(&profile.kind),
+                    )?;
                     let item = hide_ai::Item::of(
                         provider,
                         Some(hide_agent_adapter::ProfileId(profile.id.clone())),
@@ -3128,19 +3132,20 @@ impl Runtime {
         Arc::clone(&self.ai_profiles)
     }
 
-    /// Whether `hide agent catalog` is waiting for one read of the model
-    /// lists: asked, and no read has landed since. It observes the providers
-    /// as the start panel does, and only until that read.
+    /// Whether one read of the model lists is owed, with no screen asking: a
+    /// list no read has asked yet, once the kit is done with the agents' files
+    /// ([`Self::kit_holds_agent_files`]), or a read asked for and not landed
+    /// since. It observes the providers as the start panel does, and only
+    /// until that read.
     pub(crate) fn ai_catalog_read_pending(&self) -> bool {
         self.ai_catalog_read_asked == Some(self.ai_reads)
+            || self.model_lists_unread() && !self.kit_holds_agent_files()
     }
 
-    /// Asks for one read of the model lists for the catalog, unless one is
-    /// already on its way.
+    /// Asks for one more read of the sign-ins and the model lists, already
+    /// read ones too; the next read that lands answers it.
     pub(crate) fn ask_ai_catalog_read(&mut self) {
-        if !self.ai_catalog_read_pending() {
-            self.ai_catalog_read_asked = Some(self.ai_reads);
-        }
+        self.ai_catalog_read_asked = Some(self.ai_reads);
     }
 
     /// Whether the Settings agents tab is on screen. The Background AI group
@@ -3692,7 +3697,7 @@ impl Runtime {
                 .is_some_and(|pending| pending.name == request.name)
             && self.snapshot.navigator.agents.iter().any(|agent| {
                 agent.pane_id == request.parent_pane_id
-                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == request.agent.kind()
+                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == request.agent
                     && agent.session_id.as_deref() == Some(request.session_id.as_str())
                     && agent.row_facts.is_some()
                     && agent
@@ -5094,11 +5099,12 @@ fn kept_lists(
     mut read: crate::model::BackgroundAiProviderSnapshot,
     old: &crate::model::BackgroundAiProviderSnapshot,
 ) -> crate::model::BackgroundAiProviderSnapshot {
-    if read.models_unavailable_reason.as_deref() == Some(crate::ai::NOT_OBSERVED) {
+    if read.lists_unread() {
         read.models = old.models.clone();
         read.model_labels = old.model_labels.clone();
         read.model_runs = old.model_runs.clone();
         read.cli_default_model = old.cli_default_model.clone();
+        read.model_efforts = old.model_efforts.clone();
         read.models_fixed = old.models_fixed;
         read.models_unavailable_reason = old.models_unavailable_reason.clone();
         if read.profile_models.is_empty() {

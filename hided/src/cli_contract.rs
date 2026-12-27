@@ -1589,6 +1589,7 @@ pub const COMMANDS: &[Spec] = &[
             "spawn_incomplete",
             "mission_brief_missing",
             "mission_spawn_parent_required",
+            "mission_stopped",
             "mission_node_held",
             "mission_gate_before_start",
             "mission_machine_node_refused",
@@ -2513,6 +2514,7 @@ pub const COMMANDS: &[Spec] = &[
             "paste_unsupported",
             "pane_unavailable",
             "pane_asleep",
+            "pane_mission_stopped",
             "composer_not_empty",
             "keys_not_sent",
             "send_unconfirmed",
@@ -2864,6 +2866,7 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "mission_node_held",
             "mission_node_started",
+            "mission_node_finished",
             "mission_gate_before_start",
             "mission_node_unknown",
             "mission_not_conductor",
@@ -2929,7 +2932,7 @@ pub const COMMANDS: &[Spec] = &[
             switch("--rerun"),
         ],
         rest: None,
-        answers: &["mission"],
+        answers: &["mission", "mission_recorded"],
         refusals: &[
             "mission_node_unknown",
             "mission_criterion_unknown",
@@ -4161,15 +4164,19 @@ pub const COMMANDS: &[Spec] = &[
         words: &["session", "read"],
         arguments: ID,
         repeats: None,
-        needs_one_of: &["--request", "--from"],
+        needs_one_of: &["--request", "--from", "--at"],
         options: &[
             Opt {
-                conflicts: &["--from"],
+                conflicts: &["--from", "--at"],
                 ..optional("--request", Unsigned32)
             },
             Opt {
-                conflicts: &["--request"],
+                conflicts: &["--request", "--at"],
                 ..optional("--from", Unsigned32)
+            },
+            Opt {
+                conflicts: &["--request", "--from"],
+                ..optional("--at", Unsigned)
             },
             optional("--events", Unsigned32),
             switch("--json"),
@@ -5279,6 +5286,28 @@ fn core_answers() -> Value {
         }),
     );
     map.insert("mission".into(), shape(&["mission"]));
+    // A record that does not count now says why (`Runtime::not_counted`): the
+    // commit it is for, the one the line is judged by, and what to do.
+    map.insert(
+        "mission_recorded".into(),
+        json!({
+            "type": "object",
+            "properties": {
+                "mission": object,
+                "not_counted": {
+                    "type": "object",
+                    "properties": {
+                        "line": {"type": "string"},
+                        "commit": {"type": ["string", "null"]},
+                        "judged_by": {"type": ["string", "null"]},
+                        "next_action": {"type": "string"},
+                    },
+                    "required": ["line", "commit", "judged_by", "next_action"],
+                },
+            },
+            "required": ["mission"],
+        }),
+    );
     map.insert("mission_created".into(), shape(&["mission", "settings"]));
     map.insert("mission_planned".into(), shape(&["mission", "overlaps"]));
     map.insert("mission_list".into(), shape(&["items"]));

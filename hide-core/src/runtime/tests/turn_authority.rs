@@ -172,6 +172,25 @@ fn hook_reports(runtime: &mut Runtime, kind: &str, turn: HookTurn) {
 /// The same, with the tasks other than subagents the agent's list at the
 /// turn's end says still run (`HookStatusReport::background`).
 fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left: Option<u32>) {
+    // As this build's hook of an agent whose prompt can be covered unseen says.
+    let tells_cover = hide_agent_adapter::adapter(kind)
+        .and_then(|row| row.bell)
+        .and_then(|bell| bell.covered_unseen.then_some(true));
+    let report = HookReport {
+        turn: Some(turn),
+        background: left,
+        tells_cover,
+    };
+    hook_says(runtime, kind, report);
+}
+
+struct HookReport {
+    turn: Option<HookTurn>,
+    background: Option<u32>,
+    tells_cover: Option<bool>,
+}
+
+fn hook_says(runtime: &mut Runtime, kind: &str, said: HookReport) {
     let report = hide_node_link::panes::HookStatusReport {
         runtime: hide_agent_adapter::adapter(kind)
             .expect("a known agent")
@@ -179,7 +198,7 @@ fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left:
             .to_owned(),
         version: hide_agent_hooks::HOOK_VERSION,
         session: Some(NATIVE.to_owned()),
-        turn: Some(turn),
+        turn: said.turn,
         counts: None,
         subagents: None,
         session_start: false,
@@ -187,7 +206,8 @@ fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left:
         account: None,
         refused: None,
         asked: None,
-        background: left,
+        background: said.background,
+        tells_cover: said.tells_cover,
     };
     runtime
         .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
@@ -620,6 +640,185 @@ fn a_question_the_turn_ended_on_stays_the_operators() {
         ("stopped", "question")
     );
     assert_eq!(ended.waited, Err(Hold::AwaitingOperator));
+}
+
+/// Review round 1 of the Pi bell, O1: an extension opens a panel over Pi's
+/// prompt as the turn ends. The wait is laid while the screen still reads
+/// working, and the read made at the rest that follows finds the turn ended.
+/// Pi's hook sends the wait's own end, so that read is not it: the panel is
+/// still open, and a bell would type into it.
+#[test]
+fn a_wait_whose_hook_sends_its_own_end_outlives_the_read_of_the_turn_under_it() {
+    let working = Witnesses {
+        kind: "pi",
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+    };
+    let (mut runtime, actor) = synced(&working);
+    let opened = Witnesses {
+        hook: Some(HookTurn::Waiting),
+        ..working
+    };
+    assert_eq!(
+        next_pass(&mut runtime, &actor, &opened, 5).waited,
+        Err(Hold::Blocked)
+    );
+    let rested = Witnesses {
+        kind: "pi",
+        engine_status: "idle",
+        hook: None,
+        session: &[Read::Finished],
+    };
+    for seq in [6, 7] {
+        let seen = next_pass(&mut runtime, &actor, &rested, seq);
+        assert_eq!((seen.demand.as_str(), seen.blocked), ("approval", true));
+        assert_eq!(seen.waited, Err(Hold::Blocked), "at {seq}");
+    }
+    // The panel closes: the turn that settled under it is told done.
+    hook_reports(&mut runtime, "pi", HookTurn::Done);
+    let seen = next_pass(&mut runtime, &actor, &rested, 7);
+    assert!(!seen.blocked);
+    assert_eq!(seen.waited, Ok(()));
+}
+
+/// The bell rings Pi and omp only in a pane whose hook said it tells when
+/// something covers the prompt: not one that never said so (an extension from
+/// before the word, an omp before 19.2.0, a pane after Hide restarted), nor
+/// one whose hook takes it back (an update under a running agent). Every
+/// other rung agent is asked for no such word.
+#[test]
+fn an_agent_whose_prompt_can_be_covered_unseen_is_rung_only_where_its_hook_tells() {
+    for row in hide_agent_adapter::ADAPTERS {
+        let Some(bell) = row.bell else { continue };
+        let covered = matches!(row.id, "pi" | "omp");
+        assert_eq!(bell.covered_unseen, covered, "{}", row.id);
+        let rested = Witnesses {
+            kind: row.engine_kind,
+            engine_status: "idle",
+            hook: None,
+            session: &[Read::Finished],
+        };
+        let (mut runtime, actor) = synced(&rested);
+        let mut said = |turn, tells_cover| {
+            let report = HookReport {
+                turn,
+                background: None,
+                tells_cover,
+            };
+            hook_says(&mut runtime, row.engine_kind, report);
+            next_pass(&mut runtime, &actor, &rested, 4).waited
+        };
+        let untold = if covered {
+            Err(Hold::CoverUntold)
+        } else {
+            Ok(())
+        };
+        assert_eq!(said(Some(HookTurn::Done), None), untold, "{}", row.id);
+        assert_eq!(said(None, Some(true)), Ok(()), "{}", row.id);
+        // A report that says nothing of it takes nothing back.
+        assert_eq!(said(Some(HookTurn::Done), None), Ok(()), "{}", row.id);
+        assert_eq!(said(None, Some(false)), untold, "{}", row.id);
+    }
+}
+
+/// The other hooks send nothing when their wait ends (a refusal, an Esc), so
+/// the read of the turn's end still ends it for them.
+#[test]
+fn a_wait_whose_hook_sends_no_end_is_over_once_the_read_finds_the_turn_ended() {
+    for kind in ["claude", "codex", "grok", "antigravity"] {
+        let working = Witnesses {
+            kind,
+            engine_status: "working",
+            hook: Some(HookTurn::Working),
+            session: &[Read::Begun],
+        };
+        let (mut runtime, actor) = synced(&working);
+        let asked = Witnesses {
+            engine_status: "blocked",
+            hook: Some(HookTurn::Waiting),
+            ..working
+        };
+        assert_eq!(
+            next_pass(&mut runtime, &actor, &asked, 5).waited,
+            Err(Hold::Blocked),
+            "{kind}"
+        );
+        let rested = Witnesses {
+            kind,
+            engine_status: "idle",
+            hook: None,
+            session: &[Read::Finished],
+        };
+        let seen = next_pass(&mut runtime, &actor, &rested, 6);
+        assert!(!seen.blocked, "{kind}");
+        assert_eq!(seen.waited, Ok(()), "{kind}");
+    }
+}
+
+/// A panel opened and closed over a finished turn leaves that turn as it was:
+/// finished, announced once and not interrupted. One opened before any turn
+/// ran leaves none to call interrupted either.
+#[test]
+fn a_panel_over_a_resting_agent_begins_and_interrupts_no_turn() {
+    use crate::model::TurnEnd;
+    let keys = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .expect("the agent is a row")
+            .state
+            .ask_keys
+            .clone()
+    };
+    let rested = Witnesses {
+        kind: "pi",
+        engine_status: "idle",
+        hook: None,
+        session: &[Read::Finished],
+    };
+    let (mut runtime, actor) = synced(&Witnesses {
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+        ..rested
+    });
+    hook_reports(&mut runtime, "pi", HookTurn::Done);
+    ingest_at(&mut runtime, &rested, 5, false);
+    let finished = shown_turn(&runtime);
+    let announced = keys(&runtime);
+    assert_eq!(finished.ended, Some(TurnEnd::Done));
+    assert_eq!(announced, [format!("done:{}", finished.number)]);
+    hook_reports(&mut runtime, "pi", HookTurn::Waiting);
+    assert_eq!(
+        next_pass(&mut runtime, &actor, &rested, 5).waited,
+        Err(Hold::Blocked)
+    );
+    hook_reports(&mut runtime, "pi", HookTurn::Done);
+    ingest_at(&mut runtime, &rested, 5, false);
+    let after = shown_turn(&runtime);
+    assert_eq!(
+        (after.ended, after.number),
+        (finished.ended, finished.number)
+    );
+    assert_eq!(keys(&runtime), announced);
+
+    let fresh = Witnesses {
+        session: &[],
+        ..rested
+    };
+    let (mut runtime, actor) = synced(&fresh);
+    hook_reports(&mut runtime, "pi", HookTurn::Waiting);
+    assert_eq!(
+        next_pass(&mut runtime, &actor, &fresh, 4).waited,
+        Err(Hold::Blocked)
+    );
+    hook_reports(&mut runtime, "pi", HookTurn::Idle);
+    ingest_at(&mut runtime, &fresh, 4, false);
+    assert_eq!(shown_turn(&runtime).ended, None);
 }
 
 /// Codex sends its permission request before the reviewer that may answer it

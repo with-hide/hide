@@ -36,7 +36,20 @@ pub struct ConversationCheckpoint {
 impl ConversationCheckpoint {
     /// A node-proven JSONL turn boundary. Keep the current file identity so
     /// replacement cannot turn the saved byte offset into another turn.
-    pub(crate) fn for_turn(path: &Path, offset: u64) -> Result<Self> {
+    pub(crate) fn for_turn(agent: Agent, path: &Path, offset: u64) -> Result<Self> {
+        if agent == Agent::Hermes {
+            let page = crate::hermes::page(path, 1, 1, |_| crate::hermes::Span::From(offset))
+                .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
+            if page.records.first().map(|record| record.id) != Some(offset) {
+                return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
+            }
+            return Ok(crate::CursorCheckpoint {
+                offset,
+                identity: Some(page.session.identity()),
+                pending: Vec::new(),
+            }
+            .into());
+        }
         let file =
             crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
         let metadata = file
@@ -317,9 +330,59 @@ impl ConversationCursor {
         budget: u64,
     ) -> Result<ParsedSession> {
         self.read_bytes = 0;
+        if agent == Agent::Hermes {
+            return self.read_rows(agent, path, budget);
+        }
         let file =
             crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
         self.read_file_with_budget(agent, path, &file, budget)
+    }
+
+    /// The messages written to a session of Hermes's since the last read: a
+    /// position is the id a message has in Hermes's database, and one taken
+    /// before Hermes changed what was read starts over (`crate::hermes`).
+    fn read_rows(&mut self, agent: Agent, path: &Path, budget: u64) -> Result<ParsedSession> {
+        self.has_more = false;
+        let (saved, from) = (self.identity, self.framer.offset());
+        let page = crate::hermes::page(
+            path,
+            budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES),
+            SESSION_LINE_LIMIT_BYTES,
+            |session| {
+                let stands = saved.is_none_or(|saved| session.stands(&saved.incarnation(), from));
+                crate::hermes::Span::From(if stands { from } else { 0 })
+            },
+        )
+        .map_err(|refusal| match refusal.reason() {
+            "session_file_missing" => SessionError::SessionFileMissing,
+            _ => SessionError::unproven(&anyhow::Error::new(refusal)),
+        })?;
+        let identity = page.session.identity();
+        let rescan_reason = saved
+            .filter(|saved| !page.session.stands(&saved.incarnation(), from))
+            .map(|_| crate::RescanReason::Replaced);
+        let creating = match rescan_reason {
+            Some(_) => Vec::new(),
+            None => self.creating.clone(),
+        };
+        let mut found = crate::links::LinkAccumulator::resuming(creating);
+        let mut parsed = crate::parse_values(
+            agent,
+            page.records.iter().map(|record| (record.id, &record.value)),
+            &mut found,
+        );
+        parsed.rescan_reason = rescan_reason;
+        self.creating = found.creating().to_vec();
+        parsed.links = found.finish();
+        let (title, custom_title) = page.session.titles();
+        parsed.title = Some(title);
+        parsed.custom_title = Some(custom_title);
+        self.framer = Framer::new(SESSION_LINE_LIMIT_BYTES, page.end);
+        self.identity = Some(identity);
+        self.classifier = None;
+        self.has_more = page.more;
+        self.read_bytes = page.bytes;
+        Ok(parsed)
     }
 
     fn read_file_with_budget(
@@ -1086,8 +1149,9 @@ impl LargeRecord {
             return Self::unreadable();
         }
         let turn = match agent {
-            // Grok's oversized records are read by its own scan.
-            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor => None,
+            // Grok's oversized records are read by its own scan, and Hermes's
+            // rows say their size before they are read.
+            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Hermes => None,
             Agent::Antigravity => self.antigravity(),
             Agent::Codex => self.codex(),
             Agent::Claude => self.claude(),

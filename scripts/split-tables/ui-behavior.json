@@ -77,6 +77,18 @@
       ]
     },
     {
+      "name": "pane-asks",
+      "title": "A pane that asks",
+      "code": [
+        "web/src/PaneAskRow.tsx",
+        "web/src/paneAsk.ts",
+        "web/src/PaneHead.tsx"
+      ],
+      "sections": [
+        "A pane that asks the operator"
+      ]
+    },
+    {
       "name": "agent-rows",
       "title": "Agent rows: Hide AI work, bots, subagents, closing and lineage",
       "code": [
@@ -308,6 +320,20 @@
         "web/src/MissionNodePanel.tsx",
         "web/src/components/mission-session-line.tsx",
         "web/src/MissionMap.tsx"
+      ],
+      "sections": []
+    },
+    {
+      "name": "mission-halt",
+      "title": "Stopping a whole mission",
+      "code": [
+        "web/src/MissionHalt.tsx",
+        "web/src/MissionMap.tsx",
+        "web/src/missions.ts",
+        "web/src/missionList.ts",
+        "web/src/components/mission-hold.tsx",
+        "hide-core/src/mission_halt.rs",
+        "hide-core/src/runtime/mission_halt.rs"
       ],
       "sections": []
     },

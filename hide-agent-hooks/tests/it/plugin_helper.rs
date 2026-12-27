@@ -13,15 +13,20 @@ use serde_json::{Value, json};
 use crate::stand_in_daemon::StandInDaemon;
 use crate::{programs, stand_ins};
 
-const PANE: &str = "w1:p1";
+pub(super) const PANE: &str = "w1:p1";
 
 /// Who runs the helper: the agent of a pane Hide manages, a Hide Bot seat's
 /// agent, which names no pane but carries the seat's reference (ADR 0068),
-/// or an agent outside both.
+/// an agent's shared background process for one of its conversations (ADR
+/// 0009), or an agent outside all three.
 #[derive(Clone, Copy)]
 pub(super) enum Who {
     Pane,
     Seat,
+    /// The conversation, from the agent's shared process.
+    Conversation(&'static str),
+    /// The conversation, from the chat in front of the pane.
+    Chat(&'static str),
     Outside,
 }
 
@@ -36,10 +41,18 @@ impl From<bool> for Who {
 /// the test's HOME and answers as Hide does for this pane.
 const FAKE_HIDE: &str = r#"#!/bin/sh
 echo "$@" >> "${HOME%/*}/hide-calls"
+echo "${HIDE_SESSION-} ${HIDE_PANE_ID-}" >> "${HOME%/*}/hide-callers"
 case "$1 $2" in
-  "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0}}' ;;
+  "hook letter_pull")
+    plan=$(cat "${HOME%/*}/plan" 2>/dev/null)
+    printf '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0%s}}\n' "${plan:+,\"plan_context\":$plan}" ;;
   "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-  "workspace bootstrap") echo '{"ok":true}' ;;
+  "workspace bootstrap")
+    case "${HIDE_SESSION-none}" in
+      none) printf '{"ok":true,"result":{"pane_id":"%s"}}\n' "${HIDE_PANE_ID-}" ;;
+      shown*) echo '{"ok":true,"result":{"pane_id":"w1:p7"}}' ;;
+      *) echo '{"ok":true,"result":{"pane_id":null}}' ;;
+    esac ;;
   "hook status")
     { cat; echo; } >> "${HOME%/*}/status"
     if [ -f "${HOME%/*}/status-down" ]; then echo '{"ok":false,"reason":"hide_unavailable"}'; exit 2; fi
@@ -62,7 +75,6 @@ pub(super) struct Machine {
     _dir: tempfile::TempDir,
     pub(super) home: PathBuf,
     pub(super) helper: PathBuf,
-    calls: PathBuf,
 }
 
 impl Machine {
@@ -85,15 +97,35 @@ impl Machine {
         Self {
             daemon,
             _dir: dir,
-            calls: root.join("hide-calls"),
             home,
             helper,
         }
     }
 
+    /// A project whose files named `path` no agent reads or writes.
+    pub(super) fn guarded_project(&self, path: &str) -> PathBuf {
+        let project = self.home.join("project");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
+        std::fs::write(
+            self.home.join(".hide/agent-hooks/guardrails.json"),
+            json!({"version": 1, "projects": [{"root": project, "base": null, "rules": {
+                "worktree_folder": false, "base_branch": false, "agent_merge": false,
+                "git_commands": false, "files": true, "paths": [path]}}]})
+            .to_string(),
+        )
+        .unwrap();
+        project
+    }
+
     /// The hooks' records folder of the daemon this machine stands in for.
     pub(super) fn records(&self) -> PathBuf {
         self.daemon.records()
+    }
+
+    /// Hide is closed from here on: no request finds a daemon.
+    pub(super) fn close_hide(&self) {
+        self.daemon.withdraw();
     }
 
     /// Runs omp's script's `operation`, which names this build's version as
@@ -159,6 +191,14 @@ impl Machine {
             Who::Seat => {
                 command.env("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
             }
+            Who::Conversation(conversation) => {
+                command.env("HIDE_SESSION", conversation);
+            }
+            Who::Chat(conversation) => {
+                command
+                    .env("HIDE_PANE_ID", PANE)
+                    .env("HIDE_SESSION", conversation);
+            }
             Who::Outside => {}
         }
         // Every operation ends within its own deadline, which is what bounds this wait.
@@ -176,8 +216,17 @@ impl Machine {
         output.stdout
     }
 
-    fn calls(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.calls)
+    pub(super) fn calls(&self) -> Vec<String> {
+        self.lines("hide-calls")
+    }
+
+    /// Who asked each time: the conversation it named and the pane.
+    pub(super) fn callers(&self) -> Vec<String> {
+        self.lines("hide-callers")
+    }
+
+    fn lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.home.parent().unwrap().join(name))
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
@@ -203,10 +252,15 @@ fn a_prompt_takes_the_panes_letters_for_this_session_and_confirms_nothing() {
     // Memory and the letters are asked at once.
     let mut calls = machine.calls();
     calls.sort();
+    // The pull names the prompt, by which the core knows a bell's.
+    let pull = format!(
+        "hook letter_pull --prompt-digest {} --session ses_root",
+        hide_agent_hooks::delivery::prompt_digest("Fix it")
+    );
     assert_eq!(
         calls,
         [
-            "hook letter_pull --session ses_root",
+            pull.as_str(),
             "hook memory --event SessionStart --runtime omp --session ses_root",
             "hook memory --event UserPromptSubmit --runtime omp --session ses_root",
         ]
@@ -394,17 +448,7 @@ fn a_result_handed_to_the_system_opener_is_refused_for_pi_and_omp() {
 #[test]
 fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
     let machine = Machine::new();
-    let project = machine.home.join("project");
-    std::fs::create_dir_all(project.join(".git")).unwrap();
-    std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
-    std::fs::write(
-        machine.home.join(".hide/agent-hooks/guardrails.json"),
-        json!({"version": 1, "projects": [{"root": project, "base": null, "rules": {
-            "worktree_folder": false, "base_branch": false, "agent_merge": false,
-            "git_commands": false, "files": true, "paths": [".env"]}}]})
-        .to_string(),
-    )
-    .unwrap();
+    let project = machine.guarded_project(".env");
     let env = project.join(".env");
     for (agent, tool, args) in [
         ("pi", "write", json!({"path": env})),
@@ -432,8 +476,56 @@ fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
                 "args": {"path": project.join("README.md")}, "cwd": project}),
         true,
     );
-    assert_eq!(answer, json!({}));
+    assert!(answer["deny"].is_null(), "{answer}");
+    // The answer says where the pane's plan is kept, for a session that no
+    // prompt told, such as a print run in the pane.
+    let record = answer["plan_record"].as_str().unwrap();
+    assert!(record.ends_with("w1_p1.json"), "{record}");
     assert!(machine.calls().is_empty(), "no protection asks the daemon");
+}
+
+/// Pi and omp name a session by its file for letters and by its own id for
+/// everything else. The core knows it by the id, so a record kept under the
+/// file was another session's to the `hide task` that rewrote it, and a plan
+/// put up in the middle of a turn was not seen (real Pi and omp, 2026-12-27).
+#[test]
+fn the_pane_plan_record_is_kept_and_read_by_the_sessions_own_id() {
+    for agent in ["pi", "omp"] {
+        let machine = Machine::new();
+        let version = hide_agent_hooks::pi_extension::VERSION;
+        let plan = json!({"mission": null, "conductor": null, "plan": {"review": "proposed",
+            "current": null, "next": null, "done": 0, "total": 1, "finished": false,
+            "updated_at_unix_ms": 0}});
+        std::fs::write(
+            machine.home.parent().unwrap().join("plan"),
+            plan.to_string(),
+        )
+        .unwrap();
+        let prompt = machine.run_as(
+            agent,
+            "prompt",
+            &json!({"session_id": "/sessions/one.jsonl", "native_session": "one",
+                "prompt": "Go on", "version": version}),
+            true,
+        );
+        let record = std::fs::read(prompt["plan_record"].as_str().unwrap()).unwrap();
+        let record: Value = serde_json::from_slice(&record).unwrap();
+        assert_eq!(record["session"], "one", "{agent}");
+        for (session, refused) in [("one", true), ("two", false)] {
+            let answer = machine.run_as(
+                agent,
+                "tool",
+                &json!({"native_session": session, "tool": "write", "args": {"path": "a.txt"},
+                    "cwd": machine.home, "version": version}),
+                true,
+            );
+            assert_eq!(
+                answer["deny"].is_string(),
+                refused,
+                "{agent} {session}: {answer}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -491,10 +583,20 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
     );
     let answer = machine.run(
         "turn",
-        &json!({"session_id": "ses_root", "turn": "waiting"}),
+        &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true}),
         true,
     );
     assert_eq!(answer, json!({"reported": true}));
+    // A script of an earlier build still running after an update: its turns
+    // are not taken, so the pane can no longer say what covers its prompt.
+    let answer = machine.run_as(
+        "omp",
+        "turn",
+        &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true,
+            "version": hide_agent_hooks::pi_extension::VERSION - 1}),
+        true,
+    );
+    assert_eq!(answer, json!({}));
     assert_eq!(
         reports(),
         [
@@ -503,7 +605,9 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
                 "subagents": [explore.clone()], "session_start": false}),
             json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
                 "session": "ses_root", "turn": "waiting", "counts": {"working": 2, "done": 1},
-                "subagents": [explore.clone()], "session_start": false}),
+                "subagents": [explore.clone()], "session_start": false, "tells_cover": true}),
+            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
+                "session": "ses_root", "session_start": false, "tells_cover": false}),
         ]
     );
 

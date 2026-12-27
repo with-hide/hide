@@ -105,17 +105,34 @@ pub fn may_hold_opening(payload: &[u8]) -> bool {
     names_opener(payload) && names_target(payload)
 }
 
+/// The words an opener's name holds; `ii`, Invoke-Item's alias, is read as a
+/// word of its own beside them.
+const OPENER_WORDS: [&str; 7] = [
+    "open",
+    "start",
+    "saps",
+    "invoke-item",
+    "explorer",
+    "browser",
+    "wslview",
+];
+
+/// The schemes of a target Hide's View shows.
+const SCHEMES: [&str; 3] = ["http:", "https:", "file:"];
+
+/// What [`may_hold_opening`] looks for, for a script that looks before it asks
+/// the helper: the words, and a target's schemes and extensions.
+pub(crate) fn script_openers() -> serde_json::Value {
+    let extensions: Vec<_> = EXTENSIONS.iter().flat_map(|(_, each)| *each).collect();
+    serde_json::json!({
+        "words": OPENER_WORDS, "schemes": SCHEMES, "extensions": extensions,
+    })
+}
+
 fn names_opener(bytes: &[u8]) -> bool {
-    const WORDS: [&[u8]; 7] = [
-        b"open",
-        b"start",
-        b"saps",
-        b"invoke-item",
-        b"explorer",
-        b"browser",
-        b"wslview",
-    ];
-    WORDS.iter().any(|word| contains(bytes, word))
+    OPENER_WORDS
+        .iter()
+        .any(|word| contains(bytes, word.as_bytes()))
         // `ii`, Invoke-Item's alias, only as a word of its own.
         || (0..bytes.len().saturating_sub(1)).any(|at| {
             bytes[at..at + 2].eq_ignore_ascii_case(b"ii")
@@ -125,9 +142,9 @@ fn names_opener(bytes: &[u8]) -> bool {
 }
 
 fn names_target(bytes: &[u8]) -> bool {
-    if [&b"http:"[..], b"https:", b"file:"]
+    if SCHEMES
         .iter()
-        .any(|scheme| contains(bytes, scheme))
+        .any(|scheme| contains(bytes, scheme.as_bytes()))
     {
         return true;
     }

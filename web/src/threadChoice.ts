@@ -2,16 +2,14 @@
 // for a pane's session bar and a Hide Bot thread's box bar, on the desktop and
 // on the phone. The core says where each value came from (`ThreadChoice` in
 // `hide-core/src/model/session_thread.rs`); this decides what a slot says of
-// it and which menu row it marks.
+// it and which menu rows it checks and marks.
 
-import type { TFunction } from "i18next";
-import type { ThreadChoiceValue } from "./snapshot";
+import type { DeskAgent, DeskChoice, ThreadChoice, ThreadChoiceValue } from "./snapshot";
 
 /**
- * What a slot shows of one field: the listed value it runs with (null for the
- * agent's default with no reply that showed it), what the bar says of it
- * (`기본 · Opus 5.5` for the model the default ran), and the row the agent's
- * default ran (`byDefault`), which its menu marks `기본`.
+ * What a slot shows of one field: the listed value it runs with, which its
+ * menu checks (null where nothing named it yet), that value's name, and the
+ * row the agent runs by default (`byDefault`), which its menu marks.
  */
 export type ShownChoice = { value: string | null; label: string | null; byDefault: string | null };
 
@@ -31,14 +29,53 @@ export function listedId(listed: readonly Listed[], value: string): string {
 /**
  * What a slot shows of one field of the session's choice, by where it came
  * from, the same rule for every agent, both slots and both bars: a value
- * picked in Hide is the session's (`Sonnet 5.5`); one a reply ran with is the
- * default's, shown beside it (`기본 · Opus 5.5`) and marked `기본` in the
- * menu (`byDefault`); one only recorded, or none, is the default alone, so no
- * name a reply has not shown is put on the bar.
+ * picked in Hide is the session's, and one a reply ran with is what the
+ * default ran, so its row is the default's; one only recorded, or none, names
+ * nothing, so no name a reply has not shown is put on the bar. `said` is the
+ * default the agent's CLI says, which marks its row where no reply showed it.
  */
-export function shownValue(choice: ThreadChoiceValue | undefined, listed: readonly Listed[], label: (id: string) => string, t: TFunction<"translation">): ShownChoice {
-  if (!choice || choice.from === "recorded") return { value: null, label: null, byDefault: null };
+export function shownValue(choice: ThreadChoiceValue | undefined, listed: readonly Listed[], label: (id: string) => string, said: string | null): ShownChoice {
+  if (!choice || choice.from === "recorded") return { value: null, label: null, byDefault: said };
   const id = listedId(listed, choice.value);
-  if (choice.from === "picked") return { value: id, label: label(id), byDefault: null };
-  return { value: id, label: t("desk.bar.defaultIs", { value: label(id) }), byDefault: id };
+  return { value: id, label: label(id), byDefault: choice.from === "picked" ? said : id };
+}
+
+/** The entry some agents list for their own default (Claude Code's `Default (recommended)`), which names no model. */
+const DEFAULT_ENTRY = "default";
+
+/** A slot of a bot box's bar: what it shows, the rows its menu lists, and what a press on one sends. */
+export type BoxSlot = ShownChoice & { choices: readonly DeskChoice[]; sends: (id: string) => string };
+
+/**
+ * One slot of a bot box's bar. The agent's own entry for its default is one
+ * row with the model it runs once that is known: the entry leaves the list, a
+ * pick of it reads as that row, and a press on that row sends the entry, so
+ * the agent goes back to choosing by itself.
+ */
+function boxSlot(listed: readonly DeskChoice[], choice: ThreadChoiceValue | undefined, said: string | null): BoxSlot {
+  const label = (id: string) => listed.find((one) => one.id === id)?.label ?? id;
+  const left = choice?.from === "picked" && choice.value === DEFAULT_ENTRY;
+  const shown = left ? { value: said ?? DEFAULT_ENTRY, label: said === null ? null : label(said), byDefault: said } : shownValue(choice, listed, label, said);
+  const folds = listed.some((one) => one.id === DEFAULT_ENTRY) && listed.some((one) => one.id === shown.byDefault);
+  return { ...shown, choices: folds ? listed.filter((one) => one.id !== DEFAULT_ENTRY) : listed, sends: (id) => (folds && id === shown.byDefault ? DEFAULT_ENTRY : id) };
+}
+
+/**
+ * The model and effort slots of a bot box's bar. The defaults it marks are
+ * what the agent's CLI says of the account the box runs in: the built-in
+ * one's stand on the lists' own rows, another profile's on that profile.
+ */
+export function boxSlots(agent: Pick<DeskAgent, "models" | "efforts" | "profiles">, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
+  const other = profile === null ? null : agent.profiles?.find((one) => one.id === profile);
+  const said = other === null ? agent.models.find((one) => one.cli_default)?.id : other?.cli_default_model;
+  const model = boxSlot(agent.models, choice.model, offered(agent.models, said));
+  // A slot that names no model yet has none picked, so the default runs, at that model's own effort.
+  const runs = model.value ?? model.byDefault;
+  const effort = runs === null ? undefined : other === null ? agent.models.find((one) => one.id === runs)?.default_effort : other?.default_efforts?.[runs];
+  return { model, effort: boxSlot(agent.efforts, choice.effort, offered(agent.efforts, effort)) };
+}
+
+/** `said` where the list holds a row for it, which the agent's own entry for its default is not. */
+function offered(listed: readonly DeskChoice[], said: string | undefined): string | null {
+  return said !== undefined && said !== DEFAULT_ENTRY && listed.some((one) => one.id === said) ? said : null;
 }

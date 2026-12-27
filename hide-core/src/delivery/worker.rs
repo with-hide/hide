@@ -652,6 +652,8 @@ pub(crate) struct WatchWork {
     /// unless it asks, no warning is due while it rests, and its quiet counts
     /// from the rest's end (`watch::tick`).
     pub rests: bool,
+    /// The operator holds the target's mission stopped (`watch::Reading::held`).
+    pub held: bool,
 }
 
 /// The node whose files hold a watched session's conversation, through its
@@ -675,6 +677,7 @@ fn read_activity(work: WatchWork) -> watch::Reading {
         gone: work.gone,
         asking: work.asking,
         rests: work.rests,
+        held: work.held,
     };
     if work.gone {
         return reading;
@@ -1358,6 +1361,7 @@ fn apply(
             point:
                 point @ (hide_node_link::panes::PullPoint::Tool
                 | hide_node_link::panes::PullPoint::TurnEnd),
+            prompt_digest,
             ..
         } => {
             let observed = target.as_ref().ok_or("agent_pane_required")?;
@@ -1374,6 +1378,7 @@ fn apply(
                 ledger,
                 actor,
                 *point,
+                prompt_digest.as_deref(),
                 working_since,
                 asking,
                 now,
@@ -1383,8 +1388,17 @@ fn apply(
             // The handover is counted before the answer leaves, so a receipt
             // that never comes cannot make the same letter ride every tool;
             // the count moves nothing on screen.
-            mailbox::record_tool_handover(ledger, &intake, now);
+            mailbox::record_tool_handover(ledger, actor, prompt_digest.as_deref(), &intake, now);
             return Ok((json!(intake), false));
+        }
+        // No turn of Hide's own brings the letters of a pane the bell does
+        // not ring, so whatever prompt comes there does, whoever typed it.
+        Command::Pull { .. }
+            if mailbox::prompt_hook(&actor.kind)
+                && !super::doorbell::rings(&actor.kind, target.as_deref()) =>
+        {
+            mailbox::handed_pull(ledger, actor, language, mailbox::Bundling::of(command), now)
+                .map(|intake| json!(intake))
         }
         command => mailbox::apply_in(
             ledger,
@@ -2050,6 +2064,7 @@ fn current(
         }
         Effect::BellAttempt { id, observed, .. } => lock(runtime)
             .delivery_bell_current(id, observed, None)
+            .map(|_| ())
             .map_err(|_| "doorbell_observation_changed".into()),
         _ => Ok(()),
     }
@@ -2438,6 +2453,7 @@ mod tests {
                     folder: None,
                     asking: false,
                     rests: false,
+                    held: false,
                 })
                 .collect();
             let readings: Vec<_> = group_targets(work)
@@ -3495,6 +3511,7 @@ mod tests {
             gone: false,
             asking: false,
             rests: false,
+            held: false,
         }
     }
 

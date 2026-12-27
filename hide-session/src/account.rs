@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::{Account, AccountKey, AccountPath, AccountRef, AgentId, NodeEnv, Profile};
+use hide_agent_adapter::{Account, AccountKey, AccountPath, AccountRef, NodeEnv, Profile};
 
 use crate::Agent;
 use crate::refusal::ReadRefusal;
@@ -30,20 +30,11 @@ pub const ACCOUNTS_UNSETTLED: &str = "session_accounts_unsettled";
 
 /// The adapter of a supported agent; retired Cursor keeps no account.
 fn adapter(agent: Agent) -> Option<&'static hide_agent_adapter::AgentAdapter> {
-    let id = match agent {
-        Agent::Claude => AgentId::ClaudeCode,
-        Agent::Codex => AgentId::Codex,
-        Agent::Grok => AgentId::Grok,
-        Agent::Pi => AgentId::Pi,
-        Agent::Omp => AgentId::Omp,
-        Agent::Antigravity => AgentId::Antigravity,
-        Agent::Cursor => return None,
-    };
-    Some(id.adapter())
+    Some(agent.adapter()).filter(|row| row.account_rule().is_some())
 }
 
-/// Where one account keeps one agent's sessions: `place`, a folder below
-/// `anchor`, the folder a reader proves the path down from with no link in
+/// Where one account keeps one agent's sessions: `place`, a folder (Hermes's
+/// one database) below `anchor`, the folder a reader proves the path down from with no link in
 /// between: the home, or the account folder a profile names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Root {
@@ -87,7 +78,9 @@ impl Accounts {
     /// with no profile file reads.
     pub fn new(home: &Path) -> Self {
         let mut registered = Vec::new();
-        for agent in Agent::supported() {
+        // Every format with a reader, so a read that names a session finds
+        // its place whether or not Hide lists the agent's sessions yet.
+        for agent in Agent::ALL {
             let Some(adapter) = adapter(agent) else {
                 continue;
             };
@@ -250,6 +243,15 @@ impl Accounts {
             .iter()
             .filter(move |known| known.agent == agent)
             .map(|known| (&known.key, &known.root))
+    }
+
+    /// Every account the node registered and could resolve, with its agent:
+    /// what a node looks through for a fact an agent keeps in its account's
+    /// folder.
+    pub fn resolved(&self) -> impl Iterator<Item = (Agent, &Account)> {
+        self.registered
+            .iter()
+            .filter_map(|known| Some((known.agent, known.places.as_ref()?)))
     }
 
     /// Each account `agent` keeps sessions in, as the accounts a read of it

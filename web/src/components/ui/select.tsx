@@ -1,6 +1,6 @@
 import { Select as SelectPrimitive } from "radix-ui";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { createContext, useContext, useRef, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useId, useRef, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../../lib/utils";
 import { useLayerOpen, useReturnFocus } from "./layer";
 import { menuCheckRow, menuCheckSlot, menuContent, menuItem, menuLabel, menuSeparator, menuTrailing } from "./menu-styles";
@@ -94,13 +94,22 @@ function SelectLabel({ className, ...props }: ComponentProps<typeof SelectPrimit
 /**
  * One option. A `description` is a caption line under the option's name inside the open list only, and `trailing`
  * a quiet figure at the option's right end on its line (a percent left): the trigger shows the name alone, since
- * Radix copies only `ItemText` into the value.
+ * Radix copies only `ItemText` into the value. `mark` stands right after the name in the list alone, and is read as the
+ * option's description. `onRepick` answers a press on the option already chosen, which Radix reports to nobody.
  */
-function SelectItem({ className, children, description, trailing, ...props }: ComponentProps<typeof SelectPrimitive.Item> & { description?: ReactNode; trailing?: ReactNode }) {
+function SelectItem({ className, children, description, trailing, mark, onRepick, ...props }: ComponentProps<typeof SelectPrimitive.Item> & { description?: ReactNode; trailing?: ReactNode; mark?: ReactNode; onRepick?: () => void }) {
+  const markId = useId();
+  const repick = onRepick && {
+    // The release of the press that opened the list is Radix's to ignore, and it says so by preventing it.
+    onPointerUp: (event: PointerEvent) => { if (!event.defaultPrevented) onRepick(); },
+    onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") onRepick(); },
+  };
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(menuItem, menuCheckRow, "*:data-[slot=select-item-text]:flex *:data-[slot=select-item-text]:min-w-0 *:data-[slot=select-item-text]:items-center *:data-[slot=select-item-text]:gap-sm", className)}
+      aria-describedby={mark ? markId : undefined}
+      {...repick}
       {...props}
     >
       <span className={menuCheckSlot}>
@@ -112,6 +121,7 @@ function SelectItem({ className, children, description, trailing, ...props }: Co
       {description === undefined ? (
         <>
           <SelectPrimitive.ItemText data-slot="select-item-text">{children}</SelectPrimitive.ItemText>
+          {mark ? <span id={markId} className="-ml-sm flex shrink-0" data-slot="select-item-mark">{mark}</span> : null}
           {trailing === undefined ? null : (
             <span className={menuTrailing} data-slot="select-item-trailing">
               {trailing}

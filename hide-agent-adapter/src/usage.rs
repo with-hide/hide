@@ -98,6 +98,9 @@ pub enum TokenSource {
     OmpSession,
     /// The per-call token counts of agy's `transcript_full.jsonl`.
     AntigravityTranscript,
+    /// The calls Hermes Agent's plugin hook tells Hide, which keeps them in
+    /// files of its own (`hide_session::usage::kept`).
+    HermesHook,
 }
 impl TokenSource {
     pub const fn format(self) -> crate::SessionFormat {
@@ -108,7 +111,15 @@ impl TokenSource {
             Self::PiSession => crate::SessionFormat::Pi,
             Self::OmpSession => crate::SessionFormat::Omp,
             Self::AntigravityTranscript => crate::SessionFormat::Antigravity,
+            Self::HermesHook => crate::SessionFormat::Hermes,
         }
+    }
+
+    /// Whether the records write one call several times as it grows: Claude
+    /// Code's transcript writes successive views of one message, each with the
+    /// call's tokens so far.
+    pub const fn repeats_calls(self) -> bool {
+        matches!(self, Self::ClaudeTranscript)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

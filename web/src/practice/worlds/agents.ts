@@ -237,7 +237,7 @@ function headerOf(model: AgentsModel, role: Role | null): PaneHeader {
       : { working: true, notice: null, band: null, request: { text: TITLE.docs, images: 0 }, progress: "Writing docs/api.md" };
   }
   if (role === "rev") {
-    if (model.stage === 3) return { working: false, notice: null, band: { kind: "answer", reason: "Run the full test suite?", since_unix_ms: since(model, 3), read: model.looked, action: null, more: 0 }, request: { text: TITLE.rev, images: 0 }, progress: null };
+    if (model.stage === 3) return { working: false, notice: null, band: { kind: "answer", reason: "Run the full test suite?", since_unix_ms: since(model, 3), action: null, more: 0 }, request: { text: TITLE.rev, images: 0 }, progress: null };
     if (model.stage >= 5) return { working: false, notice: null, band: null, request: { text: TITLE.rev, images: 0 }, finished: true, progress: "The review notes are ready" };
     return { working: true, notice: null, band: null, request: { text: TITLE.rev, images: 0 }, progress: "Reading src/payment/timeout.ts" };
   }

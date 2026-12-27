@@ -358,7 +358,7 @@ fn run_coordinator(
         let read_worktrees = connected && !defer_background_reads;
         let probe = provider_probe_reads(
             connected,
-            window_attached || catalog_read_asked(&context),
+            window_attached || catalog_read_owed(&context),
             defer_background_reads,
         );
         let read_usage = connected
@@ -1343,8 +1343,8 @@ fn window_reads(
 
 /// What the provider probe is asked on a wake: `None` leaves it as it is,
 /// on a wake that defers the reads; `Some(true)` the runtime's request,
-/// while a window reads for a connected engine, or `hide agent catalog` waits
-/// for one read; `Some(false)` nothing, which
+/// while a window reads for a connected engine, or one read of the model lists
+/// is owed; `Some(false)` nothing, which
 /// ends its routers and item backends on its worker, so their app-servers
 /// end with the window rather than at their idle exit (engineering 14).
 fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option<bool> {
@@ -1357,10 +1357,10 @@ fn provider_probe_reads(connected: bool, reader: bool, deferred: bool) -> Option
     }
 }
 
-/// Whether `hide agent catalog` waits for one read of the model lists: it is
-/// answered with no window attached too, as on a computer other computers
-/// open (with-hide/hide#3846).
-fn catalog_read_asked(context: &SessionSyncContext) -> bool {
+/// Whether one read of the model lists is owed now (`ai_catalog_read_pending`):
+/// it is made with no window attached too, as on a computer a phone or other
+/// computers open (with-hide/hide#3846).
+fn catalog_read_owed(context: &SessionSyncContext) -> bool {
     context
         .runtime
         .upgrade()
@@ -2173,7 +2173,7 @@ mod worktree_observer_tests {
     }
 
     #[test]
-    fn unchanged_and_rejected_worktree_answers_leave_the_observer_silent() {
+    fn an_overtaken_worktree_answer_is_shown_while_loading_goes_on() {
         let fixture = ObserverFixture::new();
         let catalog = fixture.catalog();
         let original_request = fixture.answer(catalog.clone()).request;
@@ -2187,31 +2187,34 @@ mod worktree_observer_tests {
         );
         assert_eq!(after["rest"]["git_worktrees_loading"], false);
 
+        // On a machine whose agents keep running Git every read is overtaken:
+        // one that waited for a quiet moment kept the old rows for as long.
         fixture.runtime.lock().expect("runtime").refresh_worktrees();
         assert_eq!(fixture.snapshot()["rest"]["git_worktrees_loading"], true);
-        let mut rejected = fixture.catalog();
-        rejected.projects[0].worktrees[0].lock_reason = Some("Unaccepted facts".into());
-        let mut stale_request = fixture.answer(rejected.clone());
-        stale_request.request = original_request;
-        let _ = publish_worktrees(&fixture.context, stale_request);
-        fixture.expect_silence();
-        let after = fixture.snapshot();
-        assert_eq!(
-            after["rest"]["git_worktrees"],
-            before["rest"]["git_worktrees"]
-        );
-        assert_eq!(after["rest"]["git_worktrees_loading"], true);
-
-        let mut stale_observation = fixture.answer(rejected);
-        stale_observation.observations_current = false;
-        let _ = publish_worktrees(&fixture.context, stale_observation);
-        fixture.expect_silence();
-        let after = fixture.snapshot();
-        assert_eq!(
-            after["rest"]["git_worktrees"],
-            before["rest"]["git_worktrees"]
-        );
-        assert_eq!(after["rest"]["git_worktrees_loading"], true);
+        for (reason, request, observations_current) in [
+            ("Overtaken by a request", original_request, true),
+            (
+                "Overtaken by a Git change",
+                fixture.answer(fixture.catalog()).request,
+                false,
+            ),
+        ] {
+            let mut catalog = fixture.catalog();
+            catalog.projects[0].worktrees[0].lock_reason = Some(reason.into());
+            let answer = WorktreeAnswer {
+                request,
+                observations_current,
+                ..fixture.answer(catalog)
+            };
+            let _ = publish_worktrees(&fixture.context, answer);
+            fixture.expect_wake_after_unlock();
+            let after = fixture.snapshot();
+            assert_eq!(
+                after["rest"]["git_worktrees"]["worktrees"][0]["lock_reason"],
+                reason
+            );
+            assert_eq!(after["rest"]["git_worktrees_loading"], true);
+        }
     }
 }
 

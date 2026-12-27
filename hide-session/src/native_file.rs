@@ -28,7 +28,7 @@ fn reading_root(accounts: &Accounts, agent: Agent) -> std::result::Result<Root, 
             anchor: accounts.home().to_path_buf(),
             place: accounts.home().join(crate::cursor::SESSIONS),
         }),
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity => {
+        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity | Agent::Hermes => {
             accounts.root(agent).cloned().ok_or(RootRefusal::Outside)
         }
         _ => unreachable!("native-file policy requires a native-file format"),
@@ -261,6 +261,7 @@ pub(crate) fn inside_root(
                 return crate::cursor::checked_path(accounts.home(), path)
                     .map_err(|_| RootRefusal::Outside);
             }
+            Ok(()) if agent == Agent::Hermes => return crate::hermes::checked_path(&root, path),
             Ok(()) if agent == Agent::Antigravity => {
                 return crate::antigravity::checked_path(accounts.home(), path);
             }
@@ -369,6 +370,12 @@ pub(crate) fn confirm_route(
     }
     if agent == Agent::Antigravity {
         return crate::antigravity::confirm_route(accounts.home(), path, id, cwd);
+    }
+    if agent == Agent::Hermes {
+        // `hermes --resume <id>` opens the session its database keeps under
+        // that id whichever folder it is started in, so the session's own
+        // row is the route's proof.
+        return crate::hermes::proof(path, Some(id), cwd.to_str()).map(drop);
     }
     let expected =
         inside_root(accounts, agent, path).map_err(|_| anyhow!("session_route_unconfirmed"))?;
@@ -509,6 +516,9 @@ pub(crate) fn locate(
     }
     if agent == Agent::Antigravity {
         return crate::antigravity::locate(accounts, identity, cwd, budget);
+    }
+    if agent == Agent::Hermes {
+        return crate::hermes::locate(accounts, identity, cwd);
     }
     let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
     if let Some(SessionIdentity::Path(path)) = identity {

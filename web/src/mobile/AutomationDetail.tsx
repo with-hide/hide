@@ -17,7 +17,7 @@ import { PageHead, SectionHead, TwoLineRow } from "./layout";
 import { goBack, pressAutomation } from "./connection";
 import { ConnectionLine } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
-import { automationOf, closeAutomation, heldRow, openThread, outOfReach, usePhone } from "./store";
+import { automationOf, heldRow, openThread, outOfReach, usePhone } from "./store";
 
 export function AutomationDetail() {
   const automation = usePhone((s) => automationOf(s.automations, s.automationOpen));
@@ -33,7 +33,7 @@ function Page({ automation }: { automation: PhoneAutomation }) {
   return (
     <main className="flex h-full flex-col" data-phone-automation-page={automation.id}>
       <PageHead
-        back={{ label: t("common.back"), onClick: () => goBack(closeAutomation), tag: "automations" }}
+        back={{ label: t("common.back"), onClick: goBack, tag: "automations" }}
         title={automation.name}
         line={<ScheduleLine automation={automation} page />}
       />

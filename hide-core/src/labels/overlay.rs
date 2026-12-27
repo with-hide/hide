@@ -308,13 +308,14 @@ impl LabelOverlay {
                 continue;
             }
             let mut facts = label.facts.clone();
-            // Older stores/helpers classified Pi's source-less name as manual.
-            // Its /name command and extensions write the same native record.
+            // Older stores/helpers classified the source-less name of an
+            // agent that titles no session itself (Pi) as manual.
+            // Its command and extensions write the same native record.
             if agent
                 .agent
                 .as_deref()
                 .and_then(hide_session::Agent::from_kind)
-                == Some(hide_session::Agent::Pi)
+                .is_some_and(|agent| agent.adapter().definition.title_command.is_some())
             {
                 facts.native_title = facts.native_custom_title.take().or(facts.native_title);
                 facts.native_custom_title_settled = crate::session_names::Settled::Read(None);

@@ -375,6 +375,8 @@ type RowOf =
   | { kind: "question"; line: QuestionLine }
   /** Where background work ended, opened in place to its command and exit code or what a subagent handed back. */
   | { kind: "background"; line: BackgroundLine; open: boolean }
+  /** Over the first words that came since the person last had the conversation in sight (`withNewWords`): no one's message. */
+  | { kind: "new_words" }
   /** Where the agent compacted its conversation: no one's message, a divider that ends the group before it. */
   | { kind: "compaction"; line: CompactedLine }
   /**
@@ -383,7 +385,7 @@ type RowOf =
    * while `open`.
    */
   | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null }
-  /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
+  /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn in the working line. */
   | { kind: "foot"; live: ToolLine | null };
 
 /**
@@ -523,12 +525,14 @@ const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && 
  *
  * `open` holds what the operator unfolded, runs and letters by key, outside any row, so a fold outlives its rows
  * leaving the viewport. While the session works (`working`), the running turn's call still running leaves its run's
- * gray line for the foot, under the owl, and a run left with nothing draws no gray line; the foot stands while
+ * gray line for the foot, in the working line, and a run left with nothing draws no gray line; the foot stands while
  * `foot`. A line's row is keyed by the line's id, a run's by its first line's, so nothing moves as the session writes.
  */
-export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true }: { working: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
+export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true, unfinished = false }: { working: boolean; /** The last turn had not ended as these words were kept, and nothing says it runs now (the phone's copy): its steps stay unfolded, none of them the running one. */ unfinished?: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
   const rows: ConversationRow[] = [];
   let live: ToolLine | null = null;
+  // Words said here since stand under the turn, and end nothing of it.
+  const left = unfinished ? turns.findLastIndex((turn) => turn.user?.sending === undefined) : -1;
   turns.forEach((turn, index) => {
     let first = true;
     const push = (row: { key: string; aliases?: readonly string[] } & RowOf) => {
@@ -618,7 +622,9 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
     });
     // The turn's steps as its rail draws them: hung runs, the newest step while it works, folded once it rests.
     const own = rows.slice(itemsAt);
-    rows.splice(itemsAt, own.length, ...(fold || current ? shapeSteps(own, { working: current, open, key: turn.key }) : hangRuns(own)));
+    const kept = !current && index === left;
+    const shaped = fold || current ? shapeSteps(own, { working: current || kept, open, key: turn.key }) : hangRuns(own);
+    rows.splice(itemsAt, own.length, ...(kept ? shaped.map((row) => ((row.kind === "run" || row.kind === "progress") && row.now ? { ...row, now: false } : row)) : shaped));
   });
   if (foot) rows.push({ key: "~foot", turn: "", gap: rows.length ? "foot" : "none", kind: "foot", live });
   return rows;
@@ -652,6 +658,18 @@ export function viewsUnderWords(rows: readonly ConversationRow[], listed: (id: s
   return out;
 }
 
+/**
+ * A conversation's rows with the line of its new words over the one that holds the line `id`, their first: its own row, or its turn's one
+ * line while a finished turn folds it in.
+ */
+export function withNewWords(rows: readonly ConversationRow[], turns: readonly ConversationTurn[], id: string | null): ConversationRow[] {
+  if (id === null) return [...rows];
+  const own = rows.findIndex((row) => row.key === id);
+  const turn = own < 0 ? turns.find((one) => one.items.some((item) => (item.kind === "text" || item.kind === "progress") && item.line.id === id)) : undefined;
+  const at = turn ? rows.findIndex((row) => row.key === `${turn.key}~trail`) : own;
+  return at < 0 ? [...rows] : [...rows.slice(0, at), { key: "~new-words", turn: rows[at]!.turn, gap: "none", kind: "new_words" }, { ...rows[at]!, gap: "none" }, ...rows.slice(at + 1)];
+}
+
 /** The Views a conversation's turns draw as rows, by id, from its top: the order `viewsUnderWords` stands them in. */
 export function viewsInOrder(lines: readonly ThreadLine[]): string[] {
   return conversationTurns(lines).flatMap((turn) => turn.items).flatMap((item) => (item.kind === "views" ? item.lines.flatMap((line) => line.part.view_id ?? []) : []));
@@ -677,8 +695,6 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 124;
     case "question":
       return gap + 22 + 22 * row.line.questions.length;
-    case "foot":
-      return gap + 22 + (row.live ? 22 : 0);
     case "background":
       return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
     default:

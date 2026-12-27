@@ -115,9 +115,10 @@ function context(name, overrides = {}) {
 let loads = 0;
 
 /** One binding of the extension: the API one session hands the factory, and its handlers. */
-function bind(module) {
+function bind(module, host = {}) {
   const handlers = new Map();
   module.default({
+    ...host,
     on(name, handler) {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(handler);
@@ -138,7 +139,7 @@ function bind(module) {
 }
 
 /** Loads the extension as the host does, in a process whose environment is `env` for the pane's variable. */
-async function extension(env = PANE) {
+async function extension(env = PANE, host = {}) {
   rmSync(LOG, { force: true });
   answers = {};
   answer({});
@@ -146,7 +147,7 @@ async function extension(env = PANE) {
   Object.assign(process.env, env);
   // A fresh module per test: omp shares the module between its sessions, and a test must not.
   loads += 1;
-  return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`));
+  return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`), host);
 }
 
 /** Starts the root session, whose guidance read the next prompt waits for within its budget. */
@@ -165,6 +166,12 @@ function prompt(host, text = "Fix the failing parser test", ctx = context("befor
 async function written(host, message) {
   await host.emit("message_end", { type: "message_end", message: { role: "custom", ...message } }, context("message_end.custom"));
   await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant"));
+}
+
+/** A pane whose prompt's answer said where its plan is kept, and none is. */
+async function unplanned(host) {
+  answer({ prompt: { context: "", letters: [], plan_record: path.join(homedir(), "no-plan.json") } });
+  await prompt(host);
 }
 
 test("outside a pane or in another agent's shell the extension only guards, and with its helper gone it registers nothing", async () => {
@@ -232,11 +239,91 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start"].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
   assert.deepEqual(calls().map((call) => call.input.command), [BARRIER]);
+});
+
+// The plan of a pane whose project has no protection on: Hide writes that file at every start, and with it no write was
+// ever asked about, so a plan waiting for review held nothing (mission-187, 2026-12-27).
+test("a plan that waits for review has each write and command asked about, from the call after it went up", async () => {
+  const record = path.join(homedir(), "plan-record.json");
+  const keep = (write, shell = write) => writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write, shell }, context: {} }));
+  rmSync(record, { force: true });
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [], plan_record: record }, tool: { deny: "Not run: plan" } });
+  const call = (tool, input) => host.emit("tool_call", { ...sample("tool_call.bash").event, toolName: tool, input }, context("tool_call.bash"));
+  const refused = { block: true, reason: "Not run: plan" };
+  // Before any prompt's answer said where the plan is kept, nothing is known of it.
+  assert.deepEqual(await call("write", { path: "a.txt" }), refused);
+  await prompt(host);
+  const asked = made("tool").length;
+  // No record is no plan, and an approved one bounds nothing: no helper starts.
+  for (const none of [() => {}, () => keep(false)]) {
+    none();
+    assert.equal(await call("write", { path: "a.txt", content: "x" }), undefined);
+    assert.equal(await call("bash", { command: "git commit -m x" }), undefined);
+  }
+  assert.equal(made("tool").length, asked);
+  // `hide task set --ask` in the middle of the turn, then a write in each form these agents have.
+  keep(true);
+  const writes = [
+    ["write", { path: "a.txt", content: "SECRET" }, { path: "a.txt" }],
+    ["edit", { path: "a.txt", input: "[a.txt#1A2B]\nPUT 1.=1:\n+SECRET", paths: ["a.txt"] }, { path: "a.txt", paths: ["a.txt"], input: "" }],
+    ["edit", { input: "[a.txt#1A2B]\n+SECRET\n[b.txt#1A2B]\n+SECRET", paths: ["a.txt", "b.txt"] }, { paths: ["a.txt", "b.txt"], input: "" }],
+    ["edit", { input: "*** Begin Patch\n*** Update File: c.txt\n+SECRET" }, { input: "*** Begin Patch\n*** Update File: c.txt" }],
+    ["ast_edit", { ops: [{ pat: "a", out: "SECRET" }], paths: ["src/**/*.ts"] }, { paths: ["src/**/*.ts"] }],
+    ["lsp", { action: "rename", file: "a.ts", line: 3, symbol: "SECRET", new_name: "b", apply: true }, { action: "rename", file: "a.ts", new_name: "b", apply: true }],
+  ];
+  for (const [tool, input, args] of writes) {
+    assert.deepEqual(await call(tool, input), refused, tool);
+    assert.deepEqual(made("tool").at(-1).input.args, args, "the files and none of the content");
+  }
+  // `powershell` is Pi's on Windows, under that name.
+  for (const shell of ["bash", "powershell"]) assert.deepEqual(await call(shell, { command: "git commit -m x" }), refused, shell);
+  // The record is the root session's, by the host's own id for it, and the helper is told so.
+  assert.equal(made("tool").at(-1).input.native_session, sample("before_agent_start").ctx.sessionId);
+  // No plan refuses a text of code, and a server that is only asked writes nothing.
+  const bounded = made("tool").length;
+  assert.equal(await call("eval", { language: "py", summary: "s", code: "x" }), undefined);
+  assert.equal(await call("lsp", { action: "hover", file: "a.ts" }), undefined);
+  assert.equal(await call("read", { path: "a.txt" }), undefined);
+  assert.equal(await call("grep", { pattern: "x", path: "." }), undefined);
+  assert.equal(made("tool").length, bounded, "a read is no write");
+  // A mission's worker writes as it likes; its commands are asked about.
+  keep(false, true);
+  assert.equal(await call("write", { path: "a.txt" }), undefined);
+  assert.deepEqual(await call("bash", { command: "git commit -m x" }), refused);
+  // The operator approves in the middle of the turn.
+  keep(false);
+  assert.equal(await call("write", { path: "a.txt" }), undefined);
+  // Half written, or of an older `hide` that says no such word: asked about, never let pass.
+  for (const text of ['{"version":1,"bou', '{"version":1,"session":"s","context":{}}']) {
+    writeFileSync(record, text);
+    assert.deepEqual(await call("write", { path: "a.txt" }), refused, text);
+  }
+  rmSync(record, { force: true });
+});
+
+// A print run in a pane has no prompt that Hide answers, so nothing told it where the plan is kept: every call of it
+// started a helper (review of #4583, 2026-12-27).
+test("a session no prompt places asks once where the plan is kept, and then only while it bounds the pane", async () => {
+  const record = path.join(homedir(), "plan-record.json");
+  rmSync(record, { force: true });
+  const host = await extension();
+  answer({ tool: { plan_record: record } });
+  const call = (tool, input) =>
+    host.emit("tool_call", { ...sample("tool_call.bash").event, toolName: tool, input }, context("tool_call.bash", { hasUI: false, mode: "print" }));
+  for (const name of ["a.txt", "b.txt", "c.txt"]) assert.equal(await call("write", { path: name }), undefined);
+  assert.equal(await call("bash", { command: "ls" }), undefined);
+  assert.equal(made("tool").length, 1);
+  writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write: true, shell: true }, context: {} }));
+  answer({ tool: { deny: "Not run: plan", plan_record: record } });
+  assert.deepEqual(await call("write", { path: "d.txt" }), { block: true, reason: "Not run: plan" });
+  rmSync(record, { force: true });
 });
 
 test("a new session's first prompt carries the guidance and the letters in one hidden message, and later prompts no guidance", async () => {
@@ -258,7 +345,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 17 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 20 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -306,6 +393,13 @@ function toolResult(toolCallId = "call_1") {
   return { ...sample("tool_result.bash").event, toolCallId, content: [{ type: "text", text: "RESULT" }] };
 }
 
+/** The model's message that makes the tool calls `ids`, which the host finishes before it runs them. */
+async function called(host, ...ids) {
+  const event = structuredClone(sample("message_end.assistant").event);
+  event.message.content = [{ type: "text", text: "Running." }, ...ids.map((id) => ({ type: "toolCall", id, name: "bash", arguments: {} }))];
+  await host.emit("message_end", event, context("message_end.assistant"));
+}
+
 /** The host's `message_end` for the finished tool result message of `toolCallId`, holding `content`. */
 function finished(toolCallId, content) {
   return { type: "message_end", message: { role: "toolResult", toolCallId, content } };
@@ -320,6 +414,7 @@ test("a tool result while the pane's agent works carries the letters due, confir
     confirm: { confirmed: ["letter-5"] },
   });
   await prompt(host);
+  await called(host, "call_1", "call_2");
   const result = await host.emit("tool_result", toolResult(), context("tool_result.bash"));
   const [ask] = await until("letters");
   assert.equal(ask.input.session_id, sample("tool_result.bash").ctx.sessionFile);
@@ -354,9 +449,33 @@ test("a tool result while the pane's agent works carries the letters due, confir
   await settled(host);
   assert.equal(made("confirm").length, 1);
 
+  await called(host, "call_3");
   // Once Hide took the letter the next result asks again, and a letter Hide already took is never added twice.
   assert.equal(await host.emit("tool_result", toolResult("call_3"), context("tool_result.bash")), undefined);
   await until("letters", 2);
+});
+
+// A script tool that calls other tools itself: omo 5.1.193's `eval` runs `tool.bash(...)`, whose result reaches the
+// extension under an id no message of the conversation carries (`codemode-...`), so nothing would confirm its letters.
+test("a letter rides the script tool's own result, never the result of a tool the script called", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({
+    prompt: { context: "", letters: [] },
+    letters: { context: "Hide letter letter-5 from lead (claude) [request]\nBODY-5", letters: ["letter-5"] },
+    confirm: { confirmed: ["letter-5"] },
+  });
+  await prompt(host);
+  await called(host, "call_eval");
+  assert.equal(await host.emit("tool_result", toolResult("codemode-1"), context("tool_result.bash")), undefined);
+  await settled(host);
+  assert.equal(made("letters").length, 0);
+  const result = await host.emit("tool_result", toolResult("call_eval"), context("tool_result.bash"));
+  assert.match(result.content[1].text, /letter-5/);
+  await host.emit("message_end", finished("call_eval", result.content), context("message_end.toolResult"));
+  await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant"));
+  const [confirm] = await until("confirm");
+  assert.deepEqual(confirm.input.letters, ["letter-5"]);
 });
 
 test("a tool result the host finished without Hide's text leaves its letters pending, and the next result carries them again", async () => {
@@ -368,11 +487,12 @@ test("a tool result the host finished without Hide's text leaves its letters pen
     confirm: { confirmed: ["letter-5"] },
   });
   await prompt(host);
+  await called(host, "call_1");
   const first = await host.emit("tool_result", toolResult(), context("tool_result.bash"));
   assert.equal(first.content.length, 2);
   // A later extension replaced the result: Hide's text is gone, so the model never read the letter.
   await host.emit("message_end", finished("call_1", [{ type: "text", text: "RESULT" }]), context("message_end.toolResult"));
-  await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant"));
+  await called(host, "call_2");
   await settled(host);
   assert.equal(made("confirm").length, 0);
   const again = await host.emit("tool_result", toolResult("call_2"), context("tool_result.bash"));
@@ -387,6 +507,7 @@ test("a tool result is left as it is when nothing is due, when the helper fails,
     await started(host, "");
     answer({ prompt: { context: "", letters: [] }, letters });
     await prompt(host);
+    await called(host, "call_1");
     const structured = { ...toolResult(), structuredContent: { ok: true } };
     assert.equal(await host.emit("tool_result", structured, context("tool_result.bash")), undefined, JSON.stringify(letters));
     await until("letters");
@@ -396,6 +517,7 @@ test("a tool result is left as it is when nothing is due, when the helper fails,
   await started(host, "");
   answer({ prompt: { context: "", letters: [] }, letters: { context: "BODY", letters: ["letter-6"] } });
   await prompt(host);
+  await called(host, "call_1");
   for (const ctx of [
     context("tool_result.bash", { hasUI: false, mode: "print" }),
     context("tool_result.bash", { sessionFile: null }),
@@ -459,6 +581,66 @@ test("the pane's session reports its turn: working from a run's start, done once
   // The second run's start may wait behind the first run's end and be replaced by its abort before it is sent.
   assert.deepEqual(turns.slice(0, 2).map((call) => call.input.turn), ["working", "done"]);
   assert.equal(turns.at(-1).input.turn, "idle");
+});
+
+// A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a
+// letter's bell out of it (Pi's `ui_prompt_start`, `ui_prompt_end`).
+test("an open dialog is reported as waiting for the person, and its close brings back the turn under it", async () => {
+  const dialog = (name) => (host) => host.emit(name, { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  const [open, close] = [dialog("ui_prompt_start"), dialog("ui_prompt_end")];
+  const settle = (host) => host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
+  const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  // Each step with the turn it reports, if any: a newer turn replaces one still waiting, so each is awaited in place.
+  for (const [what, steps] of [
+    ["at rest", [[open, "waiting"], [close, "idle"]]],
+    ["in a run", [[start, "working"], [open, "waiting"], [close, "working"]]],
+    ["over a run that settles", [[start, "working"], [open, "waiting"], [settle], [close, "done"]]],
+    // Not idle, which Hide reads as a turn somebody interrupted.
+    ["over a finished turn", [[start, "working"], [settle, "done"], [open, "waiting"], [close, "done"]]],
+    ["kept open into a run", [[open, "waiting"], [start, "working"], [close]]],
+    // It takes the keys again once the run ends.
+    ["kept open past a run", [[open, "waiting"], [start, "working"], [settle, "waiting"], [close, "done"]]],
+  ]) {
+    const host = await extension();
+    answer({ turn: { reported: true } });
+    const turns = [];
+    for (const [step, turn] of steps) {
+      await step(host);
+      if (turn) await until("turn", turns.push(turn));
+    }
+    await settled(host);
+    assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
+  }
+});
+
+// Hide types a letter's line only where it hears of what can cover the prompt. Pi says when a panel opens and closes;
+// omp says nothing, and its extensions can leave the prompt on show under one before 19.2.0.
+test("the session and each turn say whether Hide would hear of something over the prompt", async () => {
+  const versions = [["18.7.0", false], ["19.1.9", false], ["19.2.0", true], ["19.4.11", true], ["20.0.0", true], [undefined, false]];
+  for (const [version, tells] of versions) {
+    const host = await extension(PANE, { pi: { VERSION: version } });
+    answer({ session: { reported: true }, turn: { reported: true } });
+    await host.emit("session_start", sample("session_start").event, context("session_start"));
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    const [session] = await until("session");
+    const [turn] = await until("turn");
+    const expected = AGENT === "omp" ? tells : true;
+    assert.deepEqual([session.input.tells_cover, turn.input.tells_cover], [expected, expected], `${AGENT} ${version}`);
+  }
+});
+
+test("a report Hide did not take is made again, since nothing else would say a dialog opened", async () => {
+  const host = await extension();
+  answer({ turn: { exit: 1 } });
+  const dialog = (open) => host.emit(open ? "ui_prompt_start" : "ui_prompt_end", { reason: "ui_prompt", kind: "custom" }, context("agent_end"));
+  await dialog(true);
+  await until("turn", 1);
+  answer({ turn: { reported: true } });
+  await until("turn", 2);
+  await dialog(false);
+  await until("turn", 1, (input) => input.turn === "idle");
+  await settled(host);
+  assert.deepEqual(new Set(made("turn").map((call) => call.input.turn)), new Set(["waiting", "idle"]));
 });
 
 test("a turn that ends before any reply leaves its letters pending in Hide", async () => {
@@ -613,13 +795,15 @@ test("no handler throws or rejects whatever the host hands it", async () => {
 
 test("a shell call that hands a result to the system opener is refused with the helper's reason, and others never ask", async () => {
   const host = await extension();
+  await unplanned(host);
   await started(host, "");
   answer({ tool: { deny: "Use hide file open" } });
   const launch = { ...sample("tool_call.bash").event, input: { command: "open out/index.html" } };
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 17 });
+  const native_session = sample("session_start").ctx.sessionId;
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 20 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -635,6 +819,7 @@ test("a shell call that hands a result to the system opener is refused with the 
 
 test("while a project has a protection on, file and shell calls ask the helper with paths only", async () => {
   const host = await extension();
+  await unplanned(host);
   await started(host, "");
   policy({ files: true, paths: [".env"] });
   try {
@@ -644,7 +829,8 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 17 });
+    const native_session = sample("session_start").ctx.sessionId;
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 20 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).
@@ -682,6 +868,22 @@ if (AGENT === "omp") {
     const sub = host.session();
     assert.equal(await sub.emit("tool_call", ask.event, context("sub.session_start")), undefined);
     assert.deepEqual(made("tool"), []);
+  });
+
+  test("a subagent's write is held by the plan of the pane's own session", async () => {
+    const record = path.join(homedir(), "plan-record.json");
+    rmSync(record, { force: true });
+    const host = await extension();
+    await started(host, "");
+    answer({ prompt: { context: "", letters: [], plan_record: record }, tool: { deny: "Not run: plan" } });
+    await prompt(host);
+    const sub = host.session();
+    const write = { ...sample("tool_call.bash").event, toolName: "write", input: { path: "a.txt" } };
+    assert.equal(await sub.emit("tool_call", write, context("sub.session_start")), undefined);
+    writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write: true, shell: true }, context: {} }));
+    assert.deepEqual(await sub.emit("tool_call", write, context("sub.session_start")), { block: true, reason: "Not run: plan" });
+    assert.equal(made("tool").at(-1).input.native_session, sample("before_agent_start").ctx.sessionId);
+    rmSync(record, { force: true });
   });
 
   test("subagents count from the parent's spawn through their own turns, and their prompts carry nothing", async () => {

@@ -15,6 +15,7 @@ pub mod memory;
 pub mod path;
 pub mod privacy;
 pub mod process;
+pub mod program;
 pub mod programs;
 pub mod sockets;
 pub mod stdio;

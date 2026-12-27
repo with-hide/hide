@@ -3,7 +3,8 @@ import SafariServices
 import UIKit
 
 /// What the web app asks of the app itself: its version, the pairing link that opened it, the light or dark the page
-/// shows (which the status bar, the keyboard and the system's own colors follow), and a web page opened over the app.
+/// shows (which the status bar, the keyboard and the system's own colors follow), a web page opened over the app, and a
+/// light tap under the finger. The page hears a tap on the status bar as the window's `statusTap`.
 @objc(HideAppPlugin)
 open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "HideAppPlugin"
@@ -13,6 +14,8 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "takeLink", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appearance", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openWeb", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "tapFelt", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "ride", returnType: CAPPluginReturnPromise),
     ]
 
     private let inbox: PairLinkInbox
@@ -36,6 +39,10 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
         observers = [center.addObserver(forName: .hidePairLinkArrived, object: inbox, queue: .main) { [weak self] _ in
             self?.notifyListeners("link", data: [:])
         }]
+        // The lists scroll in boxes of the page's own, which the system's scroll to the top knows nothing of.
+        observers.append(center.addObserver(forName: .capacitorStatusBarTapped, object: nil, queue: .main) { [weak self] _ in
+            self?.bridge?.triggerWindowJSEvent(eventName: "statusTap")
+        })
         // A tapped notification or a pairing link opens something in the page, which a web page over it would hide.
         observers += [Notification.Name.hidePairLinkArrived, .hidePushOpenArrived].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.web?.dismiss(animated: true) }
@@ -76,6 +83,30 @@ open class HideAppPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         DispatchQueue.main.async { [weak self] in
             self?.bridge?.viewController?.overrideUserInterfaceStyle = style
+            call.resolve()
+        }
+    }
+
+    /// One light tap under the finger; iOS makes none where the person turned them off.
+    @objc func tapFelt(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            call.resolve()
+        }
+    }
+
+    /// What goes with the keyboard if it comes or goes now, told as a finger comes down: `sheet`, or `from` and `under`; neither, nothing.
+    @objc func ride(_ call: CAPPluginCall) {
+        let riding: ShellViewController.Riding?
+        if call.getBool("sheet") == true {
+            riding = .sheet
+        } else if let under = call.getDouble("under"), let from = call.getDouble("from") {
+            riding = .foot(under: under, from: from)
+        } else {
+            riding = nil
+        }
+        DispatchQueue.main.async { [weak self] in
+            (self?.bridge?.viewController as? ShellViewController)?.riding = riding
             call.resolve()
         }
     }

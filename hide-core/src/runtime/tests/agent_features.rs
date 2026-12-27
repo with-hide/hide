@@ -101,7 +101,7 @@ fn every_flag_of_the_table_is_what_the_cores_own_gates_do() {
         );
         assert_eq!(
             adapter.supports(Feature::Fork),
-            crate::fork::ForkableAgent::parse(kind).is_some(),
+            crate::fork::forkable(kind).is_some(),
             "{kind}: fork"
         );
         assert_eq!(
@@ -188,6 +188,7 @@ fn the_snapshot_row_carries_the_chip_and_the_table_in_order() {
             Feature::Skill,
             Feature::Guidance,
             Feature::Letters,
+            Feature::Bell,
             Feature::Memory,
             Feature::Sleep,
             Feature::Fork,

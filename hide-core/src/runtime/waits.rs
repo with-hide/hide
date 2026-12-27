@@ -209,7 +209,8 @@ impl Runtime {
             book_moved |= settle_wait_deadlines(&mut self.missions.book, now);
             let mut events = Vec::new();
             for mission in &mut self.missions.book.missions {
-                if !mission.status.open() {
+                // A stopped mission's deadlines stand still (`waits_paused`).
+                if !mission.status.open() || mission.halt.is_some() {
                     continue;
                 }
                 for at in 0..mission.nodes.len() {

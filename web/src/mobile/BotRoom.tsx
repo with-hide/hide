@@ -3,11 +3,10 @@
 // head's pill opens the bot's threads (`BotThreadList`). A computer whose bots keep a list of posts still has it read here: each post a
 // message with its thread's line under it, and a box whose message starts a thread, as that computer takes it.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { asksIn } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
-import { RoomMenu } from "../components/desk/desk-room";
 import { ResultHead } from "../components/desk/result-head";
 import { ThreadLineReads, ThreadLines, type ThreadLineActions, type ThreadLineSource } from "../components/desk/thread-lines";
 import type { RowPulls } from "../components/desk/thread-child-work";
@@ -28,14 +27,15 @@ import { usePhoneChecks } from "./botChecks";
 import { usePhoneAutomationCards } from "./botAutomations";
 import { boxKey, clearStart, pageItems, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
-import { PageHead } from "./layout";
-import { FindButton } from "./FindBar";
+import { TALK } from "./TalkRoom";
+import { FindRow, rowHeadState, TalkHead, TopicRow } from "./TalkHead";
+import { useFinding } from "./FindBar";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows, type RoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
-import { closeBot, heldRow, openBotThreads, openStart, openThread, outOfReach, setBotDraft, usePhone } from "./store";
+import { heldRow, openBotThreads, openStart, openThread, outOfReach, setBotDraft, usePhone } from "./store";
 
 const NO_PULLS: readonly SessionPull[] = [];
 const NO_JOBS: Readonly<Record<string, never>> = {};
@@ -86,25 +86,22 @@ function Lines({ rows, draft, actions, onDraft }: { rows: readonly DeskThreadRow
 }
 
 /**
- * The room's head (drawing 14-1): the bot's face and name, and at the right the pill of its threads, the one way to them,
- * then the desktop's `⋯` with `새 주제로 시작` once the room holds a conversation, to a computer that takes it (mission-163).
+ * The room's head (drawing 14-1): the bot's face and name over where its conversation stands, and at the right the pill of its threads,
+ * the one way to them. The name opens the conversation's find and `새 주제로 시작`, once the room holds a conversation, to a computer
+ * that takes them (mission-163).
  */
-function RoomHead({ bot, find = null }: { bot: PhoneBot; /** The way to its conversation's find; none in a room with no one conversation to find in. */ find?: ReactNode }) {
+function RoomHead({ bot, row = null, onFind = null }: { bot: PhoneBot; /** Its conversation's row; none before its first message and in a room that keeps none. */ row?: PhoneThreadRow | null; onFind?: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const takes = usePhone((s) => s.switches && !outOfReach(s));
   const topic = takes && (bot.conversation ?? null) !== null;
   return (
-    <PageHead
-      back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }}
-      lead={<BotFace bot={bot} size="head" />}
+    <TalkHead
+      back={{ label: t("common.back"), onClick: goBack, tag: "bots" }}
+      lead={<BotFace bot={bot} size="line" />}
       title={bot.name}
-      action={(
-        <span className="flex items-center">
-          {find}
-          <NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />
-          {topic ? <RoomMenu size="phone" onTopic={() => startTopic(bot.id)} /> : null}
-        </span>
-      )}
+      state={rowHeadState(t, row)}
+      action={<NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />}
+      sheet={onFind || topic ? { title: bot.name, rows: (go) => <>{onFind ? <FindRow onPress={go(onFind)} /> : null}{topic ? <TopicRow onPress={go(() => startTopic(bot.id))} /> : null}</> } : null}
     />
   );
 }
@@ -185,13 +182,13 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   }, [started, titles, messages, drafts, number, actions, onStart, page?.page, cards]);
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
   const finds = usePhone((s) => s.finds) && number !== null;
-  const [finding, setFinding] = useState(false);
+  const [finding, setFinding] = useFinding();
   const { sends } = useBotBar({ bot });
   const looksUp = usePhone((s) => number !== null && s.threadLooks?.thread === number);
   if (looksUp && number !== null) return <ThreadLooksPage thread={number} back={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
-      <RoomHead bot={bot} find={finds ? <FindButton last={false} open={finding} onPress={() => setFinding(!finding)} /> : null} />
+      <RoomHead bot={bot} row={live ?? page?.page?.row ?? null} onFind={finds ? () => setFinding(true) : null} />
       <StaleRows room={room} />
       <BotTalk
         onFindClose={finds && finding ? () => setFinding(false) : null}
@@ -229,7 +226,7 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
     if (unread) readMoreRows(bot);
   }, [unread, bot.id]);
   const scroller = useRef<HTMLDivElement>(null);
-  useConversationFoot(scroller, `phone:${host ?? ""}:threads:${bot.id}`, true);
+  useConversationFoot(scroller, `phone:${host ?? ""}:threads:${bot.id}`, true, true);
   const box = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
   const bar = useBotBar({ bot });
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: bot.agent }), [bot.default, bot.name, bot.look, bot.agent]);
@@ -237,7 +234,7 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <RoomHead bot={bot} />
       <ConnectionLine />
-      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div ref={scroller} {...TALK} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         <StaleRows room={room} />
         {posts.length === 0 && room.reading ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>

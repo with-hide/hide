@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::{ADAPTERS, Feature, HookInstall, adapter};
+use hide_agent_adapter::composer::Region;
+use hide_agent_adapter::{
+    ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter, definition,
+};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -11,17 +14,23 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
+/// Every agent that declares what Hide does with it: the ones Hide offers,
+/// and Hermes, which Hide does not start yet.
+fn declared() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
+    ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
+}
+
 #[test]
 fn declarations_match_independent_support_samples() {
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
     assert_eq!(
-        ADAPTERS.len(),
+        declared().count(),
         fixtures.len(),
-        "every adapter needs a support fixture"
+        "every declared agent needs a support fixture"
     );
     let mut names = BTreeSet::new();
-    for row in ADAPTERS {
+    for row in declared() {
         let fixture = fixtures
             .iter()
             .find(|fixture| fixture["id"] == row.id)
@@ -39,43 +48,64 @@ fn declarations_match_independent_support_samples() {
                 row.id
             );
             assert_eq!(
-                adapter(&format!(" {} ", name.to_ascii_uppercase()))
-                    .unwrap()
-                    .id,
+                adapter(&format!(" {} ", name.to_ascii_uppercase())).map(|found| found.id),
+                (row.key != AgentId::Hermes).then_some(row.id),
+                "a name finds an agent Hide offers and no other"
+            );
+        }
+        if let HookInstall::Plugin(dialect) = row.hook {
+            assert_eq!(
+                dialect.shares_a_process(),
+                definition::builtin(row.id).is_some_and(|agent| agent.shared.is_some()),
+                "{}: the plugin's helper and the agent's definition say alike where it runs",
                 row.id
             );
         }
         assert!(
-            !row.bell || row.prompt_hook.is_some(),
+            row.bell.is_none() || row.prompt_hook.is_some(),
             "{}: bell requires a verified prompt hook",
             row.id
         );
         assert!(
-            !row.bell
+            row.bell.is_none()
                 || row.prompt_hook.is_some_and(|hook| hook.context)
                 || row.turn_end_letters.is_some(),
             "{}: a bell turn must receive letters even without a tool",
             row.id
         );
-        assert_eq!(
-            row.bell_echo.is_some(),
-            row.bell,
-            "{}: an agent whose bell types the owl line declares how its transcript echoes it (`bell_echo`), and an agent with no bell declares none",
+        assert!(
+            row.subagent_counts
+                .is_none_or(|dialect| HookDialect::ALL.contains(&dialect)),
+            "{}: the core shows a count only from a dialect in `HookDialect::ALL`",
             row.id
         );
-        if let Some(echo) = row.bell_echo {
+        if let Some(composer) = row.composer.supported()
+            && let Some(bare) = composer.marker.iter().position(|glyph| glyph.is_empty())
+        {
+            assert!(
+                bare + 1 == composer.marker.len()
+                    && !matches!(composer.region, Region::Line | Region::ToBlank),
+                "{}: an empty marker takes a composer with no glyph, so it comes after every glyph, and never where the marker finds the composer",
+                row.id
+            );
+        }
+        if let Some(bell) = row.bell {
+            assert!(
+                row.composer.is_some(),
+                "{}: a bell types only into a prompt its composer reads empty",
+                row.id
+            );
             let prompt = row.composer.supported().map_or(&[][..], |c| c.marker);
             assert!(
-                !prompt.is_empty() && prompt.iter().all(|glyph| glyph.chars().count() == 1),
-                "{}: the echo repeats the composer's prompt glyph, so the composer declares one single-character marker",
+                !bell.echoes_glyph
+                    || !prompt.is_empty() && prompt.iter().all(|glyph| glyph.chars().count() == 1),
+                "{}: an echo that repeats the composer's glyph needs single-character markers",
                 row.id
             );
             assert!(
-                !echo.chrome.is_empty()
-                    && echo
-                        .chrome
-                        .iter()
-                        .all(|c| !c.is_whitespace() && !prompt.iter().any(|g| g.starts_with(*c))),
+                bell.chrome
+                    .iter()
+                    .all(|c| !c.is_whitespace() && !prompt.iter().any(|g| g.starts_with(*c))),
                 "{}: chrome names the agent's own output glyphs, never a space or a prompt glyph",
                 row.id
             );
@@ -270,15 +300,12 @@ fn absence_evidence_rejects_absolute_and_parent_paths_even_when_the_file_exists(
 /// declaration. An installed hook does not imply its output reaches the model.
 #[test]
 fn context_and_title_support_require_matching_routes_or_documented_absences() {
+    use hide_agent_adapter::ContextRoute;
     use hide_agent_adapter::usage::Support;
-    use hide_agent_adapter::{AgentId, ContextRoute};
 
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
-    for row in ADAPTERS
-        .iter()
-        .chain(std::iter::once(AgentId::Cursor.adapter()))
-    {
+    for row in declared().chain(std::iter::once(AgentId::Cursor.adapter())) {
         let fixture = fixtures.iter().find(|value| value["id"] == row.id);
         for (name, support) in [("guidance", row.guidance), ("memory", row.memory)] {
             let actual = match support {
@@ -417,7 +444,7 @@ fn every_usage_cell_has_an_independent_declaration_and_unshipped_absences() {
     };
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
-    for row in ADAPTERS {
+    for row in declared() {
         let fixture = fixtures.iter().find(|value| value["id"] == row.id).unwrap();
         assert_eq!(
             fixture["usage"].as_object().unwrap().len(),
@@ -511,18 +538,55 @@ fn usage_coverage_is_generated_from_the_complete_registry() {
     }
 }
 
+/// How Hide starts `id`, one of the agents it starts.
+fn launch(id: AgentId) -> hide_agent_adapter::Launch {
+    id.adapter().start.unwrap()
+}
+
+/// The wire and store name `SessionFormat::name` gives, which statistics and
+/// the Memory hook read, is the one it serializes as.
+#[test]
+fn every_session_format_is_named_as_it_serializes() {
+    use hide_agent_adapter::SessionFormat;
+    assert!(SessionFormat::supported().all(|format| SessionFormat::ALL.contains(&format)));
+    for format in SessionFormat::ALL {
+        assert_eq!(serde_json::json!(format), format.name());
+    }
+}
+
+/// Hermes's sessions are read and the agent is offered nowhere: no kind
+/// names it, nothing starts it, and neither the web shell's contract nor the
+/// journey's lists it. The change that lets Hide start it moves its row into
+/// `ADAPTERS`, and this test goes with it.
+#[test]
+fn hermes_is_declared_and_offered_nowhere_yet() {
+    use hide_agent_adapter::{START_KINDS, SessionFormat, canonical_kind, start_kind};
+    let row = AgentId::Hermes.adapter();
+    assert_eq!(
+        (row.id, row.session),
+        ("hermes", Some(SessionFormat::Hermes))
+    );
+    assert_eq!(SessionFormat::Hermes.adapter().id, row.id);
+    assert!(row.start.is_none() && adapter("hermes").is_none());
+    assert_eq!(start_kind("hermes"), None);
+    assert!(!START_KINDS.contains(&"hermes"));
+    assert_eq!(canonical_kind("hermes"), "hermes");
+    assert!(ADAPTERS.iter().all(|row| row.id != "hermes"));
+    assert!(SessionFormat::supported().all(|format| format != SessionFormat::Hermes));
+    assert!(hide_agent_adapter::web_contract().all(|row| row.id != "hermes"));
+}
+
 #[test]
 fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_unsafe_values() {
-    use hide_agent_adapter::LaunchDialect;
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {
-        let options = row.start.unwrap().options();
+        let options = row.start.unwrap();
         assert_eq!(options.arguments(None, None).unwrap(), Vec::<String>::new());
         assert!(options.arguments(Some("model; rm -rf /"), None).is_err());
         assert!(
             options.arguments(Some("--yolo"), None).is_err(),
             "a model never reads as an option"
         );
-        assert!(options.arguments(None, Some("ultra")).is_err());
+        assert!(options.arguments(None, Some("unlisted")).is_err());
         // An agent that declares no model or effort refuses one rather than
         // starting without it.
         assert_eq!(
@@ -538,28 +602,25 @@ fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_u
             row.id
         );
     }
-    for dialect in [LaunchDialect::Claude, LaunchDialect::Codex] {
-        assert!(!dialect.options().model.is_empty(), "{dialect:?}");
-        assert!(!dialect.options().efforts.is_empty(), "{dialect:?}");
+    for id in [AgentId::ClaudeCode, AgentId::Codex] {
+        assert!(!launch(id).model.is_empty(), "{id:?}");
+        assert!(!launch(id).efforts.is_empty(), "{id:?}");
     }
     assert_eq!(
-        LaunchDialect::Claude
-            .options()
+        launch(AgentId::ClaudeCode)
             .arguments(Some("claude-opus-5-5"), Some("max"))
             .unwrap(),
         ["--model", "claude-opus-5-5", "--effort", "max"]
     );
     assert_eq!(
-        LaunchDialect::Codex
-            .options()
+        launch(AgentId::Codex)
             .arguments(Some("gpt-5.5"), Some("high"))
             .unwrap(),
         ["--model", "gpt-5.5", "-c", "model_reasoning_effort=high"]
     );
     // agy 1.4.0 takes a model by `--model`; its effort is not declared yet.
     assert_eq!(
-        LaunchDialect::Antigravity
-            .options()
+        launch(AgentId::Antigravity)
             .arguments(Some("gemini-3.8-flash-high"), None)
             .unwrap(),
         ["--model", "gemini-3.8-flash-high"]
@@ -572,7 +633,7 @@ fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_u
 /// form the dialect declares, and a refusal for anything else.
 #[test]
 fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
-    use hide_agent_adapter::{LaunchChoice, LaunchDialect};
+    use hide_agent_adapter::LaunchChoice;
     let choice = |model: Option<&str>, effort: Option<&str>| LaunchChoice {
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
@@ -604,24 +665,24 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
             dialect
                 .choice_arguments(&choice(None, Some("high")))
                 .is_ok(),
-            dialect.options().efforts.contains(&"high"),
+            dialect.efforts.contains(&"high"),
             "{}",
             row.id
         );
         assert!(
             dialect
-                .choice_arguments(&choice(None, Some("ultra")))
+                .choice_arguments(&choice(None, Some("unlisted")))
                 .is_err()
         );
     }
     assert_eq!(
-        LaunchDialect::Claude
+        launch(AgentId::ClaudeCode)
             .choice_arguments(&choice(Some("sonnet"), Some("high")))
             .unwrap(),
         ["--model", "sonnet", "--effort", "high"]
     );
     assert_eq!(
-        LaunchDialect::Codex
+        launch(AgentId::Codex)
             .choice_arguments(&choice(Some("gpt-6-luna"), Some("low")))
             .unwrap(),
         ["--model", "gpt-6-luna", "-c", "model_reasoning_effort=low"]
@@ -671,7 +732,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
     ];
     let started: Vec<_> = ADAPTERS
         .iter()
-        .filter_map(|row| Some((row.id, row.start?.options().full_access)))
+        .filter_map(|row| Some((row.id, row.start?.full_access)))
         .collect();
     assert_eq!(started, expected);
     for (id, access) in started {
@@ -685,7 +746,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
 // B31 removes new support while the typed historical descriptor stays available.
 #[test]
 fn cursor_is_retired_from_active_support_and_launches() {
-    use hide_agent_adapter::{AgentId, SessionFormat, start_kind};
+    use hide_agent_adapter::{SessionFormat, start_kind};
     assert!(adapter("cursor").is_none());
     assert!(start_kind("cursor").is_none());
     assert!(ADAPTERS.iter().all(|row| row.id != "cursor"));
@@ -751,24 +812,23 @@ fn every_agent_declares_an_input_ladder_that_ends_typed() {
 /// brief never adds a second.
 #[test]
 fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
-    use hide_agent_adapter::LaunchDialect;
-    let expected: &[(LaunchDialect, &[&str])] = &[
-        (LaunchDialect::Claude, &["--", "-x @y"]),
-        (LaunchDialect::Codex, &["--", "-x @y"]),
-        (LaunchDialect::Grok, &["--", "-x @y"]),
-        (LaunchDialect::Pi, &["--", "-x @y"]),
-        (LaunchDialect::Omp, &["--", "-x @y"]),
-        (LaunchDialect::Cursor, &["--", "-x @y"]),
-        (LaunchDialect::Antigravity, &["-i", "-x @y"]),
+    let expected: &[(AgentId, &[&str])] = &[
+        (AgentId::ClaudeCode, &["--", "-x @y"]),
+        (AgentId::Codex, &["--", "-x @y"]),
+        (AgentId::Grok, &["--", "-x @y"]),
+        (AgentId::Pi, &["--", "-x @y"]),
+        (AgentId::Omp, &["--", "-x @y"]),
+        (AgentId::Antigravity, &["-i", "-x @y"]),
     ];
-    for (dialect, words) in expected {
+    for (id, words) in expected {
+        let dialect = launch(*id);
         let arguments = dialect.prompt_arguments("-x @y");
-        assert_eq!(arguments, *words, "{dialect:?}");
-        assert!(dialect.carries_prompt(&arguments), "{dialect:?}");
+        assert_eq!(arguments, *words, "{id:?}");
+        assert!(dialect.carries_prompt(&arguments), "{id:?}");
         let other: Vec<String> = ["--model", "m", "--prompts", "-x"]
             .map(str::to_owned)
             .into();
-        assert!(!dialect.carries_prompt(&other), "{dialect:?}");
+        assert!(!dialect.carries_prompt(&other), "{id:?}");
     }
     // agy's prompt option under its long name gives a prompt too.
     for given in [
@@ -778,11 +838,11 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
     ] {
         let given: Vec<String> = given.iter().map(|word| (*word).to_owned()).collect();
         assert!(
-            LaunchDialect::Antigravity.carries_prompt(&given),
+            launch(AgentId::Antigravity).carries_prompt(&given),
             "{given:?}"
         );
     }
-    assert!(!LaunchDialect::Antigravity.carries_prompt(&["--model".to_owned(), "x".to_owned()]));
+    assert!(!launch(AgentId::Antigravity).carries_prompt(&["--model".to_owned(), "x".to_owned()]));
 }
 
 /// The scenes (`docs/VERIFICATION.md#agent-scenes`): every registered agent

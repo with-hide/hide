@@ -364,6 +364,10 @@ pub struct Reading {
     /// proven wait, or a mission node waiting on someone else): no warning
     /// is due while it rests, unless it asks ([`Reading::resting`]).
     pub rests: bool,
+    /// The operator holds the target's mission stopped: nothing of it is
+    /// judged, and with no warning standing its quiet and its rest count
+    /// from when the mission goes on.
+    pub held: bool,
 }
 
 impl Reading {
@@ -484,7 +488,12 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
         // resting; a lapse of the rest restarts neither. A quiet or question
         // warning that stands it leaves standing, never lifted to be raised
         // again.
-        if reading.resting() && (watch.warning_count == 0 || waiting(watch)) {
+        if reading.held {
+            if watch.warning_count == 0 {
+                watch.resting_since_unix_ms = None;
+                watch.last_activity_at_unix_ms = watch.last_activity_at_unix_ms.max(now);
+            }
+        } else if reading.resting() && (watch.warning_count == 0 || waiting(watch)) {
             watch.resting_since_unix_ms.get_or_insert(now);
             watch.last_activity_at_unix_ms = watch.last_activity_at_unix_ms.max(now);
         }
@@ -541,15 +550,17 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
         // never from this reading's own: a reading that brings no movement
         // (a session read that failed, a look whose write mark stayed) moves
         // no clock back.
-        let due = rested
-            || !reading.resting()
-                && match (watch.warning_count, watch.first_warning_at_unix_ms) {
-                    (0, _) => first_warning_due(watch, asks_early(ledger, watch, reading), now),
-                    (1, Some(first)) => {
-                        now.saturating_sub(second_warning_from(watch, first)) >= SECOND_WARNING_MS
-                    }
-                    _ => false,
-                };
+        let due = !reading.held
+            && (rested
+                || !reading.resting()
+                    && match (watch.warning_count, watch.first_warning_at_unix_ms) {
+                        (0, _) => first_warning_due(watch, asks_early(ledger, watch, reading), now),
+                        (1, Some(first)) => {
+                            now.saturating_sub(second_warning_from(watch, first))
+                                >= SECOND_WARNING_MS
+                        }
+                        _ => false,
+                    });
         if !due {
             continue;
         }
@@ -647,6 +658,7 @@ mod tests {
             gone: false,
             asking: false,
             rests: false,
+            held: false,
         }
     }
 
@@ -1080,6 +1092,7 @@ mod tests {
             let read = |rests: bool| Reading {
                 asking,
                 rests,
+                held: false,
                 ..reading(&watch.id, 10)
             };
             let mut now = 10;
@@ -1144,6 +1157,7 @@ mod tests {
         assert_eq!(warned.warning_count, 1);
         let resting = Reading {
             rests: true,
+            held: false,
             ..reading(&watch.id, 10)
         };
         let mut now = 10 + INACTIVITY_MS;
@@ -1187,6 +1201,7 @@ mod tests {
             let rests = minute > 120 || ((minute - 1) / 10).is_multiple_of(2);
             let reading = Reading {
                 rests,
+                held: false,
                 ..reading(&watch.id, 10)
             };
             tick(&mut ledger, &[reading], now).unwrap();
@@ -1235,6 +1250,7 @@ mod tests {
                 };
                 let reading = Reading {
                     rests: true,
+                    held: false,
                     session: Some(session),
                     ..reading(&watch.id, 10)
                 };
@@ -1276,6 +1292,7 @@ mod tests {
      {
         let resting = |id: &str, mark: u64| Reading {
             rests: true,
+            held: false,
             session: Some(look(10, mark)),
             ..reading(id, 10)
         };
@@ -1352,6 +1369,7 @@ mod tests {
                 let rests = minute <= rests_until || rests_again.is_some_and(|m| minute >= m);
                 let reading = Reading {
                     rests,
+                    held: false,
                     ..reading(&watch.id, 10)
                 };
                 tick(&mut ledger, &[reading], now).unwrap();
@@ -1378,6 +1396,39 @@ mod tests {
         }
     }
 
+    /// While the operator holds the target's mission stopped its quiet and
+    /// its rest count nothing, and both count again from when it goes on.
+    #[test]
+    fn a_target_of_a_stopped_mission_is_told_only_for_the_quiet_after_it_goes_on() {
+        for rests in [false, true] {
+            let mut ledger = Ledger::default();
+            let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+            let read = |held: bool| Reading {
+                rests,
+                held,
+                ..reading(&watch.id, 10)
+            };
+            let mut now = 10;
+            while now < 10 + 3 * SECOND_WARNING_MS {
+                now += TICK_MS;
+                tick(&mut ledger, &[read(true)], now).unwrap();
+                assert_eq!(ledger.watches[0].warning_count, 0, "rests {rests} at {now}");
+            }
+            let went_on = now;
+            let window = if rests {
+                SECOND_WARNING_MS
+            } else {
+                INACTIVITY_MS
+            };
+            while ledger.watches[0].warning_count == 0 {
+                now += TICK_MS;
+                tick(&mut ledger, &[read(false)], now).unwrap();
+                assert!(now <= went_on + window + 2 * TICK_MS, "rests {rests}");
+            }
+            assert!(now >= went_on + window, "rests {rests}");
+        }
+    }
+
     /// With the waiting notice standing and the target still not moving once
     /// its rest ends, the ladder goes on from it: the second warning comes an
     /// hour after the rest's last tick, as the quiet it now is, and an
@@ -1390,6 +1441,7 @@ mod tests {
         let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
         let read = |rests: bool, activity: u64| Reading {
             rests,
+            held: false,
             ..reading(&watch.id, activity)
         };
         let mut now = 10;
@@ -1474,6 +1526,7 @@ mod tests {
             reading(&quiet.id, 10),
             Reading {
                 rests: true,
+                held: false,
                 ..reading(&rests.id, 10)
             },
         ];
@@ -1696,6 +1749,7 @@ mod tests {
             gone: false,
             asking: false,
             rests: false,
+            held: false,
         };
         reading.gone = true;
         tick(&mut ledger, &[reading], 2 + INACTIVITY_MS).unwrap();

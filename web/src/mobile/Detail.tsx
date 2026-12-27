@@ -1,36 +1,34 @@
-import { ConnectionLine } from "./OfflineText";
-// One agent's detail on the phone (PRD mobile-companion B24-B28, D-18): the
-// row's head; the agent's conversation from its own transcript, the
+// One agent's detail on the phone (PRD mobile-companion B24-B28, D-18): its
+// head in two lines; the agent's conversation from its own transcript, the
 // operator's messages as ❯ blocks and the agent's Markdown at full width, with
 // older messages a pull to the top away; or the pane's recent rows read-only
 // in the terminal's colours, wrapped at the phone's width because the pane is
 // as wide as the desktop (a box-drawn rule is clipped to one line instead).
-// Conversation | Terminal switches between them while the pane has a conversation; a
+// The one press at the head's right shows the other of the two while the pane has a conversation; a
 // pane without one shows its terminal alone. The quick keys and one-line
 // reply are on every detail, whatever its group.
 
 import { agentAdapter } from "../agentAdapters";
-import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
 import { CircleAlertIcon, MoonIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { createPortal } from "react-dom";
 import { useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { wakeFailureReason, wakingLine } from "../sleep";
 import type { DrawnSleep } from "../sleep";
-import { AgentLead, copyOnPhone, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
+import { copyOnPhone } from "./parts";
 import type { AskLine } from "../components/open-asks";
 import { AnswerBand } from "../components/desk/post-menu";
 import { sessionAnswer } from "../deskQuote";
-import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
-import { Composer, PageHead, StatusStrip } from "./layout";
-import { lineParts } from "../agentRow";
-import { statusText } from "../agentStatus";
-import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { PHONE_FACE } from "./ListRows";
+import { Composer } from "./layout";
+import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, pressLook, readLatest, sendChoice, sendInterrupt, sendKept, sendLeftover, sendMessage, sendReply, setTab, takeKept, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
-import { FindBar, FindButton, useFindWriting } from "./FindBar";
+import { ConnectionLine } from "./OfflineText";
+import { DetailHead } from "./DetailHead";
+import { FindBar, useFinding } from "./FindBar";
 import { HeldKeyField } from "./HeldKeyField";
 import { QuickKeys } from "./QuickKeys";
 import { useTerminalKeys } from "./terminalKeys";
@@ -41,15 +39,23 @@ import { ThreadView, type TurnViews } from "../components/desk/thread-view";
 import { lineHolding, threadFindCount } from "../threadView";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
-import type { DeskSessionRef } from "../desk";
-import { AskCardView, AskStrip } from "./AskCard";
+import type { DeskSessionRef, ThreadLine } from "../desk";
+import { AskCardView } from "./AskCard";
+import { BoxFoot, OverBox, TALK, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
+import { drawnTalk } from "./keptTalk";
+import { firstNewLine } from "./newWords";
+import { standsWithBox, takeOff } from "./giveBack";
+import { agentPlace, drawnSent, isUnsure, sendingOf, sentLine } from "./sentWords";
+import { sentFull } from "./later";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
-import { attachPicked, pickFiles } from "./pickFiles";
-import { removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
+import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
+import { pickInto } from "./pickFiles";
+import { REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
   askIdentity,
+  keyTag,
   listedAgents,
   MAX_MESSAGES,
   messageCount,
@@ -67,13 +73,9 @@ import {
   type DetailTab,
   type LookKind,
   type PhoneAgent,
-  agentSince,
 } from "./protocol";
-import { agentOf, openMission, outOfReach, takesLines, usePhone } from "./store";
-import { agentLinks, progress } from "./missionModel";
-import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
-import { chipWords, missionStalled, missionToneOf } from "../missions";
-import { PR_LOOK } from "../prMark";
+import { foldOverBox, useOverBoxFold } from "./viewport";
+import { agentOf, openMission, outOfReach, setReplyDraft, takesLines, usePhone } from "./store";
 import { cn } from "../lib/utils";
 
 const PULL_EDGE = 48;
@@ -103,27 +105,20 @@ function shownTab(detail: NonNullable<ReturnType<typeof usePhone.getState>["deta
 
 /**
  * Whether the agent's detail opens on its conversation, as far as its row tells: one of the open computer's own whose session Hide reads,
- * which is every agent with an adapter; a connected device's has its terminal alone. The computer's answer decides from then on.
+ * which is every agent with an adapter; a connected device's has its terminal alone. The sample computer's agents are of no kind Hide has
+ * an adapter for (`demoData.ts`) and each has a conversation. The computer's answer decides from then on.
  */
-const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">): boolean => agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined;
-
-/** A detail tab: drawn a control tall, pressed a touch target tall through the band its `after` adds above and below. */
-const TAB = "relative h-(--size-control) px-sm text-body after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']";
+const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">, demo: boolean): boolean => demo || (agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined);
 
 export function Detail({ onBack }: { onBack: () => void }) {
   const { t } = useInterfaceTranslation();
-  // Whether a reply is being written: the ask folds to one line above it then (Doop 06).
-  const [composing, setComposing] = useState(false);
-  // The words being written, kept here so the bar keeps them as it moves between the conversation, which hands it its tray, and the other tabs.
-  const [text, setText] = useState("");
   // The find bar over the conversation, on a computer that finds.
   const finds = usePhone((s) => s.finds);
-  const [finding, setFinding] = useState(false);
-  // The question of the tray the next reply answers (`답하기`), for the agent it was pressed on.
-  const [question, setQuestion] = useState<{ agent: string; id: string; text: string } | null>(null);
+  const [finding, setFinding] = useFinding();
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
   const folded = usePhone((s) => s.folded);
+  const demo = usePhone((s) => s.demo);
   const agent = agentOf(groups, detail?.key ?? null, folded);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
@@ -131,10 +126,8 @@ export function Detail({ onBack }: { onBack: () => void }) {
   // be sent and its conversation is not offered; the Views it opened stay open on the computer, so 볼 것 still reads them.
   const sleep = agent?.sleep ?? null;
   // Until the computer answers, the row says which of the two the agent opens on, so a kept row pressed before it opens as it stays.
-  const reading = conversation === null && (agent ? opensOnConversation(agent) : detail?.offList !== undefined);
+  const reading = conversation === null && (agent ? opensOnConversation(agent, demo) : detail?.offList !== undefined);
   const hasConversation = (reading || (conversation !== null && conversation !== "none")) && !sleep;
-  const hasLooks = (detail?.looks?.rows.length ?? 0) > 0;
-  const unseen = detail?.looks?.rows.filter((row) => row.unseen).length ?? 0;
   const tab = detail ? shownTab(detail, hasConversation) : "conversation";
   // A View stands over whichever tab it was pressed on, the conversation or 볼 것, and its back returns there.
   const viewing = detail?.look ?? null;
@@ -149,30 +142,32 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const unlisted = gone && !onTerminal;
   const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
   const offline = usePhone(outOfReach);
-  const open = detail ? `${detail.key.device_id}|${detail.key.pane_id}` : null;
-  const answers = question !== null && question.agent === open && showsConversation ? question : null;
+  // The words being written to this agent and the question of its tray they answer (`답하기`), which the store keeps until they are taken.
+  const key = detail?.key ?? null;
+  const draft = usePhone((s) => (key ? s.replyDrafts[keyTag(key)] : undefined));
+  const answers = showsConversation ? (draft?.question ?? null) : null;
   const answerQuestion = (ask: AskLine | null) => {
-    setQuestion(ask && open ? { agent: open, id: ask.id, text: ask.text } : null);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-phone-reply]")?.focus());
+    if (key) setReplyDraft(key, { question: ask ? { id: ask.id, text: ask.text } : undefined });
+    foldOverBox();
+    // Within the press: a phone's browser raises the keyboard for nothing later.
+    document.querySelector<HTMLElement>("[data-phone-reply]")?.focus();
   };
-  // The reply bar, every tab's; over the conversation it takes the tray the conversation hands it, directly over its field.
-  const bar = (tray: ReactNode) => (
+  // The reply bar, every half's, in the one place: what the conversation stands over it goes into `tray`, a place before it, so the
+  // bar is never drawn anew under a cursor when the conversation comes or gives way to the terminal.
+  const [tray, setTray] = useState<HTMLElement | null>(null);
+  const bar = (
     <ReplyBar
-      text={text}
-      setText={setText}
+      text={draft?.text ?? ""}
+      setText={(text) => { if (key) setReplyDraft(key, { text }); }}
       answers={answers}
       onAnswers={answerQuestion}
-      // The computer took the reply: nobody pressed anything, so the cursor stays where it is.
-      onAnswered={() => setQuestion(null)}
       ended={gone || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       offline={offline}
       keys={onTerminal}
       ask={showsConversation ? (detail?.ask ?? null) : null}
       working={agent ? agentWorking(agent) : false}
-      onComposing={setComposing}
       onTerminal={() => setTab("terminal")}
-      tray={tray}
     />
   );
   const noteLine = note ? (
@@ -191,48 +186,20 @@ export function Detail({ onBack }: { onBack: () => void }) {
     return (
       <main key="viewer" className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
         <LookScreen look={viewing} rows={detail?.looks?.rows ?? []} back={back}>{noteLine}</LookScreen>
-        {bar(null)}
+        {bar}
       </main>
     );
   }
   return (
     <main key="detail" className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
-      <PageHead
-        back={{ label: t("mobile.list"), onClick: onBack, tag: "true" }}
-        lead={agent ? <AgentLead agent={agent} /> : null}
-        title={agent?.title ?? detail?.offList ?? ""}
-        line={agent ? <PlaceParts agent={agent} alone /> : null}
-        titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
-        action={finds && showsConversation ? <FindButton open={finding} onPress={() => setFinding(!finding)} /> : undefined}
-      >
-        {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
-        {(hasConversation || hasLooks) && detail ? (
-          // The third line, the width of the head: each segment drawn a control tall and pressed a touch target tall (mission-131).
-          <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="mt-sm">
-            <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-views="">
-              {hasConversation ? (
-                <TabsTrigger value="conversation" className={TAB} data-phone-view="conversation">
-                  {t("mobile.tab.conversation")}
-                </TabsTrigger>
-              ) : null}
-              <TabsTrigger value="terminal" className={TAB} data-phone-view="terminal">
-                {t("mobile.tab.terminal")}
-              </TabsTrigger>
-              {hasLooks ? (
-                <TabsTrigger value="looks" className={cn(TAB, "gap-xs")} data-phone-view="looks">
-                  {t("mobile.tab.looks")}
-                  {unseen > 0 ? (
-                    <span className="inline-flex h-(--size-badge-height) min-w-(--size-badge-height) items-center justify-center rounded-full bg-warning px-xs font-mono text-micro text-status-foreground" data-phone-looks-unseen={unseen}>
-                      {unseen}
-                    </span>
-                  ) : null}
-                </TabsTrigger>
-              ) : null}
-            </TabsList>
-          </Tabs>
-        ) : null}
-      </PageHead>
-      {agent && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
+      <DetailHead
+        agent={agent ?? null}
+        detail={detail}
+        tab={tab}
+        hasConversation={hasConversation}
+        onFind={finds && showsConversation ? () => setFinding(true) : null}
+        onBack={onBack}
+      />
       <ConnectionLine className="px-lg" />
       {noteLine}
       {finding && showsConversation ? <SessionFindBar onClose={() => setFinding(false)} /> : null}
@@ -246,54 +213,11 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
       ) : (
-        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || offline || sleep !== null} bar={bar} />
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={detail?.ask ?? null} disabled={gone || offline || sleep !== null} tray={tray} />
       )}
-      {showsConversation ? null : bar(null)}
+      <OverBox place={setTray} />
+      {bar}
     </main>
-  );
-}
-
-/**
- * The missions and pull requests this agent belongs to, one chip each after its project · branch, in the desktop pane header's
- * order (mission-131): the desktop's mission face (its mark, `!` for the operator's turn, `k/n`) and a pull request's state mark and
- * `#number`; the chip's name says the mission's title and a worker's step. A chip opens that page on its tab and closes the detail,
- * and the page's back opens this detail again (`goBack`). Nothing at all, not even its room, when the agent belongs to nothing.
- */
-function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
-  const { t } = useInterfaceTranslation();
-  const missions = usePhone((s) => s.missions);
-  const prs = usePhone((s) => s.prs?.items ?? null);
-  const notices = usePhone((s) => s.notices);
-  const links = useMemo(() => agentLinks(agentKey, missions, prs, notices), [agentKey, missions, prs, notices]);
-  if (links.missions.length === 0 && links.prs.length === 0) return null;
-  // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
-  const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
-  return (
-    <div className="flex min-w-0 flex-wrap gap-x-sm" data-phone-detail-links="true">
-      {links.missions.map(({ mission, node, turn }) => {
-        const { done, total } = progress(mission);
-        return (
-          <Button key={mission.id} variant="ghost" className={chip} data-phone-detail-mission={mission.id}
-            aria-label={[t("mobile.tab.missions"), mission.title, node?.title, `${done}/${total}`].filter(Boolean).join(" · ")} onClick={() => { openMission(mission.id); closeDetail(); }}>
-            <PhoneChip className={cn("font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-detail-mission-progress={`${done}/${total}`}>
-              <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
-            </PhoneChip>
-          </Button>
-        );
-      })}
-      {links.prs.map((pr) => {
-        const { icon: Icon, tone } = PR_LOOK[pr.state];
-        return (
-          <Button key={pr.key} variant="ghost" className={chip} data-phone-detail-pr={pr.key}
-            aria-label={`${pullLabel(pr)} ${pr.title}`} onClick={() => { openPrPage(pr.key); closeDetail(); }}>
-            <PhoneChip className="font-mono text-subtle-foreground">
-              <Icon aria-hidden="true" className={cn("size-(--size-pr-icon) shrink-0", tone)} />
-              {pullLabel(pr)}
-            </PhoneChip>
-          </Button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -304,27 +228,6 @@ function SessionFindBar({ onClose }: { onClose: () => void }) {
   useEffect(() => endFind, []);
   return <FindBar count={(term) => threadFindCount(find, () => true, term, t)} onStep={findInConversation} onClose={onClose} />;
 }
-
-/** Where the agent stands, under the head (Doop 02, 09, 10): the state's word in its mark's colour, the row's line and how long ago it changed. */
-function AgentStrip({ agent }: { agent: PhoneAgent }) {
-  const { t } = useInterfaceTranslation();
-  // The word that leads the row's line (`작업 중`, `자식 2개 기다림`) is the strip's word, so it is said once.
-  const parts = agent.line ? lineParts(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, agent.line) : null;
-  const line = parts ? [parts.text, parts.tail].filter(Boolean).join(" · ") || null : null;
-  // An agent asking the operator reads as their turn, not as the core's idle.
-  const word = parts?.lead ?? (agent.mark === "turn" ? t("agents.mark.turn") : statusText(t, agent.status_code));
-  // The children chip leads the strip, as it leads the desktop pane header's turn row.
-  return <StatusStrip lead={<DetailChildrenChip agent={agent} />} word={word} tone={STRIP_TONE[agent.mark] ?? "text-muted-foreground"} line={line} since={agentSince(agent)} />;
-}
-
-/** The strip's word takes the colour of the row's mark. */
-const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
-  going: "text-status-working",
-  waiting: "text-status-working",
-  turn: "text-warning",
-  look: "text-warning",
-  done: "text-success",
-};
 
 /**
  * What the detail shows in place of the terminal while the agent sleeps, in the
@@ -438,7 +341,7 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
     if (more) loadMore();
   });
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-scrollback={lines} onScroll={onScroll}>
+    <div ref={scroller} {...TALK} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-scrollback={lines} onScroll={onScroll}>
       {more ? <p className="pb-sm text-center text-body text-muted-foreground">{t("mobile.pullOlder")}</p> : null}
       {alternateScreen && !more ? (
         conversation ? (
@@ -463,6 +366,7 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
   );
 }
 
+const NOTHING_SAID: ThreadLine[] = [];
 const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions: {}, before: null };
 
 /**
@@ -472,9 +376,12 @@ const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions:
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, bar }: { /** Null while it is being read; the reply box stands from then, so its arrival takes no words or keyboard away. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, tray }: { /** Null while it is being read. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; /** The place over the reply bar where its tray stands (`OverBox`). */ tray: HTMLElement | null }) {
   const { t } = useInterfaceTranslation();
-  const conversation = read ?? NOT_READ;
+  // Under a copy this phone kept, nothing runs or waits that the computer has not said.
+  const copy = usePhone((s) => s.detail?.awaits === "copy");
+  const unfinished = usePhone((s) => s.detail?.unfinished === true);
+  const conversation = useMemo(() => (!read ? NOT_READ : copy ? drawnTalk(read) : read), [read, copy]);
   const { before } = conversation;
   // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
   // read before them, so a question or running work asked further up reads as not in it, and the line says the cap.
@@ -483,9 +390,15 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const older = before !== null && !capped;
   const groups = usePhone((s) => s.groups);
   const agents = useMemo(() => (groups ? listedAgents(groups) : []), [groups]);
-  const { lines, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
+  const { lines: recorded, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
   const running = usePhone((s) => s.detail?.running ?? null);
   const key = usePhone((s) => s.detail?.key ?? null);
+  // What was said here stands at the end until the record shows it; the page around a find's hit is not the end.
+  const place = key ? agentPlace(key) : null;
+  const sent = usePhone((s) => s.sent);
+  const connected = usePhone((s) => s.connected);
+  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map((one) => sentLine(one, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKept(id) : null, sends: one.files.length === 0, onBack: () => takeKept(id), unsure: isUnsure(one) }))))), [conversation.apart, sent, place, connected]);
+  const lines = useMemo(() => (said.length > 0 ? [...recorded, ...said] : recorded), [recorded, said]);
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
   const folds = usePhone((s) => s.sessionAskFolds);
@@ -493,7 +406,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const apart = conversation.apart === true;
   // Around a message a find brought nothing runs: what the agent does now stands at the session's end.
-  const working = agent && !apart ? agentWorking(agent) : false;
+  const working = agent && !apart && !copy ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
   // While it works, the owl's line is timed as the desktop's is: from the turn's one start. A Mac that predates the turn times
   // it as it did, from its command's start or the last word or change. An unknown running line draws no owl, since a command
@@ -505,7 +418,9 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const held = usePhone((s) => s.bots);
   const bots = useMemo(() => phoneBots(held), [held]);
   // What the tray reads, from the agent's own row: its counts, and its children named by their rows.
-  const row = useMemo<RunningRow | null>(() => (agent ? phoneRunningRow(agent) : null), [agent]);
+  const row = useMemo<RunningRow | null>(() => (agent && !copy ? phoneRunningRow(agent) : null), [agent, copy]);
+  const fresh = usePhone((s) => s.detail?.fresh);
+  const newWords = useMemo(() => firstNewLine(lines, conversation.updates, fresh), [lines, conversation, fresh]);
   const childRows = useMemo(() => new Map([...(agent?.children ?? []), ...(agent?.more_children ?? [])].map((child) => [child.pane_id, child])), [agent]);
   const views = useMemo(() => (looks ? outputTrayViews(lookOutputs(looks), (output) => {
     const look = looks.find((one) => one.id === output.id);
@@ -533,22 +448,24 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
     if (target) openDetail(target);
   }, [agents, key, keys]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background" data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
+    <div {...TALK} className={cn(TALK_SHARE, "flex flex-col bg-background")} data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
       {capped ? <p className="shrink-0 px-lg py-xs text-center text-body text-muted-foreground" data-phone-message-limit={MAX_MESSAGES}>{t("mobile.messageLimit", { limit: MAX_MESSAGES })}</p> : null}
       <ThreadView
         job={null}
         agent={agent?.agent_kind ?? null}
         running={footed}
+        unfinished={unfinished}
         workingSince={since}
         workingPhase={commandSince !== null ? "other" : null}
         row={row}
         childRows={childRows}
         face={PHONE_FACE}
+        trayFold={useOverBoxFold()}
         lines={lines}
         reading={read === null}
         bots={bots}
         composer={null}
-        inputBox={bar}
+        inputBox={(over) => (tray ? createPortal(over, tray) : null)}
         ask={ask && !apart ? <AskCard ask={ask} disabled={disabled} /> : null}
         found={found}
         onLatest={apart ? readLatest : undefined}
@@ -562,6 +479,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         } : undefined}
         views={views}
         turnViews={turnViews}
+        newWords={newWords}
         onReachTop={older ? loadOlder : undefined}
         olderLeft={older}
         scrollKey={key ? `phone:${key.device_id}|${key.pane_id}` : null}
@@ -604,6 +522,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
   // still shows what was sent.
   return (
     <AskCardView
+      size="phone"
       ask={ask}
       disabled={disabled}
       held={held}
@@ -626,18 +545,12 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, keys, ask, working, onTerminal }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void }) {
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
-  const [composing, setComposingHere] = useState(false);
-  const finding = useFindWriting();
-  const setComposing = (next: boolean) => {
-    setComposingHere(next);
-    onComposing(next);
-  };
   const pending = usePhone((s) => s.pendingInput);
   const stopWaits = usePhone((s) => s.stopWaits);
-  const error = usePhone((s) => s.inputError);
+  const failed = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
@@ -650,74 +563,80 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
   const queue = usePhone((s) => s.detail?.queue ?? null);
   // Words left in the terminal's input: the strip over the reply, as over the desktop's box; `터미널에서 고치기` opens the terminal.
   const leftover = usePhone((s) => s.detail?.leftover ?? null);
-  useEffect(
-    () =>
-      onReplyResult((ok) => {
-        if (!ok) return;
-        setText("");
-        onAnswered();
-      }),
-    [],
-  );
+  // The words go after what is written, unsent; a reply to the terminal is typed.
+  const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => (agentKey ? usePhone.getState().replyDrafts[keyTag(agentKey)]?.text ?? "" : ""), setText);
   const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
-  const blocked = disabled || pending !== null;
-  const shown = tooLong ? inputFailure("too_long", lines) : error;
+  // Words for the conversation wait their turn there themselves (`sendMessage`); a reply typed over the terminal waits in the field.
+  const sent = usePhone((s) => s.sent);
+  const place = agentKey ? agentPlace(agentKey) : null;
+  const waits = useMemo(() => drawnSent(sent, place, true), [sent, place]);
+  // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
+  const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
+  const full = usePhone((s) => !typed && place !== null && sentFull(s, place));
+  // Words said in the conversation wait for the link on this phone (`later.ts`); files, and a reply about a View or to the terminal, do not.
+  const keeps = !typed && !about;
+  const blocked = ended || (offline && (!keeps || files.length > 0)) || (typed ? pending !== null : full);
+  // Why words that were sent came back stands with them, whichever screen was open when they did.
+  const unsent = usePhone((s) => (s.detail ? s.replyDrafts[keyTag(s.detail.key)]?.unsent : undefined));
+  const shown = tooLong ? inputFailure("too_long", lines) : full && text.trim() ? inputFailure("kept_full") : (failed ?? (unsent && standsWithBox(unsent, text, files) ? inputFailure(unsent, lines) : null));
   // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);
+  const fold = useOverBoxFold();
   return (
-    <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-xs">
-      {ask && composing ? <div className="-mx-lg -mt-xs mb-xs"><AskStrip ask={ask} /></div> : null}
+    <BoxFoot className={keys ? "pt-xs" : undefined}>
       {keys ? <QuickKeys disabled={disabled} /> : null}
-      <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
-        {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
+      <div className={cn("pb-md", keys && "mt-sm")}>
+        <PhoneQueueGroup queue={queue} sent={waits} working={working} disabled={disabled} fold={fold} />
         {leftover ? (
           <div className="mb-xs">
-            <LeftoverStrip leftover={leftover} touch disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
+            <LeftoverStrip leftover={leftover} touch fold={fold} disabled={disabled || pending !== null} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
           </div>
         ) : null}
         {answers ? <div className="pb-sm"><AnswerBand line={answers.text} size="phone" onRemove={() => onAnswers(null)} /></div> : null}
         {takesFiles ? (
           <>
-            <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
+            <ComposerFiles files={files} onRemove={takeOff} onRetry={retryFile} />
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {/* The conversation's tray stands directly over the field while reading, and steps aside while the keyboard is up, for this field or the find's, so the conversation stays readable. */}
-        {composing || finding ? null : tray}
         <div className="relative min-w-0">
-        <Composer
+        {dictation?.session ? <DictationBox dictation={dictation} /> : <Composer
           value={text}
-          onChange={setText}
-          onSubmit={() => sendReply(reply)}
+          onChange={(value) => {
+            dictation?.typed();
+            setText(value);
+          }}
+          onSubmit={() => (typed ? sendReply(reply) : sendMessage(reply))}
           lines={lines}
           placeholder={
             answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={ended}
           away={offline}
-          over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} onFocus={() => setComposing(true)} onBlur={() => setComposing(false)} /> } : undefined}
-          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
+          keeps={keeps}
+          over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} /> } : undefined}
+          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => pickInto(REPLY_BAR)} /> : undefined}
+          trail={dictation && !ended ? <DictateButton dictation={dictation} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
+            onFocus: dictation?.warm,
             "aria-label": t("mobile.reply"),
             "aria-invalid": tooLong || undefined,
             "data-phone-reply": "true",
-            onFocus: () => setComposing(true),
-            onBlur: () => setComposing(false),
           }}
           send={{ "data-phone-send": "true" }}
           onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
           stopping={stopWaits || pending?.kind === "interrupt"}
-        />
+        />}
         </div>
       </div>
       {shown ? (
         <p role="alert" className="-mt-sm break-keep pb-md text-body text-destructive" data-phone-input-error="true">
           {noticeText(t, shown)}
         </p>
-      ) : null}
-    </footer>
+      ) : <DictationLine dictation={dictation} className="-mt-sm pb-md" />}
+    </BoxFoot>
   );
 }

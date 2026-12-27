@@ -19,6 +19,39 @@ packages = []
 aliases = ["agy", "antigravity-cli", "antigravity_cli"]
 home = "~/.gemini/config"
 hooks = "agy"
+# The reasoning efforts it takes, in its own order.
+efforts = ["low", "medium", "high", "xhigh", "max"]
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md).
+[launch]
+# 1.4.0; `agy models`, which Hide AI's agy backend reads too, lists them.
+model = ["--model", "{}"]
+# No effort: the CLI's own way to take one at a start is not declared yet
+# (read 2026-10-18).
+effort = []
+# Read from its `--help` on 2026-11-01 (1.4.12), which accepts it twice, as a
+# shell alias of the program may give it.
+full_access = [["--dangerously-skip-permissions"]]
+# agy takes the prompt of an interactive session only through this option, a
+# bare argument being refused.
+prompt = ["-i", "--prompt-interactive"]
+# 1.4.0 forks only through its `/fork` command, typed once the resumed
+# conversation is up (`hide-core/src/fork/antigravity.rs`).
+fork = ["--conversation", "{session}"]
+# 1.4.9 (measured 2026-10-29).
+quit = { key = "ctrl+c", again = "press ctrl+c again to exit" }
+# It reports its conversation only once its first prompt is sent (PRD
+# antigravity-first-class D-10).
+sleeps_without_session = true
+# 1.3.6 reports its conversation from `PreInvocation`, which runs only once the
+# next prompt is sent, so a resumed pane waits for the operator too.
+resume_reports_session = false
+brief_after_session = false
+turn_takes_brief = false
+# Its session file records typed input as the person's message.
+prompt_hook_records = false
+one_paste = "every"
 
 [resume]
 session = ["--conversation", "{session}"]
@@ -157,7 +190,6 @@ permission = { allow = ["enter"], deny = ["down", "down", "down", "enter"] }
 [switch]
 model = "/model {model}"
 effort = "/effort {effort}"
-efforts = ["low", "medium", "high", "xhigh", "max"]
 
 # Esc cancels the turn under way, as its working line says (`esc to cancel`).
 [interrupt]
@@ -172,6 +204,14 @@ keys = ["esc"]
 # that a restart stopped every task begin a process
 # (`hide-session/src/turns/wake.rs`, `antigravity`).
 [session]
+jsonl = true
+turns = true
+# Its transcript carries no result of a call.
+tool_failures = false
+native_proof = true
+# agy's hooks report the conversation id, whose transcript the reader finds by it.
+proof_reference = "id"
+reports_path = false
 wake_devices = true
 background_ends = true
 
@@ -179,3 +219,4 @@ background_ends = true
 # copy's follow-up).
 [sign_in]
 run = "agy"
+checked = true

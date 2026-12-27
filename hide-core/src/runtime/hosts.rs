@@ -1709,23 +1709,6 @@ impl Runtime {
                 kind: facts.kind,
             }
         };
-        let task_context = self
-            .snapshot
-            .navigator
-            .workspaces
-            .iter()
-            .filter(|workspace| workspace.device_id == context.device_id)
-            .flat_map(|workspace| &workspace.checkouts)
-            .find(|checkout| checkout.path == context.checkout_path)
-            .and_then(|checkout| checkout.purpose.as_ref())
-            .filter(|purpose| {
-                matches!(
-                    purpose.origin,
-                    crate::model::CheckoutPurposeOrigin::Token
-                        | crate::model::CheckoutPurposeOrigin::BranchDescription
-                )
-            })
-            .map(|purpose| hide_memory::hook::prefix(&purpose.text, 1024).to_owned());
         // The engine numbers panes per machine, so the hook's bare id is a
         // pane of its own device, as a delivery caller's is.
         let briefs = self.briefs_in(&crate::address::named_pane_id(
@@ -1736,7 +1719,6 @@ impl Runtime {
         Ok(crate::memory_hook::Scope {
             store: self.memory_database_path(),
             project,
-            task_context,
             briefs,
             owner: None,
         })

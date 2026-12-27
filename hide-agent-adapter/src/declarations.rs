@@ -13,6 +13,20 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
+/// What Hide does not do with Hermes yet: it starts none, so it draws none.
+const HERMES_UNSTARTED: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hide reads Hermes Agent's conversations and has a plugin for it, and starts none yet.",
+    evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
+    would_change: "Hermes's start and scenes are built and proven on the real agent.",
+};
+
+/// Hermes keeps the effort of a subagent's run and none of the session's own.
+const HERMES_NO_EFFORT: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hermes writes the effort a session runs at into no record of it; only a subagent's row names one.",
+    evidence: "hide-session/tests/fixtures/thread/reply/hermes-1.1.1/state.sql",
+    would_change: "A Hermes session or message row names the effort it ran at.",
+};
+
 /// What Cursor's chat store keeps of a step besides an answer's text: its
 /// kind alone, so its thread holds the requests and the answers.
 /// Grok's update records name the model a prompt is sent to and no effort;
@@ -44,26 +58,27 @@ const CURSOR_STEP_KIND_ONLY: CapabilityAbsence = CapabilityAbsence {
     would_change: "Cursor records a tool step's call and result in its chat store, or a pinned Cursor build writes them elsewhere.",
 };
 
-/// A retired agent is never rung, so it has no screen to declare.
-const RETIRED_SCENES: scene::SceneDeclaration = {
-    const GONE: Capability<scene::SceneCase> = Support::Unsupported(RETIRED_CONTEXT_ABSENCE);
+/// An agent Hide never rings has no screen to declare, for the one reason
+/// `absence` gives.
+const fn no_scenes(absence: CapabilityAbsence) -> scene::SceneDeclaration {
+    let none: Capability<scene::SceneCase> = Support::Unsupported(absence);
     scene::SceneDeclaration {
-        rest: GONE,
-        rest_draft: GONE,
-        working: GONE,
-        interrupted: GONE,
-        session_picker: GONE,
-        model_picker: GONE,
-        popup: GONE,
-        tool_approval: GONE,
-        question: GONE,
-        plan_approval: GONE,
-        trust_dialog: GONE,
-        hooks_review: GONE,
-        first_run: GONE,
-        update_notice: GONE,
+        rest: none,
+        rest_draft: none,
+        working: none,
+        interrupted: none,
+        session_picker: none,
+        model_picker: none,
+        popup: none,
+        tool_approval: none,
+        question: none,
+        plan_approval: none,
+        trust_dialog: none,
+        hooks_review: none,
+        first_run: none,
+        update_notice: none,
     }
-};
+}
 
 use usage::{
     AbsenceKind, Attribution, AttributionFrom, CostBasis, LimitDeclaration, LimitSource, ModelFrom,
@@ -258,6 +273,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://code.claude.com/docs/en/settings-reference",
         },
         id: defs::CLAUDE_CODE.id,
+        definition: &defs::CLAUDE_CODE,
         label: defs::CLAUDE_CODE.name,
         picker_label: "Claude",
         sidebar_label: Some("Claude"),
@@ -281,18 +297,16 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::ClaudeCode),
         subagent_counts: Some(HookDialect::ClaudeCode),
         memory: Support::Supported(ContextRoute::NativeHook(HookDialect::ClaudeCode)),
-        bell: true,
-        scenes: scene_declarations::CLAUDE_CODE,
-        bell_names_inbox: false,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: false,
+            echoes_glyph: true,
             chrome: &['⏺', '⎿'],
         }),
+        scenes: scene_declarations::CLAUDE_CODE,
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Claude),
-        sleep: Some(LaunchDialect::Claude),
-        fork: Some(LaunchDialect::Claude),
-        resume: Some(LaunchDialect::Claude),
         conversation: Some(SessionFormat::Claude),
         titles: Support::Supported(SessionFormat::Claude),
         thread: Support::Supported(ThreadReading {
@@ -318,6 +332,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Breaks,
             }),
             unmarked_suggestion: false,
+            pickers_measured: true,
         }),
         // Claude Code's messaging socket is not a rung: Claude Code holds a
         // message for a session that bypasses permission prompts unless its
@@ -328,8 +343,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Claude),
-        find: Some(FindDialect::ClaudeTranscript),
+        start: Some(defs::CLAUDE_CODE.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::ClaudeUsage),
@@ -366,6 +380,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/core/config.schema.json",
         },
         id: defs::CODEX.id,
+        definition: &defs::CODEX,
         label: defs::CODEX.name,
         picker_label: "Codex",
         sidebar_label: Some("Codex"),
@@ -389,18 +404,16 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::Codex),
         subagent_counts: Some(HookDialect::Codex),
         memory: Support::Supported(ContextRoute::NativeHook(HookDialect::Codex)),
-        bell: true,
-        scenes: scene_declarations::CODEX,
-        bell_names_inbox: true,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: true,
+            echoes_glyph: true,
             chrome: &['•', '└', '├', '│'],
         }),
+        scenes: scene_declarations::CODEX,
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Codex),
-        sleep: Some(LaunchDialect::Codex),
-        fork: Some(LaunchDialect::Codex),
-        resume: Some(LaunchDialect::Codex),
         conversation: Some(SessionFormat::Codex),
         titles: Support::Supported(SessionFormat::Codex),
         thread: Support::Supported(ThreadReading {
@@ -420,13 +433,13 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Codex shows a paste as its text.
             pasted: None,
             unmarked_suggestion: false,
+            pickers_measured: true,
         }),
         input: &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Codex),
-        find: Some(FindDialect::CodexTranscript),
+        start: Some(defs::CODEX.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::CodexUsage),
@@ -462,6 +475,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://docs.x.ai/build/settings/reference.md",
         },
         id: defs::GROK.id,
+        definition: &defs::GROK,
         label: defs::GROK.name,
         picker_label: "Grok",
         sidebar_label: None,
@@ -489,18 +503,16 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::Grok),
         subagent_counts: Some(HookDialect::Grok),
         memory: Support::Unsupported(GROK_CONTEXT_ABSENCE),
-        bell: true,
-        scenes: scene_declarations::GROK,
-        bell_names_inbox: true,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: true,
+            echoes_glyph: true,
             chrome: &['◆', '◈', '┃'],
         }),
+        scenes: scene_declarations::GROK,
         turn_end_letters: Some(HookDialect::Grok),
         tool_letters: Some(HookDialect::Grok),
         session: Some(SessionFormat::Grok),
-        sleep: Some(LaunchDialect::Grok),
-        fork: Some(LaunchDialect::Grok),
-        resume: Some(LaunchDialect::Grok),
         conversation: Some(SessionFormat::Grok),
         titles: Support::Supported(SessionFormat::Grok),
         thread: Support::Supported(ThreadReading {
@@ -534,6 +546,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            pickers_measured: false,
         }),
         // Grok 1.0.70 holds `-- <prompt>` through its folder trust question,
         // and 1.0.52 shows none (measured 2026-11-02).
@@ -541,8 +554,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Grok),
-        find: None,
+        start: Some(defs::GROK.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -586,6 +598,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://unpkg.com/@earendil-works/pi-coding-agent@1.0.4/docs/models.md",
         },
         id: defs::PI.id,
+        definition: &defs::PI,
         label: defs::PI.name,
         picker_label: "Pi",
         sidebar_label: None,
@@ -610,20 +623,21 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // Pi runs no subagents.
         subagent_counts: None,
         memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Pi)),
-        // Pi's previous-session picker reads `done` and a bell's Enter there
-        // resumes another session; its trust dialog reads `idle` and Enter
-        // picks the highlighted item (measured 2026-10-07). Letters reach it on
-        // its next prompt instead.
-        bell: false,
+        // Rung at rest, once the screen read right before the bell shows its
+        // empty prompt: its pickers, questions and dialogs stand in the
+        // composer's place and read as text there, and a panel an extension
+        // draws over the screen is reported as waiting for the person
+        // (`docs/agent-hooks/pi-omp.md`).
+        bell: Some(Bell {
+            covered_unseen: true,
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &[],
+        }),
         scenes: scene_declarations::PI,
-        bell_names_inbox: false,
-        bell_echo: None,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Pi),
         session: Some(SessionFormat::Pi),
-        sleep: Some(LaunchDialect::Pi),
-        fork: Some(LaunchDialect::Pi),
-        resume: Some(LaunchDialect::Pi),
         conversation: Some(SessionFormat::Pi),
         titles: Support::Supported(SessionFormat::Pi),
         thread: Support::Supported(ThreadReading {
@@ -632,7 +646,10 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         }),
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
-            marker: &[],
+            // Pi draws no glyph of its own; a program built on it, which runs
+            // in its place, may draw `❯`
+            // (`tests/fixtures/composer/omo-5.1.193-0-empty.ansi`).
+            marker: &["❯", ""],
             under: None,
             empty: &[],
             // (`tests/fixtures/composer/pi-3-pasted.ansi`)
@@ -641,13 +658,13 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            pickers_measured: true,
         }),
         // Pi 1.0.4 holds `-- <prompt>` through its folder trust question,
         // but reads one that starts with `@` as a file and exits when there
         // is none, `--` or not (measured 2026-11-02), so its brief is typed.
         input: TYPED_ONLY,
-        start: Some(LaunchDialect::Pi),
-        find: None,
+        start: Some(defs::PI.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -696,6 +713,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/coding-agent/src/main.ts",
         },
         id: defs::OMP.id,
+        definition: &defs::OMP,
         label: defs::OMP.name,
         picker_label: "omp",
         sidebar_label: None,
@@ -719,19 +737,18 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         guard: Some(HookDialect::Omp),
         subagent_counts: Some(HookDialect::Omp),
         memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Omp)),
-        // omp's previous-session picker reads `done` and a bell's Enter there
-        // resumes another session (measured 2026-10-07). Letters reach it on
-        // its next prompt instead.
-        bell: false,
+        // Rung at rest as Pi is: its pickers and dialogs replace the composer,
+        // so no composer is read there (`docs/agent-hooks/pi-omp.md`).
+        bell: Some(Bell {
+            covered_unseen: true,
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &[],
+        }),
         scenes: scene_declarations::OMP,
-        bell_names_inbox: false,
-        bell_echo: None,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Omp),
         session: Some(SessionFormat::Omp),
-        sleep: Some(LaunchDialect::Omp),
-        fork: Some(LaunchDialect::Omp),
-        resume: Some(LaunchDialect::Omp),
         conversation: Some(SessionFormat::Omp),
         titles: Support::Supported(SessionFormat::Omp),
         thread: Support::Supported(ThreadReading {
@@ -757,6 +774,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Its prediction above has no pen of its own, so who wrote what
             // it holds cannot be told.
             unmarked_suggestion: true,
+            pickers_measured: true,
         }),
         // omp 18.7.0 holds `-- <prompt>` through its first-run setup and its
         // update notice (measured 2026-11-02).
@@ -764,8 +782,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Omp),
-        find: None,
+        start: Some(defs::OMP.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -812,6 +829,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             reason: "The API-key environment has not been proven.",
         },
         id: defs::ANTIGRAVITY.id,
+        definition: &defs::ANTIGRAVITY,
         label: defs::ANTIGRAVITY.name,
         picker_label: "Antigravity",
         sidebar_label: Some("Antigravity"),
@@ -849,18 +867,16 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // letters reach it on a later model call of the turn, which its
         // `PreInvocation` hook runs before and Hide answers with the letters
         // due as an injected system message (`tool_letters`).
-        bell: true,
-        scenes: scene_declarations::ANTIGRAVITY,
-        bell_names_inbox: false,
-        bell_echo: Some(BellEcho {
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: false,
+            echoes_glyph: true,
             chrome: &['●', '⎿', '┃'],
         }),
+        scenes: scene_declarations::ANTIGRAVITY,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Antigravity),
         session: Some(SessionFormat::Antigravity),
-        sleep: Some(LaunchDialect::Antigravity),
-        fork: Some(LaunchDialect::Antigravity),
-        resume: Some(LaunchDialect::Antigravity),
         conversation: Some(SessionFormat::Antigravity),
         titles: Support::Supported(SessionFormat::Antigravity),
         thread: Support::Supported(ThreadReading {
@@ -891,6 +907,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            pickers_measured: false,
         }),
         // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
         // folder trust question instead of holding it, so the conversation
@@ -903,8 +920,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // loopback port that takes a message, but only with a token set by
         // a hidden start flag and a port read from its log: not declared.
         input: TYPED_ONLY,
-        start: Some(LaunchDialect::Antigravity),
-        find: None,
+        start: Some(defs::ANTIGRAVITY.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::AntigravityUsage),
@@ -939,6 +955,87 @@ pub const ADAPTERS: &[AgentAdapter] = &[
     },
 ];
 
+/// Hermes Agent, whose conversations Hide reads and whose plugin it has, and
+/// which it does not start yet. The row
+/// stays out of `ADAPTERS`, so no listing, picker or setting names it until
+/// Hide can start it; the change that gives it its start moves it there, in
+/// the place its `AgentId` has.
+pub(super) const HERMES: AgentAdapter = {
+    const NO_LIMITS: Support<LimitSource> = absent(
+        AbsenceKind::NoSuchData,
+        "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+        "The agent exposes its own subscription limits.",
+    );
+    AgentAdapter {
+        key: AgentId::Hermes,
+        fake_home: journey::FakeHome::Exception {
+            auto_update: None,
+            reason: "The agent journey does not run Hermes yet.",
+        },
+        id: defs::HERMES.id,
+        definition: &defs::HERMES,
+        label: defs::HERMES.name,
+        picker_label: "Hermes",
+        sidebar_label: None,
+        aliases: defs::HERMES.aliases,
+        executables: defs::HERMES.executables,
+        minimum: None,
+        skill_location: SkillLocation::Hermes,
+        skill_also_reads: &[],
+        hook: HookInstall::Plugin(PluginDialect::Hermes),
+        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
+        engine_kind: "hermes",
+        ai: Support::Unsupported(HERMES_UNSTARTED),
+        default_on: false,
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::Hermes,
+            context: true,
+        }),
+        guard: Some(HookDialect::Hermes),
+        subagent_counts: Some(HookDialect::Hermes),
+        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
+        // Its menus are not measured yet, so its letters come with its next
+        // prompt or tool result.
+        bell: None,
+        scenes: no_scenes(HERMES_UNSTARTED),
+        turn_end_letters: None,
+        tool_letters: Some(HookDialect::Hermes),
+        session: Some(SessionFormat::Hermes),
+        conversation: Some(SessionFormat::Hermes),
+        titles: Support::Supported(SessionFormat::Hermes),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::Hermes,
+            absent: &[(ThreadPart::Effort, HERMES_NO_EFFORT)],
+        }),
+        composer: Support::Unsupported(HERMES_UNSTARTED),
+        input: TYPED_ONLY,
+        start: None,
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: NO_LIMITS,
+                weekly: NO_LIMITS,
+                scoped: NO_LIMITS,
+                monthly: NO_LIMITS,
+            },
+            tokens: Support::Supported(TokenSource::HermesHook),
+            cost: absent(
+                AbsenceKind::NoSuchData,
+                "Hermes's hook gives no cost, and the price table lists models by one provider an agent, while Hermes goes through any, most often a router.",
+                "Hermes gives a call's price with its hook, or the price table knows the routers and a call is priced by the provider it names.",
+            ),
+            models: Support::Supported(ModelFrom::UsageRecord),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",
+        install_url: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
+        updates: &[],
+        logo_id: "hermes",
+    }
+};
+
 /// Historical descriptor retained for stored Cursor conversations and retirement only.
 /// Active support and installation always iterate `ADAPTERS`.
 pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
@@ -948,6 +1045,7 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
         reason: "The API-key environment and auto-update policy have not been proven.",
     },
     id: defs::CURSOR.id,
+    definition: &defs::CURSOR,
     label: defs::CURSOR.name,
     picker_label: "Cursor",
     sidebar_label: None,
@@ -965,16 +1063,11 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     guard: None,
     subagent_counts: None,
     memory: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
-    bell: false,
-    scenes: RETIRED_SCENES,
-    bell_names_inbox: false,
-    bell_echo: None,
+    bell: None,
+    scenes: no_scenes(RETIRED_CONTEXT_ABSENCE),
     turn_end_letters: None,
     tool_letters: None,
     session: Some(SessionFormat::Cursor),
-    sleep: None,
-    fork: None,
-    resume: None,
     conversation: Some(SessionFormat::Cursor),
     titles: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     thread: Support::Supported(ThreadReading {
@@ -990,7 +1083,6 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     composer: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     input: TYPED_ONLY,
     start: None,
-    find: None,
     usage: UsageDeclaration {
         limits: LimitDeclaration {
             five_hour: absent(

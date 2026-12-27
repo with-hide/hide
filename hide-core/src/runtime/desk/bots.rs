@@ -716,7 +716,6 @@ impl Runtime {
         Some(crate::memory_hook::Scope {
             store: self.memory_database_path(),
             project,
-            task_context: None,
             briefs: Vec::new(),
             owner: Some(bot),
         })

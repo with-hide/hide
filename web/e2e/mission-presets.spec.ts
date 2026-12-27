@@ -110,28 +110,24 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
 
     const tidy = map.locator('[data-dependency-node="tidy"]');
     const model = await tidy.locator("[data-node-model]").textContent();
-    // The phone reads the same presets, gate, result lines and verdicts from its frame, drawn by the desktop's card (B10).
+    // The phone reads the same presets, gate, result lines and verdicts from its frame, in the desktop's words (B10).
     const paired = await pairPhone(browser, daemon, relay);
     phoneContext = paired.context;
     const phone = paired.phone;
     await phone.locator('[data-phone-tab="missions"]').tap();
     await phone.locator("[data-phone-mission]").tap();
-    // The deploy step's gate asks, so the page opens on its list; the cards are behind the head's map button.
-    await phone.locator('[data-phone-mission-map-toggle="steps"]').tap();
-    const phoneCard = (key: string) => phone.locator(`[data-mission-node="${key}"]`);
-    const named = (key: string, words: RegExp) => expect(phoneCard(key)).toHaveAttribute("aria-label", words);
+    const phoneStep = (key: string) => phone.locator(`[data-phone-step="${key}"]`);
+    const named = (key: string, words: RegExp) => expect(phoneStep(key)).toHaveAttribute("aria-label", words);
     // A finished step's time is its stamps' on both screens.
     const took = (await map.locator('[data-mission-node="check"] [data-node-took="total"]').textContent())!.replace(/^· /, "");
-    await named("cause", /재시도 때 잠금이 먼저 풀림$/);
-    await expect(phoneCard("check")).toHaveAttribute("data-node-failed", "true");
-    await expect(phoneCard("check").locator("[data-node-state]")).toHaveText("failed");
-    await named("check", new RegExp(`${took} · .*Failed 5/7$`));
+    await named("cause", /재시도 때 잠금이 먼저 풀림/);
+    await expect(phoneStep("check").locator("[data-phone-step-line]")).toHaveText(/^Failed 5\/7/);
+    await named("check", new RegExp(`Failed 5/7.* · ${took}`));
     // The planned worker's model as the desktop names it, marked planned, the Conductor's two steps not started, its preset, and the reviewer not bound yet.
-    const phoneTidy = phoneCard("tidy");
+    const phoneTidy = phoneStep("tidy");
     await named("tidy", new RegExp(`${model} .* · 2 planned steps · .*General · Code review .* review to start$`));
-    await expect(phoneCard("ship").locator("[data-node-state]")).toHaveText("Needs you");
+    await expect(phoneStep("ship").locator("[data-phone-step-line]")).toHaveText("whether to deploy · Needs you");
     await named("ship", /Deploy · .*whether to deploy/);
-    await expect(phoneCard("wait").locator("[data-node-worker-mark]")).toHaveCount(0);
     await named("wait", /if #77 merges/);
     await screenshot(phone, "mission-presets-asking-phone");
     // A worker at the step with its own plan: the bar is its steps' with the one being worked named, and a tap opens its conversation.

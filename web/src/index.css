@@ -22,7 +22,8 @@
     @slot;
   }
 }
-@custom-variant focus-visible (&:focus-visible, &[data-gallery-state~="focus"]);
+/* Focus a finger's close gave back draws no ring (`data-focus-quiet`, `components/ui/layer.ts`). */
+@custom-variant focus-visible (&:focus-visible:not(:where([data-focus-quiet])), &[data-gallery-state~="focus"]);
 
 /* A finger on a control (`components/ui/press.ts`): never a mouse's own press, which its hover already answers. */
 @custom-variant press {
@@ -157,6 +158,16 @@
   }
 }
 
+/* `확인할 것` unfolding over a bot's box on the phone, from its one line up to its height, the talk giving way with it. */
+@theme inline {
+  --animate-checks-unfold: checks-unfold calc(var(--motion-press-fade) * 1s) var(--ease-glide) 1;
+}
+@keyframes checks-unfold {
+  from {
+    max-height: 0;
+  }
+}
+
 /*
  * The small ask window's card opening from where Hide's face stood beside the pointer, its top left corner
  * (`FACE_OFFSET` in `desktop/static/pick.js`), each time it stops being folded.
@@ -217,6 +228,10 @@
 .sheet-rise[data-pulled="held"] {
   -webkit-user-select: none;
   user-select: none;
+}
+/* The iPhone draws the cursor itself, where the field last stood still. */
+.sheet-rise[data-pulled="held"] :is(input, textarea) {
+  caret-color: transparent;
 }
 .sheet-dim[data-pulled] {
   opacity: var(--sheet-dim);

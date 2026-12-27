@@ -128,8 +128,8 @@ it("ends the head with where results go and one line of the options this mission
     expect(line.querySelectorAll("[data-mission-head-option-dot]")).toHaveLength(2);
     // Its accessible name says what changed, since the dot is only drawn.
     expect(line.getAttribute("aria-label")).toBe("This mission's options · Through the merge · Worktree cleanup · Thorough · 4 at once · changed for this mission: Through the merge, Thorough");
-    // Nothing in the head changes it; its one control is the mission's ⋯ menu.
-    expect([...line.closest("[data-mission-summary]")!.querySelectorAll<HTMLElement>("button, [role=button], select, input")].map((control) => control.dataset.missionMore)).toEqual(["mission-1"]);
+    // Nothing in the head changes it; its controls are the stop of the mission and its ⋯ menu.
+    expect([...line.closest("[data-mission-summary]")!.querySelectorAll<HTMLElement>("button, [role=button], select, input")].map((control) => control.dataset.missionHaltStop ?? control.dataset.missionMore)).toEqual(["mission-1", "mission-1"]);
   } finally { await changed.unmount(); }
   // A scope `pr` mission from before verification strength opens with who merges and names no strength; one with no code node names no destination.
   const before = await mount({ items: [mission({ nodes: [node("a", { kind: "general", preset: "research", delivery: null })], destination: "main" })] });

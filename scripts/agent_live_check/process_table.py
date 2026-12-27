@@ -1,15 +1,17 @@
 """Process identities and RSS, without subprocesses or inspecting argv.
 
-Darwin layouts follow sys/proc_info.h in the installed SDK. Linux uses proc(5).
+Darwin layouts follow sys/sysctl.h and sys/proc_info.h in the installed SDK.
+Linux uses proc(5).
 """
 
 import ctypes
 import errno
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import os
 from pathlib import Path
+import struct
 import sys
 
 MAX_SYSTEM_PROCESSES = 65_536
@@ -23,16 +25,26 @@ class ProcessTable(dict):
         super().__init__()
         self.unavailable = []
         self.vanished = []
-        self.foreign_uid_pids = set()
-        # Live members of a sampled group left out of the table because they
-        # run a set-user-ID program: not measured, still ours to end.
-        self.unmeasured = set()
 
 
 class ProcessState(Enum):
+    """What a pid is to the caller who saw one of its own start under it."""
+
     LIVE = "live"
-    VANISHED = "vanished"
+    # Ours, running as another user: it became a set-user-ID program (ps, top).
+    OTHER_USER = "other_user"
     ZOMBIE = "zombie"
+    VANISHED = "vanished"
+    # Ours ended, and the pid is somebody else's now.
+    REPLACED = "replaced"
+
+    @property
+    def running(self):
+        return self in (ProcessState.LIVE, ProcessState.OTHER_USER)
+
+    @property
+    def ours(self):
+        return self.running or self is ProcessState.ZOMBIE
 
 
 def require_complete(table):
@@ -100,24 +112,6 @@ class Process:
     name: str = ""
 
 
-class BsdInfo(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_uint32) for name in (
-        "flags", "status", "xstatus", "pid", "ppid", "uid", "gid",
-        "ruid", "rgid", "svuid", "svgid", "reserved")]
-    _fields_ += [("comm", ctypes.c_char * 16), ("name", ctypes.c_char * 32)]
-    _fields_ += [(name, ctypes.c_uint32) for name in (
-        "nfiles", "pgid", "jobc", "tdev", "tpgid")]
-    _fields_ += [("nice", ctypes.c_int32), ("sec", ctypes.c_uint64),
-                ("usec", ctypes.c_uint64)]
-
-
-class ShortBsdInfo(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_uint32) for name in ("pid", "ppid", "pgid", "status")]
-    _fields_ += [("comm", ctypes.c_char * 16)]
-    _fields_ += [(name, ctypes.c_uint32) for name in (
-        "flags", "uid", "gid", "ruid", "rgid", "svuid", "svgid", "reserved")]
-
-
 class TaskInfo(ctypes.Structure):
     _fields_ = [(name, ctypes.c_uint64) for name in (
         "virtual", "resident", "total_user", "total_system", "threads_user",
@@ -125,110 +119,75 @@ class TaskInfo(ctypes.Structure):
     _fields_ += [("counts", ctypes.c_int32 * 12)]
 
 
+KERN_PROC_ALL, KERN_PROC_PID, KERN_PROC_PGRP = 0, 1, 2
+KINFO_PROC_BYTES = 648  # sizeof(struct kinfo_proc) on 64-bit macOS.
+
+
+def darwin_processes(selector, argument=0) -> dict[int, Process]:
+    """The kernel's process table (`sysctl` KERN_PROC), each RSS still unread.
+
+    It lists every process whoever runs it, from its start until it is reaped,
+    where proc_pidinfo refuses a process that runs as another user: one of ours
+    that became a set-user-ID program reads as unknown there. Offsets are
+    sys/sysctl.h's, as in `hide_platform::process` (`mac::listed`).
+    """
+    library = ctypes.CDLL(None, use_errno=True)
+    library.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                               ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    mib = (ctypes.c_int * 4)(1, 14, selector, argument)  # CTL_KERN, KERN_PROC.
+    size = ctypes.c_size_t(KINFO_PROC_BYTES)
+    if selector != KERN_PROC_PID:
+        # The kernel answers how much the table takes now; the room past it is
+        # for what starts before the read, which a table past it refuses.
+        if library.sysctl(mib, 4, None, ctypes.byref(size), None, 0):
+            raise RuntimeError("process_table_unavailable_or_over_budget")
+        size.value += size.value // 2 + 64 * KINFO_PROC_BYTES
+    if size.value > MAX_SYSTEM_PROCESSES * KINFO_PROC_BYTES:
+        raise RuntimeError("process_table_unavailable_or_over_budget")
+    buffer = ctypes.create_string_buffer(size.value)
+    if library.sysctl(mib, 4, buffer, ctypes.byref(size), None, 0) or size.value % KINFO_PROC_BYTES:
+        raise RuntimeError("process_table_unavailable_or_over_budget")
+    result = {}
+    for offset in range(0, size.value, KINFO_PROC_BYTES):
+        def field(form, at):
+            return struct.unpack_from(form, buffer, offset + at)[0]
+        flags, pid = field("i", 32), field("i", 40)
+        result[pid] = Process(
+            pid, parent=field("i", 560), group=field("i", 564),
+            birth=field("q", 0) * 1_000_000 + field("i", 8), rss=-1, zombie=field("b", 36) == 5,
+            uid=field("I", 420), traced=bool(flags & 0x800), pointer_width=8 if flags & 0x4 else 4,
+            name=field("17s", 243).split(b"\0")[0].decode("utf-8", errors="replace"))
+    return result
+
+
 def snapshot(group: int | None = None) -> dict[int, Process]:
     result = ProcessTable()
     if sys.platform == "darwin":
         library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-        library.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        library.proc_listpgrppids.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int,
                                         ctypes.c_uint64, ctypes.c_void_p,
                                         ctypes.c_int]
-        pids = (ctypes.c_int * MAX_SYSTEM_PROCESSES)()
-        ctypes.set_errno(0)
-        count = (library.proc_listallpids(pids, ctypes.sizeof(pids)) if group is None
-                 else library.proc_listpgrppids(group, pids, ctypes.sizeof(pids)))
-        if group is not None and count <= 0 and ctypes.get_errno() == errno.ESRCH:
-            return result
-        if count < 0 or (count == 0 and (group is None or ctypes.get_errno())) or count >= MAX_SYSTEM_PROCESSES:
-            raise RuntimeError("process_table_unavailable_or_over_budget")
-
-        def short_read(pid):
-            # Full BSD info requires the same UID; short BSD info does not.
-            short = ShortBsdInfo()
-            ctypes.set_errno(0)
-            read = library.proc_pidinfo(pid, 13, 1, ctypes.byref(short), ctypes.sizeof(short))
-            return (short if read == ctypes.sizeof(short) else None), ctypes.get_errno()
-
-        def another_users(pid, short):
-            # A process that runs as another UID is refused the full read by
-            # design. A host-wide sample excludes it, rather than confusing
-            # that refusal with our ownership. A group sample excludes only
-            # its own member that runs a set-user-ID program (ps, which
-            # Claude Code runs in its group): its real UID is still ours.
-            # It is not measured, but it is still the group's live member:
-            # the guardian signals the group while it lives (`unmeasured`).
-            if short is None or short.uid == os.getuid():
-                return False
-            if group is None:
-                return True
-            if short.pgid == group and short.ruid == os.getuid():
-                if short.status != 5:
-                    result.unmeasured.add(pid)
-                return True
-            return False
-
-        for pid in pids[:count]:
-            info, task = BsdInfo(), TaskInfo()
-            ctypes.set_errno(0)
-            if library.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info)) != ctypes.sizeof(info):
-                error = ctypes.get_errno()
-                short, short_error = short_read(pid)
-                if error == errno.ESRCH:
-                    # A later foreign UID may be a reused PID. Preserve the
-                    # earlier disappearance before excluding that replacement.
-                    result.vanished.append(pid)
-                if another_users(pid, short):
-                    result.foreign_uid_pids.add(pid)
-                    continue
-                if error == errno.ESRCH and (short is not None or short_error == errno.ESRCH):
-                    continue
+        listed = darwin_processes(KERN_PROC_ALL) if group is None else darwin_processes(KERN_PROC_PGRP, group)
+        for pid, process in listed.items():
+            # Only a process that runs as us tells its memory.
+            if process.uid == os.getuid() and not process.zombie:
+                task = TaskInfo()
+                if library.proc_pidinfo(pid, 4, 0, ctypes.byref(task), ctypes.sizeof(task)) == ctypes.sizeof(task):
+                    process = replace(process, rss=task.resident)
                 else:
-                    result.unavailable.append({"pid": pid, "errno": error})
-                continue
-            read = library.proc_pidinfo(pid, 4, 0, ctypes.byref(task), ctypes.sizeof(task))
-            if read != ctypes.sizeof(task):
-                # A process can exit between the BSD and task reads. One
-                # fresh kernel identity distinguishes that terminal state
-                # from an active process whose RSS cannot be measured.
-                later = BsdInfo()
-                ctypes.set_errno(0)
-                refreshed = library.proc_pidinfo(pid, 3, 1, ctypes.byref(later), ctypes.sizeof(later))
-                refresh_error = ctypes.get_errno()
-                if refreshed != ctypes.sizeof(later) and refresh_error == errno.ESRCH:
-                    result.vanished.append(pid)
-                    continue
-                if refreshed != ctypes.sizeof(later):
-                    # A child that execs a set-user-ID program (ps, login)
-                    # between the reads now runs as another UID: the same
-                    # process a sample taken a moment later excludes.
-                    if another_users(pid, short_read(pid)[0]):
-                        result.foreign_uid_pids.add(pid)
+                    # It can end, or become a set-user-ID program, between the
+                    # two reads. One fresh look at the table tells that from a
+                    # running process whose RSS cannot be measured.
+                    later = darwin_processes(KERN_PROC_PID, pid).get(pid)
+                    if later is None or (later.birth != process.birth
+                                         and group is not None and later.group != group):
+                        # Only the old group's member ended. A host-wide sample
+                        # retains replacements for independent ownership checks;
+                        # a fresh member of this group still has unknown RSS.
+                        result.vanished.append(pid)
                         continue
-                    result.unavailable.append({"pid": pid, "errno": refresh_error})
-                    continue
-                if later.uid != info.uid:
-                    result.unavailable.append({"pid": pid, "errno": errno.EPERM,
-                                               "reason": "uid_changed_during_rss_read"})
-                    continue
-                if ((later.sec, later.usec) != (info.sec, info.usec)
-                        and group is not None and later.pgid != group):
-                    # Only the old group's member ended. A host-wide sample
-                    # retains replacements for independent ownership checks;
-                    # a fresh member of this group still has unknown RSS.
-                    result.vanished.append(pid)
-                    continue
-                info = later
-            if group is not None and info.pgid != group:
-                # Enumeration and identity reads can straddle exit/reuse or
-                # a group move. Only this identity's own group can enroll it.
-                continue
-            result[pid] = Process(pid, info.ppid, info.pgid,
-                                  info.sec * 1_000_000 + info.usec,
-                                  task.resident if read == ctypes.sizeof(task) else -1,
-                                  info.status == 5, info.uid, bool(info.flags & 2),
-                                  8 if info.flags & 0x10 else 4,
-                                  bytes(info.comm).decode("utf-8", errors="replace"))
+                    process = later
+            result[pid] = process
     elif sys.platform.startswith("linux"):
         linux_procfs_context()
         with os.scandir("/proc") as entries:
@@ -272,108 +231,42 @@ def descendants(table: dict[int, Process], root: int, known=None) -> dict[int, P
         selected |= added
 
 
-def identity_state(pid, birth, *, uid=None, pointer_width=None, table=None):
-    """Classify an expected birth; denied or inconsistent identity is unknown.
+def identity_state(pid, birth, *, pointer_width=None, table=None):
+    """What `pid` is to the one who saw a process of its own born there at
+    `birth`: the same birth is the same process, whoever it runs as now, and
+    any other birth is not ours. Only a table that cannot say is unknown.
 
     Width binds a procargs interpretation, not established process ownership.
-    A caller with group/token proof checks UID and birth before signalling.
     """
-    if table is None and sys.platform == "darwin":
-        library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-        library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
-                                        ctypes.c_void_p, ctypes.c_int]
-        info = BsdInfo()
-        ctypes.set_errno(0)
-        read = library.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info))
-        if read != ctypes.sizeof(info):
-            error = ctypes.get_errno()
-            if error == errno.ESRCH:
-                return ProcessState.VANISHED
-            raise RuntimeError("owned_process_identity_unavailable_" + str(error) + ":" + str(pid))
-        current_birth, current_uid = info.sec * 1_000_000 + info.usec, info.uid
-        width, zombie = (8 if info.flags & 0x10 else 4), info.status == 5
-    else:
-        table = snapshot() if table is None else table
-        if (any(subject["pid"] == pid for subject in getattr(table, "unavailable", ()))
-                or pid in getattr(table, "foreign_uid_pids", ())):
-            raise RuntimeError("owned_process_identity_unavailable:" + str(pid))
-        actual = table.get(pid)
-        if actual is None:
-            return ProcessState.VANISHED
-        current_birth, current_uid = actual.birth, actual.uid
-        width, zombie = actual.pointer_width, actual.zombie
-    if current_birth != birth:
+    if table is None:
+        table = darwin_processes(KERN_PROC_PID, pid) if sys.platform == "darwin" else snapshot()
+    if any(subject["pid"] == pid for subject in getattr(table, "unavailable", ())):
+        raise RuntimeError("owned_process_identity_unavailable:" + str(pid))
+    actual = table.get(pid)
+    if actual is None:
         return ProcessState.VANISHED
-    if uid is not None and current_uid != uid:
-        raise RuntimeError("owned_process_uid_changed:" + str(pid))
-    if pointer_width is not None and width != pointer_width:
+    if actual.birth != birth:
+        return ProcessState.REPLACED
+    if actual.zombie:
+        return ProcessState.ZOMBIE
+    if pointer_width is not None and actual.pointer_width != pointer_width:
         raise RuntimeError("process_argument_width_changed:" + str(pid))
-    return ProcessState.ZOMBIE if zombie else ProcessState.LIVE
+    return ProcessState.LIVE if actual.uid == os.getuid() else ProcessState.OTHER_USER
 
 
-def owned_group_member_state(table, pid, group):
-    """Read one member, including the leader, from a reserved group's sample.
-
-    A foreign effective UID was admitted here only by the short BSD read's
-    group and real UID. Its missing full identity does not mean it vanished.
-    """
-    require_complete(table)
-    if process := table.get(pid):
-        if process.group != group:
-            raise RuntimeError("owned_group_unconfirmed")
-        return ProcessState.ZOMBIE if process.zombie else ProcessState.LIVE
-    if pid in table.foreign_uid_pids:
-        return ProcessState.LIVE if pid in table.unmeasured else ProcessState.ZOMBIE
-    return ProcessState.VANISHED
-
-
-def retain_owned(group_table, host_table, known, group):
-    """Keep readable identities and group-owned set-user-ID members separate.
-
-    A reserved group's short BSD read proves membership and real UID even
-    when exec makes birth/RSS unreadable. Such members remain owned by the
-    group, never by a stale per-PID identity used for individual signals.
-    """
-    retained = {}
-    for pid, previous in known.items():
-        if group is not None and pid in getattr(host_table, "foreign_uid_pids", ()):
-            # Exec may occur between the group and host samples. Refresh the
-            # group once at that boundary instead of rejecting the old birth.
-            current = group_table if pid in group_table.foreign_uid_pids else snapshot(group)
-            require_complete(current)
-            if pid in current.foreign_uid_pids:
-                group_table.pop(pid, None)
-                group_table.foreign_uid_pids.add(pid)
-                if owned_group_member_state(current, pid, group) is ProcessState.LIVE:
-                    group_table.unmeasured.add(pid)
-                else:
-                    group_table.unmeasured.discard(pid)
-                continue
-            # It may have exited or execed back between samples. Use the
-            # fresh readable identity when present; absence from a group
-            # alone cannot prove an escaped process ended.
-            if pid in current:
-                state = identity_state(pid, previous.birth, uid=previous.uid, table=current)
-                if state is not ProcessState.VANISHED:
-                    retained[pid] = current[pid]
-                continue
-            if identity_state(pid, previous.birth, uid=previous.uid) is ProcessState.VANISHED:
-                continue
-        state = identity_state(pid, previous.birth, uid=previous.uid, table=host_table)
-        if state is not ProcessState.VANISHED:
-            retained[pid] = host_table[pid]
-    return retained
+def retain_owned(host_table, known):
+    """The processes already proven ours that the host's table still lists."""
+    return {pid: host_table[pid] for pid, previous in known.items()
+            if identity_state(pid, previous.birth, table=host_table).ours}
 
 
 def live_members(table):
-    """Whether a group sample holds a member that still runs: a readable one,
-    or one left unmeasured because it runs a set-user-ID program."""
-    return any(not p.zombie for p in table.values()) or bool(getattr(table, "unmeasured", ()))
+    return any(not p.zombie for p in table.values())
 
 
 def group_state(table):
     require_complete(table)
-    if not table and not getattr(table, "unmeasured", ()):
+    if not table:
         return ProcessState.VANISHED
     return ProcessState.LIVE if live_members(table) else ProcessState.ZOMBIE
 
@@ -477,8 +370,8 @@ def marked_descendants(table: dict[int, Process], marker, earliest: int = 0, *, 
                     continue
                 entries = data.split(b"\0")
                 owned = any(expected(entry) for entry in entries) if callable(expected) else expected in entries
-                current = identity_state(pid, process.birth, uid=process.uid)
-                if current is ProcessState.LIVE and owned:
+                current = identity_state(pid, process.birth)
+                if current.running and owned:
                     result[pid] = process
             except (FileNotFoundError, ProcessLookupError):
                 if hasattr(table, "vanished"):
@@ -501,14 +394,13 @@ def marked_descendants(table: dict[int, Process], marker, earliest: int = 0, *, 
                 unknown(process)
             continue
         try:
-            current = identity_state(pid, process.birth, uid=process.uid,
-                                     pointer_width=process.pointer_width)
+            current = identity_state(pid, process.birth, pointer_width=process.pointer_width)
         except RuntimeError:
             if unknown:
                 unknown(process)
             continue
-        if current is not ProcessState.LIVE:
-            if current is ProcessState.VANISHED and hasattr(table, "vanished"):
+        if not current.running:
+            if not current.ours and hasattr(table, "vanished"):
                 table.vanished.append(pid)
             continue
         try:

@@ -117,8 +117,8 @@ pub(super) fn shell(
 /// or a stream editor's `-e`. Another program's `-m` or `-c` may make a file
 /// (`touch -m`, `curl -c`).
 const TEXT_PROGRAMS: &[&str] = &[
-    "git", "gh", "glab", "python", "python3", "node", "deno", "bun", "perl", "ruby", "sh", "bash",
-    "zsh", "fish", "grep", "egrep", "fgrep", "rg", "sed", "awk", "jq",
+    "git", "gh", "glab", "python", "python3", "node", "deno", "bun", "perl", "ruby", "julia", "sh",
+    "bash", "zsh", "fish", "grep", "egrep", "fgrep", "rg", "sed", "awk", "jq",
 ];
 /// Options whose value is text: a message, a title, a body, a script.
 const TEXT_OPTIONS: &[&str] = &[

@@ -52,8 +52,21 @@ pub fn detached(mut get: impl FnMut(&str) -> Option<String>) -> bool {
     get(CLAUDE_JOB_DIR).is_some_and(|value| !value.is_empty())
 }
 
-/// The pane this process's environment names; an empty value names none.
+/// The pane this process speaks for: the one its environment names, an empty
+/// value naming none, or, for a process that names a conversation, the one
+/// the daemon found ([`speak_for`]), whatever pane its environment carries.
 pub fn from_env() -> Option<String> {
+    if session().is_some() {
+        return SPOKEN_FOR.get().cloned();
+    }
+    named()
+}
+
+/// The pane this process's environment names, by which the daemon hears from
+/// inside a pane which conversation the pane shows: for a process that names
+/// a conversation it is only that claim, and [`from_env`] says whom it speaks
+/// for.
+pub fn named() -> Option<String> {
     named_by(|key| std::env::var(key).ok())
 }
 
@@ -63,6 +76,35 @@ pub fn named_by(get: impl Fn(&str) -> Option<String>) -> Option<String> {
         return None;
     }
     get(HIDE_PANE_ID).filter(|value| !value.is_empty())
+}
+
+/// The variable a caller from an agent's shared background process names the
+/// conversation it speaks for by (`hide_agent_adapter::definition::Shared`).
+/// Such a process runs in no pane, so what it starts carries the environment
+/// of whichever pane started it first, and a pane that names is not the
+/// caller's. The daemon takes the word only from a caller the kernel shows
+/// under that process, and finds the pane by itself
+/// (`hide_host::shared_process`). From inside a pane, beside
+/// [`HIDE_PANE_ID`], it says that the pane shows that conversation.
+pub const HIDE_SESSION: &str = "HIDE_SESSION";
+
+/// The pane the daemon answered that shows this process's conversation
+/// ([`speak_for`]).
+static SPOKEN_FOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Takes `pane`, which the daemon found to show this process's conversation,
+/// as the pane it speaks for. Until then a process that names a conversation
+/// speaks for none.
+pub fn speak_for(pane: String) {
+    let _ = SPOKEN_FOR.set(pane);
+}
+
+/// The conversation this process's environment names; an empty value names
+/// none.
+pub fn session() -> Option<String> {
+    std::env::var(HIDE_SESSION)
+        .ok()
+        .filter(|value| !value.is_empty())
 }
 
 /// The variable a Hide Bot seat's process names its seat's reference by,

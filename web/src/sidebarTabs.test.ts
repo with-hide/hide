@@ -121,3 +121,11 @@ describe("Projects sidebar tab groups", () => {
     expect(drawnSegments(folded).map((segment) => segment.tab?.id)).toEqual(["t5"]);
   });
 });
+
+it("draws no line for a tab whose session is pinned and so stands under the project's row (issue 3587)", () => {
+  const held = { ...checkout([tab("t1", ["lead"]), tab("t2", ["worker"]), tab("t3", ["shell"])]), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["t1", "t2", "t3"] }] } } as unknown as Parameters<typeof sidebarNamedGroups>[0];
+  const agents = [{ ...agent("lead"), pinned_at_unix_ms: 1 }, agent("worker")];
+  const tabs = (of: typeof agents) => sidebarNamedGroups(held, sidebarTabGroups(held, "local", [row("worker")], of), of)[0]!.segments.map((segment) => segment.tab?.id);
+  expect(tabs(agents)).toEqual(["t2", "t3"]);
+  expect(tabs([agent("lead"), agent("worker")])).toEqual(["t1", "t2", "t3"]);
+});

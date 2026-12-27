@@ -28,7 +28,7 @@ pub enum GroupEnd {
     /// The job no longer holds the terminal. `left` names each process under
     /// a Windows leader that was left running, and why.
     Ended { left: Vec<LeftRunning> },
-    /// The job had ended on its own before the call.
+    /// The job had ended on its own before the call, or was on its way out.
     Gone,
 }
 

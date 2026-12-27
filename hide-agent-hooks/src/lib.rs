@@ -26,6 +26,7 @@ pub mod folder_trust;
 pub mod global_guard;
 pub mod guardrails;
 pub mod guidance;
+pub mod hermes_plugin;
 mod hook_log;
 pub mod hook_request;
 pub mod install;
@@ -46,6 +47,12 @@ pub mod runtime;
 #[path = "../../hide-platform/tests/it/stand_ins.rs"]
 mod stand_ins;
 pub mod state_folder;
+pub mod turn_letters;
+mod yaml_list;
+
+/// The files a model call is kept in for the usage ledger, which
+/// `hide_kit::layout` names and the scripts' helper writes.
+pub use hide_session::usage::kept as usage_calls;
 
 pub use counters::PaneCounters;
 pub use diagnosis::{

@@ -7,9 +7,10 @@ use super::{Written, assert_described, text, value};
 use crate::global_instruction::Unusable;
 use crate::missions::{Candidate, ConductorSettings, MapFlow, MissionScope, Strength};
 use crate::model::{
-    AddedAgentSnapshot, AddedTalkSnapshot, BackgroundAiFallbackSnapshot, BackgroundAiProfileModels,
-    BackgroundAiProviderSnapshot, BackgroundAiRefusalSnapshot, BackgroundAiSnapshot,
-    BackgroundAiWeekly, TalkTest, UntestedCause, WslDistributionSnapshot, WslProblem,
+    AddedAgentSnapshot, AddedTalkSnapshot, BackgroundAiFallbackSnapshot, BackgroundAiModelEfforts,
+    BackgroundAiProfileModels, BackgroundAiProviderSnapshot, BackgroundAiRefusalSnapshot,
+    BackgroundAiSnapshot, BackgroundAiWeekly, TalkTest, UntestedCause, WslDistributionSnapshot,
+    WslProblem,
 };
 use crate::model::{
     ProjectSuggestionsSnapshot, SignalUnavailable, SuggestionAttemptPhase,
@@ -254,6 +255,16 @@ fn background_ai_weekly() -> BackgroundAiWeekly {
     }
 }
 
+fn background_ai_model_efforts() -> BTreeMap<String, BackgroundAiModelEfforts> {
+    BTreeMap::from([(
+        text("model_efforts"),
+        BackgroundAiModelEfforts {
+            default: Some(text("default")),
+            takes: Some(vec![text("takes")]),
+        },
+    )])
+}
+
 fn background_ai_profile_models() -> BackgroundAiProfileModels {
     BackgroundAiProfileModels {
         profile: text("profile"),
@@ -261,7 +272,8 @@ fn background_ai_profile_models() -> BackgroundAiProfileModels {
         models: vec![text("models")],
         model_labels: BTreeMap::from([(text("model_labels"), text("model_labels"))]),
         model_runs: BTreeMap::from([(text("model_runs"), text("model_runs"))]),
-        cli_default_model: Default::default(),
+        cli_default_model: Some(text("cli_default_model")),
+        model_efforts: background_ai_model_efforts(),
         models_fixed: true,
         models_unavailable_reason: Some(text("models_unavailable_reason")),
         state: text("state"),
@@ -289,7 +301,8 @@ fn background_ai_provider_snapshot() -> BackgroundAiProviderSnapshot {
         models: vec![text("models")],
         model_labels: BTreeMap::from([(text("model_labels"), text("model_labels"))]),
         model_runs: BTreeMap::from([(text("model_runs"), text("model_runs"))]),
-        cli_default_model: Default::default(),
+        cli_default_model: Some(text("cli_default_model")),
+        model_efforts: background_ai_model_efforts(),
         models_fixed: true,
         cli_default: true,
         models_unavailable_reason: Some(text("models_unavailable_reason")),

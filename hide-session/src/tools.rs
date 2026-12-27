@@ -682,6 +682,35 @@ pub(crate) fn pi(item: &Value) -> Vec<ToolStep> {
     }
 }
 
+/// Hermes: an assistant's calls and a `tool` message, whose answer says
+/// whether the call failed (`crate::hermes::failed`).
+pub(crate) fn hermes(item: &Value) -> Vec<ToolStep> {
+    if item["role"] == "tool" {
+        return call_id(item.get("call"))
+            .map(|call| ToolStep::Result {
+                call,
+                failed: crate::hermes::failed(item),
+            })
+            .into_iter()
+            .collect();
+    }
+    item["calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|call| {
+            let name = call["name"].as_str()?;
+            let input = &call["input"];
+            let syntax = call_shell::syntax(HookDialect::Hermes, name);
+            Some(ToolStep::Call {
+                call: call_id(call.get("id"))?,
+                head: head(name, command_of(input).as_deref(), syntax),
+                uses: uses(name, Some(input), syntax),
+            })
+        })
+        .collect()
+}
+
 /// Grok: a `tool_call` update names the call, and its terminal update says
 /// `completed` or `failed`.
 pub(crate) fn grok(item: &Value) -> Vec<ToolStep> {

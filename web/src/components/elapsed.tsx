@@ -53,8 +53,8 @@ export function formatSpan(elapsedMs: number): string {
   return tenths % 10 === 0 ? `${tenths / 10}h` : `${Math.floor(tenths / 10)}.${tenths % 10}h`;
 }
 
-/** Read a label on the window clock. Only a change of words redraws its owner. */
-export function useClockText<T extends string | null>(words: (at: number) => T): T {
+/** Read a label, or a yes or no, on the window clock. Only a change of what it reads redraws its owner. */
+export function useClockText<T extends string | boolean | null>(words: (at: number) => T): T {
   return useSyncExternalStore(subscribe, () => words(timer === null ? Date.now() : now));
 }
 

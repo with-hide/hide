@@ -190,7 +190,7 @@ if name == 'playwright' and '--list' in args:
         # The Windows lane's `web` job (`windows-check.yml`); its other jobs run no web step.
         lane = yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"]
         steps = [step for job in lane.values() for step in job["steps"]]
-        # The web shell suite is dealt over the job's two shards (issue #3458).
+        # The web shell suite is dealt over the job's three shards (issue #3458).
         # The JUnit report is what the job's own report steps read, and the web
         # suite keeps the reporters its config names.
         config = (ROOT / "web/vite.config.ts").read_text()
@@ -198,15 +198,15 @@ if name == 'playwright' and '--list' in args:
         junit = ["--reporter=junit", "--outputFile.junit=unit-report.xml"]
         for package, name, args in (
                 ("web", "Web shell unit suite",
-                 ["run", "--shard=1/2", "--reporter=default", "--reporter=./e2e/unit-failure-reporter.ts", *junit]),
+                 ["run", "--shard=1/3", "--reporter=default", "--reporter=./e2e/unit-failure-reporter.ts", *junit]),
                 ("desktop", "Desktop app unit suite", ["run", "--reporter=default", *junit])):
             with self.subTest(package=package):
                 self.record.unlink(missing_ok=True)
-                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2")
+                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/3")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.tool_calls("vitest", package), [args])
                 self.record.unlink()
-                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2", FAIL_PROGRAM="vitest")
+                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/3", FAIL_PROGRAM="vitest")
                 self.assertEqual(result.returncode, 23, result.stderr)
         # Check every step, so putting a duplicate back under another name fails.
         commands = "\n".join(step.get("run", "") for step in steps)

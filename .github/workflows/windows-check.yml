@@ -275,22 +275,31 @@ jobs:
         run: python3 scripts/ci-flaky-report.py --suite rust --junit target/nextest/ci/junit*.xml
 
   web:
-    name: web unit ${{ matrix.shard }}/2
+    name: web unit ${{ matrix.shard }}/3
     runs-on: windows-latest
-    # The web shell suite grew to 7.4 to 11.9 minutes on main (issue #3458), at
-    # its step's 10-minute limit, so it fails about every other run with no test
-    # failing. Vitest's own `--shard` deals its files over two jobs; the desktop
-    # app suite runs in the first. A higher limit alone would only move the wall.
+    # A runner can be two to three times slower than the next one, and the web
+    # shell suite then reaches its step's 10-minute limit with no test failing
+    # (issue #3458 on one job, run 51976029692 on two). Its files are dealt
+    # over three jobs by their size (`web/e2e/unit-sequencer.ts`); the desktop
+    # app suite runs in the first.
+    # A higher limit alone would only move the wall.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     timeout-minutes: 25
     steps:
       - name: Keep line endings as committed
         # The runner converts to CRLF by default, which would make the unit
         # suites report line endings instead of code.
         run: git config --global core.autocrlf false
+      - name: Keep the tests' temporary files off the system disk
+        # The system disk of a runner can stand full of work for ten seconds and
+        # more, and a test that writes there then runs out of its 5 s (#3909).
+        # The runner's own temporary folder is on the disk of the checkout.
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       # The finished fixture programs the unit suites' platform and process
       # tests copy (docs/TESTING.md, the fixture programs).
@@ -317,13 +326,18 @@ jobs:
       - uses: ./.github/actions/relay-tools
         with:
           save: false
+      # In a step of its own: compiling it took 41 to 77 s of the suite's limit.
+      - name: Build the relay WebAssembly
+        if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
+        timeout-minutes: 5
+        run: bash scripts/build-relay-wasm.sh
       - name: Web shell unit suite
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
         timeout-minutes: 10
         # Typecheck and lint are OS-independent and run in Linux `checks`.
         # Vitest stays here: its platform and process tests must run on Windows.
         env:
-          WEB_UNIT_SHARD: ${{ matrix.shard }}/2
+          WEB_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         # The JUnit report beside the config's own two reporters is what the
         # report step below reads.
         run: >-

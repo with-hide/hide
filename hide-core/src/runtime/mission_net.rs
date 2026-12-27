@@ -243,7 +243,7 @@ impl Runtime {
         let mut ended = Vec::new();
         let mut due = Vec::new();
         for mission in &self.missions.book.missions {
-            if self.mission_stale(mission) {
+            if self.mission_unjudged(mission) {
                 continue;
             }
             let held = mission.status.asks()

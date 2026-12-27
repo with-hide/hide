@@ -1804,7 +1804,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         code if code.starts_with("plan_") => hide_core::plans::next_action(code),
         // A spawn under a mission node that may not start yet (PRD
         // node-presets D-06) is refused as the mission words it for a plan too.
-        code @ ("mission_node_held" | "mission_gate_before_start") => {
+        code @ ("mission_node_held" | "mission_gate_before_start" | "mission_stopped") => {
             hide_core::missions::next_action(code)
         }
         "agent_pane_required" => {
@@ -1922,7 +1922,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Desk passes no words to an agent's own CLI after `--`; choose the model and effort with --model and --effort and run the spawn again without `--`, or ask the operator to start that session themselves"
         }
         "invalid_launch_choice" => {
-            "Pass a --model that is a model name, and an --effort the agent's CLI takes (Claude Code: low, medium, high, xhigh, max; Codex: minimal, low, medium, high, xhigh), then run the command again"
+            "Pass a --model that is a model name, and an --effort the agent's CLI takes (Claude Code: low, medium, high, xhigh, max; Codex: minimal, low, medium, high, xhigh, max, ultra, persistent), then run the command again"
         }
         "worktree_unconfirmed" => {
             "The engine had not confirmed the new worktree in time and may still finish it; run the same command again with the same intent"
@@ -8378,7 +8378,11 @@ mod tests {
     /// the mission owes, not to retry the same spawn (PRD node-presets D-06).
     #[test]
     fn a_spawn_the_mission_refuses_says_what_the_mission_owes() {
-        for code in ["mission_node_held", "mission_gate_before_start"] {
+        for code in [
+            "mission_node_held",
+            "mission_gate_before_start",
+            "mission_stopped",
+        ] {
             let next = delivery_next_action(&format!("{code}\u{1f}ship"));
             assert_eq!(next, hide_core::missions::next_action(code));
             assert!(!next.contains("retry the same intent"), "{next}");

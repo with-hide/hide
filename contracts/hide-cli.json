@@ -2282,7 +2282,7 @@
                     "type": "object"
                 },
                 "BellTurn": {
-                    "description": "The native session and submitted bell digest that own this intake.",
+                    "description": "The turn a bell opened whose hooks bring the letter after its prompt: its native session and the bell's digest.",
                     "properties": {
                         "digest": {
                             "type": "string"
@@ -2829,7 +2829,7 @@
                     "type": "object"
                 },
                 "BellTurn": {
-                    "description": "The native session and submitted bell digest that own this intake.",
+                    "description": "The turn a bell opened whose hooks bring the letter after its prompt: its native session and the bell's digest.",
                     "properties": {
                         "digest": {
                             "type": "string"
@@ -3310,6 +3310,46 @@
             "required": [
                 "mission",
                 "overlaps"
+            ],
+            "type": "object"
+        },
+        "mission_recorded": {
+            "properties": {
+                "mission": {
+                    "type": "object"
+                },
+                "not_counted": {
+                    "properties": {
+                        "commit": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "judged_by": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "line": {
+                            "type": "string"
+                        },
+                        "next_action": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "line",
+                        "commit",
+                        "judged_by",
+                        "next_action"
+                    ],
+                    "type": "object"
+                }
+            },
+            "required": [
+                "mission"
             ],
             "type": "object"
         },
@@ -7237,6 +7277,7 @@
                 "spawn_incomplete",
                 "mission_brief_missing",
                 "mission_spawn_parent_required",
+                "mission_stopped",
                 "mission_node_held",
                 "mission_gate_before_start",
                 "mission_device_node_refused",
@@ -9201,6 +9242,7 @@
                 "paste_unsupported",
                 "pane_unavailable",
                 "pane_asleep",
+                "pane_mission_stopped",
                 "composer_not_empty",
                 "keys_not_sent",
                 "send_unconfirmed",
@@ -10421,6 +10463,7 @@
             "refusals": [
                 "mission_node_held",
                 "mission_node_started",
+                "mission_node_finished",
                 "mission_gate_before_start",
                 "mission_node_unknown",
                 "mission_not_conductor",
@@ -10446,7 +10489,8 @@
         },
         {
             "answers": [
-                "mission"
+                "mission",
+                "mission_recorded"
             ],
             "arguments": [
                 {
@@ -14399,12 +14443,14 @@
             "command": "session read",
             "needs_one_of": [
                 "--request",
-                "--from"
+                "--from",
+                "--at"
             ],
             "options": [
                 {
                     "conflicts": [
-                        "--from"
+                        "--from",
+                        "--at"
                     ],
                     "name": "--request",
                     "required": false,
@@ -14415,13 +14461,26 @@
                 },
                 {
                     "conflicts": [
-                        "--request"
+                        "--request",
+                        "--at"
                     ],
                     "name": "--from",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "unsigned32"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--request",
+                        "--from"
+                    ],
+                    "name": "--at",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
                     }
                 },
                 {
@@ -15572,7 +15631,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:3d6e70bb83e2981188071aa06672c0b54a3e80a8c63b3588e917e51e62f92794",
+    "digest": "sha256:eeb14c20512725c238e04994775a1d9c5f44d839f5bfb5d2d5bea13e7bbb4519",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -3,7 +3,7 @@
 
 import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
-import { useMinuteClock } from "./components/elapsed";
+import { useClockText } from "./components/elapsed";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { failureReason } from "./desk";
@@ -28,6 +28,5 @@ export function limitWords(limit: DeskLimit, now: number, t: TFunction<"translat
 /** A stopped thread's limit in words for its one line, where it has one. */
 export function useLimitWords(limit: DeskLimit | undefined): string | undefined {
   const { t, i18n } = useInterfaceTranslation();
-  const now = useMinuteClock();
-  return limit && limitWords(limit, now, t, i18n.language);
+  return useClockText((now) => (limit ? limitWords(limit, now, t, i18n.language) : null)) ?? undefined;
 }

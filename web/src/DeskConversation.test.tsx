@@ -5,12 +5,14 @@ import { Blob as NodeBlob } from "node:buffer";
 import { configureAttachments } from "./attachments";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { DeskItem } from "./desk";
 import { botBox, EMPTY_BOX, startBox, threadBox } from "./deskBoxes";
 import { questionQuote } from "./deskQuote";
+import { blankMission } from "./blankRows";
+import { DOUBLE_TAP_MS } from "./keys";
 import { letGoTrays } from "./deskComposer";
 import { DESK_ROOM_CLOSED, openBot, openThread } from "./deskRoom";
 import { DeskScreen } from "./DeskScreen";
@@ -18,7 +20,7 @@ import type { DeskThreadCall } from "./deskThreadCall";
 import { forgetThreads } from "./keptThreads";
 import { clientI18n } from "./i18n/translator";
 import { useTalkStore } from "./voice/talk";
-import type { DeskAgent, DeskBot, DeskCheck, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgent, DeskBot, DeskCheck, DeskJob, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { layOutConversation, watchResizes } from "./components/desk/thread-test-layout";
 import { keySystem } from "./host";
@@ -75,7 +77,9 @@ describe("a bot's lasting conversation", () => {
     if (number === TALK) return { profile: null, ...frame, row: section().bots![0]!.conversation!, head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms, author: { kind: "operator" } }, items, threads: rows };
     return { ...frame, agent: rows.find((one) => one.number === number)!.agent, row: rows.find((one) => one.number === number)!, head: { item: 1, text: "첫 장면을 정한다", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" } }, start: { item: 2, text: "같이 정하면 좋겠어요", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" }, agent: "claude" }, items: [bot(2, "처음 10초를 생각해 봤어요")], profile: null, ...side };
   };
-  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  // The machine's own clock, which goes on while a test moves the screen's by hand.
+  const ownTimeout = globalThis.setTimeout;
+  const settle = () => act(async () => { await new Promise((resolve) => ownTimeout(resolve, 0)); });
   /** Scrolls up by hand, so the conversation stops following its foot. */
   const readUp = async (scroller: HTMLElement, to: number) => {
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
@@ -1060,7 +1064,7 @@ describe("a bot's lasting conversation", () => {
     await open();
     const stopped = (opens: number, extra: { fixed?: boolean } = {}): DeskCheck => ({ id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped", limit: { agent: "codex", opens_at_unix_ms: opens, ...extra } } });
     const acts = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-check] [data-desk-talk-continue], [data-desk-check] [data-desk-check-act]")].map((one) => one.textContent);
-    const agents = [{ id: "claude", label: "Claude Code", state: "ready", signed_in: true }, { id: "codex", label: "Codex", state: "ready", signed_in: true }] as unknown as typeof DESK.agents;
+    const agents = [agent("claude", "Claude Code"), agent("codex", "Codex")];
     await act(async () => useShellStore.setState({ desk: { ...DESK, agents } }));
     await waits(stopped(Date.now() + 3 * 86_400_000));
     expect(find("[data-desk-check-question]")?.textContent).toMatch(/^Codex 사용 한도를 다 썼어요 · .+에 풀려요$/);
@@ -1078,6 +1082,26 @@ describe("a bot's lasting conversation", () => {
     await waits(stopped(Date.now() - 3_600_000));
     expect(acts()).toEqual(["다시 시도"]);
     expect(find("[data-desk-check-question]")?.textContent).toBe("Codex 사용 한도가 풀릴 때가 지났어요. 다시 시도할까요?");
+  });
+
+  it("opens a thread at the question whose name was pressed, and one that stopped or whose guest asks where it was read", async () => {
+    rows = [row(7, "모바일"), row(8, "릴리스"), row(9, "검사")];
+    side = { items: [bot(24, "이슈로 남길까요?"), me(25, "잠깐만"), bot(26, "기다릴게요")] };
+    await open();
+    // Each thread holds messages 24 to 26, so a number that names none of its messages would light one of them.
+    const read = (id: string, thread: number, extra: Partial<DeskCheck> = {}): DeskCheck => ({ id, thread, title: "릴리스", since_unix_ms: 25, folds: true, what: { kind: "question", question: "언제 낼까요?", choices: [], writes: true }, ...extra });
+    await waits(question(7, 24, "이슈로 남길까요?"), read("desk:8:24", 8), read("desk:80:24", 80, { in_thread: 8 }), { id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped" } });
+    const opens = async (id: string, thread: number) => {
+      if (opened() !== id) await press(`[data-desk-check-row='${id}']`);
+      await press(`[data-desk-check-open='${thread}']`);
+      const panel = `[data-hide-bot-thread='${thread}']`;
+      expect(find(`${panel} [data-scroll-anchor='26']`), id).not.toBeNull();
+      return find(`${panel} [data-desk-quoted='true']`)?.dataset.scrollAnchor ?? null;
+    };
+    expect(await opens("desk:7:24", 7)).toBe("24");
+    expect(await opens("desk:9:26", 9), "a stop's number is when").toBeNull();
+    expect(await opens("desk:80:24", 8), "a guest's own number is its seat's").toBeNull();
+    expect(await opens("desk:8:24", 8), "a reply read as a question").toBe("24");
   });
 
   it("keeps the keyboard in the part when the button it was on is gone", async () => {
@@ -1117,6 +1141,70 @@ describe("a bot's lasting conversation", () => {
     await act(async () => useShellStore.setState({ desk: { ...DESK, lane: { ...DESK.lane, bot_sides: { [BOT]: { checks_folded: true } } } } }));
     expect(find("[data-desk-checks-list]")).toBeNull();
     expect(find("[data-desk-checks-head]")?.textContent).toContain("확인할 것 3");
+  });
+
+  // The next question's first button comes under the finger that answered the one before: a double tap answered it unread.
+  describe("a question that takes an answered one's place", () => {
+    const first = question(7, 24, "지울까요?", {}, ["지우기", "남기기"]);
+    const next = question(8, 25, "언제 낼까요?", {}, ["화요일", "금요일"]);
+    const last = question(9, 26, "어디에 둘까요?", {}, ["문서함", "메모"]);
+    const answered = () => sends().map((sent) => sent.thread);
+    const choose = () => press("[data-desk-check-act='choice-0']");
+    const pass = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+    // The hold's clock moves by hand alone, so a slow runner cannot end it early.
+    const answerFirst = async (...rest: DeskCheck[]) => {
+      await open();
+      await waits(first, ...rest);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => { vi.useRealTimers(); });
+      await choose();
+      expect(answered(), "the first to open is not held").toEqual([7]);
+      await waits(...rest);
+    };
+
+    it("takes no press for the length of a double tap", async () => {
+      await answerFirst(next, last);
+      expect(opened()).toBe("desk:8:25");
+      await choose();
+      await pass(DOUBLE_TAP_MS - 1);
+      await choose();
+      expect(answered()).toEqual([7]);
+      await pass(1);
+      await choose();
+      expect(answered()).toEqual([7, 8]);
+    });
+
+    it("is not new when folded and opened again, nor when pressed open", async () => {
+      await answerFirst(next, last);
+      await pass(DOUBLE_TAP_MS);
+      const fold = (folded: boolean) => act(async () => useShellStore.setState({ desk: { ...useShellStore.getState().desk!, lane: { ...DESK.lane, bot_sides: { [BOT]: { checks_folded: folded } } } } }));
+      await fold(true);
+      await fold(false);
+      await choose();
+      expect(answered()).toEqual([7, 8]);
+      await press("[data-desk-check-row='desk:9:26']");
+      await choose();
+      expect(answered()).toEqual([7, 8, 9]);
+    });
+
+    it("holds a mission's own card and its choices too", async () => {
+      const mission: Mission = { ...blankMission(), id: "mission-9", title: "예고편", status: "running", conductor: { thread: { thread: 8 }, pane_id: "hide:thread:8", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, decision: "몇 초로 할까요?", question: { key: 3, why: null, options: ["15초", "30초"], recommend: 1, node: null, asked_at_unix_ms: 25 }, asks: [{ kind: "decision", since_unix_ms: 25 }] };
+      const asks: DeskCheck = { id: "desk:8:25:mission-9", thread: 8, title: "릴리스", since_unix_ms: 25, folds: true, what: { kind: "mission", mission: "mission-9", title: "예고편", line: "몇 초로 할까요?" } };
+      const picked = () => events.filter((event) => event.kind === "mission_answer").map((event) => event.payload);
+      await open();
+      await act(async () => useShellStore.setState({ rest: { missions: { items: [mission] } } as unknown as SnapshotRest }));
+      await waits(first, asks);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => { vi.useRealTimers(); });
+      await choose();
+      await waits(asks);
+      const option = "[data-desk-check-card='mission-9'] [data-thread-mission-option='1']";
+      await press(option);
+      expect(picked()).toEqual([]);
+      await pass(DOUBLE_TAP_MS);
+      await press(option);
+      expect(picked()).toEqual([{ mission: "mission-9", key: 3, option: 1 }]);
+    });
   });
 
   it("puts a question being answered away and back by itself, the main box keeping its words", async () => {

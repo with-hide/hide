@@ -102,6 +102,40 @@ export function useLayerRootOpen(): boolean {
  */
 let layersOpened = 0;
 
+/** On an element whose focus a finger's close gave back: `focus-visible:` draws nothing on it (`index.css`). */
+const QUIET = "data-focus-quiet";
+/** What draws its focus however it came by it: its ring says where the words go. */
+const WRITTEN_IN = "input, textarea, select, [contenteditable='true']";
+
+/** Whether a finger or a pen pressed last, with no key since. */
+let byFinger = false;
+/** The one element that holds a finger's quiet focus now. */
+let quieted: HTMLElement | null = null;
+
+function endQuiet() {
+  quieted?.removeAttribute(QUIET);
+  quieted = null;
+}
+
+if (typeof window !== "undefined") {
+  // For the page's life: the press or key that counts comes before the layer it closes is done closing, and may come before it opened.
+  window.addEventListener("pointerdown", (event) => { byFinger = event.pointerType === "touch" || event.pointerType === "pen"; }, { capture: true, passive: true });
+  window.addEventListener("keydown", () => { byFinger = false; endQuiet(); }, true);
+  // The app going behind another says so too, and what held the focus still holds it.
+  window.addEventListener("focusout", (event) => { if (event.target === quieted && document.activeElement !== quieted) endQuiet(); }, true);
+}
+
+/**
+ * Leaves the ring off `target`, which a close just focused, where a finger closed the layer: a script's focus does not say who asked for
+ * it, and the iPhone's web view draws the ring for every one of them. The next key, or the focus moving on, ends it.
+ */
+function quietAfterFinger(target: HTMLElement) {
+  if (!byFinger || document.activeElement !== target || target.matches(WRITTEN_IN)) return;
+  endQuiet();
+  quieted = target;
+  target.setAttribute(QUIET, "");
+}
+
 /**
  * The element that held the keyboard when a layer opened, so closing it can
  * hand the keyboard back through `restoreFocus`, which knows that a terminal
@@ -109,7 +143,8 @@ let layersOpened = 0;
  * A layer whose owner names where the keyboard goes (Overview's own return
  * target or a context-menu target) passes `named`. An optional retained surface
  * still holding focus does not count as the keyboard having moved on, and the
- * same late hand-back guard applies.
+ * same late hand-back guard applies. A finger that closed the layer leaves no
+ * ring on what takes the focus back; a key does.
  */
 export function useReturnFocus(open: boolean, named?: { target: () => HTMLElement | null; within?: () => HTMLElement | null }) {
   const previous = useRef<HTMLElement | null>(null);
@@ -149,5 +184,6 @@ export function useReturnFocus(open: boolean, named?: { target: () => HTMLElemen
     const now = document.activeElement;
     if (now instanceof HTMLElement && now !== document.body && now.isConnected && !now.contains(target) && !named?.within?.()?.contains(now)) return;
     returnKeyboardFocus(() => restoreFocus(target));
+    quietAfterFinger(target);
   }, []);
 }

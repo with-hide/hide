@@ -34,7 +34,7 @@ export type RemoteWork =
   | { op: "show"; pane: string; request?: string }
   /** A line of that computer's 내 차례 no agent row carries, or several at once (`list`), opened as its notice's click opens it there. */
   | { op: "open"; line: OwnLine }
-  | { op: "start"; request: string; place: RemotePlace; provider: string; model: string | null; prompt: string | null; profile: string | null };
+  | { op: "start"; request: string; place: RemotePlace; provider: string; model: string | null; /** The reasoning effort; absent from a window of a Hide before it, and passed by a page of one. */ effort?: string | null; prompt: string | null; profile: string | null };
 
 /** What a notice of a line no agent row carries opens: its mission, automation or Hide Bot question, or 내 차례 for several at once. */
 export type OwnLine = { kind: (typeof OWN_LINE_KINDS)[number]; id: string };

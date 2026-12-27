@@ -44,14 +44,14 @@ fn all_core_gates_accept_the_same_aliases_without_enabling_other_agents() {
                 row.id
             );
             assert_eq!(
-                crate::fork::ForkableAgent::parse(&spelling).is_some(),
+                crate::fork::forkable(&spelling).is_some(),
                 row.supports(Feature::Fork),
                 "{}: fork",
                 row.id
             );
             assert_eq!(
                 crate::agent_find::agent_find(&spelling).is_some(),
-                row.find.is_some(),
+                row.definition.find.is_some(),
                 "{}: find",
                 row.id
             );
@@ -62,7 +62,7 @@ fn all_core_gates_accept_the_same_aliases_without_enabling_other_agents() {
                 row.id
             );
             assert_eq!(
-                hide_session::Agent::from_kind(&spelling).map(|agent| agent.format()),
+                hide_session::Agent::from_kind(&spelling),
                 row.session,
                 "{}: session reader",
                 row.id
@@ -80,7 +80,7 @@ fn all_core_gates_accept_the_same_aliases_without_enabling_other_agents() {
             };
             assert_eq!(
                 crate::recent_closed::resume_arguments(&closed).is_some(),
-                row.resume.is_some(),
+                row.start.is_some(),
                 "{}: resume",
                 row.id
             );
@@ -156,8 +156,7 @@ fn a_newer_helpers_unknown_row_is_omitted_while_known_rows_keep_their_features()
         ]
     );
     // The OMP reader contract adds titles and exact lifecycle support to
-    // pi-omp-extension's collaboration contract, Memory included; the bell
-    // stays off.
+    // pi-omp-extension's collaboration contract, Memory included, and the bell.
     assert_eq!(
         snapshot.agents[2]
             .features
@@ -169,6 +168,7 @@ fn a_newer_helpers_unknown_row_is_omitted_while_known_rows_keep_their_features()
             Feature::Skill,
             Feature::Guidance,
             Feature::Letters,
+            Feature::Bell,
             Feature::Memory,
             Feature::Sleep,
             Feature::Fork,

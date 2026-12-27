@@ -4,12 +4,14 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.media.AudioFormat;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -17,6 +19,7 @@ import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import android.util.Base64;
 import android.util.Log;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -27,6 +30,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -38,8 +42,15 @@ import java.util.UUID;
 /**
  * Dictation and talk mode's voice on the phone (docs/ui-behavior/voice-input.md, On the phone), iOS's `HideSpeech` with
  * the same calls and events: the phone's own speech recognition turns the microphone into words as they are said, and the
- * phone's own voice (`TextToSpeech`; Android's web view has no `speechSynthesis`) reads an answer aloud. No sound reaches
- * the page or the computer: the page gets words and sends them as an ordinary message.
+ * phone's own voice (`TextToSpeech`; Android's web view has no `speechSynthesis`) reads an answer aloud. A dictation the
+ * computer hears too (`hears`) also hands the page the microphone's sound (`sound`), which the page sends to the person's own
+ * computer inside its encrypted session; no sound reaches the page otherwise.
+ *
+ * <p>From Android 13 the phone's own recognizer reads a sound the app gives it, so the app opens the microphone itself
+ * ({@link PhoneSound}): one microphone feeds the recognizer and the computer, and a pause neither ends the recognizer's run
+ * nor sounds its tone. Before that, and for the phone's recognition service, the recognizer opens the microphone, and the
+ * computer hears only where it hears alone. Where the computer hears too, a recognizer that fails ends only its words
+ * (`wordless`).
  *
  * <p>A session (`start`) listens until `stop` (its last words come back), `cancel`, or something ends it (`ended`): it
  * sends the whole transcript so far as `heard` each time the recognizer revises it, and the sound's loudness as `level`.
@@ -62,6 +73,17 @@ public class HideSpeechPlugin extends Plugin {
     private SpeechRecognizer recognizer;
     private String session;
     private String language;
+    /** Who hears the session's microphone: `phone`, the computer too (`both`), or the `computer` alone. */
+    private String hears = "phone";
+    /** The microphone while the app holds it; null while a recognizer does. */
+    private PhoneSound sound;
+    /** The end the recognizer's run reads, kept until the next run or the session's end: the service may take it late. */
+    private ParcelFileDescriptor runSound;
+    /** A language whose words the phone could write once its speech data is downloaded; the system asks after the session. */
+    private String wantsData;
+    private final Set<String> askedData = new HashSet<>();
+    /** The recognizer that asked for the data, kept for the next session: ending one at once drops what it asked. */
+    private SpeechRecognizer asker;
     private boolean onDevice;
     private SpeechRuns runs = new SpeechRuns();
     private long runStarted;
@@ -82,6 +104,26 @@ public class HideSpeechPlugin extends Plugin {
     private AudioFocusRequest focus;
 
     // Listening
+
+    /** Whether one microphone feeds the phone's recognizer for `language` and the computer at once. */
+    @PluginMethod
+    public void abilities(PluginCall call) {
+        String lang = call.getString("language", "");
+        main.post(() -> {
+            JSObject answer = new JSObject();
+            answer.put("both", readsOurSound(lang));
+            call.resolve(answer);
+        });
+    }
+
+    private boolean onThePhone(String lang) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext()) && !offDevice.contains(lang);
+    }
+
+    /** The phone's own recognizer reads a sound given to it from Android 13. */
+    private boolean readsOurSound(String lang) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && onThePhone(lang);
+    }
 
     @PluginMethod
     public void start(PluginCall call) {
@@ -113,21 +155,97 @@ public class HideSpeechPlugin extends Plugin {
             return;
         }
         String lang = call.getString("language");
-        boolean local = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext()) && !offDevice.contains(lang);
-        if (!local && !SpeechRecognizer.isRecognitionAvailable(getContext())) {
+        String asked = call.getString("hears", "phone");
+        boolean alone = "computer".equals(asked);
+        boolean local = !alone && onThePhone(lang);
+        if (!alone && !local && !SpeechRecognizer.isRecognitionAvailable(getContext())) {
             call.reject("unavailable", "unavailable");
             return;
         }
+        // A talk reads aloud while it listens, which the recognizer's own microphone is tuned for.
+        boolean ours = alone || (readsOurSound(lang) && !Boolean.TRUE.equals(call.getBoolean("talk", false)));
         session = call.getString("session");
         language = lang;
+        hears = ours ? asked : "phone";
         runs = new SpeechRuns();
         onDevice = local;
-        recognizer = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext()) : SpeechRecognizer.createSpeechRecognizer(getContext());
+        if (ours && !openMicrophone()) {
+            teardown();
+            call.reject("microphone_missing", "microphone_missing");
+            return;
+        }
+        if (alone) {
+            // The computer hears: no service of the phone's does.
+            JSObject answer = new JSObject();
+            answer.put("onDevice", true);
+            call.resolve(answer);
+            return;
+        }
+        if (onDevice && asker != null) {
+            recognizer = asker;
+            asker = null;
+        } else {
+            recognizer = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext()) : SpeechRecognizer.createSpeechRecognizer(getContext());
+        }
         recognizer.setRecognitionListener(new Listener());
         startRun();
         JSObject answer = new JSObject();
         answer.put("onDevice", onDevice);
         call.resolve(answer);
+    }
+
+    /** Opens the app's own microphone for this session: its sound goes to the page while the computer hears, its loudness always. */
+    private boolean openMicrophone() {
+        String id = session;
+        SoundChunks chunks = hears.equals("phone") ? null : new SoundChunks((chunk, last) -> {
+            JSObject data = new JSObject();
+            data.put("session", id);
+            data.put("data", Base64.encodeToString(chunk, Base64.NO_WRAP));
+            data.put("last", last);
+            main.post(() -> notifyListeners("sound", data));
+        });
+        sound = PhoneSound.open(new PhoneSound.Heard() {
+            @Override
+            public void sound(byte[] heard, int length) {
+                if (chunks != null) chunks.append(heard, length);
+                double level = PhoneSound.level(heard, length);
+                main.post(() -> {
+                    if (!id.equals(session)) return;
+                    JSObject data = new JSObject();
+                    data.put("session", id);
+                    data.put("level", level);
+                    notifyListeners("level", data);
+                });
+            }
+
+            @Override
+            public void ended(boolean failed) {
+                if (chunks != null) chunks.finish();
+                main.post(() -> {
+                    if (!id.equals(session)) return;
+                    if (stopCall == null) {
+                        if (failed) end("microphone_missing");
+                    } else if (recognizer == null || retryTimer != null) {
+                        // No recognizer writes last words: the answer follows the last sound.
+                        runs.close();
+                        finish();
+                    }
+                });
+            }
+        });
+        if (sound == null) return false;
+        holdFocus();
+        return true;
+    }
+
+    private void closeRunSound() {
+        if (runSound == null) return;
+        try {
+            runSound.close();
+        } catch (IOException error) {
+            Log.i(TAG, "a run's sound closed late");
+        }
+        runSound = null;
     }
 
     private void startRun() {
@@ -140,6 +258,22 @@ public class HideSpeechPlugin extends Plugin {
         intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getContext().getPackageName());
+        if (sound != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            closeRunSound();
+            try {
+                runSound = sound.pipe();
+            } catch (IOException error) {
+                Log.w(TAG, "no pipe for the recognizer", error);
+                endWords("failed");
+                return;
+            }
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, runSound);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, PhoneSound.RATE);
+            // The run lasts as long as its sound: a pause ends a segment, not the listening.
+            intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+        }
         runStarted = SystemClock.elapsedRealtime();
         recognizer.startListening(intent);
     }
@@ -164,7 +298,8 @@ public class HideSpeechPlugin extends Plugin {
         @Override
         public void onRmsChanged(float db) {
             long now = System.currentTimeMillis();
-            if (!current() || now - lastLevel < LEVEL_INTERVAL_MS) return;
+            // The app's own microphone tells its own loudness.
+            if (!current() || sound != null || now - lastLevel < LEVEL_INTERVAL_MS) return;
             lastLevel = now;
             // The recognizer reports about -2 dB in silence and 10 dB for loud speech: as an amplitude like iOS's.
             double level = Math.max(0, Math.min(1, (db + 2) / 12.0)) * 0.4;
@@ -181,6 +316,20 @@ public class HideSpeechPlugin extends Plugin {
             if (text.isEmpty()) return;
             runs.heard(text);
             heard();
+        }
+
+        /** A segment of a run on the app's own sound closed: its words stand, and the run goes on. */
+        @Override
+        public void onSegmentResults(Bundle results) {
+            if (!current()) return;
+            runs.heard(first(results));
+            runs.close();
+            heard();
+        }
+
+        @Override
+        public void onEndOfSegmentedSession() {
+            if (current()) runEnded(SpeechRuns.NO_ERROR);
         }
 
         @Override
@@ -223,14 +372,34 @@ public class HideSpeechPlugin extends Plugin {
             startRun();
             return;
         }
-        Log.w(TAG, "session ended: " + next.end + " (" + error + ")");
+        Log.w(TAG, "recognition ended: " + next.end + " (" + error + ")");
         if (next.end.equals("left_device")) offDevice.add(language);
+        if (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE && askedData.add(language)) wantsData = language;
+        endWords(next.end);
+    }
+
+    /** The recognizer writes no more: the session ends with it, unless the computer hears the same sound and goes on. */
+    private void endWords(String reason) {
+        if (!hears.equals("both")) {
+            end(reason);
+            return;
+        }
+        dropRecognizer();
+        sound.closePipe();
+        JSObject data = new JSObject();
+        data.put("session", session);
+        data.put("reason", reason);
+        notifyListeners("wordless", data);
+    }
+
+    /** The session ends by itself and says why, with what it had written. */
+    private void end(String reason) {
         String id = session;
         String text = runs.transcript();
         teardown();
         JSObject data = new JSObject();
         data.put("session", id);
-        data.put("reason", next.end);
+        data.put("reason", reason);
         data.put("text", text);
         notifyListeners("ended", data);
     }
@@ -244,6 +413,16 @@ public class HideSpeechPlugin extends Plugin {
                 return;
             }
             stopCall = call;
+            if (sound != null) {
+                // The recognizer reads to its sound's end and writes its last words; without one, the last sound answers.
+                sound.stop();
+                stopTimer = () -> {
+                    runs.close();
+                    finish();
+                };
+                main.postDelayed(stopTimer, FINAL_WAIT_MS);
+                return;
+            }
             // A run waiting for its one more try has nothing to finish.
             if (retryTimer != null) {
                 runs.close();
@@ -273,7 +452,15 @@ public class HideSpeechPlugin extends Plugin {
     public void cancel(PluginCall call) {
         String id = call.getString("session");
         main.post(() -> {
-            if (session != null && (id == null || id.equals(session))) teardown();
+            // A stop still waiting for its last words is answered with what there is, and the next press finds the microphone free.
+            if (session != null && (id == null || id.equals(session))) {
+                if (stopCall != null) {
+                    runs.close();
+                    finish();
+                } else {
+                    teardown();
+                }
+            }
             call.resolve();
         });
     }
@@ -285,11 +472,34 @@ public class HideSpeechPlugin extends Plugin {
         retryTimer = null;
         stopCall = null;
         session = null;
+        hears = "phone";
+        if (sound != null) {
+            sound.stop();
+            sound = null;
+            if (speakCall == null) releaseFocus();
+        }
+        dropRecognizer();
+        if (wantsData != null) askForData();
+    }
+
+    private void dropRecognizer() {
         if (recognizer != null) {
             recognizer.cancel();
             recognizer.destroy();
             recognizer = null;
         }
+        closeRunSound();
+    }
+
+    /** Has the system offer the language's speech data, once an app's life, so a later dictation shows its words as they are said. */
+    private void askForData() {
+        String lang = wantsData;
+        wantsData = null;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (asker == null) asker = SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext());
+        asker.triggerModelDownload(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang));
+        // Once it is there the phone's own recognizer is tried again.
+        offDevice.remove(lang);
     }
 
     // Reading aloud
@@ -369,13 +579,17 @@ public class HideSpeechPlugin extends Plugin {
             .setAudioAttributes(attributes())
             .setOnAudioFocusChangeListener((change) -> main.post(() -> {
                 if (change == AudioManager.AUDIOFOCUS_LOSS) stopReading();
+                // A call takes the app's own microphone, which would hear silence. The recognizer may take the audio for itself as
+                // its run starts, which is no reason to stop.
+                if (sound != null && change != AudioManager.AUDIOFOCUS_GAIN && audio.getMode() != AudioManager.MODE_NORMAL) endAll("interrupted");
             }))
             .build();
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.i(TAG, "audio focus not granted: the reading goes on");
     }
 
     private void releaseFocus() {
-        if (focus == null) return;
+        // A reading that ends leaves the audio with the app's own microphone while that is open.
+        if (focus == null || sound != null) return;
         AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
         if (audio != null) audio.abandonAudioFocusRequest(focus);
         focus = null;
@@ -438,6 +652,8 @@ public class HideSpeechPlugin extends Plugin {
     protected void handleOnDestroy() {
         main.post(() -> {
             endAll("background");
+            if (asker != null) asker.destroy();
+            asker = null;
             if (voice != null) voice.shutdown();
             voice = null;
             // A read waiting for the service is refused rather than left unanswered.

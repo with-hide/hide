@@ -1,0 +1,20 @@
+ CALL ask_user_question {"questions":[{"question":"Which
+ library?","header":"Library","multiSelect":false,"options":[{"label":"Alpha","description":"a"},{"label":"Beta","descr
+ iption":"b"}]}],"waitForAnswer":true}
+
+
+
+ [Library] wait for answer
+ answered; 1 answered; 0 unanswered
+ Library: Alpha
+
+
+ REPLY to: ,{"label":"Beta","description":"b"}]}],"waitForAnswer":true}
+
+ Cache hit 20.0%, 0.0s
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/project • omo-a • CH20.0% • $0.000+? • 1.1K/128K (0.8%) (auto)                        omo-model
+(😺 OmO Native by Q Kim) mem:omo-a-04160f8d 1m ago (+7) waiting_human · question

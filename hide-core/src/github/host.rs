@@ -10,11 +10,11 @@ use hide_node_link::gh::{JOB_LOG_TAIL_BYTES, repository_of_remote, valid_reposit
 
 use super::Where;
 use crate::code_host::{
-    BasePolicy, ByNumber, CardRead, ChangeHead, ChangeHeadFailure, ChangeRequestPage, CodeHost,
-    CommitChecks, CreateFailure, EditBody, FailedLog, Feedback, Handover, HeadMerge, HostAccess,
-    HostFailure, HostReads, Issues, JobLog, MergeProof, MergedHeads, Place, ReadClock,
-    RepositoryRef, Search, SearchTarget, Standing, UpdateBranch, Watch, WatchAnswer, WatchReader,
-    WatchRequest, WriteFailure,
+    BasePolicy, ByNumber, CardRead, ChangeHead, ChangeHeadFailure, ChangeRequestPage, ChangedFile,
+    ChangedFileFailure, CodeHost, CommitChecks, CreateFailure, EditBody, FailedLog, Feedback,
+    Handover, HeadMerge, HostAccess, HostFailure, HostReads, Issues, JobLog, MergeProof,
+    MergedHeads, Place, ReadClock, RepositoryRef, Search, SearchTarget, Standing, UpdateBranch,
+    Watch, WatchAnswer, WatchReader, WatchRequest, WriteFailure,
 };
 use crate::node_access::NodeLink;
 
@@ -229,6 +229,17 @@ impl CodeHost for Github {
 
     fn card(&self, node: &dyn NodeLink, place: &Place, number: u32) -> Result<CardRead, String> {
         super::card::read(node, &where_of(place), number)
+    }
+
+    fn changed_file(
+        &self,
+        node: &dyn NodeLink,
+        repository: &RepositoryRef,
+        number: u32,
+        head: &str,
+        path: &str,
+    ) -> Result<ChangedFile, ChangedFileFailure> {
+        super::file::read(node, &self.stored_name(repository), number, head, path)
     }
 
     fn merge(&self) -> Option<&dyn HeadMerge> {

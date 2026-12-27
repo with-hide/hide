@@ -400,8 +400,9 @@ pub const UNSUPPORTED_HOLDER: &str = "unsupported_holder";
 /// Every rule set for the pane's agent needs a newer evaluator than its
 /// holder has.
 pub const NO_RULES_FOR_HOLDER: &str = "no_rules_for_holder";
-/// The pane's facts are no longer followed: its watch ended some other way
-/// than with the pane (another watch took it, or the connection broke).
+/// The pane's facts are not followed now: its watch ended some other way than
+/// with the pane (another watch took it, or the connection broke, after which
+/// its node opens it again a few times).
 pub const WATCH_LOST: &str = "watch_lost";
 
 /// One agent's screen rule sets for a pane, highest priority first (the
@@ -611,6 +612,18 @@ pub trait PaneHolders: Send + Sync {
         _within: std::time::Duration,
     ) -> Result<HolderProof, HolderError> {
         self.proof(pane)
+    }
+    /// Each pane this node runs whose program is alive, with that program,
+    /// read from the records alone as [`Self::proof`] is: where a node looks
+    /// for the pane of a caller that runs in none. A link asks the node on
+    /// its other end instead, and names none itself.
+    fn running(&self) -> Vec<hide_kit::panes::RunningPane> {
+        Vec::new()
+    }
+    /// Keeps what a program in `pane` said the pane shows, for
+    /// [`Self::running`] to name.
+    fn note_shown(&self, _pane: &str, _shown: &hide_kit::panes::Shown) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
     /// Types `input` into the pane through the connection that holds its
     /// screen, in order with every other key typed there; a pane whose

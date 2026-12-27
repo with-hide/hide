@@ -100,16 +100,14 @@ pub enum BandKind {
 }
 
 /// The operator's turn: the pane's own approval, answer, block or stop, or a
-/// raised descendant's ask. It stays until it is answered; reading the pane
-/// only marks it read.
+/// raised descendant's ask. It stays until it is answered or put away;
+/// reading the pane changes nothing of it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneBand"))]
 pub struct Band {
     pub kind: BandKind,
     pub reason: Option<String>,
     pub since_unix_ms: Option<u64>,
-    /// The operator has had the pane focused since the ask arrived.
-    pub read: bool,
     /// The pane the band opens: the raised descendant, or for a draft the
     /// parent holding it.
     pub action: Option<Action>,
@@ -276,7 +274,6 @@ pub(crate) fn of(
                 kind: BandKind::Raised,
                 reason: None,
                 since_unix_ms: lead.since_unix_ms,
-                read: false,
                 action: Some(Action {
                     pane_id: lead.open_pane_id.clone(),
                     label: lead.title.clone(),
@@ -364,7 +361,6 @@ pub(crate) fn of(
                     .and_then(|request| request.line.clone()),
             },
             since_unix_ms: human.map_or(agent.state.request_since, |lead| lead.since_unix_ms),
-            read: !agent.unread,
             action: None,
             more: if kind == BandKind::Stopped {
                 0

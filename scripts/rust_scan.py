@@ -1,11 +1,13 @@
 """How the repository's source checks read Rust: comments and literals
 blanked with line numbers kept, what only a test build compiles told apart,
 and the module each file of a crate's targets belongs to, for
-`check-core-touches-no-machine.py`, `check-agent-folders.sh` and
-`scripts/ci-repeat.py`.
+`check-core-touches-no-machine.py`, `check-agent-folders.sh`,
+`check-agent-seam.py` and `scripts/ci-repeat.py`; and which files are one
+agent's own, for the two checks that let such a file name its agent.
 """
 import pathlib
 import re
+import tomllib
 
 _LITERALS = (
     r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^'\\\n])'"
@@ -15,6 +17,12 @@ _LITERALS = (
 _COMMENTS_AND_LITERALS = re.compile(r"/\*.*?\*/|//[^\n]*|" + _LITERALS, re.S)
 _TEST_MODULE = re.compile(
     r"#\[cfg\((?:all\()?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"
+)
+# The same declaration before its comments are blanked: only a file that
+# matches this can match the one above, and few do.
+_MAYBE_TEST_MODULE = re.compile(
+    r"#\[cfg\((?:all\()?test\b[^\]]*\](?:\s|#\[[^\]]*\]|//[^\n]*|/\*.*?\*/)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;",
+    re.S,
 )
 # What a module declaration looks like once comments and literals are blanked:
 # the attributes written above it, the `mod name` and how it ends. A brace is
@@ -52,9 +60,33 @@ def strip(text: str, keep_literals: bool = False) -> str:
     return _COMMENTS_AND_LITERALS.sub(replace, text)
 
 
-def strip_test_items(text: str) -> str:
-    """Blanks every item behind `#[cfg(test)]`, keeping line numbers."""
-    out = list(text)
+def agent_names(root: pathlib.Path) -> set:
+    """Every name an agent goes by in code: the id, aliases and programs of
+    each definition file, so an agent added there is known with no edit here."""
+    names = set()
+    for path in sorted((root / "hide-agent-adapter/agents").glob("*.toml")):
+        definition = tomllib.loads(path.read_text(encoding="utf-8"))
+        names.update([definition["id"], *definition.get("aliases", []), *definition.get("executables", [])])
+    return names
+
+
+def agent_module(relative: str, names: set) -> bool:
+    """Whether a file is one agent's own: its name, or a folder it sits in, is
+    the agent's or starts with it (`codex_launch.rs`, `login/claude.rs`)."""
+    parts = relative.split("/")
+    parts[-1] = pathlib.PurePosixPath(parts[-1]).stem
+    owned = {name.replace("-", "_") for name in names}
+    return any(
+        part == name or part.startswith((f"{name}_", f"{name}-", f"{name}."))
+        for part in parts for name in owned
+    )
+
+
+def strip_test_items(text: str, kept: str | None = None) -> str:
+    """Blanks every item behind `#[cfg(test)]`, keeping line numbers. The items
+    are found in `text`; with `kept`, the same text with its literals, they are
+    blanked there, so a brace in a string cannot end one early."""
+    out = list(kept if kept is not None else text)
     for match in re.finditer(r"#\[cfg\((all\()?test\b[^\]]*\]", text):
         start, position, depth, end = match.start(), match.end(), 0, None
         while position < len(text):
@@ -90,7 +122,10 @@ def test_modules(root: pathlib.Path, trees: list) -> set:
     compiles."""
     found = set()
     for parent in (path for tree in trees for path in tree.rglob("*.rs")):
-        text = strip(parent.read_text())
+        raw = parent.read_text()
+        if not _MAYBE_TEST_MODULE.search(raw):
+            continue
+        text = strip(raw)
         directory = parent.parent if parent.name in ("lib.rs", "mod.rs", "main.rs") else parent.with_suffix("")
         for match in _TEST_MODULE.finditer(text):
             name = match.group(1)

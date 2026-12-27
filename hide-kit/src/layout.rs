@@ -58,6 +58,14 @@ pub fn voice_models(home: &Path) -> PathBuf {
     hide_home(home).join("cache/voice-models")
 }
 
+/// The model calls Hide writes down itself for an agent whose own records
+/// hold no day (Hermes), one folder an agent, which the usage ledger reads
+/// (`hide_session::usage::kept`). The account's, as an agent's own session
+/// files are: every daemon of the account reads the same calls.
+pub fn usage_calls(home: &Path, agent: hide_agent_adapter::SessionFormat) -> PathBuf {
+    hide_agent_hooks::usage_calls::folder(home, agent)
+}
+
 /// Four GiB across all pins, including an in-progress installation.
 /// Crossing it refuses the run; it never evicts a CLI another run may use.
 pub const JOURNEY_CLI_CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -1154,6 +1162,14 @@ pub fn pane_record(state_dir: &Path, pane: &str) -> PathBuf {
     pane_records(state_dir).join(format!("{pane}.json"))
 }
 
+/// What the program in front of `pane` last said the pane shows
+/// (`crate::panes::Shown`), beside the panes' records and none of them.
+pub fn pane_shown(state_dir: &Path, pane: &str) -> PathBuf {
+    holder_panes(state_dir)
+        .join("shown")
+        .join(format!("{pane}.json"))
+}
+
 /// The one lock every change of a pane record is made under.
 pub fn pane_records_lock(state_dir: &Path) -> PathBuf {
     pane_records(state_dir).join(".lock")
@@ -1298,6 +1314,7 @@ mod tests {
             helper_root(home),
             crate::kit_state_dir(home),
             holders_root(home),
+            usage_calls(home, hide_agent_adapter::SessionFormat::Hermes),
         ] {
             assert!(path.starts_with("/home/me/.hide"), "{}", path.display());
         }

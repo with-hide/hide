@@ -5,13 +5,14 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { MissionNodeMark } from "./mission-node-mark";
+import { TooltipProvider } from "./ui/tooltip";
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-async function draw(props: Omit<Parameters<typeof MissionNodeMark>[0], "label" | "hint">): Promise<HTMLElement> {
+async function draw(props: Omit<Parameters<typeof MissionNodeMark>[0], "label">): Promise<HTMLElement> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"); document.body.append(host);
-  await act(async () => createRoot(host).render(<MissionNodeMark {...props} label="state" hint={false} />));
+  await act(async () => createRoot(host).render(<TooltipProvider><MissionNodeMark {...props} label="state" /></TooltipProvider>));
   return host.querySelector<HTMLElement>("[data-node-mark]")!;
 }
 

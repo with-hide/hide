@@ -323,12 +323,21 @@
         "based_on": {
           "type": "string",
           "description": "The built-in agent it copies, whose runtime it speaks: its mark, its\nmodel switch and its session reader (ADR 0018)."
+        },
+        "start": {
+          "description": "Whether Hide starts it, and what its file lacks when Hide does not.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CopyStart"
+            }
+          ]
         }
       },
       "required": [
         "id",
         "name",
-        "based_on"
+        "based_on",
+        "start"
       ],
       "description": "A copy (`based_on`) of a built-in agent, as the snapshot and the phone's\n`agents` frame carry it."
     },
@@ -1329,6 +1338,12 @@
             }
           ]
         },
+        "pinned_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the operator pinned this session to the top of its project\n(with-hide/hide#3587); pinned rows stand first, in the order they\nwere pinned."
+        },
         "escalation": {
           "anyOf": [
             {
@@ -2252,13 +2267,19 @@
             "type": "string"
           },
           "default": {}
+        },
+        "efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "kind",
         "models"
       ],
-      "description": "The agent kind and each kind's model the operator last chose, kept in the\ncore's store so every start surface and every window preselects the same\npair (PRD home-device-rail D-18). A kind with no model here starts with\nits CLI's own default, and no kind at all means the first start of this\nstore."
+      "description": "The agent kind and each kind's model and effort the operator last chose,\nkept in the core's store so every start surface and every window\npreselects the same ones (PRD home-device-rail D-18). A kind with no model\nor no effort here starts with its CLI's own default, and no kind at all\nmeans the first start of this store. A store from before efforts were\nchosen has none, and an older Hide passes them by."
     },
     "AgentStartReceiptSnapshot": {
       "type": "object",
@@ -2774,6 +2795,23 @@
         "model"
       ]
     },
+    "AiModelEfforts": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "description": "The one the model runs at when a start names none."
+        },
+        "takes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The ones the model takes, none for a model that takes no effort."
+        }
+      },
+      "description": "What an agent's CLI says of one listed model's reasoning efforts."
+    },
     "AiProfileModels": {
       "type": "object",
       "properties": {
@@ -2804,6 +2842,16 @@
           "type": "object",
           "additionalProperties": {
             "type": "string"
+          }
+        },
+        "cli_default_model": {
+          "type": "string",
+          "description": "[`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's\nown account."
+        },
+        "model_efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AiModelEfforts"
           }
         },
         "models_fixed": {
@@ -2941,6 +2989,17 @@
             "type": "string"
           },
           "description": "The model a session started with a listed model records where it is\nnot the model itself (Claude Code's `resolvedModel`: `opus` runs as\n`claude-opus-5-5`), so a session's bar finds the entry its records\nname (with-hide/hide#3823)."
+        },
+        "cli_default_model": {
+          "type": "string",
+          "description": "The listed model the agent runs with when a start names none, as its\nCLI resolves the account's settings on the row's machine; absent\nwhere the CLI does not say or runs one it does not list."
+        },
+        "model_efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AiModelEfforts"
+          },
+          "description": "What the CLI says of each listed model's reasoning efforts; a model\nit says nothing of has none here."
         },
         "models_fixed": {
           "type": "boolean",
@@ -7876,6 +7935,26 @@
       ],
       "description": "Settings › Skills & MCP: one item of the machine's store as its own\nreport lists it, with no file and no key value. A repository's address\nis as it may cross (`Source::carried`)."
     },
+    "CopyStart": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "starts",
+          "description": "Its file gives it a folder of its own, so Hide starts it as itself."
+        },
+        {
+          "type": "string",
+          "const": "no_folder",
+          "description": "Its file names no folder of its own (`home`), or the copied agent's:\nit works in the copied agent's account and is only recognized."
+        },
+        {
+          "type": "string",
+          "const": "base_unsupported",
+          "description": "The copied agent is one Hide does not start, or one whose account no\nfolder moves, so a copy of it is only recognized."
+        }
+      ],
+      "description": "Whether Hide starts a copy of a built-in agent ([`Definition::copy_start`])."
+    },
     "CoreDiagnostic": {
       "type": "object",
       "properties": {
@@ -8381,6 +8460,17 @@
         "login_blocked": {
           "type": "boolean",
           "description": "A message in it waits for its sign-in (`Runtime::desk_login_blocked`):\nits list says signed out, or the agent itself refused one for it, which\nleaves the profile pickable."
+        },
+        "cli_default_model": {
+          "type": "string",
+          "description": "The model the agent runs with in this profile when nothing names one,\nas its CLI says there; left out until that list was read at the\nprofile's version now, and where the CLI does not say."
+        },
+        "default_efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The effort each model runs at in this profile when nothing names one,\nfrom the same read."
         }
       },
       "required": [
@@ -9402,6 +9492,14 @@
         "runs": {
           "type": "string",
           "description": "The model a session started with this one records where that is not\nthe id (Claude Code's `opus` runs as `claude-opus-5-5`), as the\nagent's model list on this machine says (`model_runs`), so a bar\nfinds the entry a thread's records name; added as the section is\ncomposed and never kept, as a session offers none."
+        },
+        "cli_default": {
+          "type": "boolean",
+          "description": "The model the agent runs with when nothing names one, as its CLI says\nof its built-in account on this machine (`cli_default_model`); added\nas `runs` is."
+        },
+        "default_effort": {
+          "type": "string",
+          "description": "The effort this model runs at when nothing names one, as the CLI says\n(`model_efforts`); added as `runs` is."
         }
       },
       "required": [
@@ -13973,6 +14071,10 @@
             }
           ]
         },
+        "stand": {
+          "type": "string",
+          "description": "Where its conversation stands (`ThreadLine::stand`): it moves when\nsomething is said or asked in it and for nothing else, which a phone\ncompares before words said with no link go by themselves\n(mission-186). Empty while the core does not know it, and from a core\nbefore it."
+        },
         "rev": {
           "type": "integer",
           "format": "uint64",
@@ -17754,6 +17856,10 @@
         "stalled": {
           "type": "boolean",
           "description": "The line typed last opened no turn the doorbell could see, so the\nnext waits for `▶ 이어 보내기` or the agent's next move."
+        },
+        "halted": {
+          "type": "boolean",
+          "description": "The operator stopped its agent's mission, so the line waits until the\nmission goes on."
         },
         "cleared": {
           "description": "What `모두 지우기` took, while `되돌리기` can bring it back.",
@@ -21728,6 +21834,14 @@
           "type": "boolean",
           "description": "The operator asked the Conductor to end the mission and it has not\nclosed it yet (`미션 종료`)."
         },
+        "halt": {
+          "description": "The operator stopped the whole mission (`모두 멈추기`) and it has not\ngone on yet; absent for one that goes on. `status` stays `running`,\nwhich is what a phone from before the stop reads.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/MissionHalt"
+            }
+          ]
+        },
         "conductor_letters": {
           "anyOf": [
             {
@@ -21959,6 +22073,11 @@
           "type": "string",
           "const": "recent",
           "description": "The quiet period after the Conductor's last work or input: the input is\nempty, but a press may not be wanted yet, so it says what happened."
+        },
+        {
+          "type": "string",
+          "const": "halted",
+          "description": "The operator stopped the mission: it goes once the mission goes on."
         }
       ],
       "description": "Why a waiting answer is not typed yet, in the words the operator can act\non: the Conductor works, the operator's own typing is in its input, the\nquiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.\n`Forced` is the press of `지금 보내기`, until the doorbell types it or\nfinds text in the input and gives the earlier reason back."
@@ -22157,6 +22276,16 @@
           "type": "string",
           "const": "wait_expired",
           "description": "A waiting node passed its deadline (D-07)."
+        },
+        {
+          "type": "string",
+          "const": "work_unlinked",
+          "description": "Every line passes, but one was recorded on work that is in none of\nthe node's pull requests (`NodeState::apart`): the new work's pull\nrequest is not on the node."
+        },
+        {
+          "type": "string",
+          "const": "work_unread",
+          "description": "Every line passes, but Hide could not read which work one was\nrecorded on (`NodeState::apart`)."
         }
       ],
       "description": "Why a node waits on someone to look (PRD mission-node-simple D-04): the\none `!` its card carries, and the line its hover and the operator's\nitem say."
@@ -22887,6 +23016,210 @@
         "end"
       ],
       "description": "When a node's gate asks the operator (PRD node-presets D-06): once the\nConductor shows its screens or the node's own lines are met, before its\nCI and checkers (`end`, the gate of PRD mission-human-gate, as the\noperator decided 2026-11-14), or before its work starts, once every node\nit depends on is done (`start`)."
+    },
+    "MissionHalt": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Names the stop: what `mission_go_on` answers."
+        },
+        "since_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stage": {
+          "$ref": "#/$defs/MissionHaltStage"
+        },
+        "failed": {
+          "description": "Why the words of the last press did not reach the Conductor.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/MissionAnswerFailure"
+            }
+          ]
+        },
+        "unsent": {
+          "type": "string",
+          "description": "The operator's words no turn took yet, which the box starts with."
+        },
+        "moving": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissionHaltMoving"
+          },
+          "description": "The agents not at rest under the stop, each with why."
+        }
+      },
+      "required": [
+        "key",
+        "since_unix_ms",
+        "stage",
+        "moving"
+      ],
+      "description": "A stopped mission as the screens and `hide mission show` draw it."
+    },
+    "MissionHaltMoving": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "conductor": {
+          "type": "boolean",
+          "description": "The mission's Conductor, which the screens name so."
+        },
+        "why": {
+          "$ref": "#/$defs/MissionHaltMovingWhy"
+        }
+      },
+      "required": [
+        "agent_id",
+        "name",
+        "pane_id",
+        "conductor",
+        "why"
+      ],
+      "description": "One agent of a stopped mission that is not at rest."
+    },
+    "MissionHaltMovingWhy": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "device_disconnected",
+            "unsupported",
+            "unconfirmed"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "background",
+          "description": "Its turn is over and work it left in the background still runs."
+        },
+        {
+          "type": "string",
+          "const": "working",
+          "description": "It works again: the operator typed to it, or it set itself going."
+        }
+      ],
+      "description": "Why an agent of a stopped mission is not at rest."
+    },
+    "MissionHaltPlan": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "conductor",
+          "description": "The Conductor's turn that changes the plan."
+        },
+        {
+          "type": "string",
+          "const": "question",
+          "description": "The operator's answer to what the Conductor asked instead."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "description": "That turn ended on an error of the Conductor's provider."
+        },
+        {
+          "type": "string",
+          "const": "limit",
+          "description": "That turn ended at the Conductor's usage limit."
+        },
+        {
+          "type": "string",
+          "const": "interrupted",
+          "description": "That turn was interrupted."
+        },
+        {
+          "type": "string",
+          "const": "gone",
+          "description": "No Conductor holds the mission any more."
+        },
+        {
+          "type": "string",
+          "const": "end",
+          "description": "The Conductor was asked to end the mission."
+        }
+      ],
+      "description": "What a mission going on with words waits on."
+    },
+    "MissionHaltStage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "stopped"
+            }
+          },
+          "required": [
+            "at"
+          ],
+          "description": "Everyone rests; the box asks what to change."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "telling"
+            },
+            "words": {
+              "type": "string"
+            },
+            "state": {
+              "description": "Where their delivery stands; absent for a Hide Bot thread, whose\nnext turn takes them.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/MissionAnswerState"
+                }
+              ]
+            },
+            "hold": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/MissionAnswerHold"
+                }
+              ]
+            }
+          },
+          "required": [
+            "at",
+            "words"
+          ],
+          "description": "The words are on their way to the Conductor."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "planning"
+            },
+            "waits_on": {
+              "$ref": "#/$defs/MissionHaltPlan"
+            }
+          },
+          "required": [
+            "at",
+            "waits_on"
+          ],
+          "description": "The Conductor changes the plan; the others go on when it is done."
+        }
+      ],
+      "description": "How far the mission is on its way to going on."
     },
     "MissionHeldCellReason": {
       "oneOf": [
@@ -26129,10 +26462,6 @@
           "format": "uint64",
           "minimum": 0
         },
-        "read": {
-          "type": "boolean",
-          "description": "The operator has had the pane focused since the ask arrived."
-        },
         "action": {
           "anyOf": [
             {
@@ -26170,11 +26499,10 @@
         "kind",
         "reason",
         "since_unix_ms",
-        "read",
         "action",
         "more"
       ],
-      "description": "The operator's turn: the pane's own approval, answer, block or stop, or a\nraised descendant's ask. It stays until it is answered; reading the pane\nonly marks it read."
+      "description": "The operator's turn: the pane's own approval, answer, block or stop, or a\nraised descendant's ask. It stays until it is answered or put away;\nreading the pane changes nothing of it."
     },
     "PaneBandAction": {
       "type": "object",
@@ -31695,12 +32023,17 @@
             "code": {
               "type": "string",
               "const": "registration_unreadable"
+            },
+            "reason": {
+              "type": "string",
+              "default": ""
             }
           },
           "required": [
-            "code"
+            "code",
+            "reason"
           ],
-          "description": "Git's worktree list could not be read again."
+          "description": "Git's worktree list could not be read again; `reason` is Git's words,\nempty from a node that sends none."
         },
         {
           "type": "object",
@@ -31789,12 +32122,17 @@
             "code": {
               "type": "string",
               "const": "state_unreadable"
+            },
+            "reason": {
+              "type": "string",
+              "default": ""
             }
           },
           "required": [
-            "code"
+            "code",
+            "reason"
           ],
-          "description": "The worktree's status or folder could not be read again."
+          "description": "The worktree's status or folder could not be read again; `reason` is\nGit's or the system's words, empty from a node that sends none."
         },
         {
           "type": "object",
@@ -33454,9 +33792,10 @@
         "pi",
         "omp",
         "cursor",
-        "antigravity"
+        "antigravity",
+        "hermes"
       ],
-      "description": "The local agent session formats supported by Hide, each a file per\nsession."
+      "description": "The local agent session formats Hide reads, each a file per session but\nHermes's, one database of every session."
     },
     "SessionGroup": {
       "type": "string",
@@ -40387,6 +40726,16 @@
           "description": "The operator's 다시 볼 것 marks, by root pane (PRD revisit-group D-11).",
           "default": {}
         },
+        "pinned_sessions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "description": "The sessions the operator pinned to the top of their project, by\nroot pane, with when (with-hide/hide#3587). A pane keeps its pin\nthrough sleep and wake and loses it when it closes.",
+          "default": {}
+        },
         "session_resolution_inputs": {
           "type": "object",
           "additionalProperties": {
@@ -40993,6 +41342,7 @@
       "required": [
         "resolved_sessions",
         "revisit_sessions",
+        "pinned_sessions",
         "session_resolution_inputs",
         "session_collapsed_checkout_ids",
         "session_open_folds",

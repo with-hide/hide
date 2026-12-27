@@ -121,6 +121,7 @@
       "skill",
       "guidance",
       "letters",
+      "bell",
       "memory",
       "sleep",
       "fork",
@@ -156,6 +157,7 @@
       "skill",
       "guidance",
       "letters",
+      "bell",
       "memory",
       "sleep",
       "fork",
@@ -206,6 +208,38 @@
       "tokens": "antigravity_transcript",
       "cost": "no_such_data",
       "models": "no_such_data",
+      "session": "usage_record",
+      "project": "usage_record"
+    }
+  },
+  {
+    "id": "hermes",
+    "context": {
+      "guidance": "plugin:hermes",
+      "memory": "plugin:hermes",
+      "titles": "hermes"
+    },
+    "hook": {
+      "sample": "hide-agent-hooks/src/hermes_plugin/plugin.py"
+    },
+    "session": {
+      "sample": "hide-session/tests/fixtures/adapters/hermes-1.1.1/state.sql"
+    },
+    "features": [
+      "skill",
+      "guidance",
+      "letters",
+      "memory",
+      "titles"
+    ],
+    "usage": {
+      "five_hour": "no_such_data",
+      "weekly": "no_such_data",
+      "scoped": "no_such_data",
+      "monthly": "no_such_data",
+      "tokens": "hermes_hook",
+      "cost": "no_such_data",
+      "models": "usage_record",
       "session": "usage_record",
       "project": "usage_record"
     }

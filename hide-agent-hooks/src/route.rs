@@ -423,11 +423,24 @@ pub fn mark(install: &str) -> Option<String> {
 /// entry ([`install_of_guest_root`]) is the exception: a place that names
 /// no installation is never its pane, so it does nothing there either. The
 /// answer reads this process's environment and arguments and nothing else.
+///
+/// A caller that speaks for a conversation
+/// ([`crate::pane::HIDE_SESSION`]) runs in no pane, so every
+/// installation's entry asks its own daemon, and only the one whose pane
+/// shows the conversation is answered.
 pub fn foreign_pane() -> bool {
+    if crate::pane::session().is_some() {
+        return false;
+    }
     foreign(
         std::env::var(INSTALL_VARIABLE).ok().as_deref(),
         std::env::args().skip(1),
     )
+}
+
+/// The installation that wrote the entry this process was started by.
+pub fn entry_install() -> Option<String> {
+    parse_install(std::env::args().skip(1)).ok().flatten()
 }
 
 fn foreign(pane: Option<&str>, arguments: impl Iterator<Item = String>) -> bool {
@@ -491,10 +504,19 @@ pub(crate) fn install_in_command(command: &str) -> Result<Option<String>, ()> {
 /// hook rather than silently contacting another daemon.
 pub fn state_dir(home: &Path) -> Result<PathBuf, &'static str> {
     let read = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
-    if let Some(state) = read(STATE_VARIABLE) {
-        return Ok(PathBuf::from(state));
+    let named = read(STATE_VARIABLE).map(PathBuf::from);
+    let installed = || installed().as_ref().map_err(|_| "record");
+    // A caller that speaks for a conversation carries another pane's
+    // variables, so its entry's own route comes first.
+    if crate::pane::session().is_some()
+        && let Some(route) = installed()?
+    {
+        return Ok(route.clone());
     }
-    if let Some(route) = installed().as_ref().map_err(|_| "record")? {
+    if let Some(state) = named {
+        return Ok(state);
+    }
+    if let Some(route) = installed()? {
         return Ok(route.clone());
     }
     Ok(crate::state_folder::state_dir(

@@ -150,6 +150,49 @@ fn the_first_step_moves_on_when_its_pass_lands_and_a_restart_reopens_there() {
     assert_eq!(step(&restarted), Some(FirstRunStep::Notifications));
 }
 
+/// The kit and a started agent both write the agent's own files
+/// (with-hide/hide#4001), so the read of the model lists the core makes by
+/// itself waits for the launch pass, for the choice of agents and for the pass
+/// that choice queues. A caller that waits for the lists has them read at once.
+#[test]
+fn the_cores_first_model_read_waits_for_the_kit_and_a_callers_does_not() {
+    let mut runtime = runtime();
+    runtime.set_live(crate::engine::fake::FakeEngine::absent().live());
+    assert!(
+        !runtime.ai_request().observing,
+        "the session is read before the launch pass is queued"
+    );
+    runtime.queue_local_kit_launch();
+    assert!(!runtime.ai_request().observing, "the launch pass is queued");
+    run_queued_pass(&mut runtime, &first_run_pass());
+    assert_eq!(step(&runtime), Some(FirstRunStep::Agents));
+    assert!(!runtime.ai_request().observing, "no agent is chosen yet");
+
+    let node = runtime.node.to_string();
+    let catalog = runtime.agent_catalog(&node, None, false).unwrap();
+    assert_eq!(catalog["models_read_pending"], true);
+    assert!(runtime.ai_request().observing, "`hide agent catalog` waits");
+    runtime.ingest_background_ai(super::agents_settings_remote::ready_read(&["claude"]));
+    assert!(!runtime.ai_request().observing, "its read landed");
+
+    runtime.dispatch_json(&event(
+        "agent_onboarding_apply",
+        serde_json::json!({"agents": ["claude-code"]}),
+    ));
+    assert!(!runtime.ai_request().observing, "the chosen agent goes in");
+    run_queued_pass(
+        &mut runtime,
+        &pass(
+            false,
+            vec![
+                agent("claude-code", true, ComponentState::Installed),
+                agent("codex", false, ComponentState::Off),
+            ],
+        ),
+    );
+    assert!(runtime.ai_request().observing, "the kit is done");
+}
+
 /// B12: a chosen agent whose piece failed keeps the first step on screen, and
 /// Continue again sends that agent again and moves on once it is in place.
 #[test]

@@ -369,6 +369,33 @@ impl PreparedChanges {
     }
 }
 
+/// One changed file's read, ready to run on any thread (`Core::prepare_pr_file`).
+pub struct PreparedPrFile {
+    pub(crate) node: Arc<dyn crate::node_access::NodeLink>,
+    pub(crate) host: crate::code_host::Host,
+    pub(crate) repository: crate::code_host::RepositoryRef,
+    pub(crate) number: u32,
+    pub(crate) head: String,
+    pub(crate) path: String,
+    /// The lines the card counts as added or removed in it at that head.
+    pub(crate) counted: u32,
+}
+
+impl PreparedPrFile {
+    /// Asks the pull request's host for the file's changed lines. Blocks on
+    /// the host's program, which the node bounds.
+    pub fn read(self) -> Result<crate::ChangedFile, crate::ChangedFileFailure> {
+        let file = self.host.changed_file(
+            self.node.as_ref(),
+            &self.repository,
+            self.number,
+            &self.head,
+            &self.path,
+        )?;
+        Ok(file.counted(self.counted))
+    }
+}
+
 /// The threads a `desk_*` event that works on a thread's body names, read
 /// without the lock: the one it names, or each thread box of the daemon's
 /// `desk_typing`, at most the boxes the core holds as written in
@@ -1707,11 +1734,15 @@ impl Core {
         let shelved = lock_recover(&self.runtime).shelved_files(&command);
         let visiting = shelved.map(crate::mission_store::ShelfRead::read);
         // The repositories a plan names are read on the mission's machine
-        // here, off the lock too (PRD mission-multi-repo D-3).
+        // here, off the lock too (PRD mission-multi-repo D-3), and so is the
+        // folder a worker's record is made in.
         let asks = lock_recover(&self.runtime).plan_repository_asks(device, caller, &command);
-        let reads = asks
+        let repositories = asks
             .map(crate::runtime::missions::PlanRepositoryAsk::read)
             .unwrap_or_default();
+        let ask = lock_recover(&self.runtime).record_work_ask(device, caller, &command);
+        let work = ask.map(crate::runtime::mission_work::WorkAsk::read);
+        let reads = crate::runtime::missions::CommandReads { repositories, work };
         let (answer, changed) = lock_recover(&self.runtime)
             .mission_command_read(device, caller, expected, command, visiting, reads)?;
         if changed {
@@ -2875,6 +2906,23 @@ impl Core {
             .phone_changes_request(&(device_id.to_owned(), checkout_path.to_owned()))
             .map_err(str::to_owned)?;
         Ok(PreparedChanges { request, committed })
+    }
+
+    /// Prepares the read of one changed file of a listed pull request, for
+    /// the phone (`Runtime::prepare_pr_file`): one short step under the lock.
+    /// The read itself is [`PreparedPrFile::read`], run by the caller off the
+    /// owner thread. The error says why, for the log.
+    pub fn prepare_pr_file(
+        &self,
+        workspace_id: &str,
+        number: u32,
+        head: &str,
+        path: &str,
+    ) -> Result<PreparedPrFile, String> {
+        if !check_owner_thread(self, "prepare_pr_file") {
+            return Err("core_unavailable".to_owned());
+        }
+        lock_recover(&self.runtime).prepare_pr_file(workspace_id, number, head, path)
     }
 
     pub fn snapshot_delta(&self, have_revision: u64) -> Vec<u8> {

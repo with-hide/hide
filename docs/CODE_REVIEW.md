@@ -76,6 +76,7 @@ So every review covers the perspectives below, and names the perspective of each
 `AGENTS.md`, Every Agent And Feature On Every System, owns the rule; a review checks the change against it.
 
 - Logic outside an agent's definition file (`hide-agent-adapter/agents/*.toml` and what reads it) that names one agent (`claude`, `codex`, `gemini`...): adding another agent must need a definition and no new branch.
+  `scripts/check-agent-seam.py` fails on a name in production Rust or TypeScript; a review reads what it cannot see: a branch on a fact only one agent has, spelled without its name (a constant or a question of an agent's own file included); a product name or other case (`"Codex"`); a template string, a regular expression or a property (`logos.codex`) in TypeScript, and the keys `pi` and `cursor`; an example, a `.js` or `.mjs` file; a file whose name only happens to start with an agent's (`cursor_position.rs`); and whether an exception the change adds to the script has a reason that holds.
 - A macOS, Windows or Linux difference written inline instead of once in its layer (`hide-platform`, `desktop/src/main/`), or a feature that works on this machine's pane and not on a pane of a connected device.
 - A gap on a system or a device that has no cell in `docs/INSTALL.md`, What each system supports, with its reason and what would close it.
 - `gh`, `glab`, GitHub or GitLab words in core logic outside the host interface: GitLab and a later Bitbucket should need an adapter and nothing else.

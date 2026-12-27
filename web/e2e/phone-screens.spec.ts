@@ -1,25 +1,26 @@
 // The phone's screens as mission-131 laid them out, on the built phone app against fake computers behind the relay
 // (`phone-relay-fixture.ts`): the app opens straight on every computer's list when two are saved, its bar is 에이전트 · 미션 · PR
 // (mission-135 merged 알림 into 에이전트), the bots of every computer lead the 에이전트 tab with their computer's letters, one of
-// another computer opening its room there, and the device choice is one line that folds open (c1); 에이전트 is one list in the
+// another computer opening its room there, and the device choice is the sheet the title opens (c1); 에이전트 is one list in the
 // desktop's order and alone carries 내 차례's number, and a row's time counts from the moment the desktop's row does (c2); a screen's head is two lines beside its
 // back button, and back, the page's or the system's, returns to where a screen was opened from (c3); and how a sheet moves (mission-184).
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
+import { pressHeadRow } from "./phone-head";
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
 
 type Relay = Awaited<ReturnType<typeof startPhoneRelay>>;
 
-/** What the Android app does on the system back (`ShellActivity.pressPageBack`): it presses the page's own visible back. */
+/** What the Android app's system back comes to with no menu open (`appBack.ts`): the visible back of the screen on view, never of one that is leaving. */
 async function systemBack(page: Page): Promise<void> {
   const pressed = await page.evaluate(() => {
     const dialog = [...document.querySelectorAll('[role="dialog"][data-state="open"]')].pop();
-    const back = (dialog || document).querySelector<HTMLButtonElement>("button[data-phone-back]:not(:disabled)");
-    if (!back || !back.getClientRects().length) return false;
+    const back = [...(dialog || document).querySelectorAll<HTMLButtonElement>("button[data-phone-back]:not(:disabled)")].filter((one) => one.getClientRects().length > 0 && !one.closest("[inert]")).at(-1);
+    if (!back) return false;
     (document.activeElement as HTMLElement | null)?.blur();
     back.click();
     return true;
@@ -42,7 +43,7 @@ async function twoComputers(relay: Relay): Promise<Relay> {
   return second;
 }
 
-test("with two computers the app opens on every computer's 에이전트, its bar, every computer's bots atop it and the device line folding open (c1)", async ({ page, relay }) => {
+test("with two computers the app opens on every computer's 에이전트, its bar, every computer's bots atop it and the device sheet its title opens (c1)", async ({ page, relay }) => {
   const second = await twoComputers(relay);
   // The computer opened last is the door: it has one agent at work. Hide Bot is on on both, each with its own Hide bot.
   second.state.working = true;
@@ -52,9 +53,9 @@ test("with two computers the app opens on every computer's 에이전트, its bar
     await pairRelay(page, second, relay.origin);
     // Opened again from its icon, the app goes straight to 모든 기기 on 에이전트, without the list of computers first.
     await page.goto(`${relay.origin}/`);
-    const fold = page.locator("[data-phone-device-fold-toggle]");
-    await expect(fold).toHaveAttribute("data-phone-device-fold-toggle", "all");
-    await expect(fold).toHaveText(/All devices\s*·\s*2/);
+    const title = page.locator("[data-phone-host-picker]");
+    await expect(title).toHaveAttribute("data-phone-host-picker", "all");
+    await expect(title).toHaveText("All devices");
     await onTab(page, "agents");
     // Both computers' 내 차례, each row led by its computer's device-rail letters before the project.
     const asks = page.locator('[data-phone-group="needs_you"] [data-phone-computer]');
@@ -76,15 +77,17 @@ test("with two computers the app opens on every computer's 에이전트, its bar
     await expect(page.locator('[data-phone-agent="test-device|pane-two-work"]')).toBeVisible();
     await screenshot(page, "phone-screens-agents-bots");
 
-    // The device line folds open in place into 모든 기기, each computer by its letters and name, and 기기 추가.
-    await fold.tap();
-    const choices = page.locator("[data-phone-computer-choice]");
+    // The title opens 모든 기기, checked, each computer by its letters and name, 기기 추가 and Settings.
+    await title.tap();
+    const choices = page.locator("[data-phone-device-sheet] [data-phone-computer-choice]");
     await expect(choices).toHaveCount(3);
-    await expect(choices.locator("[data-phone-computer-name]")).toHaveText(["MacBook", "Mac mini"]);
+    await expect(choices.locator("[data-phone-computer-name]")).toHaveText(["All devices", "MacBook", "Mac mini"]);
+    await expect(page.locator('[data-phone-computer-choice="all"]')).toHaveAttribute("aria-pressed", "true");
     expect(await choices.locator("[data-device-tile-letters]").evaluateAll((all) => all.map((tile) => tile.getAttribute("data-device-tile-letters")))).toEqual(["MB", "Mm"]);
     await expect(page.locator("[data-phone-add]")).toBeVisible();
-    await screenshot(page, "phone-screens-agents-fold");
-    await fold.tap();
+    await screenshot(page, "phone-screens-device-sheet");
+    await page.locator('[data-slot="sheet-close"]').press("Enter");
+    await expect(page.locator("[data-phone-device-sheet]")).toHaveCount(0);
 
     // The other computer's Hide opens its room on that computer, as its rows open there.
     await bots.locator(`[data-phone-bot-host="${relay.pairing.room}"] button`).tap();
@@ -130,34 +133,35 @@ test("에이전트 holds 내 차례 above the working agent in one list with the
   for (const tab of ["missions", "prs"]) await expect(page.locator(`[data-phone-tab="${tab}"]`)).not.toHaveAttribute("data-phone-tab-count");
 });
 
-test("a screen's head is two lines beside its back button over its tabs, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
+test("a session's head is two lines, the way to its terminal at the title's right, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
   relay.state.conductor = true;
   relay.state.missionAsk = true;
   relay.state.bots = true;
   await pairRelay(page, relay);
 
-  // The session screen: back, and beside it status, logo and title on one line over the project and the mission chip; then its tabs, full width.
+  // The session screen: back, status, logo and title, the state under them, and the way to its terminal at the right of both.
   await page.locator('[data-phone-group="needs_you"] [data-phone-agent="test-device|pane-one"]').tap();
   const detail = page.locator('[data-phone-detail="test-device|pane-one"]');
   await expect(detail).toBeVisible();
   const back = detail.locator('[data-phone-back="true"]');
   const title = detail.locator("[data-phone-head-title]");
   const line = detail.locator("[data-phone-head-line]");
-  const views = detail.locator("[data-phone-views]");
-  const chip = line.locator('[data-phone-detail-mission="mission-one"]');
-  await expect(chip).toBeVisible();
+  const views = detail.locator('[data-phone-view="terminal"]');
+  await expect(line).toBeVisible();
+  await atRest(page);
   const [backBox, leadBox, titleBox, lineBox, viewsBox] = await Promise.all([back, detail.locator("[data-phone-head-lead]"), title, line, views].map(async (part) => (await part.boundingBox())!));
-  expect(Math.abs(backBox.y + backBox.height / 2 - (titleBox.y + lineBox.y + lineBox.height) / 2)).toBeLessThan(4);
   expect(Math.abs(lineBox.x - leadBox.x)).toBeLessThan(1);
   expect(backBox.x).toBeLessThan(leadBox.x);
   expect(leadBox.x).toBeLessThan(titleBox.x);
   expect(lineBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
-  expect(viewsBox.y).toBeGreaterThanOrEqual(lineBox.y + lineBox.height - 1);
-  expect(viewsBox.width).toBeGreaterThan(390 * 0.8);
+  expect(viewsBox.x).toBeGreaterThan(titleBox.x + titleBox.width - 1);
+  // Back and that press stand beside the two lines together.
+  const middle = (titleBox.y + lineBox.y + lineBox.height) / 2;
+  for (const press of [backBox, viewsBox]) expect(Math.abs(press.y + press.height / 2 - middle)).toBeLessThan(4);
   await screenshot(page, "phone-screens-session");
 
-  // A mission opened from the session's chip: the system back returns to the session, then the session's back to 에이전트.
-  await chip.tap();
+  // A mission opened from the session's title: the system back returns to the session, then the session's back to 에이전트.
+  await pressHeadRow(page, '[data-phone-head-mission="mission-one"]');
   await expect(page.locator('[data-phone-back="missions"]')).toBeVisible();
   await systemBack(page);
   await expect(detail).toBeVisible();
@@ -218,6 +222,58 @@ test("a sheet comes up from the bottom, scrolls its list, goes down under a pull
   await page.locator("[data-phone-send]").tap();
   await expect(reply).toHaveValue("");
   await expect(reply).toBeFocused();
+});
+
+// The ring is the browser's own answer to a script's focus, and where a press lands is layout: a component test has neither (mission-184,
+// the joint check's 1 and 4). A tap there opens the sheet as the iPhone's web view tells it, whose tap puts the focus on no button, since
+// Playwright's own ends in a mouse press; the ring stood on the title from then on.
+test("a finger that closes a sheet leaves no ring on its button and a key does, and the small chip and cells take a press a finger tall", async ({ page, relay }) => {
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  const picker = page.locator("[data-phone-host-picker]");
+  const sheet = page.locator('[data-slot="sheet-content"]');
+  const ring = () => picker.evaluate((element) => getComputedStyle(element).boxShadow);
+  const none = await ring();
+  await picker.evaluate((element) => {
+    element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", isPrimary: true }));
+    (element as HTMLElement).click();
+  });
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  await page.touchscreen.tap(200, 40);
+  await expect(sheet).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  expect(await ring()).toBe(none);
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  await expect.poll(ring).not.toBe(none);
+
+  /** Taps `part` 5 px over or under what is drawn of it: 32 px drawn and 6 more on each side are a finger's 44. */
+  const tapPast = async (part: Locator, side: "over" | "under") => {
+    const box = (await part.boundingBox())!;
+    expect(box.height).toBe(32);
+    await page.touchscreen.tap(box.x + box.width / 2, side === "over" ? box.y - 5 : box.y + box.height + 5);
+  };
+  const chip = page.locator("[data-phone-start-agent]");
+  const side = page.locator("[data-phone-sheet-side]");
+  await page.locator("[data-phone-start]").tap();
+  for (const past of ["over", "under"] as const) {
+    await expect.poll(() => sheet.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
+    await tapPast(chip, past);
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
+    await page.locator("[data-phone-sheet-back]").tap();
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "words");
+  }
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await page.locator('[data-phone-agent="local|a1"]').tap();
+  await atRest(page);
+  const cell = (view: string) => page.locator(`[data-phone-view="${view}"]`);
+  await cell("terminal").tap();
+  await expect(cell("conversation")).toBeVisible();
+  await cell("conversation").tap();
+  await expect(cell("terminal")).toBeVisible();
 });
 
 // A sheet turned halfway (mission-184, the review's F1 to F3): it once jumped to its place first, and one opened again as it went was
@@ -303,6 +359,7 @@ test("a finger lights a row and dims a button while it is down, and the app sele
   await under('[data-phone-tab="missions"]', "backgroundColor");
   await page.locator('[data-phone-tab="prs"]').tap();
   await page.locator("[data-phone-pr]").first().tap();
+  await atRest(page);
   expect(await under("[data-phone-pr-merge]", "opacity")).toEqual(["1", "0.55"]);
 
   await page.reload();

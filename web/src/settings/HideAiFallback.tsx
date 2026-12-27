@@ -3,11 +3,11 @@ import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { Button } from "../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Group, Row } from "../components/settings-rows";
-import { CLI_DEFAULT, addableItems, fallbackItems, itemKey, itemRef, modelChoices, modelToValue, runsOnItem, unusableItems, valueToModel, type AiItem, type ProfileLists } from "../hideAi";
+import { addableItems, fallbackItems, itemKey, itemRef, runsOnItem, unusableItems, type AiItem, type ProfileLists } from "../hideAi";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { BackgroundAi } from "../snapshot";
+import { HideAiModel } from "./HideAiModel";
 import { ProviderState, useHideAiWords } from "./hideAiParts";
 
 /**
@@ -42,7 +42,6 @@ export function HideAiFallback({ ai, lists, actions, onChange }: { ai: Backgroun
 function FallbackRow({ index, item, model, actions, onChange }: { index: number; item: AiItem; model: string; actions: Actions; onChange: () => void }) {
   const { t } = useInterfaceTranslation();
   const { name } = useHideAiWords();
-  const choices = item.missing ? [] : modelChoices(item, model);
   const key = itemKey({ ...itemRef(item), device: null });
   return (
     <Row
@@ -60,25 +59,16 @@ function FallbackRow({ index, item, model, actions, onChange }: { index: number;
       }
     >
       {item.missing ? null : <ProviderState provider={item} />}
-      <Select
-        value={modelToValue(model)}
-        disabled={choices.length < 2}
-        onValueChange={(value) => {
+      <HideAiModel
+        item={item}
+        model={model}
+        label={t("hideAi.fallbackModelAria", { agent: name(item) })}
+        onChoose={(next) => {
           onChange();
-          actions.chooseAi(itemRef(item), valueToModel(value));
+          actions.chooseAi(itemRef(item), next);
         }}
-      >
-        <SelectTrigger aria-label={t("hideAi.fallbackModelAria", { agent: name(item) })} data-ai-fallback-model={key}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {choices.map((choice) => (
-            <SelectItem key={choice} value={choice}>
-              {choice === CLI_DEFAULT ? t("desk.bar.default") : (item.model_labels?.[choice] ?? choice)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        data-ai-fallback-model={key}
+      />
       <Button
         variant="ghost"
         size="icon-sm"

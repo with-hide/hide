@@ -50,6 +50,16 @@ it("numbers grouped roots in physical tab order, skipping children and duplicate
   expect(keycaps("child", "c1")).toBeNull();
 });
 
+it("numbers a project's pinned sessions first, under its row, also while the project is folded (issue 3587)", () => {
+  const agents = [agent("a"), agent("b", { pinned_at_unix_ms: 1 })];
+  const checkout = checkoutWith(["t1"]);
+  checkout.tabs[0]!.panes = [{ id: "a" }, { id: "b" }] as Checkout["tabs"][number]["panes"];
+  const state = (expanded: boolean) => ({ rest: legacyRest({ navigator: { focused_device_id: "local", devices: [{ id: "local", kind: "local" }], workspaces: [{ id: "w1", device_id: "local", is_git: true, expanded, checkouts: [checkout] }] }, status: { remote: [] } } as unknown as SnapshotRest, agents), agents });
+  expect(agentListOrder(state(true))).toEqual(["b", "a"]);
+  expect(agentListOrder(state(false))).toEqual(["b"]);
+  expect(sidebarAgentNumbers(state(true), { raisedOpen: [] })("b", "pinned:w1")).toBe(1);
+});
+
 // with-hide/hide-private#664: the core's sidebar tree names a child that works on another device, so the
 // numbering resolves it against every device's rows, not the front device's alone.
 it("numbers the roots of a tree that opens a child working on another device", () => {

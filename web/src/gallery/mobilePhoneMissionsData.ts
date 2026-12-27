@@ -8,6 +8,9 @@ import type { PhoneMission, PhoneMissionNode } from "../mobile/protocol";
 export const RELEASE_MISSION = "mission-release";
 /** The mission of general steps of each preset and a waiting step (PRD node-presets B10, B12). */
 export const PRESETS_MISSION = "mission-presets";
+/** The page's flow as the approved mockup draws it (mission-184 F1-F8), one that asks, one with many branches and a finished one, and two that try its lines: many steps that cross, and steps nothing joins. */
+export const FLOW_MISSIONS = { "phone-mission-ask": "flow-ask", "phone-mission-branches": "flow-branches", "phone-mission-done": "flow-done", "phone-mission-crossing": "flow-crossing", "phone-mission-apart": "flow-apart" } as const;
+export type PhoneFlowScene = keyof typeof FLOW_MISSIONS;
 /** The branch the release mission's results go to (PRD mission-destination D-52, B59): its steps' branch lines end there and its head names it. */
 const RELEASE_BRANCH = "release/1.2";
 
@@ -126,12 +129,79 @@ function presets(): PhoneMission {
   });
 }
 
+/** A pane the phone's list holds, so a step's sessions open and its Conductor's conversation is offered. */
+const HELD = { device_id: "local", pane_id: "w2" };
+
+/** The mockup's three phones and the two that try the lines (`FLOW_MISSIONS`). */
+function flows(): PhoneMission[] {
+  const conductor = { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: HELD };
+  const passed: Pick<PhoneMissionNode, "agent" | "checkers"> = { agent: HELD, checkers: [{ kind: "review", agent: "claude", state: "pass", bound: true, row: HELD }] };
+  const waiting: Pick<PhoneMissionNode, "agent" | "checkers"> = { agent: HELD, checkers: [{ kind: "review", agent: "claude", state: "open", bound: false, row: HELD }] };
+  const took = (hours: number) => ran("claude", "Opus 5.6", 40 * HOUR, hours * 60);
+  const now = (minutes: number) => ({ worked_at_unix_ms: Date.now() - minutes * MINUTE, run: { from: "launch" as const, agent: "claude", model: "Opus 5.6" } });
+  const planned = (key: string, title: string, depends_on: string[], over: Partial<PhoneMissionNode> = {}) => step(key, title, "planned", { depends_on, worker_agent: null, agent_runtime: null, ...over });
+  return [
+    mission(FLOW_MISSIONS["phone-mission-ask"], "1.2.0 릴리스 준비", {
+      conductor, destination: "main",
+      decision: "인증서가 만료됐어요. 이번 릴리스는 서명 없이 내보낼까요?",
+      question: { key: 3, why: null, options: ["서명 없이 진행", "릴리스 미루기"], recommend: 1, node: "sign", asked_at_unix_ms: Date.now() - 6 * MINUTE },
+      nodes: [
+        merged("notes", "릴리스 노트 초안", 2085, "claude", passed),
+        merged("bump", "버전 번호 올리기", 2080, "claude", passed),
+        step("sign", "Windows 서명", "working", { depends_on: ["bump"], ...waiting }),
+        step("rehearse", "마이그레이션 리허설", "working", { depends_on: ["bump"], pr: 2093, pr_state: "pending", ...waiting, ...now(4) }),
+        planned("verify", "릴리스 빌드 확인", ["sign", "rehearse"]),
+        planned("publish", "릴리스 공개", ["notes", "verify"]),
+      ],
+    }),
+    mission(FLOW_MISSIONS["phone-mission-branches"], "폰 앱 개편 · 진짜 앱처럼 움직이고, 화면은 가볍게", {
+      conductor, destination: "main",
+      nodes: [
+        merged("parts", "공용 부품", 4490, "claude", passed),
+        merged("start", "새 에이전트 창", 4487, "claude", passed),
+        merged("work", "미션 지도와 PR 화면", 4493, "claude", { depends_on: ["parts"], ...passed }),
+        step("talk", "대화", "working", { depends_on: ["parts"], pr: 4486, pr_state: "pending", ...waiting, ...now(12) }),
+        step("home", "첫 화면과 목록", "working", { depends_on: ["parts"], pr: 4508, pr_state: "failed", ...waiting, ...now(31) }),
+        step("pages", "화면 넘김", "working", { depends_on: ["parts"], agent_runtime: "asleep", work: { state: "asleep" } }),
+        planned("inputs", "첨부와 말로 쓰기", ["start", "talk"]),
+        planned("verify", "모아서 확인", ["work", "home", "pages", "inputs"]),
+      ],
+    }),
+    mission(FLOW_MISSIONS["phone-mission-done"], "봇도 터미널처럼 · 껐다 켜도 계속 일하기", {
+      conductor, destination: "main", status: "done", started_at_unix_ms: Date.now() - 38 * HOUR, closed_at_unix_ms: Date.now() - 26 * HOUR,
+      nodes: [
+        merged("room", "봇 방 · 터미널 방에 넣기", 4413, "claude", { ...passed, ...took(3) }),
+        merged("news", "못 전한 소식 고치기", 4399, "claude"),
+        merged("ask", "끊긴 일 묻기", 4432, "claude", { depends_on: ["news"], ...passed, ...took(2) }),
+        merged("move", "봇 이사 · 방에서 일하기", 4457, "claude", { depends_on: ["room", "ask"], ...passed, ...took(9) }),
+        step("check", "재시작 확인", "done", { kind: "general", preset: "verify", delivery: null, depends_on: ["move"], line: "12가지 확인", ...took(1) }),
+        merged("rest", "남은 두 가지", 4462, "claude", { depends_on: ["check"], ...passed, ...took(1) }),
+      ],
+    }),
+    mission(FLOW_MISSIONS["phone-mission-crossing"], "갈래가 엇갈리는 스무 단계", {
+      conductor,
+      nodes: ["", "1", "1", "2", "2 3", "4", "5", "6 7", "7", "8", "9", "10 11", "12", "12", "13", "13 14", "15", "16", "17 18", "19"].map((after, index) =>
+        step(String(index + 1), `${index + 1}번째 단계`, index < 7 ? "done" : index < 10 ? "working" : index === 14 ? "dropped" : "planned", { depends_on: after ? after.split(" ") : [], ...(index === 5 ? { kind: "general" as const, preset: "verify" as const, verdict: "fail" as const, delivery: null } : {}), ...(index < 7 ? { pr: 300 + index, pr_state: "merged" as const } : index < 10 ? now(index) : { worker_agent: null, agent_runtime: null }) })),
+    }),
+    mission(FLOW_MISSIONS["phone-mission-apart"], "서로 기다리지 않는 일", {
+      conductor, destination: "main",
+      nodes: [
+        ...["아이콘 고치기", "문구 다듬기", "로그 줄이기", "캡처 다시 찍기", "표 정리", "링크 확인", "오타 고치기", "버튼 간격"].map((title, index) => (index < 3 ? merged(`f${index}`, title, 510 + index, "claude", { depends_on: index === 2 ? ["late"] : [] }) : step(`f${index}`, title, "working", { ...(index === 4 ? { work: { state: "stopped" as const } } : now(index)) }))),
+        planned("end", "모아서 확인", Array.from({ length: 8 }, (_, index) => `f${index}`)),
+        step("alone", "혼자 하는 일", "working", now(2)),
+        merged("late", "나중에 끼워 넣은 앞일", 520, "claude"),
+      ],
+    }),
+  ];
+}
+
 /** The five places the missions tab draws: one asking, one at work, one on another Mac, one waiting to merge, and finished ones past the three shown. */
 /** The safety net drawn on the release mission's page (mission-144 E4): the core's choices, the same after Hide Bot thread #86 got it first, or an older core's card with none. */
 export type PhoneNetScene = "choices" | "parent" | "old";
 
-export function phoneMissions({ views = false, withPresets = false, net }: { views?: boolean; withPresets?: boolean; net?: PhoneNetScene } = {}): PhoneMission[] {
+export function phoneMissions({ views = false, withPresets = false, withFlows = false, net }: { views?: boolean; withPresets?: boolean; withFlows?: boolean; net?: PhoneNetScene } = {}): PhoneMission[] {
   return [
+    ...(withFlows ? flows() : []),
     ...(withPresets ? [presets()] : []),
     net ? withNet(release(views), net) : release(views),
     mission("mission-ui", "모바일 UI 개선", {

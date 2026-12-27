@@ -14,15 +14,16 @@ pub(crate) const CLAUDE: &str = concat!(
 fn declared_usage_sources_have_native_accounting_contracts() {
     use hide_agent_adapter::usage::{Support, TokenSource};
     for agent in Agent::supported() {
-        let row = agent.format().adapter();
+        let row = agent.adapter();
         let Support::Supported(source) = row.usage.tokens else {
             continue;
         };
-        assert_eq!(source.format(), agent.format());
-        // Google publishes no price for agy's calls, and agy records none.
+        assert_eq!(source.format(), agent);
+        // Google publishes no price for agy's calls, and agy records none;
+        // nor does Hermes, which runs on any provider's models.
         assert_eq!(
             matches!(row.usage.cost, Support::Supported(_)),
-            agent != Agent::Antigravity
+            !matches!(agent, Agent::Antigravity | Agent::Hermes)
         );
         // An added declaration must choose an actual fixture here. These
         // assertions read each source through the public usage boundary.
@@ -36,6 +37,7 @@ fn declared_usage_sources_have_native_accounting_contracts() {
             }
             TokenSource::PiSession | TokenSource::OmpSession => pi_or_omp_usage(agent),
             TokenSource::AntigravityTranscript => antigravity_usage(),
+            TokenSource::HermesHook => hermes_calls_are_read_as_its_hook_told_them(),
         }
     }
 }
@@ -83,6 +85,161 @@ fn antigravity_usage() {
         .events
         .is_empty()
     );
+}
+
+/// A model call as Hermes 1.1.1's `post_api_request` told it on 2026-12-26
+/// and Hide's plugin hands it on, with `more` in its place.
+fn hermes_call(more: serde_json::Value) -> serde_json::Value {
+    let mut call = serde_json::json!({
+        "request": "local-one:local-one:fa0998b6:api:1",
+        "started_at": 1798275858.6420941, "ended_at": 1798275858.938689,
+        "session": "local-one", "cwd": "/work/app",
+        "model": "journey-model", "provider": "custom",
+        "usage": {"input_tokens": 800, "output_tokens": 50, "cache_read_tokens": 200,
+            "cache_write_tokens": 0, "cache_write_by_ttl": [], "reasoning_tokens": 10,
+            "prompt_reported": true},
+    });
+    for (key, value) in more.as_object().unwrap() {
+        call[key] = value.clone();
+    }
+    call
+}
+
+/// Hermes's own records hold no day, so its calls are read from the file
+/// Hide keeps them in, through the step every agent's files take.
+#[test]
+fn hermes_calls_are_read_as_its_hook_told_them() {
+    let home = tempfile::tempdir().unwrap();
+    let accounts = hide_session::Accounts::new(home.path());
+    let listed = usage::list(&accounts, Agent::Hermes, 0).unwrap();
+    assert!(listed.files.is_empty(), "nothing before the first call");
+    let calls = [
+        hermes_call(serde_json::json!({})),
+        // One Hermes makes in no turn: its session is not said.
+        hermes_call(serde_json::json!({"request": "aux", "session": "", "cwd": null})),
+    ];
+    let now = 1_798_275_860_000;
+    for call in calls {
+        let event = usage::hermes::event(call).unwrap();
+        usage::kept::keep(home.path(), Agent::Hermes, &[event], now).unwrap();
+    }
+    let listed = usage::list(&accounts, Agent::Hermes, 0).unwrap();
+    let [file] = listed.files.as_slice() else {
+        panic!("{listed:?}")
+    };
+    let path = hide_platform::path::from_wire(&file.path).unwrap();
+    let (events, checkpoint) = usage_drain(home.path(), Agent::Hermes, &path, None);
+    let [turn, aux] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(turn.at_ms, 1_798_275_858_938);
+    assert_eq!(
+        (turn.session.as_str(), turn.cwd.as_deref()),
+        ("local-one", Some("/work/app"))
+    );
+    assert_eq!(
+        (turn.model.as_str(), turn.provider.as_deref()),
+        ("journey-model", Some("custom"))
+    );
+    assert_eq!(
+        turn.tokens,
+        usage::Tokens {
+            input: 800,
+            output: 50,
+            cache_read: 200,
+            cache_write: 0,
+            cache_write_1h: 0,
+            reasoning: Some(10),
+        }
+    );
+    assert!(!turn.incomplete);
+    assert_eq!(turn.recorded_cost_micro_usd, None);
+    assert_eq!(
+        (aux.session.as_str(), &aux.cwd),
+        (usage::UNNAMED_SESSION, &None)
+    );
+    // Nothing new is read again, and what comes later is read alone.
+    let later = hermes_call(serde_json::json!({"request": "local-one:local-one:fa0998b6:api:2"}));
+    let later = usage::hermes::event(later).unwrap();
+    usage::kept::keep(
+        home.path(),
+        Agent::Hermes,
+        std::slice::from_ref(&later),
+        now,
+    )
+    .unwrap();
+    let (events, _) = usage_drain(home.path(), Agent::Hermes, &path, Some(checkpoint));
+    assert_eq!(events, [later]);
+}
+
+/// A call has one key however often its hook is told, and another attempt
+/// under the same request, which its provider answered too, has its own.
+#[test]
+fn a_hermes_call_is_known_by_its_request_and_its_start() {
+    let key = |more| usage::hermes::event(hermes_call(more)).unwrap().key;
+    let told = key(serde_json::json!({}));
+    // Two builds may be told one call, so the recipe is fixed: SHA-256 over
+    // each part after its length, the start in microseconds.
+    assert_eq!(
+        told,
+        "61db7419432d8220bc4661354f26a6fd6c93175daabc9e24668f7e21cf3d5baa"
+    );
+    assert_eq!(told, key(serde_json::json!({"ended_at": 1798275859.0})));
+    for other in [
+        serde_json::json!({"started_at": 1798275858.643}),
+        serde_json::json!({"request": "local-one:local-one:fa0998b6:api:2"}),
+        serde_json::json!({"session": "local-two"}),
+    ] {
+        assert_ne!(told, key(other.clone()), "{other}");
+    }
+}
+
+/// A call is a lower bound only when its provider did not say the whole
+/// prompt; one that says something impossible is refused.
+#[test]
+fn a_hermes_call_whose_prompt_was_not_said_is_incomplete_and_never_zero() {
+    let usage_with = |key: &str, value: serde_json::Value| {
+        let mut call = hermes_call(serde_json::json!({}));
+        call["usage"][key] = value;
+        usage::hermes::event(call)
+    };
+    let unsaid = usage_with("prompt_reported", false.into()).unwrap();
+    assert!(unsaid.incomplete);
+    assert_eq!(unsaid.tokens.input, 800);
+    let none = usage::hermes::event(hermes_call(serde_json::json!({"usage": null}))).unwrap();
+    assert!(none.incomplete);
+    // The whole of what Hermes 1.1.1 told of a provider that names no
+    // cache-write counter, as most do: nothing is missing.
+    let told = serde_json::json!({"input_tokens": 800, "output_tokens": 50,
+        "cache_read_tokens": 200, "cache_write_tokens": 0, "reasoning_tokens": 10,
+        "request_count": 1, "cache_write_by_ttl": [], "cache_reported": true,
+        "cache_write_reported": false, "prompt_reported": true, "prompt_tokens": 1000,
+        "total_tokens": 1050});
+    let event = usage::hermes::event(hermes_call(serde_json::json!({"usage": told}))).unwrap();
+    assert!(!event.incomplete);
+    let mut written = hermes_call(serde_json::json!({}));
+    written["usage"]["cache_write_tokens"] = 300.into();
+    written["usage"]["cache_write_by_ttl"] = serde_json::json!([["5m", 100], ["1h", 200]]);
+    let written = usage::hermes::event(written).unwrap();
+    assert_eq!(
+        (written.tokens.cache_write, written.tokens.cache_write_1h),
+        (300, 200)
+    );
+    assert_eq!(
+        usage_with("reasoning_tokens", 51.into()),
+        Err("tokens_inconsistent")
+    );
+    assert_eq!(
+        usage_with("input_tokens", serde_json::Value::Null),
+        Err("record_invalid")
+    );
+    for (more, refused) in [
+        (serde_json::json!({"started_at": null}), "record_invalid"),
+        (serde_json::json!({"ended_at": 0}), "timestamp_invalid"),
+        (serde_json::json!({"model": ""}), "metadata_invalid"),
+    ] {
+        assert_eq!(usage::hermes::event(hermes_call(more)), Err(refused));
+    }
 }
 
 /// agy's index in `home`, from the recorded 1.3.6 schema, with conversation

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "fake-indexeddb/auto";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { LookRow, PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, openOverBox, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -82,12 +82,20 @@ afterEach(() => {
 });
 
 it("opens on 볼 것 from the `look` row, counts what is not seen, and splits the list into not seen and seen", async () => {
-  const { container, socket, unmount } = await openLooks();
+  const { container, serve, socket, unmount } = await openLooks();
   try {
     expect(socket.sent.find((message) => message.type === "open")).toMatchObject({ type: "open", device_id: "local", pane_id: "w1:p1" });
-    const tab = container.querySelector('[data-phone-view="looks"]')!;
-    expect(tab.getAttribute("data-state")).toBe("active");
-    expect(container.querySelector("[data-phone-looks-unseen]")!.textContent).toBe("2");
+    expect(container.querySelector("[data-phone-looks]")).not.toBeNull();
+    // The head says how many are not looked at yet, with the mark, and its title opens how many there are.
+    const unseen = ROWS.filter((row) => row.unseen).length;
+    expect(unseen).toBeLessThan(ROWS.length);
+    const says = () => container.querySelector("[data-phone-head-unseen]")?.textContent ?? null;
+    expect([says(), container.querySelector("[data-phone-head-press]")!.getAttribute("aria-label")]).toEqual([String(unseen), expect.stringContaining(`${unseen} not looked at yet`)]);
+    const row = (await openHead(container)).querySelector('[data-phone-view="looks"]')!;
+    expect(row.getAttribute("aria-label")).toBe(`To look at, ${ROWS.length}, ${unseen} not looked at yet`);
+    await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS.map((row) => ({ ...row, unseen: false })), omitted: 0 });
+    expect([says(), row.getAttribute("aria-label")]).toEqual([null, `To look at, ${ROWS.length}`]);
+    await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS, omitted: 0 });
     expect([...container.querySelectorAll("[data-phone-look-group]")].map((group) => group.getAttribute("data-phone-look-group"))).toEqual(["unseen", "seen"]);
     expect(container.querySelector('[data-phone-look="v1"]')!.getAttribute("data-phone-look-unseen")).toBe("true");
     expect(container.querySelector('[data-phone-look="v3"]')!.getAttribute("data-phone-look-unseen")).toBe("false");
@@ -101,11 +109,12 @@ it("opens on 볼 것 from the `look` row, counts what is not seen, and splits th
 it("has no 볼 것 tab for an agent with no open Views, and shows the conversation instead", async () => {
   const { container, serve, unmount } = await openLooks([]);
   try {
-    expect(container.querySelector('[data-phone-view="looks"]')).toBeNull();
+    const row = (await openHead(container)).querySelector('[data-phone-view="looks"]');
+    expect(row).toBeNull();
     expect(container.querySelector("[data-phone-looks]")).toBeNull();
-    // A View opened later brings the tab, and the list it is on does not move.
+    // A View opened later brings its row, and the list it is on does not move.
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: ROWS, omitted: 0 });
-    expect(container.querySelector('[data-phone-view="looks"]')).not.toBeNull();
+    expect(document.querySelector('[data-phone-head-sheet] [data-phone-view="looks"]')).not.toBeNull();
   } finally {
     await unmount();
   }
@@ -389,9 +398,8 @@ it("over 볼 것 and a View, an agent that left the list is said to be no longer
 
     // The terminal says what became of the terminal.
     await press('[data-phone-back="looks"]');
-    // The tab's trigger takes the press on its mouse-down, as a finger's tap starts.
-    await act(async () => container.querySelector('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
-    expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
+    expect(container.querySelector("[data-phone-scrollback]")).not.toBeNull();
     expect(line()!.textContent).toBe("This pane is no longer open.");
     expect(line()!.dataset.phoneAgentUnlisted).toBeUndefined();
   } finally {
@@ -626,16 +634,15 @@ describe("the tray over the conversation's reply bar", () => {
     try {
       await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
       await serve(conversation);
-      // A tab is a Radix tab, chosen on the press's mousedown.
-      await act(async () => container.querySelector('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
-      const tray = () => container.querySelector<HTMLElement>("footer [data-desk-thread-asks]")!;
+      await act(async () => container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.click());
+      const tray = () => container.querySelector<HTMLElement>("[data-phone-over-box] [data-desk-thread-asks]")!;
       expect(tray().querySelector("[data-desk-thread-ask-words]")!.textContent).toBe("배포 전에 테스트를 다시 돌릴까요?");
       expect(tray().querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
       expect(tray().querySelector("[data-tray-views]")!.getAttribute("data-tray-views")).toBe("2");
       expect(tray().querySelector('[data-running-kind="session"]')!.textContent).toContain("테스트 돌리기");
       // A View pressed in the tray opens full screen on 볼 것, asked by its id alone.
-      await press("footer [data-tray-views-head]");
-      await press('footer [data-desk-view-row="v1"]');
+      await press("[data-phone-over-box] [data-tray-views-head]");
+      await press('[data-phone-over-box] [data-desk-view-row="v1"]');
       expect(last("look_open")).toMatchObject({ pane_id: "w1:p1", view_id: "v1" });
       expect(container.querySelector("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("NOTES.md");
     } finally {
@@ -651,7 +658,7 @@ describe("the tray over the conversation's reply bar", () => {
       await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", answer: true, session_ask_fold: true });
       await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
       await serve(conversation);
-      await press("footer [data-desk-thread-ask-answer]");
+      await press("[data-phone-over-box] [data-desk-thread-ask-answer]");
       expect(container.querySelector("footer [data-answer-band]")!.textContent).toContain("배포 전에 테스트를 다시 돌릴까요?");
       const field = container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!;
       // The press gives the field the keyboard in the page's next frame.
@@ -663,9 +670,10 @@ describe("the tray over the conversation's reply bar", () => {
       });
       await press("[data-phone-send]");
       expect(last("input")).toMatchObject({ pane_id: "w1:p1", text: "> [Replied to a question] 배포 전에 테스트를 다시 돌릴까요?\n\nYes" });
-      // The tray steps aside while the field has the keyboard.
+      // The tray stands folded to its line; `×` is in the tray a press opened.
       await act(async () => field.blur());
-      await press("footer [data-desk-thread-ask-dismiss]");
+      await openOverBox(container);
+      await press("[data-phone-over-box] [data-desk-thread-ask-dismiss]");
       expect(last("session_ask_fold")).toEqual({ type: "session_ask_fold", device_id: "local", pane_id: "w1:p1", id: "q1", status: "dismissed" });
       expect(container.querySelector("footer [data-answer-band]")).toBeNull();
     } finally {
@@ -679,7 +687,7 @@ describe("the tray over the conversation's reply bar", () => {
     try {
       await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
       await serve(conversation);
-      await press('footer [data-running-kind="session"]');
+      await press('[data-phone-over-box] [data-running-kind="session"]');
       expect(last("open")).toMatchObject({ device_id: "local", pane_id: "w1:p2" });
     } finally {
       await unmount();
@@ -701,18 +709,21 @@ describe("the tray over the conversation's reply bar", () => {
     }
   });
 
-  it("hides the tray while the reply field has focus so the keyboard leaves room for the conversation", async () => {
+  it("keeps the tray and the reply field where they are while a reply is written", async () => {
     const { container, serve, unmount } = await openLooks([]);
     document.body.appendChild(container);
     try {
       await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
       await serve(conversation);
-      expect(container.querySelector("footer [data-desk-thread-asks]")).not.toBeNull();
+      expect(container.querySelector("[data-phone-over-box] [data-desk-thread-asks]")).not.toBeNull();
       const input = container.querySelector<HTMLInputElement>("[data-phone-reply]")!;
       await act(async () => { input.focus(); });
-      expect(container.querySelector("footer [data-desk-thread-asks]")).toBeNull();
-      await act(async () => { input.blur(); });
-      expect(container.querySelector("footer [data-desk-thread-asks]")).not.toBeNull();
+      expect(container.querySelector("[data-phone-over-box] [data-desk-thread-asks]")).not.toBeNull();
+      // The bar is never drawn anew: a conversation that turns out to be none, and one that comes again, keep the cursor in it.
+      await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "none" });
+      expect([document.activeElement, container.querySelector("[data-phone-over-box] [data-desk-thread-asks]")]).toEqual([input, null]);
+      await serve(conversation);
+      expect([document.activeElement, container.querySelector("[data-phone-over-box] [data-desk-thread-asks]") !== null]).toEqual([input, true]);
     } finally {
       await unmount();
       container.remove();
@@ -758,7 +769,7 @@ describe("a result pressed in the conversation", () => {
   async function openTurns() {
     const phone = await openLooks(OPENED);
     await phone.serve(TURNS);
-    await act(async () => phone.container.querySelector('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await act(async () => phone.container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.click());
     return phone;
   }
 

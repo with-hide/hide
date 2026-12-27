@@ -7,8 +7,8 @@
 import { FileTextIcon, CircleDotIcon, RotateCcwIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { Actions } from "./actions";
-import { rememberedSelection, modelToSend, type AgentSelection } from "./agentPicker";
-import { AgentPicker } from "./components/agent-picker";
+import { launchToSend, rememberedSelection, type AgentSelection, type ModelCatalog } from "./agentPicker";
+import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
@@ -135,6 +135,7 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
   const [edited, setEdited] = useState(false);
   const [base, setBase] = useState(workspace.default_branch && branches.includes(workspace.default_branch) ? workspace.default_branch : (branches[0] ?? ""));
   const [agent, setAgent] = useState<AgentSelection>(() => rememberedSelection(useShellStore.getState().rest?.ui_state?.agent_start));
+  const catalog = useStartCatalog(agent.kind, workspace);
   const [prompt, setPrompt] = useState(() => firstPrompt(task, null, settings.closes_instruction, t));
   const promptEdited = useRef(false);
   const detail = useIssueDetail(actions, workspace, task.key);
@@ -186,12 +187,12 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
       return;
     }
     const text = prompt.trim();
-    const model = modelToSend(agent);
+    const launch = launchToSend(agent, catalog);
     if (!git) {
       const folder = workspace.checkouts[0];
       if (!folder) return;
       if (agent.kind === "terminal") return;
-      actions.startAgent({ target: { checkoutPath: folder.path }, deviceId: workspace.device_id, provider: agent.kind, model, prompt: text || null });
+      actions.startAgent({ target: { checkoutPath: folder.path }, deviceId: workspace.device_id, provider: agent.kind, launch, prompt: text || null });
       onClose();
       return;
     }
@@ -203,7 +204,7 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
       branch,
       baseBranch: base || null,
       agentKind: agent.kind === "terminal" ? null : agent.kind,
-      model,
+      launch,
       purpose: null,
       taskKey: task.key,
       prompt: text || null,
@@ -268,11 +269,11 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
                       </SelectContent>
                     </Select>
                   </Field>
-                  <AgentField agent={agent} actions={actions} disabled={working} onChange={setAgent} />
+                  <AgentField agent={agent} catalog={catalog} actions={actions} disabled={working} onChange={setAgent} />
                 </div>
               </>
             ) : (
-              <AgentField agent={agent} actions={actions} disabled={working} onChange={setAgent} />
+              <AgentField agent={agent} catalog={catalog} actions={actions} disabled={working} onChange={setAgent} />
             )}
             <Field label={t("issue.firstPrompt")} aside={<span className="text-muted-foreground">{t(!bodyKnown || !originKnown ? "issue.bodyReading" : "issue.bodyPrefilled")}</span>}>
                 <TextArea
@@ -303,13 +304,13 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
   );
 }
 
-/** The kind and model to start with, the same control ⌘N's panel has (PRD home-device-rail B35). */
-export function AgentField({ agent, actions, disabled, onChange }: { agent: AgentSelection; actions: Actions; disabled: boolean; onChange: (agent: AgentSelection) => void }) {
+/** The kind, model and effort to start with, the same control ⌘N's panel has (PRD home-device-rail B35). */
+export function AgentField({ agent, catalog, actions, disabled, onChange }: { agent: AgentSelection; catalog: ModelCatalog | null; actions: Actions; disabled: boolean; onChange: (agent: AgentSelection) => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <div className="text-body text-subtle-foreground">
       {t("common.agent")}
-      <AgentPicker actions={actions} value={agent} onChange={onChange} disabled={disabled} className="mt-xxs" />
+      <AgentPicker actions={actions} value={agent} catalog={catalog} onChange={onChange} disabled={disabled} className="mt-xxs" />
     </div>
   );
 }

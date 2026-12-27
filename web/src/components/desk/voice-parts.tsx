@@ -29,11 +29,11 @@ import { Hint } from "../ui/tooltip";
  * with the model's download as a thin band under the icon. In a box that talks its hint adds that the chord twice is talk
  * mode (`twice`).
  */
-export function VoiceButton({ chord, on, downloading, twice = false, size = "desktop", onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; /** The phone's: a round touch target with no hover hint. */ size?: "desktop" | "phone"; onPress: () => void }) {
+export function VoiceButton({ chord, on, downloading, twice = false, size = "desktop", disabled, onPress }: { chord: string | null; on: boolean; downloading: number | null; twice?: boolean; /** The phone's: a round touch target with no hover hint. */ size?: "desktop" | "phone"; /** Off on the phone while what was written is on its way, which takes the box's words with it. */ disabled?: boolean; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
   if (size === "phone") {
     return (
-      <Button variant="ghost" size="icon" type="button" className="size-(--size-touch-target) shrink-0 rounded-full text-muted-foreground" aria-label={t("voice.button")} onClick={onPress} data-voice-button="true">
+      <Button variant="ghost" size="icon" type="button" className="size-(--size-touch-target) shrink-0 rounded-full text-muted-foreground" aria-label={t("voice.button")} disabled={disabled} onClick={onPress} data-voice-button="true">
         <MicIcon aria-hidden="true" className="size-(--size-icon-lg)" />
       </Button>
     );

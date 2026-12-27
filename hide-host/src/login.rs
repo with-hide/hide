@@ -70,9 +70,8 @@ mod claude;
 fn check_of(kind: &str) -> Option<impl Fn(&Account) -> ProfileLogin> {
     let adapter = hide_agent_adapter::adapter(kind)?;
     let rule = adapter.account_rule()?.login.as_ref()?;
-    let keychain = adapter.id == hide_agent_adapter::AgentId::ClaudeCode.adapter().id;
     Some(move |account: &Account| {
-        if keychain && let Some(answer) = claude::keychain(account) {
+        if let Some(answer) = claude::keychain(adapter, account) {
             return answer;
         }
         match account.path(rule.at) {

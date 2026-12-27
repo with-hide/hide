@@ -177,6 +177,7 @@ fn session_work_summary() -> SessionWorkSummary {
         missed: vec![missed_work()],
         thread: Some(thread_source()),
         asks: Default::default(),
+        ask_put_away_at_unix_ms: None,
         last_line: Default::default(),
         committed_at_unix_ms: Default::default(),
         parent: Default::default(),

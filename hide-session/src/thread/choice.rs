@@ -93,7 +93,7 @@ impl Field {
     /// Whether `agent`'s records name this field, as its adapter declares:
     /// a field it declares absent is never looked for.
     pub fn named_by(self, agent: Agent) -> bool {
-        match agent.format().adapter().thread {
+        match agent.adapter().thread {
             Support::Supported(reading) => reading.shows(self.part()),
             Support::Unsupported(_) => false,
         }

@@ -93,6 +93,14 @@ pub struct HookStatusReport {
     /// whose input has no such list, and zero is a list that names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<u32>,
+    /// Whether the agent's own hook tells, as a waiting turn, when something
+    /// covers its prompt while the prompt stays on show, and when that goes.
+    /// The core rings an agent whose adapter says so
+    /// (`hide_agent_adapter::Bell::covered_unseen`) only in a pane that said
+    /// yes. Absent on a report that says nothing of it, as every one of an
+    /// agent whose screen shows what covers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells_cover: Option<bool>,
 }
 
 /// The most bytes of a command a permission request reports. A card shows
@@ -657,6 +665,7 @@ mod tests {
             refused: None,
             asked: None,
             background: None,
+            tells_cover: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),

@@ -77,7 +77,7 @@ export function OriginQuote({ message, opened, bot, size = "desktop", onShow }: 
   const words = message === null ? "" : own ? splitQuote(message.text).words : markdownPlainText(mentionWords(message.text));
   const long = useOverflowing(block, !whole, words);
   const subject = withParticle(bot, "subject", i18n.language);
-  const reach = size === "phone" && "-my-md py-md";
+  const reach = size === "phone" && "relative -my-md min-h-(--size-touch-target) py-md";
   return (
     <div className="mx-auto w-full max-w-(--size-editor-measure) px-lg pt-lg" data-desk-origin={message?.item ?? "none"}>
       {message ? (

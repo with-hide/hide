@@ -48,6 +48,7 @@ Right after an input source switch the macOS Korean input method commits the fir
 Hide types `🦉 <writer> <kind>: …` into a Claude Code, Codex or Grok pane to wake it for a letter, and the agent echoes it as a prompt row (`❯ 🦉 …`, `› 🦉 …`).
 It is a letter between agents, not something the operator owes an answer to, so the pane draws that row, and the rows the agent wraps it onto, as blue-grey words (`--terminal-letter-text`) on a pale band (`--terminal-letter-band`), an opaque mix of the theme's background so the words keep 4.5:1 (`scripts/check-token-contrast.mjs`) and the band stays distinct from the Needs You amber; Needs You stays the place for what the operator has to do.
 The shell reads only the shape of a row: it begins with the agent's prompt glyph, an owl and a space, and the rows indented under it begin with text rather than the agent's own output marks.
+Pi and omp repeat no glyph, so a row that begins with the owl counts only when the line's own shape follows, a writer, a kind and a colon; the line of a letter with no first line stays as the agent drew it there.
 It does not know who typed the row, so these limits stand: a line a person types in the same shape (`❯ 🦉 hello`, also while it is still a draft in the composer) is marked too, and a Grok row that its keyboard focus frames (`│ ❯ 🦉 … │`) is not marked until focus moves.
 The selection limit below is the third.
 A line that does not match the shape, such as `❯ 🦉가 뭐야?` or one with no prompt glyph, is drawn as the agent drew it.
@@ -55,7 +56,7 @@ Telling a typed line from a letter needs the core to mark the line it typed, whi
 The text and the copy are unchanged: the shell lays two decorations over the agent's own cells and rewrites nothing; where the agent paints its own background on a row, the band replaces it for that row.
 The band is a bottom-layer decoration, so a drag selection (`term.select`) is painted over it and stays visible on a letter row, and the words are a top-layer foreground-only decoration, which the selection does not hide; `web/src/terminalBellLines.selection.test.ts` holds this against the WebGL addon's own cell color resolver.
 Third limit: that holds for the WebGL renderer only. When the terminal falls back to xterm's DOM renderer (WebGL failed to start or its context was lost), the band is drawn over the selection, so selecting a letter row does not show the selection background on it; the copied text is unchanged. It is an emergency path, and showing the selection in both renderers needs an overlay designed apart from decorations, which is out of this feature's scope; no test holds this behavior, since it follows the renderer.
-The prompt glyphs and the output marks that end a wrapped line are the agents' declarations (`BellEcho`, [delivery.md](../delivery.md#the-bell-line)), not a list in the web shell.
+The prompt glyphs and the output marks that end a wrapped line are the agents' declarations (`Bell`, [delivery.md](../delivery.md#the-bell-line)), not a list in the web shell.
 Web owner: `web/src/terminalBellLines.ts`, read after a frame by `web/src/terminals.ts`; cost contract: [PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#the-doorbells-lines-in-a-terminal).
 
 ### Terminal links

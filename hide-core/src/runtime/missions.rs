@@ -125,6 +125,11 @@ pub struct MissionView {
     /// The operator asked the Conductor to end the mission and it has not
     /// closed it yet (`미션 종료`).
     pub end_asked: bool,
+    /// The operator stopped the whole mission (`모두 멈추기`) and it has not
+    /// gone on yet; absent for one that goes on. `status` stays `running`,
+    /// which is what a phone from before the stop reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halt: Option<super::mission_halt::HaltView>,
     /// The letters to the Conductor the doorbell holds for something only
     /// the operator can lift (`delivery::held::letters_held`), while the mission
     /// runs: its map's Conductor row and its 내 차례 say how many and what
@@ -172,7 +177,7 @@ pub struct MissionView {
 /// waiting for the Conductor's turn, or typed without the engine confirming it
 /// arrived, kept until the operator sends it again. A typed answer takes
 /// its decision away, so it has no state of its own.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerState"))]
@@ -204,7 +209,7 @@ pub struct AnswerView {
 /// quiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.
 /// `Forced` is the press of `지금 보내기`, until the doorbell types it or
 /// finds text in the input and gives the earlier reason back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerHold"))]
@@ -215,6 +220,8 @@ pub enum AnswerHold {
     /// empty, but a press may not be wanted yet, so it says what happened.
     Recent,
     Approval,
+    /// The operator stopped the mission: it goes once the mission goes on.
+    Halted,
     Other,
     Forced,
 }
@@ -484,6 +491,7 @@ fn node_work(
     mission: &Mission,
     view: &NodeView,
     row_activity: Option<crate::model::TurnPhase>,
+    own_work_left: bool,
     stopped: Option<&crate::mission_health::WorkerStopped>,
     gone_since: Option<u64>,
 ) -> Option<NodeWork> {
@@ -502,9 +510,16 @@ fn node_work(
         // Answered above.
         WorkerLife::Ended => None,
         WorkerLife::Asleep => Some(NodeWork::Asleep),
-        WorkerLife::Running => match row_activity? {
-            crate::model::TurnPhase::Working => Some(NodeWork::Working),
-            crate::model::TurnPhase::Unknown => None,
+        WorkerLife::Running => match (row_activity?, &mission.halt) {
+            (crate::model::TurnPhase::Working, _) => Some(NodeWork::Working),
+            (crate::model::TurnPhase::Unknown, _) => None,
+            // The operator stopped the mission, and its worker rests, with
+            // no work of its own left running.
+            (crate::model::TurnPhase::Waiting, Some(_)) if own_work_left => Some(NodeWork::Working),
+            (_, Some(halt)) => Some(NodeWork::Stopped {
+                cause: None,
+                since_unix_ms: halt.since_unix_ms,
+            }),
             _ => match stopped {
                 Some(stop) => Some(NodeWork::Stopped {
                     cause: stop.cause.clone(),
@@ -981,6 +996,16 @@ impl FolderRead {
     }
 }
 
+/// What a command read off the runtime's lock before it runs under it.
+#[derive(Default)]
+pub(crate) struct CommandReads {
+    /// The paths a plan names (`PlanRepositoryAsk`).
+    pub repositories: crate::mission_repos::RepoReads,
+    /// The work a worker's record is for (`mission_work::WorkAsk`); none
+    /// when nothing was asked.
+    pub work: Option<super::mission_work::RecordedWork>,
+}
+
 /// How long a plan waits for its machine to read the paths it names.
 const PLAN_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -1261,7 +1286,8 @@ pub(crate) struct MissionRuntime {
     /// cause, as the minute decision first saw it (`stall_missions`). Memory
     /// only: a restart or an update starts every clock again, so nothing that
     /// rested before it is raised at once; an entry goes once its stall
-    /// stops standing, so it holds at most one per node standing.
+    /// stops standing. A pull request nobody moves (`idle:<head>`) is counted
+    /// beside its stall, so it holds at most two per node standing.
     pub(super) stall_clock: std::collections::HashMap<(String, String, String), u64>,
     /// Since when each node's worker has stood stopped
     /// (`mission_health::stopped_worker`) or gone
@@ -1389,6 +1415,7 @@ fn seen_of(pull: &crate::model::PullRequestSnapshot) -> PrSeen {
         closed: pull.badge == PullRequestBadge::Closed,
         ci_told: Vec::new(),
         ready_owed: None,
+        idle_told: false,
     }
 }
 
@@ -1406,7 +1433,8 @@ fn ci_of(pull: &crate::model::PullRequestSnapshot) -> Option<CiResult> {
     }
 }
 
-/// Keeps what `before` told (its CI results and the node's readiness)
+/// Keeps what `before` told (its CI results, the node's readiness and that
+/// nobody moves it)
 /// beside what `seen` holds while `seen` is of the same head.
 fn keep_told(seen: &mut PrSeen, before: &PrSeen) {
     if seen.head != before.head {
@@ -1415,6 +1443,7 @@ fn keep_told(seen: &mut PrSeen, before: &PrSeen) {
     if seen.ready_owed.is_none() {
         seen.ready_owed.clone_from(&before.ready_owed);
     }
+    seen.idle_told |= before.idle_told;
     for result in &before.ci_told {
         if !seen.ci_told.contains(result) {
             seen.ci_told.push(*result);
@@ -1714,9 +1743,23 @@ pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<
             let owed = node
                 .and_then(super::mission_gates::start_fix_owed)
                 .filter(|_| wake.reason == Some(crate::missions::AttentionReason::NotStarted));
-            let (what, act) = match owed {
-                Some(line) => fix_owed_words(line),
-                None => attention_words(wake.reason, &pr, &start_words(mission, node, unit)),
+            let apart = node
+                .filter(|_| {
+                    matches!(
+                        wake.reason,
+                        Some(
+                            crate::missions::AttentionReason::WorkUnlinked
+                                | crate::missions::AttentionReason::WorkUnread
+                        )
+                    )
+                })
+                .and_then(|node| apart_words(node, &pr));
+            let (what, act) = match (owed, apart) {
+                (Some(line), _) => fix_owed_words(line),
+                (None, Some(words)) => words,
+                (None, None) => {
+                    attention_words(wake.reason, &pr, &start_words(mission, node, unit))
+                }
             };
             news(
                 format!("Node {} needs you to look: {what}", wake.node),
@@ -1908,6 +1951,36 @@ fn fix_owed_words(line: &str) -> (String, String) {
     )
 }
 
+/// What a raise for lines recorded on other work tells the Conductor, each
+/// line with its commit (`NodeState::apart`), worded as `attention_words`
+/// words a raise; none once no line is, which that words.
+fn apart_words(node: Node<'_>, pr: &str) -> Option<(String, String)> {
+    let lines: Vec<String> = node
+        .apart()
+        .map(|work| match &work.commit {
+            Some(commit) => format!("{} at {}", work.line, commit.get(..10).unwrap_or(commit)),
+            None => format!("{} at a commit Hide could not read", work.line),
+        })
+        .collect();
+    let merged = node
+        .current_pr()
+        .and_then(|number| node.seen(number))
+        .is_none_or(|seen| seen.merged);
+    (!lines.is_empty()).then(|| {
+        (
+            format!(
+                "{pr} is {}, but its worker recorded lines on work in none of its pull requests: {}",
+                if merged { "merged" } else { "ready" },
+                lines.join(", ")
+            ),
+            format!(
+                "attach the pull request that carries it with `hide mission node {key} --pr <n>`, and nothing is recorded again; if there is none, set the node done yourself with `--status done`; record or skip any line still open",
+                key = node.key
+            ),
+        )
+    })
+}
+
 /// What a raise tells the Conductor, and what it asks of it. A stall ends
 /// its ask with when the operator is shown it: one left standing is held in
 /// the mission's safety net (`mission_health::SAFETY_NET_AFTER_MS`).
@@ -1942,7 +2015,7 @@ fn attention_words(
         ),
         Some(Reason::UnplannedPr) => raise(
             format!("its worker opened {pr}, which no node holds"),
-            "attach it with `hide mission node --pr`, or leave it",
+            "attach it with `hide mission node --pr`, or leave it outside and set the node done yourself when its own work is: Hide does not finish the node past it",
         ),
         Some(Reason::WakeRefused) => raise(
             format!("Hide could not wake its sleeping worker about {pr}"),
@@ -1964,7 +2037,7 @@ fn attention_words(
         ),
         Some(Reason::WaitStood) => stall(
             format!("{pr} has waited over an hour on CI, a review or the merge"),
-            "find what it waits on and move it, or merge it",
+            "find what it waits on and move it, or merge it; a merge you put off on purpose is held with `hide mission node <key> --hold <why> --for <30m|2h>`",
         ),
         Some(Reason::WarningStood) => stall(
             "a warning you were told about its worker still stands, with no move from the worker"
@@ -1986,6 +2059,10 @@ fn attention_words(
         Some(Reason::WaitExpired) => raise(
             "its wait passed its deadline".to_owned(),
             "replan the node with a later \"for\", wait on something else, drop it, or ask the operator",
+        ),
+        Some(Reason::WorkUnlinked | Reason::WorkUnread) => raise(
+            "its lines were recorded on work Hide did not find in its pull requests".to_owned(),
+            "attach the pull request that carries it with `hide mission node --pr`, or set the node done yourself",
         ),
         Some(Reason::ConductorFailed) | None => raise(
             "the operator is asked to look".to_owned(),
@@ -2247,6 +2324,29 @@ fn round_body(
                 format!("{}; then {merge}", gets.join(" and "))
             };
             news(what, &act)
+        }
+        (RoundWake::Idle, Some(node)) => {
+            let repo = super::mission_landing::node_repo_key(mission, node);
+            let name = wake.pr.map_or_else(
+                || "The PR".to_owned(),
+                |number| pull_words(mission, units(&node.key), &repo, number),
+            );
+            let commit = wake.head.as_deref().map_or_else(|| "-".to_owned(), short);
+            let merge = if mission.operator_merges(node) {
+                "take the step it still needs"
+            } else {
+                "merge it, or take the step it still needs"
+            };
+            news(
+                format!(
+                    "Nobody moves {name} on commit {commit}: its CI ended, Hide sees it in no merge queue, and its worker, its checkers and you have rested for {} minutes",
+                    crate::mission_health::IDLE_THAT_TELLS_MS / 60_000
+                ),
+                &format!(
+                    "{merge} (`hide mission show {key}` says which line is open); if it waits on purpose, say why and until when with `hide mission node {key} --hold <why> --for <30m|2h>`, or ask the operator with `hide mission decide`",
+                    key = node.key
+                ),
+            )
         }
         _ => news(
             format!("Node {} moved", wake.node),
@@ -2862,6 +2962,8 @@ impl Runtime {
         target.closed_at_unix_ms = Some(now);
         target.reopened_on = None;
         target.updated_at_unix_ms = now;
+        // A closed mission holds no one.
+        target.halt = None;
         if status == MissionStatus::Cancelled {
             // A cancelled mission wakes no one (D-51).
             target.wakes.clear();
@@ -2896,6 +2998,8 @@ impl Runtime {
             before.status,
             MissionStatus::Planning | MissionStatus::Running
         );
+        // The words a stop held in its agents' panes go now.
+        self.show_input_queue();
         self.record_mission_events(id, events);
         // A thread that records the mission stands for it, so its end is
         // the thread's to read (mission-147).
@@ -3194,9 +3298,9 @@ impl Runtime {
         self.mission_command_with(device, caller, expected, command, None)
     }
 
-    /// `mission_command_read`, with the paths a plan names read here, under
-    /// the lock, which only a test does: a start reads them off the lock
-    /// (`Core::mission_command`).
+    /// `mission_command_read`, with what the command reads first
+    /// (`CommandReads`) read here, under the lock, which only a test does: a
+    /// start reads them off the lock (`Core::mission_command`).
     #[cfg(test)]
     pub(crate) fn mission_command_with(
         &mut self,
@@ -3206,11 +3310,36 @@ impl Runtime {
         command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
     ) -> Result<(Value, bool), String> {
-        let reads = self
-            .plan_repository_asks(device, caller, &command)
-            .map(PlanRepositoryAsk::read)
-            .unwrap_or_default();
+        let reads = CommandReads {
+            repositories: self
+                .plan_repository_asks(device, caller, &command)
+                .map(PlanRepositoryAsk::read)
+                .unwrap_or_default(),
+            work: self
+                .record_work_ask(device, caller, &command)
+                .map(super::mission_work::WorkAsk::read),
+        };
         self.mission_command_read(device, caller, expected, command, visiting, reads)
+    }
+
+    /// Who `command` comes from, for a read made before the command is
+    /// admitted; none for a caller it would refuse.
+    pub(super) fn command_actor(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &MissionCommand,
+    ) -> Option<Actor> {
+        match Caller::parse(caller) {
+            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => self
+                .broad_authority(device, broad, crate::access::mission_need(command))
+                .ok(),
+            Caller::Pane(pane) => {
+                let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
+                Some(self.delivery_observations.get(&pane)?.actor.clone())
+            }
+            _ => None,
+        }
     }
 
     /// The repositories a plan names that the mission's machine should read
@@ -3228,16 +3357,7 @@ impl Runtime {
         let MissionCommand::Plan { mission, plan } = command else {
             return None;
         };
-        let actor = match Caller::parse(caller) {
-            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => self
-                .broad_authority(device, broad, crate::access::mission_need(command))
-                .ok()?,
-            Caller::Pane(pane) => {
-                let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
-                self.delivery_observations.get(&pane)?.actor.clone()
-            }
-            _ => return None,
-        };
+        let actor = self.command_actor(device, caller, command)?;
         let id = self
             .conducted_mission(&actor, mission.as_deref(), true)
             .ok()?;
@@ -3253,8 +3373,7 @@ impl Runtime {
 
     /// `mission_command`, with the shelved mission the command names read
     /// back off the lock (`Core::mission_command`), or why it could not be,
-    /// and the paths a plan names read on the mission's machine
-    /// (`plan_repository_asks`).
+    /// and what the command read first (`CommandReads`).
     pub(crate) fn mission_command_read(
         &mut self,
         device: &str,
@@ -3262,7 +3381,7 @@ impl Runtime {
         expected: &Context,
         command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
-        reads: crate::mission_repos::RepoReads,
+        reads: CommandReads,
     ) -> Result<(Value, bool), String> {
         // Only a command that can change the record is measured, and only
         // it pays for the copy a refusal puts back.
@@ -3272,7 +3391,7 @@ impl Runtime {
             _ => None,
         };
         let answer =
-            self.apply_mission_command(device, caller, expected, command, visiting, &reads)?;
+            self.apply_mission_command(device, caller, expected, command, visiting, reads)?;
         let Some(before) = before.filter(|_| answer.1) else {
             return Ok(answer);
         };
@@ -3326,7 +3445,7 @@ impl Runtime {
         expected: &Context,
         mut command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
-        reads: &crate::mission_repos::RepoReads,
+        reads: CommandReads,
     ) -> Result<(Value, bool), String> {
         if !command.valid() {
             return Err("mission_text_invalid".into());
@@ -3510,6 +3629,7 @@ impl Runtime {
                     reopened_on: None,
                     handover: None,
                     given_title: None,
+                    halt: None,
                 };
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.created",
@@ -3535,7 +3655,7 @@ impl Runtime {
                     .cloned()
                     .ok_or("mission_unknown")?;
                 self.plan_profiles(&current, &mut plan)?;
-                self.plan_issues(&current, &mut plan, reads)?;
+                self.plan_issues(&current, &mut plan, &reads.repositories)?;
                 // A plan opens nothing in the lane: the map opens only from
                 // the operator's press, and the shell shows a first plan on
                 // the Conductor pane's own chip (PRD mission-pane-chip D-02).
@@ -3548,7 +3668,7 @@ impl Runtime {
                     &plan,
                     now,
                     self.interface_language(),
-                    reads,
+                    &reads.repositories,
                 )
                 .map_err(|code| {
                     match crate::coordination::split_refusal(&code) {
@@ -4008,6 +4128,7 @@ impl Runtime {
                 &node,
                 &line,
                 (pass, evidence, summary, commit, rerun),
+                reads.work,
                 now,
             ),
             MissionCommand::Skip {
@@ -4895,6 +5016,7 @@ impl Runtime {
                 }
             }
         }
+        moved |= self.halt_follow_successor(former, successor);
         if moved {
             self.save_missions();
         }
@@ -5214,7 +5336,10 @@ impl Runtime {
     /// into, the last step that writes into a pane.
     pub(crate) fn conductor_takes_answers(&self, actor: &Actor) -> bool {
         self.conductor_thread(actor).is_some()
-            || crate::delivery::doorbell::bell_target(&actor.kind)
+            || crate::delivery::doorbell::rings(
+                &actor.kind,
+                self.delivery_observations.get(&actor.pane_id),
+            )
     }
 
     /// An open mission whose Conductor's pane is gone and whose Conductor's
@@ -5555,6 +5680,9 @@ impl Runtime {
         if mission.status == MissionStatus::Planning {
             return Err("mission_not_started".into());
         }
+        if let Some(halt) = &mission.halt {
+            return Err(crate::mission_halt::start_refusal(halt));
+        }
         let node = mission.intent_node(intent);
         // A node's worker starts on its brief, or stands at an empty prompt
         // until a person types: a letter cannot wake a session that has not
@@ -5893,10 +6021,7 @@ impl Runtime {
                 let Some(name) = worker.profile.take() else {
                     continue;
                 };
-                if hide_agent_adapter::builtin_adapter(&worker.agent)
-                    .and_then(|adapter| adapter.start)
-                    .is_none()
-                {
+                if hide_agent_adapter::start_adapter(&worker.agent).is_none() {
                     worker.profile = Some(name);
                     continue;
                 }
@@ -6991,7 +7116,7 @@ impl Runtime {
     /// What `ViewsMadeFrom::rows_and_holds` compares while a mission runs,
     /// zero with none running: each open mission's workers' and checkers'
     /// rows as a node's `work` reads them, their activity
-    /// (`worker_activity`) and what they say of a stop
+    /// (`worker_row`) and what they say of a stop
     /// (`worker_row_stopped`) and what they ask the operator
     /// (`mission_asks::worker_raise`), with when a warning judgment first saw
     /// each stop (`stop_clock`), and the doorbell's holds by the operator's
@@ -7045,18 +7170,12 @@ impl Runtime {
         // A Conductor's held letters and notices, and which of its nodes it
         // was not told of, by the one reading a publish announces on.
         self.delivery_holds.hash_operator_part(&mut hasher);
+        // A stopped mission names who is not at rest and what its going on
+        // waits on, which rows no node reads decide too.
+        for (id, halt) in self.halt_views() {
+            (id, halt).hash(&mut hasher);
+        }
         hasher.finish()
-    }
-
-    /// Where a mission registration's agent's turn stands, as its node's
-    /// `work` reads it: none while its machine does not answer, since a
-    /// device that dropped keeps its last rows and they no longer say what
-    /// the agent does (a row Hide cannot see says nothing).
-    fn worker_activity(
-        &self,
-        record: &crate::coordination::AgentRecord,
-    ) -> Option<crate::model::TurnPhase> {
-        self.worker_row(record).map(|row| row.turn.phase)
     }
 
     /// A mission registration's agent row: none while its machine does not
@@ -7405,7 +7524,10 @@ impl Runtime {
                 };
                 view.gate = self.gate_view(mission, node, view.plan.as_ref());
                 view.waiting_on = waiting_on(mission, &view, &lines);
-                let activity = record.and_then(|record| self.worker_activity(record));
+                let row = record.and_then(|record| self.worker_row(record));
+                let activity = row.map(|row| row.turn.phase);
+                let own_work_left =
+                    row.is_some_and(|row| super::mission_halt::own_work_left(row.turn.waits_on));
                 // The map draws a stop, and a worker gone, from when a
                 // warning judgment first saw it (`stop_clock`), so not
                 // before one did.
@@ -7435,19 +7557,25 @@ impl Runtime {
                     pulls.of(node),
                     &operator_waits,
                 );
-                view.work = node_work(mission, &view, activity, stopped, clock);
+                view.work = node_work(mission, &view, activity, own_work_left, stopped, clock);
                 view
             })
             .collect();
         let closed = sleeping.closed.iter().cloned().collect::<Vec<_>>();
-        let running = ledger.map_or(0, |ledger| {
-            crate::coordination::mission_workers(
-                ledger,
-                &mission.id,
-                &closed,
-                crate::coordination::running().as_deref(),
-            )
+        // Under the operator's stop, the ones still at work; else the ones the
+        // cap counts.
+        let running = self.halt_running(mission).unwrap_or_else(|| {
+            ledger.map_or(0, |ledger| {
+                crate::coordination::mission_workers(
+                    ledger,
+                    &mission.id,
+                    &closed,
+                    crate::coordination::running().as_deref(),
+                )
+            })
         });
+        // An answer waits for a stop however the doorbell last held it.
+        let answer_halted = self.halt_holds_bell(&mission.conductor.actor);
         let mut view = MissionView {
             id: mission.id.clone(),
             title: mission.title().to_owned(),
@@ -7542,7 +7670,8 @@ impl Runtime {
                         AnswerState::Sending
                     } else if answer.unconfirmed {
                         AnswerState::Unconfirmed
-                    } else if self.missions.answers_held.contains_key(&mission.id) {
+                    } else if answer_halted || self.missions.answers_held.contains_key(&mission.id)
+                    {
                         AnswerState::Waiting
                     } else {
                         AnswerState::Sending
@@ -7552,7 +7681,9 @@ impl Runtime {
                     && !answer.unconfirmed
                     && !self.missions.answers_typing.contains(&mission.id))
                 .then(|| {
-                    if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
+                    if answer_halted {
+                        Some(AnswerHold::Halted)
+                    } else if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
                         Some(AnswerHold::Forced)
                     } else {
                         self.missions.answers_held.get(&mission.id).copied()
@@ -7584,6 +7715,7 @@ impl Runtime {
                     .then_some(AnswerFailure::SessionUnreadable)
                 }),
             end_asked: mission.end_asked_at_unix_ms.is_some(),
+            halt: self.halt_view(mission),
             conductor_letters: self.conductor_letters(mission, ledger, now).0,
             delay: mission.delay.clone(),
             delay_until_unix_ms: mission.delay.as_ref().and(mission.delay_until_unix_ms),

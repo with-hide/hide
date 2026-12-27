@@ -366,6 +366,21 @@ impl LinkStore {
             .map_err(failed)
     }
 
+    /// The sessions of `device` an agent recorded as run by a program and not
+    /// typed into, by agent and id; one whose record does not say is left out.
+    pub fn sessions_by_program(
+        &self,
+        device: &str,
+    ) -> Result<std::collections::HashSet<(String, String)>, String> {
+        self.connection
+            .prepare("SELECT agent,id FROM sessions WHERE device=?1 AND interactive=0")
+            .map_err(failed)?
+            .query_map([device], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(failed)?
+            .collect::<Result<_, _>>()
+            .map_err(failed)
+    }
+
     /// Where `session`'s file is, when the record holds the session.
     pub fn session_file(&self, session: &SessionIdentity) -> Result<Option<SessionFile>, String> {
         self.connection

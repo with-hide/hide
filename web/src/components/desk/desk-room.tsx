@@ -69,8 +69,8 @@ export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = 
   );
 }
 
-/** The conversation's `⋯` menu in the room's head, the phone's at its size: `새 주제로 시작` (mission-163). */
-export function RoomMenu({ onTopic, size = "desktop" }: { onTopic: () => void; size?: "desktop" | "phone" }) {
+/** The conversation's `⋯` menu in the room's head: `새 주제로 시작` (mission-163). */
+export function RoomMenu({ onTopic }: { onTopic: () => void }) {
   const { t } = useInterfaceTranslation();
   const label = t("desk.room.menu");
   const items: MenuEntry<"topic">[] = [{ id: "topic", label: t("desk.topic.title"), unavailable: null }];
@@ -81,7 +81,7 @@ export function RoomMenu({ onTopic, size = "desktop" }: { onTopic: () => void; s
       items={items}
       onSelect={onTopic}
       data-desk-room-menu="true"
-      trigger={<Button variant="ghost" size="icon" className={cn("text-subtle-foreground", size === "phone" && "size-(--size-touch-target)")} aria-label={label} data-desk-room-more="true"><EllipsisIcon /></Button>}
+      trigger={<Button variant="ghost" size="icon" className="text-subtle-foreground" aria-label={label} data-desk-room-more="true"><EllipsisIcon /></Button>}
     />
   );
 }

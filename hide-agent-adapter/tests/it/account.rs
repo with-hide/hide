@@ -766,3 +766,37 @@ fn a_profile_resolves_only_against_its_own_agent_and_says_no_value() {
         Err(Refusal::AccountUnsupported { .. })
     ));
 }
+
+/// Hermes keeps its folder in the home on macOS and Linux and in the local
+/// application data on Windows (`_platform_default_hermes_home`, 1.1.1), and
+/// `HERMES_HOME` moves it on every system.
+#[test]
+fn hermes_keeps_its_folder_where_each_system_puts_it() {
+    let hermes = builtin("hermes").unwrap();
+    for (os, folder) in [(Os::Unix, ".hermes"), (Os::Windows, "AppData/Local/hermes")] {
+        let account = resolve(hermes, &Profile::builtin_default("hermes"), &node().on(os)).unwrap();
+        assert_eq!(
+            account.path(AccountPath::Sessions),
+            Some(under(&home(), &format!("{folder}/state.db")).as_path()),
+            "{os:?}"
+        );
+        assert_eq!(
+            account.path(AccountPath::Plugins),
+            Some(under(&home(), &format!("{folder}/plugins")).as_path()),
+            "{os:?}"
+        );
+    }
+    let folder = absolute("/accounts/work");
+    let spelled = folder.to_string_lossy().into_owned();
+    let account = resolve(
+        hermes,
+        &profile("hermes", Some(AccountRef::Folder(spelled.clone())), &[]),
+        &node(),
+    )
+    .unwrap();
+    assert_eq!(account.env, [("HERMES_HOME".to_owned(), spelled)]);
+    assert_eq!(
+        account.path(AccountPath::Sessions),
+        Some(folder.join("state.db").as_path())
+    );
+}

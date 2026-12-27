@@ -8,7 +8,7 @@
 //! card past the matcher's minimum score.
 
 use super::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The operator's words behind each active card's current text, one row per
 /// source: the card, the session, when it was said, the words' digest (a
@@ -104,6 +104,144 @@ pub(super) fn support(
         support.insert(item, tally(&said));
     }
     Ok(Some(support))
+}
+
+/// The fewest sessions the operator asked for a thing in before a session
+/// starts with it: what was said once or twice may have been about that task.
+const ASKED_SESSIONS: u64 = 3;
+
+/// What the operator keeps asking for, by the card that says the same.
+pub(super) struct Asked {
+    pub support: Support,
+    /// The one line an agent would follow to spare the operator saying it
+    /// again, as the analysis last wrote it.
+    pub line: String,
+}
+
+/// The repeated requests ([`super::repeats`]) of a Project, oldest first. A
+/// procedure, such as an automation's prompt that comes every morning, is a
+/// skill's to hold and no way of working.
+const ASKED: &str = "SELECT q.meaning,q.provider||':'||q.session_id,q.at_ms,COALESCE(q.words,q.provider||':'||q.session_id||':'||q.event_offset),ss.started_at_ms,q.line,q.item_id \
+FROM repeat_requests q LEFT JOIN session_sources ss ON ss.project_id=q.project_id AND ss.provider=q.provider AND ss.id=q.session_id \
+WHERE q.project_id=?1 AND q.procedure=0 ORDER BY q.at_ms,q.provider,q.session_id,q.event_offset";
+
+/// When each corrected card's current text was first written, of the cards
+/// that said something else before it. What was asked for before then was
+/// asked of another text.
+const CORRECTED: &str = "SELECT i.id,(SELECT MIN(v.created_at_ms) FROM memory_revisions v WHERE v.item_id=i.id AND v.body=r.body) \
+FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+WHERE i.project_id=?1 AND EXISTS(SELECT 1 FROM memory_revisions p WHERE p.item_id=i.id AND p.revision<(SELECT MIN(v.revision) FROM memory_revisions v WHERE v.item_id=i.id AND v.body=r.body))";
+
+/// The cards folded into another ([`super::merges`]), oldest merge first,
+/// with the one that stands for each and when it began to.
+const FOLDED: &str = "SELECT json_extract(a.value,'$.id'),c.item_id,c.at_ms FROM card_changes c,json_each(c.data,'$.absorbed') a \
+WHERE c.project_id=?1 AND c.kind='merge' AND c.undone_at_ms IS NULL ORDER BY c.id";
+
+/// What the operator asked for in [`ASKED_SESSIONS`] sessions or more, by the
+/// card each request last named, or the card that one was folded into. The
+/// analysis names whichever card says the same that day, so one request's
+/// asks name several: each counts by the card it named itself, unless that
+/// card's text was corrected since, as only the current text's sources count
+/// for a card. An ask that named none goes by the newest one that did, so a
+/// correction of that card ends it too. A request
+/// no card says the same as is left out: only a card can be forgotten,
+/// corrected or held. A card two requests name takes the one said in more
+/// sessions. `None` once `expired`.
+pub(super) fn asked(
+    connection: &Connection,
+    project_id: &str,
+    expired: &dyn Fn() -> bool,
+) -> Result<Option<HashMap<String, Asked>>, MemoryError> {
+    struct Ask {
+        said: Said,
+        line: String,
+        card: Option<String>,
+    }
+    let mut statement = connection.prepare_cached(ASKED)?;
+    let mut rows = statement.query([project_id])?;
+    let mut requests = BTreeMap::<String, Vec<Ask>>::new();
+    let mut read = 0;
+    while let Some(row) = rows.next()? {
+        read += 1;
+        if read % EXPIRY_STRIDE == 0 && expired() {
+            return Ok(None);
+        }
+        requests.entry(row.get(0)?).or_default().push(Ask {
+            said: Said {
+                session: row.get(1)?,
+                at: row.get(2)?,
+                words: row.get(3)?,
+                started: row.get(4)?,
+            },
+            line: row.get(5)?,
+            card: row.get(6)?,
+        });
+    }
+    let mut asked = HashMap::<String, Asked>::new();
+    if requests.is_empty() {
+        return Ok(Some(asked));
+    }
+    let corrected = connection
+        .prepare_cached(CORRECTED)?
+        .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String, u64>>>()?;
+    let folded = connection
+        .prepare_cached(FOLDED)?
+        .query_map([project_id], |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+        })?
+        .collect::<rusqlite::Result<HashMap<String, (String, u64)>>>()?;
+    // The card that stands for `named` now, and since when what was asked of
+    // `named` is asked of that card's text.
+    let stands = |named: &str| -> (String, Option<u64>) {
+        let mut card = named.to_owned();
+        let mut since = corrected.get(&card).copied();
+        // A card is folded once, so the steps end; the bound is for a store
+        // that says otherwise.
+        for _ in 0..folded.len() {
+            let Some((kept, at)) = folded.get(&card) else {
+                break;
+            };
+            card.clone_from(kept);
+            // A correction from before the fold is what the folded card was
+            // found to say too.
+            let later = corrected.get(&card).copied().filter(|time| time >= at);
+            since = since.max(later);
+        }
+        (card, since)
+    };
+    for asks in requests.into_values() {
+        let named = asks
+            .iter()
+            .map(|ask| ask.card.as_deref().map(stands))
+            .collect::<Vec<_>>();
+        let Some((_, unnamed)) = named.iter().flatten().next_back().cloned() else {
+            continue;
+        };
+        let mut stands_by = None;
+        let mut line = String::new();
+        let mut said = Vec::new();
+        for (ask, card) in asks.into_iter().zip(named) {
+            let since = card.as_ref().map_or(unnamed, |(_, since)| *since);
+            if since.is_some() && ask.said.at < since {
+                continue;
+            }
+            stands_by = card.map(|(card, _)| card).or(stands_by);
+            line = ask.line;
+            said.push(ask.said);
+        }
+        let Some(card) = stands_by else {
+            continue;
+        };
+        let support = tally(&said);
+        let more = asked
+            .get(&card)
+            .is_none_or(|held| held.support.sessions < support.sessions);
+        if support.sessions >= ASKED_SESSIONS && more {
+            asked.insert(card, Asked { support, line });
+        }
+    }
+    Ok(Some(asked))
 }
 
 /// Counts each thing said once, for the session that said it first.

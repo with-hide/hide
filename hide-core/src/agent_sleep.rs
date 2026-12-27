@@ -961,23 +961,23 @@ impl AgentSleepStore {
 }
 
 /// Whether Hide can put an agent of this engine kind to sleep and wake it:
-/// the kinds whose adapter declares a sleep.
+/// the kinds Hide starts.
 pub(crate) fn sleeps_kind(kind: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind).is_some_and(|row| row.sleep.is_some())
+    hide_agent_adapter::start_adapter(kind).is_some()
 }
 
 /// Whether this kind can sleep before it has reported a conversation.
 pub(crate) fn sleeps_without_session(kind: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind)
-        .and_then(|adapter| adapter.sleep)
-        .is_some_and(hide_agent_adapter::LaunchDialect::sleeps_without_session)
+    hide_agent_adapter::start_adapter(kind)
+        .and_then(|adapter| adapter.start)
+        .is_some_and(|start| start.sleeps_without_session)
 }
 
 /// Whether this kind sleeps by closing its pane (Pi's dormant sleep).
 pub(crate) fn closes_pane_when_sleeping(kind: &str) -> bool {
-    hide_agent_adapter::builtin_adapter(kind)
-        .and_then(|adapter| adapter.sleep)
-        .is_some_and(|dialect| dialect.closes_pane_when_sleeping())
+    hide_agent_adapter::start_adapter(kind)
+        .and_then(|adapter| adapter.start)
+        .is_some_and(|start| start.closes_pane_when_sleeping())
 }
 
 /// Why this agent cannot be put to sleep now, or `None` when it can (B5,
@@ -1046,6 +1046,7 @@ mod tests {
             resolved: None,
             resolved_recent: false,
             revisit: None,
+            pinned_at_unix_ms: None,
             escalation: None,
             mission_carried: false,
             letters_waiting: None,
@@ -1618,6 +1619,51 @@ mod tests {
             row.sleep.as_ref().map(|sleep| sleep.state),
             Some(SleepState::Sleeping)
         );
+    }
+
+    /// A phone draws the copy it kept of a pane's conversation, and sends the
+    /// words it held for it, only where the row still names the same one: the
+    /// name is the session's alone, so a new title, a sleep and a wake that
+    /// resumes keep it, and another session in the pane does not.
+    #[test]
+    fn a_row_names_its_conversation_the_same_through_a_new_title_a_sleep_and_a_wake() {
+        let session = "/pi/sessions/one.jsonl";
+        let named = |store: &mut AgentSleepStore, agents: serde_json::Value| {
+            let mut session = payload(agents, &["w1:p2"]);
+            store.settle_payload(&mut session, SleepScope::Core, None);
+            let mut rows = crate::sidebar::project_agents(session).agents;
+            store.annotate(&mut rows);
+            let asleep = rows[0].sleep.is_some();
+            let rows = crate::agent_state::phone::agent_rows(&rows).unwrap();
+            (rows[0]["conversation"].clone(), asleep)
+        };
+        let listed = |title: &str, seq: u64, session: &str| {
+            serde_json::json!([{"id": "w1:p2", "pane_id": "w1:p2", "agent": "pi",
+                "agent_status": "idle", "state_change_seq": seq, "label": {"task": title},
+                "lineage_session": crate::engine::tokens::session_digest(session)}])
+        };
+        let mut store = AgentSleepStore::default();
+        let name = serde_json::json!(
+            crate::agent_state::phone::conversation_name(session).expect("a session has a name")
+        );
+        let one = named(&mut store, listed("First title", 4, session));
+        assert_eq!(one, (name.clone(), false));
+        let renamed = named(&mut store, listed("Another title", 4, session));
+        assert_eq!(renamed, one);
+
+        let mut agent = agent("w1:p2");
+        agent.lineage_session = crate::engine::tokens::session_digest(session);
+        asleep(&mut store, &agent);
+        let slept = named(&mut store, serde_json::json!([]));
+        assert_eq!(slept, (name.clone(), true));
+        let woke = named(&mut store, listed("Another title", 9, session));
+        assert_eq!(woke, (name.clone(), false));
+
+        let other = named(
+            &mut store,
+            listed("Another title", 12, "/pi/sessions/two.jsonl"),
+        );
+        assert_ne!(other.0, name);
     }
 
     #[test]

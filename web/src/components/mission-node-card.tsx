@@ -6,7 +6,7 @@ import { AgentMark } from "../AgentMark";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { branchLineWords, linePrLabel, resultLineWords, waitCardWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
+import { branchLineWords, resultLineWords, waitCardWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
 import { nodeTook, pacedSteps, type NodeLook, type NodePace, type StepTone } from "../missions";
 import type { Mission, MissionGate, MissionIssue, MissionNode, MissionNodeWait } from "../snapshot";
 import { formatElapsed } from "./elapsed";
@@ -24,10 +24,9 @@ export type NodeCardRun = { agent: string | null; model: string | null; profile?
 export type NodeCardSteps = { source: "worker" | "plan"; tones: readonly StepTone[]; now: string | null; planned: string | null };
 
 /**
- * What a node's card draws, read by each map from its own node (`MissionMap`'s
- * desktop node, `PhoneMissionMap`'s frame) so both draw one card: every value
- * is already worded, and a row with nothing to hold is not drawn. The phone's
- * small card draws `SmallCardFacts` of them.
+ * What a node's card draws, read by the map from its node
+ * (`MissionMap`): every value is already worded, and a row with nothing to
+ * hold is not drawn.
  */
 export type NodeCardFacts = {
   look: NodeLook;
@@ -56,11 +55,8 @@ export type NodeCardFacts = {
   marks: ReactNode;
 };
 
-/** What the phone's small card draws: the title, who works it, its pull request and the one state that asks for a look. The rest is in its accessible name and in the step list. */
-export type SmallCardFacts = Pick<NodeCardFacts, "look" | "word" | "yours" | "pace" | "failed" | "mergeDue" | "doing" | "waits" | "branch"> & { agent: string | null };
-
 /**
- * A node on a mission's map, the same card on the desktop and the phone (PRD
+ * A node's card on a mission's map (PRD
  * mission-node-simple D-07, B1-B3; PRD mission-destination D-51-D-55,
  * B54-B60), its rows apart by one spacing token: its title, after a waiting
  * node's mark, on one line that ends in an ellipsis before anything else does;
@@ -73,26 +69,24 @@ export type SmallCardFacts = Pick<NodeCardFacts, "look" | "word" | "yours" | "pa
  * or `계획 n단계 · 시작 전` before a worker starts; and under a hairline its
  * bottom line: for a node that changes code where its branch goes, for one
  * that does not its result, its marks at the end of its first row. A line
- * with nothing to hold is not drawn. On the phone (`size="phone"`) the same
- * card shows less (`SmallCardRows`, mission-184 M1): its title on two lines, the
- * state that asks for a look, and its worker's mark with its pull request. What a press does, the hover, a remote
- * device's tab and Hide's own mark are the map's (`MissionMap`, `PhoneMissionMap`).
+ * with nothing to hold is not drawn. What a press does, the hover, a remote
+ * device's tab and Hide's own mark are the map's (`MissionMap`).
  */
-export function MissionNodeCard({ node, accessory, tab, remote = false, ...card }: {
+export function MissionNodeCard({ node, facts, accessory, tab, remote = false, ...props }: {
   node: Pick<MissionNode, "key" | "title" | "kind" | "status" | "blocked">;
+  facts: NodeCardFacts;
   accessory?: ReactNode;
   tab?: ReactNode;
   /** The worker runs on another device: a stripe down the card's left edge. */
   remote?: boolean;
-} & ({ size?: undefined; facts: NodeCardFacts } | { size: "phone"; facts: SmallCardFacts }) & Omit<ComponentProps<typeof MissionGraphCard>, "size" | "node" | "look" | "yours" | "pace" | "failed" | "mark" | "title" | "accessory" | "tab" | "children">) {
-  const { size, facts, ...props } = card;
+} & Omit<ComponentProps<typeof MissionGraphCard>, "node" | "look" | "yours" | "pace" | "failed" | "mark" | "title" | "accessory" | "tab" | "children">) {
   const { look, word, yours, pace, failed, waits } = facts;
   return (
     <MissionGraphCard
-      size={size} node={node} look={look} yours={yours} pace={pace} failed={failed}
+      node={node} look={look} yours={yours} pace={pace} failed={failed}
       mark={waits ? <WaitStateMark state={waits.state} label={word} /> : undefined}
       title={(
-        <span className={cn("min-w-0 flex-1 font-semibold", size === "phone" ? "line-clamp-2 text-micro break-keep" : "truncate text-body", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
+        <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
           {node.title}
         </span>
       )}
@@ -101,34 +95,8 @@ export function MissionNodeCard({ node, accessory, tab, remote = false, ...card 
       {...props}
     >
       {remote ? <span aria-hidden="true" className="absolute inset-y-xs left-0 w-xs rounded-r-xs bg-device-remote" data-node-remote="true" /> : null}
-      {card.size === "phone" ? <SmallCardRows facts={card.facts} /> : <CardRows node={node} facts={card.facts} />}
+      <CardRows node={node} facts={facts} />
     </MissionGraphCard>
-  );
-}
-
-/**
- * The small card's rows under its title: the one state that asks for a look, in its colour, and at the card's foot its worker's mark, its
- * pull request's number and `✓` once it is done, all in the smallest text, which the phone draws at 13.75 px. Work in progress, planned work and work left out are the card's border's to say, as on the desktop.
- */
-function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, waits, branch, agent } }: { facts: SmallCardFacts }) {
-  const { t } = useInterfaceTranslation();
-  const fails = failed || waits?.state === "failed";
-  const state = mergeDue ? { text: t("mission.merge.turn"), tone: "text-mission-hold" }
-    : yours ? { text: t("agents.mark.turn"), tone: "text-mission-hold" }
-      : fails ? { text: t("mission.checker.fail"), tone: "text-mission-failed" }
-        : doing ? { text: doing.text, tone: doing.stopped ? "text-mission-stopped" : "text-muted-foreground" } : null;
-  const done = look === "done" && !state;
-  return (
-    <>
-      {state ? <span className={cn("min-w-0 line-clamp-2 text-micro font-semibold break-keep", state.tone)} data-node-state="true">{state.text}</span> : null}
-      {agent || branch?.pr || done ? (
-        <span className="mt-auto flex min-w-0 flex-wrap items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
-          {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
-          {branch?.pr ? <span className="shrink-0" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
-          {done ? <CheckIcon aria-label={word} className="ml-auto size-(--size-icon) shrink-0 text-mission-done" data-node-done="true" /> : null}
-        </span>
-      ) : null}
-    </>
   );
 }
 

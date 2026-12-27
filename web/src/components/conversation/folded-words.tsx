@@ -21,7 +21,7 @@ const MESSAGE_LINES = { past: FOLD_PAST, shown: FOLDED_LINES } as const;
  * automation card's 할 일 two and two). `found`: a find lit something in it, which unfolds it so the hit shows. A press on
  * `접기` brings the folded form back; `size="caption"` draws that press in a card line's caption size.
  */
-export function FoldedWords({ found = false, lines = MESSAGE_LINES, size = "body", children }: { found?: boolean; lines?: { past: number; shown: number }; size?: "body" | "caption"; children: ReactNode }) {
+export function FoldedWords({ found = false, lines = MESSAGE_LINES, size = "body", touch = false, children }: { found?: boolean; lines?: { past: number; shown: number }; size?: "body" | "caption"; /** The phone's: the press reaches a finger's height, its words where they stood. */ touch?: boolean; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export function FoldedWords({ found = false, lines = MESSAGE_LINES, size = "body
         <div ref={inner} className="min-w-0">{children}</div>
       </div>
       {line !== null && !found ? (
-        <Button variant="text" size="inline" className={cn("font-medium text-subtle-foreground", size === "caption" ? "mt-xxs text-caption" : "mt-xs text-body")} aria-expanded={!folded} onClick={() => setWhole(folded)} data-folded-words-toggle={folded ? "more" : "less"}>
+        <Button variant="text" size="inline" className={cn("font-medium text-subtle-foreground", size === "caption" ? "mt-xxs text-caption" : "mt-xs text-body", touch && "-mt-xs -mb-sm min-h-(--size-touch-target) min-w-(--size-touch-target) justify-start")} aria-expanded={!folded} onClick={() => setWhole(folded)} data-folded-words-toggle={folded ? "more" : "less"}>
           {t(folded ? "desk.list.postMore" : "desk.list.postLess")}
         </Button>
       ) : null}

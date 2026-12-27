@@ -36,8 +36,17 @@ use crate::agents::{ADAPTERS, SkillDir};
 pub(crate) struct SkillApplier;
 
 /// The columns in the order the table shows them: Claude, the shared
-/// folder, agy.
-const COLUMNS: [SkillDir; 3] = [SkillDir::Claude, SkillDir::Shared, SkillDir::Antigravity];
+/// folder, agy, Hermes; a folder no agent Hide offers reads has none.
+fn columns() -> impl Iterator<Item = SkillDir> {
+    [
+        SkillDir::Claude,
+        SkillDir::Shared,
+        SkillDir::Antigravity,
+        SkillDir::Hermes,
+    ]
+    .into_iter()
+    .filter(|dir| ADAPTERS.iter().any(|adapter| adapter.skill_dir == *dir))
+}
 
 fn column_of(dir: SkillDir) -> Column {
     Column {
@@ -61,13 +70,13 @@ impl Applier for SkillApplier {
     }
 
     fn columns(&self) -> Vec<Column> {
-        COLUMNS.into_iter().map(column_of).collect()
+        columns().map(column_of).collect()
     }
 
     fn places(&self, ctx: &Ctx<'_>) -> Vec<Place> {
         let home = ctx.home();
         let mut places: Vec<Place> = Vec::new();
-        for dir in COLUMNS {
+        for dir in columns() {
             let path = real_folder(&dir.path(home));
             join(
                 &mut places,

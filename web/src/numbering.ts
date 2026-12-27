@@ -13,14 +13,14 @@ import { frontDeviceId } from "./devices";
 import { deviceListedAgents, elsewhereNeedsYou } from "./navigation";
 import { agentsByPane, allAgents as everyPaneAgent } from "./paneAgents";
 import { projectRows, activeCheckouts, inactiveCheckouts, folderCheckout, projectExpanded } from "./projects";
-import { checkoutAgentRows } from "./projectBoard";
+import { sidebarRows } from "./projectBoard";
 import { drawnCollection, drawnSegments, sidebarNamedGroups, sidebarTabGroups } from "./sidebarTabs";
 import { groupFoldKey, useGroupFolds } from "./groupTabs";
 import { contextWorkspaces, contextAgents } from "./remote";
 import { areasOf, findArea } from "./areaLayout";
 import type { AgentLayout } from "./agentLayout";
 import { DIGITS, type Digit } from "./shortcuts";
-import { listedCatalog, sidebarLensOf, type AgentRow, type AutomationsSection, type Checkout, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
+import { listedCatalog, sidebarLensOf, type AgentRow, type AutomationsSection, type Checkout, type DeskThreadsSection, type SnapshotRest, type Workspace } from "./snapshot";
 import { ownAskRowId, standOwnAsks } from "./ownAsks";
 import { frontOwnAsks } from "./useSidebarAsks";
 import { drawnTasks, taskList, taskSections } from "./taskList";
@@ -85,10 +85,11 @@ function sidebarLineOrder(state: NumberedState, folds: Pick<SidebarFolds, "raise
     if (row.expanded) for (const item of row.more) append(item.agent);
   }
   const collapsed = rest?.ui_state?.session_collapsed_checkout_ids ?? [];
-  const checkout = (workspace: import("./snapshot").Workspace, value: Checkout) => {
-    const grouped = sidebarTabGroups(value, workspace.device_id, checkoutAgentRows(workspace, everyPaneAgent(state.agents, rest?.status?.remote), "sidebar").get(value.id) ?? [], agents);
+  const treeAgents = everyPaneAgent(state.agents, rest?.status?.remote);
+  const checkout = (workspace: Workspace, value: Checkout) => {
+    const grouped = sidebarTabGroups(value, workspace.device_id, sidebarRows(workspace, treeAgents).checkouts.get(value.id) ?? [], agents);
     // A group's segments as the tree draws them after its folds: a folded thread tab's sessions and the sleeping threads' fold take none (`drawnCollection`).
-    const ordered = value.agent_groups && !collapsed.includes(value.id) ? sidebarNamedGroups(value, grouped).filter(({ group }) => !groupClosed.has(groupFoldKey(workspace.device_id, value.id, group.id))).flatMap((collection) => drawnSegments(drawnCollection(value, workspace.device_id, collection, groupClosed))) : grouped;
+    const ordered = value.agent_groups && !collapsed.includes(value.id) ? sidebarNamedGroups(value, grouped, agents).filter(({ group }) => !groupClosed.has(groupFoldKey(workspace.device_id, value.id, group.id))).flatMap((collection) => drawnSegments(drawnCollection(value, workspace.device_id, collection, groupClosed))) : grouped;
     for (const row of ordered.flatMap((group) => group.rows)) {
       // Digits number the roots; an opened root's children and grandchildren take none.
       if (row.depth === 0 && (!collapsed.includes(value.id) || asksOperator(row.agent))) append(row.agent, value.id);
@@ -97,6 +98,8 @@ function sidebarLineOrder(state: NumberedState, folds: Pick<SidebarFolds, "raise
   for (const row of projects) {
     if (row.kind !== "workspace") continue;
     const workspace = row.workspace;
+    // The pinned sessions stand right under the project's row, whether it is open or folded.
+    for (const { agent, depth } of sidebarRows(workspace, treeAgents).pinned) if (depth === 0) append(agent, pinnedPlace(workspace));
     const folder = folderCheckout(workspace);
     if (folder) {
       // A folder has no project fold of its own, only the sleeping one (D-03).
@@ -112,6 +115,11 @@ function sidebarLineOrder(state: NumberedState, folds: Pick<SidebarFolds, "raise
   }
   for (const workspace of workspaces) if (workspace.session_folds?.cleanup_open) for (const value of workspace.checkouts.filter((value) => workspace.session_folds!.cleanup.includes(value.id))) checkout(workspace, value);
   return rows;
+}
+
+/** Where a pinned session's row stands, as `checkout` ids name the other rows' places. */
+export function pinnedPlace(workspace: Pick<Workspace, "id">): string {
+  return `pinned:${workspace.id}`;
 }
 
 /** Sidebar order is the actual drawn order, including each open fold: each numbered line's id, a pane or an own line's. */

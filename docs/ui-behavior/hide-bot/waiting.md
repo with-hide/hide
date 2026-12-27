@@ -10,7 +10,7 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 
 | What waits | What answers it |
 | --- | --- |
-| A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기`, which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
+| A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기` (`직접 답하기` on the phone, the one word of its question card in a thread), which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
 | Hide's own question for using the screen, an automation's call, work lost with a device or [cut by an end of Hide](threads.md#a-thread-at-the-right) | Its two answers alone; the first of them has no `×` |
 | A mission's question | The mission's own card with its choices, as over its thread's box, or one line and `미션으로` while the window has nothing of it to answer; the phone opens the mission's page |
 | A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |
@@ -19,10 +19,11 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 | An automation stopped for a person | `다시 켜기` |
 
 They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, the question's first line alone, two on the phone, which a press opens in its place.
+The question that takes an answered one's place, a mission's card too, takes no press for half a second, so the second press of a double tap does not answer it unread (`DOUBLE_TAP_MS`).
 A reply Hide AI read as a question is a guess, so it leaves once the operator read that reply in its thread, which keeps it over its own box: guesses had stood here for up to 19 days, all of them read (operator, 2026-12-24).
 Only the thread opened, or read by `읽음으로 표시` or the bot's `모두 읽음으로 표시`, is that read, never its bot telling the result in the main conversation (`ThreadLine::operator_read`, `bot_told`), and `안 읽음으로 표시` stands it here again.
 A bot writes the request alone on that line; an open card keeps its lines.
-Its name, `#n <title> ›` with an automation's bolt, opens the thread, or goes to the bot's own question in the conversation.
+Its name, `#n <title> ›` with an automation's bolt, opens the thread at the question or the approval, wherever the thread was last read, or goes to the bot's own question in the conversation; a thread that waits on anything else, such as one that stopped, and one whose guest's reply Hide AI read as a question open where they were read (`checkItem`).
 An answer given here goes to the thread that asked, and the same question leaves that thread's `확인할 것`, 내 차례 and here together, wherever it was answered.
 `×` at the end of every line, open or not, says `답하지 않고 치우기` and puts one away as it does in its thread; `모두 치우기` in the head does it to all that have a `×`, from two on, in one event (`desk_ask_fold` with their `ids`).
 What was put away stands on one line at the end while the room stays drawn, one struck through and several as `3개 치웠어요`, whose `되돌리기` brings all of it back (operator, 2026-12-24).

@@ -39,6 +39,8 @@ export type LookContent =
   | { state: "budget_spent"; opensAt: number | null }
   /** The change list is not the one the computer sent last: its files are asked again from a new read of it. */
   | { state: "list_changed" }
+  /** The pull request's head is not the commit its file was asked for any more: the card is read again and the file with it. */
+  | { state: "head_moved" }
   /** The View is not open any more (B27). */
   | { state: "closed" }
   | { state: "device_unreachable" }
@@ -89,6 +91,7 @@ export function resultContent(state: LookResultState, url: string | undefined, r
     case "other":
     case "binary":
     case "list_changed":
+    case "head_moved":
     case "too_large":
     case "closed":
     case "device_unreachable":

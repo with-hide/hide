@@ -39,7 +39,7 @@ describe("the phone's back record", () => {
     expect(popBack()).toEqual({ kind: "bot", id: "hide" });
     expect(popBack()).toEqual({ kind: "list", tab: "agents" });
     expect(usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: null, botOpen: null, threadOpen: null });
-    // Nothing left: the page's own back decides (`goBack`'s fallback).
+    // A list goes back to nothing.
     expect(popBack()).toBeNull();
   });
 
