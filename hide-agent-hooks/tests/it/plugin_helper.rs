@@ -119,9 +119,10 @@ impl Machine {
         project
     }
 
-    /// Points `command`, which starts the helper itself, at this machine.
-    pub(super) fn route(&self, command: &mut Command) {
-        self.daemon.route(command);
+    /// The state folder of the daemon this machine stands in for, which a
+    /// script's route names.
+    pub(super) fn state(&self) -> &Path {
+        self.daemon.state()
     }
 
     /// The hooks' records folder of the daemon this machine stands in for.

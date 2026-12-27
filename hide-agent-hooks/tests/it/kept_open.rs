@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use base64::Engine as _;
 use serde_json::Value;
 
 use crate::plugin_helper::Machine;
@@ -49,10 +50,18 @@ fn run(program: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
     let project = machine.guarded_project(".env");
     let folder = machine.home.parent().unwrap();
     let path = folder.join(file);
-    let script = script.replace(
-        "/kit path/it's/hide-agent-hooks",
-        machine.helper.to_str().unwrap(),
-    );
+    // Its helper and Hide's state folder, as the kit writes both into it.
+    let route =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(machine.state().to_str().unwrap());
+    let script = script
+        .replace(
+            "/kit path/it's/hide-agent-hooks",
+            machine.helper.to_str().unwrap(),
+        )
+        .replace(
+            "ROUTE = []",
+            &format!("ROUTE = [\"--state-dir-b64\", \"{route}\"]"),
+        );
     std::fs::write(&path, script).unwrap();
     let mut command = Command::new(found.trim());
     command
@@ -64,7 +73,6 @@ fn run(program: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
         .env("PATH", "/usr/bin:/bin")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .envs(env.iter().copied());
-    machine.route(&mut command);
     let output = command.output().unwrap();
     assert!(
         output.status.success(),
@@ -86,7 +94,10 @@ fn run(program: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
     }
     // The project's protection and the opener guard still refuse, and nothing else.
     assert!(text("guarded").contains("\"Guard files\""), "{given}");
-    assert!(text("opened").contains("file open report.html"), "{given}");
+    assert!(
+        text("opened").contains("browser open report.html"),
+        "{given}"
+    );
     assert!(given["free"].is_null(), "{given}");
     // Its turns still reach Hide.
     let reports = std::fs::read_to_string(folder.join("status")).unwrap();
