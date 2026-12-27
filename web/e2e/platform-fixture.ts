@@ -2,6 +2,7 @@
 // contract is hide-platform::host; a filesystem socket path is accepted
 // on every OS and mapped to a named pipe on Windows.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { runBounded } from "./bounded-child";
@@ -11,6 +12,16 @@ import { copyFixtureShim, fixtureShimPath } from "./shims/build";
 export type { WindowsProcess };
 
 export const fixtureExecutable = (name: string): string => `${name}${process.platform === "win32" ? ".exe" : ""}`;
+
+/**
+ * A new private folder named `prefix` and six more characters, for a fixture's
+ * HOME and state folder. It is directly under `/tmp` on Unix: a socket below a
+ * state folder has to fit a Unix socket path (104 bytes on macOS), over half of
+ * which macOS's own temporary folder takes, and the daemon reads a test-only
+ * setting only under a HOME there (`hide_kit::layout::fixture_home`). Windows
+ * names pipes, which have no such limit.
+ */
+export const shortFixtureRoot = (prefix: string): string => fs.realpathSync.native(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", prefix)));
 
 /**
  * Whether a pane's holder says which rows soft-wrap (`WRAP_OSC`,

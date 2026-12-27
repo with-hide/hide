@@ -17,7 +17,7 @@ import { startFixture, type AgentFixture } from "../../web/e2e/engine-fixture";
 import { aiSettingsFile, type Daemon } from "../../web/e2e/hided-fixture";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
 import { afterCleanup, ownUntilWorkerExit } from "../../web/e2e/worker-owned";
-import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, fixtureToolPath, holderEnding, inheritedFixtureEnv } from "../../web/e2e/platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, fixtureToolPath, holderEnding, inheritedFixtureEnv, shortFixtureRoot } from "../../web/e2e/platform-fixture";
 import { SHOW_INACTIVE_SWITCH } from "../src/main/launchSwitches";
 import { FUSED_ELECTRON_ENV } from "./fused-env";
 
@@ -63,9 +63,7 @@ export type IsolatedEngine = { root?: string; daemonEnv?: NodeJS.ProcessEnv };
  */
 export function isolate(engine: IsolatedEngine, label: string): Isolated {
   if (isolations.size >= MAX_ISOLATIONS) throw new Error(`desktop fixture has ${MAX_ISOLATIONS} unclosed homes; clean an owned fixture before creating another`);
-  // macOS's temporary base already uses most of a Unix socket's path bound.
-  // Keep the state's holder socket short regardless of the test's label.
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "hdd-")));
+  const root = shortFixtureRoot("hdd-");
   const home = path.join(root, "home");
   let env: Record<string, string>;
   try {

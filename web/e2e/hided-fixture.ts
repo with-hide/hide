@@ -4,14 +4,13 @@
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { linkFixtureTranscripts } from "./pane-fixture";
 import { afterCleanup, ownUntilWorkerExit } from "./worker-owned";
 import { bundledExecutable, linkBundle } from "./bundled-app";
 import { endPaneHolders } from "./pane-holders.mjs";
 import { connectControl } from "./hided-control.mjs";
-import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, holderEnding, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, holderEnding, inheritedFixtureEnv, shortFixtureRoot, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
 
 /**
  * What a fixture daemon runs its panes on: the core's own engine over pane
@@ -116,9 +115,7 @@ function keepHolderLogs(stateDir: string, file: string): void {
  * its own successor; the spec then stops that successor itself.
  */
 export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean; tied?: boolean } = {}): Promise<Daemon> {
-  // The daemon places pane-bootstrap.sock below this directory. Keep the
-  // fixture root short enough for macOS's Unix socket path limit.
-  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hde-")));
+  const dir = shortFixtureRoot("hde-");
   const home = homeOverride ?? engine.home ?? path.join(dir, "home");
   fs.mkdirSync(path.join(home, "projects", "alpha"), { recursive: true });
   fs.mkdirSync(path.join(home, "projects", ".hidden"), { recursive: true });
