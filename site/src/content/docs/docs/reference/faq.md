@@ -21,7 +21,7 @@ When you uninstall, these pieces stay and do nothing; the [install guide](https:
 
 ## Which agents work with it?
 
-Claude Code, Codex, Grok, Pi, omp and Antigravity, and [omo](#can-i-use-omo) from a file you add.
+Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes, and [omo](#can-i-use-omo) from a file you add.
 Install the agent's CLI and sign in to it first; hide starts it, it does not sign in for you.
 Cursor is retired: you can still read its existing conversations, but hide does not start it.
 
@@ -30,6 +30,13 @@ Grok has three differences today:
 - A letter to Grok is rung only while Grok is at rest; while it works, Grok takes due letters at its next tool call.
 - Grok does not receive Project Memory cards, because its adapter has no route for them yet.
 - Desk lists Grok dimmed and never starts it, because hide cannot hold Grok in a mode that asks before it acts.
+
+Hermes has four things to know:
+
+- hide starts `hermes chat`. Hermes's other screen, `hermes --tui`, loads no plugin, so hide cannot follow it.
+- Hermes runs all your conversations in one background process. If it was already running when you turned Hermes on in hide, run `hermes gateway restart` once, so guidance, letters and guards begin.
+- A first instruction that begins with `/` runs as a Hermes command.
+- For a second account, give hide a folder inside `~/.hermes/profiles/`, such as `~/.hermes/profiles/work`. Any other folder makes Hermes install about 1 GB of its own again.
 
 ## Can I use omo?
 
