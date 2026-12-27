@@ -492,6 +492,7 @@ mod last_run_tests {
             thread: None,
             missed: Vec::new(),
             asks: Vec::new(),
+            ask_put_away_at_unix_ms: None,
             last_line: None,
             committed_at_unix_ms: None,
             parent: None,
