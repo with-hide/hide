@@ -74,7 +74,7 @@ CAPS = {"target": 30 * 1024 ** 3, "cargo-home": 4 * 1024 ** 3, "build-cache": 2 
 # The agents' own stores in the account's home, which their prompts and the
 # journey's sessions grow: past STORES_CAP before or after a run, fail and
 # ask the operator to clear space. Never remove anything from these stores.
-STORES = (".claude", ".codex", ".pi", ".omp", ".grok", ".gemini")
+STORES = (".claude", ".codex", ".pi", ".omp", ".grok", ".gemini", ".hermes")
 STORES_CAP = 8 * 1024 ** 3
 LOCK_WAIT_SECONDS = 3 * 3600
 BUILD_SECONDS = 90 * 60
@@ -109,6 +109,7 @@ ONE_SHOT = {
     "omp": ["-p", "--no-session", CHECK_PROMPT],
     "grok": ["-p", CHECK_PROMPT],
     "agy": ["-p", CHECK_PROMPT],
+    "hermes": ["-z", CHECK_PROMPT],
 }
 # The read of its sign-in an agent answers before its prompt, for an agent
 # whose prompt starts a sign-in when it is signed out, and whether that read

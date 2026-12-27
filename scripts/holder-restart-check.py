@@ -71,6 +71,7 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 from agent_journey import ci, clis, fake_lane, fake_model  # noqa: E402
+from agent_journey.contract import home_folder  # noqa: E402
 from agent_journey.local import TRUST  # noqa: E402
 from agent_live_check.protection import private_directory, write_private  # noqa: E402
 from agent_live_check.runtime import clean_env  # noqa: E402
@@ -495,10 +496,11 @@ def cell(row, binaries, run):
     server, _ = fake_model.serve(log, row["request_budget"])
     url = f"http://127.0.0.1:{server.server_address[1]}"
     node = None
+    background = None
     try:
         repo = repository(root)
         (root / "agent-tmp").mkdir()
-        private_directory(runtime.home.joinpath(*row["home_folder"]))
+        private_directory(runtime.home.joinpath(*home_folder(row)))
         fake_env = fake_lane.configure(kind, runtime.home, url, repo, local=False)
         if kind in TRUST:
             path, write = TRUST[kind]
@@ -507,6 +509,11 @@ def cell(row, binaries, run):
             trust_agy(runtime.home, repo)
         launch = ci.wrapper(runtime, program, kind, os.environ.get("PATH", ""), None, fake_env)
         environment = {**clean_env(), **home_env(runtime.home), **temp_env(runtime.run / "agent-tmp")}
+        if kind in fake_lane.LAST_RUN:
+            background = [str(launch), *fake_lane.LAST_RUN[kind]], environment
+        if kind in fake_lane.FIRST_RUN:
+            subprocess.run([str(launch), *fake_lane.FIRST_RUN[kind]], env=environment, stdout=subprocess.DEVNULL,
+                           check=True, timeout=300)
         version = subprocess.run([str(launch), "--version"], env=environment, capture_output=True, text=True,
                                  timeout=120)
         record["version"] = version.stdout.strip()[:120]
@@ -514,7 +521,8 @@ def cell(row, binaries, run):
         if record["pin"] is not None and not record["pin"]["matches"]:
             raise Failed(f"{kind} {record['version']} is not the pinned {record['pin']['version']}")
         first, second = token(), token()
-        argv = [str(launch), *(part.replace("{}", prompt(first)) for part in row["prompt_form"])]
+        argv = [str(launch), *row.get("start_args", ()),
+                *(part.replace("{}", prompt(first)) for part in row["prompt_form"])]
         if WINDOWS:
             # A .cmd launcher runs under cmd.exe, which a ConPTY start does not add.
             argv = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *argv]
@@ -592,14 +600,15 @@ def cell(row, binaries, run):
         record["reason"] = str(error)
     finally:
         try:
-            record["cleanup"] = clean(node, kind, owned)
+            record["cleanup"] = clean(node, kind, owned, background)
         finally:
             server.shutdown()
     return record
 
 
-def clean(node, pane, owned):
-    """Ends the pane, then what of the lane's still runs, by pid and start
+def clean(node, pane, owned, background=None):
+    """Ends the pane, then the process the agent runs in the `background`
+    under no pane (fake_lane.LAST_RUN), then what of the lane's still runs, by pid and start
     time; answers what was left, which fails the cell. A stopped run skips
     the polite end, which can wait minutes, and ends everything at once."""
     left = []
@@ -611,6 +620,11 @@ def clean(node, pane, owned):
         except Failed as error:
             left.append(f"the pane did not end: {error}")
         node.quit()
+    if background:
+        argv, environment = background
+        ended = subprocess.run(argv, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        if ended.returncode:
+            left.append("the agent's background process did not end: " + ended.stderr.decode(errors="replace")[-200:])
     left.extend(owned.close())
     return {"left": left}
 

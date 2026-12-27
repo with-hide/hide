@@ -1595,7 +1595,7 @@ class Workflows(unittest.TestCase):
 class JourneyAgents(unittest.TestCase):
     """The agents whose real CLI a pull request runs on the journey's fake model."""
 
-    EVERY = ["antigravity", "claude-code", "codex", "grok", "omp", "pi"]
+    EVERY = ["antigravity", "claude-code", "codex", "grok", "hermes", "omp", "pi"]
 
     def planned(self, changes, base=None, delete=()):
         """The plan of a pull request that writes `changes` over the agents' files and `base`."""
@@ -1639,8 +1639,11 @@ class JourneyAgents(unittest.TestCase):
             "hide-agent-hooks/src/basic.rs": ["grok"],
             "hide-agent-hooks/src/pi_extension/extension.js": ["omp", "pi"],
             "hide-session/src/thread/pi.rs": ["omp", "pi"],
-            "hide-session/src/sqlite.rs": ["antigravity"],
-            "hide-session/src/native_file.rs": ["antigravity", "grok", "omp", "pi"],
+            "hide-session/src/sqlite.rs": ["antigravity", "hermes"],
+            "hide-agent-hooks/src/yaml_list.rs": ["hermes"],
+            "hide-agent-hooks/src/hermes_plugin/plugin.py": ["hermes"],
+            "hide-host/src/shared_process.rs": ["hermes"],
+            "hide-session/src/native_file.rs": ["antigravity", "grok", "hermes", "omp", "pi"],
         }.items():
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
@@ -1665,7 +1668,7 @@ class JourneyAgents(unittest.TestCase):
         self.assertEqual(self.planned({ci.AGENT_PINS: json.dumps(table)}, base=added)["journey_agents"], ["new-agent"])
         # What its definition declares is read there, with no edit to the rule.
         proof = self.planned({ci.AGENT_NATIVE_PROOF: "fn locate() {}\n"}, base=added)["journey_agents"]
-        self.assertEqual(proof, ["antigravity", "grok", "new-agent", "omp", "pi"])
+        self.assertEqual(proof, ["antigravity", "grok", "hermes", "new-agent", "omp", "pi"])
         # Its hook and its reader name it by its program from then on.
         self.assertEqual(self.planned({"hide-session/src/thread/newcli.rs": "fn read() {}\n"}, base=added)["journey_agents"],
                          ["new-agent"])

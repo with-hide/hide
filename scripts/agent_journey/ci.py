@@ -20,7 +20,7 @@ from agent_live_check.protection import ProtectionError, private_directory, writ
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
 from . import cells
-from .local import PROFILE_ROOT, QUIET, agy_used
+from .local import QUIET, agy_used, profile_root
 
 # The folders each agent is named in the disposable HOME, relative to it.
 AGENT_ENV = {
@@ -30,6 +30,7 @@ AGENT_ENV = {
     "grok": {},
     "pi": {},
     "omp": {},
+    "hermes": {},
 }
 
 # A stand-in asks no folder question, so its start anywhere says nothing of one.
@@ -105,14 +106,14 @@ def wrapper(runtime, program, kind, path, journey_config=None, fake_env=None, sa
     `kind`. Its PATH and temporary folder are set here as well as on the
     daemon, since a Windows pane takes what the daemon lacks from the
     account's registry. The contract's `account_vars`, which a start with a
-    profile sets to an account under the run's PROFILE_ROOT, keep the
+    profile sets to an account under the run's `profile_root`, keep the
     start's value (the `profile` cell); a default start keeps none."""
     folder = folder or runtime.bin
     private_directory(folder)
     environment = agent_environment(runtime, kind, path, journey_config, fake_env)
     command = sandbox.command([str(program)]) if sandbox else [program]
     return launcher(folder / kind, command, environment=environment, unset=["CLAUDE_CONFIG_DIR"],
-                    keep=account_vars, within=runtime.home / PROFILE_ROOT)
+                    keep=account_vars, within=runtime.home / profile_root(kind))
 
 
 def runs_as_installed(row, fixture_bin):

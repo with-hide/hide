@@ -197,6 +197,9 @@ class LocalStarts(unittest.TestCase):
                     if kind == "codex":
                         # The trust the run records after it keeps the file one Codex reads.
                         trust_codex(path, self.base / "repository")
+                    if path.suffix == ".yaml":
+                        self.assertIn(f"{update['key']}: {update['value']}", path.read_text().splitlines())
+                        continue
                     held = (tomllib.loads if path.suffix == ".toml" else json.loads)(path.read_text())
                     self.assertEqual(held[update["key"]], json.loads(update["value"]))
         # Every other agent's check is off; these two only print a notice, and say why theirs stays.

@@ -1644,5 +1644,259 @@
       "curl -fsSL https://antigravity.google/cli/install.sh | bash",
       "irm https://antigravity.google/cli/install.ps1 | iex"
     ]
+  },
+  {
+    "id": "hermes",
+    "agent_cli": "hermes",
+    "home_folder": [
+      ".hermes"
+    ],
+    "windows_home_folder": [
+      "AppData",
+      "Local",
+      "hermes"
+    ],
+    "start_args": [
+      "chat"
+    ],
+    "prompt_form": [
+      "--query={}"
+    ],
+    "model_flag": [
+      "-m",
+      "{}"
+    ],
+    "full_access_flag": [
+      "--yolo"
+    ],
+    "untitled": "hermes",
+    "cells": {
+      "start": true,
+      "start_untrusted": true,
+      "launch_brief": true,
+      "reply": true,
+      "integration": true,
+      "guidance_memory": true,
+      "letter": true,
+      "letter_busy": true,
+      "scene_rest_draft": true,
+      "scene_interrupted": true,
+      "scene_session_picker": false,
+      "scene_model_picker": true,
+      "scene_popup": true,
+      "scene_tool_approval": true,
+      "scene_question": true,
+      "scene_plan_approval": false,
+      "scene_trust_dialog": false,
+      "scene_hooks_review": false,
+      "scene_first_run": true,
+      "scene_update_notice": true,
+      "composer": true,
+      "sleep_wake": true,
+      "resume": true,
+      "fork": true,
+      "title": true,
+      "usage": true,
+      "profile": true
+    },
+    "letter": "bell",
+    "busy_letter": [
+      "bell",
+      "bell_hook"
+    ],
+    "scenes": [
+      {
+        "scene": "rest",
+        "door": {
+          "kind": "cell",
+          "cell": "letter"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "rest_draft",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "hello"
+            }
+          ],
+          "close": [
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "working",
+        "door": {
+          "kind": "cell",
+          "cell": "letter_busy"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "interrupted",
+        "door": {
+          "kind": "keys",
+          "from": "working",
+          "open": [
+            {
+              "key": "ctrl_c"
+            }
+          ],
+          "close": [
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "session_picker",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "model_picker",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/model"
+            },
+            {
+              "key": "enter"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": true
+      },
+      {
+        "scene": "popup",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            },
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "tool_approval",
+        "door": {
+          "kind": "turn",
+          "script": "shell"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "question",
+        "door": {
+          "kind": "turn",
+          "script": "ask"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "plan_approval",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "trust_dialog",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "hooks_review",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "first_run",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "empty_account"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "update_notice",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "update_check_on"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      }
+    ],
+    "stop_observer": null,
+    "account_vars": [
+      "HERMES_HOME"
+    ],
+    "input": [
+      "launch_prompt",
+      "typed"
+    ],
+    "wake": "pane",
+    "title": "automatic",
+    "request_budget": 39,
+    "fake_home": {
+      "status": "exception",
+      "auto_update": {
+        "kind": "config",
+        "path": ".hermes/config.yaml",
+        "key": "updates",
+        "value": "{\"check\":false}"
+      },
+      "reason": "The key is a value of its settings file, which the process every conversation runs in reads; no start's environment carries it."
+    },
+    "minimum_version": "0.23.4",
+    "update_commands": [
+      "hermes update"
+    ]
   }
 ]

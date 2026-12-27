@@ -48,12 +48,14 @@ import time
 CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
 from agent_journey import account  # noqa: E402
-from agent_journey.clis import AGY_SYSTEMS, TABLE, matches, table as pins  # noqa: E402
+from agent_journey.clis import AGY_SYSTEMS, HERMES_SCRIPTS, TABLE, matches, table as pins  # noqa: E402
+from agent_live_check.system import home_env  # noqa: E402
 
 WINDOWS = os.name == "nt"
 # Where each pinned release comes from: the vendor's installer, or its release files.
 GROK_INSTALLER = "https://x.ai/cli/install.sh"
 OMP_RELEASES = "https://github.com/can1357/oh-my-pi/releases/download"
+HERMES_SOURCE = "https://raw.githubusercontent.com/NousResearch/hermes-agent"
 # A download is curl's to make, with the retry it already knows: `--retry`
 # asks again on a timeout and on 408, 429, 500, 502, 503 or 504, and never on a
 # 403, a 404 or a TLS failure.
@@ -98,6 +100,11 @@ def table():
                        or not re.fullmatch(r"[0-9a-f]{128}", str((files.get(system) or {}).get("sha512", "")))]
             if missing:
                 raise SystemExit(f"{TABLE}: {kind} needs a url and sha512 for {', '.join(missing)}")
+        if row["installer"] == "hermes":
+            missing = [name for name in HERMES_SCRIPTS
+                       if not re.fullmatch(r"[0-9a-f]{64}", str((row.get("scripts") or {}).get(name, "")))]
+            if missing or not re.fullmatch(r"[0-9a-f]{40}", str(row.get("commit", ""))):
+                raise SystemExit(f"{TABLE}: {kind} needs a commit and the sha256 of {', '.join(HERMES_SCRIPTS)}")
     return rows
 
 
@@ -258,7 +265,37 @@ def agy(row, prefix):
     return program
 
 
-INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy}
+# What keeps Hermes's installer to the program: no question, no browser, no
+# screen control, and no background process registered with the system.
+HERMES_FLAGS = {"install.sh": ("--non-interactive", "--skip-browser", "--skip-computer-use", "--no-gateway-service"),
+                "install.ps1": ("-NonInteractive", "-SkipBrowser", "-SkipComputerUse", "-NoGatewayService")}
+
+
+def hermes(row, prefix):
+    """Hermes from its own install script at the pinned commit, checked
+    against the row's sha256, in a home of its own: it puts its source, its
+    Python and its packages in the home's Hermes folder and a launcher beside
+    it, which names that folder by its path. PyPI holds an old release, and
+    the script takes no folder of its own. An older release's script lacks
+    some of the flags, and is given those it reads (0.23.4 has no
+    `--no-gateway-service`)."""
+    name = HERMES_SCRIPTS[1 if WINDOWS else 0]
+    home = prefix / "hermes"
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as temporary:
+        script = fetch(f"{HERMES_SOURCE}/{row['commit']}/scripts/{name}", Path(temporary) / name)
+        body = script.read_bytes()
+        if hashlib.sha256(body).hexdigest() != row["scripts"][name]:
+            raise SystemExit(f"hermes: {name} at {row['commit']} does not match the sha256 {TABLE.name} records")
+        text = body.decode("utf-8", "replace")
+        flags = [flag for flag in HERMES_FLAGS[name] if ("$" + flag[1:] if WINDOWS else flag) in text]
+        command = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Commit"]
+                   if WINDOWS else [bash(), str(script), "--commit"])
+        run([*command, row["commit"], *flags], home_env(home))
+    return home / ("AppData/Local/hermes/bin/hermes.exe" if WINDOWS else ".local/bin/hermes")
+
+
+INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy, "hermes": hermes}
 
 
 def answered(program):

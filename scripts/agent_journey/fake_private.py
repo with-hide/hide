@@ -8,7 +8,7 @@ from agent_live_check.protection import MAX_CONFIG_FILES, ProtectionError, share
 from . import claude_watch, database_watch
 from .watch_markers import MAX_SCAN_BYTES, Markers
 
-WATCH = (".claude", ".codex", ".gemini", ".grok", ".omp", ".pi")
+WATCH = (".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi")
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.
@@ -20,6 +20,7 @@ CONFIGURATION = (
     ".pi/agent/oauth.json", ".pi/agent/mcp-auth.json", ".pi/agent/keybindings.json", ".pi/agent/trust.json", ".pi/agent/mcp.json",
     ".omp/agent/config.yml", ".omp/agent/config.yaml", ".omp/agent/models.yml",
     ".omp/agent/settings.json", ".omp/agent/secrets.yml", ".omp/agent/secret-placeholder.key",
+    ".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json",
 )
 
 
@@ -110,7 +111,7 @@ def exception(row, pin):
     declaration = row.get("fake_home") or {}
     if declaration.get("status") != "proven":
         return declaration.get("reason", "The adapter declares no private HOME proof.")
-    if not pin or pin.get("installer") not in ("npm", "grok", "omp", "agy"):
+    if not pin or pin.get("installer") not in ("npm", "grok", "omp", "agy", "hermes"):
         return "contracts/agent-clis.json names no installer for the pinned release."
     if not declaration.get("key_env") or not declaration.get("evidence"):
         return "The adapter declares no API-key environment proof."

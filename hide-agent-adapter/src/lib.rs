@@ -876,7 +876,8 @@ impl AgentAdapter {
     /// Where `path` is below the home for the default profile, as `~/…`:
     /// how an agent's own documents name the place (`~/.codex/AGENTS.md`).
     pub fn spelled_below_home(&self, path: AccountPath) -> Option<String> {
-        default_folder(self.account_rule()?, path).map(|parts| format!("~/{}", parts.join("/")))
+        default_folder(self.account_rule()?, path, Os::current())
+            .map(|parts| format!("~/{}", parts.join("/")))
     }
 
     /// [`resolve`] for this agent's built-in definition.

@@ -7,6 +7,7 @@ Agent journey.
 """
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -31,7 +32,7 @@ from agent_live_check.system import STOP_SIGNALS, WINDOWS, exe, git as git_progr
 from . import (ci, clis, cells, fake_lane, fake_model, fake_private, cli_cache, hook_records, memory, profiles,
                update_policy)
 from .controller import Controller
-from .contract import load_contract
+from .contract import home_folder, load_contract
 from .failure import FailureLogs, drop_on_pass
 from . import scene
 from .journey import STEPS, Journey, token
@@ -345,6 +346,7 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
         launch = wrapper(runtime.bin, executables[key], operator, runtime.state, kind, runtime.home, sandbox,
                          os.environ.get("PATH", ""), extra, rows[key]["account_vars"])
         environment = {**clean_env(), "HOME": str(operator), "TMPDIR": str(run / "agent-tmp")}
+        first_run(runtime, key, kind, launch, environment)
         _, version, _ = owner.run([str(launch), "--version"], env=environment, check=False)
         agent["version"] = version.strip()[:120]
         agent["pin"] = clis.pin(kind, agent["version"])
@@ -387,6 +389,27 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             continue
         ready.append(key)
     return sandbox, guard, ready
+
+
+def first_run(runtime, key, kind, launch, environment):
+    """What the agent runs once in its home before it starts there
+    (fake_lane.FIRST_RUN), and what ends its background process after its cells
+    (`last_run`), kept for the agents that have one."""
+    if kind in fake_lane.LAST_RUN:
+        runtime.last_runs[key] = ([str(launch), *fake_lane.LAST_RUN[kind]], environment)
+    if kind in fake_lane.FIRST_RUN:
+        runtime.owner.run([str(launch), *fake_lane.FIRST_RUN[kind]], env=environment, tree_write=True)
+
+
+def last_run(runtime, key, account=None):
+    """Ends the background process agent `key` runs in its default account,
+    and in the profile's `account` when it had one."""
+    if key not in runtime.last_runs:
+        return
+    argv, environment = runtime.last_runs.pop(key)
+    homes = [{}] + ([{"HERMES_HOME": account["folder"]}] if account else [])
+    for home in homes:
+        runtime.owner.run(argv, env={**environment, **home}, check=False)
 
 
 def prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, fake_key):
@@ -433,7 +456,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
         agent = {"id": key}
         report["agents"].append(agent)
         declaration = row["fake_home"]
-        private_directory(runtime.home.joinpath(*row["home_folder"]))
+        private_directory(runtime.home.joinpath(*home_folder(row)))
         extra = fake_lane.configure(kind, runtime.home, urls[key], root, local=False, key=fake_key)
         if not extra.get(declaration["key_env"]):
             refuse("fake_api_key_environment_missing: " + kind)
@@ -442,6 +465,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
         launch = ci.wrapper(runtime, program, kind, tool_path(None), fake_env=extra, sandbox=sandbox,
                             account_vars=row["account_vars"])
         environment = {**clean_env(private=True), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}
+        first_run(runtime, key, kind, launch, environment)
         _, version, _ = runtime.owner.run([str(launch), "--version"], env=environment)
         agent["version"] = version.strip()[:120]
         agent["pin"] = clis.pin(kind, agent["version"])
@@ -473,7 +497,7 @@ def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, 
         # The kit installs an agent's hooks only where its own folder is, as
         # a CLI that has run once leaves it; a new runner has none. Made
         # before the CLI first runs, as Codex writes into it (CODEX_HOME).
-        private_directory(runtime.home.joinpath(*rows[key]["home_folder"]))
+        private_directory(runtime.home.joinpath(*home_folder(rows[key])))
         fake_env = fake_lane.configure(kind, runtime.home, fake[key], root, local=False) if fake else None
         if fake_env is not None:
             agent["fake_env"] = sorted(fake_env)
@@ -494,6 +518,8 @@ def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, 
                                                                 journey_config, fake_env))
             agent["started_as"] = "installed"
         environment = {**clean_env(), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}
+        if not fixture_bin:
+            first_run(runtime, key, kind, launch, environment)
         _, version, _ = runtime.owner.run([str(launch), "--version"], env=environment, check=False)
         agent["version"] = version.strip()[:120]
         agent["pin"] = None if fixture_bin else clis.pin(kind, agent["version"])
@@ -629,6 +655,7 @@ def main(argv=None):
         # account change its entries.
         runtime = OwnRuntime(checkout, run, operator, owner, home=home,
                           state=None if local else home / ".hide/state", private_env=local and fake)
+        runtime.last_runs = {}
         fake_key = "journey-fake-key-" + os.urandom(24).hex() if local and fake else fake_lane.KEY
         if fake:
             for key in measured:
@@ -743,6 +770,7 @@ def main(argv=None):
                     agent["refused_past_budget"] = servers[key].refused
                 agent["request_budget"] = request_budget(rows[key], args)
                 journey.close()
+                last_run(runtime, key, accounts.get(key))
     except Exception as error:
         # A stop the operator asked for is not a failure; the cells say "interrupted".
         if not isinstance(error, Cancelled):
@@ -754,6 +782,10 @@ def main(argv=None):
         for server in servers.values():
             server.shutdown()
             server.server_close()
+        for key in list(getattr(runtime, "last_runs", ())):
+            # Of an agent whose cells did not end: its background process is under no owned process.
+            with contextlib.suppress(Exception):
+                last_run(runtime, key)
         if runtime:
             # The hooks' records, read where the candidate keeps them beside its
             # own state folder (`hook_records.folder`), in local mode too: HOME

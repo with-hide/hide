@@ -979,14 +979,13 @@ pub const ADAPTERS: &[AgentAdapter] = &[
     },
     AgentAdapter {
         key: AgentId::Hermes,
-        fake_home: journey::FakeHome::Proven {
-            key_env: "JOURNEY_FAKE_KEY",
-            auto_update: journey::AutoUpdate::Config {
+        fake_home: journey::FakeHome::Exception {
+            auto_update: Some(journey::AutoUpdate::Config {
                 path: ".hermes/config.yaml",
                 key: "updates",
                 value: "{\"check\":false}",
-            },
-            evidence: "https://github.com/NousResearch/hermes-agent/blob/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/hermes_cli/banner.py",
+            }),
+            reason: "The key is a value of its settings file, which the process every conversation runs in reads; no start's environment carries it.",
         },
         id: defs::HERMES.id,
         definition: &defs::HERMES,

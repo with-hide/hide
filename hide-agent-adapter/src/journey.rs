@@ -15,6 +15,13 @@ pub struct JourneyAdapter {
     /// The agent's own folder in its HOME, whose presence tells the kit the
     /// agent is set up there, as a CLI that has run once leaves it.
     pub home_folder: Vec<String>,
+    /// The same on Windows, for an agent that keeps its folder in another
+    /// place there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_home_folder: Option<Vec<String>>,
+    /// The words after the program's name on every start (`[start] args`).
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub start_args: &'static [&'static str],
     /// The words that give a start its first prompt, `{}` replaced by the
     /// prompt (`Launch::prompt_form`); absent for an agent Hide cannot
     /// start.
@@ -331,6 +338,13 @@ fn release_checked_scenes(row: &super::AgentAdapter) -> u32 {
 
 pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
     super::ADAPTERS.iter().map(|row| {
+        // For each system by its name, never the one this runs on: the
+        // contract is one file.
+        let home = |os| {
+            row.account_rule()
+                .and_then(|rule| crate::default_folder(rule, crate::AccountPath::State, os))
+                .expect("a built-in agent with Hide's features names its own folder")
+        };
         let start = row.start.is_some();
         let cells = JourneyCells {
             start,
@@ -414,10 +428,10 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             id: row.id,
             fake_home: row.fake_home,
             engine_kind: row.engine_kind,
-            home_folder: row
-                .account_rule()
-                .and_then(|rule| crate::default_folder(rule, crate::AccountPath::State))
-                .expect("a built-in agent with Hide's features names its own folder"),
+            home_folder: home(crate::Os::Unix),
+            windows_home_folder: Some(home(crate::Os::Windows))
+                .filter(|folder| *folder != home(crate::Os::Unix)),
+            start_args: row.definition.start_args,
             prompt_form: row.start.map(|start| start.prompt_form()),
             model_flag: row.start.map_or(&[], |start| start.model),
             full_access_flag: row
