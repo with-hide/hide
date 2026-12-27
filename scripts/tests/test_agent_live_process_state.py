@@ -154,15 +154,15 @@ class ProcessStateContract(unittest.TestCase):
                     self.assertEqual((table[123].group, table[123].birth), (123, 20))
 
 
-# One of ours that turns another user's when it is told to: on macOS it becomes
-# top, which macOS runs set-user-ID; on Linux it leaves /proc to root, as a
-# set-user-ID program does.
-TURNS = """import ctypes,os,sys,time
+# One of ours that turns another user's when it is told to: it becomes a
+# set-user-ID program that goes on, top on macOS and, on Linux, su waiting for
+# a password on a pipe nobody writes to.
+TURNS = """import os,sys
 sys.stdin.read(1)
+reader,writer=os.pipe()
+os.dup2(reader,0);os.set_inheritable(writer,True)
 for out in 1,2:os.dup2(os.open(os.devnull,os.O_WRONLY),out)
-if sys.platform=='darwin':os.execv('/usr/bin/top',['top','-l','0','-s','1'])
-ctypes.CDLL(None).prctl(4,0,0,0,0)
-time.sleep(60)
+os.execv(*(('/usr/bin/top',['top','-l','0','-s','1']) if sys.platform=='darwin' else ('/usr/bin/su',['su'])))
 """
 
 
