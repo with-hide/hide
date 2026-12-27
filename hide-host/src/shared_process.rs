@@ -45,8 +45,8 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hide_agent_adapter::AccountPath;
 use hide_agent_adapter::definition::{Definition, Shared, builtin, builtins, run_as};
+use hide_agent_adapter::{AccountPath, declared};
 use hide_kit::panes::{RunningPane, Shown};
 use hide_platform::{process, program};
 use serde::Deserialize;
@@ -142,11 +142,11 @@ fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
     }
     let front = process::front_of(shell).ok()?;
     let started = process::start_time(front).ok()?;
-    let of_such_an_agent = builtins().iter().any(|agent| {
-        agent
-            .shared
-            .as_ref()
-            .is_some_and(|shared| runs(builtins(), agent, shared, front) == Some(true))
+    let of_such_an_agent = declared().any(|row| {
+        row.definition.shared.as_ref().is_some_and(|shared| {
+            builtin(row.id)
+                .is_some_and(|agent| runs(builtins(), agent, shared, front) == Some(true))
+        })
     });
     if !of_such_an_agent || !process::descends_from(peer, front) {
         return None;
@@ -171,10 +171,11 @@ pub fn serves(state: Option<&Path>, home: &Path, peer: i32) -> bool {
 /// The shared process `peer` descends from, with the account it serves.
 fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
     accounts.resolved().find_map(|(agent, account)| {
-        let agent = builtin(agent.adapter().id)?;
-        let shared = agent.shared.as_ref()?;
+        let row = agent.adapter();
+        let shared = row.definition.shared.as_ref()?;
+        let agent = builtin(row.id)?;
         let folder = account.path(AccountPath::State)?;
-        let process = serving(builtins(), agent, shared, &folder.join(&shared.process))?;
+        let process = serving(builtins(), agent, shared, &folder.join(shared.process))?;
         process::descends_from(peer, process).then_some(Served {
             agent,
             shared,

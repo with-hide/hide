@@ -32,7 +32,7 @@ pub use journey::{
     JourneyAdapter, JourneyCells, JourneyLetter, JourneyScene, JourneyWake, journey_contract,
 };
 mod web;
-pub use web::{HookKind, WebAdapter, web_contract};
+pub use web::{WebAdapter, web_contract};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum AgentId {
@@ -132,13 +132,12 @@ pub enum PluginDialect {
 }
 
 impl PluginDialect {
-    /// Whether the plugin runs in the one background process its agent's
-    /// conversations share, and so in no pane (`definition::Shared`, which
-    /// the contract test holds equal). Said here since a helper that lives for
-    /// one question asks it, and reading the definitions compiles every
-    /// agent's screen rules.
-    pub const fn shares_a_process(self) -> bool {
-        matches!(self, Self::Hermes)
+    /// What the agent calls the file, as a sentence and Settings name it.
+    pub const fn noun(self) -> &'static str {
+        match self {
+            Self::Pi | Self::Omp => "extension",
+            Self::Hermes => "plugin",
+        }
     }
 }
 
@@ -897,6 +896,14 @@ impl AgentAdapter {
             .unwrap_or_else(|| panic!("{} declares no {path:?} place", self.id))
             .to_path_buf()
     }
+}
+
+/// Every agent that declares what Hide does with it: the ones Hide offers
+/// ([`ADAPTERS`]), and the one whose row waits outside that list until Hide can
+/// start it. What an agent already has of Hide's asks this one, since a script
+/// in its folder speaks whether Hide offers the agent yet or not.
+pub fn declared() -> impl Iterator<Item = &'static AgentAdapter> {
+    ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
 }
 
 /// The adapter whose hooks, session reader and behavior an agent of `kind`

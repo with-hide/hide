@@ -77,7 +77,7 @@ impl Language {
 pub struct PluginFile {
     /// The agent's name in a sentence.
     pub agent: &'static str,
-    /// What the agent calls the file: a plugin or an extension.
+    /// What the agent calls the file (`PluginDialect::noun`).
     pub noun: &'static str,
     pub language: Language,
     /// Hide's own folder inside the agent's that holds the file, for an agent

@@ -17,7 +17,7 @@
 //! (`docs/agent-hooks/installing.md`, Profile accounts); an omp profile or a
 //! `PI_CODING_AGENT_DIR` folder no Hide profile names gets none (PRD non-goal).
 
-use hide_agent_adapter::AgentId;
+use hide_agent_adapter::{AgentId, PluginDialect};
 
 use crate::plugin::{Language, Plugin, PluginFile};
 
@@ -33,7 +33,7 @@ const TEMPLATE: &str = include_str!("pi_extension/extension.js");
 
 pub const PI: PluginFile = PluginFile {
     agent: "Pi",
-    noun: "extension",
+    noun: PluginDialect::Pi.noun(),
     language: Language::JavaScript,
     own_folder: None,
     source_name: SOURCE_NAME,
@@ -49,7 +49,7 @@ pub const PI: PluginFile = PluginFile {
 
 pub const OMP: PluginFile = PluginFile {
     agent: "omp",
-    noun: "extension",
+    noun: PluginDialect::Omp.noun(),
     language: Language::JavaScript,
     own_folder: None,
     source_name: SOURCE_NAME,

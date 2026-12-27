@@ -163,11 +163,10 @@ fn answer_call(started: Instant) -> ExitCode {
             ExitCode::SUCCESS
         }
         // What Hide's script in an agent's own folder asks
-        // (`hide_agent_hooks::plugin`): Pi's and omp's extension and
-        // Hermes's plugin.
-        Some(agent @ ("pi" | "omp" | "hermes")) => {
+        // (`hide_agent_hooks::plugin`).
+        Some(first) if let Some(agent) = plugin_helper::Agent::parse(first) => {
             let _ = std::panic::catch_unwind(|| {
-                plugin_helper::run(agent, arguments.get(1).map(String::as_str), started)
+                plugin_helper::run(&agent, arguments.get(1).map(String::as_str), started)
             });
             ExitCode::SUCCESS
         }
@@ -202,10 +201,9 @@ fn answer_call(started: Instant) -> ExitCode {
 /// Whether `arguments` are an agent's call: a hook entry's, or a script of
 /// Hide's in an agent's own folder.
 fn agent_call(arguments: &[String]) -> bool {
-    matches!(
-        arguments.first().map(String::as_str),
-        Some("hook" | "pi" | "omp" | "hermes")
-    )
+    arguments
+        .first()
+        .is_some_and(|first| first == "hook" || plugin_helper::Agent::parse(first).is_some())
 }
 
 /// The answer of an agent's call that has nothing to say: none, which every
@@ -236,7 +234,11 @@ fn read_tool_result() -> Option<(Vec<u8>, bool)> {
 }
 
 fn usage() -> String {
-    "usage: hide-agent-hooks hook --runtime <claude-code|codex> \
+    let scripts: Vec<&str> = plugin_helper::Agent::all()
+        .map(|agent| agent.runtime())
+        .collect();
+    format!(
+        "usage: hide-agent-hooks hook --runtime <claude-code|codex> \
      --event <SessionStart|UserPromptSubmit|SubagentStart|SubagentStop|Stop|PreToolUse|PostToolUse|PostToolUseFailure> \
      [--memory-injection] [--source <install marker>]\n       \
      hide-agent-hooks hook --runtime grok \
@@ -244,9 +246,10 @@ fn usage() -> String {
      [--source <install marker>]\n       \
      hide-agent-hooks hook --runtime antigravity \
      --event <SessionStart|UserPromptSubmit|PreToolUse|Stop> [--source <install marker>]\n       \
-     hide-agent-hooks <pi|omp|hermes> <start|session|prompt|confirm|tool|letters|subagents|turn>\n       \
-     hide-agent-hooks doctor [--json]"
-        .to_owned()
+     hide-agent-hooks <{}> <start|session|prompt|confirm|tool|letters|subagents|turn>\n       \
+     hide-agent-hooks doctor [--json]",
+        scripts.join("|")
+    )
 }
 
 /// Whether this is a Cursor permission hook (`preToolUse`, `subagentStart`)

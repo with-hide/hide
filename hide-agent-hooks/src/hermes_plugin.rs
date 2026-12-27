@@ -11,7 +11,7 @@
 //! that the plugin in the pane's own chat last told Hide of. It tells the helper its
 //! version, so a file another build wrote does nothing.
 
-use hide_agent_adapter::AgentId;
+use hide_agent_adapter::{AgentId, PluginDialect};
 
 use crate::plugin::{Language, Listing, Plugin, PluginFile};
 use crate::yaml_list::ListAt;
@@ -26,7 +26,7 @@ pub const SOURCE_NAME: &str = "hide-hermes-plugin";
 
 const MODULE: PluginFile = PluginFile {
     agent: "Hermes",
-    noun: "plugin",
+    noun: PluginDialect::Hermes.noun(),
     language: Language::Python,
     own_folder: Some("hide"),
     source_name: SOURCE_NAME,

@@ -109,7 +109,7 @@ struct Account {
 
 /// The one agent that declares a shared process.
 fn the_agent(definition: &Definition) -> bool {
-    definition.shared.is_some()
+    declared().any(|row| row.id == definition.id && row.definition.shared.is_some())
 }
 
 fn another_agent(definition: &Definition) -> bool {
@@ -123,7 +123,7 @@ impl Account {
         let (folder, shared) = accounts
             .resolved()
             .find_map(|(agent, account)| {
-                let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
+                let shared = agent.adapter().definition.shared.as_ref()?;
                 Some((account.path(AccountPath::State)?.to_path_buf(), shared))
             })
             .expect("an agent declares a shared process");
