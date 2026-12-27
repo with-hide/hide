@@ -1,0 +1,19 @@
+Help improve Hermes?
+Shared metrics are bounded counters: activity, outcomes, error classes (with a
+fixed-list reason when a memory write, compression, update or install fails),
+model routes (including Welcome or Portal), retries, fallbacks, token totals,
+install triggers, interrupted tasks, metrics delivery status, feature use,
+daily Desktop layout (classic or redesigned interface, saved sidebar style,
+interface density and session list density, including defaults),
+which settings differ from their defaults
+(by name; an on/off setting's name shows which way it is set, and one left at a
+value an older Hermes shipped is marked as such) and coarse machine facts. Never
+prompts, files, paths, error text or other setting values. Sharing sends them to
+Nous once a day. Apart from a one-time install note,
+data from before you opt in is never sent.
+Details: https://hermes-agent.nousresearch.com/docs/developer-guide/relay-shared-metrics
+Change it any time: hermes setup telemetry
+  ↑↓ navigate  ENTER/SPACE select  ESC cancel
+
+   (○) Share with Nous
+ → (●) No thanks

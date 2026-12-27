@@ -18,7 +18,7 @@ pub struct JourneyAdapter {
     /// The words that give a start its first prompt, `{}` replaced by the
     /// prompt (`Launch::prompt_form`); absent for an agent Hide cannot
     /// start.
-    pub prompt_form: Option<[&'static str; 2]>,
+    pub prompt_form: Option<Vec<String>>,
     /// How the start command takes a model, `{}` replaced by the value;
     /// empty when the agent takes none.
     pub model_flag: &'static [&'static str],

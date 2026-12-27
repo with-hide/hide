@@ -5538,7 +5538,9 @@ impl Runtime {
                 };
                 // The agent that asks is the one the seat runs, which a
                 // switch can leave apart from the line's (mission-163): its
-                // own permission answers, never another agent's.
+                // own permission answers, never another agent's. One a
+                // definition file adds is asked for each time, whether or not
+                // the catalog has a row for its panes.
                 let running = self.desk.seats.get(seat).and_then(|held| {
                     held.turn
                         .as_ref()
@@ -5548,6 +5550,7 @@ impl Runtime {
                 let answered = hide_line
                     || running
                         .or_else(|| self.desk.threads.line(thread).and_then(|line| line.agent))
+                        .filter(|agent| agent.key().is_some())
                         .is_some_and(|agent| {
                             self.agent_permission(self.node.as_str(), agent.definition_id())
                                 == crate::agent_permission::AgentPermission::Full

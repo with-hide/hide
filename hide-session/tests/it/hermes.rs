@@ -969,23 +969,6 @@ fn hermes_keeps_usage_as_totals_without_a_day() {
     assert!(listed.files.is_empty(), "{listed:?}");
 }
 
-/// Hide reads Hermes's sessions and offers them nowhere yet: every listing
-/// walks the supported formats, and a kind names a format only once its
-/// agent is one of Hide's.
-#[test]
-fn no_listing_shows_hermes_until_hide_can_start_it() {
-    let laid = Laid::new("state.sql");
-    assert!(Agent::supported().all(|agent| agent != Agent::Hermes));
-    assert_eq!(Agent::from_kind("hermes"), None);
-    let links = hide_session::links::candidates(&laid.accounts(), 0, None).unwrap();
-    assert!(links.is_empty(), "{links:?}");
-    let worked = hide_session::SessionCatalog::new(&laid.accounts(), "device").worked_folders(
-        0,
-        std::time::Instant::now() + std::time::Duration::from_secs(60),
-    );
-    assert!(worked.folders.is_empty() && worked.refusals.is_empty());
-}
-
 #[test]
 fn a_session_belongs_to_the_account_whose_database_keeps_it() {
     let laid = Laid::new("state.sql");

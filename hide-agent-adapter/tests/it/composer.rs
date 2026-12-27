@@ -50,6 +50,13 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
             "agy",
             [Empty, Holds, Empty, Holds, Empty, Empty],
         ),
+        // The paste is a line of text that names a file: two Backspaces take
+        // two characters of it. On 1.1.1, 2026-12-27, in an isolated Hide.
+        (
+            AgentId::Hermes,
+            "hermes-1.1.1",
+            [Empty, Holds, Empty, Holds, Holds, Empty],
+        ),
     ];
     assert_eq!(
         cases.len(),
@@ -120,8 +127,8 @@ fn a_program_built_on_pi_with_a_prompt_glyph_reads_as_pi_does() {
 
 /// Every declared composer at the pane floor's width, captured on 2026-11-27
 /// from the installed agents (Claude Code 2.1.332, Codex 0.172.0, Grok
-/// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18)
-/// in a private 40-row terminal with a Hide pane's `TERM` and `COLORTERM`:
+/// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18, and Hermes 1.1.1 on
+/// 2026-12-27) in a private 40-row terminal with a Hide pane's `TERM` and `COLORTERM`:
 /// the composer at rest, then `hello 안녕하세요` typed into it. The account
 /// and folder names are replaced.
 #[test]
@@ -133,6 +140,7 @@ fn every_declared_composer_reads_empty_and_typed_at_the_pane_floor() {
         (AgentId::Pi, "pi"),
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
+        (AgentId::Hermes, "hermes-1.1.1"),
     ];
     assert_eq!(
         cases.len(),
@@ -578,6 +586,7 @@ fn a_composer_holds_typed_text_only_when_it_shows_that_text_and_nothing_else() {
         (AgentId::Pi, "pi"),
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
+        (AgentId::Hermes, "hermes"),
     ] {
         let composer = agent.adapter().composer.supported().expect(name);
         let typed = screen(&format!("{name}-1-typed"));
@@ -718,6 +727,7 @@ fn every_measured_agent_takes_one_paste_except_grok_on_windows() {
         AgentId::Pi,
         AgentId::Omp,
         AgentId::Antigravity,
+        AgentId::Hermes,
     ] {
         assert!(takes(agent, false) && takes(agent, true), "{agent:?}");
     }
@@ -893,5 +903,96 @@ fn only_pis_and_omps_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_m
                 composer.explain(screen)
             );
         }
+    }
+}
+
+/// Every screen a letter's bell can meet in Hermes 1.1.1, opened at 120 and 50
+/// columns in an isolated Hide on the fake model on 2026-12-27; 0.23.4 drew the
+/// same marks on macOS, Linux and Windows. Its model picker, command palette,
+/// rewind list and stash list leave its empty prompt on show and take the
+/// keys, which only the status line or their own border tells.
+#[test]
+fn only_hermess_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet() {
+    let hermes = AgentId::Hermes.adapter().composer.supported().unwrap();
+    const PROMPT: [&str; 10] = [
+        "after_new",
+        "error_key",
+        "error_quota",
+        "error_rate_limit",
+        "error_request",
+        "interrupted",
+        "rest",
+        "rest_erased",
+        "rest_never_used",
+        // One draft kept aside changes the hint and opens nothing.
+        "stash_one",
+    ];
+    for columns in ["", "-50-columns"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "tests/fixtures/composer/scenes/hermes-1.1.1{columns}.json"
+        ));
+        let scenes: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (scene, screen) in &scenes {
+            let want = match scene.as_str() {
+                scene if PROMPT.contains(&scene) => Ok(()),
+                "rest_draft" => Err(Miss::PlaceholderStyle),
+                // In a wide pane the prompt's lower rule lies over the list.
+                "popup_commands" | "popup_files" if !columns.is_empty() => {
+                    Err(Miss::PlaceholderStyle)
+                }
+                // The status line stays under these three, and what stands
+                // above the prompt ends in a border.
+                "rewind_list" | "stash_list" | "box_printed_by_a_command" => Err(Miss::OpenAbove),
+                _ => Err(Miss::NoRegion),
+            };
+            assert_eq!(hermes.explain(screen), want, "{scene}{columns}");
+        }
+        assert!(hermes.holds(&scenes["rest_draft"], "alf a draft 한글"));
+        assert_eq!(
+            hermes.input(&scenes["rest"]),
+            Input::Empty,
+            "a hint is nobody's words"
+        );
+    }
+}
+
+/// Hermes's prompt names the account when it is one of Hermes's own profiles,
+/// and nothing else may stand before the glyph.
+#[test]
+fn hermess_prompt_may_name_the_account_before_its_glyph() {
+    let hermes = AgentId::Hermes.adapter().composer.supported().unwrap();
+    let rule = "─".repeat(60);
+    let screen = |prompt: &str, status: &str| {
+        format!("{rule}\n❯ sent before\n{rule}\n\n{rule}\n{prompt}\n{rule}\n{status}")
+    };
+    let status = " ☤ model · 1s";
+    let hint = "\x1b[3mAsk anything\x1b[0m";
+    assert_eq!(
+        hermes.explain(&screen(&format!("❯ {hint}"), status)),
+        Ok(())
+    );
+    assert_eq!(
+        hermes.explain(&screen(&format!("work-2 ❯ {hint}"), status)),
+        Ok(())
+    );
+    assert_eq!(
+        hermes.input(&screen("work-2 ❯ hello", status)),
+        Input::Typed("hello".to_owned())
+    );
+    for (prompt, status) in [
+        // A state's own mark, and a skin's own glyph.
+        (format!("☤ ❯ {hint}"), status),
+        (format!("two words ❯ {hint}"), status),
+        (format!("> {hint}"), status),
+        // The status line switched off, or another line in its place.
+        (format!("❯ {hint}"), ""),
+        (format!("❯ {hint}"), "☤ type to redirect this turn"),
+    ] {
+        assert_eq!(
+            hermes.explain(&screen(&prompt, status)),
+            Err(Miss::NoRegion),
+            "{prompt} {status}"
+        );
     }
 }

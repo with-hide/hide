@@ -41,8 +41,8 @@ fn declarations_match_independent_support_samples() {
             );
             assert_eq!(
                 adapter(&format!(" {} ", name.to_ascii_uppercase())).map(|found| found.id),
-                (row.key != AgentId::Hermes).then_some(row.id),
-                "a name finds an agent Hide offers and no other"
+                Some(row.id),
+                "a name finds its agent"
             );
         }
         if let HookInstall::Plugin(_) = row.hook {
@@ -546,28 +546,6 @@ fn every_session_format_is_named_as_it_serializes() {
     }
 }
 
-/// Hermes's sessions are read and the agent is offered nowhere: no kind
-/// names it, nothing starts it, and neither the web shell's contract nor the
-/// journey's lists it. The change that lets Hide start it moves its row into
-/// `ADAPTERS`, and this test goes with it.
-#[test]
-fn hermes_is_declared_and_offered_nowhere_yet() {
-    use hide_agent_adapter::{START_KINDS, SessionFormat, canonical_kind, start_kind};
-    let row = AgentId::Hermes.adapter();
-    assert_eq!(
-        (row.id, row.session),
-        ("hermes", Some(SessionFormat::Hermes))
-    );
-    assert_eq!(SessionFormat::Hermes.adapter().id, row.id);
-    assert!(row.start.is_none() && adapter("hermes").is_none());
-    assert_eq!(start_kind("hermes"), None);
-    assert!(!START_KINDS.contains(&"hermes"));
-    assert_eq!(canonical_kind("hermes"), "hermes");
-    assert!(ADAPTERS.iter().all(|row| row.id != "hermes"));
-    assert!(SessionFormat::supported().all(|format| format != SessionFormat::Hermes));
-    assert!(hide_agent_adapter::web_contract().all(|row| row.id != "hermes"));
-}
-
 #[test]
 fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_unsafe_values() {
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {
@@ -811,6 +789,7 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
         (AgentId::Pi, &["--", "-x @y"]),
         (AgentId::Omp, &["--", "-x @y"]),
         (AgentId::Antigravity, &["-i", "-x @y"]),
+        (AgentId::Hermes, &["--query=-x @y"]),
     ];
     for (id, words) in expected {
         let dialect = launch(*id);
@@ -835,6 +814,16 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
         );
     }
     assert!(!launch(AgentId::Antigravity).carries_prompt(&["--model".to_owned(), "x".to_owned()]));
+    for given in [
+        &["-q", "x"][..],
+        &["--query", "x"],
+        &["--query=x"],
+        &["--query-file", "x"],
+    ] {
+        let given: Vec<String> = given.iter().map(|word| (*word).to_owned()).collect();
+        assert!(launch(AgentId::Hermes).carries_prompt(&given), "{given:?}");
+    }
+    assert!(!launch(AgentId::Hermes).carries_prompt(&["-Q".to_owned(), "--resume=x".to_owned()]));
 }
 
 /// The scenes (`docs/VERIFICATION.md#agent-scenes`): every registered agent

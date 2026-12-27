@@ -172,12 +172,18 @@ pub struct LaunchFile {
     pub full_access: OrFalse<Vec<Vec<String>>>,
     /// The option that gives a start its first interactive prompt, every
     /// spelling the CLI takes, the one Hide types first; the prompt is the one
-    /// word after it, so a prompt that starts with `-` is never an option.
+    /// word after it, or the rest of the same word after an option that ends
+    /// with `=`, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
     /// The words that open a conversation as a new one; the words of the
-    /// file's resume for a CLI that has none, whose fork code of its own makes
-    /// in the conversation resumed.
+    /// file's resume for a CLI that has none, which names its command in
+    /// `fork_typed`.
     pub fork: Vec<String>,
+    /// The CLI's own command that makes a fork of the conversation `fork`
+    /// resumed, for a CLI with no option for one: Hide types it once the
+    /// agent rests there (`hide-core/src/fork/typed.rs`).
+    #[serde(default)]
+    pub fork_typed: Option<String>,
     /// The key that makes the idle agent quit on its own, as the operator
     /// quits it, or `false` for an agent that is put to sleep by closing its
     /// pane. A sleep in the agent's pane presses it first, so the agent puts
@@ -386,6 +392,9 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
         return Err(format!("{name}: launch.prompt is empty"));
     }
     check_words(name, "launch.fork", &launch.fork, 1)?;
+    if let Some(command) = &launch.fork_typed {
+        check_command(name, "launch.fork_typed", command)?;
+    }
     if let Some(quit) = launch.quit.value()
         && (!QUIT_KEY_NAMES.contains(&quit.key.as_str()) || quit.again.trim().is_empty())
     {

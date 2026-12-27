@@ -49,7 +49,6 @@ pub enum AgentId {
 impl AgentId {
     pub const fn adapter(self) -> &'static AgentAdapter {
         match self {
-            Self::Hermes => &declarations::HERMES,
             Self::Cursor => &declarations::RETIRED_CURSOR,
             _ => &ADAPTERS[self as usize],
         }
@@ -269,7 +268,7 @@ impl SessionFormat {
     /// The session formats Hide reads for the operator, including retained
     /// history for retired agents, independent of active launch, hook or
     /// provider support. Every listing walks this list, so a format whose row
-    /// is not in [`ADAPTERS`] yet (Hermes's) shows on no screen.
+    /// is not in [`ADAPTERS`] yet shows on no screen.
     pub fn supported() -> impl Iterator<Item = Self> {
         ADAPTERS
             .iter()
@@ -386,6 +385,9 @@ pub struct Launch {
     pub prompt: &'static [&'static str],
     pub resume: &'static [&'static str; 2],
     pub fork: &'static [&'static str],
+    /// The command typed into the conversation `fork` resumed, for an agent
+    /// that forks by no option.
+    pub fork_typed: Option<&'static str>,
     /// `None` for an agent whose pane a sleep closes.
     pub quit: Option<Quit>,
     pub sleeps_without_session: bool,
@@ -408,13 +410,18 @@ impl Launch {
     /// How the first interactive prompt is given at the start, `{}` replaced
     /// by the prompt, which the native CLI holds through its own start
     /// screens.
-    pub const fn prompt_form(&self) -> [&'static str; 2] {
-        [self.prompt[0], "{}"]
+    pub fn prompt_form(&self) -> Vec<String> {
+        self.prompt_arguments("{}")
     }
 
-    /// The words a start adds to carry `prompt`, in [`Self::prompt_form`].
+    /// The words a start adds to carry `prompt`, in [`Self::prompt_form`]:
+    /// the option and the prompt, one word for an option that ends with `=`.
+    /// The prompt ends the last of them.
     pub fn prompt_arguments(&self, prompt: &str) -> Vec<String> {
-        vec![self.prompt[0].to_owned(), prompt.to_owned()]
+        match self.prompt[0] {
+            option if option.ends_with('=') => vec![format!("{option}{prompt}")],
+            option => vec![option.to_owned(), prompt.to_owned()],
+        }
     }
 
     /// Whether native arguments already give the start a prompt: they hold
@@ -424,10 +431,9 @@ impl Launch {
         args.iter().any(|arg| {
             arg == "--"
                 || self.prompt.iter().any(|option| {
-                    arg == option
-                        || arg
-                            .strip_prefix(option)
-                            .is_some_and(|rest| rest.starts_with('='))
+                    arg.strip_prefix(option).is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with('=') || option.ends_with('=')
+                    })
                 })
         })
     }
@@ -899,11 +905,12 @@ impl AgentAdapter {
 }
 
 /// Every agent that declares what Hide does with it: the ones Hide offers
-/// ([`ADAPTERS`]), and the one whose row waits outside that list until Hide can
-/// start it. What an agent already has of Hide's asks this one, since a script
-/// in its folder speaks whether Hide offers the agent yet or not.
+/// ([`ADAPTERS`]), and one whose row waits outside that list until Hide can
+/// start it, none today. What an agent already has of Hide's asks this one,
+/// since a script in its folder speaks whether Hide offers the agent yet or
+/// not.
 pub fn declared() -> impl Iterator<Item = &'static AgentAdapter> {
-    ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
+    ADAPTERS.iter()
 }
 
 /// The adapter whose hooks, session reader and behavior an agent of `kind`

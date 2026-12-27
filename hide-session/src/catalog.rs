@@ -496,22 +496,20 @@ impl SessionCatalog {
             }
             Err(reason) => refuse(Agent::Antigravity, reason),
         }
-        if Agent::supported().any(|agent| agent == Agent::Hermes) {
-            for (_, root) in self.accounts.roots(Agent::Hermes) {
-                let rows = if late() {
-                    Err(LATE.to_owned())
-                } else {
-                    crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
-                };
-                match rows {
-                    Ok(rows) => {
-                        for (cwd, at) in rows {
-                            let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
-                            *entry = (*entry).max(at);
-                        }
+        for (_, root) in self.accounts.roots(Agent::Hermes) {
+            let rows = if late() {
+                Err(LATE.to_owned())
+            } else {
+                crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
+            };
+            match rows {
+                Ok(rows) => {
+                    for (cwd, at) in rows {
+                        let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
+                        *entry = (*entry).max(at);
                     }
-                    Err(reason) => refuse(Agent::Hermes, reason),
                 }
+                Err(reason) => refuse(Agent::Hermes, reason),
             }
         }
         let mut folders = newest

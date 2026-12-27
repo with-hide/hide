@@ -332,9 +332,7 @@ fn run_agent_fork_with_registration(
         .map(|started| started.pane_id)
         .map_err(start_error_message);
         let started = started.and_then(|pane_id| {
-            if super::antigravity::forks(&request.agent) {
-                super::antigravity::fork_typed(mutation_engine, node, request, &pane_id)?;
-            }
+            super::typed::fork_typed(mutation_engine, node, request, &pane_id)?;
             Ok(pane_id)
         });
         match started {
@@ -959,7 +957,7 @@ mod tests {
                 profile: None,
                 permission: Default::default(),
             };
-            let result = crate::fork::antigravity::fork_typed(
+            let result = crate::fork::typed::fork_typed(
                 fake.engine().as_ref(),
                 &node,
                 &request,

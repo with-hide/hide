@@ -137,6 +137,21 @@ pub enum Region {
     ToBlank,
     /// The last line beginning with a marker, alone.
     Line,
+    /// From the line beginning with a marker, under the agent's own rule, to
+    /// its status line, the last row that shows anything, which begins with
+    /// `status`; a rule right above that line, which Hermes draws in a wide
+    /// pane alone, is the agent's too. The marker may stand after one word,
+    /// the account's name (`coder ❯`).
+    /// The status line goes while some of the agent's own panels take the
+    /// keys, and the others leave their border as the last row that shows
+    /// anything above the composer: with either, no composer is there to type
+    /// into, though its empty prompt is still drawn. Those borders begin with
+    /// one of `covers`; a box a command printed last ends so too, and the
+    /// composer then reads the same until something else is printed.
+    AboveStatus {
+        status: &'static str,
+        covers: &'static [char],
+    },
 }
 
 /// A placeholder the agent draws in an empty composer: a line whose visible
@@ -242,6 +257,9 @@ pub enum Miss {
     /// The rows under the composer are not the ones the agent draws there
     /// at rest: a picker, a list, a question or a notice is open under it.
     OpenUnder,
+    /// A panel of the agent's stands right above the composer and takes the
+    /// keys ([`Region::AboveStatus`]).
+    OpenAbove,
     /// A line shows a placeholder's text with a cell in another style.
     PlaceholderStyle,
     /// A line shows text that is none of the placeholders.
@@ -249,12 +267,13 @@ pub enum Miss {
 }
 
 impl Miss {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::NoRule,
         Self::NoTopRule,
         Self::NoRegion,
         Self::NoMarker,
         Self::OpenUnder,
+        Self::OpenAbove,
         Self::PlaceholderStyle,
         Self::NotPlaceholder,
     ];
@@ -273,6 +292,7 @@ impl Miss {
             Self::NoRegion => "no_region",
             Self::NoMarker => "no_marker",
             Self::OpenUnder => "open_under",
+            Self::OpenAbove => "open_above",
             Self::PlaceholderStyle => "placeholder_style",
             Self::NotPlaceholder => "not_placeholder",
         }
@@ -546,8 +566,9 @@ impl Composer {
             let first = region.first_mut().ok_or(Miss::NoMarker)?;
             let start = first.iter().take_while(|(c, _)| c.is_whitespace()).count();
             let text: String = first[start..].iter().map(|(c, _)| *c).collect();
-            let marker = self.marker_of(&text).ok_or(Miss::NoMarker)?;
-            first.drain(..start + marker.chars().count());
+            let named = self.name_before_marker(&text);
+            let marker = self.marker_of(&text[named..]).ok_or(Miss::NoMarker)?;
+            first.drain(..start + text[..named].chars().count() + marker.chars().count());
         }
         Ok((region, under))
     }
@@ -560,6 +581,26 @@ impl Composer {
                     .strip_prefix(marker)
                     .is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace))
         })
+    }
+
+    /// How many bytes of `text` name the account before the marker, where the
+    /// region lets a name stand there; none for any other line.
+    fn name_before_marker(&self, text: &str) -> usize {
+        if !matches!(self.region, Region::AboveStatus { .. }) || self.marker_of(text).is_some() {
+            return 0;
+        }
+        match text.split_once(' ') {
+            Some((name, rest))
+                if !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    && self.marker_of(rest).is_some() =>
+            {
+                name.len() + 1
+            }
+            _ => 0,
+        }
     }
 
     /// The composer's lines and the index of the first row under it, past
@@ -594,6 +635,39 @@ impl Composer {
             Region::Line => {
                 let line = lines.iter().rposition(marked).ok_or(Miss::NoRegion)?;
                 Ok((vec![lines[line].clone()], line + 1))
+            }
+            Region::AboveStatus { status, covers } => {
+                let shows = |line: &Cells| !blank(line);
+                let last = lines.iter().rposition(shows).ok_or(Miss::NoRegion)?;
+                if !visible(&lines[last]).starts_with(status) {
+                    return Err(Miss::NoRegion);
+                }
+                let end = if last > 0 && rule(&lines[last - 1]) {
+                    last - 1
+                } else {
+                    last
+                };
+                let first = |line: &Cells| {
+                    let text = visible(line);
+                    let text = text.trim_start();
+                    self.marker_of(&text[self.name_before_marker(text)..])
+                        .is_some()
+                };
+                // Its own rule, labelled or not, always ends in `─`; a prompt
+                // sent before stands under one too, and its closing rule lies
+                // between it and the status line.
+                let top = (1..end)
+                    .rev()
+                    .find(|&row| {
+                        first(&lines[row]) && visible(&lines[row - 1]).trim_end().ends_with('─')
+                    })
+                    .filter(|&row| !lines[row..end].iter().any(rule))
+                    .ok_or(Miss::NoRegion)?;
+                let above = lines[..top - 1].iter().rev().find(|line| shows(line));
+                if above.is_some_and(|line| covers.iter().any(|&cover| starts_with(line, cover))) {
+                    return Err(Miss::OpenAbove);
+                }
+                Ok((lines[top..end].to_vec(), lines.len()))
             }
         }
     }

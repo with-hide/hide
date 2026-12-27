@@ -1,0 +1,26 @@
+│  ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠷⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀                                                                                      │
+│  ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠑⢶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀                           Available Skills                                           │
+│  ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⠁⢰⡆⠈⡿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀                           apple: apple-notes, apple-reminders, findmy, imessage      │
+│  ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠳⠈⣡⠞⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀                           autonomous-ai-agents: claude-code, codex, +2 more          │
+│  ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀                           creative: architecture-diagram, ascii-video, +7 more       │
+│                                                           devops: sdlc-review                                        │
+│  journey-model · Nous Research                            email: email-inbox-triage, himalaya                        │
+│  /Users/operator1/projects/hide/agents/runs/mission-187…  media: youtube-content                                     │
+│  Session: 1b917dea                                        note-taking: obsidian                                      │
+│                                                           productivity: document-to-action-items, maps, +6 more      │
+│                                                           research: arxiv, competitor-news-monitor,                  │
+│                                                           grounded-citations                                         │
+│                                                           social-media: xurl                                         │
+│                                                           software-development: codebase-inspection, dogfood, +6     │
+│                                                           more                                                       │
+│                                                           web: blocked-page-recovery                                 │
+│                                                                                                                      │
+│                                                           16 tools · 43 skills · /help for commands                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+☤ Low disk space: 11.2 GB free of 460.4 GB. Your session history (state.db) uses 0 MB.
+  Auto-prune is off. Turning it on deletes ended sessions inactive for more than 90 days, once a day (pinned and open se
+ssions are kept).
+  Pruning will not help right now: none of your 1 session is older than 90 days. Something else is filling this disk.
+  Enable auto-prune? [y = enable / n = never prune, don't ask again / Enter = remind me later]:

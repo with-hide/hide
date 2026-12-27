@@ -1272,7 +1272,10 @@ impl Runtime {
     /// machine: what is queued for it, else its kit record, where only a
     /// switch off is kept. Before the machine's kit has reported, or while
     /// it cannot run, nothing says the operator did not switch it off, so it
-    /// reads off, as a catalog agent with no kit row does.
+    /// reads off, as a catalog agent with no kit row does. One the catalog has
+    /// too (Hermes) is off once the operator switched its row there off, and
+    /// not while they chose nothing for it: that says only that Hide installed
+    /// nothing into it, which Hide Bot does not need.
     pub(super) fn added_agent_on(&self, agent: &str) -> bool {
         let node = self.node.as_str();
         self.queued_agent_choice(node, agent).unwrap_or_else(|| {
@@ -1281,6 +1284,10 @@ impl Runtime {
                     && kit.refused.is_none()
                     && !kit.agents.is_empty()
                     && !kit.added_off.iter().any(|off| off == agent)
+                    && !kit
+                        .agents
+                        .iter()
+                        .any(|row| row.id == agent && row.chosen && !row.enabled)
             })
         })
     }

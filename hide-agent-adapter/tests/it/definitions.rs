@@ -217,8 +217,8 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
     ];
     assert_eq!(
         dialects.len(),
-        ADAPTERS.len() + 2,
-        "every adapter, Hermes and retired Cursor"
+        ADAPTERS.len() + 1,
+        "every adapter and retired Cursor"
     );
     for (key, hooks) in dialects {
         let adapter = key.adapter();

@@ -119,11 +119,12 @@ const MAX_ADDED_OFF: usize = hide_agent_adapter::definition::MAX_USER_FILES;
 /// The operator's switch of an agent a definition file adds, by an id no
 /// adapter has (mission-164): the kit installs nothing for one, so only its
 /// choice is recorded, off as an entry under its own key and on as none, which is what the
-/// core's Hide Bot reads (`KitReport::added_off`). True when the record
-/// changed.
+/// core's Hide Bot reads (`KitReport::added_off`). An agent switched off so
+/// before it had an adapter is forgotten too once it is switched on. True when
+/// the record changed.
 fn record_added_choices(scope: &Scope, record: &mut Record) -> bool {
     let mut changed = false;
-    for id in scope.agent_on.iter().filter(|id| adapter(id).is_none()) {
+    for id in &scope.agent_on {
         changed |= record.set_added_off(id, false);
     }
     for id in scope.agent_off.iter().filter(|id| adapter(id).is_none()) {

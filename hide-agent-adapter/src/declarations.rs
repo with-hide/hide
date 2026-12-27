@@ -13,12 +13,19 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
-/// What Hide does not do with Hermes yet: it starts none, so it draws none.
-const HERMES_UNSTARTED: CapabilityAbsence = CapabilityAbsence {
-    reason: "Hide reads Hermes Agent's conversations and has a plugin for it, and starts none yet.",
-    evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
-    would_change: "Hermes's start and scenes are built and proven on the real agent.",
+/// Hide AI's calls are proven read-only, and Hermes's one-question run takes
+/// its tools from the account's settings.
+const HERMES_NO_READ_ONLY_RUN: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hermes answers one question (`chat -Q`) through its background process, with the account's own tools, plugins and memory, and keeps the question as a conversation of the person's; no option gives it no tools and keeps nothing.",
+    evidence: "docs/AI_PROVIDERS.md",
+    would_change: "A Hermes option that answers one question with no tool, no plugin and no conversation kept, proven on every system as the other providers' is.",
 };
+
+const HERMES_NO_LIMITS: Support<LimitSource> = absent(
+    AbsenceKind::NoSuchData,
+    "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+    "The agent exposes its own subscription limits.",
+);
 
 /// Hermes keeps the effort of a subagent's run and none of the session's own.
 const HERMES_NO_EFFORT: CapabilityAbsence = CapabilityAbsence {
@@ -257,6 +264,23 @@ const ANTIGRAVITY_UPDATES: &[UpdateRoute] = &[
         systems: Systems::Windows,
         command: "irm https://antigravity.google/cli/install.ps1 | iex",
         source: ANTIGRAVITY_INSTALL,
+    },
+];
+
+const HERMES_INSTALL: &str =
+    "https://hermes-agent.nousresearch.com/docs/getting-started/installation";
+const HERMES_UPDATES: &[UpdateRoute] = &[
+    // The install script writes its launcher to `~/.local/bin/hermes`, and on
+    // Windows to `%LOCALAPPDATA%\hermes\bin\hermes.exe`; "`hermes update`" is
+    // its one documented update.
+    UpdateRoute {
+        method: InstallMethod::Installer(&[
+            ".local/bin/hermes",
+            "AppData/Local/hermes/bin/hermes.exe",
+        ]),
+        systems: Systems::Every,
+        command: "hermes update",
+        source: HERMES_INSTALL,
     },
 ];
 
@@ -953,24 +977,16 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         updates: ANTIGRAVITY_UPDATES,
         logo_id: "antigravity",
     },
-];
-
-/// Hermes Agent, whose conversations Hide reads and whose plugin it has, and
-/// which it does not start yet. The row
-/// stays out of `ADAPTERS`, so no listing, picker or setting names it until
-/// Hide can start it; the change that gives it its start moves it there, in
-/// the place its `AgentId` has.
-pub(super) const HERMES: AgentAdapter = {
-    const NO_LIMITS: Support<LimitSource> = absent(
-        AbsenceKind::NoSuchData,
-        "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
-        "The agent exposes its own subscription limits.",
-    );
     AgentAdapter {
         key: AgentId::Hermes,
-        fake_home: journey::FakeHome::Exception {
-            auto_update: None,
-            reason: "The agent journey does not run Hermes yet.",
+        fake_home: journey::FakeHome::Proven {
+            key_env: "JOURNEY_FAKE_KEY",
+            auto_update: journey::AutoUpdate::Config {
+                path: ".hermes/config.yaml",
+                key: "updates",
+                value: "{\"check\":false}",
+            },
+            evidence: "https://github.com/NousResearch/hermes-agent/blob/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/hermes_cli/banner.py",
         },
         id: defs::HERMES.id,
         definition: &defs::HERMES,
@@ -979,13 +995,16 @@ pub(super) const HERMES: AgentAdapter = {
         sidebar_label: None,
         aliases: defs::HERMES.aliases,
         executables: defs::HERMES.executables,
-        minimum: None,
+        minimum: Some(MinimumVersion {
+            version: "0.23.4",
+            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
+        }),
         skill_location: SkillLocation::Hermes,
         skill_also_reads: &[],
         hook: HookInstall::Plugin(PluginDialect::Hermes),
         guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
         engine_kind: "hermes",
-        ai: Support::Unsupported(HERMES_UNSTARTED),
+        ai: Support::Unsupported(HERMES_NO_READ_ONLY_RUN),
         default_on: false,
         prompt_hook: Some(PromptHook {
             dialect: HookDialect::Hermes,
@@ -994,10 +1013,19 @@ pub(super) const HERMES: AgentAdapter = {
         guard: Some(HookDialect::Hermes),
         subagent_counts: Some(HookDialect::Hermes),
         memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
-        // Its menus are not measured yet, so its letters come with its next
-        // prompt or tool result.
-        bell: None,
-        scenes: no_scenes(HERMES_UNSTARTED),
+        // Rung at rest, once the screen read right before the bell shows its
+        // empty prompt by all four of its marks. Four panels take the keys
+        // while that prompt stays on show, and only the screen tells them: a
+        // panel's border stands above the prompt or the status line under it
+        // is gone (`tests/fixtures/composer/scenes/hermes-1.1.1.json`), so
+        // none covers it unseen.
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: true,
+            echoes_glyph: true,
+            chrome: &['─'],
+        }),
+        scenes: scene_declarations::HERMES,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Hermes),
         session: Some(SessionFormat::Hermes),
@@ -1007,15 +1035,42 @@ pub(super) const HERMES: AgentAdapter = {
             format: SessionFormat::Hermes,
             absent: &[(ThreadPart::Effort, HERMES_NO_EFFORT)],
         }),
-        composer: Support::Unsupported(HERMES_UNSTARTED),
-        input: TYPED_ONLY,
-        start: None,
+        composer: Support::Supported(Composer {
+            region: Region::AboveStatus {
+                status: " ☤",
+                covers: &['╰', '│'],
+            },
+            marker: &["❯"],
+            under: None,
+            // A hint whose words change with the session and the drafts it
+            // keeps aside, always italic; typed text is upright.
+            empty: &[Placeholder {
+                text: "",
+                style: Style::Italic,
+                cut: false,
+                suggests: false,
+            }],
+            // It names a paste of many lines by a file it wrote it to, over
+            // as many rows as the path takes, which no count ties to the text
+            // (`tests/fixtures/composer/hermes-1.1.1-3-pasted.ansi`).
+            pasted: None,
+            unmarked_suggestion: false,
+            pickers_measured: true,
+        }),
+        // Hermes 0.23.4 and 1.1.1 hold `--query=<prompt>` through the
+        // questions they ask before the chat and send it once those are
+        // answered (measured 2026-12-27).
+        input: &[
+            InputRung::AgentApi(AgentApi::LaunchPrompt),
+            InputRung::Typed,
+        ],
+        start: Some(defs::HERMES.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
-                five_hour: NO_LIMITS,
-                weekly: NO_LIMITS,
-                scoped: NO_LIMITS,
-                monthly: NO_LIMITS,
+                five_hour: HERMES_NO_LIMITS,
+                weekly: HERMES_NO_LIMITS,
+                scoped: HERMES_NO_LIMITS,
+                monthly: HERMES_NO_LIMITS,
             },
             tokens: Support::Supported(TokenSource::HermesHook),
             cost: absent(
@@ -1031,10 +1086,10 @@ pub(super) const HERMES: AgentAdapter = {
         },
         doc_url: "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",
         install_url: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
-        updates: &[],
+        updates: HERMES_UPDATES,
         logo_id: "hermes",
-    }
-};
+    },
+];
 
 /// Historical descriptor retained for stored Cursor conversations and retirement only.
 /// Active support and installation always iterate `ADAPTERS`.
