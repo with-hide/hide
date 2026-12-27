@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_live_check.system import STOP_SIGNALS, WINDOWS, remove_tree  # noqa: E402
 
 if not WINDOWS:
-    from agent_live_check.process_table import BsdInfo, descendants, snapshot  # noqa: E402
+    from agent_live_check.process_table import KERN_PROC_PID, darwin_processes, descendants, snapshot  # noqa: E402
 
 # How long the ends may take to be confirmed.
 END_SECONDS = 20
@@ -168,19 +168,13 @@ if WINDOWS:
                 return found
             found.update(added)
 else:
-    if sys.platform == "darwin":
-        _libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-        _libproc.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
-
     def started(pid):
         """`pid`'s start time as `hide_platform::process::start_time` reads
         it (microseconds on macOS, clock ticks after boot on Linux); None once
         it ended or was never there, or is a zombie, which runs nothing."""
         if sys.platform == "darwin":
-            info = BsdInfo()
-            if _libproc.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info)) != ctypes.sizeof(info):
-                return None
-            return None if info.status == 5 else info.sec * 1_000_000 + info.usec
+            process = darwin_processes(KERN_PROC_PID, pid).get(pid)
+            return None if process is None or process.zombie else process.birth
         try:
             raw = Path(f"/proc/{pid}/stat").read_text()
         except (FileNotFoundError, ProcessLookupError):
