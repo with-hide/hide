@@ -1024,6 +1024,22 @@ fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it
     assert!(status(&fixture.target).added_off.is_empty());
 }
 
+/// Hermes was only such an agent before Hide started it in panes: a switch
+/// off kept from then stays until its own row is switched on, which forgets
+/// it, so it never holds back what the operator turned on since.
+#[test]
+fn a_switch_off_kept_from_before_an_agent_had_a_row_ends_when_the_row_is_switched_on() {
+    let fixture = Fixture::new();
+    let mut record = crate::record::load(&fixture.target.home, &fixture.target.install).unwrap();
+    record.set_added_off("hermes", true);
+    crate::record::save(&fixture.target.home, &record).unwrap();
+    assert_eq!(status(&fixture.target).added_off, ["hermes"]);
+
+    let on = apply(&fixture.target, &Scope::agents(["hermes"], []));
+    assert!(on.added_off.is_empty());
+    assert!(agent(&on, "hermes").enabled);
+}
+
 #[test]
 fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
     let fixture = Fixture::new();

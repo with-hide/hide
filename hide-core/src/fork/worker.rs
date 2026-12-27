@@ -1062,6 +1062,85 @@ mod tests {
         }
     }
 
+    /// An agent that tells Hide which conversation its pane shows (Hermes) is
+    /// waited on until it named the one resumed, and its fork is the next one
+    /// it names: nothing is read or told for it. One that names no other
+    /// within the wait made none, which its caller closes the pane on.
+    #[test]
+    fn a_fork_of_an_agent_that_names_its_conversation_is_the_next_one_it_names() {
+        const EMPTY: &str = include_str!(
+            "../../../hide-agent-adapter/tests/fixtures/composer/hermes-1.1.1-0-empty.ansi"
+        );
+        let (source, fork) = ("local-source", "local-fork");
+        // What the pane's agent names, look by look: none yet, the source,
+        // and once `/branch` was typed the source again before the fork.
+        let named = Arc::new(Mutex::new(vec![
+            None,
+            Some(source),
+            Some(source),
+            Some(fork),
+        ]));
+        let fake = FakeEngine::start(move |method, params| match method {
+            "pane_agent_status" => reply(crate::agent_state::agent_turn::Screen::from("idle")),
+            "pane_session" => {
+                let mut named = named.lock().unwrap();
+                let now = if named.len() > 1 {
+                    named.remove(0)
+                } else {
+                    named[0]
+                };
+                let session = now.map(|value| crate::engine::PaneSession {
+                    agent: "hermes".into(),
+                    kind: crate::engine::PaneSessionKind::Id,
+                    value: value.into(),
+                });
+                reply((Some("hermes".to_owned()), session))
+            }
+            "read_screen" => reply(crate::engine::PaneText {
+                text: EMPTY.to_owned(),
+                truncated: false,
+            }),
+            "submit_text" => {
+                assert_eq!(params["text"], "/branch");
+                reply(())
+            }
+            other => panic!("unexpected {other}"),
+        });
+        let request = ForkRequest {
+            source_reference: None,
+            connection_generation: 0,
+            codex_daemon: Default::default(),
+            parent_pane_id: "parent-pane".into(),
+            agent: "hermes".to_owned(),
+            session_id: source.into(),
+            cwd: None,
+            name: "fork-hermes-1".into(),
+            tab_label: Some("Tab 2".into()),
+            placement: ForkPlacement::Tab,
+            launch: Default::default(),
+            profile: None,
+            permission: Default::default(),
+        };
+        let node = hide_node::Local::new(None);
+        let result =
+            crate::fork::typed::fork_typed(fake.engine().as_ref(), &node, &request, "child-pane");
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            fake.methods(),
+            [
+                "pane_agent_status",
+                "pane_session",
+                "pane_agent_status",
+                "pane_session",
+                "read_screen",
+                "pane_agent_status",
+                "submit_text",
+                "pane_session",
+                "pane_session",
+            ]
+        );
+    }
+
     /// The route Fork, Sleep's wake and resume prove before they start an
     /// agent that keeps its records in a database, agy's index: a proof that
     /// meets the agent writing is read again, and one that cannot read the
