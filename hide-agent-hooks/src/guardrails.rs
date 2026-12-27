@@ -387,6 +387,9 @@ pub struct Refusal {
     pub rule: Rule,
     pub why: String,
     pub unread: bool,
+    /// The call itself does not say which files it changes, so asking again
+    /// reads no more.
+    pub unnamed: bool,
 }
 
 impl Refusal {
@@ -395,6 +398,7 @@ impl Refusal {
             rule,
             why: why.into(),
             unread: false,
+            unnamed: false,
         }
     }
 
@@ -403,6 +407,15 @@ impl Refusal {
             rule,
             why: format!("Hide could not read {fact}, which this protection needs"),
             unread: true,
+            unnamed: false,
+        }
+    }
+
+    /// A change to files the call does not name.
+    fn unnamed(rule: Rule, fact: &str) -> Self {
+        Self {
+            unnamed: true,
+            ..Self::unread(rule, fact)
         }
     }
 
@@ -417,6 +430,9 @@ impl Refusal {
     /// call did and what to do instead (D-19).
     pub fn reason(&self) -> String {
         let next = match (self.unread, self.rule) {
+            _ if self.unnamed => {
+                "Change one file in each call, named by its path, or ask the operator."
+            }
             (true, Rule::BaseBranch) => {
                 "Ask the operator to choose the base branch in Project Settings > Working style."
             }
@@ -501,7 +517,7 @@ fn unread_write(facts: &Facts<'_>, cwd: &Path) -> Option<Refusal> {
     } else {
         return None;
     };
-    Some(Refusal::unread(
+    Some(Refusal::unnamed(
         rule,
         "the file this call writes, which Hide could not read from the call",
     ))
@@ -531,7 +547,7 @@ fn rewrite(facts: &Facts<'_>, cwd: &Path, place: &Path) -> Option<Refusal> {
                 .is_some_and(|project| project.policy.rules.files)
         });
     if guarded {
-        return Some(Refusal::unread(
+        return Some(Refusal::unnamed(
             Rule::Files,
             "the files this call changes, which it does not name one by one",
         ));
