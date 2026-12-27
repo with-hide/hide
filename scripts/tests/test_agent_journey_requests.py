@@ -42,10 +42,14 @@ class Requests(unittest.TestCase):
                        {"params": {"update": {"sessionUpdate": "turn_completed", "prompt_id": "p2", "usage": {"modelCalls": 1}}}},
                        {"params": {"update": {"sessionUpdate": "agent_message_chunk"}}})
         self.assertEqual(model_requests("grok", [grok]), 3)
-        pi = session({"type": "message", "message": {"role": "assistant"}}, {"type": "message", "message": {"role": "user"}},
-                     {"type": "message", "message": {"role": "assistant"}}, {"type": "session"})
-        self.assertEqual(model_requests("pi", [pi]), 2)
-        self.assertEqual(model_requests("omp", [pi]), 2)
+        pi = session({"type": "session"}, {"type": "message", "id": "a", "message": {"role": "assistant"}},
+                     {"type": "message", "id": "b", "message": {"role": "user"}},
+                     {"type": "message", "id": "c", "message": {"role": "assistant"}})
+        fork = session({"type": "session"}, {"type": "message", "id": "a", "message": {"role": "assistant"}},
+                       {"type": "message", "id": "d", "message": {"role": "assistant"}})
+        for kind in ("pi", "omp"):
+            self.assertEqual(model_requests(kind, [pi]), 2)
+            self.assertEqual(model_requests(kind, [pi, fork]), 3)
         agy = session({"type": "USER_INPUT"}, {"type": "PLANNER_RESPONSE"}, {"type": "SYSTEM_MESSAGE"}, {"type": "PLANNER_RESPONSE"})
         self.assertEqual(model_requests("agy", [agy]), 2)
 
