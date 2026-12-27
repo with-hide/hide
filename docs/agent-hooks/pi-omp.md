@@ -80,7 +80,7 @@ The helper answers every version from the oldest answered to its own (`PluginFil
 
 - The oldest answered version is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
   `hide-agent-hooks/tests/it/kept_open.rs` runs earlier scripts, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks one fails there; raising a script's version takes a copy of the one before it, or a line in that test that says why it needs none.
-- A script older than that, of a newer Hide than the helper's, or whose version is no whole number gets nothing: no guard, no letter, no bell; what a Hermes model call spent is counted all the same.
+- A script older than that, of a newer Hide than the helper's, or that names no version gets nothing: no guard, no letter, no bell; what a Hermes model call spent is counted all the same.
   Each of its turns leaves a hook failure that says to start the agent again, for Hermes under the pane that shows the conversation, and Settings and `hide doctor` show it until the next report of any pane's hook that succeeds; `hide inbox` still reads its letters.
 
 Each handler has a budget: 1.85 seconds for a prompt (the Claude Code prompt hook's), 2.5 seconds for a tool call (the opener guard's), 1.5 seconds for a tool result's letters, 2 seconds for a confirmation or a count and 8 seconds for the guidance read at a session's start.

@@ -133,6 +133,7 @@ impl Turn {
 
 /// Plays one turn in a guarded project: `driver` is the host, run by the
 /// program `finder` names, in the environment `env` adds.
+#[allow(clippy::disallowed_methods)] // env_clear: the script and its helper see only what the host in this test gives
 fn play(finder: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &str)]) -> Turn {
     // The program by its own path: the script runs with a PATH of its own.
     let found = Command::new(finder[0]).args(&finder[1..]).output();
