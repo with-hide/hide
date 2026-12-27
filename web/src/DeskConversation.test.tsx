@@ -1080,6 +1080,19 @@ describe("a bot's lasting conversation", () => {
     expect(find("[data-desk-check-question]")?.textContent).toBe("Codex 사용 한도가 풀릴 때가 지났어요. 다시 시도할까요?");
   });
 
+  it("opens a thread at the question whose name was pressed, and one that stopped where it was read", async () => {
+    rows = [row(7, "모바일"), row(9, "검사")];
+    side = { items: [bot(24, "이슈로 남길까요?"), me(25, "잠깐만"), bot(26, "기다릴게요")] };
+    await open();
+    await waits(question(7, 24, "이슈로 남길까요?"), { id: "desk:9:26", thread: 9, title: "검사", since_unix_ms: 26, folds: true, what: { kind: "stopped" } });
+    const lit = () => find(`${SIDE} [data-desk-quoted='true']`)?.dataset.scrollAnchor ?? null;
+    await press("[data-desk-check-open='7']");
+    expect(lit()).toBe("24");
+    await press("[data-desk-check-row='desk:9:26']");
+    await press("[data-desk-check-open='9']");
+    expect([useUiStore.getState().deskRoom.thread, lit()]).toEqual([9, null]);
+  });
+
   it("keeps the keyboard in the part when the button it was on is gone", async () => {
     rows = [row(7, "모바일"), row(8, "릴리스")];
     await open();

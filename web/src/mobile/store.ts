@@ -1315,7 +1315,7 @@ function threadPlace(state: PhoneState, bot: string, thread: number): BotPlace {
 /** `thread` goes to message `item` once its page stands. */
 const seekOf = (state: PhoneState, thread: number, item: number) => ({ thread, item, press: (state.talkSeek?.press ?? 0) + 1 });
 
-/** Opens a thread's page, from its line in the conversation, from the bot's threads, from 내 차례 or from a notice (B37); at message `item` where a search found its words. */
+/** Opens a thread's page, from its line in the conversation, from the bot's threads, from 내 차례 or from a notice (B37); at message `item` where a search found its words or a check asks. */
 export function openThread(bot: string, thread: number, item?: number): void {
   usePhone.setState((state) => {
     const to = threadPlace(state, bot, thread);

@@ -22,7 +22,7 @@ They stand oldest first, read or not, until answered or put away; the oldest is 
 A reply Hide AI read as a question is a guess, so it leaves once the operator read that reply in its thread, which keeps it over its own box: guesses had stood here for up to 19 days, all of them read (operator, 2026-12-24).
 Only the thread opened, or read by `읽음으로 표시` or the bot's `모두 읽음으로 표시`, is that read, never its bot telling the result in the main conversation (`ThreadLine::operator_read`, `bot_told`), and `안 읽음으로 표시` stands it here again.
 A bot writes the request alone on that line; an open card keeps its lines.
-Its name, `#n <title> ›` with an automation's bolt, opens the thread, or goes to the bot's own question in the conversation.
+Its name, `#n <title> ›` with an automation's bolt, opens the thread at the question or the approval, wherever the thread was last read, or goes to the bot's own question in the conversation; a thread that waits on no message of its own, one that stopped say, opens where it was read (`checkItem`).
 An answer given here goes to the thread that asked, and the same question leaves that thread's `확인할 것`, 내 차례 and here together, wherever it was answered.
 `×` at the end of every line, open or not, says `답하지 않고 치우기` and puts one away as it does in its thread; `모두 치우기` in the head does it to all that have a `×`, from two on, in one event (`desk_ask_fold` with their `ids`).
 What was put away stands on one line at the end while the room stays drawn, one struck through and several as `3개 치웠어요`, whose `되돌리기` brings all of it back (operator, 2026-12-24).

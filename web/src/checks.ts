@@ -6,7 +6,7 @@ import { askedParts } from "./components/desk/bot-ask-card";
 import { pauseReasonText } from "./automationWords";
 import { lostWords } from "./deviceBots";
 import { limitWords } from "./deskLimit";
-import { deskAskLine } from "./ownAsks";
+import { deskAskItem, deskAskLine } from "./ownAsks";
 import type { DeskQuote } from "./deskQuote";
 import { questionQuote } from "./deskQuote";
 import type { DeskCheck, DeskCheckKind } from "./snapshot";
@@ -49,6 +49,12 @@ export function checkWords(check: Check, t: T, language: string, now = Date.now(
 
 /** The thread a check's name opens: the one it stands in, whoever's seat its answer goes to. */
 export const checkThread = (check: Check): number | null => check.in_thread ?? check.thread ?? null;
+
+/** The message of that thread a check's name goes to: a question's or a waiting card's own, none for the rest, whose ids may end in a time. */
+export function checkItem(check: Check): number | null {
+  if (check.what.kind === "question") return check.what.item ?? deskAskItem(check.id);
+  return check.what.kind === "approval" ? deskAskItem(check.id) : null;
+}
 
 /** `직접 쓰기`: `check` over the box of main conversation `conversation`, whose next message answers it wherever it was asked. */
 export function checkQuote(check: Check, conversation: number | null, words: string): DeskQuote | null {

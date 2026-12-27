@@ -2686,6 +2686,37 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
   }
 });
 
+// with-hide/hide issue 4571: a check's name opened its thread where it was last read, the question out of sight.
+it("opens a thread at the question whose name was pressed, pages back, each time, and one that stopped where it was read", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: CHECKS })], asks: [] } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    await click("[data-tray-unfold]");
+    const page = (thread: number, items: PhoneThreadPage["items"], more: boolean) => answer({ ok: true, value: talkPage({ row: row(thread), items, more }) });
+    const card: PhoneThreadPage["items"][number] = { kind: "ask", id: 40, question: "Make a new signing key?", choices: ["Yes, a new one", "Keep the old one"], session: null, at_ms: NOW, answer: null, replaced: false };
+    const lit = () => q("[data-desk-quoted]")?.dataset.scrollAnchor;
+    for (const press of ["first", "again"]) {
+      await click('[data-desk-check-open="12"]');
+      expect(calls().at(-1)!.call, press).toEqual({ read: { thread: 12 } });
+      await page(12, [said(60, "And the notes?"), replied(61, "Done.")], true);
+      expect(calls().at(-1)!.call, "the question is on the page before").toEqual({ read: { thread: 12, before: 60 } });
+      await page(12, [said(39, "Look at the signing"), card], true);
+      expect(lit(), press).toBe("40");
+      await click('[data-phone-back="thread"]');
+      expect(q("[data-phone-bot-room]"), press).not.toBeNull();
+    }
+
+    await click("[data-desk-check-row='desk:14:9']");
+    await click('[data-desk-check-open="14"]');
+    await page(14, [said(60, "Run it"), replied(61, "Running.")], true);
+    expect(calls().at(-1)!.call, "a stop is no message to read back to").toEqual({ read: { thread: 14 } });
+  } finally {
+    await unmount();
+  }
+});
+
 it("stands what waits folded to its first question and `답하기`, with the keyboard or without, and opens it at a press that keeps the keyboard", async () => {
   const { q, serve, click, unmount } = await connect();
   const stop = await phoneScreen();
