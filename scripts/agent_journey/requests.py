@@ -32,7 +32,7 @@ def model_requests(kind, paths):
     count event per response, and a forked rollout repeats none of its
     source's; Grok counts its model calls on each prompt's `turn_completed`
     usage, each prompt once across `paths`; Pi and omp write one assistant
-    message per response; agy one `PLANNER_RESPONSE` step."""
+    message per response, which a fork copies under its id; agy one `PLANNER_RESPONSE` step."""
     if kind == "grok":
         calls = {}
         for path in paths:
@@ -45,8 +45,8 @@ def model_requests(kind, paths):
                         calls[update.get("prompt_id")] = usage["modelCalls"]
         return sum(calls.values())
     if kind in ("pi", "omp"):
-        return sum(1 for path in paths for record in records(path) if record.get("type") == "message"
-                   and isinstance(record.get("message"), dict) and record["message"].get("role") == "assistant")
+        return len({record.get("id") for path in paths for record in records(path) if record.get("type") == "message"
+                    and isinstance(record.get("message"), dict) and record["message"].get("role") == "assistant"})
     if kind == "agy":
         return sum(1 for path in paths for record in records(path) if record.get("type") == "PLANNER_RESPONSE")
     if kind == "claude":
