@@ -9,7 +9,7 @@
 //! with the conversation it asks for, and Hide finds the pane that shows it
 //! (`crate::pane::HIDE_SESSION`, ADR 0009). A pane shows the conversation
 //! that the plugin in the pane's own chat last told Hide of. It tells the helper its
-//! version, so a file another build wrote does nothing.
+//! version, so a script the helper cannot answer does nothing.
 
 use hide_agent_adapter::AgentId;
 
@@ -20,6 +20,11 @@ use crate::yaml_list::ListAt;
 /// tells the helper. Raise it when a text or the helper protocol changes.
 pub const VERSION: u32 = 2;
 const VERSION_TEXT: &str = "2";
+
+/// The oldest plugin the helper still answers, by the rule of
+/// [`crate::pi_extension::OLDEST_ANSWERED`]: Hermes's background process keeps
+/// the one it loaded, whichever panes come and go. 1 was never released.
+pub const OLDEST_ANSWERED: u32 = 2;
 
 /// The marker's name, one for both files.
 pub const SOURCE_NAME: &str = "hide-hermes-plugin";

@@ -84,8 +84,8 @@ struct Input {
     /// Helper calls the script skipped at its cap or gave up on since its last
     /// call: recorded here, since the script has no log of its own.
     lost: u32,
-    /// The version of the script that asks; Pi's and omp's extension sends it,
-    /// and one this build does not write is answered with nothing (B13).
+    /// The version of the script that asks; one the helper cannot answer
+    /// ([`Agent::answers`]) gets nothing (B13).
     version: Option<u32>,
     /// The script only guards this session: it runs outside a pane Hide manages, or
     /// is an agent started in another agent's shell, which a pane variable
@@ -127,13 +127,18 @@ impl Agent {
         }
     }
 
-    /// Whether `version` is the script this build writes.
-    fn current(&self, version: Option<u32>) -> bool {
-        version
-            == Some(match self.dialect {
-                PluginDialect::Pi | PluginDialect::Omp => hide_agent_hooks::pi_extension::VERSION,
-                PluginDialect::Hermes => hide_agent_hooks::hermes_plugin::VERSION,
-            })
+    /// Whether a script of `version` is answered: the one this build writes,
+    /// or an older one an agent loaded before an update of Hide and still
+    /// runs. A newer build's is not, whose words this one does not know.
+    fn answers(&self, version: Option<u32>) -> bool {
+        use hide_agent_hooks::{hermes_plugin, pi_extension};
+        let answered = match self.dialect {
+            PluginDialect::Pi | PluginDialect::Omp => {
+                pi_extension::OLDEST_ANSWERED..=pi_extension::VERSION
+            }
+            PluginDialect::Hermes => hermes_plugin::OLDEST_ANSWERED..=hermes_plugin::VERSION,
+        };
+        version.is_some_and(|version| answered.contains(&version))
     }
 
     /// The session Memory, the core and the plan record know: Pi's and omp's
@@ -185,7 +190,7 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         answer(&json!({}));
         return;
     };
-    if !agent.current(input.version) {
+    if !agent.answers(input.version) {
         if operation == Some("turn") {
             untold(&home, &agent, &input, started);
         }
@@ -600,9 +605,10 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
     json!({ "reported": outcome.is_ok() })
 }
 
-/// A turn from a script this build no longer writes, which still runs in an
-/// agent an update found open: none of its turns is taken, so nothing says
-/// any more when its prompt is covered, and the core stops ringing the pane.
+/// A turn from a script the helper cannot answer, which still runs in an agent
+/// an update found open: none of its turns is taken, so nothing says any more
+/// when its prompt is covered, and the core stops ringing the pane. It is kept
+/// as the hook's failure, which Settings and `doctor` show.
 fn untold(home: &Path, agent: &Agent, input: &Input, started: Instant) {
     let Some(pane) = pane().filter(|_| !input.guard_only) else {
         return;
@@ -625,8 +631,14 @@ fn untold(home: &Path, agent: &Agent, input: &Input, started: Instant) {
         },
         started + report::REPORT_TIMEOUT,
     );
-    let outcome = report::outcome(Ok(()), outcome);
-    report::record_and_say(home, &pane, agent.runtime(), "older script", &outcome);
+    let unanswered = format!(
+        "the agent runs a script of another Hide (version {}), which this one does not answer; start the agent again",
+        input
+            .version
+            .map_or_else(|| "none".to_owned(), |version| version.to_string())
+    );
+    let outcome = report::outcome(Err(unanswered), outcome);
+    report::record_and_say(home, &pane, agent.runtime(), "turn", &outcome);
 }
 
 /// The session the pane's agent started or was switched to, reported as a

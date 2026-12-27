@@ -45,8 +45,9 @@ echo "${HIDE_SESSION-} ${HIDE_PANE_ID-}" >> "${HOME%/*}/hide-callers"
 case "$1 $2" in
   "hook letter_pull")
     plan=$(cat "${HOME%/*}/plan" 2>/dev/null)
-    printf '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0%s}}\n' "${plan:+,\"plan_context\":$plan}" ;;
-  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
+    letter=$(cat "${HOME%/*}/letter" 2>/dev/null)
+    printf '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["%s"],"remaining":0%s}}\n' "${letter:-letter-1}" "${plan:+,\"plan_context\":$plan}" ;;
+  "hook letter_confirm") printf '{"ok":true,"result":{"confirmed":["%s"]}}\n' "$3" ;;
   "workspace bootstrap")
     case "${HIDE_SESSION-none}" in
       none) printf '{"ok":true,"result":{"pane_id":"%s"}}\n' "${HIDE_PANE_ID-}" ;;
@@ -116,6 +117,11 @@ impl Machine {
         )
         .unwrap();
         project
+    }
+
+    /// Points `command`, which starts the helper itself, at this machine.
+    pub(super) fn route(&self, command: &mut Command) {
+        self.daemon.route(command);
     }
 
     /// The hooks' records folder of the daemon this machine stands in for.
@@ -587,16 +593,25 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
         true,
     );
     assert_eq!(answer, json!({"reported": true}));
-    // A script of an earlier build still running after an update: its turns
-    // are not taken, so the pane can no longer say what covers its prompt.
+    // A script too old to be answered, still running after an update: its turns
+    // are not taken, so the pane can no longer say what covers its prompt, and
+    // Settings and `doctor` say why.
     let answer = machine.run_as(
         "omp",
         "turn",
         &json!({"session_id": "ses_root", "turn": "waiting", "tells_cover": true,
-            "version": hide_agent_hooks::pi_extension::VERSION - 1}),
+            "version": hide_agent_hooks::pi_extension::OLDEST_ANSWERED - 1}),
         true,
     );
     assert_eq!(answer, json!({}));
+    let failure = hide_agent_hooks::report::last_failure_at(&machine.records())
+        .unwrap()
+        .unwrap();
+    assert!(
+        failure.error.contains("start the agent again"),
+        "{}",
+        failure.error
+    );
     assert_eq!(
         reports(),
         [
