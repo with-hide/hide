@@ -148,10 +148,10 @@ impl Account {
     /// The process `pid` takes the file an earlier one left, and keeps it
     /// open for as long as it runs, as it does for its lock.
     fn served_by(&self, pid: u32) {
-        let path = self.folder.join(&self.shared.process);
+        let path = self.folder.join(self.shared.process);
         if !path.exists() {
             self.write(
-                &self.shared.process,
+                self.shared.process,
                 &json!({ "pid": 0, "kind": "an earlier one" }),
             );
             self.written(SystemTime::now() - Duration::from_secs(3600));
@@ -165,7 +165,7 @@ impl Account {
 
     /// The shared process's file was last written at `at`.
     fn written(&self, at: SystemTime) {
-        let path = self.folder.join(&self.shared.process);
+        let path = self.folder.join(self.shared.process);
         let file = std::fs::File::options().write(true).open(path).unwrap();
         file.set_modified(at).unwrap();
     }
@@ -572,7 +572,7 @@ fn another_users_process_is_no_shared_process() {
         let argv = process::argv_of(pid).unwrap_or_default();
         agent.executables = vec![program::name(&system, &argv)];
         account.served_by(pid);
-        let file = account.folder.join(&account.shared.process);
+        let file = account.folder.join(account.shared.process);
         serving(std::slice::from_ref(&agent), &agent, account.shared, &file)
     };
     let here = std::process::id();
