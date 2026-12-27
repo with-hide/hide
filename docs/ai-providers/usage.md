@@ -117,6 +117,8 @@ Reasoning is a subset of output, and one-hour cache writes are retained as a sub
 Native identities are hashed with full SHA-256 digests so copies and repeated notifications keep one identity.
 Claude streaming updates retain their message/request identity, while its subagent files count separately.
 Pi and omp use session/message identities and retain their provider metadata and recorded cost.
+A fork of theirs copies its source's records, ids and times kept, below a session header of its own, so a call made before its file's session began is left to the source, where it was made and counted.
+Such a call is not counted when its source was deleted before Hide read it, or was made on another machine.
 Codex prefers native per-response `TokenUsageRecord` items, excluding inherited records by thread identity, and ignores subsequent duplicate `TokenCount` notifications.
 Older rollouts use the last response's usage, with cumulative counters only as the repeated-notification identity; compaction estimates and context-window-full synthetic totals never count.
 A copied fork prefix without a native boundary is reported as skipped.

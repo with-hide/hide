@@ -6,6 +6,8 @@ use crate::Agent;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Context {
     session: Option<String>,
+    /// When the session began, by its own header (Pi, omp).
+    started_ms: Option<u64>,
     cwd: Option<String>,
     model: Option<String>,
     origin: Option<String>,
@@ -216,6 +218,10 @@ pub(super) fn parse(
         Agent::Pi | Agent::Omp => {
             if record.kind == "session" {
                 context.session = Some(required(record.id, 128)?);
+                context.started_ms = record
+                    .timestamp
+                    .as_deref()
+                    .and_then(crate::parse_rfc3339_unix_ms);
                 context.cwd = bounded(record.cwd, 4096)?;
                 return Ok(None);
             }
@@ -226,6 +232,19 @@ pub(super) fn parse(
                 return Err("record_invalid");
             };
             if message.role.as_deref() != Some("assistant") {
+                return Ok(None);
+            }
+            // A fork copies its source's records, ids and times kept, below a
+            // header of its own: a call made before this session began is the
+            // source's, counted there under that session.
+            let made_ms = record
+                .timestamp
+                .as_deref()
+                .and_then(crate::parse_rfc3339_unix_ms);
+            if made_ms
+                .zip(context.started_ms)
+                .is_some_and(|(made, started)| made < started)
+            {
                 return Ok(None);
             }
             let usage = message.usage.ok_or("usage_missing")?;
