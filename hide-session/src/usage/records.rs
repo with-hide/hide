@@ -142,24 +142,15 @@ fn tokens(usage: &Usage, includes_cache: bool) -> Result<Tokens, &'static str> {
         .as_ref()
         .and_then(|c| c.ephemeral_1h_input_tokens)
         .unwrap_or(0);
-    if cache_write_1h > cache_write
-        || usage.reasoning.is_some_and(|n| n > output)
-        || input
-            .checked_add(output)
-            .and_then(|n| n.checked_add(cache_read))
-            .and_then(|n| n.checked_add(cache_write))
-            .is_none()
-    {
-        return Err("tokens_inconsistent");
-    }
-    Ok(Tokens {
+    Tokens {
         input,
         output,
         cache_read,
         cache_write,
         cache_write_1h,
         reasoning: usage.reasoning,
-    })
+    }
+    .consistent()
 }
 
 fn recorded_cost(usage: &Usage) -> Result<Option<u64>, &'static str> {

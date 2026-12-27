@@ -237,11 +237,11 @@
       "weekly": "no_such_data",
       "scoped": "no_such_data",
       "monthly": "no_such_data",
-      "tokens": "no_such_data",
+      "tokens": "hermes_hook",
       "cost": "no_such_data",
-      "models": "no_such_data",
-      "session": "no_such_data",
-      "project": "no_such_data"
+      "models": "usage_record",
+      "session": "usage_record",
+      "project": "usage_record"
     }
   }
 ]
