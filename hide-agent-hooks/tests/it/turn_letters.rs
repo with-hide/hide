@@ -191,6 +191,9 @@ impl Machine {
                         json!({"context": "", "ids": [], "remaining": 0})
                     }
                 }
+                // The pane that shows the conversation of an agent whose
+                // script runs in no pane.
+                "registration" => json!({"pane_id": "w1:p1"}),
                 "letter_confirm" => {
                     core.confirmed += 1;
                     json!({"confirmed": command["ids"]})

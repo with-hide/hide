@@ -480,6 +480,97 @@ antigravity reports its session's path: false
 antigravity is jsonl: true
 antigravity needs a native proof: true
 antigravity proof reference: id
+hermes start asks default macos: hermes chat
+hermes start asks default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat}else{Start-Process -FilePath hermes -ArgumentList chat -NoNewWindow -Wait}
+hermes start-with-prompt asks default macos: hermes chat '--query=-x @y'
+hermes start-with-prompt asks default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume asks default macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001
+hermes resume asks default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+hermes fork asks default macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001
+hermes fork asks default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -Wait}
+hermes start asks model macos: hermes chat -m m-1
+hermes start asks model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '-m' m-1}else{Start-Process -FilePath hermes -ArgumentList 'chat -m m-1' -NoNewWindow -Wait}
+hermes start-with-prompt asks model macos: hermes chat -m m-1 '--query=-x @y'
+hermes start-with-prompt asks model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '-m' m-1 '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat -m m-1 "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume asks model macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1
+hermes resume asks model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '-m' m-1}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1' -NoNewWindow -Wait}
+hermes fork asks model macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1
+hermes fork asks model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '-m' m-1}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1' -NoNewWindow -Wait}
+hermes start asks effort macos: hermes chat --reasoning high
+hermes start asks effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --reasoning high' -NoNewWindow -Wait}
+hermes start-with-prompt asks effort macos: hermes chat --reasoning high '--query=-x @y'
+hermes start-with-prompt asks effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--reasoning' high '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat --reasoning high "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume asks effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --reasoning high
+hermes resume asks effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --reasoning high' -NoNewWindow -Wait}
+hermes fork asks effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --reasoning high
+hermes fork asks effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --reasoning high' -NoNewWindow -Wait}
+hermes start asks model+effort macos: hermes chat -m m-1 --reasoning high
+hermes start asks model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '-m' m-1 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat -m m-1 --reasoning high' -NoNewWindow -Wait}
+hermes start-with-prompt asks model+effort macos: hermes chat -m m-1 --reasoning high '--query=-x @y'
+hermes start-with-prompt asks model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '-m' m-1 '--reasoning' high '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat -m m-1 --reasoning high "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume asks model+effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1 --reasoning high
+hermes resume asks model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '-m' m-1 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1 --reasoning high' -NoNewWindow -Wait}
+hermes fork asks model+effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1 --reasoning high
+hermes fork asks model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '-m' m-1 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 -m m-1 --reasoning high' -NoNewWindow -Wait}
+hermes start full default macos: hermes chat --yolo
+hermes start full default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo'}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo' -NoNewWindow -Wait}
+hermes start-with-prompt full default macos: hermes chat --yolo '--query=-x @y'
+hermes start-with-prompt full default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume full default macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo
+hermes resume full default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo'}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo' -NoNewWindow -Wait}
+hermes fork full default macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo
+hermes fork full default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo'}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo' -NoNewWindow -Wait}
+hermes start full model macos: hermes chat --yolo -m m-1
+hermes start full model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '-m' m-1}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo -m m-1' -NoNewWindow -Wait}
+hermes start-with-prompt full model macos: hermes chat --yolo -m m-1 '--query=-x @y'
+hermes start-with-prompt full model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '-m' m-1 '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo -m m-1 "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume full model macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1
+hermes resume full model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo' '-m' m-1}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1' -NoNewWindow -Wait}
+hermes fork full model macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1
+hermes fork full model windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo' '-m' m-1}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1' -NoNewWindow -Wait}
+hermes start full effort macos: hermes chat --yolo --reasoning high
+hermes start full effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo --reasoning high' -NoNewWindow -Wait}
+hermes start-with-prompt full effort macos: hermes chat --yolo --reasoning high '--query=-x @y'
+hermes start-with-prompt full effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '--reasoning' high '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo --reasoning high "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume full effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo --reasoning high
+hermes resume full effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo' '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo --reasoning high' -NoNewWindow -Wait}
+hermes fork full effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo --reasoning high
+hermes fork full effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo' '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo --reasoning high' -NoNewWindow -Wait}
+hermes start full model+effort macos: hermes chat --yolo -m m-1 --reasoning high
+hermes start full model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '-m' m-1 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo -m m-1 --reasoning high' -NoNewWindow -Wait}
+hermes start-with-prompt full model+effort macos: hermes chat --yolo -m m-1 --reasoning high '--query=-x @y'
+hermes start-with-prompt full model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--yolo' '-m' m-1 '--reasoning' high '--query=-x @y'}else{Start-Process -FilePath hermes -ArgumentList 'chat --yolo -m m-1 --reasoning high "--query=-x @y"' -NoNewWindow -Wait}
+hermes resume full model+effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1 --reasoning high
+hermes resume full model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo' '-m' m-1 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1 --reasoning high' -NoNewWindow -Wait}
+hermes fork full model+effort macos: hermes chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1 --reasoning high
+hermes fork full model+effort windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--yolo' '-m' m-1 '--reasoning' high}else{Start-Process -FilePath hermes -ArgumentList 'chat --resume 3f2b1c00-0000-4000-8000-000000000001 --yolo -m m-1 --reasoning high' -NoNewWindow -Wait}
+hermes efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+hermes full access options: Options([["--yolo"]])
+hermes ["--", "x"] carries a prompt: true
+hermes ["-i", "x"] carries a prompt: false
+hermes ["--prompt-interactive=x"] carries a prompt: false
+hermes closes its pane when sleeping: false
+hermes quit key: Some("ctrl+c")
+hermes quit again: Some("press Ctrl+C again to force exit")
+hermes sleeps without a session: false
+hermes resume reports the session: true
+hermes brief after session: false
+hermes takes one paste, macos and windows: true true
+hermes turn takes brief: false
+hermes prompt hook records: false
+hermes switch: Switch { model: Some("/model {model} --session"), effort: Some("/reasoning {effort}"), efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], model_resets_effort: false }
+hermes wire name: "hermes"
+hermes engine kind: hermes
+hermes reads turns: true
+hermes waits while working: false
+hermes reads tool failures: true
+hermes wake devices: false
+hermes background ends: true
+hermes knows background: false
+hermes reports its session's path: false
+hermes is jsonl: false
+hermes needs a native proof: true
+hermes proof reference: id
 cursor wire name: "cursor"
 cursor engine kind: cursor
 cursor reads turns: false
@@ -504,5 +595,7 @@ omp typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 omp typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 antigravity typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 antigravity typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+hermes typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+hermes typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 copilot typed prompt, windows=false: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]
 copilot typed prompt, windows=true: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]
