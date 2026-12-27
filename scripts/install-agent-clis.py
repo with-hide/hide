@@ -56,7 +56,11 @@ WINDOWS = os.name == "nt"
 # Where each pinned release comes from: the vendor's installer, or its release files.
 GROK_INSTALLER = "https://x.ai/cli/install.sh"
 OMP_RELEASES = "https://github.com/can1357/oh-my-pi/releases/download"
-HERMES_SOURCE = "https://raw.githubusercontent.com/NousResearch/hermes-agent"
+# Where Hermes's scripts are read from, in this order: GitHub's own file host
+# refused a runner in 3 of the first 20 installs (429 and 503, 2026-12-27), and
+# the row's sha256 says that the mirror's is the same file.
+HERMES_SOURCES = ("https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/{name}",
+                  "https://cdn.jsdelivr.net/gh/NousResearch/hermes-agent@{commit}/scripts/{name}")
 # A download is curl's to make, with the retry it already knows: `--retry`
 # asks again on a timeout and on 408, 429, 500, 502, 503 or 504, and never on a
 # 403, a 404 or a TLS failure.
@@ -77,12 +81,12 @@ CURL_RETRY_FLAGS = ("--fail", "--location", "--silent", "--show-error",
 # 18 a body short of its declared length, 52 an empty reply, 56 a reset or other
 # receive failure while the transfer ran.
 DROPPED_CONNECTION_EXITS = frozenset({18, 52, 56})
-# The install steps that run this give it 10 minutes (.github/workflows/
+# The install steps that run this give it 15 minutes (.github/workflows/
 # agent-clis.yml, holder-restart.yml, agent-journey.yml). One step downloads
 # omp's 282 MB binary and agy's 66 to 207 MB file, so the deadline leaves room
 # for all of them at the ~4 to 11 MB/s the runners have shown (a step measured
 # 25 s on Linux and 67 s on Windows) and for the version checks after them: the
-# whole step's 600 s stays untouched for anything but a download that is hanging.
+# whole step's 900 s stays untouched for anything but a download that is hanging.
 DOWNLOAD_SECONDS = 120
 # Waits between curl runs that ended on a dropped connection, and no run starts
 # once the deadline is spent.
@@ -238,6 +242,16 @@ def fetch(url, dest):
         time.sleep(wait)
 
 
+def fetch_any(urls, dest):
+    """The first of `urls`, each the same file, that can be downloaded."""
+    for url in urls[:-1]:
+        try:
+            return fetch(url, dest)
+        except SystemExit as refused:
+            print(f"{refused}; asking another host", file=sys.stderr)
+    return fetch(urls[-1], dest)
+
+
 def agy(row, prefix):
     """agy's file for this system at the url the row records, checked against
     the row's sha512: the vendor's installer serves only its latest release,
@@ -284,7 +298,8 @@ def hermes(row, prefix):
     home = prefix / "hermes"
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temporary:
-        script = fetch(f"{HERMES_SOURCE}/{row['commit']}/scripts/{name}", Path(temporary) / name)
+        script = fetch_any([source.format(commit=row["commit"], name=name) for source in HERMES_SOURCES],
+                           Path(temporary) / name)
         body = script.read_bytes()
         if hashlib.sha256(body).hexdigest() != row["scripts"][name]:
             raise SystemExit(f"hermes: {name} at {row['commit']} does not match the sha256 {TABLE.name} records")

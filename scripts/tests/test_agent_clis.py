@@ -329,6 +329,47 @@ class Download(unittest.TestCase):
             self.install_agy(url, payload, hashlib.sha512(b"another release").hexdigest())
         self.assertFalse((self.prefix / "agy").exists(), "a refused file still left a program")
 
+    def install_hermes(self, script, sha256, refused=()):
+        """hermes() on this runner, the hosts `refused` answering no download: the
+        command it runs, its home, and the hosts it asked."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
+        name = install.HERMES_SCRIPTS[1 if install.WINDOWS else 0]
+        asked, ran = [], []
+
+        def fetch(url, dest):
+            asked.append(url.split("/")[2])
+            if asked[-1] in refused:
+                raise SystemExit(f"{url} could not be downloaded: curl exited 22")
+            self.assertIn("c0" * 20, url)
+            Path(dest).write_bytes(script)
+            return Path(dest)
+
+        with mock.patch.object(install, "fetch", fetch), \
+                mock.patch.object(install, "run", lambda argv, env: ran.append((argv, env))):
+            program = install.hermes({"version": "1.2.0", "commit": "c0" * 20, "scripts": {name: sha256}}, folder)
+        self.assertTrue(program.is_relative_to(folder / "hermes"))
+        return ran, folder / "hermes", asked
+
+    def test_hermes_runs_the_recorded_script_in_a_home_of_its_own_with_the_flags_it_knows(self):
+        flags = install.HERMES_FLAGS[install.HERMES_SCRIPTS[1 if install.WINDOWS else 0]]
+        script = " ".join("$" + flag[1:] if install.WINDOWS else flag for flag in flags[:-1]).encode()
+        ran, home, asked = self.install_hermes(script, hashlib.sha256(script).hexdigest())
+        ((argv, env),) = ran
+        # The last is one an older release's script does not know.
+        self.assertEqual(argv[-len(flags):], ["c0" * 20, *flags[:-1]])
+        self.assertEqual(env, install.home_env(home))
+        self.assertEqual(asked, ["raw.githubusercontent.com"])
+        with self.assertRaisesRegex(SystemExit, "does not match the sha256"):
+            self.install_hermes(script, "0" * 64)
+
+    def test_hermes_script_comes_from_another_host_when_github_refuses(self):
+        script = b"# install"
+        _, _, asked = self.install_hermes(script, hashlib.sha256(script).hexdigest(), ["raw.githubusercontent.com"])
+        self.assertEqual(asked, ["raw.githubusercontent.com", "cdn.jsdelivr.net"])
+        with self.assertRaisesRegex(SystemExit, "could not be downloaded"):
+            self.install_hermes(script, "0" * 64, ["raw.githubusercontent.com", "cdn.jsdelivr.net"])
+
     def test_agy_installs_a_recorded_program_as_it_is(self):
         url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.4.8-1/windows-x64/cli.exe"
         self.assertEqual(self.install_agy(url, b"exe", hashlib.sha512(b"exe").hexdigest())[1], b"exe")
