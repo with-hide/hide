@@ -375,9 +375,11 @@ fn a_compacted_session_reads_each_message_once_and_none_that_was_taken_back() {
 }
 
 /// `/new` opens a conversation whose row names no folder (1.1.1): the id its
-/// own pane reports is its proof. One that names another folder is refused.
+/// own pane reports is its proof. It proves a conversation another folder's
+/// pane took over too, which Hermes opens from anywhere; one no pane reported
+/// is proven by its folder alone.
 #[test]
-fn a_session_without_a_folder_is_proven_by_its_id_and_another_folders_is_refused() {
+fn a_session_is_proven_by_the_id_its_pane_reports_and_else_by_its_folder() {
     let laid = Laid::new("state.sql");
     let read = laid.label(NEW).unwrap();
     assert_eq!(
@@ -394,21 +396,27 @@ fn a_session_without_a_folder_is_proven_by_its_id_and_another_folders_is_refused
         cwd: Some(laid.home.to_str().unwrap().to_owned()),
         ..laid.request(PLAYED)
     };
+    let taken = read(&laid.accounts(), &elsewhere).unwrap();
+    assert_eq!(taken.title, laid.label(PLAYED).unwrap().title);
+    let unreported = |id: &str, cwd: &Path| {
+        hide_session::confirm_session_file(
+            &laid.accounts(),
+            Agent::Hermes,
+            &laid.database.join(id),
+            None,
+            cwd.to_str(),
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    };
+    assert_eq!(unreported(PLAYED, &laid.cwd), Ok(()));
     assert_eq!(
-        read_error(&laid, &elsewhere),
-        ReadRefusal::from("label_session_cwd_mismatch")
-    );
-    let unnamed = hide_session::confirm_session_file(
-        &laid.accounts(),
-        Agent::Hermes,
-        &laid.database.join(NEW),
-        None,
-        laid.cwd.to_str(),
+        unreported(PLAYED, &laid.home),
+        Err("label_session_cwd_mismatch".to_owned())
     );
     assert_eq!(
-        unnamed.unwrap_err().to_string(),
-        "label_session_cwd_unconfirmed",
-        "no id was reported for it"
+        unreported(NEW, &laid.cwd),
+        Err("label_session_cwd_unconfirmed".to_owned())
     );
     assert_eq!(
         laid.label("local-none").unwrap_err(),
@@ -416,8 +424,67 @@ fn a_session_without_a_folder_is_proven_by_its_id_and_another_folders_is_refused
     );
 }
 
-fn read_error(laid: &Laid, request: &LabelTranscriptRequest) -> ReadRefusal {
-    read(&laid.accounts(), request).unwrap_err()
+/// A listing of what changed names each session of the database that says its
+/// folder, with a stamp its next message moves. A database Hermes is writing
+/// is told apart, and the other agents' files are listed all the same.
+#[test]
+fn a_links_listing_names_hermess_sessions_and_a_busy_database_ends_nobody_elses() {
+    let laid = Laid::new("state.sql");
+    let listed = |since| hide_session::links::candidates(&laid.accounts(), since, None).unwrap();
+    let first = listed(0);
+    assert_eq!(first.refused, []);
+    let mut paths: Vec<_> = first.files.iter().map(|file| file.path.as_str()).collect();
+    paths.sort_unstable();
+    let mut expected = [PLAYED, BRANCHED].map(|id| laid.database.join(id));
+    expected.sort_unstable();
+    assert_eq!(
+        paths,
+        expected.each_ref().map(|path| path.to_str().unwrap()),
+        "neither the subagent's nor the one with no folder"
+    );
+    let answer = hide_session::links::read(
+        &laid.accounts(),
+        &[hide_session::links::ReadRequest {
+            agent: Agent::Hermes,
+            path: laid.database.join(PLAYED).to_str().unwrap().to_owned(),
+            checkpoint: None,
+        }],
+    )
+    .remove(0);
+    assert_eq!(answer.error, None);
+    assert_eq!(answer.facts.session_id.as_deref(), Some(PLAYED));
+
+    let stamp = |listed: &hide_session::links::Candidates| {
+        let played = laid.database.join(PLAYED);
+        let file = listed
+            .files
+            .iter()
+            .find(|file| Path::new(&file.path) == played);
+        file.unwrap().stamp.clone()
+    };
+    let before = stamp(&first);
+    let gateway = laid.gateway();
+    write(&gateway, PLAYED, "user", "한 마디 더", json!({}));
+    drop(gateway);
+    assert_ne!(stamp(&listed(0)), before);
+
+    let codex = laid.home.join(".codex/sessions/2026/12/27");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::fs::write(codex.join("rollout-1.jsonl"), "{}\n").unwrap();
+    let journal = laid.database.with_file_name("state.db-journal");
+    std::fs::write(&journal, b"a write under way").unwrap();
+    let busy = listed(5);
+    assert_eq!(busy.files.len(), 1, "{busy:?}");
+    assert_eq!(busy.files[0].agent, Agent::Codex);
+    let refused = &busy.refused[0];
+    assert_eq!(
+        (
+            refused.agent,
+            refused.reason.as_str(),
+            refused.modified_unix_ms
+        ),
+        (Agent::Hermes, "hermes_db_busy", 5)
+    );
 }
 
 /// The gateway keeps a WAL while it runs and removes it as it quits: what was

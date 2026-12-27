@@ -445,20 +445,27 @@ pub(super) fn session_conversation(
         .filter(|record| !record.checkpoint.is_empty())
         .map(|record| saved_checkpoint(&record.checkpoint))
         .transpose()?;
-    hide_node_link::link::call_as_reader(
-        sessions_node,
-        session.agent,
-        hide_node_link::sessions::ReaderFeature::Conversation,
-        Call::SessionConversation {
-            agent: session.agent,
-            path: session.locator.to_string_lossy().into_owned(),
-            scope: hide_session::SessionReadScope {
-                id: session.id.clone(),
-                cwd: session.checkout_path.to_string_lossy().into_owned(),
-            },
-            checkpoint,
+    // An agent whose sessions are rows of one database is writing it whenever
+    // any of its sessions works, which says nothing about this one.
+    crate::fork::worker::past_writes(
+        || {
+            hide_node_link::link::call_as_reader(
+                sessions_node,
+                session.agent,
+                hide_node_link::sessions::ReaderFeature::Conversation,
+                Call::SessionConversation {
+                    agent: session.agent,
+                    path: session.locator.to_string_lossy().into_owned(),
+                    scope: hide_session::SessionReadScope {
+                        id: session.id.clone(),
+                        cwd: session.checkout_path.to_string_lossy().into_owned(),
+                    },
+                    checkpoint: checkpoint.clone(),
+                },
+                SESSION_CALL_TIMEOUT,
+            )
         },
-        SESSION_CALL_TIMEOUT,
+        std::time::Instant::now() + SESSION_CALL_TIMEOUT,
     )
     .map_err(|error| error.to_string())
 }

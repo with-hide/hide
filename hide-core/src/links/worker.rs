@@ -701,7 +701,7 @@ impl Listing {
             self.refused(oldest);
             crate::diagnostic!(serde_json::json!({
                 "component": "links", "kind": "listing.reader_refused", "device_id": device,
-                "files": page.refused,
+                "files": page.refused, "stores": page.store_refusals,
             }));
         }
         if page.scanned < links::CANDIDATE_LIMIT {
@@ -2093,7 +2093,8 @@ mod tests {
                         since_unix_ms,
                         until_unix_ms,
                     )
-                    .unwrap(),
+                    .unwrap()
+                    .files,
                 ),
                 Call::LinkRead { requests } => serde_json::to_value(links::read(
                     &hide_session::Accounts::new(&self.home),
@@ -2166,8 +2167,9 @@ mod tests {
             client: client.clone(),
             observations,
         };
-        let candidates =
-            links::candidates(&hide_session::Accounts::new(home.path()), 0, None).unwrap();
+        let candidates = links::candidates(&hide_session::Accounts::new(home.path()), 0, None)
+            .unwrap()
+            .files;
         assert_eq!(candidates.len(), 1);
         let mut queue = DeviceQueue {
             queue: candidates.into(),

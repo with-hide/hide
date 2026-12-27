@@ -389,16 +389,27 @@ const NATIVE_READ_IN_MOTION_POLL: Duration = Duration::from_millis(250);
 /// consistent snapshot, so it needs no second read to agree with; the wait
 /// ends at `deadline` or after [`NATIVE_READ_IN_MOTION_LIMIT`] reads in a
 /// row, whichever is first, and answers the last read's busy refusal.
-#[allow(clippy::disallowed_methods)] // a production wait, not test code: bounded by count and deadline
 pub(crate) fn read_past_writes<T: serde::de::DeserializeOwned>(
     node: &dyn crate::node_access::NodeLink,
     call: impl Fn() -> hide_node_link::protocol::Call,
     timeout: Duration,
     deadline: Instant,
 ) -> Result<T, crate::node_access::LinkError> {
+    past_writes(
+        || crate::node_access::call_as(node, call(), timeout),
+        deadline,
+    )
+}
+
+/// [`read_past_writes`] of any read a node answers.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code: bounded by count and deadline
+pub(crate) fn past_writes<T>(
+    read: impl Fn() -> Result<T, crate::node_access::LinkError>,
+    deadline: Instant,
+) -> Result<T, crate::node_access::LinkError> {
     let mut in_motion = 0;
     loop {
-        match crate::node_access::call_as(node, call(), timeout) {
+        match read() {
             Err(crate::node_access::LinkError::Refused(error))
                 if error.code == hide_node_link::ErrorCode::Busy
                     && in_motion + 1 < NATIVE_READ_IN_MOTION_LIMIT
