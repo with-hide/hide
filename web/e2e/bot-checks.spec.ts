@@ -107,7 +107,9 @@ test("what threads ask stands over the main box and each answer given there reac
     expect(await said(held, broken)).toEqual(["검사 돌려 줘"]);
 
     // A choice.
+    // It took the retried one's place, so it takes no press until a double tap could no longer reach it.
     await checkOf(page, issue).click();
+    await expect(page.locator(`${CHECKS} [data-held]`)).toHaveCount(0);
     await page.locator(`${CHECKS} [data-desk-check-act="choice-0"]`).click();
     await expect(checkOf(page, issue)).toHaveCount(0);
     expect(await answered(held, issue)).toEqual(["남기기"]);

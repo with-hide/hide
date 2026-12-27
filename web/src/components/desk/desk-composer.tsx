@@ -33,7 +33,7 @@ import { Textarea } from "../ui/textarea";
 import { Hint } from "../ui/tooltip";
 import { useUiStore } from "../../ui";
 import { useEscapeLayer, useEscapeStop } from "../ui/layer";
-import { composingKey } from "../../keys";
+import { composingKey, DOUBLE_TAP_MS } from "../../keys";
 import { keySystem } from "../../host";
 import { holdsFieldModifier } from "../../shortcuts";
 import { fieldLabel } from "../../shortcutLabels";
@@ -50,9 +50,6 @@ import { useVoiceBox } from "../../voice/useVoiceBox";
 import { clearVoiceLine, prewarmVoice, useVoiceStore } from "../../voice/dictation";
 import { ListeningDot, TalkBar, TalkButton, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
 import { talkBusy, talkPhase, type TalkSend } from "../../voice/talk";
-
-/** A ↵ this soon after the one that sent the box's words is a double tap, never `지금 전달` (operator 2026-12-22). */
-const DOUBLE_TAP_MS = 500;
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
