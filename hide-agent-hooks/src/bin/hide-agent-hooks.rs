@@ -55,7 +55,20 @@ mod workspace_context;
 mod plugin_helper;
 
 fn main() -> ExitCode {
-    let started = Instant::now();
+    let code = answer_call(Instant::now());
+    // An agent waits for each of these calls, so none may read the agents'
+    // definitions: every test that runs one fails here when it does.
+    debug_assert!(
+        !std::env::args()
+            .nth(1)
+            .is_some_and(|first| agent_call(&[first]))
+            || !hide_agent_adapter::definition::builtins_read(),
+        "an agent's call read every agent's definition"
+    );
+    code
+}
+
+fn answer_call(started: Instant) -> ExitCode {
     // Guarded launches acknowledge ownership before parsing, filesystem work
     // or runtime stdin. Keep this guard until all output and intake finish.
     let arguments: Vec<String> = std::env::args().skip(1).collect();
