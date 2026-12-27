@@ -63,7 +63,15 @@ A tool of omo's own names, of another extension or of an MCP server is not judge
 An agent runs the script it loaded until it is started again, and Hermes's background process longer than any pane, so an update of Hide finds older scripts at work.
 The helper answers every version from `OLDEST_ANSWERED` to its own (`pi_extension`, 15, the extension of Hide 1.2.0; `hermes_plugin`, 2): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
 
-- What an older script does not say is taken as not said: an extension before 19 never tells whether something covers its prompt, so its pane is not rung at rest and its letters ride the next prompt, and one before 20 never looks at the pane's plan record, so a plan that waits for review does not hold its writes until the agent is started again.
+- What an older script does not say is taken as not said, so two things come back only once the agent is started again:
+
+  | In an agent kept open | Extension 15 to 18 (Hide 1.2.0 to 1.5.4) | Extension 20 and later; Hermes's plugin |
+  | --- | --- | --- |
+  | The project's protections, the opener guard, the global instruction | hold | hold |
+  | Letters while it works, guidance, Memory | go on | go on |
+  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung |
+  | Writes while its plan waits for review | not held: these never look at the pane's plan record | held |
+
 - `OLDEST_ANSWERED` is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
   `hide-agent-hooks/tests/it/kept_open.rs` runs the oldest answered script, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks it fails there; raising the version takes a copy of the new oldest one.
 - A script older than that, or of a newer Hide than the helper's, gets nothing: no guard, no letter, no bell.
