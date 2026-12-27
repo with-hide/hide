@@ -68,7 +68,7 @@ The helper answers every version from the oldest answered to its own (`PluginFil
   | An omp `edit` of several files or by a patch, with a protection on | refused, since these hand on none of its names; one file in each call goes on | judged by its files |
   | The opener guard | holds | holds |
   | Letters while it works, guidance, Memory | go on | go on |
-  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes is rung by no version |
+  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes by plugin 4 and later |
   | What a Hermes model call spends | | counted from plugin 3; one process of plugin 2 counts none of its panes' |
   | Writes while its plan waits for review | held only while some project of the machine has a protection on, since these never look at the pane's plan record | held |
 

@@ -6,7 +6,7 @@
 Hermes Agent runs every conversation of an account in one background gateway, whichever terminal shows it, and its Python plugins run there too.
 So Hide's plugin is one module for all of the account's panes, and each thing it does names the conversation it does it for.
 Every fact here was measured on Hermes Agent 1.1.1 on macOS on 2026-12-26 unless it says otherwise.
-The kit offers Hermes nowhere yet: its row stands outside `ADAPTERS` until Hide can start it ([Adding an agent](other-agents.md#adding-an-agent)), so no pass writes any of this.
+Hide starts `hermes chat`, whatever `display.interface` says, since `hermes --tui` loads no plugin.
 
 ## What is written
 
@@ -89,7 +89,9 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 - The guidance and the Memory index are given while the conversation's history does not hold them, so a compaction that dropped them or a message taken back brings them again, and a plain next prompt, a resume in another pane or a gateway that started anew does not.
 - A subagent is a conversation of its own that belongs to the pane of the one that asked for it: its tools are judged and its end is counted there, and it is given no letters.
   Work Hermes runs beside a turn (`fork_origin`) is given nothing.
-- No bell rings: Hermes's menus are not measured, so a letter to a resting Hermes waits for its next prompt ([Letters while the agent works](../delivery/letters-while-working.md)).
+- A bell rings at the empty prompt alone, which the screen read right before it tells by four marks together: the `❯`, an italic hint or nothing after it, the status line under it, and no panel's border above it.
+  The model picker, the command palette, the list Esc Esc opens and the one of set-aside drafts take the keys while that prompt stays on show, and nothing in Hermes says so, so the plugin does not claim to (`tells_cover`); each lacks one of the four, and a letter waits for the next prompt under them.
+  With the status line switched off (`display.status_bar`) or another prompt mark (a skin's `prompt_symbol`) no bell rings, and letters come with the next prompt.
 
 ## The tools the guards judge
 
