@@ -1808,7 +1808,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             hide_core::missions::next_action(code)
         }
         "agent_pane_required" => {
-            "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
+            "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon, and a Hermes that was running before Hide was turned on for it needs hermes gateway restart"
         }
         "native_identity_required" => hide_core::delivery::NATIVE_IDENTITY_NEXT_ACTION,
         "machine_unknown" => {

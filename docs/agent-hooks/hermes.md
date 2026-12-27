@@ -31,6 +31,8 @@ A switch-off takes the name out and then the two files; with an edited file both
 A name `hide` with none of Hide's files stays as well: it is another plugin's.
 
 A running gateway reads its plugins once, when it starts, and an edit of the file reaches it at its next start.
+The chat in a pane loads the plugin itself, so it says for the pane when its gateway was there first: the hook's failure in Settings and `hide doctor` names `hermes gateway restart`, until the next report that reaches Hide.
+Hide never ends a gateway of the operator's, which may run other conversations and jobs.
 A gateway ends itself when no conversation is open for a while, `hermes gateway restart` ends it at once, and Hermes's own `hermes plugins enable` or `disable` makes it read them again.
 A switch-off reaches a running gateway at once: the module asks before each callback whether its own file and its helper are still there, and does nothing when either is gone.
 
@@ -139,7 +141,7 @@ Not counted, since no hook tells it: the one summary Hermes asks for after a tur
 ## When something fails
 
 Hermes takes an exception in `pre_tool_call` for a refusal, and one that outlives 30 seconds for a refusal too, after which it refuses every tool of every conversation for a minute.
-So nothing the module does raises, and each question has a limit of its own, far inside Hermes's: 1.85 seconds for a prompt, 2.5 for a tool, 1.5 for a result's letters, 8 for the guidance and 2 for a report, which runs on a thread of its own.
+So nothing the module does raises, and each question has a limit of its own, far inside Hermes's: 1.85 seconds for a prompt, 2.5 for a tool, 1.5 for a result's letters, 8 for the guidance and 2 for a report, which runs on a thread of its own and is told again up to four times, after half a second to ten, unless a newer one of its kind took its place: a turn's end is told once, and a pane that missed it would read as at work until the next turn.
 Past it the helper is killed and the turn goes on as if Hide were not there.
 A helper that is missing, cannot run, crashed, exits with a failure, answers something else than an object or answers too much is the same: the tool runs, the prompt goes as typed, and the next question tells Hide how many were lost (cause `plugin` of the private delivery diagnostic).
 At most 16 helpers run at once, for every conversation together; a question past that is dropped and counted as lost, and a tool call then runs without being judged.

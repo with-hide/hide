@@ -354,6 +354,31 @@ class Showing(Case):
         self.chat(shown=TWO)
         self.assertEqual(self.said(1), [TWO])
 
+    def test_a_gateway_that_was_there_before_the_plugin_is_said_once(self):
+        account = os.path.dirname(os.path.dirname(PLUGIN))
+        lock = os.path.join(account, "gateway.lock")
+        self.addCleanup(lambda: os.path.exists(lock) and os.remove(lock))
+        self.answer({"session": {"pane": "w1:p1"}})
+        written = os.path.getmtime(os.path.join(PLUGIN, "__init__.py"))
+        for began, said in ((written - 60, 1), (written + 1, 0), (None, 0)):
+            with self.subTest(began=began):
+                shutil.rmtree(CALLS, ignore_errors=True)
+                if began is None:
+                    os.remove(lock)
+                else:
+                    with open(lock, "w", encoding="utf-8") as file:
+                        json.dump({"pid": 4321}, file)
+                self.chat()
+                own = sys.modules["psutil"].Process
+                sys.modules["psutil"].Process = lambda pid=None: (
+                    own() if pid is None else types.SimpleNamespace(create_time=lambda: began)
+                )
+                self.said(1 + said)
+                self.looked()
+                asked = [call["question"].get("start_again") for call in self.calls("session")]
+                self.assertEqual(asked, [None] + ["hermes gateway restart"] * said)
+                self.module.present = lambda: False
+
     def test_no_other_process_says_what_a_pane_shows(self):
         for other in (
             {"terminal": False},

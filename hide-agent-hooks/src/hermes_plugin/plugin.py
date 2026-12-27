@@ -50,6 +50,8 @@ START_SLACK = 1.0
 ONE_QUESTION = {"-z", "--oneshot", "-Q", "--quiet", "--format"}
 # When the guidance is read ahead for a conversation that opened: the pane's chat comes to it just after Hermes says so.
 OPEN_WAITS = (0.5, 1.5)
+# What starts the account's gateway again, which reads its plugins only as it starts.
+START_AGAIN = "hermes gateway restart"
 OUTPUT_LIMIT = 64 * 1024
 # Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
 PROMPT_LIMIT = 32 * 1024
@@ -896,6 +898,17 @@ def opened_with():
     return record.get("session_id") if isinstance(written, (int, float)) and written >= started - START_SLACK else None
 
 
+def gateway_came_first():
+    """Whether the account's gateway started before this file was written, so it runs without the plugin until it starts
+    again. After an update of Hide it runs the earlier one, whose next report says that it is heard."""
+    import psutil
+
+    account = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(account, "gateway.lock"), encoding="utf-8") as file:
+        gateway = psutil.Process(json.load(file)["pid"])
+    return gateway.create_time() < os.path.getmtime(__file__)
+
+
 def say_what_it_shows(plugin):
     """Runs in a pane's chat for as long as it does, and tells Hide from inside the pane which conversation the pane
     shows, each time the chat comes to one: the gateway runs them all and does not know the pane, and Hermes tells no
@@ -919,6 +932,8 @@ def say_what_it_shows(plugin):
         else:
             answer = plugin.ask("session", plugin.conversation(shown), {}, REPORT_BUDGET, shows=True)
             if answer is not None and answer.get("pane"):
+                if told is None and quiet(gateway_came_first)():
+                    plugin.ask("session", Conversation(""), {"start_again": START_AGAIN}, REPORT_BUDGET)
                 told, wait = shown, LOOK_EVERY
             else:
                 wait = min(wait * 2, SAY_AGAIN)

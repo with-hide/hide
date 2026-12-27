@@ -447,25 +447,31 @@ mod answers {
     }
 
     /// The plugin in a pane's chat that cannot tell which conversation the
-    /// pane shows says so, and Settings and `doctor` show it as the hook's
+    /// pane shows says so, and so does one whose background process runs
+    /// without the plugin: Settings and `doctor` show it as the hook's
     /// failure until a report arrives.
     #[test]
-    fn a_chat_that_cannot_name_its_conversation_is_the_hooks_failure() {
-        let machine = Machine::new();
-        let input = json!({"session_id": "", "version": VERSION,
-            "unnamed": "ImportError: no module"});
-        let answer = machine.run_as("hermes", "session", &input, Who::Pane);
-        assert_eq!(answer["reported"], false);
-        let failure = || hide_agent_hooks::report::last_failure_at(&machine.records()).unwrap();
-        let kept = failure().expect("the failure is kept");
-        assert_eq!(
-            (kept.agent.as_str(), kept.event.as_str()),
-            ("hermes", "session start")
-        );
-        assert!(kept.message().contains("ImportError"), "{}", kept.message());
-        let named = json!({"session_id": "one", "version": VERSION});
-        machine.run_as("hermes", "session", &named, Who::Pane);
-        assert_eq!(failure(), None);
+    fn a_chat_that_cannot_name_its_conversation_or_be_answered_is_the_hooks_failure() {
+        for (word, said) in [
+            ("unnamed", "ImportError: no module"),
+            ("start_again", "hermes gateway restart"),
+        ] {
+            let machine = Machine::new();
+            let mut input = json!({"session_id": "", "version": VERSION});
+            input[word] = said.into();
+            let answer = machine.run_as("hermes", "session", &input, Who::Pane);
+            assert_eq!(answer["reported"], false);
+            let failure = || hide_agent_hooks::report::last_failure_at(&machine.records()).unwrap();
+            let kept = failure().expect("the failure is kept");
+            assert_eq!(
+                (kept.agent.as_str(), kept.event.as_str()),
+                ("hermes", "session start")
+            );
+            assert!(kept.message().contains(said), "{}", kept.message());
+            let named = json!({"session_id": "one", "version": VERSION});
+            machine.run_as("hermes", "session", &named, Who::Pane);
+            assert_eq!(failure(), None);
+        }
     }
 
     #[test]

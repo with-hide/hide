@@ -78,6 +78,10 @@ struct Input {
     /// (the `session` operation), so the pane gets nothing: kept as the
     /// hook's failure, which Settings and `doctor` show.
     unnamed: Option<String>,
+    /// The command that starts the agent's shared process again, from a pane
+    /// whose shared process started before the script was put in and runs
+    /// without it (the `session` operation): kept as `unnamed` is.
+    start_again: Option<String>,
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
@@ -711,6 +715,18 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
     };
     if let Some(why) = &input.unnamed {
         let outcome = report::outcome(Ok(()), Err(format!("the conversation it shows: {why}")));
+        report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
+        return json!({ "reported": false });
+    }
+    if let Some(command) = &input.start_again {
+        let outcome = report::outcome(
+            Ok(()),
+            Err(format!(
+                "{} was running before Hide's {} was put in: guidance, letters and guards begin once `{command}` was run, or once it ended by itself",
+                agent.adapter.label,
+                agent.dialect.noun().to_lowercase(),
+            )),
+        );
         report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
         return json!({ "reported": false });
     }
