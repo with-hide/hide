@@ -746,10 +746,7 @@ fn usual_install_folders(home: &Path) -> [PathBuf; 10] {
         // under the profile folder.
         home.join("AppData").join("Local").join("agy").join("bin"),
         // Hermes's Windows installer, its command beside the checkout there.
-        home.join("AppData")
-            .join("Local")
-            .join("hermes")
-            .join("bin"),
+        home.join("AppData/Local/hermes/bin"),
         // pnpm's global bin folder: `$PNPM_HOME` up to pnpm 10 and
         // `$PNPM_HOME/bin` from pnpm 11, with `$PNPM_HOME` defaulting to
         // `~/Library/pnpm` on macOS and `~/.local/share/pnpm` on Linux.

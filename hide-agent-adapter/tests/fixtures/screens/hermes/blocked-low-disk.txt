@@ -5,7 +5,7 @@
 │  ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀                           creative: architecture-diagram, ascii-video, +7 more       │
 │                                                           devops: sdlc-review                                        │
 │  journey-model · Nous Research                            email: email-inbox-triage, himalaya                        │
-│  /Users/operator1/projects/hide/agents/runs/mission-187…  media: youtube-content                                     │
+│  /Users/example/a/projects/hide/agents/runs/mission-187…  media: youtube-content                                     │
 │  Session: 1b917dea                                        note-taking: obsidian                                      │
 │                                                           productivity: document-to-action-items, maps, +6 more      │
 │                                                           research: arxiv, competitor-news-monitor,                  │
