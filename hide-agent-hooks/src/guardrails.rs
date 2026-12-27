@@ -63,11 +63,31 @@ pub const DEFAULT_PATHS: [&str; 5] = [".env", ".env.*", "*.pem", "*.key", "~/.ss
 /// What `.env.*` leaves out: the example files a repository commits (B15).
 const ENV_EXAMPLES: [&str; 2] = [".env.example", ".env.sample"];
 
+/// The parts of [`policy_path`] below the home.
+const POLICY_PARTS: [&str; 3] = [".hide", "agent-hooks", "guardrails.json"];
+
 /// The policy file's place under `home`, the machine's account home.
 pub fn policy_path(home: &Path) -> PathBuf {
-    home.join(".hide")
-        .join("agent-hooks")
-        .join("guardrails.json")
+    home.join(POLICY_PARTS.iter().collect::<PathBuf>())
+}
+
+/// A protection's key in the policy file, and whether rules have it on.
+type Protection = (&'static str, fn(&Rules) -> bool);
+
+/// Every protection a project can have on. The merge option counts only under
+/// the base branch protection, where the screen shows it.
+const PROTECTIONS: [Protection; 4] = [
+    ("worktree_folder", |rules| rules.worktree_folder),
+    ("base_branch", |rules| rules.base_branch),
+    ("git_commands", |rules| rules.git_commands),
+    ("files", |rules| rules.files),
+];
+
+/// Where a script finds the policy below the home, and the keys any of which
+/// is a protection, as a script that looks for itself reads them.
+pub(crate) fn script_policy() -> serde_json::Value {
+    let keys = PROTECTIONS.map(|(key, _)| key);
+    serde_json::json!({ "path": POLICY_PARTS, "protections": keys })
 }
 
 fn default_paths() -> Vec<String> {
@@ -143,10 +163,9 @@ impl PathRefusal {
 }
 
 impl Rules {
-    /// Whether any protection is on. The merge option counts only under the
-    /// base branch protection, where the screen shows it.
+    /// Whether any of [`PROTECTIONS`] is on.
     pub fn any(&self) -> bool {
-        self.worktree_folder || self.base_branch || self.git_commands || self.files
+        PROTECTIONS.iter().any(|(_, on)| on(self))
     }
 
     /// Whether the list can be saved: at most [`PATH_LIMIT`] entries, each a
@@ -478,7 +497,7 @@ fn unread_write(facts: &Facts<'_>, cwd: &Path) -> Option<Refusal> {
     };
     Some(Refusal::unread(
         rule,
-        "the file this call writes, cut off with the rest of a call too large to read",
+        "the file this call writes, which Hide could not read from the call",
     ))
 }
 

@@ -14,6 +14,7 @@ Its own records are the exception: they stay in the state folder of the daemon t
 | Codex | `~/.codex/hooks.json` |
 | Pi | `~/.pi/agent/extensions/hide.ts` (see [Pi and omp: Hide's extension](pi-omp.md#pi-and-omp-hides-extension)) |
 | omp | `~/.omp/agent/extensions/hide.ts` (same section) |
+| Hermes Agent, which no pass offers yet | `~/.hermes/plugins/hide/` (`%LOCALAPPDATA%\hermes` on Windows), and the one name `hide` in `config.yaml` ([Hermes Agent: Hide's plugin](hermes.md#what-is-written)) |
 | Grok | `~/.grok/hooks/hide.json`, Hide's own file ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)) |
 
 On Windows `~` is the account's profile folder (`%USERPROFILE%`), where Claude Code, Codex, Grok keeps these files and Pi and omp load their extensions from.

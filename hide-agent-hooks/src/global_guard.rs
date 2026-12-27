@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::guardrails::Action;
 use crate::guardrails::payload::ToolCall;
+use crate::plugin::Language;
 
 /// The file's name in the core's state folder: the one name of it, which
 /// `hide_kit::layout::GLOBAL_INSTRUCTION` reads too, since the guard cannot
@@ -146,7 +147,7 @@ enum StateFolder {
 
 /// Every state folder the core of this account can have: the folder the kit
 /// installed the hook for, `HIDE_STATE_DIR`, `$XDG_STATE_HOME/hide` and
-/// `~/.hide/state`. The helper's guard ([`files`]) and the Pi and omp
+/// `~/.hide/state`. The helper's guard ([`files`]) and the scripts'
 /// prefilter ([`prefilter_constants`]) both read this list.
 const STATE_FOLDERS: [StateFolder; 4] = [
     StateFolder::Installed,
@@ -179,14 +180,14 @@ fn files(home: &Path) -> Vec<PathBuf> {
     named.into_iter().chain(targets).collect()
 }
 
-/// The prefilter Hide's Pi and omp extension runs before
-/// they ask the helper (`crate::plugin`): the placeholders each of their
-/// templates carries and the JavaScript each becomes. It is made from this
-/// guard's own file name and [`STATE_FOLDERS`], and `namesGlobal` tests the
-/// text a call would reach the helper with as [`may_name`] tests a hook's
-/// payload, so every call the guard refuses is sent to the helper
-/// (`tests/fixtures/global-guard-corpus.json`).
-pub(crate) fn prefilter_constants() -> [(&'static str, String); 3] {
+/// The prefilter Hide's Pi and omp extension and its Hermes plugin run before
+/// they ask the helper (`crate::plugin`): the placeholders their templates
+/// carry and what each becomes in the template's language. It is made from
+/// this guard's own file name and [`STATE_FOLDERS`], and `namesGlobal` and
+/// `names_global` test the text a call would reach the helper with as
+/// [`may_name`] tests a hook's payload, so every call the guard refuses is
+/// sent to the helper (`tests/fixtures/global-guard-corpus.json`).
+pub(crate) fn prefilter_constants(language: Language) -> Vec<(&'static str, String)> {
     let quote = |text: &str| serde_json::to_string(text).expect("strings serialize");
     let joined = |parts: &[&str]| {
         parts
@@ -195,6 +196,26 @@ pub(crate) fn prefilter_constants() -> [(&'static str, String); 3] {
             .collect::<Vec<_>>()
             .join(", ")
     };
+    if language == Language::Python {
+        let folders = STATE_FOLDERS.iter().map(|folder| match folder {
+            StateFolder::Installed => "installed_state()".to_owned(),
+            StateFolder::Variable(name, parts) => format!(
+                "os.environ.get(\"{name}\") and os.path.join({})",
+                std::iter::once(format!("os.environ[\"{name}\"]"))
+                    .chain(parts.iter().map(|part| quote(part)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            StateFolder::Home(parts) => {
+                format!("os.path.join(os.path.expanduser(\"~\"), {})", joined(parts))
+            }
+        });
+        let folders: String = folders.map(|line| format!("    {line},\n")).collect();
+        return vec![
+            ("__HIDE_GLOBAL_INSTRUCTION__", quote(FILE_NAME)),
+            ("__HIDE_STATE_DIRS__", format!("[\n{folders}]")),
+        ];
+    }
     let folders = STATE_FOLDERS
         .iter()
         .map(|folder| match folder {
@@ -211,7 +232,7 @@ pub(crate) fn prefilter_constants() -> [(&'static str, String); 3] {
         })
         .map(|line| format!("  {line},\n"))
         .collect::<String>();
-    [
+    vec![
         ("__HIDE_GLOBAL_INSTRUCTION__", quote(FILE_NAME)),
         (
             "__HIDE_STATE_DIRS__",

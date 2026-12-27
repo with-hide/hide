@@ -531,11 +531,10 @@ impl AgentRuntime {
         }
     }
 
-    /// The settings-file runtime that speaks `dialect`. Pi's and omp's
-    /// dialects are spoken by a script of Hide's in the agent's own
+    /// The settings-file runtime that speaks `dialect`. Pi's, omp's and
+    /// Hermes's dialects are spoken by a script of Hide's in the agent's own
     /// folder (`crate::plugin`), and Grok's, Cursor's and agy's hooks are
-    /// written by `crate::guidance`; Hide writes Hermes none; none has a
-    /// settings file.
+    /// written by `crate::guidance`; none has a settings file.
     pub const fn from_dialect(dialect: hide_agent_adapter::HookDialect) -> Option<Self> {
         match dialect {
             hide_agent_adapter::HookDialect::ClaudeCode => Some(Self::ClaudeCode),

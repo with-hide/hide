@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::composer::Region;
-use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookInstall, adapter};
+use hide_agent_adapter::{
+    ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter, definition,
+};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -13,7 +15,7 @@ fn root() -> PathBuf {
 }
 
 /// Every agent that declares what Hide does with it: the ones Hide offers,
-/// and Hermes, whose sessions Hide reads and nothing more yet.
+/// and Hermes, which Hide does not start yet.
 fn declared() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
     ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
 }
@@ -51,6 +53,14 @@ fn declarations_match_independent_support_samples() {
                 "a name finds an agent Hide offers and no other"
             );
         }
+        if let HookInstall::Plugin(dialect) = row.hook {
+            assert_eq!(
+                dialect.shares_a_process(),
+                definition::builtin(row.id).is_some_and(|agent| agent.shared.is_some()),
+                "{}: the plugin's helper and the agent's definition say alike where it runs",
+                row.id
+            );
+        }
         assert!(
             row.bell.is_none() || row.prompt_hook.is_some(),
             "{}: bell requires a verified prompt hook",
@@ -61,6 +71,12 @@ fn declarations_match_independent_support_samples() {
                 || row.prompt_hook.is_some_and(|hook| hook.context)
                 || row.turn_end_letters.is_some(),
             "{}: a bell turn must receive letters even without a tool",
+            row.id
+        );
+        assert!(
+            row.subagent_counts
+                .is_none_or(|dialect| HookDialect::ALL.contains(&dialect)),
+            "{}: the core shows a count only from a dialect in `HookDialect::ALL`",
             row.id
         );
         if let Some(composer) = row.composer.supported()

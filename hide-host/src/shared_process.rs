@@ -31,14 +31,18 @@
 //! client in either takes the next prompt and nothing says which. Anything
 //! that cannot be read or does not agree places the caller nowhere.
 //!
-//! What it costs: a caller that names no conversation, nothing. One that does
-//! reads one small file of each account of such an agent, and, once found
+//! What it costs: a caller that names no conversation, nothing here, and
+//! [`serves`] for one outside every pane that a daemon asks about (one small
+//! file of each account of such an agent and the caller's ancestry). One that
+//! names one reads one small file of each account of such an agent, and, once found
 //! under a process, the node's pane records (at most
 //! `hide_kit::panes::MAX_RECORD_FILES`), with a file and a few asks of the
 //! system for each pane that shows the conversation.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::AccountPath;
@@ -203,7 +207,7 @@ fn judge(
     if shell.is_some_and(|shell| !process::descends_from(served.process, shell)) {
         return Caller::Outside;
     }
-    let mut unshown = std::collections::BTreeMap::<&str, u32>::new();
+    let mut unshown = Unshown::new();
     let shown = panes()
         .into_iter()
         .filter_map(|pane| match shown_at(&served, &pane, conversation) {
@@ -214,17 +218,52 @@ fn judge(
             }
         })
         .max();
+    let why = shown.is_none().then_some(&unshown);
+    if TOLD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_news(conversation, why)
+    {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "shared_process",
+            "kind": "conversation.shown_in_no_pane",
+            "agent": served.agent.id,
+            "panes": unshown,
+        }));
+    }
     match shown {
         Some((_, pane)) => Caller::Pane(pane),
-        None => {
-            hide_platform::diagnostic!(serde_json::json!({
-                "component": "shared_process",
-                "kind": "conversation.shown_in_no_pane",
-                "agent": served.agent.id,
-                "panes": unshown,
-            }));
-            Caller::Nowhere
+        None => Caller::Nowhere,
+    }
+}
+
+/// Why each pane was not the one, counted by reason.
+type Unshown = BTreeMap<&'static str, u32>;
+
+/// The most conversations whose last answer is kept for the log.
+const TOLD_CONVERSATIONS: usize = 64;
+
+/// What the log was last told of each conversation no pane shows, so one that
+/// asks at every hook is one line until its answer changes.
+static TOLD: Mutex<Told> = Mutex::new(Told(VecDeque::new()));
+
+struct Told(VecDeque<(String, Unshown)>);
+
+impl Told {
+    /// Whether the log is to hear of `conversation`, shown nowhere for the
+    /// reasons in `why`, or shown, which ends what was told of it.
+    fn is_news(&mut self, conversation: &str, why: Option<&Unshown>) -> bool {
+        let known = self.0.iter().position(|(told, _)| told == conversation);
+        let told = known.and_then(|at| self.0.remove(at));
+        let Some(why) = why else {
+            return false;
+        };
+        let news = told.is_none_or(|(_, before)| before != *why);
+        self.0.push_back((conversation.to_owned(), why.clone()));
+        if self.0.len() > TOLD_CONVERSATIONS {
+            self.0.pop_front();
         }
+        news
     }
 }
 

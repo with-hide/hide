@@ -55,6 +55,16 @@ pub enum PaneShell {
     Fixed(Vec<OsString>),
 }
 
+/// The variables that name `pane` to its programs: its own id, and on Windows
+/// its terminal's name too, the same id, so no two panes share one
+/// ([`hide_platform::host::terminal_name_variable`]).
+fn pane_names(pane: &str) -> impl Iterator<Item = (OsString, OsString)> {
+    [hide_node_link::holders::PANE_ID_VARIABLE]
+        .into_iter()
+        .chain(hide_platform::host::terminal_name_variable())
+        .map(move |name| (OsString::from(name), OsString::from(pane)))
+}
+
 impl PaneShell {
     fn launch(&self) -> Result<ShellLaunch, HolderError> {
         match self {
@@ -188,10 +198,7 @@ impl LocalPanes {
                     .iter()
                     .map(|(name, value)| (OsString::from(name), OsString::from(value))),
             )
-            .chain([(
-                OsString::from(hide_node_link::holders::PANE_ID_VARIABLE),
-                OsString::from(&start.pane),
-            )])
+            .chain(pane_names(&start.pane))
             .chain(self.install.iter().flat_map(PaneInstall::variables))
             .collect();
         // The pane finds by name what the spawn's probe found, not what this
@@ -864,6 +871,16 @@ fn bounded_arguments(argv: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_is_named_to_its_programs_and_on_windows_its_terminal_too() {
+        let names: Vec<_> = pane_names("w1:p2").collect();
+        let mut expected = vec![("HIDE_PANE_ID".into(), "w1:p2".into())];
+        if cfg!(windows) {
+            expected.push(("TERM_SESSION_ID".into(), "w1:p2".into()));
+        }
+        assert_eq!(names, expected);
+    }
 
     /// A pane of an installation that names a folder finds that folder first
     /// on its `PATH`, ahead of the caller's or the one it starts from, whatever

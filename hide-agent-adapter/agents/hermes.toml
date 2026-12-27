@@ -9,7 +9,7 @@ id = "hermes"
 name = "Hermes"
 executables = ["hermes", "hermes-agent"]
 home = "~/.hermes"
-hooks = "none"
+hooks = "hermes"
 
 # Hermes Agent 0.21.5 answers `initialize`, `session/new` and a prompt over
 # `hermes acp` (measured 2026-12-17 on macOS).

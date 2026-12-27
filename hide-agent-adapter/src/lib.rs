@@ -59,10 +59,9 @@ impl AgentId {
 /// The input and output protocol of an agent's own hook: how its payload
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
-/// own folder (Pi's and omp's extension), which calls the
+/// own folder (Pi's and omp's extension and Hermes's plugin), which calls the
 /// same helper, and Grok's own hook file. Cursor's dialect remains for legacy
-/// cleanup, and Hermes's names the shell its session records were run in: Hide
-/// installs no hook in it yet.
+/// cleanup.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
     ClaudeCode,
@@ -76,13 +75,14 @@ pub enum HookDialect {
 }
 
 impl HookDialect {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Grok,
         Self::Pi,
         Self::Omp,
         Self::Antigravity,
+        Self::Hermes,
     ];
 
     pub const fn adapter(self) -> &'static AgentAdapter {
@@ -127,6 +127,19 @@ pub enum PluginDialect {
     /// Pi's and omp's extension: one source, two files.
     Pi,
     Omp,
+    /// Hermes's plugin: a folder of Hide's own.
+    Hermes,
+}
+
+impl PluginDialect {
+    /// Whether the plugin runs in the one background process its agent's
+    /// conversations share, and so in no pane (`definition::Shared`, which
+    /// the contract test holds equal). Said here since a helper that lives for
+    /// one question asks it, and reading the definitions compiles every
+    /// agent's screen rules.
+    pub const fn shares_a_process(self) -> bool {
+        matches!(self, Self::Hermes)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -589,7 +602,7 @@ pub enum SkillLocation {
     /// documented `~/.gemini/antigravity-cli/skills` is listed by `/skills`
     /// but not given to the model).
     Antigravity,
-    /// `skills` in Hermes's own folder: Hermes 1.1.0 reads no shared folder
+    /// `skills` in Hermes's own folder: Hermes 1.1.1 reads no shared folder
     /// unless its settings name one.
     Hermes,
 }

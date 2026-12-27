@@ -1,6 +1,6 @@
 //! `hide-agent-hooks <agent> <operation>`: what Hide's script file in an
 //! agent's own folder asks (`hide_agent_hooks::plugin`): Pi's and omp's
-//! extension (`pi`, `omp`). Each operation
+//! extension (`pi`, `omp`) and Hermes's plugin (`hermes`). Each operation
 //! reads one JSON object on stdin, prints one on stdout and exits 0; a failure
 //! answers `{}`, the script then changes nothing, and the cause goes to the
 //! same private diagnostic the other hooks use.
@@ -11,14 +11,20 @@
 //! (`memory`). What differs is only the transport: these agents have no
 //! command hook, so the script hands over the facts a hook payload would
 //! carry. What each agent gets follows its adapter declaration.
+//!
+//! An agent whose conversations share one background process asks from no
+//! pane: the helper first asks the daemon which pane shows the conversation
+//! it was started for (`HIDE_SESSION`) and speaks for that one, and its
+//! answer names it (`pane`). A conversation no pane shows gets the guards of
+//! its project and nothing else.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hide_agent_adapter::{AgentAdapter, HookDialect, PluginDialect};
+use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
-use hide_agent_hooks::hook_request::PullPoint;
+use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::turn_letters::Turn;
@@ -64,6 +70,10 @@ struct Input {
     /// id, the kind and task its agent gave it and when it started (the
     /// `subagents` operation).
     running: Vec<report::HookSubagent>,
+    /// Why the script in a pane cannot tell which conversation the pane shows
+    /// (the `session` operation), so the pane gets nothing: kept as the
+    /// hook's failure, which Settings and `doctor` show.
+    unnamed: Option<String>,
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
@@ -92,8 +102,11 @@ struct Agent {
 
 impl Agent {
     fn parse(name: &str) -> Option<Self> {
-        let adapter = hide_agent_adapter::ADAPTERS
-            .iter()
+        // By its declaration, not by the list of agents Hide offers: a script
+        // of an agent that is not offered yet is the same script.
+        let adapter = [AgentId::Pi, AgentId::Omp, AgentId::Hermes]
+            .into_iter()
+            .map(AgentId::adapter)
             .find(|row| row.id == name)?;
         match adapter.hook {
             hide_agent_adapter::HookInstall::Plugin(dialect) => Some(Self { adapter, dialect }),
@@ -110,12 +123,17 @@ impl Agent {
         match self.dialect {
             PluginDialect::Pi => HookDialect::Pi,
             PluginDialect::Omp => HookDialect::Omp,
+            PluginDialect::Hermes => HookDialect::Hermes,
         }
     }
 
     /// Whether `version` is the script this build writes.
     fn current(&self, version: Option<u32>) -> bool {
-        version == Some(hide_agent_hooks::pi_extension::VERSION)
+        version
+            == Some(match self.dialect {
+                PluginDialect::Pi | PluginDialect::Omp => hide_agent_hooks::pi_extension::VERSION,
+                PluginDialect::Hermes => hide_agent_hooks::hermes_plugin::VERSION,
+            })
     }
 
     /// The session Memory knows: Pi's and omp's file path is not what their
@@ -129,7 +147,21 @@ impl Agent {
     }
 }
 
-/// Answers one operation of the script of `agent` (`pi`, `omp`).
+/// The pane that shows the conversation this helper was started for, taken as
+/// the one it speaks for; `None` when the daemon names none.
+fn placed(home: &Path, deadline: Instant) -> Option<String> {
+    let answer = delivery::answer_of(HookCommand::Registration {}, deadline)
+        .0
+        .map_err(|failure| delivery::diagnose_failure(home, &failure))
+        .ok()?;
+    let pane = answer["result"]["pane_id"]
+        .as_str()
+        .filter(|pane| !pane.is_empty())?;
+    hide_agent_hooks::pane::speak_for(pane.to_owned());
+    Some(pane.to_owned())
+}
+
+/// Answers one operation of the script of `agent` (`pi`, `omp`, `hermes`).
 pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     let Some(home) = hide_platform::host::home_dir().ok() else {
         answer(&json!({}));
@@ -160,7 +192,17 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         answer(&json!({}));
         return;
     }
-    let output = match operation {
+    // Outside every pane but the guards, which hold in any session of a
+    // guarded project.
+    let shown = agent
+        .dialect
+        .shares_a_process()
+        .then(|| placed(&home, started + LETTERS_BUDGET));
+    if shown == Some(None) && operation != Some("tool") {
+        answer(&json!({ "pane": null }));
+        return;
+    }
+    let mut output = match operation {
         Some("start") => start(),
         Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
@@ -175,6 +217,9 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
         Some("session") => session_start(&home, &agent, input, started),
         _ => json!({}),
     };
+    if let Some(shown) = shown {
+        output["pane"] = json!(shown);
+    }
     answer(&output);
 }
 
@@ -261,7 +306,19 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
         context.push_str(&text);
         letters = ids;
     }
-    json!({ "context": context, "letters": letters, "memory_start": memory_start })
+    let mut answer = json!({
+        "context": context, "letters": letters, "memory_start": memory_start,
+    });
+    // The pull above wrote the pane's plan record, which holds until the next
+    // one: a script that asks only about calls a guard could refuse asks about
+    // every write and command meanwhile.
+    if pane().is_some_and(|pane| {
+        hide_agent_hooks::plan_record::read(home, &pane, Some(&session))
+            .is_some_and(|context| context.bounds())
+    }) {
+        answer["plan"] = json!(true);
+    }
+    answer
 }
 
 /// The Memory capsule for this prompt, signed for the session Memory knows,
@@ -358,7 +415,7 @@ fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {
 }
 
 /// The project's guardrails for a shell or file tool, the opener guard for
-/// the shell (`bash`): `deny`
+/// the shell (`bash`, Hermes's `terminal`): `deny`
 /// carries the reason the script refuses with, and every other outcome lets
 /// the call run, as the Claude Code and Codex guards do.
 fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
@@ -412,19 +469,13 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     let Some(program) = workspace_context::cli_program() else {
         return json!({});
     };
-    match input.tool.as_deref() {
-        Some(tool @ ("bash" | "shell")) => {
-            let Some(command) = input.command.as_deref() else {
-                return json!({});
-            };
-            let syntax = hide_session::call_shell::syntax(agent.hook_dialect(), tool);
-            let refusal = hide_agent_hooks::opener_guard::pane_refusal(
-                home, runtime, &pane, command, syntax, &program, deadline,
-            );
-            refusal.map_or_else(|| json!({}), |reason| json!({ "deny": reason }))
-        }
-        _ => json!({}),
-    }
+    let Some(guardrails::Action::Shell { command, syntax }) = call().map(|call| call.action) else {
+        return json!({});
+    };
+    let refusal = hide_agent_hooks::opener_guard::pane_refusal(
+        home, runtime, &pane, &command, syntax, &program, deadline,
+    );
+    refusal.map_or_else(|| json!({}), |reason| json!({ "deny": reason }))
 }
 
 /// The pane's subagent counts as the script keeps them, stored and reported to
@@ -571,6 +622,11 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
     let Some(pane) = pane() else {
         return json!({});
     };
+    if let Some(why) = &input.unnamed {
+        let outcome = report::outcome(Ok(()), Err(format!("the conversation it shows: {why}")));
+        report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
+        return json!({ "reported": false });
+    }
     let who = reporter(agent, &input);
     if input.guard_only || who.session.is_none() {
         return json!({});
