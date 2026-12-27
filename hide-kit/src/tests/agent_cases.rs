@@ -1411,50 +1411,44 @@ fn grok_gets_the_guidance_hook_with_the_switch_and_loses_it_with_it() {
     assert!(!fixture.home().join(file).exists());
 }
 
+/// What Hide does for each agent, from the matrix kept beside the
+/// declarations and written apart from them.
 #[test]
-fn claude_code_and_codex_do_everything_pi_omp_and_antigravity_collaborate_and_grok_is_partial() {
-    use crate::agents::Feature::{self, *};
-    // The expected rows come from the PRDs and the hook research, not from
-    // the table: what Hide does for each agent in this build (D-10, B18;
-    // grok-grok-hooks: Grok gets the opener guard and the subagent count from
-    // its official hooks (they never fire for a Task subagent, issue 911),
-    // takes no letters and stays Basic, and discards a session-start hook's
-    // output). The session-reader common contract B1/B6 enables starts for
-    // the agents besides Claude Code and Codex without enabling their future
-    // reader/sleep/fork features. The complete Pi and OMP slices add native
-    // title and exact sleep/fork beside the accepted extension's
-    // collaboration features (reader B1/B2/B3/B14, D13); the Grok slice adds
-    // the same to its hook features and Grok stays Basic.
-    // pi-omp-extension D-08, D-09, D-10: Pi and omp take letters and Memory
-    // and are refused a launch through Hide's extension; only omp runs
-    // subagents. Their session readers add sleep, fork and titles. They and
-    // agy (with-hide/hide#2580) are rung at rest, once the screen read shows
-    // their empty prompt.
-    let rung = [
-        Skill, Guidance, Letters, Bell, Memory, Sleep, Fork, Start, Titles,
-    ];
-    let expected: [(&str, &[Feature], bool); 6] = [
-        ("claude-code", &Feature::ALL, false),
-        ("codex", &Feature::ALL, false),
-        ("grok", &[Skill, Bell, Sleep, Fork, Start, Titles], true),
-        ("pi", &rung, false),
-        ("omp", &rung, false),
-        ("antigravity", &rung, false),
-    ];
+fn every_offered_agent_does_what_the_support_matrix_says_and_grok_alone_is_partial() {
+    use crate::agents::Feature;
+    #[derive(serde::Deserialize)]
+    struct Sample {
+        id: String,
+        features: Vec<Feature>,
+    }
+    let samples: Vec<Sample> = serde_json::from_str(include_str!(
+        "../../../hide-agent-adapter/tests/fixtures/support.json"
+    ))
+    .unwrap();
+    // One Hide does not start yet is not offered.
+    let offered: Vec<_> = samples
+        .iter()
+        .filter(|sample| sample.features.contains(&Feature::Start))
+        .collect();
     assert_eq!(
         ADAPTERS.iter().map(|row| row.id).collect::<Vec<_>>(),
-        expected.map(|(id, _, _)| id)
+        offered
+            .iter()
+            .map(|sample| sample.id.as_str())
+            .collect::<Vec<_>>()
     );
-    for (id, supported, partial) in expected {
-        let row = crate::agents::adapter(id).unwrap();
+    for (row, sample) in ADAPTERS.iter().zip(offered) {
         for feature in Feature::ALL {
             assert_eq!(
                 row.supports(feature),
-                supported.contains(&feature),
-                "{id}: {feature:?}"
+                sample.features.contains(&feature),
+                "{}: {feature:?}",
+                row.id
             );
         }
-        assert_eq!(row.partial(), partial, "{id}");
+        // Grok's hook takes no letters into a prompt and discards what a
+        // session start prints.
+        assert_eq!(row.partial(), row.id == "grok", "{}", row.id);
     }
 }
 
