@@ -2246,7 +2246,7 @@ pub(super) mod tests {
         engine.wait_restored(Duration::from_secs(10)).unwrap();
 
         let (changed_tx, changed_rx) = std::sync::mpsc::channel::<()>();
-        *engine.shared.wake.lock().unwrap() = Some(Arc::new(move || {
+        *engine.shared.wake.lock().unwrap() = Some(Arc::new(move |_| {
             let _ = changed_tx.send(());
         }));
 
@@ -2476,7 +2476,7 @@ pub(super) mod tests {
         .unwrap();
         let changed = Arc::new((Mutex::new(0usize), Condvar::new()));
         let signal = Arc::clone(&changed);
-        engine_unread.changes(Arc::new(move || {
+        engine_unread.changes(Arc::new(move |_| {
             let mut count = signal.0.lock().unwrap();
             *count += 1;
             signal.1.notify_all();
@@ -2530,7 +2530,7 @@ pub(super) mod tests {
         let engine = OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place).unwrap();
         let changed = Arc::new((Mutex::new(0usize), Condvar::new()));
         let signal = Arc::clone(&changed);
-        engine.changes(Arc::new(move || {
+        engine.changes(Arc::new(move |_| {
             let mut count = signal.0.lock().unwrap();
             *count += 1;
             signal.1.notify_all();

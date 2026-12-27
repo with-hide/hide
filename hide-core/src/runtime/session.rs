@@ -7056,14 +7056,14 @@ impl Runtime {
 
     /// `request_republish` for a pane or a tab just drawn ahead of the engine,
     /// or taken back: the operator is looking at it, so it does not wait for
-    /// the room publishes leave between them (`RepublishWaker::wake_drawn`).
+    /// the room publishes leave between them (`RepublishWaker::wake_now`).
     pub(super) fn request_drawn_republish(&mut self) {
         #[cfg(test)]
         {
             self.republish_requested = true;
         }
         if let Some(waker) = &self.republish_waker {
-            waker.wake_drawn();
+            waker.wake_now();
         }
     }
 

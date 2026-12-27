@@ -344,7 +344,7 @@ impl OwnEngine<'_> {
             );
             topology.bind(&reserved.workspace, bound)?;
         }
-        self.changed();
+        self.pane_made();
         Ok((reserved.workspace, reserved.tab, reserved.pane))
     }
 }
