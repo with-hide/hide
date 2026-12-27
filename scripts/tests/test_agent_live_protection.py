@@ -8,6 +8,7 @@ import json
 from contextlib import contextmanager
 import contextlib
 import ctypes
+from dataclasses import replace
 import errno
 import io
 import os
@@ -25,9 +26,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_live_check.process_table import (BsdInfo, Process, ProcessState, ProcessTable, ShortBsdInfo, descendants, group_state,
-                                           marked_descendants, owned_group_member_state, procargs_owned, require_complete, retain_owned, snapshot,
-                                           validate_linux_procfs)
+from agent_live_check.process_table import (KERN_PROC_PGRP, KERN_PROC_PID, Process, ProcessTable, descendants,
+                                           marked_descendants, procargs_owned, snapshot, validate_linux_procfs)
 from agent_live_check.processes import (Limits, OwnedProcesses, ProcessError, ProcessSafetyError, RssSamples, guard,
                                        control_plane, largest, linux_children_remain, owner_registry, reap_adopted,
                                        signal_reserved_group)
@@ -699,71 +699,47 @@ class ProcessProtection(unittest.TestCase):
 
     def test_failed_rss_read_distinguishes_exit_from_live_measurement_failure(self):
         # The sampler retains unknown live RSS for the bounded miss policy;
-        # identity failure remains strict. Inject only libproc's read boundary.
+        # identity failure remains strict. Inject only the kernel's answers.
         import errno
-        for outcome in ("gone", "zombie", "replacement_owned", "replacement_outside",
-                        "replacement_host", "live", "unreadable", "uid_changed"):
-            with self.subTest(outcome=outcome):
-                library = Mock()
-                pid = os.getpid() if outcome == "replacement_host" else 24680
-                bsd_reads = 0
+        pid = 24680
+        first = Process(pid, 2, pid, 100_000_002, -1, False, os.getuid())
+        for outcome in ("gone", "zombie", "replacement_owned", "replacement_outside", "replacement_host", "live",
+                        "other_user", "unavailable"):
+            later = {"gone": None, "live": first, "zombie": replace(first, zombie=True),
+                     "replacement_owned": replace(first, birth=101_000_002),
+                     "replacement_outside": replace(first, birth=101_000_002, group=pid + 1),
+                     "replacement_host": replace(first, birth=101_000_002, group=pid + 1),
+                     "other_user": replace(first, uid=first.uid + 1), "unavailable": None}[outcome]
 
-                def list_group(group, pids, size):
-                    pids[0] = pid
-                    return 1
+            def listed(selector, argument=0):
+                if selector != KERN_PROC_PID:
+                    own = Process(os.getpid(), 1, 1, 1, -1, True, os.getuid())
+                    return {pid: first} if selector == KERN_PROC_PGRP else {pid: first, own.pid: own}
+                if outcome == "unavailable":
+                    raise RuntimeError("process_table_unavailable_or_over_budget")
+                return {} if later is None else {pid: later}
 
-                def read_process(subject, flavor, argument, pointer, size):
-                    nonlocal bsd_reads
-                    if flavor == 4:
-                        ctypes.set_errno(errno.ESRCH)
-                        return 0
-                    if flavor == 13:
-                        # The refused refresh asks who runs it now: still us.
-                        short = ctypes.cast(pointer, ctypes.POINTER(ShortBsdInfo)).contents
-                        short.uid, short.ruid, short.pgid = os.getuid(), os.getuid(), pid
-                        return ctypes.sizeof(ShortBsdInfo)
-                    self.assertEqual(flavor, 3)
-                    bsd_reads += 1
-                    if bsd_reads > 1 and outcome in ("gone", "unreadable"):
-                        ctypes.set_errno(errno.ESRCH if outcome == "gone" else errno.EPERM)
-                        return 0
-                    info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
-                    info.pid, info.ppid, info.pgid, info.uid = pid, 2, pid, os.getuid()
-                    info.sec, info.usec, info.flags = 100, 2, 0x10
-                    info.status = 5 if bsd_reads > 1 and outcome == "zombie" else 1
-                    if bsd_reads > 1 and outcome.startswith("replacement_"):
-                        info.sec = 101
-                        if outcome != "replacement_owned":
-                            info.pgid = pid + 1
-                    if bsd_reads > 1 and outcome == "uid_changed":
-                        info.uid += 1
-                    return ctypes.sizeof(BsdInfo)
-
-                library.proc_listpgrppids.side_effect = list_group
-                library.proc_listallpids.side_effect = lambda pids, size: list_group(None, pids, size)
-                library.proc_pidinfo.side_effect = read_process
-                with patch("agent_live_check.process_table.sys.platform", "darwin"), \
-                        patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
-                    table = snapshot(None if outcome == "replacement_host" else pid)
-                self.assertEqual(bsd_reads, 2)
-                self.assertEqual(library.proc_pidinfo.call_count, 4 if outcome == "unreadable" else 3)
+            library = Mock()
+            library.proc_pidinfo.return_value = 0
+            with self.subTest(outcome=outcome), \
+                    patch("agent_live_check.process_table.sys.platform", "darwin"), \
+                    patch("agent_live_check.process_table.darwin_processes", side_effect=listed), \
+                    patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
+                group = None if outcome == "replacement_host" else pid
+                if outcome == "unavailable":
+                    with self.assertRaisesRegex(RuntimeError, "process_table_unavailable"):
+                        snapshot(group)
+                    continue
+                table = snapshot(group)
+                self.assertEqual(library.proc_pidinfo.call_count, 1)
                 if outcome in ("gone", "replacement_outside"):
                     self.assertNotIn(pid, table)
                     self.assertEqual(table.vanished, [pid])
-                    require_complete(table)
-                elif outcome in ("unreadable", "uid_changed"):
-                    with self.assertRaisesRegex(RuntimeError, "subjects_unavailable"):
-                        require_complete(table)
                 else:
-                    self.assertEqual(table[pid].rss, -1)
-                    self.assertEqual(table[pid].zombie, outcome == "zombie")
-                    replaced = outcome.startswith("replacement_")
-                    self.assertEqual(table[pid].birth, 101_000_002 if replaced else 100_000_002)
+                    self.assertEqual(table[pid], later)
                     self.assertEqual(table.vanished, [])
-                    if replaced:
-                        self.assertEqual(table[pid].group, pid if outcome == "replacement_owned" else pid + 1)
-                        old = Process(pid, 2, pid, 100_000_002, 0, False, os.getuid())
-                        self.assertNotIn(pid, descendants(table, pid + 100, known={pid: old}))
+                    if outcome.startswith("replacement_"):
+                        self.assertNotIn(pid, descendants(table, pid + 100, known={pid: first}))
 
     def test_a_memory_cap_ends_the_process_holding_the_most_and_the_child_only_for_its_own(self):
         # The journey's daemon starts each agent in a session of its own, as
@@ -804,254 +780,6 @@ class ProcessProtection(unittest.TestCase):
             with self.assertRaisesRegex(ProcessError, r'owned_processes_over_budget:\{"descendants":'):
                 owner.run([sys.executable, "-c", program], env=dict(os.environ), check=False, seconds=10)
 
-    def test_a_child_that_execs_a_set_user_id_program_mid_read_is_foreign(self):
-        # A host-wide sample reads a same-UID child, which then execs a
-        # set-user-ID program such as ps before its memory is read: the
-        # refreshed read is refused like any foreign process's. Inject only
-        # libproc's read boundary.
-        import errno
-        own, child = os.getpid(), 24680
-        for owner, expected in ((0, "foreign"), (os.getuid(), "unavailable")):
-            with self.subTest(owner=owner):
-                library = Mock()
-                child_reads = 0
-
-                def list_all(pids, size):
-                    pids[0], pids[1] = own, child
-                    return 2
-
-                def read_process(subject, flavor, argument, pointer, size):
-                    nonlocal child_reads
-                    if flavor == 13:
-                        short = ctypes.cast(pointer, ctypes.POINTER(ShortBsdInfo)).contents
-                        short.pid, short.uid = subject, owner
-                        return ctypes.sizeof(ShortBsdInfo)
-                    if subject == child:
-                        child_reads += 1
-                        if child_reads > 1:
-                            ctypes.set_errno(errno.EPERM)
-                            return 0
-                    if flavor == 4:
-                        return size
-                    info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
-                    info.pid, info.ppid, info.pgid, info.uid = subject, 1, subject, os.getuid()
-                    info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 1
-                    return ctypes.sizeof(BsdInfo)
-
-                library.proc_listallpids.side_effect = list_all
-                library.proc_pidinfo.side_effect = read_process
-                with patch("agent_live_check.process_table.sys.platform", "darwin"), \
-                        patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
-                    table = snapshot()
-                self.assertIn(own, table)
-                self.assertNotIn(child, table)
-                if expected == "foreign":
-                    self.assertEqual(table.foreign_uid_pids, {child})
-                    require_complete(table)
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "subjects_unavailable"):
-                        require_complete(table)
-
-    def test_a_group_member_running_a_set_user_id_program_is_not_a_missing_subject(self):
-        # Claude Code runs ps in its own group: the guardian's group sample
-        # cannot read it fully, yet it is the group's own member with our
-        # real UID. Anything else unreadable in the group stays a failure.
-        import errno
-        group, member = 24680, 24681
-        for name, ruid, pgid, expected in (("set-user-ID member", os.getuid(), group, "excluded"),
-                                           ("another user's process", os.getuid() + 1, group, "unavailable"),
-                                           ("another group", os.getuid(), group + 7, "unavailable")):
-            with self.subTest(name):
-                library = Mock()
-
-                def list_group(asked, pids, size):
-                    pids[0], pids[1] = group, member
-                    return 2
-
-                def read_process(subject, flavor, argument, pointer, size):
-                    if flavor == 13:
-                        short = ctypes.cast(pointer, ctypes.POINTER(ShortBsdInfo)).contents
-                        short.pid, short.uid, short.ruid, short.pgid = subject, 0, ruid, pgid
-                        return ctypes.sizeof(ShortBsdInfo)
-                    if subject == member:
-                        ctypes.set_errno(errno.EPERM)
-                        return 0
-                    if flavor == 4:
-                        return size
-                    info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
-                    info.pid, info.ppid, info.pgid, info.uid = subject, 1, group, os.getuid()
-                    info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 1
-                    return ctypes.sizeof(BsdInfo)
-
-                library.proc_listpgrppids.side_effect = list_group
-                library.proc_pidinfo.side_effect = read_process
-                with patch("agent_live_check.process_table.sys.platform", "darwin"), \
-                        patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
-                    table = snapshot(group)
-                self.assertEqual(list(table), [group])
-                if expected == "excluded":
-                    self.assertEqual(table.foreign_uid_pids, {member})
-                    self.assertEqual(table.unmeasured, {member})
-                    require_complete(table)
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "subjects_unavailable"):
-                        require_complete(table)
-
-    def test_a_set_user_id_member_keeps_its_group_signalled_after_the_root_ends(self):
-        # The root is a zombie awaiting its reap and the only other member
-        # runs a set-user-ID program, so the sample measures no live member.
-        # That member is still ours: the group's end has to reach it.
-        import errno
-        group, member = 24680, 24681
-        for member_status, signalled in ((1, True), (5, False)):
-            with self.subTest(member="zombie" if member_status == 5 else "running"):
-                library = Mock()
-
-                def list_group(asked, pids, size):
-                    pids[0], pids[1] = group, member
-                    return 2
-
-                def read_process(subject, flavor, argument, pointer, size):
-                    if flavor == 13:
-                        short = ctypes.cast(pointer, ctypes.POINTER(ShortBsdInfo)).contents
-                        short.pid, short.uid, short.ruid, short.pgid = subject, 0, os.getuid(), group
-                        short.status = member_status
-                        return ctypes.sizeof(ShortBsdInfo)
-                    if subject == member:
-                        ctypes.set_errno(errno.EPERM)
-                        return 0
-                    if flavor == 4:
-                        return size
-                    info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
-                    info.pid, info.ppid, info.pgid, info.uid = subject, 1, group, os.getuid()
-                    info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 5
-                    return ctypes.sizeof(BsdInfo)
-
-                library.proc_listpgrppids.side_effect = list_group
-                library.proc_pidinfo.side_effect = read_process
-                sent = []
-                with patch("agent_live_check.process_table.sys.platform", "darwin"), \
-                        patch("agent_live_check.process_table.ctypes.CDLL", return_value=library), \
-                        patch("agent_live_check.processes.os.killpg",
-                              side_effect=lambda pgid, signum: sent.append((pgid, signum))):
-                    self.assertEqual(group_state(snapshot(group)),
-                                     ProcessState.LIVE if signalled else ProcessState.ZOMBIE)
-                    signal_reserved_group(group, signal.SIGKILL)
-                self.assertEqual(sent, [(group, signal.SIGKILL)] if signalled else [])
-
-    def test_an_observed_member_or_leader_that_changes_uid_stays_owned_by_its_group(self):
-        # Script libproc's owner transition between samples, with no sleep or
-        # privilege change on the host. A retained birth must not turn this
-        # normal exec into an identity failure or an individual PID signal.
-        own, group = os.getpid(), 24680
-        for member, status in ((24681, 1), (24681, 5), (group, 1), (group, 5)):
-            with self.subTest(member=member, status=status):
-                library = Mock()
-                changed = False
-
-                def list_all(pids, size):
-                    pids[0], pids[1], pids[2] = own, group, member
-                    return 3
-
-                def list_group(asked, pids, size):
-                    pids[0], pids[1] = group, member
-                    return 2
-
-                def read_process(subject, flavor, argument, pointer, size):
-                    if flavor == 13:
-                        short = ctypes.cast(pointer, ctypes.POINTER(ShortBsdInfo)).contents
-                        short.pid, short.uid, short.ruid, short.pgid = subject, 0, os.getuid(), group
-                        short.status = status
-                        return size
-                    if changed and subject == member:
-                        ctypes.set_errno(errno.EPERM)
-                        return 0
-                    if flavor == 4:
-                        return size
-                    info = ctypes.cast(pointer, ctypes.POINTER(BsdInfo)).contents
-                    info.pid, info.ppid, info.pgid, info.uid = subject, group, group, os.getuid()
-                    info.sec, info.usec, info.flags, info.status = 100, 2, 0x10, 1
-                    return size
-
-                library.proc_listallpids.side_effect = list_all
-                library.proc_listpgrppids.side_effect = list_group
-                library.proc_pidinfo.side_effect = read_process
-                with patch("agent_live_check.process_table.sys.platform", "darwin"), \
-                        patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
-                    observed = snapshot(group)
-                    self.assertIn(member, observed)
-                    # Exec lands after the group sample and before the host
-                    # sample, the ordering the old retained-birth check lost.
-                    current = snapshot(group)
-                    changed = True
-                    host = snapshot()
-                    retained = retain_owned(current, host, observed, group)
-                    # Once the leader is reaped there is no reserved group
-                    # authority with which to adopt an unreadable PID.
-                    with self.assertRaisesRegex(RuntimeError, "owned_process_identity_unavailable"):
-                        retain_owned(ProcessTable(), host, observed, None)
-                    self.assertNotIn(member, retained)
-                    self.assertNotIn(member, current)
-                    self.assertEqual(current.unmeasured, {member} if status == 1 else set())
-                    # The leader and any child use the same membership rule,
-                    # including the transition to an unreaped zombie.
-                    expected = ProcessState.LIVE if status == 1 else ProcessState.ZOMBIE
-                    self.assertEqual(owned_group_member_state(current, member, group), expected)
-                    self.assertEqual(owned_group_member_state(snapshot(group), member, group), expected)
-
-    @unittest.skipUnless(sys.platform == "darwin", "Darwin effective-UID read boundary")
-    def test_an_unmeasured_leader_finishes_without_a_guardian_failure(self):
-        with tempfile.TemporaryDirectory() as name:
-            ready, receipt = Path(name) / "ready", Path(name) / "receipt.json"
-            child_program = ("import signal,sys,time; from pathlib import Path; "
-                             "signal.signal(signal.SIGTERM,lambda *args: sys.exit(0)); "
-                             f"Path({str(ready)!r}).touch(); time.sleep(30)")
-            program = f"""
-import os, subprocess, sys, time
-from pathlib import Path
-from agent_live_check import processes as p, process_table as pt
-original_spawn, original_snapshot, original_wait = subprocess.Popen, p.snapshot, p.ExitWatch.wait
-child, changed = None, False
-def started(*args, **kwargs):
-    global child
-    child = original_spawn(*args, **kwargs)
-    end = time.monotonic() + 10
-    while not Path({str(ready)!r}).exists():
-        if time.monotonic() >= end: raise RuntimeError('fixture_never_ready')
-        time.sleep(.01)
-    return child
-def sampled(group=None):
-    global changed
-    table = original_snapshot(group)
-    if child and child.pid in table:
-        if changed:
-            process = table.pop(child.pid)
-            table.foreign_uid_pids.add(child.pid)
-            if group is not None and not process.zombie:
-                table.unmeasured.add(child.pid)
-        elif group is not None:
-            changed = True
-    return table
-def finish_after_observation(self, seconds, cancelled):
-    child.terminate()
-    return original_wait(self, seconds, cancelled)
-subprocess.Popen = started
-p.snapshot = pt.snapshot = sampled
-p.ExitWatch.wait = finish_after_observation
-reader, writer = os.pipe()
-try:
-    code = p.guard(reader, [sys.executable, '-c', {child_program!r}], {str(receipt)!r},
-                   os.environ['HIDE_LIVE_CHECK_OWNER'].split(':')[0], time.monotonic() + 20)
-finally:
-    os.close(writer)
-raise SystemExit(code)
-"""
-            with OwnedProcesses() as owner:
-                code, _, error = owner.run([sys.executable, "-c", program],
-                    env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}, check=False)
-            self.assertEqual(code, 0, error)
-            self.assertTrue(json.loads(receipt.read_text())["confirmed"])
-
     def test_unavailable_controller_ancestry_refuses_prelaunch_exclusion(self):
         table = ProcessTable()
         table[100] = Process(100, 200, 100, 10, 0, False, os.getuid())
@@ -1064,8 +792,6 @@ raise SystemExit(code)
         del table[1]
         with self.assertRaisesRegex(ProcessError, "control_plane_ancestry_unavailable"):
             control_plane(table, 100)
-        table.foreign_uid_pids.add(1)
-        self.assertEqual(control_plane(table, 100), {100: 10, 200: 20})
 
     def test_missing_or_unconfirmed_receipt_cannot_confirm_cleanup(self):
         for missing in (True, False):
@@ -1152,35 +878,24 @@ else:raise RuntimeError("group_survived_reap")
             code, output, error = owner.run([sys.executable, "-c", program], env=env, seconds=10, check=False)
         self.assertEqual((code, output.strip()), (0, "group_absent_after_reap"), error)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Darwin libproc boundary")
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin process table boundary")
     def test_permission_refusal_requires_complete_terminal_group(self):
         # The kernel boundary may change after killpg. Live or unreadable
         # membership cannot turn EPERM into a completed signal obligation.
         for outcome in ("live", "unavailable", "zombie", "empty"):
             with self.subTest(outcome=outcome):
-                library = Mock()
-                group_reads = 0
-                def list_group(group, pids, size):
-                    nonlocal group_reads
-                    group_reads += 1
-                    if group_reads > 1 and outcome == "empty":
-                        return 0
-                    pids[0] = 123
-                    return 1
-                def read_info(pid, flavor, arg, buffer, size):
-                    if group_reads > 1 and outcome == "unavailable":
-                        ctypes.set_errno(errno.EPERM)
-                        return 0
-                    if flavor == 3:
-                        value = ctypes.cast(buffer, ctypes.POINTER(BsdInfo)).contents
-                        value.pid, value.pgid, value.uid = 123, 123, os.getuid()
-                        value.sec, value.status = 10, 5 if group_reads > 1 and outcome == "zombie" else 1
-                    return size
-                library.proc_listpgrppids.side_effect = list_group
-                library.proc_pidinfo.side_effect = read_info
+                reads = 0
+                def listed(selector, group):
+                    nonlocal reads
+                    reads += 1
+                    if reads > 1 and outcome == "unavailable":
+                        raise RuntimeError("process_table_unavailable_or_over_budget")
+                    if reads > 1 and outcome == "empty":
+                        return {}
+                    return {123: Process(123, 2, 123, 10_000_000, -1, reads > 1 and outcome == "zombie", os.getuid() + 1)}
                 output = io.StringIO()
                 with patch.object(os, "killpg", side_effect=PermissionError(errno.EPERM, "denied")), \
-                        patch("agent_live_check.process_table.ctypes.CDLL", return_value=library), \
+                        patch("agent_live_check.process_table.darwin_processes", side_effect=listed), \
                         patch.object(sys, "stderr", output):
                     if outcome in ("live", "unavailable"):
                         with self.assertRaisesRegex(ProcessError, '"errno":1'):
@@ -1308,13 +1023,8 @@ else:raise RuntimeError("group_survived_reap")
                 size._obj.value = len(data)
                 return 0
             library.sysctl.side_effect = query
-            def read_info(pid, flavor, unused, buffer, size):
-                info = buffer._obj
-                info.sec, info.usec, info.uid = 0, 10, os.getuid()
-                info.flags = 0x10 if width == 8 else 0
-                return size
-            library.proc_pidinfo.side_effect = read_info
             with self.subTest(pointer_width=width), \
+                    patch("agent_live_check.process_table.darwin_processes", side_effect=lambda selector, pid: {111: orphan}), \
                     patch.object(sys, "platform", "darwin"), \
                     patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
                 self.assertEqual(marked_descendants({111: orphan}, "fixture-run", 1), {111: orphan})
@@ -1339,13 +1049,10 @@ else:raise RuntimeError("group_survived_reap")
             ctypes.memmove(buffer, data, len(data))
             size._obj.value = len(data)
             return 0
-        def changed_width(pid, flavor, unused, buffer, size):
-            info = buffer._obj
-            info.sec, info.usec, info.uid, info.flags = 0, 10, os.getuid(), 0x10
-            return size
-        library.sysctl.side_effect, library.proc_pidinfo.side_effect = query, changed_width
+        library.sysctl.side_effect = query
         unknown = []
         with patch.object(sys, "platform", "darwin"), \
+                patch("agent_live_check.process_table.darwin_processes", side_effect=lambda selector, pid: {111: replace(orphan, pointer_width=8)}), \
                 patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
             self.assertEqual(marked_descendants(table, "fixture-run", 1, unknown=unknown.append), {})
         # Letter 2787: an exec width change rejects stale argv interpretation,
@@ -1375,14 +1082,10 @@ else:raise RuntimeError("group_survived_reap")
             size._obj.value = len(data)
             return 0
 
-        def read_info(pid, flavor, unused, buffer, size):
-            info = buffer._obj
-            info.sec, info.usec, info.uid, info.flags = 0, 10, os.getuid(), 0x10
-            return size
-
-        library.sysctl.side_effect, library.proc_pidinfo.side_effect = query, read_info
+        library.sysctl.side_effect = query
         unknown = []
         with patch.object(sys, "platform", "darwin"), \
+                patch("agent_live_check.process_table.darwin_processes", side_effect=lambda selector, pid: {pid: subjects[pid]}), \
                 patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
             actual = marked_descendants(subjects, "fixture-run", 1, unknown=unknown.append)
         self.assertEqual(actual, {111: subjects[111], 113: subjects[113]})
@@ -1421,14 +1124,10 @@ else:raise RuntimeError("group_survived_reap")
                 ctypes.memmove(buffer, data, len(data))
                 size._obj.value = len(data)
                 return 0
-            def replacement(pid, flavor, unused, buffer, size):
-                info = buffer._obj
-                info.sec, info.usec, info.uid = 0, 11, os.getuid()
-                return size
             library.sysctl.side_effect = query
-            library.proc_pidinfo.side_effect = replacement
             with self.subTest(environment=environment), \
                     patch.object(sys, "platform", "darwin"), \
+                    patch("agent_live_check.process_table.darwin_processes", side_effect=lambda selector, pid: {111: replace(orphan, birth=11)}), \
                     patch("agent_live_check.process_table.ctypes.CDLL", return_value=library):
                 self.assertEqual(marked_descendants(table, "fixture-run", 1), {})
             self.assertEqual(table.vanished, [111])

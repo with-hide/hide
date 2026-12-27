@@ -19,6 +19,7 @@ The core alone decides what is on it and in what order (`desk_threads.bots[].che
 | An automation stopped for a person | `다시 켜기` |
 
 They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, the question's first line alone, two on the phone, which a press opens in its place.
+The question that takes an answered one's place, a mission's card too, takes no press for half a second, so the second press of a double tap does not answer it unread (`DOUBLE_TAP_MS`).
 A reply Hide AI read as a question is a guess, so it leaves once the operator read that reply in its thread, which keeps it over its own box: guesses had stood here for up to 19 days, all of them read (operator, 2026-12-24).
 Only the thread opened, or read by `읽음으로 표시` or the bot's `모두 읽음으로 표시`, is that read, never its bot telling the result in the main conversation (`ThreadLine::operator_read`, `bot_told`), and `안 읽음으로 표시` stands it here again.
 A bot writes the request alone on that line; an open card keeps its lines.

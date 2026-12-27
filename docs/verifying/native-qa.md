@@ -117,9 +117,11 @@ It learns that child's exit from the kernel (kqueue `NOTE_EXIT` on macOS, a pidf
 No group signal is sent after that child is reaped.
 If a group signal is denied with EPERM, a fresh complete group snapshot may confirm that only zombies or no members remain; this ends that signal obligation, while reaping and final absence checks remain required.
 A live member or unavailable group metadata retains the signal failure, and bounded diagnostics record the original errno and refresh result.
-Process queries classify the expected birth as live, vanished (ESRCH or a replacement birth), or zombie; denied identity and same-birth UID inconsistency remain failures.
+On macOS the guardian reads whose a process is, its group and its birth from the kernel's process table (`sysctl` `KERN_PROC`), which answers for every user's process, and asks `proc_pidinfo`, which refuses another user's, only for memory.
+A pid is one of ours still, by its birth: live, live as another user (it became a set-user-ID program such as `ps`, which keeps its birth) or a zombie; or it is not: gone, or somebody else's with another birth.
+Ours is kept and signalled whichever user it runs as, and a refused signal to one still running is a failure; somebody else's is dropped and never signalled; only a table that cannot say leaves a pid unknown, which stays a failure.
 Group enrollment takes membership and birth from the same kernel record, so a PID reused outside the reserved group cannot inherit its ownership.
-Individual signals recheck the proven birth and UID, and refresh once after permission refusal; only a positively terminal identity ends that signal obligation.
+Individual signals recheck the proven birth, and refresh once after permission refusal; only a positively terminal identity ends that signal obligation.
 A changed argument pointer width makes a stale token read unknown without ending established birth ownership.
 A zombie prior guardian has ended supervision; an unavailable prior guardian grants no authority to adopt its marked helper.
 A final group probe denied for a zombie-only group continues bounded absence polling, because zombies remain present until reaped.
@@ -128,10 +130,10 @@ Per-scene integration observation and workspace close are attempted independentl
 Group metadata and RSS enforce the process and memory caps; a partial host-wide resource summary never proves cleanup.
 Past the memory cap the guardian ends the one process holding the most, after a fresh birth check, and goes on guarding when that process is not the child itself, such as an agent the journey's daemon started in a pane (`processes.over_memory_cap`); it writes `guardian_ended:` and the cap's reason, naming the process it ended, to the child's stderr, which is no failure of the guardian.
 When the child holds the most itself, or the process it ended is still there four seconds later, it ends the whole tree as before: an agent's memory ends that agent's process, not the daemon the next agents are measured on, and the daemon's own memory still ends the run.
-If Darwin's RSS read fails, one fresh BSD identity read distinguishes a vanished or replaced subject, a zombie and a still-live unreadable process.
+If Darwin's RSS read fails, one fresh look at the process table distinguishes a vanished or replaced subject, a zombie and a still-live unreadable process.
 An observed replacement in the owned group retains unknown RSS; a host-wide replacement requires its own ownership proof, and a replacement outside the sampled group never inherits the old identity's ownership.
 RSS measures resource use independently of ownership; a missing sample never removes a live identity from process counts, signalling or cleanup.
-Vanished subjects and zombies need no RSS sample.
+Vanished subjects and zombies need no RSS sample, and one that runs as another user, whose memory macOS tells nobody else, leaves the sum marked incomplete without a missed sample.
 A still-live unreadable PID and birth counts as a missed sample and is measured again on the existing next polling cycle.
 Three consecutive missed samples of that same live identity fail; a successful read, disappearance, zombie or replacement birth resets its streak.
 Available samples still enforce the unchanged RSS cap immediately, and an incomplete sum is explicitly marked as such in the resource summary.

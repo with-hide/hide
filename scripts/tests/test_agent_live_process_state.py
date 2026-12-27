@@ -1,23 +1,37 @@
 """Letter 2787/B8: terminal races end signals, never the absence obligation.
 
-Only kernel/filesystem boundaries are substituted. No helper is launched.
+`ProcessStateContract` substitutes only kernel and filesystem boundaries and
+launches no helper. `AnotherUsersProcess` asks the real kernel about a process
+of ours that turns another user's under the guardian, and about a pid another
+user's process holds; the fake model lane runs this file on macOS too
+(agent-journey.yml).
 """
 
+import contextlib
 import ctypes
 from dataclasses import replace
 import errno
+import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_live_check.process_table import BsdInfo, Process, ProcessState, ProcessTable, identity_state, snapshot
-from agent_live_check.processes import ProcessError, group_exists, signal_identity, signal_reserved_group
+from agent_live_check.process_table import Process, ProcessState, ProcessTable, identity_state, retain_owned, snapshot
+from agent_live_check.processes import OwnedProcesses, ProcessError, RssSamples, group_exists, signal_identity, signal_reserved_group
+import holder_owned
+
+
+def kernel(answer):
+    """The Darwin process table, answered by `answer(selector, argument)`."""
+    return patch("agent_live_check.process_table.darwin_processes", side_effect=answer)
 
 
 class ProcessStateContract(unittest.TestCase):
@@ -27,131 +41,81 @@ class ProcessStateContract(unittest.TestCase):
                 ("live", subject, ProcessState.LIVE),
                 ("zombie", replace(subject, zombie=True), ProcessState.ZOMBIE),
                 ("gone", None, ProcessState.VANISHED),
-                ("replacement", replace(subject, birth=11, uid=subject.uid + 1), ProcessState.VANISHED)):
+                ("replacement", replace(subject, birth=11, uid=subject.uid + 1), ProcessState.REPLACED),
+                ("other user", replace(subject, uid=subject.uid + 1), ProcessState.OTHER_USER)):
             table = ProcessTable()
             if actual is not None:
                 table[123] = actual
             with self.subTest(name=name):
-                self.assertIs(identity_state(123, 10, uid=subject.uid, table=table), expected)
-        for name in ("unavailable", "foreign", "uid", "width"):
+                self.assertIs(identity_state(123, 10, table=table), expected)
+        for name in ("unavailable", "width"):
             table = ProcessTable()
             if name == "unavailable":
                 table.unavailable.append({"pid": 123, "errno": errno.EPERM})
-            elif name == "foreign":
-                table.foreign_uid_pids.add(123)
             else:
-                table[123] = replace(subject, uid=subject.uid + 1) if name == "uid" else replace(subject, pointer_width=4)
+                table[123] = replace(subject, pointer_width=4)
             with self.subTest(name=name), self.assertRaises(RuntimeError):
-                identity_state(123, 10, uid=subject.uid, pointer_width=8, table=table)
+                identity_state(123, 10, pointer_width=8, table=table)
         # An exec can change argv width without ending established birth proof.
-        self.assertIs(identity_state(123, 10, uid=subject.uid, table=table), ProcessState.LIVE)
+        self.assertIs(identity_state(123, 10, table=table), ProcessState.LIVE)
 
     def test_darwin_fresh_identity_and_denied_signal_share_terminal_states(self):
         subject = Process(123, 2, 123, 10, 0, False, os.getuid())
-        for outcome in ("live", "gone", "replacement", "zombie", "unavailable", "uid"):
-            library = Mock()
+        states = {"gone": ProcessState.VANISHED, "replacement": ProcessState.REPLACED, "zombie": ProcessState.ZOMBIE}
+        for outcome in ("live", *states, "unavailable", "other user"):
             reads = 0
-            def read_info(pid, flavor, unused, buffer, size):
+            def listed(selector, pid):
                 nonlocal reads
                 reads += 1
-                if reads > 1 and outcome in ("gone", "unavailable"):
-                    ctypes.set_errno(errno.ESRCH if outcome == "gone" else errno.EPERM)
-                    return 0
-                info = ctypes.cast(buffer, ctypes.POINTER(BsdInfo)).contents
-                info.uid, info.flags, info.usec, info.status = os.getuid(), 0x10, 10, 1
-                if reads > 1:
-                    info.usec += outcome == "replacement"
-                    info.uid += outcome == "uid"
-                    info.status = 5 if outcome == "zombie" else 1
-                return size
-            library.proc_pidinfo.side_effect = read_info
-            with self.subTest(outcome=outcome), patch.object(sys, "platform", "darwin"), \
-                    patch.object(ctypes, "CDLL", return_value=library), \
+                if reads == 1 or outcome == "live":
+                    return {123: subject}
+                if outcome == "unavailable":
+                    raise RuntimeError("process_table_unavailable_or_over_budget")
+                return {"gone": {}, "replacement": {123: replace(subject, birth=11)},
+                        "zombie": {123: replace(subject, zombie=True)},
+                        "other user": {123: replace(subject, uid=subject.uid + 1)}}[outcome]
+            with self.subTest(outcome=outcome), patch.object(sys, "platform", "darwin"), kernel(listed), \
                     patch.object(os, "kill", side_effect=PermissionError(errno.EPERM, "denied")):
-                if outcome in ("live", "unavailable", "uid"):
+                if outcome in states:
+                    self.assertIs(signal_identity(subject, signal.SIGTERM), states[outcome])
+                else:
                     with self.assertRaises((PermissionError, RuntimeError)):
                         signal_identity(subject, signal.SIGTERM)
-                else:
-                    expected = ProcessState.ZOMBIE if outcome == "zombie" else ProcessState.VANISHED
-                    self.assertIs(signal_identity(subject, signal.SIGTERM), expected)
 
     def test_darwin_terminal_identity_needs_no_signal(self):
-        for outcome in ("gone", "replacement", "zombie"):
-            library = Mock()
-            def read_info(pid, flavor, unused, buffer, size):
-                if outcome == "gone":
-                    ctypes.set_errno(errno.ESRCH)
-                    return 0
-                info = buffer._obj
-                info.uid, info.usec, info.status = os.getuid(), 11 if outcome == "replacement" else 10, 5
-                return size
-            library.proc_pidinfo.side_effect = read_info
-            with self.subTest(outcome=outcome), patch.object(sys, "platform", "darwin"), \
-                    patch.object(ctypes, "CDLL", return_value=library), \
+        subject = Process(123, 2, 123, 10, 0, False, os.getuid())
+        for table, expected in (({}, ProcessState.VANISHED), ({123: replace(subject, birth=11)}, ProcessState.REPLACED),
+                                ({123: replace(subject, zombie=True)}, ProcessState.ZOMBIE)):
+            with self.subTest(expected=expected), patch.object(sys, "platform", "darwin"), \
+                    kernel(lambda *_: table), \
                     patch.object(os, "kill", side_effect=AssertionError("terminal birth must not be signalled")):
-                state = signal_identity(Process(123, 2, 123, 10, 0, False, os.getuid()), signal.SIGKILL)
-                self.assertIs(state, ProcessState.ZOMBIE if outcome == "zombie" else ProcessState.VANISHED)
+                self.assertIs(signal_identity(subject, signal.SIGKILL), expected)
 
     def test_terminal_group_denial_keeps_presence_until_actual_disappearance(self):
         for outcome in ("zombie", "gone", "live", "unavailable"):
-            library = Mock()
-            def list_group(group, pids, size):
-                if outcome == "gone":
-                    ctypes.set_errno(errno.ESRCH)
-                    return 0
-                pids[0] = 123
-                return 1
-            def read_info(pid, flavor, unused, buffer, size):
+            def listed(selector, group):
                 if outcome == "unavailable":
-                    ctypes.set_errno(errno.EPERM)
-                    return 0
-                if flavor == 3:
-                    info = buffer._obj
-                    info.pid, info.pgid, info.uid, info.status = 123, 123, os.getuid(), 5 if outcome == "zombie" else 1
-                return size
-            library.proc_listpgrppids.side_effect = list_group
-            library.proc_pidinfo.side_effect = read_info
-            with self.subTest(outcome=outcome), patch.object(sys, "platform", "darwin"), \
-                    patch.object(ctypes, "CDLL", return_value=library), \
+                    raise RuntimeError("process_table_unavailable_or_over_budget")
+                return {} if outcome == "gone" else {
+                    123: Process(123, 2, 123, 10, -1, outcome == "zombie", os.getuid())}
+            with self.subTest(outcome=outcome), patch.object(sys, "platform", "darwin"), kernel(listed), \
+                    patch.object(ctypes, "CDLL", return_value=Mock()), \
                     patch.object(os, "killpg", side_effect=PermissionError(errno.EPERM, "denied")):
                 if outcome in ("live", "unavailable"):
                     with self.assertRaises((PermissionError, RuntimeError)):
                         group_exists(123)
                 else:
                     self.assertEqual(group_exists(123), outcome == "zombie")
-                    # No signal is needed for terminal members, including
-                    # an ESRCH group enumeration, but zombies stay present.
+                    # No signal is needed for terminal members or an empty
+                    # group, but zombies stay present.
                     with patch.object(os, "killpg", side_effect=AssertionError("terminal group must not be signalled")):
                         signal_reserved_group(123, signal.SIGKILL)
             with patch.object(os, "killpg", side_effect=ProcessLookupError(errno.ESRCH, "gone")):
                 self.assertFalse(group_exists(123))
 
-    def test_darwin_group_enrollment_uses_the_current_identity_record(self):
-        for group in (999, 123):
-            library = Mock()
-            def list_group(unused, pids, size):
-                pids[0] = 123
-                return 1
-            def read_info(pid, flavor, unused, buffer, size):
-                if flavor == 3:
-                    info = buffer._obj
-                    info.pid, info.pgid, info.uid, info.usec = 123, group, os.getuid(), 20
-                return size
-            library.proc_listpgrppids.side_effect = list_group
-            library.proc_pidinfo.side_effect = read_info
-            with self.subTest(group=group), patch.object(sys, "platform", "darwin"), \
-                    patch.object(ctypes, "CDLL", return_value=library):
-                table = snapshot(123)
-            self.assertEqual(list(table), [123] if group == 123 else [])
-            if table:
-                self.assertEqual((table[123].group, table[123].birth), (123, 20))
-
     def test_unavailable_group_metadata_does_not_abandon_its_reserved_signal(self):
         library = Mock()
-        def list_group(group, pids, size):
-            ctypes.set_errno(errno.EPERM)
-            return 0
-        library.proc_listpgrppids.side_effect = list_group
+        library.sysctl.return_value = -1
         sent = []
         with patch.object(sys, "platform", "darwin"), patch.object(ctypes, "CDLL", return_value=library), \
                 patch.object(os, "killpg", side_effect=lambda group, signum: sent.append((group, signum))):
@@ -189,6 +153,111 @@ class ProcessStateContract(unittest.TestCase):
                 self.assertEqual(list(table), [123] if group == 123 else [])
                 if table:
                     self.assertEqual((table[123].group, table[123].birth), (123, 20))
+
+
+# One of ours that turns another user's when it is told to: it becomes a
+# set-user-ID program that goes on, top on macOS and, on Linux, su waiting for
+# a password on a pipe nobody writes to.
+TURNS = """import os,sys
+sys.stdin.read(1)
+reader,writer=os.pipe()
+os.dup2(reader,0);os.set_inheritable(writer,True)
+for out in 1,2:os.dup2(os.open(os.devnull,os.O_WRONLY),out)
+os.execv(*(('/usr/bin/top',['top','-l','0','-s','1']) if sys.platform=='darwin' else ('/usr/bin/su',['su'])))
+"""
+
+
+@unittest.skipIf(os.name == "nt" or os.getuid() == 0, "another user's process needs a user who is not root")
+class AnotherUsersProcess(unittest.TestCase):
+    def test_the_same_birth_stays_ours_through_a_change_of_user_until_it_is_gone(self):
+        child = subprocess.Popen([sys.executable, "-c", TURNS], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            ours = snapshot()[child.pid]
+            self.assertIs(identity_state(child.pid, ours.birth), ProcessState.LIVE)
+            child.stdin.close()
+            end = time.monotonic() + 20
+            while identity_state(child.pid, ours.birth) is not ProcessState.OTHER_USER:
+                self.assertLess(time.monotonic(), end, "the fixture never changed its user")
+                time.sleep(0.01)
+            table = snapshot()
+            kept = retain_owned(table, {child.pid: ours})
+            self.assertEqual(kept, {child.pid: table[child.pid]})
+            self.assertEqual(holder_owned.started(child.pid), ours.birth)
+            samples = RssSamples()
+            for _ in range(4):
+                samples.measure(kept)
+            self.assertEqual(samples.missed, 0)
+            signal_identity(ours, signal.SIGKILL)
+            self.assertEqual(child.wait(timeout=10), -signal.SIGKILL)
+            self.assertIs(identity_state(child.pid, ours.birth), ProcessState.VANISHED)
+        finally:
+            child.kill()
+            child.wait(timeout=10)
+
+    def test_a_pid_another_users_process_holds_now_is_dropped_and_never_signalled(self):
+        ended = Process(1, os.getpid(), 1, 10, 0, False, os.getuid())
+        self.assertEqual(retain_owned(snapshot(), {1: ended}), {})
+        with patch.object(os, "kill", side_effect=AssertionError("somebody else's process was signalled")):
+            self.assertIs(signal_identity(ended, signal.SIGKILL), ProcessState.REPLACED)
+
+    def test_the_guardian_keeps_and_ends_a_process_that_changed_its_user(self):
+        # The command itself, or a helper of its own session found by its
+        # marker, changes its user once the guardian holds it. The command
+        # ends only after the guardian sampled it that way (run 52003499937).
+        for escaped in (False, True):
+            with self.subTest(escaped=escaped), tempfile.TemporaryDirectory(prefix="agent-user-") as name:
+                receipt, subject, go = (Path(name) / part for part in ("receipt.json", "subject", "go"))
+                os.mkfifo(go)
+                turns = (f"import os,sys; open({str(subject)!r}+'.new','w').write(str(os.getpid())); "
+                         f"os.rename({str(subject)!r}+'.new',{str(subject)!r}); "
+                         f"sys.stdin=open({str(go)!r})\n" + TURNS)
+                command = turns if not escaped else (
+                    f"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',{turns!r}],"
+                    "start_new_session=True); time.sleep(60)")
+                program = f"""
+import os, signal, sys, time
+from pathlib import Path
+from agent_live_check import processes as p
+sample, held, changed = p.snapshot, 0, 0
+def sampled(group=None):
+    global held, changed
+    table = sample(group)
+    if group is not None or not Path({str(subject)!r}).exists():
+        return table
+    pid = int(Path({str(subject)!r}).read_text())
+    if pid not in table or changed == 3:
+        return table
+    if table[pid].uid == os.getuid():
+        held += 1
+        if held == 2:  # The sample before this one was held to its end.
+            with open({str(go)!r}, 'w') as told: told.write('x')
+    else:
+        changed += 1
+        if changed == 3:
+            root = pid
+            while table[root].parent != os.getpid(): root = table[root].parent
+            os.kill(root, signal.SIGKILL)
+    return table
+p.snapshot = sampled
+reader, writer = os.pipe()
+p.guard(reader, [sys.executable, '-c', {command!r}], {str(receipt)!r},
+        os.environ['HIDE_LIVE_CHECK_OWNER'].split(':')[0], time.monotonic() + 12, time.monotonic() + 12)
+print(changed)
+"""
+                env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+                try:
+                    with OwnedProcesses() as owner:
+                        code, output, error = owner.run([sys.executable, "-c", program], env=env, check=False)
+                    self.assertNotIn("guardian_", error)
+                    self.assertEqual((code, output.split()[-1:]), (0, ["3"]), error)
+                    self.assertTrue(json.loads(receipt.read_text())["confirmed"])
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(int(subject.read_text()), 0)
+                finally:
+                    # A guardian that failed must not leave the fixture behind.
+                    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                        os.kill(int(subject.read_text()), signal.SIGKILL)
 
 
 if __name__ == "__main__":
