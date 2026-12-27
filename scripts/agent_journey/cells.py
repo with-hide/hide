@@ -515,12 +515,12 @@ def reply_verdict(read, session, token, after=0, owed=()):
 
 def canonical_prompt(text):
     # hide_agent_hooks::delivery::canonical_prompt: line breaks (CR, LF,
-    # U+2028, U+2029) and characters above U+FFFF removed, a tab read as
-    # four spaces. Trim Unicode White_Space. Python's default strip also
+    # U+2028, U+2029), characters above U+FFFF and U+FFFD, which Hermes on
+    # Windows records for each half of one, removed, a tab read as four spaces. Trim Unicode White_Space. Python's default strip also
     # removes the four C0 separators U+001C..U+001F, which remain part of
     # the prompt.
     return "".join("    " if char == "\t" else char for char in text
-                   if ord(char) <= 0xffff and char not in "\r\n\u2028\u2029").strip(
+                   if ord(char) <= 0xffff and char not in "\r\n\u2028\u2029\ufffd").strip(
         "\t\n\v\f\r \u0085\u00a0\u1680"
         "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
         "\u2028\u2029\u202f\u205f\u3000")
