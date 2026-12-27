@@ -82,9 +82,13 @@ class Case(unittest.TestCase):
 
     def rest(self, plugin):
         """What a plugin still tells Hide ends with its test, so none of it reaches the next one's record."""
+        with plugin.lock:
+            plugin.calls.clear()
         self.wait(
             "the end of the reports",
-            lambda: not plugin.running and not any(each.reporting for each in plugin.conversations.values()),
+            lambda: not plugin.running
+            and not plugin.counting
+            and not any(each.reporting for each in plugin.conversations.values()),
         )
 
     def answer(self, answers):
@@ -99,6 +103,8 @@ class Case(unittest.TestCase):
             if by_conversation
             else {operation: said(answer) for operation, answer in answers.items()}
         )
+        # Every answered call is counted, whatever a test is about.
+        kept.setdefault("usage", said({"counted": True}))
         with open(os.path.join(FOLDER, "answers.new"), "w", encoding="utf-8") as file:
             json.dump(kept, file)
         os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))

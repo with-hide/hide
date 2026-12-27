@@ -6,12 +6,14 @@ Hermes runs every conversation of an account in one background gateway, whicheve
 runs there once for all of them. The gateway's own environment names the pane that started it first and is never read
 for a conversation: each question names its conversation (`HIDE_SESSION`), and Hide finds the pane that shows it. A
 pane shows the one its own chat told Hide of (`say_what_it_shows`, the one thing the module does outside the gateway).
-A conversation no pane of Hide's shows gets nothing but the project's guardrails.
+A conversation no pane of Hide's shows gets nothing but the project's guardrails, and what its model calls spent is told
+as any other's (`spent`).
 
 Hermes refuses a tool whose callback raises or outlives 30 seconds, and then every tool of every pane for a minute, so
 nothing here raises, and each question has a limit of its own, after which the turn goes on as if Hide were not there.
 """
 
+import atexit
 import base64
 import json
 import logging
@@ -21,7 +23,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 HELPER = __HIDE_HELPER__
 ROUTE = __HIDE_ROUTE__
@@ -56,6 +58,19 @@ HANDOVER_AGE = 600.0
 CONFIRMED_LIMIT = 512
 # The helper keeps the first line's worth of a subagent's task.
 TASK_LIMIT = 400
+
+# Answered model calls that wait to be counted, the oldest going first, and how many one run of the helper takes: at
+# these sizes well inside its 256 KiB input.
+CALLS_LIMIT = 1024
+CALLS_AT_ONCE = 16
+# How long a process that ends waits for the count of its last call.
+LAST_CALLS = 1.0
+FOLDER_LIMIT = 4096
+# What Hermes says a model call spent: the counters, and whether the provider said the whole prompt.
+COUNTERS = (
+    "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_by_ttl", "reasoning_tokens",
+    "prompt_reported",
+)
 
 # The tools whose calls the guards judge, by what they do, and the arguments that say it: the guards' own list
 # (`hide_agent_hooks::guardrails::payload`). A write's content is not sent, and a patch's text only by its file lines.
@@ -180,6 +195,14 @@ def words(message):
     return message[:PROMPT_LIMIT].encode("utf-8", "replace").decode("utf-8")
 
 
+def counted_folder(folder):
+    """A folder a call can be counted in, or None: one past the limit or not of whole characters names no project."""
+    try:
+        return folder if folder and len(folder.encode()) <= FOLDER_LIMIT else None
+    except UnicodeError:
+        return None
+
+
 def strings(value):
     return [each for each in value if isinstance(each, str)] if isinstance(value, list) else []
 
@@ -248,6 +271,9 @@ class Plugin:
         self.parents = OrderedDict()
         self.running = 0
         self.lost = 0
+        # Model calls to count, and whether a thread tells them.
+        self.calls = deque()
+        self.counting = False
         self.policy = Kept(POLICY, guards)
         # In a pane's own chat, which runs in the pane: a conversation it runs without a gateway is the pane's by that.
         self.chat = quiet(in_a_panes_chat)() is True
@@ -612,8 +638,15 @@ class Plugin:
                 if any(each.text in text for text in texts):
                     each.request = api_request_id
 
-    def answered(self, session_id=None, api_request_id=None, **_):
-        """The model answered a request: what it carried is received, and only now are its letters confirmed."""
+    def answered(self, session_id=None, api_request_id=None, **call):
+        """The model answered a request: what it spent is counted, and what it carried is received."""
+        try:
+            self.spent(session_id=session_id, api_request_id=api_request_id, **call)
+        finally:
+            self.received(session_id, api_request_id)
+
+    def received(self, session_id, api_request_id):
+        """Only now are the letters a request carried confirmed."""
         conversation = self.known(session_id)
         if conversation is None or not conversation.handovers:
             return
@@ -629,6 +662,72 @@ class Plugin:
     def known(self, session_id):
         with self.lock:
             return self.conversations.get(session_id)
+
+    # What a model call spent.
+
+    def spent(
+        self, session_id=None, api_request_id=None, started_at=None, ended_at=None, model=None, provider=None,
+        usage=None, error=None, streaming=False, **_
+    ):
+        """Any answered model call of the account, a subagent's and one beside a turn too: nothing of Hermes's own
+        records a call's day, so one not told here is lost. An attempt that failed spent nothing Hermes knows of, and a
+        stream it hands on unread is told by the call that reads it."""
+        if error is not None or streaming:
+            return
+        call = {
+            "request": api_request_id or "",
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "session": session_id or "",
+            "cwd": counted_folder(self.cwd()),
+            "model": model,
+            "provider": provider or None,
+            "usage": {name: usage.get(name) for name in COUNTERS} if usage else None,
+        }
+        # As the helper reads it: one call it could not read would hold up every other of its run.
+        call = json.loads(json.dumps(call, ensure_ascii=False, allow_nan=False).encode("utf-8", "replace"))
+        with self.lock:
+            self.calls.append(call)
+            if len(self.calls) > CALLS_LIMIT:
+                self.calls.popleft()
+                self.lost += 1
+            if self.counting:
+                return
+            self.counting = True
+        try:
+            threading.Thread(target=self.tell_calls, daemon=True).start()
+        except Exception:
+            # The next call begins the thread this one could not.
+            with self.lock:
+                self.counting = False
+            raise
+
+    def tell_calls(self):
+        """Tells the helper of the calls, off every turn's time, each until it says it wrote it: told twice, a call is
+        still counted once."""
+        nobodys, wait = Conversation(""), LOOK_EVERY
+        while True:
+            with self.lock:
+                told = list(self.calls)[:CALLS_AT_ONCE]
+                if not told or not present():
+                    self.counting = False
+                    return
+            answer = self.ask("usage", nobodys, {"calls": told}, REPORT_BUDGET)
+            if answer is None or answer.get("counted") is not True:
+                time.sleep(wait)
+                wait = min(wait * 2, SAY_AGAIN)
+                continue
+            wait = LOOK_EVERY
+            with self.lock:
+                # The limit may have dropped some of them meanwhile.
+                while self.calls and self.calls[0] in told:
+                    self.calls.popleft()
+
+    def settle(self):
+        """The process ends: its threads end with it, so the last calls get a moment."""
+        until = time.monotonic() + LAST_CALLS
+        while self.counting and time.monotonic() < until:
+            time.sleep(0.02)
 
     # What a conversation does.
 
@@ -836,6 +935,7 @@ def register(ctx):
         "transform_tool_result": plugin.result,
         "pre_api_request": plugin.sending,
         "post_api_request": plugin.answered,
+        "post_auxiliary_call": plugin.spent,
         "subagent_start": plugin.spawned,
         "subagent_stop": plugin.rested,
         "on_session_end": plugin.ended,
@@ -849,5 +949,6 @@ def register(ctx):
         ctx.register_session_env(PANE_NAMES, lambda session: given_to(plugin, session))
     except Exception:
         log.warning("Hermes takes no variables for a conversation's commands from Hide's plugin")
+    atexit.register(quiet(plugin.settle))
     if plugin.chat:
         threading.Thread(target=quiet(say_what_it_shows), args=(plugin,), daemon=True).start()

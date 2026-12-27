@@ -9,6 +9,7 @@
 ### Historical usage accounting
 
 `Call::UsageFiles` lists native candidates and `Call::UsageRead` returns one bounded, content-free usage step through the node boundary.
+A native candidate is an agent's own record, or, for an agent whose records hold no day (Hermes), the file its hook's helper writes each call to (`hide_session::usage::kept`); the ledger does not tell the two apart.
 Candidate and read paths use `hide_platform::path` wire spelling, converted to native paths only by the node that reads them.
 Both require the live link's independently advertised `ReaderFeature::Usage`; the node repeats that check before dispatch.
 This optional reader adds no protocol-version requirement: an older peer grants no usage reader and is refused before a call is sent.
