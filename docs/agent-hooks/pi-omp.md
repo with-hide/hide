@@ -69,11 +69,14 @@ The helper answers every version from `OLDEST_ANSWERED` to its own (`pi_extensio
   | --- | --- | --- |
   | The project's protections, the opener guard, the global instruction | hold | hold |
   | Letters while it works, guidance, Memory | go on | go on |
-  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung |
-  | Writes while its plan waits for review | not held: these never look at the pane's plan record | held |
+  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes is rung by no version |
+  | Writes while its plan waits for review | held only while some project of the machine has a protection on, since these never look at the pane's plan record | held |
+
+  The sender of a letter that waits so reads `pending` in `hide letter show`, never `undelivered` while the agent lives.
+  omo 5.1.193 loads the new extension by itself while it is open, so it is as one started again.
 
 - `OLDEST_ANSWERED` is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
-  `hide-agent-hooks/tests/it/kept_open.rs` runs the oldest answered script, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks it fails there; raising the version takes a copy of the new oldest one.
+  `hide-agent-hooks/tests/it/kept_open.rs` runs the oldest answered script and the last released one, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks it fails there; raising the version takes a copy of the new oldest one.
 - A script older than that, or of a newer Hide than the helper's, gets nothing: no guard, no letter, no bell.
   Its first turn leaves a hook failure that says to start the agent again, which Settings and `hide doctor` show; `hide inbox` still reads its letters.
 
