@@ -48,7 +48,7 @@ After `/new`, `/resume` and `/branch` the chat's process names the one it went t
 It tells Hide once for each, with the pane's own environment and that conversation's id, and again until Hide took it.
 Hide keeps the word in a record of its own, so nothing of Hermes's is written; the pane's session is right by it before the conversation's next turn.
 For at most a quarter of a second and that call after a move, Hide still takes the pane for the one it left.
-A gateway, a run for one question (`-q`, `-z`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing.
+A gateway, a run for one question (`-z`, `--oneshot`, `-Q`, `--format`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing; a chat opened with a first prompt (`--query`) is an ordinary one.
 
 Hermes promises a plugin neither its record's reader nor that variable.
 When the reader is gone the chat says so once in Hermes's log and to Hide, which shows it in Settings and `doctor` as the hook's failure, and what the chat moves to is still told.

@@ -43,7 +43,9 @@ LOOK_EVERY = 0.25
 SAY_AGAIN = 15.0
 # How far a program's start as the system tells it can lie from its real one: Linux keeps the boot in whole seconds.
 START_SLACK = 1.0
-ONE_QUESTION = {"-q", "--query", "-z", "--oneshot"}
+# The options of a run that answers one question and ends. A first prompt alone (`--query`) opens an ordinary chat in a
+# terminal, which stays open after it.
+ONE_QUESTION = {"-z", "--oneshot", "-Q", "--quiet", "--format"}
 # When the guidance is read ahead for a conversation that opened: the pane's chat comes to it just after Hermes says so.
 OPEN_WAITS = (0.5, 1.5)
 OUTPUT_LIMIT = 64 * 1024

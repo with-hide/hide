@@ -358,8 +358,9 @@ class Showing(Case):
             {"terminal": False},
             {"screen": False},
             {"argv": ("hermes", "gateway", "run")},
-            {"argv": ("hermes", "chat", "-q", "hello")},
             {"argv": ("hermes", "--oneshot=hello")},
+            {"argv": ("hermes", "chat", "-Q", "-q", "hello")},
+            {"argv": ("hermes", "chat", "--query=hello", "--format", "stream-json")},
             {"HIDE_PANE_ID": ""},
             # A Hermes a conversation's own command started, in the gateway's environment for that conversation.
             {"HIDE_SESSION": ONE},
@@ -368,6 +369,16 @@ class Showing(Case):
                 self.chat(**other)
                 self.assertFalse(self.plugin.chat)
                 self.assertEqual((self.looks, self.calls()), (0, []))
+
+    def test_a_chat_opened_with_a_first_prompt_says_what_it_shows(self):
+        for first in ("--query=gateway, -z and -Q", "--query-file=/tmp/x"):
+            with self.subTest(first):
+                before = len(self.calls("session"))
+                self.answer({"session": {"pane": "w1:p1"}})
+                self.chat(argv=("hermes", "chat", first))
+                self.assertTrue(self.plugin.chat)
+                self.assertEqual(self.said(before + 1)[-1], ONE)
+                self.module.present = lambda: False
 
     def test_a_hermes_that_no_longer_names_its_conversation_is_told_of_once(self):
         self.answer({"session": {"pane": "w1:p1"}})
