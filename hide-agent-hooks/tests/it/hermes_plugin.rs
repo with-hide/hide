@@ -1,5 +1,5 @@
 //! Hide's plugin for Hermes as the kit writes it, on every system: its
-//! callbacks run in Python by `tests/hermes-plugin/test_plugin.py` against a
+//! callbacks run in Python by `tests/hermes-plugin/test_*.py` against a
 //! stand-in helper, with the failures a helper can have, and the real
 //! helper's answers for a conversation of the account's shared gateway.
 //!
@@ -51,6 +51,17 @@ fn stand_in(helper: &Path, python: &str) {
 
 #[test]
 fn the_plugin_gives_each_conversation_its_own_and_no_failure_of_hides_reaches_hermes() {
+    run_in_python("test_plugin.py");
+}
+
+#[test]
+fn the_plugin_tells_every_answered_model_call_until_it_is_written() {
+    run_in_python("test_spending.py");
+}
+
+/// Runs a test file of `tests/hermes-plugin` against the plugin as the kit
+/// installs it, in a home and with a stand-in helper of its own.
+fn run_in_python(test: &str) {
     let python = python();
     let dir = tempfile::tempdir().unwrap();
     let home = hide_platform::fs::identity::canonical(dir.path()).unwrap();
@@ -75,7 +86,7 @@ fn the_plugin_gives_each_conversation_its_own_and_no_failure_of_hides_reaches_he
         .unwrap();
 
     let output = Command::new(&python)
-        .arg(crate_dir().join("tests/hermes-plugin/test_plugin.py"))
+        .arg(crate_dir().join("tests/hermes-plugin").join(test))
         .env("HIDE_TEST_PLUGIN", module.parent().unwrap())
         .env("HIDE_TEST_HELPER", &helper)
         .env("HIDE_TEST_ROUTE", route)
