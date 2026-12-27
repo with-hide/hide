@@ -852,8 +852,7 @@ mod tests {
     ) -> Vec<(&'static str, (DeskAgentState, Option<String>))> {
         AdapterId::all()
             .filter_map(|adapter| {
-                // The catalog's six by their kinds, and Hermes, which its
-                // built-in file adds.
+                // Every built-in agent but Echo, by its kind.
                 let name = ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
                     .into_iter()
                     .find(|name| *name == adapter.as_str())?;

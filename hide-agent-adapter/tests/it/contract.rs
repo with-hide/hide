@@ -608,7 +608,12 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
         model: model.map(str::to_owned),
         effort: effort.map(str::to_owned),
     };
-    let takes_model = ["claude-code", "codex", "grok", "pi", "omp", "antigravity"];
+    // Hermes spells it `-m`, which 0.23.4 takes too (its help, 2026-12-27).
+    let model_option = |id| match id {
+        "claude-code" | "codex" | "grok" | "pi" | "omp" | "antigravity" => Some("--model"),
+        "hermes" => Some("-m"),
+        _ => None,
+    };
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {
         let dialect = row.start.unwrap();
         assert_eq!(
@@ -617,8 +622,8 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
         );
         // A glob in a model id stays one literal argument (the engine quotes it).
         let model = dialect.choice_arguments(&choice(Some("opus[1m]"), None));
-        if takes_model.contains(&row.id) {
-            assert_eq!(model.unwrap(), ["--model", "opus[1m]"], "{}", row.id);
+        if let Some(option) = model_option(row.id) {
+            assert_eq!(model.unwrap(), [option, "opus[1m]"], "{}", row.id);
         } else {
             assert!(model.is_err(), "{} takes no model", row.id);
         }
@@ -699,6 +704,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
             "antigravity",
             FullAccess::Options(&[&["--dangerously-skip-permissions"]]),
         ),
+        ("hermes", FullAccess::Options(&[&["--yolo"]])),
     ];
     let started: Vec<_> = ADAPTERS
         .iter()

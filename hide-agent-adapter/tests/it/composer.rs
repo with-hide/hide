@@ -586,7 +586,7 @@ fn a_composer_holds_typed_text_only_when_it_shows_that_text_and_nothing_else() {
         (AgentId::Pi, "pi"),
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
-        (AgentId::Hermes, "hermes"),
+        (AgentId::Hermes, "hermes-1.1.1"),
     ] {
         let composer = agent.adapter().composer.supported().expect(name);
         let typed = screen(&format!("{name}-1-typed"));

@@ -1268,8 +1268,9 @@ mod tests {
         let late = catalog.worked_folders(0, Instant::now());
         assert!(late.folders.is_empty());
         assert!(late.refusals.iter().all(|refusal| refusal.reason == LATE));
-        // Antigravity's index is searched beside the agents' files.
-        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 1);
+        // Antigravity's index and Hermes's database are searched beside the
+        // agents' files.
+        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 2);
     }
 
     /// A Claude session of `cwd` named `name`, written at `minute` past
