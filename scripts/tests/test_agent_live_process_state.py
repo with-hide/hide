@@ -99,6 +99,7 @@ class ProcessStateContract(unittest.TestCase):
                 return {} if outcome == "gone" else {
                     123: Process(123, 2, 123, 10, -1, outcome == "zombie", os.getuid())}
             with self.subTest(outcome=outcome), patch.object(sys, "platform", "darwin"), kernel(listed), \
+                    patch.object(ctypes, "CDLL", return_value=Mock()), \
                     patch.object(os, "killpg", side_effect=PermissionError(errno.EPERM, "denied")):
                 if outcome in ("live", "unavailable"):
                     with self.assertRaises((PermissionError, RuntimeError)):
