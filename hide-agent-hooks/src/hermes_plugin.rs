@@ -37,7 +37,6 @@ const MODULE: PluginFile = PluginFile {
     source_name: SOURCE_NAME,
     version: VERSION,
     oldest_answered: OLDEST_ANSWERED,
-    names_every_file: OLDEST_ANSWERED,
     config: AgentId::Hermes,
     file_name: "__init__.py",
     template: include_str!("hermes_plugin/plugin.py"),

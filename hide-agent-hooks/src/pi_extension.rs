@@ -36,10 +36,6 @@ const VERSION_TEXT: &str = "20";
 /// Hide's own.
 pub const OLDEST_ANSWERED: u32 = 15;
 
-/// The first extension that hands on the files of an omp `edit` of several, by
-/// its list or its patch (`PluginFile::names_every_file`).
-const NAMES_EVERY_FILE: u32 = 20;
-
 /// The marker's name, one for both files: they differ only in the agent's name.
 pub const SOURCE_NAME: &str = "hide-extension";
 
@@ -53,7 +49,6 @@ pub const PI: PluginFile = PluginFile {
     source_name: SOURCE_NAME,
     version: VERSION,
     oldest_answered: OLDEST_ANSWERED,
-    names_every_file: NAMES_EVERY_FILE,
     config: AgentId::Pi,
     file_name: "hide.ts",
     template: TEMPLATE,
@@ -71,7 +66,6 @@ pub const OMP: PluginFile = PluginFile {
     source_name: SOURCE_NAME,
     version: VERSION,
     oldest_answered: OLDEST_ANSWERED,
-    names_every_file: NAMES_EVERY_FILE,
     config: AgentId::Omp,
     file_name: "hide.ts",
     template: TEMPLATE,

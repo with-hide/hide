@@ -512,9 +512,9 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
     // (PRD agent-guardrails B22); the guards after them only in one.
     if let Some(mut reason) = guardrails::refusal_for(home, runtime, pane.as_deref(), call) {
         let unnamed = call().is_some_and(|call| call.action == guardrails::Action::UnreadWrite);
-        if unnamed && input.version < Some(agent.script().names_every_file) {
+        if unnamed && input.version < Some(agent.script().version) {
             reason.push_str(
-                " This agent runs the script of an earlier Hide, which hands on no name of a change to several files; once the operator starts the agent again, it does.",
+                " This agent runs the script of an earlier Hide, which may hand on fewer names than today's: the operator can start the agent again.",
             );
         }
         return json!({ "deny": reason });

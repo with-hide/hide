@@ -213,17 +213,18 @@ fn an_earlier_extension_still_gets_its_guards_letters_and_guidance() {
                 // 16 is the first that names the running ones.
                 turn.counted(version >= 16);
             }
-            // One that names no file of a change to several is refused with
-            // the way on, and never told to ask again.
+            // 20 is the first that names the files of a change to several. One
+            // that names none is refused with the way on, and never told to
+            // ask again.
             let several = turn.text("several");
-            if version >= pi_extension::PI.names_every_file {
+            if version >= 20 {
                 assert!(several.is_empty(), "{version}: {several}");
             } else {
                 assert!(
                     several.contains("Change one file in each call"),
                     "{several}"
                 );
-                assert!(several.contains("starts the agent again"), "{several}");
+                assert!(several.contains("start the agent again"), "{several}");
                 assert!(!several.contains("Try again"), "{several}");
             }
         }
