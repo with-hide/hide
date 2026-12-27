@@ -206,6 +206,13 @@ fn a_hermes_call_whose_prompt_was_not_said_is_incomplete_and_never_zero() {
     let unsaid = usage_with("prompt_reported", false.into()).unwrap();
     assert!(unsaid.incomplete);
     assert_eq!(unsaid.tokens.input, 800);
+    // 0.23.4 has no such word: the plugin hands on null.
+    let older = usage_with("prompt_reported", serde_json::Value::Null).unwrap();
+    assert!(!older.incomplete);
+    let nothing = usage::hermes::event(hermes_call(serde_json::json!({"usage": {
+        "input_tokens": 0, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "cache_write_by_ttl": [], "reasoning_tokens": 0, "prompt_reported": null}})));
+    assert!(nothing.unwrap().incomplete);
     let none = usage::hermes::event(hermes_call(serde_json::json!({"usage": null}))).unwrap();
     assert!(none.incomplete);
     // The whole of what Hermes 1.1.1 told of a provider that names no

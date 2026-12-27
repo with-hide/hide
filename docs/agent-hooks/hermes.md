@@ -131,7 +131,7 @@ Usage is therefore counted from the day the plugin is on, and nothing before it,
 - It has no price: the hook gives none, and the public price table is read for one provider an agent, while Hermes goes through any, most often a router whose prices the table does not have.
   Hermes estimates a call's price for a plugin written with its SDK, and not for this kind; that estimate can ask the network and wait for it, so Hide does not take it from inside a turn.
   The line keeps the provider, so a price by it can be added later without another format.
-- A call whose provider did not say the whole prompt (`prompt_reported` false, or no usage at all) is marked incomplete, never as zero.
+- A call whose provider did not say the whole prompt (`prompt_reported` false, or no usage at all) is marked incomplete, never as zero; 0.23.4 has no such word, and there a call with no prompt tokens at all is.
   A cache counter unsaid beside a prompt that was said is zero, as for every agent: the whole is right, and most providers name no cache-write counter.
 - A day's file goes on in another past 4 MiB, a file stays for 45 whole days, as long as the ledger still takes a call, and all of them take 64 MiB at most: past it whole files go, the oldest first, and one that cannot be removed then gives way to the next oldest and is tried again at the next write.
   A file that goes before its 45 days is recorded (cause `usage_capacity`), and calls in it are lost only if Hide had not read them by then.
