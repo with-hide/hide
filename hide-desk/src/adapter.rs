@@ -1177,18 +1177,46 @@ pub(crate) mod tests {
         assert_eq!(wrapped.args, ["/npm/echo.js", "--acp", "stdio"]);
     }
 
-    /// One of the catalog's agents keeps the route declared here: a file
-    /// cannot move it, and none of their files names another.
+    /// Hide Bot speaks with every agent the catalog has, each by one way: the
+    /// route declared here, which no file can move, or its definition file's
+    /// `[acp]`. One a bot ran on by its file before the catalog had it stays
+    /// the same agent to that bot once it has a row.
     #[test]
-    fn no_agent_with_a_declared_route_names_acp_in_its_file() {
-        for adapter in AdapterId::builtins() {
-            let id = adapter.definition_id();
-            assert_eq!(
-                definition::builtin(id).unwrap().acp_run,
-                None,
-                "{id}: its route is declared in `route`"
-            );
+    fn every_agent_of_the_catalog_is_one_a_bot_speaks_with_by_one_way() {
+        let mut wrong = Vec::new();
+        for row in ADAPTERS.iter() {
+            let id = row.id;
+            let run = definition::builtin(id).unwrap().acp_run.as_deref();
+            match (route(row.key), run) {
+                (None, None) => wrong.push(format!(
+                    "{id}: no bot can run on it. Name its ACP server in \
+                     hide-agent-adapter/agents/{id}.toml, `[acp] run`; `route` \
+                     (hide-desk/src/adapter.rs) is for the agents a phone page of 1.4.3 knows, \
+                     which stops at any other in the list it takes them from"
+                )),
+                (Some(_), Some(_)) => wrong.push(format!(
+                    "{id}: two ways to its ACP server. Keep `[acp]` in \
+                     hide-agent-adapter/agents/{id}.toml when a bot ran on it by that file, \
+                     else its arm in `route` (hide-desk/src/adapter.rs)"
+                )),
+                (Some(_), None) => {}
+                (None, Some(run)) => {
+                    let agent = AdapterId::parse(id);
+                    let program = agent.and_then(AdapterId::own_cli);
+                    if agent.is_none_or(|agent| agent.key().is_some())
+                        || program.as_deref() != run.first().map(String::as_str)
+                    {
+                        wrong.push(format!(
+                            "{id}: its file names `[acp]` and Hide Bot no longer offers it, so a \
+                             bot that ran on it has lost its agent. `added_of` \
+                             (hide-desk/src/adapter.rs) keeps such an agent although the catalog \
+                             has a row for it"
+                        ));
+                    }
+                }
+            }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// npm puts a Windows batch file on the `PATH` for a CLI it installs:

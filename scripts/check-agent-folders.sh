@@ -31,25 +31,19 @@ import rust_scan  # noqa: E402
 
 ROOT = pathlib.Path(sys.argv[2]).resolve()
 
-# The folders the seven agents keep an account in, as a path names them:
-# Claude Code's, Codex's, pi's, omp's, Grok's, agy's and Hermes's folders. A retired
-# agent's folders (`.gemini` alone, `.cursor`, OpenCode's `.config/opencode`)
-# are not an account's.
+# The checkout this script is in, whose definition files name each agent's
+# folders on every system and what its own module is named after. A retired
+# agent's folders (`.gemini` alone, `.cursor`) are not an account's.
+DEFINITIONS = pathlib.Path(sys.argv[1]).parent
+NAMES = rust_scan.agent_names(DEFINITIONS)
+# A path in Rust source has `/`, `\` in a raw string or `\\` in another.
+SEPARATOR = r"[/\\]+"
+FOLDERS = rust_scan.agent_folders(DEFINITIONS)
 FOLDER = re.compile(
-    r"(?:^|[/\\])(?:"
-    r"\.claude(?:$|[/\\.])"
-    r"|\.codex(?:$|[/\\])"
-    r"|\.pi(?:$|[/\\])"
-    r"|\.omp(?:$|[/\\])"
-    r"|\.grok(?:$|[/\\])"
-    r"|\.gemini[/\\](?:config|antigravity-cli)"
-    r"|\.hermes(?:$|[/\\])"
-    r"|AppData[/\\]Local[/\\]hermes(?:$|[/\\])"
-    r")"
+    rf"(?:^|{SEPARATOR})("
+    + "|".join(SEPARATOR.join(re.escape(part) for part in folder.split("/")) for folder in sorted(FOLDERS))
+    + rf")(?:$|{SEPARATOR})"
 )
-
-# What an agent's own module is named after, from the definition files.
-NAMES = rust_scan.agent_names(pathlib.Path(sys.argv[1]).parent)
 
 # Files that may name an agent's folder, each with why.
 ALLOWED = {
@@ -115,16 +109,18 @@ def main() -> int:
             for match in LITERAL.finditer(text)
         ]
         for start, content in found + list(built_paths(text)):
-            if FOLDER.search(content):
+            if match := FOLDER.search(content):
+                folder = re.sub(SEPARATOR, "/", match.group(1))
                 line = text.count("\n", 0, start) + 1
-                failures.append(f"{relative}:{line}: names an agent's folder: {content!r}")
+                failures.append(f"{relative}:{line}: names {FOLDERS[folder]}'s folder ~/{folder}: {content!r}")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         print(
             "\nAn agent's folders come from its definition's [account] through "
             "hide_agent_adapter::resolve (Account::path, AgentAdapter::place_in); "
             "agent-specific handling belongs in that agent's own module "
-            "(scripts/check-agent-folders.sh).",
+            "(scripts/check-agent-folders.sh). A folder that is not the agent's alone, since other "
+            "programs keep theirs in it, goes in SHARED_FOLDERS (scripts/rust_scan.py).",
             file=sys.stderr,
         )
         return 1

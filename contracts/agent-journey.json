@@ -5,6 +5,9 @@
     "home_folder": [
       ".claude"
     ],
+    "windows_home_folder": [
+      ".claude"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -280,6 +283,9 @@
     "id": "codex",
     "agent_cli": "codex",
     "home_folder": [
+      ".codex"
+    ],
+    "windows_home_folder": [
       ".codex"
     ],
     "prompt_form": [
@@ -562,6 +568,9 @@
     "home_folder": [
       ".grok"
     ],
+    "windows_home_folder": [
+      ".grok"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -840,6 +849,10 @@
       ".pi",
       "agent"
     ],
+    "windows_home_folder": [
+      ".pi",
+      "agent"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -1111,6 +1124,10 @@
       ".omp",
       "agent"
     ],
+    "windows_home_folder": [
+      ".omp",
+      "agent"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -1379,6 +1396,10 @@
     "id": "antigravity",
     "agent_cli": "agy",
     "home_folder": [
+      ".gemini",
+      "config"
+    ],
+    "windows_home_folder": [
       ".gemini",
       "config"
     ],
