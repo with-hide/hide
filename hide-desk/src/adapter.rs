@@ -1190,8 +1190,9 @@ pub(crate) mod tests {
             match (route(row.key), run) {
                 (None, None) => wrong.push(format!(
                     "{id}: no bot can run on it. Name its ACP server in \
-                     hide-agent-adapter/agents/{id}.toml, `[acp] run`, or in `route` \
-                     (hide-desk/src/adapter.rs)"
+                     hide-agent-adapter/agents/{id}.toml, `[acp] run`; `route` \
+                     (hide-desk/src/adapter.rs) is for the agents a phone page of 1.4.3 knows, \
+                     which stops at any other in the list it takes them from"
                 )),
                 (Some(_), Some(_)) => wrong.push(format!(
                     "{id}: two ways to its ACP server. Keep `[acp]` in \
