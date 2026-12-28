@@ -165,11 +165,11 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         .spawn()
         .unwrap();
     let accounts = hide_session::Accounts::new(&app.home);
-    let folder = accounts.resolved().find_map(|(known, account)| {
-        let state = account.path(hide_agent_adapter::AccountPath::State)?;
-        (known.adapter().id == agent.id).then(|| state.to_owned())
+    let holder = accounts.resolved().find_map(|(known, account)| {
+        let file = account.path(hide_agent_adapter::AccountPath::Process)?;
+        (known.adapter().id == agent.id).then(|| file.to_owned())
     });
-    let holder = folder.unwrap().join(shared.process);
+    let holder = holder.unwrap();
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
     std::fs::write(holder, json!({ "pid": server.id() }).to_string()).unwrap();
 
