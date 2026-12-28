@@ -35,6 +35,14 @@ async function isBack(host, session = "ses_a") {
   await until("the receipt", () => calls("confirm").some((call) => call.question.letters.includes("9")));
 }
 
+function runs(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
 async function one(t, budgets) {
   const host = await OpenCode.start(t, budgets);
   policy(true);
@@ -69,6 +77,9 @@ test("OpenCode goes on when the helper hangs, each time after the question's own
   await goesOn(host);
   assert.equal(await goesOn(host), null);
   assert.ok(Date.now() - began < 10000, "and not after the helper's own");
+  answers({});
+  const hung = calls().map((call) => call.pid);
+  await until("the end of every helper that hung", () => !hung.some(runs));
 });
 
 test("OpenCode goes on when the helper is gone or cannot run, and Hide's halves work again once it is there", async (t) => {
@@ -128,7 +139,7 @@ test("a server that ends between two turns or in the middle of one costs no lett
   letters({ "w1:p1": ["8"] });
   const [, given] = await host.result("ses_a");
   assert.match(given, /LETTER-8\./);
-  assert.equal(calls("turn").at(-1).question.turn, "working");
+  assert.deepEqual([...new Set(calls("turn").map((call) => call.question.turn))], ["working"], "no end was told");
   // An end nobody heard of is told all the same, a little later.
   host.running.delete("ses_a");
   await lastTurn("done");

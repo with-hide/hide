@@ -186,10 +186,8 @@ function setup(api) {
       if (details?.type === "server.connected") introduce();
       const [, execution] = /^session\.execution\.(.+)$/.exec(details?.type) ?? [];
       if (execution && data.sessionID === state.root) {
-        const started = execution === "started";
-        state.ended = started ? null : execution;
+        state.ended = execution === "started" ? null : execution;
         // A turn that fails at once is over before the next look.
-        if (started) Object.assign(state, { ran: Date.now(), rest: "done" });
         look();
       }
       // The first prompt of a conversation follows its making at once.

@@ -61,6 +61,7 @@ test("a first prompt has its pane's guidance when Hide takes too long, and its l
   answers({});
   await until("the word Hide took", () => calls("session").at(-1).question.session_id === "ses_new" && calls("subagents").at(-1).pane === "w1:p3");
   assert.match((await host.result("ses_new"))[1], /LETTER-3\./);
+  await until("the receipt", () => calls("confirm").some((call) => call.question.letters.includes("3")));
   const next = await host.prompt("ses_new", "and the test");
   assert.match(next, /^<system-reminder>\n<hide-memory-receipt [^\n]*\n<\/system-reminder>$/, "the Memory index is still due");
   assert.doesNotMatch(next, /GUIDANCE|LETTER/, "and neither of the others comes twice");

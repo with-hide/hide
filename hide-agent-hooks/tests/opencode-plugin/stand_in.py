@@ -59,7 +59,7 @@ with open(os.path.join(folder, "daemon.lock"), "w") as lock:
         answer["deny"] = f"Not run: refused for {pane}"
     names = ("HIDE_PANE_ID", "HIDE_SESSION", "HIDE_INSTALL", "HIDE_CAP_REF", "HIDE_STATE_DIR")
     hide = {name: os.environ[name] for name in names if name in os.environ}
-    record = {"operation": operation, "agent": agent, "pane": answer["pane"], "hide": hide, "question": question}
+    record = {"operation": operation, "agent": agent, "pane": answer["pane"], "hide": hide, "question": question, "pid": os.getpid()}
     with open(os.path.join(folder, "calls.jsonl"), "a", encoding="utf-8") as calls:
         calls.write(json.dumps(record) + "\n")
 time.sleep(said.get("hold", 0))

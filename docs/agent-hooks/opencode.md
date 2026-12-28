@@ -37,7 +37,7 @@ The rule is the one every agent with a shared process has (`hide-host/src/shared
   So the terminal half tells the server half at once, on OpenCode's plugin calls (`hide.shows`), that its pane is coming to a conversation, with the guidance it read when the terminal opened, and again once Hide took it; the prompt's hook waits for that, inside its own limit.
   Past that limit, on a machine too loaded for Hide to answer, the prompt still carries the guidance; its letters come with the first tool's result, and the Memory index with the next prompt.
   A conversation nothing was said of waits 0.3 seconds, once, and only in a server a pane's terminal ever spoke to; a machine whose OpenCode runs outside Hide waits for nothing.
-  Ten panes started one after another with `--prompt=` beside an open one each had their own guidance and letter in the first request.
+  Ten panes started one after another with `--prompt=` beside an open one each had their guidance in the first request, with the real daemon.
 
 The commands a conversation runs, a subagent's too, get the pane that shows it and its name (`HIDE_PANE_ID`, `HIDE_SESSION`), so a `hide` in them is proved by the same rule.
 OpenCode's shell hook does not say whose command it starts, so the server half remembers each call from the hook before it, by its command line; the same line of two conversations at once is told apart by the variables the terminal left, and where they do not tell, the command names no pane.
@@ -101,7 +101,7 @@ Past it the helper is ended and the turn goes on as if Hide were not there.
 
 - A helper that is missing, cannot run, crashed, hangs, exits with a failure or answers something else than an object, or too much, is the same: the prompt goes as typed and the tool runs, and the next question tells Hide how many were lost (cause `plugin` of the private delivery diagnostic).
 - A report no helper answered is told again up to four times, after half a second to ten, unless a newer one of its kind took its place, by Hermes's rule; a newer one does not wait for it.
-- With Hide closed a prompt waits once, for at most about a second, for the pane's word to be heard; the pane goes on saying it until Hide is there.
+- With Hide closed, or too slow to answer, a prompt waits once, for at most about a second, for the pane's word to be heard, and goes with the guidance alone; the pane goes on saying its word until Hide takes it.
 - A server that ends takes its half along: the next one finds the conversation's messages holding the guidance, the terminal half says its pane again as soon as the server is up, and letters not confirmed are given again by Hide.
 - A hook, an event or a call OpenCode no longer has costs what leaned on it and nothing else.
 - At most 16 helpers run at once in each half; the server half keeps 256 conversations, 256 calls and the last 512 letters each had confirmed, and past each the oldest goes, one with letters on their way last.
