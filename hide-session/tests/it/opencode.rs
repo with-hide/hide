@@ -896,7 +896,9 @@ pub(crate) fn usage_of_every_step() {
         (first.model.as_str(), first.provider.as_deref()),
         ("journey-model", Some("journey"))
     );
-    assert_eq!(first.cwd.as_deref(), laid.cwd.to_str());
+    // OpenCode writes a folder with `/` on Windows too.
+    let checkout = hide_platform::path::to_wire(&laid.cwd).unwrap();
+    assert_eq!(first.cwd, Some(checkout));
     assert_eq!(
         first.tokens,
         usage::Tokens {
