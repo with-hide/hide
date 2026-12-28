@@ -469,6 +469,40 @@ fn a_call_is_drawn_with_its_result_and_a_refused_one_says_why() {
     assert_eq!(cut, 1);
 }
 
+/// A turn the provider refused for the account's quota or its rate ends in a
+/// limit, and any other failure in an error (the words 2.6.7 wrote for a 402,
+/// a 429 and a 401).
+#[test]
+fn a_turn_refused_for_a_limit_ends_in_one() {
+    let laid = Laid::new("opencode-2.6.7/turns.sql");
+    for (error, reason) in [
+        ("provider.quota", "limit"),
+        ("provider.rate-limit", "limit"),
+        ("provider.auth", "error"),
+    ] {
+        let written = laid
+            .server()
+            .execute(
+                "UPDATE session_message SET data = json_set(data, '$.outcome', 'failed', \
+                 '$.error', json_object('type', ?2, 'message', 'refused')) WHERE rowid = \
+                 (SELECT rowid FROM session_message WHERE session_id = ?1 AND type = 'idle' \
+                 ORDER BY seq DESC LIMIT 1)",
+                params![TURNS, error],
+            )
+            .unwrap();
+        assert_eq!(written, 1);
+        let updates = laid.updates(TURNS);
+        let end = updates
+            .iter()
+            .rfind(|update| !update["_meta"]["hide"]["turn_end"].is_null())
+            .unwrap();
+        assert_eq!(
+            end["_meta"]["hide"]["turn_end"]["reason"], reason,
+            "{error}"
+        );
+    }
+}
+
 /// A command left running ends in a notice of OpenCode's own, with its exit
 /// code, and a message taken back is not in the conversation any more.
 #[test]

@@ -46,12 +46,21 @@ pub(super) fn record(path: &Path, at: u64, message: &Value, thread: &mut Thread)
         Some("compaction") if message["status"] == "completed" => thread.compacted(),
         Some("idle") => match message["outcome"].as_str() {
             Some("interrupted") => thread.turn_cut(TurnCut::Interrupted, &at.to_string()),
-            Some("failed") => thread.turn_cut(TurnCut::Error, &at.to_string()),
+            Some("failed") => thread.turn_cut(refusal(message), &at.to_string()),
             _ => {}
         },
         // OpenCode's own words: a switch of agent, model or folder, the
         // instructions and skills it gave the model, a compaction under way.
         _ => {}
+    }
+}
+
+/// Why a turn failed, as OpenCode names it: an account at its end or the
+/// provider's rate is a limit, and every other error is an error.
+fn refusal(idle: &Value) -> TurnCut {
+    match idle["error"]["type"].as_str() {
+        Some("provider.quota" | "provider.rate-limit") => TurnCut::Limit,
+        _ => TurnCut::Error,
     }
 }
 
