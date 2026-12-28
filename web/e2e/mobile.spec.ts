@@ -403,10 +403,8 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     const pull = () => scroller.evaluate((element) => {
       element.scrollTop = -element.scrollHeight;
     });
-    await pull();
-    await expect(conversation).toHaveAttribute("data-phone-conversation", "60", { timeout: 20_000 });
-    await pull();
-    await expect(conversation).toHaveAttribute("data-phone-conversation", "70", { timeout: 20_000 });
+    // A pull reaches the top of the rows drawn so far, more of which come in over it until the page before is asked for.
+    await expect.poll(async () => { await pull(); return conversation.getAttribute("data-phone-conversation"); }, { timeout: 20_000 }).toBe("70");
     await expect(phone.locator("[data-phone-older]")).toHaveCount(0);
     await expect.poll(async () => { await pull(); return said.first().textContent(); }).toContain("turn 00");
     // What the agent writes next arrives on its own, and a reader at the end is taken to it.

@@ -42,6 +42,7 @@ import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
 import { drawnItems } from "./keptTalk";
 import { firstNewItem } from "./newWords";
+import { bringsResult } from "../talkLines";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { TALK, TALK_SHARE } from "./TalkRoom";
@@ -160,18 +161,20 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
   const { t } = useInterfaceTranslation();
   const dim = useDimmed();
   const agents = usePhone((s) => s.bots?.agents);
-  const items = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
+  const paged = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
+  // The main conversation draws no line for the letter a thread's result came by, as the desktop's.
+  const items = useMemo(() => (lasting ? paged.filter((item) => !bringsResult(item)) : paged), [paged, lasting]);
   const desk = useMemo(() => deskItemsOf(items), [items]);
   const held = page?.page ?? null;
   const olderMore = page?.olderMore ?? held?.more ?? false;
   const first = useMemo(() => (held ? firstPostOf(held, olderMore, lasting) : null), [held, olderMore, lasting]);
   const scroller = useRef<HTMLDivElement>(null);
-  const firstItem = items[0]?.id ?? null;
+  const firstItem = paged[0]?.id ?? null;
   // A copy goes on from the computer's own page once that is here.
   const copy = page?.copy === true;
   const earlier = useCallback(() => { if (thread !== null && firstItem !== null && !copy) readThread(thread, firstItem); }, [thread, firstItem, copy]);
   const newWords = useMemo(() => firstNewItem(items, page?.fresh, olderMore), [items, page?.fresh, olderMore]);
-  const lastItem = items.at(-1)?.id;
+  const lastItem = paged.at(-1)?.id;
   const later = useCallback(() => { if (thread !== null && lastItem !== undefined) readLater(thread, lastItem); }, [thread, lastItem]);
 
   // What was said in this box and the page does not show yet (`sentWords.ts`). It brings the conversation to its end, where it stands.
@@ -293,7 +296,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
       {onFindClose && thread !== null ? <ThreadFindBar thread={thread} onClose={onFindClose} /> : null}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
-      <EndScroller box={scroller} scrollKey={scrollKey} follows={!beyond} low={atFoot && !held} onNearTop={olderMore ? (reading) => { if (reading) earlier(); } : undefined} onNearEnd={beyond ? later : undefined} {...TALK} className={cn(TALK_SHARE, dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <EndScroller box={scroller} scrollKey={scrollKey} follows={!beyond} low={atFoot && !held} onNearTop={olderMore ? (reading) => { if (reading && !page?.olderFailed) earlier(); } : undefined} onNearEnd={beyond ? later : undefined} {...TALK} className={cn(TALK_SHARE, dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null || !page || page.state === "reading" || page.state === "failed" || !held ? (
           // Words said while a conversation is read stand at the foot, where its last message will be, and those it begins with at its top.
           <div key="reading" className="flex flex-col" data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>

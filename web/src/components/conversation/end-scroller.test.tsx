@@ -297,6 +297,20 @@ it("tells that the top nears two screens before it, so a throw goes on into the 
   expect(near.top).toHaveBeenLastCalledWith(true);
 });
 
+// The rows held are drawn before the page before is asked for, and one pull can reach the top of both: no other scroll follows it.
+it("goes on telling a reader at the top as rows join over them, until enough stand there", async () => {
+  await draw();
+  await scroll(room - total());
+  near.top.mockClear();
+  rows.unshift(["o1", 100]);
+  await draw();
+  expect(near.top).toHaveBeenLastCalledWith(true);
+  near.top.mockClear();
+  rows.unshift(["o0", 2_000]);
+  await draw();
+  expect(near.top).not.toHaveBeenCalled();
+});
+
 it("tells of too little over the reader as it is laid out, before any scroll", async () => {
   rows = rows.slice(0, 5);
   await draw();

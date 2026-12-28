@@ -420,6 +420,8 @@ export type PhoneState = {
   spokenPosts: boolean;
   /** Whether the open computer takes a person's `@` of bots (`send.to`) and `3번 더` (`talk_more`): `bot_talk` in its hello on this page (PRD bot-to-bot-talk 3); false until it says so, since one before it refuses both. */
   botTalks: boolean;
+  /** Whether the open computer is told that a thread's question was answered in its bot's main conversation (`from_conversation` in its hello on this page); false until it says so, since one before it refuses the field. */
+  answersFromConversation: boolean;
   /** Whether the open computer takes the answer to a Hide Bot thread's approval card (`bot_approval` in its hello on this page, PRD bot-other-device); false until it says so, so a card on a computer before it is shown alone. */
   botApprovals: boolean;
   /** Whether the open computer takes ■ on a Hide Bot turn (`bot_stop` in its hello on this page); false until it says so, so a bot's box on a computer before it shows no ■. */
@@ -615,6 +617,7 @@ const initial: PhoneState = {
   switches: false,
   spokenPosts: false,
   botTalks: false,
+  answersFromConversation: false,
   botApprovals: false,
   botStops: false,
   askFolds: false,
@@ -770,6 +773,7 @@ export function applyFrame(frame: ServerFrame): void {
         switches: frame.switch === true,
         spokenPosts: frame.spoken === true,
         botTalks: frame.bot_talk === true,
+        answersFromConversation: frame.from_conversation === true,
         botApprovals: frame.bot_approval === true,
         botStops: frame.bot_stop === true,
         askFolds: frame.ask_fold === true,

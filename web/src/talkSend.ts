@@ -212,7 +212,7 @@ export function useTalkSend({ target, tray, agent, last = null, onSent }: { targ
     // The bots picked with `@`, by id, only to a core that takes them (PRD bot-to-bot-talk 3); an older one would refuse the field.
     const to = out.to.length > 0 && botTalkOn(useShellStore.getState().desk) ? out.to : [];
     // In a room, a message calling another bot opens a new thread under it that bot leads, as ⌘↵ opens one.
-    const place = answers !== null ? { thread: answers }
+    const place = answers !== null ? { thread: answers, from_conversation: true }
       : target.kind === "thread" ? { thread: target.thread }
       : target.kind === "start" ? { bot: target.bot, start: target.start }
       : way.apart || to.length > 0 ? { bot: target.bot, start: "new" as const }

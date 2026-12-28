@@ -7,7 +7,7 @@
 // iOS drops the throw or the bounce it is drawing when a page writes the scroll, and shows a frame of nothing. Until then what came is
 // tucked under the end, out of the layout the reader sees.
 
-import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_NAVIGATE, CONVERSATION_TO_END, END_FIRST, fromEnd, fromTop, keepScroll, keptScroll, placeAt, scrollAnchor, scrollPlace, stillAt } from "../../conversationScroll";
 import { cn } from "../../lib/utils";
 
@@ -33,7 +33,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
   follows?: boolean;
   rowNow?: (row: string) => string | undefined;
   low?: boolean;
-  /** The reader nears the top of what is drawn: by a scroll (`reading`), or as too little over them was laid out. */
+  /** The reader nears the top of what is drawn. `reading`: a scroll of theirs took them there, not a conversation too short to have one. */
   onNearTop?: (reading: boolean) => void;
   onNearEnd?: () => void;
   children: ReactNode;
@@ -41,6 +41,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
   const words = useRef<HTMLDivElement>(null);
   const latest = useRef({ follows, rowNow, onNearTop, onNearEnd });
   latest.current = { follows, rowNow, onNearTop, onNearEnd };
+  const readOn = useRef<() => void>(() => undefined);
 
   useLayoutEffect(() => {
     const scroller = box.current!;
@@ -69,6 +70,8 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     const fingers = new Set<number>();
     const heard = new AbortController();
     let moving = false;
+    /** The reader's last scroll ended near the top, so what joins there and leaves them near it is read on from. */
+    let reading = false;
     let last = 0;
     let rests: ReturnType<typeof setTimeout> | undefined;
 
@@ -165,7 +168,8 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       wait();
       hold();
       note();
-      if (nearTop()) latest.current.onNearTop?.(true);
+      reading = nearTop();
+      if (reading) latest.current.onNearTop?.(true);
       if (fromEnd(scroller) < NEXT_PX) latest.current.onNearEnd?.();
     };
     const lift = ({ changedTouches }: TouchEvent) => {
@@ -193,11 +197,13 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       note();
     };
 
+    readOn.current = () => { if (reading && nearTop()) latest.current.onNearTop?.(true); };
+
     if (back) comeBack();
     else if (scroller.scrollTop !== 0) scroller.scrollTop = 0;
     const laidOut = new ResizeObserver(() => {
       hold();
-      if (scroller.clientHeight > 0 && nearTop()) latest.current.onNearTop?.(false);
+      if (scroller.clientHeight > 0 && nearTop()) latest.current.onNearTop?.(reading);
     });
     laidOut.observe(scroller);
     laidOut.observe(content);
@@ -217,6 +223,8 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       tuck(0);
     };
   }, [box, scrollKey]);
+  // A page can join that is not drawn yet, over a reader who stands at the very top and has nowhere to scroll.
+  useEffect(() => readOn.current());
 
   return (
     <div ref={box} {...END_FIRST} {...rest} className={cn("flex min-w-0 flex-col-reverse overflow-auto overscroll-contain [overflow-anchor:none]", className)}>
