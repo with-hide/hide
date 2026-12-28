@@ -654,8 +654,11 @@ impl Runtime {
                     .line(thread)
                     .and_then(|line| line.ask.as_ref())
                     .is_some_and(|ask| ask.by.is_some() || ask.lost.is_some());
+                let follows = person
+                    .then(|| self.desk_result_follows(thread, send.from_conversation))
+                    .flatten();
                 let item = if self.desk_away_leads(thread) && send.to.is_empty() {
-                    self.desk_away_led_reply(thread, &text, (send.mentions, files), answering)?
+                    self.desk_away_led_reply(thread, &text, (send.mentions, files), answering)
                 } else if send.to.is_empty() {
                     self.desk_thread_reply(
                         thread,
@@ -664,7 +667,7 @@ impl Runtime {
                         files,
                         send.again,
                         answering,
-                    )?
+                    )
                 } else {
                     let words = super::talk::PersonWords {
                         text: &text,
@@ -672,8 +675,16 @@ impl Runtime {
                         files,
                         again: send.again,
                     };
-                    self.desk_talk_person(thread, words, answering, &send.to)?
+                    self.desk_talk_person(thread, words, answering, &send.to)
                 };
+                // Words that were refused said nothing.
+                if item.is_err()
+                    && let Some((told, was)) = follows
+                    && let Some(line) = self.desk.threads.line_mut(told)
+                {
+                    line.reporting = was;
+                }
+                let item = item?;
                 // A person's word starts the thread's talk anew (PRD 4), but
                 // for the answer to a bot's question, which goes on in it.
                 let answered_bot = asked_by_bot

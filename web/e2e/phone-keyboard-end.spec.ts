@@ -4,7 +4,7 @@
 // component test's page without a layout cannot show.
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, fromEnd, pairRelay, relayTest as test } from "./phone-relay-fixture";
 
 const PHONE = { width: 393, height: 852 };
 test.use({ viewport: PHONE, locale: "ko-KR", hasTouch: true, isMobile: true });
@@ -41,7 +41,6 @@ const keyboard = (page: Page, up: boolean) => page.evaluate(async ([height, home
   await frame();
 }, [PHONE.height, HOME_BAR, FIRST_STEP, STEP, KEYBOARD, up ? 1 : 0]);
 
-const left = (scroller: Locator) => scroller.evaluate((element) => Math.round(element.scrollHeight - element.clientHeight - element.scrollTop));
 const talk = (page: Page) => page.locator("[data-desk-thread-conversation]");
 
 async function enter(page: Page, row: string) {
@@ -63,7 +62,7 @@ async function staysAtTheEnd(page: Page, last: Locator) {
   const from: number[] = [];
   for (const up of [true, false, true, false]) {
     await keyboard(page, up);
-    from.push(await left(talk(page)));
+    from.push(await fromEnd(talk(page)));
   }
   expect(from, "how far the end is, at each rise and fall").toEqual([0, 0, 0, 0]);
   await keyboard(page, true);
@@ -91,12 +90,12 @@ test("a session read at its end keeps it over the keyboard, opened the first tim
   // Left a little above the end under the keyboard, and opened again with all the room: that place shows the end.
   await keyboard(page, true);
   await readUp(talk(page), 120);
-  await expect.poll(() => left(talk(page))).toBe(120);
+  await expect.poll(() => fromEnd(talk(page))).toBe(120);
   await leave(page);
   await keyboard(page, false);
   await enter(page, SESSION);
   await expect(last).toBeInViewport({ ratio: 1 });
-  await expect.poll(() => left(talk(page))).toBe(0);
+  await expect.poll(() => fromEnd(talk(page))).toBe(0);
   await staysAtTheEnd(page, last);
 });
 
