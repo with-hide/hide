@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::source::FileIdentity;
+use crate::store::Records;
 use crate::{Agent, ReadRefusal, label_transcript};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,7 +83,7 @@ impl SessionActivity {
 /// agent writing its records ([`ReadRefusal::InMotion`]) says nothing about
 /// the session or its route, and a read a moment later can answer.
 ///
-/// A plain look (no route or owner proof asked, not Cursor) remembers where
+/// A plain look (no route or owner proof asked, not a graph's) remembers where
 /// it found the session (`FOUND`): a later look whose file kept its identity,
 /// size and time answers from there without locating or proving it again,
 /// and one whose file moved proves that file alone before it locates anew.
@@ -93,8 +94,13 @@ pub fn read(
     request: &SessionActivityRequest,
 ) -> Result<SessionActivity, ReadRefusal> {
     let reading = &accounts.reading(request.agent, &request.account)?;
-    let plain =
-        request.agent != Agent::Cursor && !request.exact_route && request.expected_id.is_none();
+    // The parts of a graph's store move apart, so where it was found answers
+    // for nothing.
+    let findable = match crate::store::of(request.agent).records {
+        Records::Lines | Records::Rows => true,
+        Records::Graph => false,
+    };
+    let plain = findable && !request.exact_route && request.expected_id.is_none();
     if !plain {
         return read_found(reading, request, None).map(|(activity, _)| activity);
     }
@@ -231,58 +237,37 @@ fn read_found(
         return Err("session_route_owner_changed".into());
     }
     if request.exact_route {
-        if !request.agent.requires_native_file_proof() {
-            return Err("session_route_unsupported".into());
-        }
+        let confirm_route = crate::store::of(request.agent)
+            .route
+            .ok_or("session_route_unsupported")?;
         let native_id = before
             .native_session_id
             .as_deref()
             .ok_or("session_route_unconfirmed")?;
         let cwd = request.cwd.as_deref().ok_or("session_route_unconfirmed")?;
-        crate::native_file::confirm_route(
-            accounts,
-            request.agent,
-            &path,
-            native_id,
-            Path::new(cwd),
-        )
-        .map_err(|error| ReadRefusal::of(&error))?;
+        confirm_route(accounts, &path, native_id, Path::new(cwd))
+            .map_err(|error| ReadRefusal::of(&error))?;
     }
-    if request.agent == Agent::Hermes {
-        // The proof and the look are each one read of the session's own row,
-        // so nothing between them can put another session in its place.
-        let activity = crate::hermes::activity(&path)?;
-        let found = Found {
-            path,
-            incarnation: before.incarnation,
-            bytes: activity.bytes,
-            modified_at_unix_ms: activity.modified_at_unix_ms,
-        };
-        return Ok((activity, found));
-    }
-    if request.agent == Agent::Cursor {
-        let native_id = before
-            .native_session_id
-            .as_deref()
-            .ok_or("session_route_unconfirmed")?;
-        let cwd = request.cwd.as_deref().ok_or("session_route_unconfirmed")?;
-        let activity = crate::cursor::activity(accounts.home(), &path, native_id, cwd)
-            .map_err(|error| error.to_string())?;
-        let after =
-            crate::confirm_session_file(accounts, request.agent, &path, Some(native_id), Some(cwd))
-                .map_err(|error| ReadRefusal::of(&error))?;
-        if before.owner != after.owner || before.incarnation != after.incarnation {
-            return Err("session_activity_read_changed".into());
-        }
-        let found = Found {
-            path,
-            incarnation: after.incarnation,
-            bytes: activity.bytes,
-            modified_at_unix_ms: activity.modified_at_unix_ms,
-        };
-        return Ok((activity, found));
-    }
-    let file = crate::source::open(&path).map_err(|_| "session_activity_open_failed".to_owned())?;
+    let (activity, incarnation) =
+        (crate::store::of(request.agent).activity)(accounts, request, &path, before)?;
+    let found = Found {
+        path,
+        incarnation,
+        bytes: activity.bytes,
+        modified_at_unix_ms: activity.modified_at_unix_ms,
+    };
+    Ok((activity, found))
+}
+
+/// The activity of a session kept in a file of its own: the file's length and
+/// time, between two proofs of the same file.
+pub(crate) fn of_file(
+    accounts: &Accounts,
+    request: &SessionActivityRequest,
+    path: &Path,
+    before: ConfirmedLabelSession,
+) -> Result<(SessionActivity, String), ReadRefusal> {
+    let file = crate::source::open(path).map_err(|_| "session_activity_open_failed".to_owned())?;
     let metadata = file
         .metadata()
         .map_err(|_| "session_activity_stat_failed".to_owned())?;
@@ -297,7 +282,7 @@ fn read_found(
     let after = crate::confirm_session_file(
         accounts,
         request.agent,
-        &path,
+        path,
         reported_id,
         request.cwd.as_deref(),
     )
@@ -316,13 +301,7 @@ fn read_found(
         bytes: metadata.len(),
         write_mark: Some(metadata.len()),
     };
-    let found = Found {
-        path,
-        incarnation: sampled_incarnation,
-        bytes: activity.bytes,
-        modified_at_unix_ms,
-    };
-    Ok((activity, found))
+    Ok((activity, sampled_incarnation))
 }
 
 #[cfg(test)]

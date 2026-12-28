@@ -363,7 +363,13 @@ fn kept_beside(agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
         SessionFormat::Grok => path.map(|path| {
             crate::grok::summary(path, &mut 0).map(|summary| (summary.model, summary.effort))
         }),
-        _ => None,
+        SessionFormat::Claude
+        | SessionFormat::Codex
+        | SessionFormat::Pi
+        | SessionFormat::Omp
+        | SessionFormat::Cursor
+        | SessionFormat::Antigravity
+        | SessionFormat::Hermes => None,
     };
     match kept {
         None => {}

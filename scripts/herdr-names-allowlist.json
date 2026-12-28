@@ -302,7 +302,7 @@
     "hide-platform/tests/it/process.rs": {"max": 17, "reason": "test"},
     "hide-screen-rules/src/lib.rs": {"max": 8, "reason": "attribution"},
     "hide-screen-rules/tests/it/main.rs": {"max": 5, "reason": "test"},
-    "hide-session/src/lib.rs": {"max": 4, "reason": "test"},
+    "hide-session/src/lib.rs": {"max": 2, "reason": "test"},
     "hide-session/src/sightings.rs": {"max": 5, "reason": "attribution"},
     "hide-session/tests/fixtures/thread/antigravity-1.4.11/transcript_full.jsonl": {"max": 14, "reason": "fixture"},
     "hide-session/tests/fixtures/thread/codex-0.166.0/sessions/2026/10/30/rollout-2026-10-30T12-07-30-01a18cb5-3c3a-7060-b86b-164ca517dc11.jsonl": {"max": 2, "reason": "fixture"},

@@ -1,4 +1,4 @@
-use crate::account::Accounts;
+use crate::account::{Accounts, Root};
 use crate::file_cache;
 use crate::{
     Agent, ConversationCheckpoint, ConversationCursor, ConversationEvent, EventKind, ParsedSession,
@@ -7,8 +7,6 @@ use crate::{
 use hide_agent_adapter::AccountKey;
 use hide_project::ProjectIdentity;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -37,46 +35,54 @@ pub const SESSIONS_CUT: &str = "only the newest sessions were read";
 /// found and the read says it was cut ([`SESSIONS_CUT`]), never failing.
 const SESSION_WALK_LIMIT: usize = 10 * SESSION_DISCOVERY_LIMIT;
 
+/// How an agent's sessions reach a catalog read, as its store answers
+/// (`crate::store::Store::catalog`).
+#[allow(clippy::type_complexity)] // a question reads best with its whole signature
+pub(crate) enum Catalog {
+    /// A file per session, walked and read into the project's sessions and
+    /// the folders agents worked in.
+    Files(Files),
+    /// No file per session (agy's index, Hermes's database): the folders its
+    /// sessions in one account worked in since a time, each with when, and no
+    /// project's sessions.
+    Folders(fn(root: &Root, since_unix_ms: u64) -> Result<Vec<(PathBuf, u64)>, String>),
+}
+
+/// The session files a catalog read walks.
+#[allow(clippy::type_complexity)] // a question reads best with its whole signature
+pub(crate) struct Files {
+    /// The session files below one account's place.
+    pub(crate) walk: fn(
+        place: &Path,
+        found: &mut Vec<PathBuf>,
+        walk: &mut Walk,
+    ) -> Result<(), SessionCatalogError>,
+    /// The folder a session file names, or why it names none.
+    pub(crate) folder: fn(accounts: &Accounts, path: &Path) -> Result<Option<PathBuf>, HeaderError>,
+    /// One session's row, read on from what its last listing kept.
+    pub(crate) row: fn(
+        accounts: &Accounts,
+        path: &Path,
+        cwd: &Path,
+        kept: Option<file_cache::Listed>,
+    ) -> Option<file_cache::Listed>,
+    /// Whether a row kept of a file whose stamp holds may still answer for
+    /// it, for an agent whose facts come from that file alone; `None` for one
+    /// that keeps some beside it, whose files are read each time.
+    pub(crate) kept:
+        Option<fn(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>) -> bool>,
+}
+
 /// The agents that keep a file per session, in the order the walk reads them.
-const FILE_AGENTS: [Agent; 6] = [
-    Agent::Claude,
-    Agent::Codex,
-    Agent::Pi,
-    Agent::Omp,
-    Agent::Grok,
-    Agent::Cursor,
-];
+fn file_agents() -> impl Iterator<Item = (Agent, &'static Files)> {
+    Agent::supported().filter_map(|agent| match &crate::store::of(agent).catalog {
+        Catalog::Files(files) => Some((agent, files)),
+        Catalog::Folders(_) => None,
+    })
+}
 
 /// Why an agent the folder search had not reached by its deadline is left out.
 const LATE: &str = "the search ran out of time";
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionFilter {
-    #[default]
-    All,
-    Codex,
-    Claude,
-    Grok,
-    Pi,
-    Omp,
-    Cursor,
-}
-
-impl SessionFilter {
-    pub fn includes(self, agent: Agent) -> bool {
-        matches!(self, Self::All)
-            || matches!(
-                (self, agent),
-                (Self::Codex, Agent::Codex)
-                    | (Self::Claude, Agent::Claude)
-                    | (Self::Grok, Agent::Grok)
-                    | (Self::Pi, Agent::Pi)
-                    | (Self::Omp, Agent::Omp)
-                    | (Self::Cursor, Agent::Cursor)
-            )
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -219,8 +225,8 @@ impl SessionCatalog {
     ) -> Result<ProjectSessions, SessionCatalogError> {
         let mut refusals = Vec::new();
         let mut files = Vec::new();
-        for agent in FILE_AGENTS {
-            let (found, cut) = self.agent_files(agent)?;
+        for (agent, listing) in file_agents() {
+            let (found, cut) = self.agent_files(agent, listing)?;
             if cut {
                 refuse_once(
                     &mut refusals,
@@ -230,7 +236,7 @@ impl SessionCatalog {
                     },
                 );
             }
-            files.extend(found.into_iter().map(|path| (agent, path)));
+            files.extend(found.into_iter().map(|path| (agent, listing, path)));
         }
 
         let mut sessions = Vec::new();
@@ -238,9 +244,9 @@ impl SessionCatalog {
         // other file is for a file that left the listing.
         let listed = files
             .iter()
-            .map(|(_, path)| path.clone())
+            .map(|(_, _, path)| path.clone())
             .collect::<HashSet<_>>();
-        for (agent, path) in files {
+        for (agent, listing, path) in files {
             if agent.requires_native_file_proof()
                 && crate::native_file::inside_root(&self.accounts, agent, &path).is_err()
             {
@@ -254,8 +260,10 @@ impl SessionCatalog {
             // Taken before the bytes are read: a change during the read
             // leaves a stamp older than the bytes, so the next call reads again.
             let stamp = crate::stamp::stamp_at(&path);
-            let kept_stamp = file_cache::keeps(agent).then(|| stamp.clone()).flatten();
-            let cwd = match self.file_cwd(agent, &path, kept_stamp.clone()) {
+            // `None` for an agent whose files are read each time, so nothing
+            // of them is kept.
+            let kept_stamp = listing.kept.and(stamp.clone());
+            let cwd = match self.file_cwd(listing, &path, kept_stamp.clone()) {
                 Ok(Some(cwd)) => cwd,
                 Ok(None) | Err(HeaderError::Unreadable(_) | HeaderError::NoFolder) => continue,
                 // A file whose header is refused belongs to no Project the
@@ -271,28 +279,16 @@ impl SessionCatalog {
             if identity.id != project.id {
                 continue;
             }
-            let session = match agent {
-                Agent::Claude | Agent::Codex => file_cache::session(
-                    &path,
-                    kept_stamp,
-                    |_| true,
-                    |earlier| {
-                        let kept = earlier.and_then(|(_, kept)| kept);
-                        Some(list_transcript(agent, &path, &cwd, kept))
-                    },
-                ),
-                // `kept_stamp` is `None` for an agent whose files are read
-                // each time, so nothing of them is kept.
-                _ => file_cache::session(
-                    &path,
-                    kept_stamp,
-                    |kept| still_proven(&self.accounts, kept, stamp.as_deref()),
-                    |_| {
-                        read_project_session(&self.accounts, agent, path.clone(), cwd.clone())
-                            .map(|session| (session, None))
-                    },
-                ),
-            }
+            let session = file_cache::session(
+                &path,
+                kept_stamp,
+                |kept| {
+                    listing
+                        .kept
+                        .is_some_and(|holds| holds(&self.accounts, kept, stamp.as_deref()))
+                },
+                |earlier| (listing.row)(&self.accounts, &path, &cwd, earlier),
+            )
             .map(|session| ProjectSession {
                 stamp,
                 account,
@@ -302,8 +298,8 @@ impl SessionCatalog {
                 sessions.push(session);
             }
         }
-        for agent in FILE_AGENTS {
-            for store in self.agent_stores(agent) {
+        for (agent, _) in file_agents() {
+            for store in stores(&self.accounts, agent) {
                 file_cache::retain(&store, &listed);
             }
         }
@@ -318,7 +314,7 @@ impl SessionCatalog {
         if sessions.len() + refusals.len() > self.limit {
             let room = self
                 .limit
-                .saturating_sub(refusals.len() + FILE_AGENTS.len());
+                .saturating_sub(refusals.len() + file_agents().count());
             for session in sessions.split_off(room) {
                 refuse_once(
                     &mut refusals,
@@ -332,40 +328,24 @@ impl SessionCatalog {
         Ok(ProjectSessions { sessions, refusals })
     }
 
-    /// The folders one agent of [`FILE_AGENTS`] keeps its session files in,
-    /// one per account the node registered, when that agent has them here.
-    fn agent_stores(&self, agent: Agent) -> Vec<PathBuf> {
-        match agent {
-            Agent::Claude | Agent::Codex => crate::session_roots(&self.accounts, agent),
-            Agent::Pi | Agent::Omp | Agent::Grok | Agent::Cursor => {
-                crate::native_file::roots(&self.accounts, agent)
-            }
-            Agent::Antigravity | Agent::Hermes => Vec::new(),
-        }
-    }
-
-    /// The session files of one agent of [`FILE_AGENTS`], in the one walk
+    /// The session files of one agent of [`file_agents`], in the one walk
     /// both the project's sessions and the folders agents worked in read, so
     /// an agent whose sessions Hide learns to read shows in both (PRD
     /// device-add-project D-10): at most the catalog's limit, the newest by
     /// modification time, and `true` when some were left out, older ones or
     /// ones the walk did not reach by its bound ([`SESSION_WALK_LIMIT`]).
-    fn agent_files(&self, agent: Agent) -> Result<(Vec<PathBuf>, bool), SessionCatalogError> {
+    fn agent_files(
+        &self,
+        agent: Agent,
+        listing: &Files,
+    ) -> Result<(Vec<PathBuf>, bool), SessionCatalogError> {
         let mut files = Vec::new();
         let mut walk = Walk {
             left: self.walk_limit,
             stopped: false,
         };
-        for root in self.agent_stores(agent) {
-            match agent {
-                Agent::Claude | Agent::Cursor => {
-                    collect_jsonl(&root, agent, 2, &mut files, &mut walk)?
-                }
-                Agent::Codex => collect_jsonl(&root, agent, 4, &mut files, &mut walk)?,
-                Agent::Pi | Agent::Omp => collect_jsonl(&root, agent, 1, &mut files, &mut walk)?,
-                Agent::Grok => collect_grok(&root, &mut files, &mut walk)?,
-                Agent::Antigravity | Agent::Hermes => {}
-            }
+        for root in stores(&self.accounts, agent) {
+            (listing.walk)(&root, &mut files, &mut walk)?;
         }
         if files.len() <= self.limit {
             return Ok((files, walk.stopped));
@@ -379,27 +359,15 @@ impl SessionCatalog {
         Ok((dated.into_iter().map(|(_, path)| path).collect(), true))
     }
 
-    /// The working directory session file `path` of `agent` names, kept
-    /// while it holds `stamp` for an agent whose headers are kept.
+    /// The working directory session file `path` names, kept while it holds
+    /// `stamp` for an agent whose headers are kept.
     fn file_cwd(
         &self,
-        agent: Agent,
+        listing: &Files,
         path: &Path,
         stamp: Option<String>,
     ) -> Result<Option<PathBuf>, HeaderError> {
-        if agent == Agent::Cursor {
-            return crate::cursor::header(self.accounts.home(), path)
-                .map(|header| Some(header.cwd))
-                .map_err(|error| match &error {
-                    SessionError::Checkpoint(reason)
-                        if reason == crate::cursor::CWD_UNCONFIRMED =>
-                    {
-                        HeaderError::NoFolder
-                    }
-                    _ => HeaderError::Unreadable(error.to_string()),
-                });
-        }
-        file_cache::header_cwd(path, stamp, || session_cwd(agent, path))
+        file_cache::header_cwd(path, stamp, || (listing.folder)(&self.accounts, path))
     }
 
     /// The folders agents worked in on this machine since `since_unix_ms`,
@@ -428,12 +396,12 @@ impl SessionCatalog {
             }
         };
         let late = || Instant::now() >= deadline;
-        for agent in FILE_AGENTS {
+        for (agent, listing) in file_agents() {
             if late() {
                 refuse(agent, LATE.to_owned());
                 continue;
             }
-            let files = match self.agent_files(agent) {
+            let files = match self.agent_files(agent, listing) {
                 Ok((files, cut)) => {
                     if cut {
                         refuse(agent, SESSIONS_CUT.to_owned());
@@ -446,7 +414,7 @@ impl SessionCatalog {
                 }
             };
             let listed = files.iter().cloned().collect();
-            for store in self.agent_stores(agent) {
+            for store in stores(&self.accounts, agent) {
                 file_cache::retain(&store, &listed);
             }
             for path in files {
@@ -465,9 +433,8 @@ impl SessionCatalog {
                 if changed < since_unix_ms {
                     continue;
                 }
-                let stamp = crate::stamp::stamp_at(&path);
-                let kept_stamp = file_cache::keeps(agent).then_some(stamp).flatten();
-                match self.file_cwd(agent, &path, kept_stamp) {
+                let kept_stamp = listing.kept.and_then(|_| crate::stamp::stamp_at(&path));
+                match self.file_cwd(listing, &path, kept_stamp) {
                     Ok(Some(cwd)) => {
                         let entry = newest.entry((agent, cwd)).or_insert(changed);
                         *entry = (*entry).max(changed);
@@ -482,34 +449,25 @@ impl SessionCatalog {
                 }
             }
         }
-        let antigravity = if late() {
-            Err(LATE.to_owned())
-        } else {
-            crate::antigravity::worked_folders(self.accounts.home(), since_unix_ms)
-        };
-        match antigravity {
-            Ok(rows) => {
-                for (cwd, at) in rows {
-                    let entry = newest.entry((Agent::Antigravity, cwd)).or_insert(at);
-                    *entry = (*entry).max(at);
-                }
-            }
-            Err(reason) => refuse(Agent::Antigravity, reason),
-        }
-        for (_, root) in self.accounts.roots(Agent::Hermes) {
-            let rows = if late() {
-                Err(LATE.to_owned())
-            } else {
-                crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
+        for agent in Agent::supported() {
+            let Catalog::Folders(worked) = &crate::store::of(agent).catalog else {
+                continue;
             };
-            match rows {
-                Ok(rows) => {
-                    for (cwd, at) in rows {
-                        let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
-                        *entry = (*entry).max(at);
+            for (_, root) in self.accounts.roots(agent) {
+                let rows = if late() {
+                    Err(LATE.to_owned())
+                } else {
+                    worked(root, since_unix_ms)
+                };
+                match rows {
+                    Ok(rows) => {
+                        for (cwd, at) in rows {
+                            let entry = newest.entry((agent, cwd)).or_insert(at);
+                            *entry = (*entry).max(at);
+                        }
                     }
+                    Err(reason) => refuse(agent, reason),
                 }
-                Err(reason) => refuse(Agent::Hermes, reason),
             }
         }
         let mut folders = newest
@@ -529,47 +487,30 @@ impl SessionCatalog {
         });
         WorkedFolders { folders, refusals }
     }
+}
 
-    pub fn filtered(
-        sessions: &[ProjectSession],
-        filter: SessionFilter,
-        query: &str,
-    ) -> Vec<ProjectSession> {
-        let query = query.trim().to_lowercase();
-        sessions
-            .iter()
-            .filter(|session| filter.includes(session.agent))
-            .filter(|session| {
-                query.is_empty()
-                    || session
-                        .first_human_request
-                        .as_ref()
-                        .is_some_and(|value| value.to_lowercase().contains(&query))
-                    || session
-                        .title
-                        .as_ref()
-                        .is_some_and(|value| value.to_lowercase().contains(&query))
-                    || session
-                        .checkout_path
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .contains(&query)
-            })
-            .cloned()
-            .collect()
+/// The folders `agent` keeps its session files in, one per account the node
+/// registered: each proven down from its account's folder for an agent whose
+/// session is proven by its own file, and for Claude Code and Codex the
+/// default account's as it is, a link followed (`crate::session_roots`).
+pub(crate) fn stores(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
+    if agent.requires_native_file_proof() {
+        crate::native_file::roots(accounts, agent)
+    } else {
+        crate::session_roots(accounts, agent)
     }
 }
 
 /// The work bound of one agent's walk: how many more entries it may look
 /// at, and whether it stopped for want of more.
-struct Walk {
+pub(crate) struct Walk {
     left: usize,
     stopped: bool,
 }
 
 impl Walk {
     /// Takes one entry, or answers `false` once the bound is spent.
-    fn visit(&mut self) -> bool {
+    pub(crate) fn visit(&mut self) -> bool {
         if self.left == 0 {
             self.stopped = true;
             return false;
@@ -579,10 +520,20 @@ impl Walk {
     }
 }
 
-fn collect_jsonl(
+/// Whether `path` is named as a session's JSONL file.
+pub(crate) fn is_jsonl(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "jsonl")
+}
+
+/// The files below `root` that `is_session` takes, in folders at most `depth`
+/// down. `follow` takes a link as what it leads to; an agent whose session is
+/// proven by its own file has none on the way.
+pub(crate) fn collect(
     root: &Path,
-    agent: Agent,
     depth: usize,
+    follow: bool,
+    is_session: fn(&Path) -> bool,
     output: &mut Vec<PathBuf>,
     walk: &mut Walk,
 ) -> Result<(), SessionCatalogError> {
@@ -608,72 +559,13 @@ fn collect_jsonl(
                 source,
             })?
             .path();
-        if agent.requires_native_file_proof()
-            && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink())
-        {
+        if !follow && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
             continue;
         }
         if path.is_dir() && depth > 0 {
-            collect_jsonl(&path, agent, depth - 1, output, walk)?;
-        } else if (agent == Agent::Cursor
-            && path.file_name().is_some_and(|name| name == "store.db"))
-            || (agent != Agent::Cursor
-                && path
-                    .extension()
-                    .is_some_and(|extension| extension == "jsonl"))
-        {
+            collect(&path, depth - 1, follow, is_session, output, walk)?;
+        } else if is_session(&path) {
             output.push(path);
-        }
-    }
-    Ok(())
-}
-
-/// Grok keeps a folder per session, grouped by cwd; only its conversation
-/// file is a session, and a folder's other files are never visited.
-fn collect_grok(
-    root: &Path,
-    output: &mut Vec<PathBuf>,
-    walk: &mut Walk,
-) -> Result<(), SessionCatalogError> {
-    // Grok's own sweep may remove a folder between two listings.
-    let entries = |directory: &Path| match fs::read_dir(directory) {
-        Ok(entries) => Ok(Some(entries)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(SessionCatalogError::Io {
-            operation: "read_directory",
-            path: directory.to_path_buf(),
-            source,
-        }),
-    };
-    let folders = |entries: fs::ReadDir, walk: &mut Walk| {
-        let mut folders = Vec::new();
-        for entry in entries {
-            if !walk.visit() {
-                break;
-            }
-            let entry = entry.map_err(|source| SessionCatalogError::Io {
-                operation: "read_entry",
-                path: root.to_path_buf(),
-                source,
-            })?;
-            // A link or a dot entry is no native session folder.
-            if entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && !entry.file_name().to_string_lossy().starts_with('.')
-            {
-                folders.push(entry.path());
-            }
-        }
-        Ok::<_, SessionCatalogError>(folders)
-    };
-    let Some(groups) = entries(root)? else {
-        return Ok(());
-    };
-    for group in folders(groups, walk)? {
-        let Some(sessions) = entries(&group)? else {
-            continue;
-        };
-        for session in folders(sessions, walk)? {
-            output.push(session.join(crate::grok::UPDATES));
         }
     }
     Ok(())
@@ -694,40 +586,23 @@ pub(crate) enum HeaderError {
     NoFolder,
 }
 
-/// The cwd a session file names, or why its header named none.
-fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError> {
-    let unreadable = |error: &dyn Display| HeaderError::Unreadable(error.to_string());
-    match agent {
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity | Agent::Hermes => {
-            crate::source::facts::header(agent, path)
-                .map(|header| Some(header.cwd))
-                .map_err(|error| {
-                    if crate::grok::places_in_no_folder(&error.to_string()) {
-                        HeaderError::NoFolder
-                    } else {
-                        unreadable(&error)
-                    }
-                })
-        }
-        Agent::Codex => {
-            let file = crate::source::open(path).map_err(|error| unreadable(&error))?;
-            crate::source::facts::codex_meta_of(file)
-                .map(|meta| {
-                    meta.as_ref()
-                        .and_then(|value| value.pointer("/payload/cwd"))
-                        .and_then(Value::as_str)
-                        .map(PathBuf::from)
-                })
-                .map_err(|error| HeaderError::Refused(error.to_string()))
-        }
-        Agent::Claude => {
-            let file = crate::source::open(path).map_err(|error| unreadable(&error))?;
-            crate::source::facts::claude(file, crate::source::facts::Wanted::Cwd)
-                .map(|head| head.cwd)
-                .map_err(|error| unreadable(&error))
-        }
-        Agent::Cursor => Ok(None),
+impl HeaderError {
+    pub(crate) fn unreadable(error: impl Display) -> Self {
+        Self::Unreadable(error.to_string())
     }
+}
+
+/// The folder `header` names, or why it named none.
+pub(crate) fn header_folder(
+    header: anyhow::Result<crate::source::facts::Header>,
+) -> Result<Option<PathBuf>, HeaderError> {
+    header.map(|header| Some(header.cwd)).map_err(|error| {
+        if crate::source::facts::places_in_no_folder(&error.to_string()) {
+            HeaderError::NoFolder
+        } else {
+            HeaderError::unreadable(error)
+        }
+    })
 }
 
 /// Whether `kept`, a Pi or omp file's session, may still answer for the file
@@ -737,7 +612,11 @@ fn session_cwd(agent: Agent, path: &Path) -> Result<Option<PathBuf>, HeaderError
 /// not listed as the kept one; no record past the header is read. The stamp
 /// is looked at again after the proof, so a file replaced meanwhile is read
 /// instead.
-fn still_proven(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>) -> bool {
+pub(crate) fn still_proven(
+    accounts: &Accounts,
+    kept: &ProjectSession,
+    stamp: Option<&str>,
+) -> bool {
     crate::confirm_session_file(
         accounts,
         kept.agent,
@@ -749,106 +628,52 @@ fn still_proven(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>)
         && crate::stamp::stamp_at(&kept.locator).as_deref() == stamp
 }
 
-/// A session of an agent other than Claude Code and Codex
-/// ([`list_transcript`]), read whole: a Pi or omp file once per change, the
-/// others on every listing.
-fn read_project_session(
+/// A session whose own file proves it (Pi, omp, Grok), read whole. `opened`
+/// adds what the agent keeps of the session apart from its records and says
+/// when the session itself was made, where its agent says so: a Pi or Grok
+/// fork copies its parent's records with their own times, so its first record
+/// tells the parent's start, not its own.
+pub(crate) fn read_whole(
     accounts: &Accounts,
     agent: Agent,
-    path: PathBuf,
-    cwd: PathBuf,
-) -> Option<ProjectSession> {
-    if agent == Agent::Cursor {
-        let home = accounts.home();
-        let header = crate::cursor::header(home, &path).ok()?;
-        let scope = crate::SessionReadScope {
-            id: header.id.clone(),
-            cwd: cwd.to_str()?.to_owned(),
-        };
-        let read = crate::cursor::read_all(home, &path, &scope);
-        let (events, availability) = match read {
-            Ok(parsed) => (parsed.events, SessionAvailability::Available),
-            Err(error) => (
-                Vec::new(),
-                SessionAvailability::Unavailable {
-                    reason: error.to_string(),
-                },
-            ),
-        };
-        return Some(ProjectSession {
-            id: header.id,
-            agent,
-            locator: path,
-            checkout_path: cwd,
-            first_human_request: first_human(&events).map(compact_snippet),
-            started_at_unix_ms: events
-                .first()
-                .and_then(|event| (event.at_unix_ms != 0).then_some(event.at_unix_ms)),
-            updated_at_unix_ms: header.updated_at.unwrap_or(header.created_at),
-            title: None,
-            event_count: events.len(),
-            availability,
-            stamp: None,
-            account: AccountKey::Default,
-        });
-    }
-    let metadata = fs::metadata(&path).ok();
+    path: &Path,
+    cwd: &Path,
+    opened: fn(&Path, &str, &mut ParsedSession) -> Option<u64>,
+) -> Option<file_cache::Listed> {
+    let metadata = fs::metadata(path).ok();
     let updated_at_unix_ms = metadata
         .as_ref()
         .and_then(|value| value.modified().ok())
         .and_then(system_time_ms)
         .unwrap_or_default();
-    let id = session_id(agent, &path);
-    if agent.requires_native_file_proof() && id.is_empty() {
-        return None;
-    }
-    let pi_before = (agent.requires_native_file_proof())
-        .then(|| crate::confirm_session_file(accounts, agent, &path, Some(&id), cwd.to_str()));
-    let stamp = crate::stamp::stamp_at(&path);
-    // When the session itself was made, where its file says so apart from
-    // its records: a Pi or Grok fork copies its parent's records with their
-    // own times, so its first record tells the parent's start, not its own.
+    let header = crate::store::of(agent).header?;
+    let id = header(accounts, path).ok()?.id;
+    let before = crate::confirm_session_file(accounts, agent, path, Some(&id), cwd.to_str());
+    let stamp = crate::stamp::stamp_at(path);
     let mut opened_at_unix_ms = None;
-    let (mut parsed, mut unavailable) = match (pi_before.as_ref(), metadata) {
-        (Some(Err(reason)), _) => (None, Some(reason.to_string())),
+    let (mut parsed, mut unavailable) = match (&before, metadata) {
+        (Err(reason), _) => (None, Some(reason.to_string())),
         (_, Some(metadata)) if metadata.len() > SESSION_READ_LIMIT_BYTES => {
             (None, Some("session_too_large".to_owned()))
         }
-        (_, Some(_)) => match read_bounded(&path, SESSION_READ_LIMIT_BYTES) {
+        (_, Some(_)) => match read_bounded(path, SESSION_READ_LIMIT_BYTES) {
             Ok(contents) => {
                 let mut parsed = parse_events(agent, &contents);
                 parsed.coalesce();
-                opened_at_unix_ms = pi_header_time(agent, &contents);
-                if agent == Agent::Grok {
-                    // Grok keeps its current title and when the session was
-                    // made beside the conversation.
-                    let summary = crate::grok::summary(&path, &mut 0).ok();
-                    opened_at_unix_ms = summary
-                        .as_ref()
-                        .and_then(|summary| summary.created_at_unix_ms);
-                    (parsed.title, parsed.custom_title) =
-                        summary.map(|summary| summary.title).unzip();
-                }
+                opened_at_unix_ms = opened(path, &contents, &mut parsed);
                 let unavailable = (parsed.events.is_empty() && parsed.skipped_lines > 0)
                     .then(|| "session_malformed".to_owned());
                 (Some(parsed), unavailable)
             }
-            Err(error) => (
-                None,
-                Some(if agent.requires_native_file_proof() {
-                    "session_unreadable".to_owned()
-                } else {
-                    format!("session_unreadable:{error}")
-                }),
-            ),
+            Err(_) => (None, Some("session_unreadable".to_owned())),
         },
         (_, None) => (None, Some("session_missing".to_owned())),
     };
-    if let Some(Ok(before)) = pi_before {
-        let after = crate::confirm_session_file(accounts, agent, &path, Some(&id), cwd.to_str());
+    if let Ok(before) = before {
+        let after = crate::confirm_session_file(accounts, agent, path, Some(&id), cwd.to_str());
         if !after
             .map(|after| {
-                crate::label_owner::same_read(agent, &path, &before, &after, stamp.as_deref())
+                crate::label_owner::same_read(agent, path, &before, &after, stamp.as_deref())
             })
             .unwrap_or(false)
         {
@@ -860,11 +685,11 @@ fn read_project_session(
         .as_ref()
         .map(|value| value.events.as_slice())
         .unwrap_or_default();
-    Some(ProjectSession {
+    let session = ProjectSession {
         id,
         agent,
-        locator: path,
-        checkout_path: cwd,
+        locator: path.to_path_buf(),
+        checkout_path: cwd.to_path_buf(),
         first_human_request: first_human(events).map(compact_snippet),
         started_at_unix_ms: opened_at_unix_ms
             .filter(|_| parsed.is_some())
@@ -887,7 +712,8 @@ fn read_project_session(
         }),
         stamp: None,
         account: AccountKey::Default,
-    })
+    };
+    Some((session, None))
 }
 
 /// What a Claude or Codex transcript's records said so far, and where the
@@ -954,26 +780,16 @@ impl Transcript {
     }
 }
 
-/// The time a Pi or omp session's header says the session was made, read
-/// as every other reader of that header reads it, past omp's title slot.
-fn pi_header_time(agent: Agent, contents: &str) -> Option<u64> {
-    if !matches!(agent, Agent::Pi | Agent::Omp) {
-        return None;
-    }
-    let mut remaining = contents.len() as u64;
-    crate::source::facts::native_header(agent, contents.as_bytes(), &mut remaining)
-        .ok()?
-        .opened_at_unix_ms
-}
-
 /// The listed facts of a Claude or Codex transcript, read on from `kept`,
-/// what its last listing read, and where this read stopped. A file past the
-/// size cap is answered from its size alone, so nothing of it is kept.
-fn list_transcript(
+/// what its last listing read, and where this read stopped, named by `id`. A
+/// file past the size cap is answered from its size alone, so nothing of it is
+/// kept.
+pub(crate) fn list_transcript(
     agent: Agent,
     path: &Path,
     cwd: &Path,
-    kept: Option<Transcript>,
+    kept: Option<file_cache::Listed>,
+    id: fn(&Path) -> String,
 ) -> file_cache::Listed {
     let metadata = fs::metadata(path).ok();
     let modified_unix_ms = metadata
@@ -987,13 +803,14 @@ fn list_transcript(
             Err("session_too_large".to_owned())
         }
         Some(metadata) => kept
+            .and_then(|(_, kept)| kept)
             .unwrap_or_default()
             .read_on(agent, path, metadata.len())
             .map_err(|error| format!("session_unreadable:{error}")),
     };
     let transcript = read.as_ref().ok();
     let session = ProjectSession {
-        id: session_id(agent, path),
+        id: id(path),
         agent,
         locator: path.to_path_buf(),
         checkout_path: cwd.to_path_buf(),
@@ -1027,7 +844,7 @@ fn list_transcript(
     (session, read.ok())
 }
 
-fn first_human(events: &[ConversationEvent]) -> Option<&str> {
+pub(crate) fn first_human(events: &[ConversationEvent]) -> Option<&str> {
     events
         .iter()
         .find(|event| event.kind == EventKind::Human)
@@ -1037,38 +854,6 @@ fn first_human(events: &[ConversationEvent]) -> Option<&str> {
 pub(crate) fn compact_snippet(value: &str) -> String {
     let compact = value.split_whitespace().collect::<Vec<_>>().join(" ");
     compact.chars().take(160).collect()
-}
-
-fn session_id(agent: Agent, path: &Path) -> String {
-    if agent.requires_native_file_proof() {
-        // project_sessions already rejected invalid metadata, never synthesize
-        // an identity from Pi's lossy pathname.
-        return crate::source::facts::header(agent, path)
-            .map(|header| header.id)
-            .unwrap_or_default();
-    }
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("unknown");
-    if agent == Agent::Claude {
-        return stem.to_owned();
-    }
-    // The listing reached this file because its `session_meta` named its
-    // cwd within the cap; a file rewritten since keeps the path's id.
-    let explicit = crate::source::facts::codex_meta(path)
-        .ok()
-        .flatten()
-        .and_then(|value| {
-            value
-                .pointer("/payload/id")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    explicit.unwrap_or_else(|| {
-        let digest = Sha256::digest(path.to_string_lossy().as_bytes());
-        format!("codex:{:x}", digest)
-    })
 }
 
 /// Adds `refusal` to `refusals` unless it is there.
@@ -1100,7 +885,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn mixed_provider_catalog_folds_linked_worktrees_and_keeps_order_through_filters() {
+    fn mixed_provider_catalog_folds_linked_worktrees_newest_first() {
         let root = tempdir().unwrap();
         let home = root.path().join("home");
         let project_root = root.path().join("project");
@@ -1126,14 +911,9 @@ mod tests {
             vec!["codex-1", "claude-1"]
         );
         assert_eq!(
-            SessionCatalog::filtered(&sessions, SessionFilter::Claude, "alpha").len(),
-            1
-        );
-        assert_eq!(
             sessions[1].first_human_request.as_deref(),
             Some("alpha request")
         );
-        assert!(SessionCatalog::filtered(&sessions, SessionFilter::Codex, "alpha").is_empty());
     }
 
     /// The folders agents worked in come from the walk the project's
@@ -1270,7 +1050,7 @@ mod tests {
         assert!(late.refusals.iter().all(|refusal| refusal.reason == LATE));
         // Antigravity's index and Hermes's database are searched beside the
         // agents' files.
-        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 2);
+        assert_eq!(late.refusals.len(), Agent::supported().count());
     }
 
     /// A Claude session of `cwd` named `name`, written at `minute` past
@@ -1701,7 +1481,8 @@ mod tests {
 
     #[test]
     fn a_listing_forgets_a_pi_or_omp_session_whose_file_it_no_longer_finds() {
-        for agent in [Agent::Pi, Agent::Omp] {
+        for folders in [&crate::pi::PI_FOLDERS, &crate::pi::OMP_FOLDERS] {
+            let agent = folders.agent;
             let root = tempdir().unwrap();
             // The walk names these files below the resolved home.
             let home = hide_platform::fs::identity::canonical(root.path()).unwrap();
@@ -1709,8 +1490,7 @@ mod tests {
             fs::create_dir_all(&checkout).unwrap();
             let project = hide_project::resolve(&checkout, "local").unwrap();
             let accounts = Accounts::new(&home);
-            let folder =
-                crate::native_file::default_directory(&accounts, agent, &checkout).unwrap();
+            let folder = (folders.folder)(accounts.root(agent).unwrap(), &home, &checkout).unwrap();
             fs::create_dir_all(&folder).unwrap();
             let file = |id: &str| {
                 let path = folder.join(format!("{id}.jsonl"));

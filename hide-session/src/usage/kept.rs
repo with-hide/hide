@@ -21,8 +21,8 @@ use std::time::Duration;
 use hide_platform::fs::lock::{Mode, Waited, lock_file};
 use hide_platform::fs::private;
 
-use super::Event;
 use super::records::{bounded, required};
+use super::{Calls, Event};
 use crate::Agent;
 
 /// Where the files are, below the home (`hide_kit::layout::usage_calls`).
@@ -143,9 +143,18 @@ fn keep_within(folder: &Path, events: &[Event], now_ms: u64, limits: &Limits) ->
     Ok(early)
 }
 
+/// The calls of a file Hide wrote down.
+pub(crate) fn begin() -> Calls {
+    Calls {
+        read_bytes: 0,
+        counted_elsewhere: false,
+        parse: Box::new(|record, _| parse(record).map(|event| vec![event])),
+    }
+}
+
 /// A line as its writer left it. A line that says less than a call must is
 /// skipped alone rather than failing the file it stands in.
-pub(super) fn parse(bytes: &[u8]) -> Result<Event, &'static str> {
+fn parse(bytes: &[u8]) -> Result<Event, &'static str> {
     let mut event: Event = serde_json::from_slice(bytes).map_err(|_| "record_invalid")?;
     if event.key.len() != 64 || !event.key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("identity_missing");
