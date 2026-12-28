@@ -26,7 +26,7 @@ connection closed, so no unread byte becomes the next request.
 
 Run as a program it serves on 127.0.0.1, writes its port to `--port-file` and
 logs each request (path, model, whether it was streamed, the token it
-answered) to `--log` as JSON lines.
+answered, whether it carried Hide's guidance) to `--log` as JSON lines.
 """
 
 import argparse
@@ -57,6 +57,10 @@ HOLD_SECONDS = 20
 MAX_BODY = 8 * 1024 * 1024
 # Roles whose text is the model's own; a token there was answered already.
 MODEL_ROLES = ("assistant", "model")
+
+
+# How the guidance Hide gives a session at its start begins (hide-agent-hooks/src/runtime.rs, START_CONTEXT).
+GUIDANCE = "Inside Hide, read more when you need it"
 
 
 def strings(value):
@@ -290,7 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(HOLD_SECONDS)
         streamed = bool(request.get("stream")) or "streamGenerateContent" in path or "alt=sse" in self.path
         self.record(kind=path.rsplit("/", 1)[-1], model=request.get("model"), stream=streamed, generation=generation,
-                    answered=token if token != "OK" else None, schema=text != token)
+                    answered=token if token != "OK" else None, schema=text != token,
+                    guidance=GUIDANCE in "\n".join(strings([request])))
         if path.endswith("/chat/completions"):
             self.chat(request, text, streamed)
         elif path.endswith("/responses"):
