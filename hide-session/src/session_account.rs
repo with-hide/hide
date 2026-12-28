@@ -53,37 +53,7 @@ pub fn read(
     if request.reference_kind != agent.proof_reference_kind() {
         return Err("session_kind_unsupported".into());
     }
-    match agent {
-        // agy's sessions stay in the default account (it keeps no profile
-        // account), as do retired Cursor's.
-        Agent::Antigravity | Agent::Cursor => Ok(AccountKey::Default),
-        Agent::Hermes => hermes(accounts, &request.reference_value),
-        agent => file(accounts, agent, Path::new(&request.reference_value)),
-    }
-}
-
-/// The account whose database of Hermes's keeps session `id`, each database
-/// asked once however many accounts name it. One that is not there keeps
-/// none; one that cannot be read refuses the answer rather than naming
-/// another account.
-fn hermes(accounts: &Accounts, id: &str) -> Result<AccountKey, ReadRefusal> {
-    if !crate::valid_native_id(id) {
-        return Err("session_id_invalid".into());
-    }
-    let mut asked = Vec::new();
-    let mut holding = None;
-    for (key, root) in accounts.roots(Agent::Hermes) {
-        let database = hide_platform::fs::identity::canonical(&root.place)
-            .unwrap_or_else(|_| root.place.clone());
-        if asked.contains(&database) {
-            continue;
-        }
-        if crate::hermes::keeps(&database, id)? && holding.replace(key.clone()).is_some() {
-            return Err(AMBIGUOUS.into());
-        }
-        asked.push(database);
-    }
-    holding.ok_or_else(|| RootRefusal::Missing.reason().into())
+    (crate::store::of(agent).account)(accounts, &request.reference_value)
 }
 
 fn default_alone(accounts: &Accounts, agent: Agent, id: &str) -> Result<AccountKey, ReadRefusal> {
@@ -97,7 +67,13 @@ fn default_alone(accounts: &Accounts, agent: Agent, id: &str) -> Result<AccountK
     }
 }
 
-fn file(accounts: &Accounts, agent: Agent, path: &Path) -> Result<AccountKey, ReadRefusal> {
+/// The account of a session kept in a file of its own, by the file.
+pub(crate) fn of_file(
+    accounts: &Accounts,
+    agent: Agent,
+    path: &str,
+) -> Result<AccountKey, ReadRefusal> {
+    let path = Path::new(path);
     if !path.is_absolute() {
         return Err(RootRefusal::Outside.reason().into());
     }

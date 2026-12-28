@@ -3,6 +3,7 @@
 
 use crate::account::Accounts;
 use crate::source::FileIdentity;
+use crate::store::Records;
 use crate::{Agent, ReadRefusal};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -247,14 +248,17 @@ pub(crate) fn same_read(
     after: &ConfirmedLabelSession,
     stamp: Option<&str>,
 ) -> bool {
+    let stamped =
+        || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp));
     after.owner == before.owner
         && after.incarnation == before.incarnation
         && after.bytes >= before.bytes
         && (after.bytes != before.bytes
-            // Hermes's proof is read from the session's own row, so its
-            // incarnation and reach say what a stamp says of a file.
-            || agent == Agent::Hermes
-            || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp)))
+            || match crate::store::of(agent).records {
+                // The incarnation and the reach are the session's own row's.
+                Records::Rows => true,
+                Records::Lines | Records::Graph => stamped(),
+            })
 }
 
 /// Expected catalog ownership carried across queued file reads. A pathname

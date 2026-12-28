@@ -11,11 +11,15 @@
 
 use std::path::{Path, PathBuf};
 
+use hide_agent_adapter::AccountKey;
+
 use crate::account::{Accounts, Root};
 use crate::catalog::Catalog;
+use crate::session_activity::{SessionActivity, SessionActivityRequest};
 use crate::source::facts::Header;
 use crate::{
-    Agent, ConfirmedLabelSession, DiscoveryBudget, RootRefusal, SessionError, SessionIdentity,
+    Agent, ConfirmedLabelSession, DiscoveryBudget, ReadRefusal, RootRefusal, SessionError,
+    SessionIdentity,
 };
 
 /// One agent's answers; each agent's `STORE`.
@@ -51,8 +55,35 @@ pub(crate) struct Store {
     /// this folder, before an effect; `None` for an agent Hide resumes by the
     /// id alone (Claude Code, Codex).
     pub(crate) route: Option<fn(&Accounts, &Path, &str, &Path) -> anyhow::Result<()>>,
+    /// When the session last changed, how far it reaches and its write mark,
+    /// of the session an earlier proof names, with the incarnation they are of.
+    pub(crate) activity: fn(
+        &Accounts,
+        &SessionActivityRequest,
+        &Path,
+        ConfirmedLabelSession,
+    ) -> Result<(SessionActivity, String), ReadRefusal>,
+    /// Which account holds the session a resume names by its proof reference.
+    pub(crate) account: fn(&Accounts, &str) -> Result<AccountKey, ReadRefusal>,
+    /// How its records are kept, which says how a reader goes on reading them.
+    pub(crate) records: Records,
     /// The sessions a catalog read lists and the folders they worked in.
     pub(crate) catalog: Catalog,
+}
+
+/// How a store keeps the records of one session.
+#[derive(Clone, Copy)]
+pub(crate) enum Records {
+    /// JSON lines appended to a file of the session's own; a position is an
+    /// offset in it, and its stamp moves with it.
+    Lines,
+    /// Rows of one database; a position is a row's id, and the proof of a
+    /// session is read from the session's own row, so it says what a stamp
+    /// says of a file. `ConversationCursor::read_rows` reads Hermes's.
+    Rows,
+    /// A graph with no order to read on in, read whole by its scope
+    /// (`ConversationCursor::read_confirmed`, Cursor's).
+    Graph,
 }
 
 /// The store `agent` keeps its sessions in.

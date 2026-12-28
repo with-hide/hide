@@ -32,6 +32,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
+use hide_agent_adapter::AccountKey;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
@@ -40,7 +41,7 @@ use crate::catalog::Catalog;
 use crate::label_owner::valid_native_id;
 use crate::source::FileIdentity;
 use crate::source::facts::Header;
-use crate::store::Store;
+use crate::store::{Records, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
 use crate::{
     Agent, ConfirmedLabelSession, ConversationEvent, EventKind, LineResult, ReadRefusal,
@@ -67,6 +68,11 @@ pub(crate) static STORE: Store = Store {
     // that id whichever folder it is started in, so the session's own
     // row is the route's proof.
     route: Some(|_, path, id, cwd| proof(path, Some(id), cwd.to_str()).map(drop)),
+    // The proof and the look are each one read of the session's own row,
+    // so nothing between them can put another session in its place.
+    activity: |_, _, path, before| Ok((activity(path)?, before.incarnation)),
+    account,
+    records: Records::Rows,
     catalog: Catalog::Folders(|root, since| {
         worked_folders(&root.place, since).map_err(String::from)
     }),
@@ -544,9 +550,33 @@ fn newest_in(database: &Path, cwd: &str) -> std::result::Result<Option<String>, 
     .map(|session| session.id))
 }
 
+/// The account whose database of Hermes's keeps session `id`, each database
+/// asked once however many accounts name it. One that is not there keeps
+/// none; one that cannot be read refuses the answer rather than naming
+/// another account.
+fn account(accounts: &Accounts, id: &str) -> std::result::Result<AccountKey, ReadRefusal> {
+    if !valid_native_id(id) {
+        return Err("session_id_invalid".into());
+    }
+    let mut asked = Vec::new();
+    let mut holding = None;
+    for (key, root) in accounts.roots(Agent::Hermes) {
+        let database = hide_platform::fs::identity::canonical(&root.place)
+            .unwrap_or_else(|_| root.place.clone());
+        if asked.contains(&database) {
+            continue;
+        }
+        if keeps(&database, id)? && holding.replace(key.clone()).is_some() {
+            return Err(crate::session_account::AMBIGUOUS.into());
+        }
+        asked.push(database);
+    }
+    holding.ok_or_else(|| RootRefusal::Missing.reason().into())
+}
+
 /// Whether the account's database keeps session `id`; `false` with no
 /// database there.
-pub(crate) fn keeps(database: &Path, id: &str) -> std::result::Result<bool, ReadRefusal> {
+fn keeps(database: &Path, id: &str) -> std::result::Result<bool, ReadRefusal> {
     if crate::sqlite::absent(database) {
         return Ok(false);
     }
@@ -578,7 +608,7 @@ fn worked_folders(
 
 /// How far the session reaches with the changes Hermes made to its messages,
 /// and when it was last written.
-pub(crate) fn activity(
+fn activity(
     path: &Path,
 ) -> std::result::Result<crate::session_activity::SessionActivity, ReadRefusal> {
     let session = read_session(path)?;

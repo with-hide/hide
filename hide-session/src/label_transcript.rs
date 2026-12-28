@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::store::Records;
 use crate::turns::TurnTracker;
 use crate::{
     Agent, ConfirmedLabelSession, ConversationCheckpoint, ConversationCursor, EventKind,
@@ -134,12 +135,15 @@ const WORK_TURN_PAGES: usize = 64;
 /// Return only the requested original turn, through the same location,
 /// owner and replacement checks as labels. No other turn reaches a caller.
 pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<WorkTurn, String> {
-    let (kind, value) = if turn.agent == Agent::Cursor {
-        ("id", turn.session_id.as_str())
-    } else {
-        turn.path
-            .as_deref()
-            .map_or(("id", turn.session_id.as_str()), |path| ("path", path))
+    // A graph has no offset to start from, so its turn is found from the
+    // start, by the session's id.
+    let reads_on = match crate::store::of(turn.agent).records {
+        Records::Lines | Records::Rows => true,
+        Records::Graph => false,
+    };
+    let (kind, value) = match turn.path.as_deref() {
+        Some(path) if reads_on => ("path", path),
+        _ => ("id", turn.session_id.as_str()),
     };
     let mut request = LabelTranscriptRequest {
         agent: turn.agent,
@@ -152,7 +156,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
         turns: None,
         tools: None,
     };
-    if turn.agent != Agent::Cursor {
+    if reads_on {
         let (path, confirmed) =
             locate_confirmed(accounts, turn.agent, kind, value, Some(&turn.cwd))?;
         if confirmed.native_session_id.as_deref() != Some(&turn.session_id) {
@@ -400,8 +404,9 @@ pub fn read(
         .clone()
         .map(ConversationCursor::restore)
         .unwrap_or_default();
-    let read = if request.agent == Agent::Cursor {
-        cursor.read_confirmed(
+    let read = match crate::store::of(request.agent).records {
+        Records::Lines | Records::Rows => cursor.read(request.agent, &path),
+        Records::Graph => cursor.read_confirmed(
             accounts.home(),
             request.agent,
             &path,
@@ -415,9 +420,7 @@ pub fn read(
                     .clone()
                     .ok_or_else(|| "label_session_cwd_unconfirmed".to_owned())?,
             },
-        )
-    } else {
-        cursor.read(request.agent, &path)
+        ),
     };
     let parsed = read?;
     for reason in [

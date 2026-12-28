@@ -20,9 +20,11 @@ use crate::catalog::{Catalog, Files, SessionCatalogError, Walk, header_folder, r
 use crate::label_owner::prove_file;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
-use crate::store::Store;
+use crate::store::{Records, Store};
 use crate::turns::{TurnMark, UserTurnContent};
-use crate::{Agent, ConversationEvent, EventKind, LineResult, SkipReason};
+use crate::{
+    Agent, ConversationEvent, EventKind, LineResult, SkipReason, session_account, session_activity,
+};
 
 /// The conversation file inside a session directory.
 pub(crate) const UPDATES: &str = "updates.jsonl";
@@ -61,6 +63,9 @@ pub(crate) static STORE: Store = Store {
     },
     header: Some(|_, path| header(path, &mut { u64::MAX })),
     route: Some(confirm_route),
+    activity: session_activity::of_file,
+    account: |accounts, path| session_account::of_file(accounts, Agent::Grok, path),
+    records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: collect,
         folder: |_, path| header_folder(header(path, &mut { u64::MAX })),

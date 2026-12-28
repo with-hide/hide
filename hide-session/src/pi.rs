@@ -16,10 +16,10 @@ use crate::catalog::{
 use crate::label_owner::prove_file;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{Header, native_header};
-use crate::store::Store;
+use crate::store::{Records, Store};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult,
-    SESSION_INCREMENT_READ_LIMIT_BYTES, SessionError,
+    SESSION_INCREMENT_READ_LIMIT_BYTES, SessionError, session_account, session_activity,
 };
 
 pub(crate) static PI: Store = Store {
@@ -37,6 +37,9 @@ pub(crate) static PI: Store = Store {
     },
     header: Some(|_, path| header(Agent::Pi, path, &mut { u64::MAX })),
     route: Some(|accounts, path, id, cwd| confirm_route(accounts, Agent::Pi, path, id, cwd)),
+    activity: session_activity::of_file,
+    account: |accounts, path| session_account::of_file(accounts, Agent::Pi, path),
+    records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
         folder: |_, path| header_folder(header(Agent::Pi, path, &mut { u64::MAX })),
@@ -72,6 +75,9 @@ pub(crate) static OMP: Store = Store {
     },
     header: Some(|_, path| header(Agent::Omp, path, &mut { u64::MAX })),
     route: Some(|accounts, path, id, cwd| confirm_route(accounts, Agent::Omp, path, id, cwd)),
+    activity: session_activity::of_file,
+    account: |accounts, path| session_account::of_file(accounts, Agent::Omp, path),
+    records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
         folder: |_, path| header_folder(header(Agent::Omp, path, &mut { u64::MAX })),

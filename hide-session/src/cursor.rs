@@ -22,9 +22,10 @@ use crate::catalog::{
     first_human,
 };
 use crate::file_cache::Listed;
-use crate::store::Store;
+use crate::store::{Records, Store};
 use crate::{
-    ConversationEvent, EventKind, ParsedSession, RescanReason, Result, RootRefusal, SessionError,
+    Agent, ConversationEvent, EventKind, ParsedSession, ReadRefusal, RescanReason, Result,
+    RootRefusal, SessionError,
 };
 
 pub const SESSIONS: &str = ".cursor/chats";
@@ -61,6 +62,21 @@ pub(crate) static STORE: Store = Store {
     route: Some(|accounts, path, id, cwd| {
         confirm_route(accounts.home(), path, id, cwd).map_err(|error| anyhow!(error.to_string()))
     }),
+    activity: |accounts, request, path, before| {
+        let id = before.native_session_id.as_deref();
+        let id = id.ok_or("session_route_unconfirmed")?;
+        let cwd = request.cwd.as_deref().ok_or("session_route_unconfirmed")?;
+        let activity =
+            activity(accounts.home(), path, id, cwd).map_err(|error| error.to_string())?;
+        let after = crate::confirm_session_file(accounts, Agent::Cursor, path, Some(id), Some(cwd))
+            .map_err(|error| ReadRefusal::of(&error))?;
+        if before.owner != after.owner || before.incarnation != after.incarnation {
+            return Err("session_activity_read_changed".into());
+        }
+        Ok((activity, after.incarnation))
+    },
+    account: |_, _| Ok(AccountKey::Default),
+    records: Records::Graph,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| {
             let store = |path: &Path| path.file_name().is_some_and(|name| name == "store.db");
@@ -101,7 +117,7 @@ fn row(accounts: &Accounts, path: &Path, cwd: &Path, _: Option<Listed>) -> Optio
     };
     let session = ProjectSession {
         id: header.id,
-        agent: crate::Agent::Cursor,
+        agent: Agent::Cursor,
         locator: path.to_path_buf(),
         checkout_path: cwd.to_path_buf(),
         first_human_request: first_human(&events).map(compact_snippet),
@@ -1149,7 +1165,7 @@ pub fn header(home: &Path, path: &Path) -> Result<Header> {
     })
 }
 
-pub(crate) fn activity(
+fn activity(
     home: &Path,
     path: &Path,
     native_id: &str,
@@ -1219,7 +1235,7 @@ fn proof(
         crate::SESSION_INCREMENT_READ_LIMIT_BYTES as usize,
     )?;
     let result = crate::ConfirmedLabelSession {
-        owner: crate::label_owner::reference_token(crate::Agent::Cursor, "id", id)
+        owner: crate::label_owner::reference_token(Agent::Cursor, "id", id)
             .ok_or_else(|| invalid("cursor_session_id_invalid"))?,
         native_session_id: Some(id.to_owned()),
         source_path: Some(

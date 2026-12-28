@@ -1,5 +1,6 @@
 use crate::source::FileIdentity;
 use crate::source::frame::{Frame, Framer};
+use crate::store::Records;
 use crate::turns::native::TOOL_MARK_LIMIT;
 use crate::turns::wake::{Record, starts_work, stops_work};
 use crate::turns::{
@@ -37,19 +38,28 @@ impl ConversationCheckpoint {
     /// A node-proven JSONL turn boundary. Keep the current file identity so
     /// replacement cannot turn the saved byte offset into another turn.
     pub(crate) fn for_turn(agent: Agent, path: &Path, offset: u64) -> Result<Self> {
-        if agent == Agent::Hermes {
+        match crate::store::of(agent).records {
+            Records::Lines => Self::for_line(path, offset),
+            Records::Rows => Self::for_row(path, offset),
+            Records::Graph => Err(SessionError::Checkpoint("turn_offset_invalid".into())),
+        }
+    }
+
+    fn for_row(path: &Path, offset: u64) -> Result<Self> {
             let page = crate::hermes::page(path, 1, 1, |_| crate::hermes::Span::From(offset))
                 .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
             if page.records.first().map(|record| record.id) != Some(offset) {
                 return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
             }
-            return Ok(crate::CursorCheckpoint {
+            Ok(crate::CursorCheckpoint {
                 offset,
                 identity: Some(page.session.identity()),
                 pending: Vec::new(),
             }
-            .into());
-        }
+            .into())
+    }
+
+    fn for_line(path: &Path, offset: u64) -> Result<Self> {
         let file =
             crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
         let metadata = file
@@ -296,7 +306,8 @@ impl ConversationCursor {
         self.read_with_budget(agent, path, crate::SESSION_INCREMENT_READ_LIMIT_BYTES)
     }
 
-    /// Native graph stores need the node-owned root and current read scope.
+    /// [`Self::read`] for a caller that knows the session's scope, which a
+    /// graph is read by: it needs the node-owned root and the scope read now.
     pub fn read_confirmed(
         &mut self,
         home: &Path,
@@ -304,8 +315,9 @@ impl ConversationCursor {
         path: &Path,
         scope: &crate::SessionReadScope,
     ) -> Result<ParsedSession> {
-        if agent != Agent::Cursor {
-            return self.read(agent, path);
+        match crate::store::of(agent).records {
+            Records::Lines | Records::Rows => return self.read(agent, path),
+            Records::Graph => {}
         }
         let result = crate::cursor::read(
             home,
@@ -330,12 +342,15 @@ impl ConversationCursor {
         budget: u64,
     ) -> Result<ParsedSession> {
         self.read_bytes = 0;
-        if agent == Agent::Hermes {
-            return self.read_rows(agent, path, budget);
+        match crate::store::of(agent).records {
+            Records::Lines => {
+                let file = crate::source::open(path)
+                    .map_err(|error| SessionError::io("open", path, error))?;
+                self.read_file_with_budget(agent, path, &file, budget)
+            }
+            Records::Rows => self.read_rows(agent, path, budget),
+            Records::Graph => Err(SessionError::UnsupportedSessionKind),
         }
-        let file =
-            crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
-        self.read_file_with_budget(agent, path, &file, budget)
     }
 
     /// The messages written to a session of Hermes's since the last read: a
@@ -392,9 +407,6 @@ impl ConversationCursor {
         file: &File,
         budget: u64,
     ) -> Result<ParsedSession> {
-        if !agent.is_jsonl() {
-            return Err(SessionError::UnsupportedSessionKind);
-        }
         self.has_more = false;
         self.read_bytes = 0;
         let mut plan_hold = None;

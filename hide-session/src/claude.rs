@@ -10,9 +10,10 @@ use crate::account::Accounts;
 use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
 use crate::label_owner::prove_file;
 use crate::source::facts::{self, Wanted};
-use crate::store::Store;
+use crate::store::{Records, Store};
 use crate::{
     Agent, DiscoveryBudget, Result, SessionError, SessionIdentity, jsonl_files, read_directory,
+    session_account, session_activity,
 };
 
 pub(crate) static STORE: Store = Store {
@@ -34,6 +35,9 @@ pub(crate) static STORE: Store = Store {
     },
     header: None,
     route: None,
+    activity: session_activity::of_file,
+    account: |accounts, path| session_account::of_file(accounts, Agent::Claude, path),
+    records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| collect(root, 2, true, is_jsonl, files, walk),
         folder: |_, path| {

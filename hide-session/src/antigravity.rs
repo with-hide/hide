@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
+use hide_agent_adapter::AccountKey;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
@@ -17,7 +18,7 @@ use crate::label_owner::prove_file;
 use crate::native_file::owner;
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
-use crate::store::Store;
+use crate::store::{Records, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
@@ -55,6 +56,10 @@ pub(crate) static STORE: Store = Store {
     },
     header: Some(|_, path| header(path)),
     route: Some(|accounts, path, id, cwd| confirm_route(accounts.home(), path, id, cwd)),
+    activity: crate::session_activity::of_file,
+    // Its sessions stay in the default account: it keeps no profile account.
+    account: |_, _| Ok(AccountKey::Default),
+    records: Records::Lines,
     catalog: Catalog::Folders(|root, since_unix_ms| worked_folders(&root.anchor, since_unix_ms)),
 };
 
