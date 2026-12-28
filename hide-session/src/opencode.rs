@@ -103,6 +103,11 @@ const SCAN_LIMIT_BYTES: i64 = 8 * 1024 * 1024;
 /// read's budget: a message is read once, so what is left out stays out.
 const ITEMS_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
 
+/// The conversations a listing looks at, the last touched first: an account
+/// keeps every one it ever had, so an older one is left out of a listing rather
+/// than the listing refused, and a read that names it answers.
+const LISTED_ROWS: i64 = 4096;
+
 const SESSION_COLUMNS: &[&str] = &[
     "id",
     "parent_id",
@@ -374,7 +379,8 @@ fn listed_in(
         connection
             .prepare(&format!(
                 "SELECT * FROM (SELECT s.id, {directory}, {written} AS written, {REACH} \
-                 FROM session_v2 s WHERE s.parent_id IS NULL) \
+                 FROM (SELECT * FROM session_v2 WHERE parent_id IS NULL \
+                  ORDER BY time_updated DESC LIMIT {LISTED_ROWS}) s) \
                  WHERE written BETWEEN ?1 AND ?2 ORDER BY written DESC, id LIMIT ?3",
                 directory = name("directory"),
                 written = form.written(),

@@ -72,7 +72,7 @@ pub(crate) static STORE: Store = Store {
                 .chain(archived.map(Path::to_path_buf))
                 .collect()
         },
-        ..Counted::RECORDS
+        ..CountedFiles::RECORDS
     })),
     title: |accounts, request, path, _| thread_name(accounts, request, path),
     standing: None,

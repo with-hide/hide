@@ -43,7 +43,8 @@ pub(crate) fn list(
                  (SELECT max(seq) + 1 FROM session_message WHERE session_id = s.id) AS reach, \
                  max(s.time_updated, (SELECT max(time_updated) FROM (SELECT time_updated \
                   FROM session_message WHERE session_id = s.id ORDER BY seq DESC LIMIT 4))) \
-                 AS written FROM session_v2 s) \
+                 AS written FROM (SELECT id, time_updated FROM session_v2 \
+                  ORDER BY time_updated DESC LIMIT ?2) s) \
                  WHERE reach IS NOT NULL AND written >= ?1 ORDER BY written DESC, id LIMIT ?2",
             )?
             .query_map(params![since, limit as i64], |row| {

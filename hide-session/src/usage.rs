@@ -232,13 +232,17 @@ pub(crate) struct CountedFiles {
     ) -> Result<Calls, Refusal>,
 }
 
-impl Counted {
+impl CountedFiles {
     /// The agent's own session files, whose records say all that is counted.
-    pub(crate) const RECORDS: Self = Self::Files(CountedFiles {
+    pub(crate) const RECORDS: Self = Self {
         folders: crate::session_roots,
         files: SessionFiles::Named(crate::catalog::is_jsonl),
         begin: |_, agent, _, _| Ok(Calls::in_records(agent)),
-    });
+    };
+}
+
+impl Counted {
+    pub(crate) const RECORDS: Self = Self::Files(CountedFiles::RECORDS);
 }
 
 /// How one step reads the calls of a file.
