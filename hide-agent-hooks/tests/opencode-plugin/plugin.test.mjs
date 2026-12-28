@@ -40,13 +40,14 @@ test("each pane's conversation gets its own guidance and letters, and a letter i
 
 test("a second pane's first prompt waits for its pane's word, however late Hide takes it", async (t) => {
   const { host } = await two(t);
-  answers({ session: { late: 0.7 }, start: { hold: 0.7 } });
+  answers({ session: { late: 0.7 }, start: { hold: 2 } });
   letters({ "w1:p3": ["3"] });
   // As `opencode --prompt=...` does: the terminal comes to its new conversation and sends the prompt at once.
   const view = await host.terminal("w1:p3");
   view.sessionID = "ses_new";
   host.create("ses_new");
   assert.match(await host.prompt("ses_new"), /HIDE-GUIDANCE[^]*LETTER-3\./);
+  assert.equal(calls("prompt").at(-1).question.first, true, "what Hide gives a first prompt goes by this word");
 });
 
 test("a first prompt has its pane's guidance when Hide takes too long, and its letter with the first tool's result", async (t) => {
@@ -82,9 +83,11 @@ test("what a pane said of a conversation it only passed over ends with it", asyn
   passing.sessionID = "ses_y";
   await until("its word of y", () => calls("session").at(-1).question.session_id === "ses_y");
   answers({});
+  const began = Date.now();
   assert.equal(await host.prompt("ses_x"), null, "a prompt from no pane");
   assert.match(await host.prompt("ses_a"), /^<system-reminder>\nHIDE-GUIDANCE\n/, "the pane that shows it speaks for it");
   assert.match(await host.prompt("ses_y"), /^<system-reminder>\nOF-ANOTHER-CHECKOUT\n/, "and the other one where it is");
+  assert.ok(Date.now() - began < 10000, "and none waits for a pane that went");
 });
 
 test("of two panes that show one conversation the guidance is the one's that speaks, whoever said it last", async (t) => {
@@ -101,6 +104,45 @@ test("of two panes that show one conversation the guidance is the one's that spe
   // To the server that starts again each says it anew, in no order of theirs.
   await host.serve();
   assert.match(await host.prompt("ses_a"), /^<system-reminder>\nOF-ANOTHER-CHECKOUT\n/);
+});
+
+test("a terminal that ended on its way, without a word, gives its guidance to one prompt at most", async (t) => {
+  const host = await OpenCode.start(t, 3000);
+  host.create("ses_a");
+  const { shows: say } = host.instances.get(PROJECT).handlers;
+  say({ at: "w1:p9", session: "ses_a", guidance: "OF-A-DEAD-ONE" });
+  assert.match(await host.prompt("ses_a"), /OF-A-DEAD-ONE/, "Hide may yet take its word");
+  host.messages.set("ses_a", []);
+  host.publish("session.compaction.ended", { sessionID: "ses_a" });
+  await host.heard();
+  assert.equal(await host.prompt("ses_a", "from no pane"), null);
+  // One whose word Hide had taken is nobody's either, once Hide names no pane.
+  say({ at: "w1:p9", session: "ses_a", pane: "w1:p9", guidance: "OF-A-DEAD-ONE" });
+  assert.equal(await host.prompt("ses_a", "and again"), null);
+});
+
+test("a conversation keeps the sixteen terminals that came last", async (t) => {
+  const { host } = await two(t);
+  const { shows: say } = host.instances.get(PROJECT).handlers;
+  const panes = Array.from({ length: 20 }, (_, i) => `w2:p${i}`);
+  for (const at of panes) say({ at, session: "ses_a", pane: at, guidance: `GUIDANCE-OF-${at}.` });
+  // Hide does not answer, so the terminals alone say whose the guidance is.
+  answers({ prompt: { exit: 3 } });
+  assert.match(await host.prompt("ses_a"), /GUIDANCE-OF-w2:p19\./);
+  for (const at of panes.slice(4)) say({ at, session: "ses_a", left: true });
+  assert.equal(await host.prompt("ses_a", "and the test"), null, "the first four, and the pane before them, were forgotten");
+});
+
+test("a pane whose guidance could not be read holds up no prompt", async (t) => {
+  const host = await OpenCode.start(t);
+  answers({ start: { exit: 3 } });
+  host.create("ses_a");
+  await host.terminal("w1:p1", "ses_a");
+  await shows("w1:p1", "ses_a");
+  letters({ "w1:p1": ["1"] });
+  const began = Date.now();
+  assert.match(await host.prompt("ses_a"), /LETTER-1\./);
+  assert.ok(Date.now() - began < 10000);
 });
 
 test("a conversation that moved to another folder has its pane there too, and waits for nothing", async (t) => {

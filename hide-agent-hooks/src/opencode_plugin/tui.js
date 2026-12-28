@@ -129,9 +129,11 @@ function setup(api) {
     return withBudget(rpc.shows({ at: env.HIDE_PANE_ID, ...(root ? { session: root } : {}), ...words }, { location: { directory: folder } }), SAY_BUDGET_MS);
   };
   const introduce = () => {
-    const { root, pane, guidance } = state;
+    const { root, pane, reading } = state;
+    // None while it is being read, and empty where that brought nothing: a prompt waits for what is on its way alone.
+    const guidance = state.guidance ?? (reading ? null : "");
     Object.assign(state, { sayAt: Infinity, folder: folderOf(root) });
-    say({ ...(pane ? { pane } : {}), ...(guidance ? { guidance } : {}) }).then((answer) => {
+    say({ pane, guidance }).then((answer) => {
       state.unheard = answer === null ? state.unheard + 1 : 0;
       if (answer === null) state.sayAt = Date.now() + Math.min(LOOK_EVERY_MS * 2 ** state.unheard, SAY_AGAIN_MS);
     });
@@ -146,8 +148,7 @@ function setup(api) {
     state.reading = true;
     const answer = await asker.ask("start", {}, BUDGETS.start);
     state.reading = false;
-    if (typeof answer?.context !== "string" || !answer.context) return;
-    state.guidance = answer.context;
+    if (typeof answer?.context === "string" && answer.context) state.guidance = answer.context;
     if (state.root) introduce();
   };
   const show = (root) => {

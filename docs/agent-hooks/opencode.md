@@ -36,7 +36,10 @@ The rule is the one every agent with a shared process has (`hide-host/src/shared
 - The first prompt of a new conversation can reach the server before Hide took the pane's word.
   So the terminal half tells the server half at once, on OpenCode's plugin calls (`hide.shows`), that its pane is coming to a conversation, with the guidance it read when the terminal opened, and again once Hide took it; the prompt's hook waits for that, inside its own limit.
   Past that limit, on a machine too loaded for Hide to answer, the prompt still carries the guidance; its letters come with the first tool's result, and the Memory index with the next prompt.
-  What a terminal said of a conversation ends as it leaves it, so a pane that only passed over one on its way through the tabs leaves nothing there, and where two panes show one, the guidance is the pane's that Hide names.
+  The server half keeps the terminals that show a conversation, each with its pane, its guidance and whether Hide took its word, and reads who speaks, whether one is on its way and whose guidance holds from them alone.
+  What a terminal said ends as it leaves, for another conversation or as it quits, so a pane that only passed over one on its way through the tabs leaves nothing there and no prompt waits for it.
+  One that was killed says nothing (two ctrl+c, `/exit` and a closed pane's hangup do): a word still on its way serves one prompt, and Hide's answer that no pane shows the conversation ends the rest.
+  Where two panes show one, the guidance is the pane's that Hide names.
   A conversation that moved to another folder is another server half's, which the terminal tells the same at its next look; its calls come with the new folder.
   A terminal no server half answers says its word again after 0.2 seconds, doubling to 15.
   A conversation nothing was said of waits 0.3 seconds, once, and only in a server a pane's terminal ever spoke to; a machine whose OpenCode runs outside Hide waits for nothing.

@@ -162,18 +162,15 @@ function conversation(state, key) {
   let found = state.conversations.get(key);
   found ??= {
     key,
-    // Hide answered that no pane shows it: only its prompts and the guards every session has ask again.
-    outside: false,
-    pane: null,
-    // Whom a question for it is asked as; the installation is said once a pane of it came to the conversation.
-    as: { HIDE_SESSION: key },
-    // The terminals that show it, the one that came last at the end, each with its pane's guidance: `pane` is null until
-    // Hide took its word. What a terminal said ends as it leaves.
+    // The terminals that show it by their panes, the one that came last at the end: `pane` is what Hide calls it, null
+    // until Hide took the terminal's word, and `guidance` what the terminal read, null until it did. Who speaks for the
+    // conversation, whether one is on its way and whose guidance holds are read from here ({@link change}).
     terminals: new Map(),
-    // One of them came (`claimed`), Hide took the word of the last that did (`told`), and one has its guidance (`briefed`).
-    claimed: signal(),
-    told: signal(),
-    briefed: signal(),
+    // What waits for the terminals to change looks again each time they do.
+    looks: new Set(),
+    // A first prompt waited for a terminal to come, and Hide's last answer named no pane.
+    waited: false,
+    nobodys: false,
     // The guidance its messages hold, and whether they hold the Memory index: unknown (null) until read, and again once
     // something took messages out.
     guided: new Set(),
@@ -192,17 +189,33 @@ function conversation(state, key) {
   return found;
 }
 
-/** Something that comes once: `come` lets every wait for it go on. A wait in vain says it came, so it is waited for once. */
-function signal() {
-  let come;
-  const came = new Promise((resolve) => (come = resolve));
-  const within = async (budgetMs) => {
-    const inTime = await withBudget(came, budgetMs);
-    come(true);
-    return inTime === true;
-  };
-  return { come: () => come(true), within };
+/** Changes what is known of one terminal of a conversation (null: it is gone), and has whatever waits look again. */
+function change(of, at, terminal) {
+  if (terminal?.pane !== of.terminals.get(at)?.pane) of.terminals.delete(at);
+  if (terminal) of.terminals.set(at, terminal);
+  if (of.terminals.size > TERMINAL_LIMIT) of.terminals.delete(of.terminals.keys().next().value);
+  for (const look of of.looks) look();
 }
+
+/** Waits until the conversation's terminals are as `is` says. */
+async function terminalsAre(of, is, budgetMs) {
+  let look;
+  const seen = new Promise((resolve) => (look = () => is() && resolve()));
+  of.looks.add(look);
+  look();
+  await withBudget(seen, budgetMs);
+  of.looks.delete(look);
+}
+
+const last = (of, is) => [...of.terminals].findLast(([, each]) => is(each));
+/** The terminal that speaks for a conversation, of those Hide took the word of; the one still on its way. */
+const speaker = (of) => last(of, (each) => each.pane !== null);
+const coming = (of) => last(of, (each) => each.pane === null);
+const paneOf = (of) => speaker(of)?.[1].pane ?? null;
+/** Whether no pane shows it: only its prompts and the guards every session has ask again. */
+const outside = (of) => of.nobodys && of.terminals.size === 0;
+/** Whom a question for it is asked as: the installation is said where a pane of it shows the conversation. */
+const asked = (of) => ({ HIDE_SESSION: of.key, ...(of.terminals.size > 0 && INSTALL !== undefined ? { HIDE_INSTALL: INSTALL } : {}) });
 
 /** The session above `sessionID` (null for a person's own), from OpenCode's events, else asked; undefined when unknown. */
 async function parentOf(state, sessionID) {
@@ -227,16 +240,27 @@ async function rootOf(state, sessionID) {
   return current;
 }
 
-/** Asks for `of`'s pane; the answer says which pane that is, or that no pane shows it. */
+/** Asks for `of`'s pane; the answer says which pane that is, whose terminal speaks from here on, or that none shows it. */
 async function ask(state, of, operation, input, budgetMs) {
-  const answer = await state.asker.ask(operation, { ...input, session_id: of.key }, budgetMs, of.as);
+  const before = [...of.terminals];
+  const answer = await state.asker.ask(operation, { ...input, session_id: of.key }, budgetMs, asked(of));
   if (answer !== null && "pane" in answer) {
-    of.pane = typeof answer.pane === "string" && answer.pane ? answer.pane : null;
-    of.outside = of.pane === null;
+    const { pane } = answer;
+    of.nobodys = !pane;
+    if (pane) {
+      const [at, terminal] = last(of, (each) => each.pane === pane) ?? [pane, of.terminals.get(pane)];
+      of.terminals.delete(at);
+      change(of, at, { guidance: "", ...terminal, pane });
+    } else forget(of, before, (each) => each.pane !== null);
   }
   // Where Hide keeps the plan of the conversation's pane, read before a write or a command; none while no answer said.
   if (typeof answer?.plan_record === "string") of.plan = answer.plan_record;
   return answer;
+}
+
+/** Forgets the terminals of `before` that `are` so and said nothing since. */
+function forget(of, before, are) {
+  for (const [at, each] of before) if (are(each) && of.terminals.get(at) === each) change(of, at, null);
 }
 
 /** Every text the conversation's messages hold for the model, what a plugin gave it among them. */
@@ -247,7 +271,8 @@ async function said(state, of) {
 
 /**
  * Whether a conversation holds `guidance` already, and its Memory index: given by an earlier server, copied by a fork, or
- * gone since a compaction. A conversation that cannot be read is taken for one that holds nothing.
+ * gone since a compaction. A conversation that cannot be read is taken for one that holds nothing, and guidance not read
+ * yet for guidance it does not hold.
  */
 async function holds(state, of, guidance) {
   if (of.memoryStarted === null || (guidance && !of.guided.has(guidance))) {
@@ -256,26 +281,15 @@ async function holds(state, of, guidance) {
     of.memoryStarted ??= within(MEMORY_START);
     if (guidance && within(safe(guidance))) of.guided.add(guidance);
   }
-  return !guidance || of.guided.has(guidance);
+  return of.guided.has(guidance);
 }
 
-/**
- * The guidance of the terminal that speaks for a conversation: the pane's Hide named, or where it named none the last
- * terminal whose word Hide has not taken yet, or where it did not answer the pane's it named before.
- */
-function guidanceOf(of, answer) {
-  const terminals = [...of.terminals.entries()].reverse();
-  const named = answer === null ? of.pane : answer.pane;
-  const [, speaker] =
-    terminals.find(([at, each]) => named && (each.pane ?? at) === named) ?? terminals.find(([, each]) => !named && each.pane === null) ?? [];
-  return speaker?.guidance ?? null;
-}
-
-/** Waits for the pane that comes to this conversation, if one does, until Hide knows of it. */
+/** Waits for a terminal to come to this conversation, once, and for Hide to take the word of one on its way. */
 async function placed(of, deadline) {
-  if (!globalThis[IN_PANES] || of.pane !== null) return;
-  if (await of.claimed.within(CLAIM_WAIT_MS)) await of.told.within(deadline - PROMPT_SHARE_MS - Date.now());
-  else of.told.come();
+  if (!globalThis[IN_PANES]) return;
+  if (!of.waited) await terminalsAre(of, () => of.terminals.size > 0, CLAIM_WAIT_MS);
+  of.waited = true;
+  await terminalsAre(of, () => !coming(of), deadline - PROMPT_SHARE_MS - Date.now());
 }
 
 /**
@@ -296,16 +310,21 @@ async function onPrompt(state, event) {
 async function give(state, of, event, deadline) {
   const { sessionID, prompt } = event;
   await placed(of, deadline);
-  const first = !(await holds(state, of, guidanceOf(of, null)));
+  const guidanceNow = () => (speaker(of) ?? coming(of))?.[1].guidance;
+  const first = !(await holds(state, of, guidanceNow()));
   const memoryFirst = !of.memoryStarted;
   const question = { prompt: clip(prompt.text), cwd: state.folder, first, memory_first: memoryFirst };
+  const before = [...of.terminals];
   const answer = await ask(state, of, "prompt", question, deadline - Date.now());
+  // A terminal that opens with a prompt sends it while its guidance is still being read.
+  if (answer?.pane) await terminalsAre(of, () => guidanceNow() !== null, deadline - Date.now());
   // The guidance came with the terminal's own word, so a Hide that is late to take that word or to answer costs a first
   // prompt its letters, which come with a tool's result, and never its guidance.
-  let guidance = guidanceOf(of, answer);
-  // A terminal that opens with a prompt sends it while its guidance is still being read.
-  if (answer?.pane && guidance === null && (await of.briefed.within(deadline - Date.now()))) guidance = guidanceOf(of, answer);
+  let guidance = guidanceNow();
   if (await holds(state, of, guidance)) guidance = null;
+  // A word on its way serves one prompt, and one whose terminal ended without another serves none after it. A terminal
+  // that is there says its pane as soon as Hide took it.
+  forget(of, before, (each) => each.pane === null);
   const context = answer?.pane && typeof answer.context === "string" ? answer.context : "";
   let letters = answer?.pane ? strings(answer.letters) : [];
   // A letter Hide already took is never given twice: what came with it stays Hide's to give again.
@@ -346,7 +365,7 @@ function confirm(state, of, letters) {
   let reports = state.receipts.get(of.key);
   if (!reports) remember(state.receipts, of.key, (reports = new Reports(state.asker)), CONVERSATION_LIMIT);
   reports.tell("confirm", { session_id: of.key, letters: all }, {
-    as: of.as,
+    as: asked(of),
     then: (answer) => {
       for (const letter of strings(answer?.confirmed)) remember(of.confirmed, letter, true, CONFIRMED_LIMIT);
       for (const letter of all) of.confirming.delete(letter);
@@ -361,7 +380,7 @@ async function onTool(state, event) {
   const command = tool === "shell" && typeof input?.command === "string" ? input.command : null;
   // Whose the command is that OpenCode is about to run: what it hands on as it starts one does not say.
   if (command !== null) remember(state.calls, event.id, { command, of, sessionID }, CALL_LIMIT);
-  const question = guardQuestion(tool, input, !of.outside, (bound) => planBounds(of.plan, of.planSeen, bound));
+  const question = guardQuestion(tool, input, !outside(of), (bound) => planBounds(of.plan, of.planSeen, bound));
   if (question === null) return null;
   // OpenCode runs a command in a folder below the conversation's own, never the server's.
   const folder = command !== null && typeof input.workdir === "string" && input.workdir ? input.workdir : ".";
@@ -379,7 +398,7 @@ async function onResult(state, event) {
   if (event.codemode || event.status !== "completed" || !Array.isArray(event.result?.content)) return;
   if ((await parentOf(state, event.sessionID)) !== null) return;
   const of = conversation(state, event.sessionID);
-  if (of.outside || of.asking || handedOver(of)) return;
+  if (outside(of) || of.asking || handedOver(of)) return;
   of.asking = true;
   try {
     const answer = await ask(state, of, "letters", {}, BUDGETS.letters);
@@ -402,7 +421,7 @@ function onCommand(state, event) {
   const env = event.env;
   let calls = [...state.calls].filter(([, call]) => call.command === event.command);
   // The same command of two conversations at once is told apart by the terminal that gave its variables.
-  const beside = calls.filter(([, call]) => call.of.pane && call.of.pane === env?.HIDE_PANE_ID);
+  const beside = calls.filter(([, call]) => paneOf(call.of) !== null && paneOf(call.of) === env?.HIDE_PANE_ID);
   if (new Set(calls.map(([, call]) => call.of)).size > 1 && beside.length > 0) calls = beside;
   const whose = new Set(calls.map(([, call]) => call.of));
   // A person's own `!command` is nobody's call, and a pane of another Hide's is not this one's to name.
@@ -411,7 +430,7 @@ function onCommand(state, event) {
   const [of] = whose;
   state.calls.delete(calls[0][0]);
   // Where the two are not told apart, neither is said to be the other.
-  const pane = whose.size === 1 ? of.pane : null;
+  const pane = whose.size === 1 ? paneOf(of) : null;
   for (const name of PANE_NAMES) env[name] = undefined;
   if (pane) Object.assign(env, { HIDE_PANE_ID: pane, HIDE_SESSION: of.key, HIDE_STATE_DIR: STATE_DIR, HIDE_INSTALL: INSTALL });
 }
@@ -459,28 +478,8 @@ function onEvent(state, event) {
 function onShows(state, input) {
   globalThis[IN_PANES] = true;
   if (typeof input?.session !== "string" || typeof input.at !== "string") return;
-  const of = conversation(state, input.session);
-  const before = of.terminals.get(input.at);
-  if (input.left === true) {
-    of.terminals.delete(input.at);
-    // Another terminal's pane that shows it speaks for it again.
-    if (before?.pane && before.pane === of.pane) of.pane = [...of.terminals.values()].at(-1)?.pane ?? null;
-    return;
-  }
-  const pane = typeof input.pane === "string" ? input.pane : null;
-  const guidance = typeof input.guidance === "string" ? input.guidance : null;
-  remember(of.terminals, input.at, { pane, guidance }, TERMINAL_LIMIT);
-  of.outside = false;
-  if (INSTALL !== undefined) of.as.HIDE_INSTALL = INSTALL;
-  if (guidance) of.briefed.come();
-  if (pane) {
-    of.pane = pane;
-    of.told.come();
-  } else if (!before) {
-    of.pane = null;
-    of.told = signal();
-  }
-  of.claimed.come();
+  const { pane = null, guidance = null } = input;
+  change(conversation(state, input.session), input.at, input.left === true ? null : { pane, guidance });
 }
 
 async function setup(ctx) {
