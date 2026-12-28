@@ -429,6 +429,17 @@ it.each([
   expect(at.note(), "an edit takes the note away").toBeNull();
 });
 
+it("takes the word about an approval away once the approval is answered (15)", async () => {
+  const at = await pane([PAY, PICTURE], { band: APPROVAL });
+  await at.open();
+  await at.type("Toss first");
+  await at.click(at.send());
+  await at.settle("refused", "agent_asking");
+  expect(at.note()).toBe("agent_asking");
+  await at.draw({ band: QUESTION });
+  expect([at.note(), at.field().value]).toEqual([null, "Toss first"]);
+});
+
 it("holds the next send after a lost connection until the terminal was looked at (18)", async () => {
   const at = await pane([PAY, PICTURE]);
   await at.open();

@@ -17,7 +17,7 @@ import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { relationPending } from "./lineage";
 import { renderMarkdown } from "./mobile/markdown";
-import { answersOf, openQuestion, questionName, writeAnswer, type AnswerDraft, type AnswersOwner, type PaneAnswers, type WaitingAnswers } from "./paneAnswers";
+import { answersOf, openQuestion, questionName, terminalAnswered, writeAnswer, type AnswerDraft, type AnswersOwner, type PaneAnswers, type WaitingAnswers } from "./paneAnswers";
 import { bandText, bandWord } from "./paneAsk";
 import type { Asker, PaneAsks } from "./PaneAskRow";
 import { sessionOfAgent } from "./sessionWork";
@@ -108,7 +108,7 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
   const kept = useUiStore((state) => answersOf(state.paneAnswers, asks.session));
   const held: Partial<PaneAnswers> & Pick<PaneAnswers, "drafts" | "current"> | null = example?.held ?? kept;
   const owner: AnswersOwner | null = asks.session === null || example ? null : { pane: paneId, session: asks.session };
-  const change = (next: typeof writeAnswer | typeof openQuestion, ...rest: unknown[]) => {
+  const change = (next: typeof writeAnswer | typeof openQuestion | typeof terminalAnswered, ...rest: unknown[]) => {
     if (owner) useUiStore.setState((state) => ({ paneAnswers: (next as (...all: unknown[]) => typeof state.paneAnswers)(state.paneAnswers, owner, ...rest) }));
   };
   const draftOf = (ask: AskLine) => held?.drafts.find((draft) => draft.question === questionName(ask.text));
@@ -132,6 +132,9 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
     const first = firstUnanswered();
     if (!single && current === null && open.length > 0) change(openQuestion, first && questionName(first.text));
   }, []);
+  // `먼저 답해 주세요` stands as long as what the terminal asks does.
+  const terminalAsks = step && !band.raised;
+  useEffect(() => (terminalAsks ? () => change(terminalAnswered) : undefined), [terminalAsks]);
   // The one question is the open one, so a second that joins it moves nothing.
   const only = single && current ? questionName(current.text) : null;
   useLayoutEffect(() => {

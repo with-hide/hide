@@ -97,6 +97,11 @@ export function loseAnswers(book: PaneAnswerBook): PaneAnswerBook {
   return book.some((one) => one.sending) ? book.map(({ sending, ...held }) => (sending ? { ...held, uncertain: true as const } : held)) : book;
 }
 
+/** What asked in `owner`'s terminal asks no longer: a send refused for it can go now, so the note goes. */
+export function terminalAnswered(book: PaneAnswerBook, owner: AnswersOwner): PaneAnswerBook {
+  return book.map((one) => (one.session === owner.session && one.refused === "agent_asking" ? { ...one, refused: undefined } : one));
+}
+
 /** The operator went to `pane`'s terminal, where what became of a send is on screen. */
 export function visitAnswersTerminal(book: PaneAnswerBook, pane: string): PaneAnswerBook {
   if (!book.some((one) => one.pane === pane && (one.uncertain || one.refused))) return book;
