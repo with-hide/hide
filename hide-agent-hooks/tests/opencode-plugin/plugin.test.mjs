@@ -217,6 +217,10 @@ test("the pane's turn follows its conversation, the person's answers and what co
   await lastTurn("w1:p1", "working");
   host.rest("ses_a", "interrupted");
   await lastTurn("w1:p1", "idle");
+  // A turn that is over before the terminal looked again ended all the same.
+  host.run("ses_a");
+  host.rest("ses_a", "failed");
+  await lastTurn("w1:p1", "done");
   assert.ok(calls("turn").every((call) => call.pane === "w1:p1"), "the other pane rested all along");
 });
 

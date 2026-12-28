@@ -110,7 +110,7 @@ fn no_failure_of_hides_and_no_end_of_its_server_reaches_opencode() {
 /// told from its start to its end.
 #[test]
 fn both_halves_run_the_real_helper_on_every_system() {
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::{Arc, Mutex};
 
     use serde_json::{Value, json};
@@ -127,8 +127,8 @@ fn both_halves_run_the_real_helper_on_every_system() {
             "letter_pull" => json!({"context": "LETTER-BODY", "ids": ["letter-1"], "remaining": 0}),
             "letter_confirm" => json!({"confirmed": command["ids"]}),
             "status" => {
-                if command["report"]["turn"] == "done" {
-                    let _ = tells.lock().unwrap().send(());
+                if let Some(turn) = command["report"]["turn"].as_str() {
+                    let _ = tells.lock().unwrap().send(turn.to_owned());
                 }
                 json!({"recorded": true})
             }
@@ -158,11 +158,15 @@ fn both_halves_run_the_real_helper_on_every_system() {
     BufReader::new(node.stdout.take().unwrap())
         .read_line(&mut line)
         .unwrap();
-    let ended = !line.is_empty()
-        && heard
+    let mut input = node.stdin.take().unwrap();
+    let hears = |turn: &str| {
+        heard
             .recv_timeout(std::time::Duration::from_secs(60))
-            .is_ok();
-    drop(node.stdin.take());
+            .is_ok_and(|told| told == turn)
+    };
+    let ended =
+        !line.is_empty() && hears("working") && input.write_all(b"rest\n").is_ok() && hears("done");
+    drop(input);
     let mut errors = String::new();
     let _ = node.stderr.take().unwrap().read_to_string(&mut errors);
     let _ = node.wait();

@@ -14,8 +14,9 @@ const written = await host.call("ses_a", "write", { path: ".env", content: "KEY=
 const free = await host.call("ses_a", "write", { path: "README.md", content: "# app" }, "call_2");
 const removed = await host.call("ses_a", "opencode_worktree_remove", { directory: PROJECT }, "call_3");
 const [, letter] = await host.result("ses_a", "call_2");
-host.rest("ses_a");
-// The turn's end is told off the turn's own time: the test ends this program once it was heard.
+// What the terminal tells is told off the turn's own time: the test says when it heard that the turn runs, and ends this
+// program once it heard its end.
+process.stdin.once("data", () => host.rest("ses_a"));
 process.stdout.write(`${JSON.stringify({ prompt, written, free, removed, letter: letter ?? null })}\n`);
 process.stdin.on("close", () => {
   for (const cleanup of done) cleanup();

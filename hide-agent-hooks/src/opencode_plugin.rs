@@ -91,7 +91,7 @@ mod tests {
             ),
             (
                 TERMINAL,
-                "27662fa67a133e3f443475c662fabce7a59636797decedf1d902a16a6da15c41",
+                "170b9ad0cb00ce6da78c80f8f9c769cca74aabcc3456c27b797f230245459efb",
             ),
         ] {
             let text = half.text(helper);

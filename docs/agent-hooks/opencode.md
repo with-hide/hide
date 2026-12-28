@@ -60,6 +60,7 @@ The server's own `HIDE_` variables are taken out of its process, so nothing it s
 - The guidance and the index are given while the conversation's own messages do not hold them, so a compaction brings them again, and a plain next prompt, a server that started anew, a resume and a fork do not.
 - A script's inner call (`execute`) carries no letter: its result goes to the script, and the script's own result carries it.
 - The terminal half reads the state OpenCode holds now rather than adding events up, so what was missed while a server started again is told at the next look.
+  It also looks at each start and end of a turn it hears of, since a turn that fails at once is over before the next look.
   A turn that stopped with no word of its end counts as going on for 2 seconds, since a server that starts again takes an unfinished turn up by itself.
 
 ### What covers the prompt
