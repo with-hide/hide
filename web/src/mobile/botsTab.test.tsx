@@ -396,7 +396,7 @@ async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?
 
 importPhoneApp();
 
-/** Where a scroller of the page was put, read from the `scrollTop` it was given over content `scrollHeight` 900 px tall. */
+/** Where a scroller of the page was put, read from the `scrollTop` it was given over content `scrollHeight` 900 px tall: a conversation that opens at its end is put nowhere, since its box counts from there (`EndScroller`). */
 function scrollPlaces(): number[] {
   const places: number[] = [];
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
@@ -650,10 +650,9 @@ it("draws an older computer's posts as messages, each with its thread's line, op
   try {
     await serve({ ...BOTS, rows: [row(11, { text: "Ship the notes", state: "done", mark: "done", at_unix_ms: NOW - 120_000 }), row(12, { files: 2 })] });
     await click('[data-phone-tab="agents"]');
-    // jsdom lays nothing out: the room's scroller reads as 900 px tall inside, and each place it is scrolled to is kept.
     const placed = scrollPlaces();
     await click('[data-phone-bot="deploy"] button');
-    expect(placed.at(-1)).toBe(900);
+    expect([q("[data-end-first] [data-desk-chat]") !== null, placed]).toEqual([true, []]);
     expect(all("[data-desk-user-words]").map((one) => one.textContent)).toEqual(["Ship the notes", "Check the 1.3.1 signing"]);
     expect(all("[data-desk-line]").map((one) => one.getAttribute("data-desk-line"))).toEqual(["11", "12"]);
     expect(all("[data-desk-thread-day]")).toHaveLength(1);
@@ -744,8 +743,8 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
     const placed = scrollPlaces();
     await answer({ ok: true, value: page() });
-    // It opens at its newest line, where the waiting card stands, as the desktop's thread does (useConversationFoot).
-    expect(placed.at(-1)).toBe(900);
+    // It opens at its newest line, where the waiting card stands, as the desktop's thread does.
+    expect([q("[data-end-first] [data-desk-chat]") !== null, placed]).toEqual([true, []]);
     // The desktop's thread at the phone's size: its head names the thread, and the card is the desktop's, headed by the asking bot.
     expect(q("[data-phone-thread-title]")!.textContent).toBe("#12 Check the 1.3.1 signing");
     expect(q("[data-desk-ask-card=waiting]")!.getAttribute("aria-label")).toBe("Bot deploy asks you");

@@ -300,7 +300,9 @@ test("a conversation read back in stands where it was read after a mission opene
   await onView(page, "[data-phone-back]").tap();
   await atRest(page);
   await expect.poll(() => relay.received.filter((message) => message.type === "open").length).toBe(2);
-  // What was said meanwhile has come, and nothing moved.
+  // What was said meanwhile has come, and nothing moved but by what a browser rounds a scroll to.
   await expect(onView(page, "[data-phone-conversation]")).toHaveAttribute("data-phone-conversation", "64");
-  expect(await reading()).toBe(read);
+  const [row, top] = (await reading()).split(/ (?=-?\d+$)/);
+  const [rowRead, topRead] = read.split(/ (?=-?\d+$)/);
+  expect([row, Math.abs(Number(top) - Number(topRead)) <= 1]).toEqual([rowRead, true]);
 });
