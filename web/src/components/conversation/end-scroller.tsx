@@ -61,7 +61,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     let asked = false;
     /**
      * What is read at the top while the end is away, and how far over the end it stood in a box of that height, which only what comes
-     * under it changes: the very line, since a long message lays the lines over it out only as they come into view, and the foot of its
+     * under it changes: the very line, since a message grows under it as it is written and over it as a file's chip or a diagram comes in, and the foot of its
      * row for where that line is drawn anew.
      */
     let read: { line: Element | null; lineOver: number; row: string; rowOver: number; tall: number } | null = null;

@@ -132,7 +132,7 @@ it("keeps the row being read where it stands over words that come and a keyboard
 });
 
 // Operator report 2026-12-28: pulled up to where a long answer began, the words sprang back by what the answer's first lines were laid out to.
-it("moves nothing as a long message lays out the lines over the one being read, under a finger or at rest", async () => {
+it("moves nothing as lines come in over the one being read, inside its own message, under a finger or at rest", async () => {
   rows[10] = ["r10", 1_000];
   long = { row: "r10", lines: 40, drawn: 0 };
   await reading(1_000);

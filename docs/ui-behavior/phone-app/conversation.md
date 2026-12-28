@@ -53,7 +53,7 @@ At the end the browser itself keeps the end in view, so words that come, words t
 A conversation opens with its end in place in the first frame that draws it.
 
 - While older words are read, the line at the top stays where it stands over whatever changes under it: a message that comes, a row that grows, the keyboard.
-  It is the line and not its message, since a long message lays out the lines over what is seen only as they come into view (operator report 2026-12-28: pulled up to where a long answer began, the words sprang back).
+  It is the line and not its message, since a message grows under what is read as it is written, and over it as a file's chip or a diagram comes in.
 - What comes under a finger, a throw or a bounce waits under the end until the scroll has rested for 150 ms, and only then joins what scrolls, with the row read staying in place.
   A page that writes the scroll while iOS moves it ends that motion, and iOS showed a frame of nothing and the words elsewhere.
 - An agent's conversation draws the last 24 rows first and 12 more each time less than two screens of them stand over the reader (`useRowsFromEnd` in `web/src/components/conversation/rows-from-end.ts`), since each piece of the agent's words is an editor of its own; a row drawn stays drawn, and one that joins over the reader moves nothing.
