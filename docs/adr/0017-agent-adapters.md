@@ -119,6 +119,7 @@ The shape of the database is told by the columns the reads need and never by `sc
 The gateway quits when it is idle and takes its WAL with it, which the guarded read below meets as it meets agy's.
 OpenCode uses `hide-session::opencode` the same way: `opencode.db` in the account's data folder, with a message's `seq` as its place ([ADR 0076](0076-opencode-2-alone.md) says which versions and forms are read).
 A message is a whole step of the agent, its calls with their results in it, and is written into until the step ends, so the page ends before the one under way: a thread draws it as far as it goes, a question waiting in it is read as open at every read (`TurnTracker::fold_open`), and every other reader takes it once, whole.
+A prompt sent while a step is under way waits in OpenCode's inbox until the step is whole, so nothing of the step is passed over (2.6.7, measured 2026-12-28).
 OpenCode adds messages and takes away only the last ones (`/undo`, once the next prompt commits it), so a place stands while the message on one side of it does.
 A conversation being undone still reads whole until that next prompt.
 Every listing walks `SessionFormat::supported`, which holds no format whose row is not listed, as retired Cursor's is not: no screen, search, usage page or reader advertisement names it, while a read that names a session of its own answers.

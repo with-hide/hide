@@ -19,14 +19,13 @@ use rusqlite::params;
 use serde::Deserialize;
 
 use super::records::{bounded, required};
-use super::{Candidate, Checkpoint, Event, PARSER_VERSION, Refusal, Step, Tokens, key};
-use crate::opencode::{listing, open_at, stands, with_read};
+use super::{Candidate, Checkpoint, Event, PARSER_VERSION, Step, Tokens, key};
+use crate::ReadRefusal;
+use crate::opencode::{SCAN_LIMIT_BYTES, newest, open_at, stands, with_read};
 use crate::rows::split;
 
 /// The messages one step reads.
 const STEP_ROWS: usize = 1024;
-/// The longest message looked into; its fields alone leave SQLite.
-const SCAN_LIMIT_BYTES: i64 = 8 * 1024 * 1024;
 
 /// The sessions of `database` written since `since_ms`, a subagent's among
 /// them: a model call of a subagent is spent as any other.
@@ -34,31 +33,17 @@ pub(crate) fn list(
     database: &Path,
     since_ms: u64,
     limit: usize,
-) -> Result<Vec<Candidate>, crate::ReadRefusal> {
-    let since = i64::try_from(since_ms).unwrap_or(i64::MAX);
-    let found: Vec<(String, u64, u64)> = listing(database, |connection, _| {
-        connection
-            .prepare(
-                "SELECT * FROM (SELECT s.id, \
-                 (SELECT max(seq) + 1 FROM session_message WHERE session_id = s.id) AS reach, \
-                 max(s.time_updated, (SELECT max(time_updated) FROM (SELECT time_updated \
-                  FROM session_message WHERE session_id = s.id ORDER BY seq DESC LIMIT 4))) \
-                 AS written FROM (SELECT id, time_updated FROM session_v2 \
-                  ORDER BY time_updated DESC LIMIT ?2) s) \
-                 WHERE reach IS NOT NULL AND written >= ?1 ORDER BY written DESC, id LIMIT ?2",
-            )?
-            .query_map(params![since, limit as i64], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?
-            .collect()
-    })?;
+) -> Result<Vec<Candidate>, ReadRefusal> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let found = newest(database, true, (since_ms, u64::MAX), limit, limit)?;
     Ok(found
         .into_iter()
-        .filter_map(|(id, size, modified_ms)| {
+        .filter(|session| session.reach > 0)
+        .filter_map(|session| {
             Some(Candidate {
-                path: hide_platform::path::to_wire(&database.join(id)).ok()?,
-                size,
-                modified_ms,
+                path: hide_platform::path::to_wire(&database.join(session.id)).ok()?,
+                size: session.reach,
+                modified_ms: session.written_ms,
             })
         })
         .collect())
@@ -99,8 +84,8 @@ struct Fields {
 }
 
 /// One step's read of the session `path` names, on from `saved`.
-pub(crate) fn read(path: &Path, saved: Checkpoint) -> Result<Step, Refusal> {
-    let (database, id) = split(path).ok_or(Refusal::OutsideRoot)?;
+pub(crate) fn read(path: &Path, saved: Checkpoint) -> Result<Step, ReadRefusal> {
+    let (database, id) = split(path).ok_or("label_session_id_invalid")?;
     let (found, step) = with_read(database, |connection, _| {
         let (created, cwd): (u64, Option<String>) = connection.query_row(
             "SELECT time_created, directory FROM session_v2 WHERE id = ?1",
@@ -175,8 +160,7 @@ pub(crate) fn read(path: &Path, saved: Checkpoint) -> Result<Step, Refusal> {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok((found, (checkpoint, rescanned, cwd)))
-    })
-    .map_err(|_| Refusal::Database)?;
+    })?;
     let (mut checkpoint, rescanned, cwd) = step;
     let has_more = found.len() == STEP_ROWS;
     if let Some(last) = found.last() {
@@ -192,7 +176,10 @@ pub(crate) fn read(path: &Path, saved: Checkpoint) -> Result<Step, Refusal> {
         skipped: BTreeMap::new(),
     };
     for message in found {
-        step.read_bytes += message.id.len() as u64;
+        // SQLite looked into the row; what left it is the call's few fields.
+        step.read_bytes += message.spent.as_ref().map_or(0, |fields| {
+            fields.tokens.as_ref().map_or(0, String::len) as u64
+        });
         match event(message, id, cwd.clone()) {
             Ok(Some(event)) => step.events.push(event),
             Ok(None) => {}

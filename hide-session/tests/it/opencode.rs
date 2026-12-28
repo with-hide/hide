@@ -818,6 +818,41 @@ fn a_very_long_conversation_is_read_whole_in_pieces() {
     assert!((2..20).contains(&reads), "{reads}");
 }
 
+/// A session with more calls than one step of the ledger's takes is counted over
+/// several, each call once.
+#[test]
+fn a_session_of_very_many_calls_is_counted_whole_in_steps() {
+    const CALLS: usize = 2_100;
+    let laid = Laid::new("opencode-2.6.7/turns.sql");
+    let path = laid.database.join(TURNS);
+    let (_, saved) = laid.spent_on(&path, None);
+    let mut server = laid.server();
+    let calling = server.transaction().unwrap();
+    for _ in 0..CALLS {
+        let tokens = json!({"input": 1, "output": 1, "cache": {"read": 0, "write": 0}});
+        write(
+            &calling,
+            TURNS,
+            "assistant",
+            json!({"model": {"id": "m"}, "content": [], "tokens": tokens}),
+        );
+    }
+    calling.commit().unwrap();
+    let (mut saved, mut steps) = (Some(saved), 0);
+    let mut keys = std::collections::BTreeSet::new();
+    loop {
+        let step = usage::read(&laid.accounts(), Agent::OpenCode, &path, saved).unwrap();
+        keys.extend(step.events.into_iter().map(|event| event.key));
+        steps += 1;
+        assert_ne!(step.has_more, step.checkpoint.is_finished());
+        if !step.has_more {
+            break;
+        }
+        saved = Some(step.checkpoint);
+    }
+    assert_eq!((keys.len(), steps), (CALLS, 3));
+}
+
 /// OpenCode opens a conversation from any folder, so the id its pane reports
 /// proves it alone; one no pane reported is proven by its folder.
 #[test]

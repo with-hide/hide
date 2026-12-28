@@ -11,16 +11,20 @@
 //! What an assistant's message says, thinks and calls are its items, which the
 //! record holds in one of two forms, read alike in OpenCode's own order
 //! (`SessionHistory.withParts`): rows of `session_part` first, then what stands
-//! in the message itself. 2.4 and later write rows; 2.1 to 2.3 wrote them into
-//! the message, and so did the 2.x that moved a conversation of OpenCode 1
-//! into these tables. OpenCode 1's own tables (`session`, `message`, `part`)
+//! in the message itself. 2.6.7 writes rows; 2.1.0 wrote them into the
+//! message, and so did the 2.x that moved a conversation of OpenCode 1 into
+//! these tables. OpenCode 1's own tables (`session`, `message`, `part`)
 //! stay in the file beside them, never written again, and are not read: a
 //! database that holds those alone is refused as [`ONE_ONLY`], and a listing
 //! finds no session in it.
 //!
 //! A message is one step of the agent, tool calls and their results included,
 //! written into as the step goes on. The one still being written is the page's
-//! `open` record: the read ends before it, and a question waits in it.
+//! `open` record: the read ends before it, and a question waits in it. A
+//! prompt sent while a step is under way waits in OpenCode's inbox and becomes
+//! a message once the step is whole, whether the step was saying or calling;
+//! only a command the person ran themselves is written beside it (measured on
+//! 2.6.7, 2026-12-28).
 //!
 //! The database's shape is told by the columns a read needs, never by its
 //! list of migrations, of which three months brought 35: one without a column
@@ -98,7 +102,7 @@ const ROW_OVERHEAD_BYTES: u64 = 64;
 /// The longest title, folder and model a session row may name to be read.
 const NAME_LIMIT_BYTES: i64 = 4 * 1024;
 /// The longest row SQLite looks into for the parts of it that fit a record.
-const SCAN_LIMIT_BYTES: i64 = 8 * 1024 * 1024;
+pub(crate) const SCAN_LIMIT_BYTES: i64 = 8 * 1024 * 1024;
 /// The most bytes of items one message is read with, whatever is left of the
 /// read's budget: a message is read once, so what is left out stays out.
 const ITEMS_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
@@ -133,7 +137,7 @@ const PART_COLUMNS: &[&str] = &["message_id", "ordinal", "time_updated", "data"]
 pub(crate) enum Form {
     /// As rows of `session_part`, and in the message where one was never split.
     Parts,
-    /// In the message alone (before 2.3).
+    /// In the message alone (2.1.0).
     Inline,
 }
 
@@ -170,24 +174,27 @@ impl Form {
         )
     }
 
-    /// When the session whose row the query names `s` was last written to: the
-    /// newest of its last few messages and of their items, which OpenCode
-    /// writes without touching the message. The first of several rows it adds
-    /// at a step's end may still be written into, never an older one.
+    /// When the session whose row the query names `s` was last written to, its
+    /// newest items among what is asked: OpenCode writes one without touching
+    /// its message.
     fn written(self) -> String {
-        let items = match self {
-            Self::Parts => {
-                "coalesce((SELECT max(time_updated) FROM session_part WHERE message_id = m.id), 0)"
-            }
-            Self::Inline => "0",
-        };
-        format!(
-            "coalesce((SELECT max(max(m.time_updated, {items})) FROM \
-             (SELECT id, time_updated FROM session_message WHERE session_id = s.id \
-              ORDER BY seq DESC LIMIT 4) m), s.time_created)"
-        )
+        match self {
+            Self::Parts => format!(
+                "max({WRITTEN}, coalesce((SELECT max(time_updated) FROM session_part \
+                 WHERE message_id IN (SELECT id FROM session_message \
+                 WHERE session_id = s.id ORDER BY seq DESC LIMIT 4)), 0))"
+            ),
+            Self::Inline => WRITTEN.to_owned(),
+        }
     }
 }
+
+/// When a message of the session `s` was last written, else when it began. The
+/// first of several rows OpenCode adds at a step's end may still be written
+/// into, never an older one.
+const WRITTEN: &str = "coalesce((SELECT max(time_updated) FROM \
+     (SELECT time_updated FROM session_message WHERE session_id = s.id \
+      ORDER BY seq DESC LIMIT 4)), s.time_created)";
 
 /// The place after a session's newest message, 0 with none; the session's row
 /// is `s` in the query.
@@ -367,42 +374,68 @@ fn facts(path: &Path) -> Result<Facts, ReadRefusal> {
     })
 }
 
-/// The operator's sessions in `database` written from `since` to `until`, in
-/// milliseconds, newest first and at most `limit`.
+/// A session as a listing finds it.
+pub(crate) struct Found {
+    pub(crate) id: String,
+    cwd: Option<String>,
+    pub(crate) written_ms: u64,
+    pub(crate) reach: u64,
+}
+
+/// The sessions in `database` a message of which was written from `since` to
+/// `until`, in milliseconds, newest first and at most `limit`, of the `looked`
+/// last touched ones; a subagent's among them for a reader of `every` one.
+pub(crate) fn newest(
+    database: &Path,
+    every: bool,
+    (since, until): (u64, u64),
+    looked: i64,
+    limit: i64,
+) -> Result<Vec<Found>, ReadRefusal> {
+    let bound = |time: u64| i64::try_from(time).unwrap_or(i64::MAX);
+    listing(database, |connection, _| {
+        connection
+            .prepare(&format!(
+                "WITH looked AS MATERIALIZED (SELECT s.id, {directory}, {WRITTEN} AS written, \
+                 {REACH} FROM (SELECT id, directory, time_created FROM session_v2 \
+                 WHERE ?1 OR parent_id IS NULL ORDER BY time_updated DESC, id LIMIT ?2) s) \
+                 SELECT * FROM looked WHERE written BETWEEN ?3 AND ?4 \
+                 ORDER BY written DESC, id LIMIT ?5",
+                directory = name("directory"),
+            ))?
+            .query_map(
+                params![every, looked, bound(since), bound(until), limit],
+                |row| {
+                    Ok(Found {
+                        id: row.get(0)?,
+                        cwd: row.get(1)?,
+                        written_ms: count(row.get(2)?),
+                        reach: count(row.get(3)?),
+                    })
+                },
+            )?
+            .collect()
+    })
+}
+
+/// The operator's sessions in `database` as every listing but the usage's names
+/// them.
 fn listed_in(
     database: &Path,
     since: u64,
     until: u64,
     limit: i64,
 ) -> Result<Vec<Listed>, ReadRefusal> {
-    listing(database, |connection, form| {
-        connection
-            .prepare(&format!(
-                "SELECT * FROM (SELECT s.id, {directory}, {written} AS written, {REACH} \
-                 FROM (SELECT * FROM session_v2 WHERE parent_id IS NULL \
-                  ORDER BY time_updated DESC LIMIT {LISTED_ROWS}) s) \
-                 WHERE written BETWEEN ?1 AND ?2 ORDER BY written DESC, id LIMIT ?3",
-                directory = name("directory"),
-                written = form.written(),
-            ))?
-            .query_map(
-                params![
-                    i64::try_from(since).unwrap_or(i64::MAX),
-                    i64::try_from(until).unwrap_or(i64::MAX),
-                    limit
-                ],
-                |row| {
-                    let (written, reach): (i64, i64) = (row.get(2)?, row.get(3)?);
-                    Ok(Listed {
-                        id: row.get(0)?,
-                        cwd: row.get(1)?,
-                        written_ms: count(written),
-                        stamp: format!("{reach}:{written}"),
-                    })
-                },
-            )?
-            .collect()
-    })
+    let found = newest(database, false, (since, until), LISTED_ROWS, limit)?;
+    Ok(found
+        .into_iter()
+        .map(|session| Listed {
+            stamp: format!("{}:{}", session.reach, session.written_ms),
+            id: session.id,
+            cwd: session.cwd,
+            written_ms: session.written_ms,
+        })
+        .collect())
 }
 
 fn newest_in(database: &Path, cwd: &str) -> Result<Option<String>, ReadRefusal> {
@@ -448,8 +481,9 @@ fn page(path: &Path, ask: &Ask<'_>) -> Result<Page, ReadRefusal> {
 }
 
 /// The place of the message `id`'s session is being written into: the newest
-/// one a turn is made of, unless it says it ended. An older one that never said
-/// so was left behind by a program that died, and is read as it stands. A
+/// one a turn is made of, unless it says it ended. No prompt is written before
+/// that end, so an older one that never said so was left behind by a program
+/// that died, and is read as it stands. A
 /// command the person runs themselves (`!`) or a notice may be written beside an
 /// answer under way and says nothing of it.
 pub(crate) fn open_at(connection: &Connection, id: &str) -> rusqlite::Result<Option<u64>> {
@@ -947,6 +981,32 @@ mod tests {
             Some(all[0].0.clone())
         );
         assert!(keeps(&database, ids[1]).unwrap());
+
+        // Past the sessions a listing looks at the newest are still answered.
+        let begun = |from: i64, to: i64| {
+            server
+                .execute(
+                    "WITH RECURSIVE n(i) AS (SELECT ?1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2) \
+                     INSERT INTO session_v2 (id, project_id, slug, directory, version, \
+                     time_created, time_updated) SELECT 'ses_new' || i, project_id, 'new', \
+                     '/elsewhere', version, 1900000000000 + i, 1900000000000 + i \
+                     FROM n, (SELECT project_id, version FROM session_v2 LIMIT 1)",
+                    params![from, to],
+                )
+                .unwrap()
+        };
+        let newest = || newest_in(&database, folder.to_str().unwrap()).unwrap();
+        begun(1, LISTED_ROWS - 1);
+        assert_eq!(newest(), None, "older than what it answers with");
+        let still = |until| listed_in(&database, 0, until, 9).unwrap();
+        assert_eq!(still(all[0].1).len(), 1, "the last a listing looks at");
+        begun(LISTED_ROWS, LISTED_ROWS);
+        assert!(still(all[0].1).is_empty());
+        assert_eq!(still(u64::MAX).len(), 9);
+        assert!(
+            read_session(&database.join(ids[0])).is_ok(),
+            "named, it answers"
+        );
 
         let title = |given: &str| {
             server
