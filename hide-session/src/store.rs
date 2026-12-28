@@ -23,8 +23,8 @@ use crate::source::facts::Header;
 use crate::turns::UserTurnContent;
 use crate::usage::Counted;
 use crate::{
-    Agent, ConfirmedLabelSession, DiscoveryBudget, ParsedSession, ReadRefusal, RootRefusal, SessionError,
-    SessionIdentity,
+    Agent, ConfirmedLabelSession, DiscoveryBudget, ParsedSession, ReadRefusal, RootRefusal,
+    SessionError, SessionIdentity,
 };
 
 /// One agent's answers; each agent's `STORE`.
@@ -81,7 +81,8 @@ pub(crate) struct Store {
     pub(crate) usage: Option<Counted>,
     /// The session's title as its label takes it, from what a read of its
     /// records gave or from where else the agent keeps it.
-    pub(crate) title: fn(&Accounts, &LabelTranscriptRequest, &Path, &ParsedSession) -> Option<String>,
+    pub(crate) title:
+        fn(&Accounts, &LabelTranscriptRequest, &Path, &ParsedSession) -> Option<String>,
     /// What says how the session stands now outside the records appended to
     /// its file, read on every poll within its budget and counted in the bytes
     /// it read; `None` for an agent whose records say it all.

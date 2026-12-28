@@ -604,7 +604,7 @@ fn over_record(
             parsed.turn_marks.push((line_start, mark));
         }
         return None;
-    }
+    };
     let wake = wake.and_then(|wake| LargeRecord::wake_mark(scan.as_deref(), wake));
     let reset = reset.and_then(|kind| scan.as_deref()?.context_reset(kind));
     if let Some(event) = reset {

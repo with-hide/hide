@@ -69,7 +69,12 @@ pub(crate) static STORE: Store = Store {
     title: |_, _, _, parsed| parsed.title.clone(),
     standing: None,
     subagents: Some(|session| {
-        Some(session.parent()?.join(session.file_stem()?).join("subagents"))
+        Some(
+            session
+                .parent()?
+                .join(session.file_stem()?)
+                .join("subagents"),
+        )
     }),
 };
 

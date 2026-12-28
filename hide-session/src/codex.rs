@@ -200,4 +200,3 @@ fn id_from_file_name(path: &Path) -> Option<String> {
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
     .then(|| id.to_owned())
 }
-

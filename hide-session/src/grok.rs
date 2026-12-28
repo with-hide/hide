@@ -334,12 +334,7 @@ fn collect(
 
 /// Grok's current title and plan wait live beside its conversation, each
 /// replaced whole by Grok; every byte read is charged to this poll.
-fn standing(
-    path: &Path,
-    _: &File,
-    budget: u64,
-    read_bytes: &mut u64,
-) -> crate::Result<Standing> {
+fn standing(path: &Path, _: &File, budget: u64, read_bytes: &mut u64) -> crate::Result<Standing> {
     let refused = |error: anyhow::Error| crate::SessionError::Checkpoint(error.to_string());
     let summary = summary(path, read_bytes).map_err(refused)?;
     let hold = plan_hold(path, read_bytes).map_err(refused)?;
