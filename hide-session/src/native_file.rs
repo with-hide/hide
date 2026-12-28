@@ -21,14 +21,18 @@ pub(crate) struct Checkouts {
     /// from in an account: the session file's folder for Pi and omp, which
     /// names it by the node's home too, the group holding each session's
     /// folder for Grok.
-    pub(crate) folder: fn(&Root, &Path, &Path) -> Result<PathBuf>,
+    pub(crate) folder: fn(root: &Root, home: &Path, cwd: &Path) -> Result<PathBuf>,
     /// The folder a session file lies in, as `folder` names it.
     pub(crate) folder_of: fn(&Path) -> Option<&Path>,
     /// The session files in that folder that may be the reported id's, or
     /// all of them with none reported.
-    pub(crate) files: fn(&Path, Option<&str>, &mut DiscoveryBudget) -> crate::Result<Vec<PathBuf>>,
+    pub(crate) files: fn(
+        folder: &Path,
+        reported_id: Option<&str>,
+        budget: &mut DiscoveryBudget,
+    ) -> crate::Result<Vec<PathBuf>>,
     /// The header of a session file, charging the bytes it reads.
-    pub(crate) header: fn(&Path, &mut u64) -> Result<Header>,
+    pub(crate) header: fn(path: &Path, remaining: &mut u64) -> Result<Header>,
 }
 
 /// The account of `agent` whose place holds `path`, as spelled or with the

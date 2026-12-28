@@ -862,10 +862,10 @@ pub(crate) enum Links {
 /// The sessions in a database written from one time to another, the newest at
 /// most so many, each as its path, its stamp and when it was last written.
 pub(crate) type Changed = fn(
-    &std::path::Path,
-    u64,
-    u64,
-    i64,
+    database: &std::path::Path,
+    since: u64,
+    until: u64,
+    limit: i64,
 ) -> Result<Vec<(std::path::PathBuf, String, u64)>, crate::ReadRefusal>;
 
 /// A database of sessions one listing could not read, as it is while its agent
