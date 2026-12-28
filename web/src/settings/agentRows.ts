@@ -55,6 +55,14 @@ export function agentUnsupportedHere(agent: KitAgent): boolean {
   return agent.availability === "unsupported_system";
 }
 
+/**
+ * Whether the agent's row offers 사용 한도 무시: an agent whose weekly usage
+ * Hide reads, on the core's machine, whose accounts alone it reads.
+ */
+export function usageLimitOffered(device: Pick<Device, "kind">, agentId: string): boolean {
+  return device.kind !== "remote" && agentAdapter(agentId)?.usage.limits.weekly.support === "supported";
+}
+
 /** A system's name as people say it, from `process.platform` or a device helper's `macos aarch64`; null when unknown. */
 export function systemName(platform: string | null | undefined): string | null {
   if (!platform) return null;

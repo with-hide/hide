@@ -283,6 +283,10 @@ struct StoredUiState {
     agent_permissions: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_agent_permissions: Option<serde_json::Value>,
+    /// Settings › Agents › 사용 한도 무시, by adapter id. Absent while no
+    /// agent's is on, and in a store written before it existed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    agent_usage_limit_ignored: BTreeSet<String>,
     /// The agent kind and per-kind model last started with. Absent in a
     /// store written before it existed, which seeds it once from the removed
     /// `issue_settings.default_agent` (PRD home-device-rail D-18).
@@ -964,6 +968,7 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
             conductor_settings,
             agent_permissions,
             device_agent_permissions,
+            agent_usage_limit_ignored: stored.agent_usage_limit_ignored,
             agent_sleep: {
                 let mut store = stored.agent_sleep;
                 store.after_load();
@@ -1184,6 +1189,7 @@ pub fn save(
             serde_json::to_value(&state.device_agent_permissions)
                 .expect("agent permissions serialize")
         }),
+        agent_usage_limit_ignored: state.agent_usage_limit_ignored.clone(),
         agent_sleep: state.agent_sleep.clone(),
         session_archive: state.session_archive.clone(),
         waits: (!state.waits.is_empty())
@@ -2398,6 +2404,25 @@ mod tests {
             AgentPermission::Ask
         );
         assert_eq!(state.sidebar_lens, SidebarLens::Tasks);
+    }
+
+    /// A store from before 사용 한도 무시 holds every agent to its limit, and
+    /// one where none is ignored is written as that build wrote it.
+    #[test]
+    fn a_store_from_before_ignored_usage_limits_ignores_none() {
+        let stored = r#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
+        let (state, _sizes, disposition) = decode(stored.as_bytes());
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert!(state.agent_usage_limit_ignored.is_empty());
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        save(&path, &state, &PaneTerminalSizes::new()).expect("persist the state");
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("agent_usage_limit_ignored")
+        );
     }
 
     #[test]

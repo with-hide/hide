@@ -3,6 +3,7 @@
 - Run `hide mission settings` for the operator's defaults: the concurrency cap, the default scope, the operator's agent list (`candidates`), the verification strength (`default_strength`) and whether a merged worktree is cleaned up (`clean_merged`).
   Each row of the list is an agent item: `item` is its name, `profile` the `--profile` value that starts it (`default` for the built-in) and `purpose` what the operator keeps it for; a row with `profile_gone` names a profile this machine no longer has and starts no worker.
 - Run `hide agent catalog` for the agent items here: each agent's built-in default and each of its profiles a start can take, `profile` being the `--profile` value that starts it (`default` for the built-in), with its models, its efforts and its account's weekly usage.
+  `usage_limit_ignored: true` means the operator keeps using that agent past its weekly limit: choose it as if its usage were low.
   A model is named as listed; `model_labels` gives the name the agent shows for it, and `models_from_default` says a profile's own list could not be read and its agent's is listed instead.
   The catalog reads the model lists if nobody has looked at them yet and waits up to 10 seconds for them; a list it still could not read comes with `models_unavailable_reason` instead of models (`models_read_timeout` after that wait: run it again, since the read goes on).
   `cli_default_model` is the listed model the agent runs with on that machine when asked for none; it is null while the list is unread and where the agent's CLI does not say.

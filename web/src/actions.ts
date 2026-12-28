@@ -2048,6 +2048,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_permission_set", payload: { device_id: deviceId, agent, ...permission } });
     },
 
+    /** An agent's 사용 한도 무시 on the core's machine: missions keep using it past its weekly limit. */
+    setAgentUsageLimitIgnored(agent: string, ignored: boolean) {
+      dispatch({ schema_version: 2, kind: "agent_usage_limit_set", payload: { agent, ignored } });
+    },
+
     /**
      * One change to a machine's agent profiles (PRD agent-profiles B1-B13,
      * B26-B28). The core checks it as `hide agent profile` is checked and

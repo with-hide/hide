@@ -6709,6 +6709,11 @@ pub struct UiStateSnapshot {
     /// machine's are `agent_permissions`.
     #[serde(default)]
     pub device_agent_permissions: BTreeMap<String, crate::agent_permission::AgentPermissions>,
+    /// Settings › Agents › 사용 한도 무시: the agents of this machine, by
+    /// adapter id, that missions keep using past their weekly usage limit
+    /// (`runtime::agent_usage_limit`); an agent not in it is held to it.
+    #[serde(default)]
+    pub agent_usage_limit_ignored: BTreeSet<String>,
     /// The agent kind and each kind's model the operator last started with,
     /// from any start surface (PRD home-device-rail D-18, D-20): the next
     /// start anywhere preselects them.
@@ -7742,6 +7747,7 @@ impl Default for UiStateSnapshot {
             conductor_settings: crate::missions::ConductorSettings::default(),
             agent_permissions: BTreeMap::new(),
             device_agent_permissions: BTreeMap::new(),
+            agent_usage_limit_ignored: BTreeSet::new(),
             agent_start: AgentStartChoice::default(),
             agent_sleep: crate::agent_sleep::AgentSleepStore::default(),
             session_archive: crate::session_archive::SessionArchive::default(),

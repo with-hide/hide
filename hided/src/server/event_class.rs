@@ -176,6 +176,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("agent_sleep_set", Screen),
     ("agent_start_in_checkout", Screen),
     ("agent_tree_toggle", Screen),
+    ("agent_usage_limit_set", Screen),
     ("agent_wake", Screen),
     ("ai_settings", Screen),
     ("archive_check", Screen),

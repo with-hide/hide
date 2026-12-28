@@ -22,6 +22,7 @@ mod agent_hook_status;
 mod agent_permission;
 pub(crate) mod agent_show;
 mod agent_sleep;
+mod agent_usage_limit;
 mod agents;
 mod appearance;
 mod attachments;

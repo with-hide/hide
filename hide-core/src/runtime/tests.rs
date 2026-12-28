@@ -35,6 +35,8 @@ mod agent_scopes;
 mod agent_sleep;
 #[path = "tests/agent_update.rs"]
 mod agent_update;
+#[path = "tests/agent_usage_limit.rs"]
+mod agent_usage_limit;
 #[path = "tests/agents_settings_remote.rs"]
 mod agents_settings_remote;
 #[path = "tests/appearance.rs"]

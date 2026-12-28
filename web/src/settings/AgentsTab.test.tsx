@@ -425,6 +425,45 @@ it("reads each machine's own permission, adds nothing for Ask every time, and sa
   await unmount();
 });
 
+it("offers 사용 한도 무시 on the agents whose weekly usage Hide reads, named apart from the agent's own switch, and sends one choice", async () => {
+  const next = state([device("local", { kit: kit([agent("claude-code"), agent("codex", { enabled: false }), agent("grok"), agent("pi"), agent("omp"), agent("antigravity")]) })]);
+  next.rest.ui_state = { agent_usage_limit_ignored: ["codex"] } as never;
+  const { q, all, click, events, unmount } = await mount(next);
+  expect(all("[data-agent-usage-limit]").map((control) => control.getAttribute("data-agent-usage-limit"))).toEqual([
+    "local:claude-code:held", "local:codex:ignored", "local:antigravity:held",
+  ]);
+  const claude = q('[data-agent-usage-limit="local:claude-code:held"]')!;
+  expect(claude.getAttribute("role")).toBe("switch");
+  expect(claude.getAttribute("aria-checked")).toBe("false");
+  expect(q('[data-agent-usage-limit="local:codex:ignored"]')?.getAttribute("aria-checked")).toBe("true");
+  // Its name holds the words beside it and the agent's, and the line after them describes it.
+  expect(claude.getAttribute("aria-label")).toBe("Claude Code: Ignore usage limit");
+  expect(document.getElementById(claude.getAttribute("aria-describedby")!)?.textContent).toBe("With extra usage on, missions keep using it past its limit.");
+  const label = q(`label[for="${claude.id}"]`)!;
+  expect(label.textContent).toBe("Ignore usage limit");
+
+  await click(label);
+  await click(q('[data-agent-usage-limit="local:codex:ignored"]'));
+  expect(sent(events, "agent_usage_limit_set").map((event) => event.payload)).toEqual([
+    { agent: "claude-code", ignored: true },
+    { agent: "codex", ignored: false },
+  ]);
+  expect(sent(events, "kit_agent_set")).toEqual([]);
+  await unmount();
+});
+
+it("offers no 사용 한도 무시 on a device, whose accounts Hide reads no usage of, nor where Hide attaches to nothing yet", async () => {
+  const { q, click, unmount } = await mount(state([
+    device("local", { kit: kit([agent("claude-code", { availability: "unsupported_system" })]) }),
+    device("studio", { kit: kit([agent("claude-code")]) }),
+  ]));
+  expect(q("[data-agent-usage-limit]")).toBeNull();
+  await click(q('[data-agents-machine="studio"]'));
+  expect(q('[data-agent-row="studio:claude-code:on"]')).not.toBeNull();
+  expect(q("[data-agent-usage-limit]")).toBeNull();
+  await unmount();
+});
+
 it("says why a hook waits in plain words, naming the piece only in its hover (PRD opencode-plugin B14)", async () => {
   const waiting = { state: "absent" as const, why: { cause: "not_created_yet" as const, value: "~/.pi/agent" }, location: null, repairs: false };
   const { q, unmount } = await mount(state([device("local", { kit: kit([agent("pi", { hook: waiting })]) })]));

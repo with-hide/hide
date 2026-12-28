@@ -113,6 +113,7 @@ export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
           interface_language: lang,
           agent_permissions: { codex: { mode: "custom", text: "--full-auto", options: ["--full-auto"] } },
           device_agent_permissions: {},
+          agent_usage_limit_ignored: ["claude-code"],
         },
       },
     } as never);

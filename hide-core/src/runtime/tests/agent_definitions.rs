@@ -11,7 +11,7 @@ use serde_json::Value;
 
 const SIX: [&str; 6] = ["claude-code", "codex", "grok", "pi", "omp", "antigravity"];
 /// The fields every catalog row carries.
-const ROW_FIELDS: [&str; 18] = [
+const ROW_FIELDS: [&str; 19] = [
     "agent",
     "cli_default_model",
     "efforts",
@@ -28,6 +28,7 @@ const ROW_FIELDS: [&str; 18] = [
     "profile",
     "signed_in",
     "takes_model",
+    "usage_limit_ignored",
     "weekly_resets_at_ms",
     "weekly_used_percent",
 ];

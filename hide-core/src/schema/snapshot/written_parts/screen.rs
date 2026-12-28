@@ -364,6 +364,7 @@ fn ui_state_snapshot() -> UiStateSnapshot {
                 },
             )]),
         )]),
+        agent_usage_limit_ignored: BTreeSet::from([text("agent_usage_limit_ignored")]),
         agent_start: agent_start_choice(),
         agent_sleep: Default::default(),
         session_archive: Default::default(),

@@ -35,6 +35,11 @@
 //! when that could not be read (`models_from_default`); its weekly figure
 //! is its own account's last reading.
 //!
+//! `usage_limit_ignored` is the operator's 사용 한도 무시 for the agent
+//! (Settings › Agents, `runtime::agent_usage_limit`), on every row of it:
+//! `past_usage_limit` is then false, and the weekly figures stay as read. A
+//! device's rows say false, since Hide reads no usage there.
+//!
 //! A paired machine runs a Hide of its own and keeps its own Settings, its
 //! agents' switches among them, which only its own screen changes; this
 //! core reads nothing of them as they change. So its catalog is its own
@@ -304,6 +309,7 @@ impl Runtime {
                 "weekly_used_percent": Value::Null,
                 "weekly_resets_at_ms": Value::Null,
                 "past_usage_limit": false,
+                "usage_limit_ignored": false,
             });
             let test = tests
                 .iter()
@@ -440,15 +446,19 @@ impl Runtime {
                     .flatten(),
             ),
         };
-        let past_usage_limit = match item.profile {
-            None => provider.is_some_and(|provider| provider.past_limit),
-            Some(_) => weekly.is_some_and(|(used, _)| {
-                self.ai_settings
-                    .as_ref()
-                    .and_then(|settings| settings.usage_limit.threshold())
-                    .is_some_and(|limit| used >= f64::from(limit))
-            }),
-        };
+        // A copy is an agent of its own, with no switch in Settings › Agents.
+        let usage_limit_ignored =
+            on_core && item.copy().is_none() && self.usage_limit_ignored(adapter.id);
+        let past_usage_limit = !usage_limit_ignored
+            && match item.profile {
+                None => provider.is_some_and(|provider| provider.past_limit),
+                Some(_) => weekly.is_some_and(|(used, _)| {
+                    self.ai_settings
+                        .as_ref()
+                        .and_then(|settings| settings.usage_limit.threshold())
+                        .is_some_and(|limit| used >= f64::from(limit))
+                }),
+            };
         json!({
             "agent": agent,
             "id": id,
@@ -471,6 +481,7 @@ impl Runtime {
             "weekly_used_percent": weekly.map(|(used, _)| used),
             "weekly_resets_at_ms": weekly.and_then(|(_, resets)| resets),
             "past_usage_limit": past_usage_limit,
+            "usage_limit_ignored": usage_limit_ignored,
         })
     }
 

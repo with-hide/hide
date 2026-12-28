@@ -332,6 +332,29 @@ mod tests {
         }
     }
 
+    /// An agent whose usage limit the operator ignores is said to be used on
+    /// as any other wherever an agent is told to look at usage: where it
+    /// reads the catalog, plans a mission and holds one back.
+    #[test]
+    fn every_guide_that_names_usage_keeps_an_agent_whose_limit_is_ignored() {
+        let mission = |topic| crate::mission_help::page([topic].into_iter()).unwrap();
+        for (place, text) in [
+            ("hide guide", TEXT),
+            ("hide mission help prepare", mission("prepare")),
+            ("hide mission help start", mission("start")),
+        ] {
+            let usage = text.find("usage").expect(place);
+            let kept = text
+                .find("`usage_limit_ignored: true`")
+                .unwrap_or_else(|| panic!("{place} names usage and not the ignored limit"));
+            assert!(usage < kept, "{place}");
+        }
+        assert!(
+            mission("start")
+                .contains("never leave it out, delay it or replace it for its weekly usage")
+        );
+    }
+
     /// The guide names the fold of a settled question as the CLI parses it.
     #[test]
     fn the_guide_teaches_folding_a_settled_question() {

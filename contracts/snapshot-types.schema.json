@@ -41310,6 +41310,15 @@
           "description": "The same for each registered device's agents, by device id; this\nmachine's are `agent_permissions`.",
           "default": {}
         },
+        "agent_usage_limit_ignored": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Settings › Agents › 사용 한도 무시: the agents of this machine, by\nadapter id, that missions keep using past their weekly usage limit\n(`runtime::agent_usage_limit`); an agent not in it is held to it.",
+          "default": []
+        },
         "agent_start": {
           "default": {
             "kind": null,
@@ -41409,6 +41418,7 @@
         "conductor_settings",
         "agent_permissions",
         "device_agent_permissions",
+        "agent_usage_limit_ignored",
         "agent_start",
         "recent_checkouts",
         "recent_places"

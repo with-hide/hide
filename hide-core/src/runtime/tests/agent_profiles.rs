@@ -37,7 +37,7 @@ fn profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
 
 /// A runtime whose own machine lists Claude's `work` and `side` and Codex's
 /// `team`, with `side` Claude's default there.
-fn listed() -> Runtime {
+pub(super) fn listed() -> Runtime {
     let mut runtime = runtime();
     let node = runtime.node.to_string();
     let mut kit = runtime.kit_state(&node);
@@ -1282,7 +1282,7 @@ fn automatic_start_choices_follow_their_inputs_and_forget_old_projects() {
 
 /// The share of the weekly window `used` of an account, open for three
 /// more days.
-fn weekly_reading(
+pub(super) fn weekly_reading(
     used_percent: f64,
 ) -> crate::usage::model::Cell<crate::usage::model::LimitReading> {
     use crate::usage::model::*;
@@ -1680,8 +1680,14 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
     let hook = |runtime: &Runtime| runtime.start_hook(&node, "mine", Some("file-mine"));
     assert_eq!(hook(&runtime), StartHook::Ready);
 
+    // The copied agent's 사용 한도 무시 is not the copy's, an agent of its own.
+    runtime
+        .snapshot
+        .ui_state
+        .agent_usage_limit_ignored
+        .insert("claude-code".to_owned());
     let catalog = runtime.agent_catalog(&node, None, true).unwrap();
-    let items: Vec<(&str, &str, bool)> = catalog["items"]
+    let items: Vec<(&str, &str, bool, bool)> = catalog["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -1692,15 +1698,16 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
                 item["agent"].as_str().unwrap(),
                 item["profile"].as_str().unwrap(),
                 item["installed"] == true,
+                item["usage_limit_ignored"] == true,
             )
         })
         .collect();
     assert_eq!(
         items,
         [
-            ("claude", "default", false),
-            ("claude", "side", false),
-            ("mine", "default", true)
+            ("claude", "default", false, true),
+            ("claude", "side", false, true),
+            ("mine", "default", true, false)
         ]
     );
 

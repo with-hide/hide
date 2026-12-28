@@ -18344,6 +18344,12 @@ export interface UiState {
     };
   };
   /**
+   * Settings › Agents › 사용 한도 무시: the agents of this machine, by
+   * adapter id, that missions keep using past their weekly usage limit
+   * (`runtime::agent_usage_limit`); an agent not in it is held to it.
+   */
+  agent_usage_limit_ignored: string[];
+  /**
    * The agent kind and each kind's model the operator last started with,
    * from any start surface (PRD home-device-rail D-18, D-20): the next
    * start anywhere preselects them.

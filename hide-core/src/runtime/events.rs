@@ -2056,6 +2056,7 @@ pub(super) enum Event {
     KitStore(KitStorePayload),
     StoreAskAnswer(super::store_cli::StoreAskAnswerPayload),
     AgentPermissionSet(super::agent_permission::AgentPermissionSetPayload),
+    AgentUsageLimitSet(super::agent_usage_limit::AgentUsageLimitSetPayload),
     CodexDaemonDisable(CodexDaemonDisablePayload),
     KitCheck(KitCheckPayload),
     SshHostsList(SshHostsListPayload),
@@ -2467,6 +2468,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "agent_permission_set" => decode!(
             super::agent_permission::AgentPermissionSetPayload,
             AgentPermissionSet
+        ),
+        "agent_usage_limit_set" => decode!(
+            super::agent_usage_limit::AgentUsageLimitSetPayload,
+            AgentUsageLimitSet
         ),
         "codex_daemon_disable" => decode!(CodexDaemonDisablePayload, CodexDaemonDisable),
         "kit_check" => decode!(KitCheckPayload, KitCheck),
@@ -2939,6 +2944,7 @@ impl Runtime {
                 true
             }
             Event::AgentPermissionSet(payload) => self.set_agent_permission(payload),
+            Event::AgentUsageLimitSet(payload) => self.set_agent_usage_limit(payload),
             Event::KitAgentSet(payload) => {
                 self.request_kit_agent_set(&payload.device_id, &payload.agent, payload.enabled)
             }
@@ -5291,6 +5297,7 @@ impl Runtime {
                     conductor_settings: current.conductor_settings,
                     agent_permissions: current.agent_permissions,
                     device_agent_permissions: current.device_agent_permissions,
+                    agent_usage_limit_ignored: current.agent_usage_limit_ignored,
                     // Every agent start owns this; a shared save carries it.
                     agent_start: current.agent_start,
                     agent_sleep: current.agent_sleep,

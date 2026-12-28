@@ -145,6 +145,9 @@ export const agentsEnglish = {
   "agents.permission.invalidOptions": "Type options only, with no second command, redirection or unclosed quote.",
   "agents.permission.scopeHide": "Applies to every agent Hide starts, including agents another agent starts",
   "agents.permission.scopeTyped": "claude or codex typed into a terminal follows the CLI's own settings",
+  "agents.usageLimit.label": "Ignore usage limit",
+  "agents.usageLimit.aria": "{{agent}}: Ignore usage limit",
+  "agents.usageLimit.note": "With extra usage on, missions keep using it past its limit.",
 } as const;
 
 const ko = {
@@ -289,6 +292,9 @@ const ko = {
   "agents.permission.invalidOptions": "옵션만 적어 주세요. 다른 명령, 리다이렉션, 닫히지 않은 따옴표는 안 돼요.",
   "agents.permission.scopeHide": "Hide가 띄우는 모든 에이전트에 적용돼요 (에이전트가 띄운 에이전트도 포함)",
   "agents.permission.scopeTyped": "터미널에 직접 친 claude, codex는 CLI 원래 설정을 따라요",
+  "agents.usageLimit.label": "사용 한도 무시",
+  "agents.usageLimit.aria": "{{agent}} 사용 한도 무시",
+  "agents.usageLimit.note": "추가 사용량을 켜 두었다면, 한도를 넘어도 미션에서 계속 써요.",
 } satisfies Catalog<typeof agentsEnglish>;
 
 const zhCN = {
@@ -433,6 +439,9 @@ const zhCN = {
   "agents.permission.invalidOptions": "只填写选项，不能有其他命令、重定向或未闭合的引号。",
   "agents.permission.scopeHide": "适用于 Hide 启动的所有智能体（包括由智能体启动的智能体）",
   "agents.permission.scopeTyped": "在终端中直接输入的 claude、codex 按 CLI 自己的设置运行",
+  "agents.usageLimit.label": "忽略用量上限",
+  "agents.usageLimit.aria": "{{agent}}：忽略用量上限",
+  "agents.usageLimit.note": "如果已开启额外用量，超出上限后任务仍会继续使用它。",
 } satisfies Catalog<typeof agentsEnglish>;
 
 const ja = {
@@ -577,6 +586,9 @@ const ja = {
   "agents.permission.invalidOptions": "オプションだけを入力してください。別のコマンド、リダイレクト、閉じていない引用符は使えません。",
   "agents.permission.scopeHide": "Hide が起動するすべてのエージェントに適用されます（エージェントが起動したエージェントも含む）",
   "agents.permission.scopeTyped": "ターミナルで直接入力した claude、codex は CLI 本来の設定に従います",
+  "agents.usageLimit.label": "使用量の上限を無視",
+  "agents.usageLimit.aria": "{{agent}}: 使用量の上限を無視",
+  "agents.usageLimit.note": "追加使用量をオンにしていれば、上限を超えてもミッションで使い続けます。",
 } satisfies Catalog<typeof agentsEnglish>;
 
 export const agentsCatalogs = { en: agentsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof agentsEnglish>;

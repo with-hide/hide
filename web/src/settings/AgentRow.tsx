@@ -15,7 +15,7 @@ import { kitWhyText } from "../kitWhy";
 import { kitPartText } from "../settings";
 import { agentPermission, type Device, type KitAgent, type KitPiece } from "../snapshot";
 import { AgentUpdateGuide } from "../AgentUpdate";
-import { agentHookWait, agentLeftover, agentProblems, agentStatus, agentTooOld, agentUnsupportedHere, docsUrl, installDocUrl, machineSystem, permissionOffer, permissionOptions, type AgentPart, type PermissionOffer } from "./agentRows";
+import { agentHookWait, agentLeftover, agentProblems, agentStatus, agentTooOld, agentUnsupportedHere, docsUrl, installDocUrl, machineSystem, permissionOffer, permissionOptions, usageLimitOffered, type AgentPart, type PermissionOffer } from "./agentRows";
 import { PartialChip } from "./PartialChip";
 
 /** The link an agent row offers, as the row words it: a label and the arrow that says it leaves the app. */
@@ -192,10 +192,41 @@ function PermissionField({ device, agent, offer, state }: { device: Device; agen
 }
 
 /**
+ * Under the row of an agent whose weekly usage Hide reads: 사용 한도 무시, a
+ * switch before its own name and what it does, so it is never taken for the
+ * agent's switch at the row's end and reads the same where the column heads
+ * are left out.
+ */
+function UsageLimitSwitch({ device, agent, actions }: { device: Device; agent: KitAgent; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const id = useId();
+  const ignored = useShellStore((s) => s.rest?.ui_state?.agent_usage_limit_ignored?.includes(agent.id) ?? false);
+  return (
+    <div className="flex min-w-0 items-start gap-sm text-body">
+      <span className="flex h-lh shrink-0 items-center">
+        <Switch
+          id={id}
+          checked={ignored}
+          onCheckedChange={(checked) => actions.setAgentUsageLimitIgnored(agent.id, checked)}
+          aria-label={t("agents.usageLimit.aria", { agent: agent.label })}
+          aria-describedby={`${id}-note`}
+          data-agent-usage-limit={`${device.id}:${agent.id}:${ignored ? "ignored" : "held"}`}
+        />
+      </span>
+      <span className="flex min-w-0 flex-wrap gap-x-sm break-keep">
+        <label htmlFor={id} className="text-foreground">{t("agents.usageLimit.label")}</label>
+        <span id={`${id}-note`} className="text-muted-foreground">{t("agents.usageLimit.note")}</span>
+      </span>
+    </div>
+  );
+}
+
+/**
  * One installed agent of one machine (D-08, D-09) on one line: its mark and
  * name, the 일부 기능 chip when Hide does only some things for it, how many
  * sessions run when any do, its 권한 and the switch; a healthy agent says
  * nothing more. A Docs link shows on hover or keyboard focus only (B12).
+ * An agent whose weekly usage Hide reads has 사용 한도 무시 on a line under it.
  * What needs the operator shows under the row, on this row alone, in plain
  * words with no piece named: a broken piece as `Hide 연결이 끊겼어요` with
  * Reinstall, whose hover and accessible description name the piece, its state
@@ -219,6 +250,7 @@ export function AgentRow({ device, agent, actions, onAct, readOnly = false }: { 
   // Hide starts this agent here, so its 권한 applies (none where it cannot attach).
   const offer = unsupported ? null : permissionOffer(agent.id);
   const permission = usePermission(device, agent, actions);
+  const usageLimit = !unsupported && usageLimitOffered(device, agent.id);
   const pieceText = (part: AgentPart, piece: KitPiece) => [t("agents.problem", { part: t(`agents.part.${part}`), state: kitPartText(piece, t) }), piece.location].filter(Boolean).join(" · ");
   const problemDetail = problems.map(({ part, piece }) => pieceText(part, piece)).join("; ");
   if (readOnly) return <Row className="opacity-(--opacity-dimmed)" label={<Name agent={agent} />} data-agent-row={`${device.id}:${agent.id}:read-only`} />;
@@ -243,9 +275,10 @@ export function AgentRow({ device, agent, actions, onAct, readOnly = false }: { 
       }
       data-agent-row={`${device.id}:${agent.id}:${agent.enabled ? "on" : "off"}`}
       detail={
-        problems.length > 0 || tooOld || waiting || leftover || (offer && (permission.permission.mode === "custom" || permission.error)) ? (
+        usageLimit || problems.length > 0 || tooOld || waiting || leftover || (offer && (permission.permission.mode === "custom" || permission.error)) ? (
           <div className="flex flex-col gap-xs">
             {offer ? <PermissionField device={device} agent={agent} offer={offer} state={permission} /> : null}
+            {usageLimit ? <UsageLimitSwitch device={device} agent={agent} actions={actions} /> : null}
             {problems.length > 0 ? (
               <div className="flex flex-wrap items-center gap-x-sm gap-y-xs" title={problemDetail} data-agent-problem={`${device.id}:${agent.id}`}>
                 <Status tone={worst}>{t("agents.disconnected")}</Status>

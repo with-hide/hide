@@ -39,6 +39,7 @@
   A `request` or `block` letter, or a reply to a letter it sent (its report too), wakes it again with its conversation, so send a reworked node's worker its new work as a letter; `hide agent sleep <id>` puts a resting worker to sleep yourself.
 - When a `hide mission` command answers `mission_unavailable`, Hide could not read its mission record: start no worker and tell the operator, since nothing then counts your workers against the cap.
 - When the usage `hide agent catalog` reports is close to a limit, or the machine cannot take another build, start nothing new, say why and for how long with `hide mission delay --line <why> --for <30m|2h>` (at most 24h; the delay ends by itself then, and you set it again if the reason still holds), and tell the operator in conversation if it holds for long. Clear it when you go on.
+  An agent whose row says `usage_limit_ignored: true` is no such reason, however high its `weekly_used_percent`: the operator keeps using it past its limit (Settings › Agents), so never leave it out, delay it or replace it for its weekly usage. A turn its provider really refused is still handled as `hide mission help health` says.
   The map shows a delay, and a node's own `--hold`, as one state on each node it holds, `Waiting · <why>` with its time left, and `hide mission show` says it on the node's line.
 - A node that waits on a pull request, its CI, a branch or another mission waits on it through a waiting (`wait`) node it depends on, never on a delay: the map shows what it waits for, and Hide wakes you when it is met or fails.
 

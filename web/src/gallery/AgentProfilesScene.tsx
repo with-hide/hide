@@ -225,7 +225,7 @@ export function AgentProfilesScene({ params }: { params: URLSearchParams }) {
       rest: {
         status: {},
         navigator: { siblings_shown: 5, focused_device_id: "local", devices: [device] },
-        ui_state: { interface_language: lang, agent_permissions: {}, device_agent_permissions: {} },
+        ui_state: { interface_language: lang, agent_permissions: {}, device_agent_permissions: {}, agent_usage_limit_ignored: [] },
       },
     } as never);
     const root = document.documentElement;

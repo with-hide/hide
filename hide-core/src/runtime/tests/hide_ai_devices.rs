@@ -242,6 +242,17 @@ fn a_devices_catalog_names_the_model_its_own_agents_run() {
     assert_eq!(there["cli_default_model"], "m-2");
     let (_, here) = claude(&mut runtime, None, false);
     assert_eq!(here["cli_default_model"], "m-1");
+
+    // 사용 한도 무시 is this machine's, whose accounts alone Hide reads.
+    runtime
+        .snapshot
+        .ui_state
+        .agent_usage_limit_ignored
+        .insert("claude-code".to_owned());
+    let (_, here) = claude(&mut runtime, None, false);
+    assert_eq!(here["usage_limit_ignored"], true);
+    let (_, there) = claude(&mut runtime, Some(DEVICE), false);
+    assert_eq!(there["usage_limit_ignored"], false, "{there}");
     drop(runtime);
     drop(release);
 }
