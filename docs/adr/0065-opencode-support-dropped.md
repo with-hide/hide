@@ -1,8 +1,10 @@
 # 0065. OpenCode is no longer a supported agent
 
-- Status: Superseded by [ADR 0076](0076-opencode-2-alone.md) on 2026-12-28; what it says of the files an earlier Hide left holds until OpenCode is listed again
+- Status: Superseded by 0076
 - Date: 2026-12-01
 - Code: `hide-kit/src/retired_agents.rs`, `hide-agent-hooks/src/plugin.rs`, `hide-kit/src/store.rs`, `hide-kit/src/store/mcp.rs`, `hide-agent-hooks/src/runtime.rs`, `hide-ai/src/settings.rs`, `hide-agent-adapter/src/declarations.rs`
+
+[ADR 0076](0076-opencode-2-alone.md) replaces this record; what it says of the files an earlier Hide left holds until OpenCode is listed again.
 
 ## Context
 

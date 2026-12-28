@@ -23,7 +23,7 @@ use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
 use crate::store::{Records, SessionFiles, Standing, Store};
 use crate::turns::{TurnMark, UserTurnContent};
-use crate::usage::Counted;
+use crate::usage::{Counted, CountedFiles};
 use crate::{
     Agent, ConversationEvent, EventKind, LineResult, SkipReason, session_account, session_activity,
 };

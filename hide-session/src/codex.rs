@@ -16,7 +16,7 @@ use crate::label_transcript::LabelTranscriptRequest;
 use crate::links::Links;
 use crate::source::facts;
 use crate::store::{Records, SessionFiles, Store};
-use crate::usage::Counted;
+use crate::usage::{Counted, CountedFiles};
 use crate::{
     Agent, CODEX_FALLBACK_DAYS, DiscoveryBudget, Result, SessionError, SessionIdentity,
     jsonl_files, newest_directories, session_account, session_activity,
