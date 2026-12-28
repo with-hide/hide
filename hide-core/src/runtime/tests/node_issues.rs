@@ -577,6 +577,8 @@ struct OriginNode {
     turn: hide_session::label_transcript::WorkTurn,
     readers: hide_node_link::sessions::ReaderFeatures,
     expected_session: &'static str,
+    /// The turns it is asked for.
+    offsets: &'static [u64],
 }
 
 impl NodeLink for OriginNode {
@@ -592,7 +594,7 @@ impl NodeLink for OriginNode {
             Call::SessionWorkTurn { request } => {
                 assert_eq!(request.session_id, self.expected_session);
                 assert_eq!(request.witness, self.turn.witness());
-                assert_eq!(request.offset, 1);
+                assert!(self.offsets.contains(&request.offset), "{}", request.offset);
                 Ok(LinkAnswer::Parsed(
                     serde_json::to_value(&self.turn).unwrap(),
                 ))
@@ -627,12 +629,14 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
             turn: b_turn.clone(),
             readers: readers.clone(),
             expected_session: "origin-b",
+            offsets: &[1],
         }),
         Arc::new(OriginNode {
             inner: FakeDevice::new(),
             turn: a_turn.clone(),
             readers,
             expected_session: "origin-a",
+            offsets: &[1],
         }),
         crate::local_issues::LocalIssueStore::default(),
     );
@@ -3403,6 +3407,7 @@ fn why_an_old_question_was_asked_is_read_by_the_turn_its_record_keeps() {
             turn: turn.clone(),
             readers: readers.clone(),
             expected_session,
+            offsets: &[1, 2],
         })
     };
     let shared = node_runtime(
@@ -3456,8 +3461,8 @@ fn why_an_old_question_was_asked_is_read_by_the_turn_its_record_keeps() {
     );
     assert_eq!(read("unknown"), (Some(ReadPhase::Failed), None));
 
-    // A plain message closed it and the turn after listed it again, with no
-    // sentence of its own: it is said where it was first asked.
+    // A plain message closed it and the same turn listed it again, quoting
+    // words that are no question: it is said where it was first asked.
     let quoted = |runtime: &Runtime| runtime.snapshot.turn_answer.quote.clone();
     let ask = |quote: Option<&str>| crate::links::ledger::NewMissedWork {
         kind: crate::links::ledger::MissedKind::Ask,

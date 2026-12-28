@@ -313,6 +313,7 @@ fn waiting_answers_say_they_stopped_at_words_left_in_the_terminal() {
     const TYPED: &str =
         include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
     let (mut runtime, fake) = pane("working", TYPED, Box::new(takes));
+    super::super::delivery::tests::trust_claude(&mut runtime, "2.1.0");
     send(&mut runtime, payload(TWO)).unwrap();
     observe(&mut runtime, "idle", 2);
     runtime.send_queued_lines(unix_milliseconds());
