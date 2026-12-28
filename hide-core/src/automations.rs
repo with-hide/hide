@@ -2032,6 +2032,12 @@ pub enum Call {
         id: String,
         run: u64,
     },
+    /// `hide automation mark-read` (with-hide/hide#4407): a once automation's
+    /// ended run leaves Unread as when a window looked at it, and the
+    /// automation and its records stay.
+    MarkRead {
+        id: String,
+    },
     List,
     Show {
         id: String,

@@ -1548,7 +1548,8 @@ impl Runtime {
     }
 
     /// A resting ask's reply, or the last reply, is unread again (PRD Hide
-    /// Bot 2 B12): `seen` steps back to just before it, in every window.
+    /// Bot 2 B12): what read or cleared it steps back to just before it, in
+    /// every window.
     fn desk_thread_unseen(&mut self, thread: u64) -> bool {
         let Some(line) = self.desk.threads.line(thread) else {
             return refused("thread_not_found");
@@ -1560,7 +1561,7 @@ impl Runtime {
         let Some(reply) = resting.or_else(|| line.newest_reply()) else {
             return false;
         };
-        if !line.question_read(Some(reply)) {
+        if line.to_read(reply) {
             return false;
         }
         let Some(line) = self.desk.threads.line_mut(thread) else {
@@ -1569,7 +1570,7 @@ impl Runtime {
         if resting.is_none() {
             line.mark_for_reading(reply);
         }
-        line.seen = reply.saturating_sub(1);
+        line.unread_again(reply);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true

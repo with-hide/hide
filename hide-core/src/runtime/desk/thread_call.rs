@@ -1031,6 +1031,7 @@ impl Runtime {
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Open { .. }
             | DeskThreadCommand::Call { .. }
+            | DeskThreadCommand::MarkRead { .. }
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -1152,6 +1153,7 @@ impl Runtime {
             | DeskThreadCommand::Open { .. }
             | DeskThreadCommand::Call { .. }
             | DeskThreadCommand::Stop { .. }
+            | DeskThreadCommand::MarkRead { .. }
             | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Answer { .. }
             | DeskThreadCommand::Send { .. }

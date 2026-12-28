@@ -402,6 +402,10 @@
     "line": "Turns a paused automation on again from its next time.",
     "example": "hide automation resume 'Morning issues'"
   },
+  "automation mark-read": {
+    "line": "Takes a one-time automation whose run ended out of Unread; the automation and its run records stay.",
+    "example": "hide automation mark-read 'Check migration'"
+  },
   "automation edit": {
     "line": "Changes an automation's name, task, schedule, agent, folder or bot, and a bot automation's notify, end and check method, from its next run on; a run going keeps what it started with.",
     "example": "hide automation edit 'Morning issues' --schedule 'weekly mon,thu 09:00'"
@@ -596,6 +600,10 @@
   "thread stop": {
     "line": "Stops this bot's work from its conversation.",
     "example": "hide thread stop 12"
+  },
+  "thread mark-read": {
+    "line": "Takes a finished thread out of Unread without opening it; the thread stays as it is. One that waits for your answer, or whose agent is still answering, is refused.",
+    "example": "hide thread mark-read 12"
   },
   "thread ask": {
     "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message. --no-result says that the turn that asks finished nothing, so its words are not told as a result.",

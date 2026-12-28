@@ -456,10 +456,11 @@ pub(crate) struct ThreadLine {
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
-    /// The last reply a bot automation's run ended its turn with (round-3
-    /// decision 21): the main bot tells what a run found, so that reply is
-    /// no line to read; the operator never read it, so a question Hide AI
-    /// reads in it still stands in 내 차례 (`question_read` reads `seen`).
+    /// The last reply that is no line to read though the operator never read
+    /// it: one a bot automation's run ended its turn with, since the main bot
+    /// tells what a run found (round-3 decision 21), or one `hide thread
+    /// mark-read` cleared ([`Self::clear_unread`]). A question Hide AI reads
+    /// in it still stands in 내 차례 (`question_read` reads `seen`).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub run_read: u64,
     /// The last reply that is read (`seen`) only because its bot told it in
@@ -1545,12 +1546,34 @@ impl ThreadLine {
         self.reply_unread() || !self.ended_missions.is_empty()
     }
 
-    /// Whether its last reply stands unread, apart from a mission's end; a
-    /// reply a bot automation's run ended with (`run_read`) does not.
+    /// Whether its last reply stands unread, apart from a mission's end; one
+    /// cleared unread (`run_read`) does not.
     pub(crate) fn reply_unread(&self) -> bool {
         self.last_reply_to_read
             .or(self.last_reply)
-            .is_some_and(|reply| reply > self.seen.max(self.run_read))
+            .is_some_and(|reply| self.to_read(reply))
+    }
+
+    /// Whether the reply `reply` is still a line to read: neither read by
+    /// the operator nor cleared.
+    pub(crate) fn to_read(&self, reply: u64) -> bool {
+        reply > self.seen.max(self.run_read)
+    }
+
+    /// Its replies so far are no line to read any more, and nothing says the
+    /// operator read them (`seen` stays); whether that moved anything.
+    pub(crate) fn clear_unread(&mut self) -> bool {
+        let through = self.newest_reply().unwrap_or(0);
+        let moves = through > self.run_read;
+        self.run_read = self.run_read.max(through);
+        moves
+    }
+
+    /// The reply `reply` is a line to read again, read or cleared before.
+    pub(crate) fn unread_again(&mut self, reply: u64) {
+        let before = reply.saturating_sub(1);
+        self.seen = self.seen.min(before);
+        self.run_read = self.run_read.min(before);
     }
 
     /// Whether the operator read the reply `reply` that a question Hide AI

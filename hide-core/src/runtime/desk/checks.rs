@@ -60,30 +60,10 @@ impl Runtime {
             if !fact(line.number).asks && line.stop_since().is_none() {
                 continue;
             }
-            let list = checks
+            checks
                 .entry(self.desk.bots.owner(line.bot.as_deref()).to_owned())
-                .or_default();
-            let shown = self.desk_line_checks(line, fact(line.number));
-            list.extend(shown.into_iter().filter(|check| !guess_read(line, check)));
-            // A guest's card stands on its own seat's line, under the thread
-            // it takes part in (PRD bot-to-bot-talk 5).
-            if let Some(seat) = line
-                .guest
-                .as_ref()
-                .and_then(|guest| self.desk.threads.line(guest.line))
-            {
-                let title = shown_title(line, self.agent_summary());
-                list.extend(
-                    self.desk_line_checks(seat, fact(seat.number))
-                        .into_iter()
-                        .filter(|check| !guess_read(seat, check))
-                        .map(|check| DeskCheck {
-                            title: title.clone(),
-                            asker: seat.lead.clone(),
-                            ..check
-                        }),
-                );
-            }
+                .or_default()
+                .extend(self.desk_thread_checks(line, facts));
         }
         for (bot, check) in self.desk_automation_stops() {
             if self.desk.bots.live(Some(&bot)).is_ok() {
@@ -94,6 +74,100 @@ impl Runtime {
             list.sort_by_key(|check| (check.since_unix_ms, ask_of(&check.id), check.id.clone()));
         }
         checks
+    }
+
+    /// What stands over the main box from thread `line`, its guest's
+    /// included.
+    fn desk_thread_checks(
+        &self,
+        line: &ThreadLine,
+        facts: &BTreeMap<u64, Facts>,
+    ) -> Vec<DeskCheck> {
+        let standing = |line: &ThreadLine| {
+            let facts = facts.get(&line.number).copied().unwrap_or_default();
+            let mut checks = self.desk_line_checks(line, &facts);
+            checks.retain(|check| !guess_read(line, check));
+            checks
+        };
+        let mut checks = standing(line);
+        // A guest's card stands on its own seat's line, under the thread
+        // it takes part in (PRD bot-to-bot-talk 5).
+        if let Some(seat) = line
+            .guest
+            .as_ref()
+            .and_then(|guest| self.desk.threads.line(guest.line))
+        {
+            let title = shown_title(line, self.agent_summary());
+            checks.extend(standing(seat).into_iter().map(|check| DeskCheck {
+                title: title.clone(),
+                asker: seat.lead.clone(),
+                ..check
+            }));
+        }
+        checks
+    }
+
+    /// `hide thread mark-read` (with-hide/hide#4407): work thread `thread`
+    /// leaves 읽을 것 with its replies so far and its missions' ends, as the
+    /// window's `읽음으로 표시` takes it out, but nothing says the operator
+    /// read them, so a question Hide AI reads in one later still calls. One
+    /// that waits on the operator, or whose agent still answers, is refused.
+    /// A bot's seat clears its own work from its main conversation, as it
+    /// stops it; a room's own conversation is the operator's alone, since the
+    /// results its threads no longer show are told there.
+    pub(crate) fn desk_thread_mark_read(
+        &mut self,
+        device: &str,
+        caller: &str,
+        thread: u64,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable".into());
+        }
+        let line = self
+            .desk
+            .threads
+            .line(thread)
+            .filter(|line| line.listed() && !self.desk.bots.leaving(line.bot.as_deref()))
+            .ok_or("thread_not_found")?;
+        if line.lasting() {
+            return Err("desk_thread_room".into());
+        }
+        if let Caller::Desk { .. } = Caller::parse(caller) {
+            let (_, turn) = self.work_turn(device, caller)?;
+            self.own_work(turn.thread, thread)?;
+        }
+        let facts = self.desk_all_thread_facts();
+        let stopped = self.desk_automation_stops();
+        if !self.desk_thread_checks(line, &facts).is_empty()
+            || stopped
+                .iter()
+                .any(|(_, check)| check.thread == Some(thread))
+        {
+            return Err("desk_thread_asks".into());
+        }
+        if facts.get(&thread).is_some_and(|facts| facts.turn) {
+            return Err("desk_thread_working".into());
+        }
+        let line = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .ok_or("thread_not_found")?;
+        let ends = line.read_mission_ends();
+        if line.clear_unread() || ends {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_marked_read",
+                "thread": thread, "through": line.run_read, "caller": caller,
+            }));
+            self.desk.threads.line_changed(thread);
+            self.compose_desk_threads();
+        }
+        // Asked again after a lost answer, it still waits for the first save.
+        Ok((
+            json!({"thread": thread}),
+            self.desk.threads.save_index_written(),
+        ))
     }
 
     /// What thread `line` holds for the operator, read or not, each once:

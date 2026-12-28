@@ -3444,6 +3444,15 @@ pub const COMMANDS: &[Spec] = &[
         ..automation_by_id(&["automation", "resume"], &["automation"])
     },
     Spec {
+        refusals: &[
+            "automation_unknown",
+            "automation_repeats",
+            "automation_changed_unread",
+        ],
+        options: &[switch("--json")],
+        ..automation_by_id(&["automation", "mark-read"], &["automation"])
+    },
+    Spec {
         words: &["automation", "edit"],
         arguments: AUTOMATION_ID,
         repeats: None,
@@ -4267,6 +4276,32 @@ pub const COMMANDS: &[Spec] = &[
             "desk_thread_taken",
         ],
     },
+    // Takes a work thread out of the operator's Unread; one that waits on
+    // them is refused (with-hide/hide#4407).
+    Spec {
+        words: &["thread", "mark-read"],
+        arguments: &[Arg {
+            name: "thread",
+            value: Thread,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_thread_asks",
+            "desk_thread_working",
+            "desk_thread_room",
+            "thread_not_found",
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_threads_unreadable",
+            "desk_thread_unsaved",
+        ],
+    },
     // A Hide Bot thread's agent asks the operator in its own thread: a card
     // there and one bot line in Needs You until they answer (PRD Hide Bot 2
     // B18); `--option` repeats like `mission decide`'s.
@@ -4600,6 +4635,10 @@ pub const VERBS: &[(&str, &str)] = &[
     (
         "look-ssh",
         "between two Hides: read what the other machine has",
+    ),
+    (
+        "mark-read",
+        "take a finished thread or automation out of the operator's Unread, as it stands",
     ),
     ("memory", "wait for free memory on the machine"),
     ("mission", "wait for a mission or one of its nodes"),

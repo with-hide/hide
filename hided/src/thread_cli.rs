@@ -1,4 +1,4 @@
-//! `hide thread list|search|read|open|stop|ask|answer|call` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! `hide thread list|search|read|open|stop|mark-read|ask|answer|call` (PRD hide-bot-threads D-05, B40-B42; PRD
 //! Hide Bot 2 B18; PRD bot-to-bot-talk): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
@@ -20,6 +20,7 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
+     hide thread mark-read <n> [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--no-result] [--json]\n\
      hide thread ask <#thread:item> --thread <n> [--json]\n\
      hide thread answer <#thread:item> [--json]\n\
@@ -103,6 +104,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             command
         }
         ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
+            thread: thread_number(number).ok_or(USAGE)?,
+        },
+        ("mark-read", [number]) if allowed(&[]) => DeskThreadCommand::MarkRead {
             thread: thread_number(number).ok_or(USAGE)?,
         },
         ("ask", [question])
@@ -274,6 +278,9 @@ pub(crate) fn draw(
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
+        DeskThreadCommand::MarkRead { .. } => {
+            format!("marked thread #{} as read\n", value["thread"])
+        }
         DeskThreadCommand::Call { bot, device, .. } => format!(
             "called {bot}{} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
             device
@@ -376,7 +383,16 @@ pub fn next_action(code: &str) -> &'static str {
             "The search position is no longer valid. Repeat the search without --cursor"
         }
         "desk_conversation_only" => {
-            "Open work when the operator next writes in this bot's conversation, or stop work from there"
+            "Open work when the operator next writes in this bot's conversation, or stop work or mark it read from there"
+        }
+        "desk_thread_asks" => {
+            "Something there waits on the operator: a question, an approval, a mission's decision or a stop. Leave it to them; hide thread read <n> shows it"
+        }
+        "desk_thread_working" => {
+            "Its agent is still answering there: mark it read once hide thread read <n> shows the reply ended"
+        }
+        "desk_thread_room" => {
+            "That is a bot's own conversation, where the operator reads what it tells them: only they mark it read, in Hide"
         }
         "intent_conflict" => "Choose a new --intent for a different task or turn",
         "desk_talk_off" => {
@@ -969,6 +985,8 @@ mod tests {
         let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
         assert!(stop.json);
         assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
+        let read = parse(args(&["mark-read", "#7", "--json"]).iter()).unwrap();
+        assert_eq!(read.command, DeskThreadCommand::MarkRead { thread: 7 });
         for (question, said) in [("#7:12", None), ("7:12", None), ("#7:12:40", Some(40))] {
             assert_eq!(
                 parse(args(&["answer", question]).iter()).unwrap().command,
@@ -1007,6 +1025,9 @@ mod tests {
             &["open", "--brief", "a", "--intent", "-x"][..],
             &["stop", "0"],
             &["stop", "3", "--device", "other"],
+            &["mark-read", "0"],
+            &["mark-read"],
+            &["mark-read", "3", "4"],
         ] {
             assert!(parse(args(invalid).iter()).is_err());
         }

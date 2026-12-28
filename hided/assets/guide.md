@@ -340,6 +340,7 @@ hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <c
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
+hide thread mark-read <n> [--json]
 hide thread ask <question> [--option <answer>]... [--pane <pane>] [--thread <n>] [--no-result] [--json]
 hide thread ask <#thread:item> --thread <n> [--json]
 hide thread answer <#thread:item> [--json]
@@ -372,6 +373,8 @@ hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--th
   Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
   Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
+- `hide thread mark-read <n>` takes a finished thread out of the operator's Unread and changes nothing else in it. Run it only when the operator asked you to clear what is dealt with, and not for a result they were not told.
+  One that waits on them (`desk_thread_asks`), whose agent still answers (`desk_thread_working`) or that is a bot's own conversation (`desk_thread_room`) is refused. A bot clears only its own bot's threads, from its conversation. `hide automation mark-read <id|name>` does the same for a once automation whose run ended.
   Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
 - `hide thread answer '#<thread>:<item>:<message>'` passes the operator's own words, those of the message a bot's main conversation answers now, to a question that waits over their message box. Hide names each with the message that may answer it and reads the words itself; quote the name as it stands, since a shell reads a bare `#` as a comment.
 - `hide thread call <bot> --body <text> --intent <key>` wakes another bot by its id from `hide bot list`; the `@name` in words wakes no one.

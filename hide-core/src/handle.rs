@@ -1633,6 +1633,28 @@ impl Core {
         Ok(answer)
     }
 
+    /// `hide thread mark-read` (with-hide/hide#4407): the runtime decides
+    /// which thread `caller` may clear; answered once it is on disk.
+    pub fn desk_thread_mark_read(
+        &self,
+        device: &str,
+        caller: &str,
+        thread: u64,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_mark_read") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let (answer, written) =
+            lock_recover(&self.runtime).desk_thread_mark_read(device, caller, thread)?;
+        notify_change(self);
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_thread_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
     /// Hide's question for using the screen (mission-156 takeover): the
     /// caller's `hide app` step came back `needs_physical` and the desktop
     /// host holds request `id`; asked as `hide thread ask` asks, so it is

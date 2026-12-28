@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... [--method-miss <rule>] | --no-method]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> (--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]) --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]] [--run-now]\nhide automation draft --name <name> --brief <text> --bot <id|name> [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition>] [--method <line> [--method-step <step>]... [--method-miss <rule>]]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... [--method-miss <rule>] | --no-method]\nhide automation mark-read <id|name> [--json]\nhide automation remove <id|name>\nhide automation preview --schedule <when>\nhide automation report <outcome> [--note <text>]";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -59,6 +59,8 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
     ("run", &[], &[]),
     ("pause", &[], &[]),
     ("resume", &[], &[]),
+    // Its answer is always JSON.
+    ("mark-read", &[], &["--json"]),
     (
         "edit",
         &[
@@ -209,6 +211,9 @@ pub enum Request {
         id: String,
     },
     Resume {
+        id: String,
+    },
+    MarkRead {
         id: String,
     },
     Remove {
@@ -670,6 +675,9 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         "resume" => Request::Resume {
             id: id(&positional)?,
         },
+        "mark-read" => Request::MarkRead {
+            id: id(&positional)?,
+        },
         "remove" => Request::Remove {
             id: id(&positional)?,
         },
@@ -876,6 +884,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "automation_running" => {
             "A run of this automation is going now; wait until it ends (hide automation show <id>) before running it again"
+        }
+        "automation_repeats" => {
+            "It repeats, so no line of it waits in Unread; only a once automation's ended run is marked read"
         }
         "automation_changed_unread" => {
             "The change was made, but Hide could not read the automation back; run hide automation list to see where it stands before changing it again"
@@ -1178,6 +1189,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
         Request::Run { id } => json!({"call": "run", "id": id}),
         Request::Pause { id } => json!({"call": "pause", "id": id}),
         Request::Resume { id } => json!({"call": "resume", "id": id}),
+        Request::MarkRead { id } => json!({"call": "mark_read", "id": id}),
         Request::Remove { id } => json!({"call": "remove", "id": id}),
         Request::Preview { schedule: when } => {
             json!({"call": "preview", "schedule": schedule(when)?})
@@ -1242,7 +1254,9 @@ pub fn run(env: &Env, cli: AutomationCli) -> Result<(), String> {
 
 /// The calls a pane may make: the commands above. A window's own events
 /// (a run's stop, its conversation opened again, what the screen shows,
-/// what the operator has seen) are not an agent's.
+/// what the operator has seen) are not an agent's: `mark-read` takes a once
+/// automation's line out of Unread by a call of its own, which records who
+/// ran it.
 pub fn from_wire(call: &Value) -> Option<Call> {
     let call = serde_json::from_value::<Call>(call.clone()).ok()?;
     matches!(
@@ -1252,6 +1266,7 @@ pub fn from_wire(call: &Value) -> Option<Call> {
             | Call::Pause { .. }
             | Call::Resume { .. }
             | Call::Run { .. }
+            | Call::MarkRead { .. }
             | Call::Remove { .. }
             | Call::List
             | Call::Show { .. }
@@ -2044,6 +2059,7 @@ mod tests {
             &["run", "n"],
             &["pause", "n"],
             &["resume", "n"],
+            &["mark-read", "n", "--json"],
             &["remove", "n"],
             &["preview", "--schedule", "every 2h 08:30"],
         ] {
@@ -2053,6 +2069,7 @@ mod tests {
         // A window's own events are not a pane's.
         for event in [
             json!({"call": "seen", "id": "n"}),
+            json!({"call": "look_seen", "id": "n", "run": 1}),
             json!({"call": "run_stop", "id": "n", "run": 1}),
             json!({"call": "run_open", "id": "n", "run": 1}),
             json!({"call": "run_viewing", "id": "n", "run": 1, "on": true}),

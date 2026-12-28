@@ -13,6 +13,7 @@ hide automation run <id|name>        hide automation pause <id|name>        hide
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when> | --wait-pr <number> [--ci] [--repeat] | --wait-branch <name> | --wait-mission <id> [--node <key>] | --wait-run <command> [--every <span>] [--timeout <span>] [--repeat]] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
 hide automation edit <id|name> [--notify found|collect|call] [--until <YYYY-MM-DD> | --until-done <condition> | --no-until] [--method <line> [--method-step <step>]... [--method-miss <rule>] | --no-method]
+hide automation mark-read <id|name> [--json]
 hide automation remove <id|name>
 hide automation report found|nothing|unchecked|done [--note <text>]
 ```
@@ -83,6 +84,7 @@ Each command prints one line, `{"ok":true,"value":…}` or `{"ok":false,"error":
   A once automation paused past its time runs once as soon as it is resumed; one whose time came cannot be paused (`automation_done`).
 - `run` starts a manual run now, refused while one goes (`automation_running`); on a done once automation it runs once more and it stays done.
 - `edit --schedule` with a new once time or a repeating schedule sets a done once automation going again from that time; `edit` with a `--wait-…` option puts a wait in its schedule's place, and `--schedule` a schedule in its wait's.
+- `mark-read` takes a once automation's ended run out of the operator's Unread; the automation, its records and a question of its agent stay. Run it only when they asked you to clear what is dealt with; a repeating one has no such line (`automation_repeats`).
 - `remove` only when the operator asked for it: it ends a run going, closes its terminals and forgets its records; its folder and the files in it stay.
 - Ask the operator in the conversation before you change, pause or remove an automation they did not ask you to; what they asked in words is their confirmation, `hide automation pause` turns one off, and `hide automation remove` is only for when they say to delete it.
 - After you change an automation because the operator asked for it in words (`hide automation edit` from this conversation), its changed card stands under your reply by itself, the older card of it folded; a change they did not ask for you ask about first.

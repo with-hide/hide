@@ -257,6 +257,7 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         &["agent", "list"],
         &["ps", "--json"],
         &["mission", "list"],
+        &["thread", "mark-read", "1"],
         &["device", "list", "--json"],
         &[
             "letter", "send", "someone", "--intent", "look", "--body", "please",
@@ -268,6 +269,10 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
             assert!(refused.out.contains("Omit --from"), "{}", refused.out);
         }
     }
+    // The operator's own shell marks it read, and the thread stays (#4407).
+    let marked = local.run(&["thread", "mark-read", "1", "--json"]);
+    assert_eq!(marked.json()["value"], json!({"thread": 1}));
+    assert!(local.run(&["thread", "read", "1"]).ok);
     // One code for a bot this machine does not have (B19, B28).
     local
         .run(&["bot", "list", "nosuch", "--json"])

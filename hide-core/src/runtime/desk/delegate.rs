@@ -92,7 +92,11 @@ impl Runtime {
             .is_some_and(|body| body.head.text == text)
     }
 
-    fn work_turn(&self, device: &str, caller: &str) -> Result<(usize, &super::Turn), String> {
+    pub(super) fn work_turn(
+        &self,
+        device: &str,
+        caller: &str,
+    ) -> Result<(usize, &super::Turn), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_conversation_only".into());
         };

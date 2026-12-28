@@ -3307,6 +3307,42 @@ fn a_once_run_that_ends_after_the_window_went_still_waits_to_be_read() {
     }
 }
 
+/// with-hide/hide#4407: `hide automation mark-read` takes a once automation's
+/// ended run out of Unread and leaves it and its record as they are; a
+/// repeating one has no such line.
+#[test]
+fn a_once_automation_marked_read_leaves_unread_and_keeps_its_record() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let (id, _) = harness.once_in("Webhooks", 1);
+    harness.tick(61);
+    harness.show(&pane_of(&intent(&id, 1, 1)), answered);
+    harness.tick(1);
+    assert_eq!(harness.looks(), std::slice::from_ref(&id));
+    let before = harness.item(&id);
+    assert_eq!(before["unseen"], 1);
+
+    for _ in 0..2 {
+        harness
+            .call(json!({"call": "mark_read", "id": "Webhooks"}))
+            .unwrap();
+    }
+    assert!(harness.looks().is_empty());
+    let after = harness.item(&id);
+    assert_eq!(
+        (&after["unseen"], &after["done"]),
+        (&json!(0), &json!(true))
+    );
+    assert_eq!(after["records"].as_array().unwrap().len(), 1);
+    assert_eq!(after["records"][0]["state"], before["records"][0]["state"]);
+
+    let repeating = add(&mut harness.runtime.lock().unwrap(), "Issues").0;
+    assert_eq!(
+        harness.call(json!({"call": "mark_read", "id": repeating})),
+        Err("automation_repeats".to_owned())
+    );
+}
+
 /// mission-104 O-3, O-4: a once run that fails for a reason a person fixes
 /// ends failed and stands in Needs You with that reason, and the automation
 /// is done rather than stopped, since it has no time left to stop. A manual

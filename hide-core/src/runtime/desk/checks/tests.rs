@@ -478,6 +478,90 @@ fn a_question_read_in_a_reply_leaves_the_main_box_once_its_thread_is_read() {
     }
 }
 
+impl Desk {
+    /// `hide thread mark-read` from `caller`.
+    fn marks_read(&mut self, caller: &str, thread: u64) -> Result<(), String> {
+        let node = self.runtime.node.as_str().to_owned();
+        let marked = self.runtime.desk_thread_mark_read(&node, caller, thread);
+        marked.map(|(answer, _)| assert_eq!(answer, json!({"thread": thread})))
+    }
+
+    /// The threads in 읽을 것, and the questions in 내 차례.
+    fn lists(&self) -> (Vec<u64>, Vec<&str>) {
+        let section = self.runtime.snapshot.desk_threads.as_deref().unwrap();
+        let asks = section.asks.iter().map(|ask| ask.id.as_str());
+        (section.reads.clone(), asks.collect())
+    }
+}
+
+/// with-hide/hide#4407: an agent clears a finished thread's line in 읽을 것,
+/// which claims no reading: a question Hide AI reads in that reply only later
+/// still calls the operator, and they can mark the thread unread again.
+#[test]
+fn a_thread_marked_read_by_a_command_leaves_unread_and_a_late_question_still_calls() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    assert_eq!(desk.lists(), (vec![thread], vec![]));
+    desk.marks_read("w1:p1", thread).unwrap();
+    desk.marks_read("w1:p1", thread)
+        .expect("again, it converges");
+    let mut desk = desk.restarted();
+    assert_eq!(desk.lists(), (vec![], vec![]), "kept across a restart");
+
+    desk.reads(thread, true);
+    assert_eq!(desk.lists(), (vec![thread], vec![]), "unread again by hand");
+    desk.marks_read("w1:p1", thread).unwrap();
+
+    let late = desk.read_as_question(thread, "Merge it?");
+    assert_eq!(desk.lists(), (vec![], vec![late.as_str()]));
+    assert_eq!(desk.ids(), [late.as_str()]);
+}
+
+/// with-hide/hide#4407: what waits on the operator, a turn under way and a
+/// bot's own conversation are not a command's to clear, and stay as they were.
+#[test]
+fn a_command_marks_read_no_thread_that_waits_on_the_operator_or_still_answers() {
+    let mut desk = Desk::new();
+    let (card, _) = desk.asking("Which day?", &[]);
+    let guess = desk.worked("draw the list");
+    desk.read_as_question(guess, "Merge it?");
+    let (broken, _) = desk.thread("run the checks");
+    desk.end(&broken, TurnOutcome::Failed(None));
+    let (working, _) = desk.thread("read the log");
+    let before = desk.ids().join(" ");
+    for (thread, code) in [
+        (card, "desk_thread_asks"),
+        (guess, "desk_thread_asks"),
+        (broken.thread, "desk_thread_asks"),
+        (working.thread, "desk_thread_working"),
+        (ROOM, "desk_thread_room"),
+        (999, "thread_not_found"),
+    ] {
+        assert_eq!(desk.marks_read("w1:p1", thread), Err(code.into()));
+    }
+    assert_eq!(desk.ids().join(" "), before);
+    desk.end(&working, TurnOutcome::Done);
+    desk.marks_read("w1:p1", working.thread).unwrap();
+}
+
+/// with-hide/hide#4407: a bot clears its own work from its conversation, as
+/// it stops it; a work thread's agent clears no result, its own included.
+#[test]
+fn a_bot_marks_its_threads_read_from_its_conversation_alone() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    let (other, work) = desk.thread("read the log");
+    for named in [thread, other.thread] {
+        assert_eq!(
+            desk.marks_read(&desk_caller_id(work), named),
+            Err("desk_conversation_only".into())
+        );
+    }
+    let (_, room) = desk.say("clear what is done");
+    desk.marks_read(&desk_caller_id(room), thread).unwrap();
+    assert!(!desk.lists().0.contains(&thread));
+}
+
 /// The operator answers a question Hide AI read in the main box and opens its
 /// thread before the bot passed the words on: they still reach it.
 #[test]
