@@ -55,8 +55,8 @@ export function AgentRow({ selection, pending, ready, lead, trail, onOpen, onSen
 
 /**
  * The agent, its model and its effort as a start runs them, the default by what it runs as. Where the agent's CLI does not say what it
- * runs, and for an agent whose start takes no model, the agent's name stands, and an effort nobody named is left out. Short of room the model's name
- * is cut and the effort stays.
+ * runs, and for an agent whose start takes no model, the agent's name stands, and an effort nobody named is left out. Short of room the effort
+ * leaves before the model's name is cut.
  */
 function AgentChip({ selection, disabled, onOpen, name }: { selection: StartSelection; disabled: boolean; onOpen: () => void; name: SheetName }) {
   const { t } = useInterfaceTranslation();
