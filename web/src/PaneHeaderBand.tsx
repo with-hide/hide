@@ -107,7 +107,7 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
   // The questions still waiting are the turn's tail, `· 질문 N`, and draw the row when nothing else would.
   const questions = usePaneQuestions(paneId);
   const openAsks = questions.asks;
-  const takeBack = useTakenBack(questions.waiting, questions.asks.length, () => setKept("press"));
+  const takeBack = useTakenBack(() => setKept("press"));
   // Closed from the keyboard, the sheet's row gives its place back to the turn's: the keyboard stays on `확인할 것 N`,
   // where it opened the sheet, rather than nowhere.
   const place = useRef<HTMLDivElement>(null);

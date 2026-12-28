@@ -166,6 +166,18 @@ export function submitPaneAnswers(paneId: string, session: string, text: string)
   return requestId;
 }
 
+/** `취소` on answers a pane's sheet left waiting: the lines they stand in, answered as `submitPaneAnswers` is; null with no connection. */
+export function submitTakeBack(paneId: string, ids: readonly number[]): string | null {
+  if (!sender) return null;
+  const requestId = crypto.randomUUID();
+  rememberComposer(requestId);
+  if (sender.dispatch({ schema_version: 2, kind: "session_asks_take_back", payload: { pane_id: paneId, request_id: requestId, ids } }) === false) {
+    composerRequests.delete(requestId);
+    return null;
+  }
+  return requestId;
+}
+
 /** The one-line text a refusal reason becomes. */
 export function refusalText(reason: string, t: TFunction<"translation">): string {
   return fileRefusal(reason, t) ?? t("panes.attachment.refused");

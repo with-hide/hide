@@ -18,7 +18,7 @@ import type { NumberedFamily } from "./shortcuts";
 import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
 import { DESK_ROOM_CLOSED, leaveRoom, type DeskFind, type DeskRoomWindow } from "./deskRoom";
-import { NO_PANE_ANSWERS, type PaneAnswerBook } from "./paneAnswers";
+import { NO_PANE_ANSWERS, type PaneAnswerBook, type TakeBack } from "./paneAnswers";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
 import type { RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
@@ -371,6 +371,8 @@ type UiStore = {
   sessionDrafts: SessionDrafts;
   /** What each pane's sheet holds answered and not sent (`paneAnswers.ts`). */
   paneAnswers: PaneAnswerBook;
+  /** `취소` presses on waiting answers the core has not answered yet, and the last one it granted (`takeBackAnswers`). */
+  answersTakenBack: { pending: readonly TakeBack[]; last: string | null };
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
   setSessionDraft: (pane: string, device: string | null, text: string) => boolean;
   /** `pane`'s box sent its words, and the tray files `files`, as `request`; they wait beside the draft for the pane's answer (`sessionDraftSends.ts`). */
@@ -695,6 +697,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setBotCreate: (botCreate) => set({ botCreate }),
   sessionDrafts: NO_SESSION_DRAFTS,
   paneAnswers: NO_PANE_ANSWERS,
+  answersTakenBack: { pending: [], last: null },
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;
     set((state) => ({ sessionDrafts: keepSessionDraft(state.sessionDrafts, pane, device, text) }));

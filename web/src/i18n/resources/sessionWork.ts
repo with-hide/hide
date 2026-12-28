@@ -88,6 +88,7 @@ const words = {
   "openAsks.typing": ["Sending answers: {{count}}", "답 {{count}}개 보내는 중", "回答 {{count}}件を送信中", "正在发送 {{count}} 个回答"],
   "openAsks.uncertain": ["Answers that may have been sent: {{count}}", "답 {{count}}개, 보냈는지 확인하지 못했어요", "回答 {{count}}件、送れたか確認できませんでした", "{{count}} 个回答，无法确认是否已发送"],
   "openAsks.closed": ["The session that asked was closed, so nothing was sent. Open it again and your answers are here.", "질문한 세션이 닫혀 보내지 않았어요. 다시 열면 쓴 답이 그대로 있어요", "質問したセッションが閉じたため送っていません。開き直すと書いた回答が残っています", "提问的会话已关闭，因此没有发送。重新打开后，你写的回答仍在"],
+  "openAsks.returned": ["Not sent: this question waits for no answer any more", "보내지 않은 답이에요. 이 질문은 더 답을 기다리지 않아요", "送っていない回答です。この質問はもう回答を待っていません", "未发送的回答：这个问题已不再等待回答"],
   "openAsks.refused.typed": ["Not sent: the terminal holds words you were writing", "터미널에 쓰던 글이 있어 안 보냈어요", "ターミナルに書きかけの文があるため送っていません", "终端里有未发送的文字，因此没有发送"],
   "openAsks.refused.approval": ["Answer the approval in the terminal first", "터미널의 승인에 먼저 답해 주세요", "先にターミナルの承認に答えてください", "请先处理终端里的批准请求"],
   "openAsks.refused.asking": ["Answer what the terminal asks first", "터미널에서 묻는 것에 먼저 답해 주세요", "先にターミナルの質問に答えてください", "请先回答终端里的提问"],

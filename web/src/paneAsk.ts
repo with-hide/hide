@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { statusText } from "./agentStatus";
 import { askWhat } from "./components/agent-tree";
 import type { HumanTurnTarget } from "./components/human-turn";
+import { useUiStore } from "./ui";
 import { questionName, waitingAnswers, type WaitingAnswers } from "./paneAnswers";
 import { allAgents } from "./paneAgents";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
@@ -31,19 +32,17 @@ export function usePaneQuestions(paneId: string): PaneQuestions {
   }, [open]);
 }
 
-/**
- * `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when the last a press can take
- * back left the waiting line after the press it answers, with `asks` questions open.
- */
-export function useTakenBack(waiting: readonly WaitingAnswers[], asks: number, onBack: () => void): () => void {
-  const [pressed, setPressed] = useState(false);
-  const back = pressed && waiting.every((line) => line.typing || !line.own);
+/** `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when it granted a press made after this one was drawn. */
+export function useTakenBack(onBack: () => void): () => void {
+  const [pressed, setPressed] = useState<{ after: string | null } | null>(null);
+  const last = useUiStore((state) => state.answersTakenBack.last);
+  const back = pressed !== null && last !== pressed.after;
   useEffect(() => {
     if (!back) return;
-    setPressed(false);
-    if (asks > 0) onBack();
+    setPressed(null);
+    onBack();
   }, [back]);
-  return () => setPressed(true);
+  return () => setPressed({ after: last });
 }
 
 const answeredIn = (waiting: readonly WaitingAnswers[]) => new Set(waiting.flatMap(({ answers }) => answers.map(({ question }) => question)));
@@ -69,11 +68,15 @@ export function ownQuestion(band: PaneBand | null): band is PaneBand {
   return band !== null && band.kind === "answer" && !band.raised;
 }
 
-/** The kept question the pane's own ask is, none for one the agent asks on its own screen or the core asks for it. */
-export function laidAsk(asks: readonly OpenAsk[], band: PaneBand | null): OpenAsk | null {
+/**
+ * The kept question the pane's own ask is, none for one the agent asks on its own screen (`onScreen`) or the core asks
+ * for it. A turn that only asks its open questions again is said in one line of its own over them, and is those
+ * questions, not one more.
+ */
+export function laidAsk(asks: readonly OpenAsk[], band: PaneBand | null, onScreen: boolean): OpenAsk | null {
   if (!ownQuestion(band)) return null;
   const laid = band.subject?.cause === "open_ask" ? band.subject.id : null;
-  return asks.find((ask) => ask.id === laid) ?? asks.find((ask) => ask.text === band.reason) ?? null;
+  return asks.find((ask) => ask.id === laid) ?? asks.find((ask) => ask.text === band.reason) ?? (band.subject || onScreen ? null : asks[0] ?? null);
 }
 
 /** An ask's word, before what is asked: a block by its own, any other by its verb; work left is `일 남음`, as its row's line says. */

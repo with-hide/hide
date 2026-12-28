@@ -11,7 +11,7 @@ import { Button } from "./ui/button";
  * `answeredThere` marks one answered where it stands and never from the box under it (a card's choices, a session's
  * question the thread lists, Hide's own question for using the screen): its row has no `답하기`.
  */
-export type AskLine = { id: string; text: string; at_unix_ms: number; quote?: string; operator_only?: boolean; untilAnswered?: boolean; answeredThere?: boolean };
+export type AskLine = { id: string; first_id?: string; text: string; at_unix_ms: number; quote?: string; operator_only?: boolean; untilAnswered?: boolean; answeredThere?: boolean };
 
 /**
  * The open questions with the ones put away here (무시하기) kept in their

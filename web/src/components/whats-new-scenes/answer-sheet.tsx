@@ -16,7 +16,6 @@ import { cn } from "../../lib/utils";
 import { AgentLogo } from "../agent-logo";
 import type { AskLine } from "../open-asks";
 import { ScenePointer, usePointerAt } from "./pointer";
-import { questionName } from "../../paneAnswers";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
@@ -45,7 +44,7 @@ const NO_ACTIONS = {} as Actions;
 /** What a sheet reads of a pane that asks `items` and nothing else, none of them put away. */
 export function exampleAsks(items: AskLine[], lead: string, more: Partial<PaneAsks> = {}): PaneAsks {
   return {
-    band: null, laid: null, open: items, questions: items.length, waiting: [], closed: false, asker: null, human: null, lead, behind: null, session: null, sending: false, inTerminal: false,
+    band: null, laid: null, open: items, questions: items.length, waiting: [], closed: false, returned: [], asker: null, human: null, lead, behind: null, session: null, sending: false, inTerminal: false,
     hold: { lines: items, isAway: () => false, putAway: NONE, bringBack: NONE },
     ...more,
   };
@@ -57,7 +56,6 @@ export function AnswerSheetScene({ at }: SceneProps) {
   const beat = at >= MOVED ? "moved" : at >= SEND ? "sent" : at >= OPEN ? "open" : "asked";
   // Each message ends in the question it asks, which is the sentence the sheet lights.
   const asks: AskLine[] = (["1", "2"] as const).map((id) => ({ id, text: t(`whatsNewScene.answerSheet.question${id}`), at_unix_ms: 0 }));
-  const name = (index: number) => questionName(asks[index]!.text);
   const words = t("whatsNewScene.answerSheet.answer");
   const letters = [...words];
   const typed = letters.slice(0, Math.max(0, Math.ceil(((at - TYPE) / (TYPED - TYPE)) * letters.length))).join("");
@@ -65,8 +63,8 @@ export function AnswerSheetScene({ at }: SceneProps) {
   const answered = at >= LEAVE ? 2 : at >= NEXT ? 1 : 0;
   const example: SheetExample = {
     held: {
-      drafts: [{ question: name(0), words: answered > 0 ? words : typed, done: answered > 0 }, ...(answered > 1 ? [{ question: name(1), words: left, done: true }] : [])],
-      current: answered === 0 ? name(0) : answered === 1 ? name(1) : null,
+      drafts: [{ id: "1", question: asks[0]!.text, words: answered > 0 ? words : typed, done: answered > 0 }, ...(answered > 1 ? [{ id: "2", question: asks[1]!.text, words: left, done: true }] : [])],
+      current: answered === 0 ? "1" : answered === 1 ? "2" : null,
     },
     messages: Object.fromEntries((["1", "2"] as const).map((id) => [id, `${t(`whatsNewScene.answerSheet.why${id}`)} ${t(`whatsNewScene.answerSheet.question${id}`)}`])),
   };

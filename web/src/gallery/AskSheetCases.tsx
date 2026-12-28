@@ -7,7 +7,6 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { sessionAnswers } from "../deskQuote";
 import { AskSheet, type SheetExample } from "../PaneAskSheet";
-import { questionName } from "../paneAnswers";
 import type { PaneAsks } from "../PaneAskRow";
 import { exampleAsks } from "../components/whats-new-scenes/answer-sheet";
 import { AgentLogo } from "../components/agent-logo";
@@ -31,8 +30,8 @@ const MESSAGES: Record<string, string> = {
 const QUESTION = { kind: "answer", reason: ASKS[0]!.text, since_unix_ms: ASKS[0]!.at_unix_ms, action: null, more: 0, subject: { cause: "open_ask", id: "pay", line: ASKS[0]!.text } } as PaneBand;
 const LOGIN = { kind: "answer", reason: "토스 상점 관리자", since_unix_ms: now - 60_000, action: null, more: 0, subject: { cause: "human_turn", id: "login", kind: "auth", place: "토스 상점 관리자", line: "토스 상점 관리자" } } as unknown as PaneBand;
 const APPROVAL = { kind: "approval", reason: "npm install을 실행할까요?", since_unix_ms: now - 60_000, action: null, more: 0 } as PaneBand;
-const name = (id: string) => questionName(ASKS.find((ask) => ask.id === id)!.text);
-const done = (id: string, words: string) => ({ question: name(id), words, done: true });
+const draft = (id: string, words: string, taken: boolean) => ({ id, question: ASKS.find((ask) => ask.id === id)!.text, words, done: taken });
+const done = (id: string, words: string) => draft(id, words, true);
 const TWO = [done("pay", "토스 먼저요"), done("picture", AUTO)];
 
 function asksOf(items: Ask[], band: PaneBand): PaneAsks {
@@ -43,15 +42,15 @@ function asksOf(items: Ask[], band: PaneBand): PaneAsks {
 
 type Sheet = { id: string; label: string; items?: Ask[]; band?: PaneBand; held: SheetExample["held"]; whole?: boolean; narrow?: boolean; term?: string };
 const SHEETS: Sheet[] = [
-  { id: "open", label: "눌렀을 때", held: { drafts: [{ question: name("pay"), words: "토스 먼저요", done: false }], current: name("pay") } },
-  { id: "whole", label: "맥락을 더 볼 때", held: { drafts: [], current: name("pay") }, whole: true },
-  { id: "two", label: "두 개 답했을 때", held: { drafts: TWO, current: name("publish") } },
+  { id: "open", label: "눌렀을 때", held: { drafts: [draft("pay", "토스 먼저요", false)], current: "pay" } },
+  { id: "whole", label: "맥락을 더 볼 때", held: { drafts: [], current: "pay" }, whole: true },
+  { id: "two", label: "두 개 답했을 때", held: { drafts: TWO, current: "publish" } },
   { id: "all", label: "다 답했을 때", held: { drafts: [...TWO, done("publish", "네, 공개해 주세요")], current: null } },
-  { id: "typed", label: "터미널에 쓰다 만 글이 있을 때", held: { drafts: TWO, current: name("publish"), refused: "terminal_holds" }, term: "❯ 상품 목록은" },
-  { id: "approval", label: "승인 창이 떠 있을 때", band: APPROVAL, held: { drafts: TWO, current: name("publish"), refused: "agent_asking" }, term: "npm install을 실행할까요?\n❯ 1. 예\n  2. 아니요" },
-  { id: "login", label: "로그인처럼 직접 할 일", band: LOGIN, items: ASKS.slice(0, 2), held: { drafts: [], current: name("pay") } },
-  { id: "one", label: "질문이 하나", items: ASKS.slice(0, 1), held: { drafts: [], current: name("pay") } },
-  { id: "narrow", label: "좁은 화면", held: { drafts: [TWO[0]!], current: name("picture") }, narrow: true },
+  { id: "typed", label: "터미널에 쓰다 만 글이 있을 때", held: { drafts: TWO, current: "publish", refused: "terminal_holds" }, term: "❯ 상품 목록은" },
+  { id: "approval", label: "승인 창이 떠 있을 때", band: APPROVAL, held: { drafts: TWO, current: "publish", refused: "agent_asking" }, term: "npm install을 실행할까요?\n❯ 1. 예\n  2. 아니요" },
+  { id: "login", label: "로그인처럼 직접 할 일", band: LOGIN, items: ASKS.slice(0, 2), held: { drafts: [], current: "pay" } },
+  { id: "one", label: "질문이 하나", items: ASKS.slice(0, 1), held: { drafts: [], current: "pay" } },
+  { id: "narrow", label: "좁은 화면", held: { drafts: [TWO[0]!], current: "picture" }, narrow: true },
 ];
 
 type Row = { id: string; label: string; header: PaneHeader; items: Ask[]; waiting?: NonNullable<AgentRow["open_asks"]>["waiting"] };

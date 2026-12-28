@@ -118,8 +118,8 @@ import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DE
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
-import { submitPaneAnswers } from "./attachments";
-import { type AnswersOwner, refuseAnswers, sendAnswers, takeBackAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
+import { submitPaneAnswers, submitTakeBack } from "./attachments";
+import { type AnswersOwner, dropReturned, refuseAnswers, sendAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
 import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
 import type { ShownTalk } from "./windowThread";
@@ -2760,15 +2760,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     readAskContext(paneId: string, id: string) {
       dispatch({ schema_version: 2, kind: "ask_context_read", payload: { pane_id: paneId, id } });
     },
-    /** `보내기` on a pane's sheet: `text` answers `questions`, which stay on the sheet until the pane took it (`sessionDraftSends.ts`). */
-    sendPaneAnswers(owner: AnswersOwner, questions: readonly string[], text: string) {
+    /** `보내기` on a pane's sheet: `text` answers the questions `ids`, which stay on the sheet until the pane took it (`sessionDraftSends.ts`). */
+    sendPaneAnswers(owner: AnswersOwner, ids: readonly string[], text: string) {
       const request = useShellStore.getState().connection === "live" ? submitPaneAnswers(owner.pane, owner.session, text) : null;
-      useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "unavailable") : sendAnswers(s.paneAnswers, owner, request, questions) }));
+      useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "unavailable") : sendAnswers(s.paneAnswers, owner, request, ids) }));
     },
-    /** `취소` on answers that wait for the agent's rest: they leave the pane's waiting line and are the sheet's again. */
+    /** `취소` on answers that wait for the agent's rest: they are the sheet's again once the core says they left the pane's line (`sessionDraftSends.ts`). */
     takeBackPaneAnswers(paneId: string, waiting: readonly WaitingAnswers[]) {
-      useUiStore.setState((s) => ({ paneAnswers: waiting.reduce((book, line) => takeBackAnswers(book, paneId, line), s.paneAnswers) }));
-      dispatch({ schema_version: 2, kind: "input_queue_take_back", payload: { pane_id: paneId, ids: waiting.map(({ line }) => line) } });
+      const request = useShellStore.getState().connection === "live" ? submitTakeBack(paneId, waiting.map(({ line }) => line)) : null;
+      if (request !== null) useUiStore.setState((s) => ({ answersTakenBack: { ...s.answersTakenBack, pending: [...s.answersTakenBack.pending, { request, pane: paneId, waiting }] } }));
+    },
+    /** `×` on an answer taken back whose question waits no more. */
+    dropReturnedAnswer(session: string, at: number) {
+      useUiStore.setState((s) => ({ paneAnswers: dropReturned(s.paneAnswers, session, at) }));
     },
     /** Shows a pane's terminal with the keyboard in it, over its conversation too. */
     goToPaneTerminal(paneId: string) {

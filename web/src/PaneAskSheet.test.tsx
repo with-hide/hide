@@ -95,8 +95,10 @@ async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {},
   const payloads = (kind: string) => events.filter((event) => event.kind === kind).map((event) => event.payload as Record<string, unknown>);
   const sent = () => payloads("session_asks_answer");
   const settle = (state: "sent" | "queued" | "refused", reason: string | null = null) => act(async () => receiveThreadInputResult({ request_id: sent().at(-1)!.request_id as string, state, reason } as Parameters<typeof receiveThreadInputResult>[0]));
+  /** The core's answer to the newest `취소`. */
+  const takenBack = (state: "taken_back" | "refused" = "taken_back") => act(async () => receiveThreadInputResult({ request_id: payloads("session_asks_take_back").at(-1)!.request_id as string, state, reason: state === "refused" ? "in_flight" : null } as Parameters<typeof receiveThreadInputResult>[0]));
   return {
-    container, terminal, draw, sheet, find, line, field, click, type, key, payloads, sent, settle,
+    takenBack, container, terminal, draw, sheet, find, line, field, click, type, key, payloads, sent, settle,
     open: () => click(container.querySelector("[data-pane-ask-open=solo]")),
     current: () => find<HTMLElement>("[data-pane-ask-current]")?.dataset.paneAskLine ?? null,
     words: (id: string) => line(id)?.querySelector("[data-pane-answer-words]")?.textContent ?? null,
@@ -276,8 +278,9 @@ it("shows answers sent at work as waiting, and gives them back on Cancel (13, 14
   const chip = () => at.container.querySelector<HTMLElement>("[data-pane-answers-waiting]");
   expect([at.sheet(), chip()?.textContent, at.container.querySelector("[data-pane-open-asks]")]).toEqual([null, "Answers waiting: 2Cancel", null]);
   await at.click(chip()!.querySelector("[data-pane-answers-cancel]"));
-  expect(at.payloads("input_queue_take_back")).toEqual([{ pane_id: "solo", ids: [7] }]);
+  expect(at.payloads("session_asks_take_back")).toEqual([{ pane_id: "solo", request_id: expect.any(String), ids: [7] }]);
   await at.draw({});
+  await at.takenBack();
   expect(chip()).toBeNull();
   expect([at.words("pay"), at.words("picture")], "the sheet is open again with them").toEqual(["Toss first", "Yes"]);
 });
@@ -303,6 +306,7 @@ it.each([
   }
   await at.click(chip()!.querySelector("[data-pane-answers-cancel]"));
   await at.draw({});
+  await at.takenBack();
   expect(at.words("pay") ?? at.field().value).toBe("Toss first");
 });
 
@@ -323,6 +327,7 @@ it("holds answers taken back from a send nobody saw land until the terminal was 
   await at.draw({ waiting: [waits({ paused: true, failure: "uncertain" })] });
   await at.click(at.container.querySelector("[data-pane-answers-cancel]"));
   await at.draw({});
+  await at.takenBack();
   await at.click(at.send());
   expect([at.words("pay"), at.note(), at.sent()]).toEqual(["Toss first", "uncertain", []]);
 });
@@ -378,14 +383,59 @@ it("brings back the words `You decide` took the place of (5, 6)", async () => {
   expect(at.field().value, "one question alone undoes it in place").toBe("Toss, since most pay with it");
 });
 
-it("keeps the words of a question Hide lists anew under another id (20)", async () => {
+it("keeps the words of a question listed again, and starts one answered and asked anew in the same words empty (20, 23)", async () => {
   const at = await pane([PAY, PICTURE]);
   await at.open();
   await at.type("Toss first");
-  await at.draw({ asks: [], band: null });
-  await at.draw({ asks: [{ ...PAY, id: "pay-again" }, { ...PICTURE, id: "picture-again" }], band: { ...QUESTION, subject: { cause: "open_ask", id: "pay-again", line: PAY.text } } as PaneBand });
+  const again = { ...PAY, id: "pay-2", first_id: "pay" };
+  await at.draw({ asks: [again, PICTURE], band: { ...QUESTION, subject: { cause: "open_ask", id: "pay-2", line: PAY.text } } as PaneBand });
   if (!at.sheet()) await at.open();
-  expect([at.current(), at.field().value]).toEqual(["pay-again", "Toss first"]);
+  expect([at.current(), at.field().value]).toEqual(["pay-2", "Toss first"]);
+  await at.draw({ asks: [{ ...PAY, id: "pay-3" }, PICTURE] });
+  expect(at.line("pay-3")?.textContent).not.toContain("Toss first");
+  expect(at.send().disabled).toBe(true);
+});
+
+it("gives nothing back for a Cancel the core refused, the words being on their way (14)", async () => {
+  const at = await pane([PAY, PICTURE], { band: null });
+  await at.draw({ waiting: [waits({})] });
+  await at.click(at.container.querySelector("[data-pane-answers-cancel]"));
+  await at.takenBack("refused");
+  await at.draw({ asks: [PICTURE] });
+  expect([at.sheet(), useUiStore.getState().paneAnswers]).toEqual([null, []]);
+});
+
+it("holds the words of a Cancel whose answer the connection took until the terminal was looked at (14, 18)", async () => {
+  const at = await pane([PAY, PICTURE], { band: null });
+  await at.draw({ waiting: [waits({})] });
+  await at.click(at.container.querySelector("[data-pane-answers-cancel]"));
+  await act(async () => loseThreadInputConnection());
+  await at.draw({});
+  expect([at.words("pay"), at.note()]).toEqual(["Toss first", "uncertain"]);
+});
+
+it("keeps an answer taken back whose question was settled meanwhile to be read, until it is put away (14, 23)", async () => {
+  const at = await pane([], { band: null });
+  await at.draw({ waiting: [waits({ paused: true, failure: "asks_settled" })] });
+  await at.click(at.container.querySelector("[data-pane-answers-cancel]"));
+  await at.draw({});
+  await at.takenBack();
+  expect(at.line("returned")?.textContent).toBe("Toss or KakaoPay first?Toss firstNot sent: this question waits for no answer any more");
+  expect(at.find("[data-pane-answer-send]")).toBeNull();
+  await at.click(at.line("returned")!.querySelector<HTMLButtonElement>("[data-pane-ask-away]"));
+  expect(at.sheet()).toBeNull();
+});
+
+it("reads a turn that only asks its questions again as those questions, and one on the agent's screen as its own (24)", async () => {
+  const said = { ...QUESTION, reason: "Which one, and what about the pictures?", subject: undefined } as PaneBand;
+  const at = await pane([PAY, PICTURE], { band: said, row: { turn: { phase: "resting" } } as Partial<AgentRow> });
+  const row = () => [at.container.querySelector("[data-pane-ask-lead]")?.textContent, at.container.querySelector("[data-pane-ask-text]")?.textContent];
+  expect(row()).toEqual(["To check 2", PAY.text]);
+  await at.open();
+  expect(at.line("band")).toBeNull();
+  await unmount?.();
+  const screen = await pane([PAY, PICTURE], { band: said, row: { turn: { phase: "asking", asks: "question" } } as Partial<AgentRow> });
+  expect(screen.container.querySelector("[data-pane-ask-lead]")?.textContent).toBe("To check 3");
 });
 
 it("says the session closed over the answers not sent, and has them again once it is opened again (18)", async () => {

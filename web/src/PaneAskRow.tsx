@@ -62,9 +62,11 @@ function usePaneAsks(paneId: string, band: PaneBand | null, actions: Actions) {
   if (asking !== null && asking !== asked) setAsked(asking);
   const written = useUiStore((state) => Boolean(answersOf(state.paneAnswers, asked)?.drafts.some((draft) => draft.words.trim() !== "")));
   const closed = asking === null && asked !== null && self?.session_id !== asked && written;
+  const book = useUiStore((state) => state.paneAnswers);
+  const returned = book.flatMap((one) => (one.pane === paneId ? (one.returned ?? []).map((answer, at) => ({ ...answer, session: one.session, at })) : []));
   const session = self ? askingSession(self) : null;
   const hold = useAwayAsks(kept, (ids, status) => { if (session) ids.forEach((id) => actions.setMissedStatus(session, id, status)); });
-  const laid = laidAsk(kept, band);
+  const laid = laidAsk(kept, band, !self?.turn || self.turn.phase === "asking");
   // The band's question leaves the row on the press, before the core lifts it.
   const own = band && !(laid && hold.isAway(laid.id)) ? band : null;
   const open = hold.lines.filter((ask) => !hold.isAway(ask.id));
@@ -89,6 +91,8 @@ function usePaneAsks(paneId: string, band: PaneBand | null, actions: Actions) {
     /** The session that asks, whose answers the sheet keeps; one that left the pane with answers unsent still is. */
     session: asking ?? (closed ? asked : null),
     closed,
+    /** Answers taken back out of the waiting line whose question waits no more. */
+    returned,
     /** Whether the sheet's answers are on their way into the session. */
     sending: useUiStore((state) => answersOf(state.paneAnswers, asking)?.sending !== undefined),
     /** The pane's own ask that is settled in the terminal, with nothing the sheet could take an answer to. */
@@ -134,13 +138,13 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
     return () => window.clearTimeout(timer);
   }, [undo]);
   const away = hold.lines.filter((ask) => hold.isAway(ask.id));
-  const kept = (away.length > 0 && (undo !== null || layer.open)) || (layer.open && (asks.open.length > 0 || asks.sending || asks.closed));
+  const kept = (away.length > 0 && (undo !== null || layer.open)) || (layer.open && (asks.open.length > 0 || asks.sending || asks.closed || asks.returned.length > 0));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
-  const takeBack = useTakenBack(asks.waiting, asks.open.length, () => { if (!layer.trigger.pinned) layer.trigger.onToggle(); });
+  const takeBack = useTakenBack(() => { if (!layer.trigger.pinned) layer.trigger.onToggle(); });
 
   const next = band ? null : asks.open[0] ?? null;
   const gone = band || next ? null : undo ?? away.at(-1) ?? null;
-  const text = band ? bandText(t, band) : (next ?? gone)?.text ?? "";
+  const text = band ? (laid && !band.subject ? laid.text : bandText(t, band)) : (next ?? gone)?.text ?? "";
   const folds = band ? laid : next;
   const putAway = (ask: AskLine) => {
     hold.putAway(ask);
@@ -233,7 +237,7 @@ export function PaneAskMark({ paneId, header, actions }: { paneId: string; heade
   const questions = usePaneQuestions(paneId);
   // Answers taken back open their sheet anew: a mark already drawn gives way to one that starts open.
   const [opens, setOpens] = useState(0);
-  const takeBack = useTakenBack(questions.waiting, questions.asks.length, () => { setOpens((now) => now + 1); setKept("press"); });
+  const takeBack = useTakenBack(() => { setOpens((now) => now + 1); setKept("press"); });
   if (mode !== "off") return null;
   const band = header?.band ?? null;
   const left = band && unfinished(band) ? band : null;
@@ -252,7 +256,7 @@ function HeadAsk({ paneId, band, actions, startsOpen, onKept }: { paneId: string
   const asks = usePaneAsks(paneId, band, actions);
   const agent = usePaneRows().get(paneId);
   const layer = usePaneLayer({ writes: restoreFocus, startsOpen });
-  const kept = layer.open && (asks.sending || asks.closed || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
+  const kept = layer.open && (asks.sending || asks.closed || asks.returned.length > 0 || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
   const text = asks.band ? bandText(t, asks.band) : asks.open[0]?.text;
   const state = asks.inTerminal ? { ...layer.trigger, open: false, onToggle: () => actions.goToPaneTerminal(paneId), onFocus: () => {} } : layer.trigger;

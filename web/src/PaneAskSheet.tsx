@@ -17,7 +17,7 @@ import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { relationPending } from "./lineage";
 import { renderMarkdown } from "./mobile/markdown";
-import { answersOf, openQuestion, questionName, terminalAnswered, writeAnswer, type AnswerDraft, type AnswersOwner, type PaneAnswers, type WaitingAnswers } from "./paneAnswers";
+import { answersOf, openQuestion, questionKey, terminalAnswered, writeAnswer, type AnswerDraft, type AnswersOwner, type PaneAnswers, type WaitingAnswers } from "./paneAnswers";
 import { bandText, bandWord } from "./paneAsk";
 import type { Asker, PaneAsks } from "./PaneAskRow";
 import { sessionOfAgent } from "./sessionWork";
@@ -78,6 +78,8 @@ export function useBandUnreachable(band: PaneBand | null): string | null {
 /** A sheet drawn with invented answers, for the gallery and the update window: it reads and writes no pane's. */
 export type SheetExample = { held: Pick<PaneAnswers, "drafts" | "current" | "refused" | "uncertain">; /** The message each question was asked in, by its id. */ messages: Readonly<Record<string, string>>; /** Why it was asked is shown whole. */ whole?: boolean };
 
+const asked = (ask: AskLine) => ({ id: questionKey(ask), question: ask.text });
+
 /** The refusals said in the sheet's own words, and whether they are settled in the terminal. */
 function refusalNote(t: TFunction<"translation">, held: Partial<PaneAnswers> | null, band: PaneBand | null): { words: string; terminal: string | null } | null {
   if (held?.uncertain) return { words: inputRefusal("uncertain", t), terminal: t("openAsks.toTerminal") };
@@ -111,11 +113,11 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
   const change = (next: typeof writeAnswer | typeof openQuestion | typeof terminalAnswered, ...rest: unknown[]) => {
     if (owner) useUiStore.setState((state) => ({ paneAnswers: (next as (...all: unknown[]) => typeof state.paneAnswers)(state.paneAnswers, owner, ...rest) }));
   };
-  const draftOf = (ask: AskLine) => held?.drafts.find((draft) => draft.question === questionName(ask.text));
+  const draftOf = (ask: AskLine) => held?.drafts.find((draft) => draft.id === questionKey(ask));
   // One question asks for no list to walk: it stands open, and its field holds `보내기`.
   const step = band !== null && !laid;
   const single = open.length === 1;
-  const current = (single ? open[0] : open.find((ask) => questionName(ask.text) === held?.current)) ?? null;
+  const current = (single ? open[0] : open.find((ask) => questionKey(ask) === held?.current)) ?? null;
   const answered = (ask: AskLine) => ask !== current && draftOf(ask)?.done === true;
   const ready = open.filter((ask) => Boolean(draftOf(ask)?.words.trim()));
   const sending = held?.sending !== undefined;
@@ -124,19 +126,19 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
   const wanted = useRef<"field" | "send" | null>(null);
   const holds = useRef(false);
   const goTo = (ask: AskLine | null) => {
-    change(openQuestion, ask && questionName(ask.text));
+    change(openQuestion, ask && questionKey(ask));
     wanted.current = ask === null ? "send" : "field";
   };
   const firstUnanswered = (but?: AskLine) => open.find((ask) => ask !== but && !draftOf(ask)?.done) ?? null;
   useLayoutEffect(() => {
     const first = firstUnanswered();
-    if (!single && current === null && open.length > 0) change(openQuestion, first && questionName(first.text));
+    if (!single && current === null && open.length > 0) change(openQuestion, first && questionKey(first));
   }, []);
   // `먼저 답해 주세요` stands as long as what the terminal asks does.
   const terminalAsks = step && !band.raised;
   useEffect(() => (terminalAsks ? () => change(terminalAnswered) : undefined), [terminalAsks]);
   // The one question is the open one, so a second that joins it moves nothing.
-  const only = single && current ? questionName(current.text) : null;
+  const only = single && current ? questionKey(current) : null;
   useLayoutEffect(() => {
     if (only !== null && held?.current !== only) change(openQuestion, only);
   }, [only]);
@@ -176,7 +178,7 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
 
   const answer = (ask: AskLine, words: string, typed?: string) => {
     if (words.trim() === "") return;
-    change(writeAnswer, questionName(ask.text), words, !single, typed);
+    change(writeAnswer, asked(ask), words, !single, typed);
     if (single) wanted.current = "send";
     else goTo(firstUnanswered(ask));
   };
@@ -191,10 +193,10 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
     }
     const written = answersOf(useUiStore.getState().paneAnswers, owner.session)?.drafts ?? [];
     const answers = open.flatMap((ask) => {
-      const words = written.find((draft) => draft.question === questionName(ask.text))?.words.trim();
-      return words ? [{ question: ask.text, words }] : [];
+      const words = written.find((draft) => draft.id === questionKey(ask))?.words.trim();
+      return words ? [{ id: questionKey(ask), question: ask.text, words }] : [];
     });
-    if (answers.length > 0) actions.sendPaneAnswers(owner, answers.map(({ question }) => questionName(question)), sessionAnswers(answers, t("desk.asks.answered")));
+    if (answers.length > 0) actions.sendPaneAnswers(owner, answers.map(({ id }) => id), sessionAnswers(answers, t("desk.asks.answered")));
   };
   const toTerminal = () => {
     onClose();
@@ -244,13 +246,19 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
           </SheetLine>
         ))}
         {asks.closed ? <SheetLine className="text-muted-foreground" end={null} data-pane-ask-line="closed"><AnswerLines answers={held?.drafts ?? []} /></SheetLine> : null}
+        {asks.returned.map(({ question, words, session, at }) => (
+          <SheetLine key={`returned-${session}-${at}`} className="text-muted-foreground" end={<PutAway onAway={() => actions.dropReturnedAnswer(session, at)} />} data-pane-ask-line="returned">
+            <AnswerLines answers={[{ question, words }]} />
+            <p className="text-caption">{t("openAsks.returned")}</p>
+          </SheetLine>
+        ))}
         {hold.lines.map((ask) => {
           if (hold.isAway(ask.id)) {
             return <SheetLine key={ask.id} away className="text-muted-foreground" end={<BringBack onBack={() => hold.bringBack(ask.id)} />} data-pane-ask-line={ask.id}><p className={cn(WORDS, "line-through")}>{ask.text}</p></SheetLine>;
           }
           const draft = draftOf(ask);
           if (ask === current) {
-            return <OpenQuestion key={ask.id} paneId={paneId} agent={agent} ask={ask} draft={draft} actions={actions} onWrite={(words) => change(writeAnswer, questionName(ask.text), words)} onAnswer={(words, typed) => answer(ask, words, typed)} onAway={() => putAway(ask)} onTalk={onClose} example={example} send={single ? sendButton(t("desk.queue.send")) : null} />;
+            return <OpenQuestion key={questionKey(ask)} paneId={paneId} agent={agent} ask={ask} draft={draft} actions={actions} onWrite={(words) => change(writeAnswer, asked(ask), words)} onAnswer={(words, typed) => answer(ask, words, typed)} onAway={() => putAway(ask)} onTalk={onClose} example={example} send={single ? sendButton(t("desk.queue.send")) : null} />;
           }
           if (answered(ask)) {
             return (
@@ -267,7 +275,7 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
           );
         })}
       </ul>
-      {asks.closed ? <p role="status" className="border-t border-hairline py-sm text-open-ask" data-pane-answer-closed="true">{t("openAsks.closed")}</p> : single && !note && !step ? null : (
+      {asks.closed ? <p role="status" className="border-t border-hairline py-sm text-open-ask" data-pane-answer-closed="true">{t("openAsks.closed")}</p> : (single && !note && !step) || (open.length === 0 && !step && asks.returned.length > 0) ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-xs border-t border-hairline py-sm text-muted-foreground">
           {record && !single ? <Word onPress={() => { onClose(); actions.openSessionRecord(record); }} className="text-muted-foreground" data-pane-ask-record="true">{t("sessionWork.openRecord")}</Word> : null}
           {open.length > 1 ? <span className="ml-auto flex items-center gap-md">

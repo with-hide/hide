@@ -16,6 +16,7 @@ The row is one line high, the same as a turn's, and overlays the terminal withou
   `열기` at the row's end goes to that descendant, or for a draft to the parent whose input holds it, and is disabled with the connection reason beside it while that pane's device is not connected; a parent that has not received the letter is said beside the time.
 - A question the sheet takes an answer to ends the row with `답하기` after the time.
   The sheet's title counts what the row's word counts, the pane's own thing for a person to do among them; an approval is not one of them and stands over the questions as a line of its own.
+  A turn that only asks its open questions again counts as those questions, not as one more; a question on the agent's own screen does.
   An approval, a block and a question on the agent's own screen have no `답하기`: with no kept question behind them a press on the row leads to the terminal, the one place they are answered.
 - A person's turn (`hide agent ask-human`) keeps its place selectable, its copy and `다 했어요` on the row.
 - The children button and the way back to a Hide Bot thread lead the row, and the words follow them.
@@ -49,7 +50,7 @@ The whole row is one button the keyboard reaches once, behind its words: a press
 - One question alone has `보내기` beside its field and no foot; several have `기록 열기`, how many are left and `답 N개 보내기` under them.
 - A question settled elsewhere leaves the sheet and its answer is not sent; if it was the one being written, the keyboard stays in the sheet, neither in the next field nor in the terminal. A new one joins at the end and moves nothing.
 
-What was written stays in the window's memory under its session and its question's words (`web/src/paneAnswers.ts`), so folding, `대화에서 보기`, the agent going to work, Hide listing the question anew under another id and the session being closed and opened again lose nothing.
+What was written stays in the window's memory under its session and the id its question was first asked under (`web/src/paneAnswers.ts`), so folding, `대화에서 보기`, the agent going to work, a plain message after which Hide lists the question again and the session being closed and opened again lose nothing; a question answered anywhere and asked anew later starts empty.
 It goes once the pane took it, or past the 32 sessions written in most recently and the 64 questions of one.
 A session that closes, or is cleared, under an open sheet with words not sent leaves the sheet standing with them and one line that says nothing was sent and that they are there once it is opened again.
 
@@ -58,7 +59,7 @@ A session that closes, or is cleared, under an open sheet with words not sent le
 Under the open question stands the paragraph of the agent's own message that holds the question's sentence, the sentence in the question colour; when that paragraph is nothing but the question, the paragraph before it stands with it.
 `전체 보기` shows the whole message in place, `줄이기` the short form again; no Hide AI call is made.
 The core reads the message by the turn the session's record keeps for the question (`ask_context_read`, `hide-core/src/runtime/turn_answer.rs`), on this machine or the pane's device, so an old question is read too, a question the agent asked while it worked by its own words, and puts it in the one `turn_answer` section the turn card's `전체 보기` uses.
-A question listed again with no sentence of its own is read where it was first asked.
+A question listed again is read where it was first asked, by the sentence it had there.
 One that cannot be read, or a message that does not hold the sentence, leaves the lines out, and the answer needs none of them.
 `대화에서 보기` turns the pane to its conversation at the message the question was asked in, lit as the conversation's own question line lights it ([the tray over the box](session-thread.md)).
 
@@ -70,6 +71,7 @@ One that cannot be read, or a message that does not hold the sentence, leaves th
 - At work they join the pane's waiting line ([the waiting line](session-thread/waiting-line.md#the-waiting-line)) and go once at the agent's rest: the turn's row says `답 N개 대기 중` in the questions' place with `취소`, which takes them out of the line and opens the sheet with them again; an ask that takes the row meanwhile, an approval or another question, keeps that count and its `취소`, and the sheet lists them with their words.
   Before they are typed the core looks again: answers whose session left the pane, or whose question was settled elsewhere, are never typed, and stay with that reason and `취소` even with no question left beside them.
   Answers on their way into the terminal say so and offer nothing; ones that may have landed lead to the terminal and are not sent on from here; ones that stopped at words left in the terminal say that and lead there; any other line that stopped reads `답 N개 멈춤` with `이어 보내기`.
+  `취소` gives the words back only once the core says the lines left (`session_asks_take_back`, all of them or none), so words already on their way are not sent twice; one whose question waits no more stays on the sheet to be read until its `×`.
   An answer written in the conversation is counted here and taken back there, with its files.
   The turn they begin reads as the answer itself, the question it names left out (`request_summary`, `hide-core/src/request_view.rs`).
 - Over an approval or a question on the agent's screen, over words left in the terminal where Hide can read its input ([What each system supports](../install/systems.md)), asleep, closed, on another session or a device that does not answer, nothing is typed or queued, one line says why, and the answers stay; the first two lead to the terminal.
