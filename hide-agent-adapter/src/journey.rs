@@ -109,6 +109,10 @@ pub enum AutoUpdate {
     },
     Config {
         path: &'static str,
+        /// The same on Windows, for an agent that keeps its folder in
+        /// another place there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        windows_path: Option<&'static str>,
         key: &'static str,
         value: &'static str,
     },

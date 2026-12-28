@@ -38,7 +38,7 @@ from . import scene
 from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
-from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
+from .local import (ROUTES, TRUST, UNSTARTED, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
                     disable_hide_ai, omp_set_up, operator_trust, pi_started, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
@@ -314,6 +314,10 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
         kind = rows[key]["agent_cli"]
         entry = ROUTES[kind]
         agent = next(row for row in report["agents"] if row["id"] == key)
+        if kind in UNSTARTED:
+            agent["login"] = UNSTARTED[kind]
+            cells.settle_agent(table, key, UNSTARTED[kind])
+            continue
         if not executables[key]:
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue

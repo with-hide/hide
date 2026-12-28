@@ -47,8 +47,7 @@ import time
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
-from agent_journey import account  # noqa: E402
-from agent_journey import hermes_words  # noqa: E402
+from agent_journey import account, fake_lane, hermes_words  # noqa: E402
 from agent_journey.clis import AGY_SYSTEMS, HERMES_SCRIPTS, TABLE, matches, table as pins  # noqa: E402
 from agent_live_check.system import home_env  # noqa: E402
 
@@ -307,6 +306,7 @@ def hermes(row, prefix):
         flags = [flag for flag in HERMES_FLAGS[name] if ("$" + flag[1:] if WINDOWS else flag) in text]
         command = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Commit"]
                    if WINDOWS else [bash(), str(script), "--commit"])
+        fake_lane.hermes_quiet(home)
         run([*command, row["commit"], *flags], home_env(home))
     return home / ("AppData/Local/hermes/bin/hermes.exe" if WINDOWS else ".local/bin/hermes")
 

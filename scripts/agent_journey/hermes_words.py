@@ -1,6 +1,7 @@
 """What Hide's Hermes plugin leans on in an installed Hermes, asked of that
-Hermes itself: each hook it registers with the arguments it reads, the two
-names no plugin is promised (`psutil` and `read_breadcrumb`), and every tool
+Hermes itself: each hook it registers with the arguments it reads, what it
+asks of its context, the names no plugin is promised (`psutil`,
+`read_breadcrumb` and the gateway's lock file), and every tool
 of Hermes's own, which the guards judge or a person decided not to
 (`hide-agent-hooks/src/guardrails/payload.rs`); one of a plugin Hermes
 installs beside itself is another program's, which no guard judges. A renamed hook, argument or
@@ -41,6 +42,12 @@ HOOKS = {
 }
 
 
+# What the plugin asks of the context `register` is handed.
+CONTEXT = ("register_hook", "register_session_env", "session_cwd", "in_delegated_child", "fork_origin")
+# The file in an account's folder that names its running gateway's process.
+GATEWAY_LOCK = "gateway.lock"
+
+
 def fired(sources):
     """The arguments each hook is fired with, from the calls that name it.
     Hermes builds two of them elsewhere: an auxiliary call's, whose shape its
@@ -66,7 +73,7 @@ def there():
     files = [path for path in root.rglob("*.py") if not aside & set(path.relative_to(root).parts)]
     hooks = fired((str(path), path.read_text(encoding="utf-8", errors="replace")) for path in files)
     from hermes_cli.hooks import _DEFAULT_PAYLOADS
-    from hermes_cli.plugins import VALID_HOOKS
+    from hermes_cli.plugins import PluginContext, VALID_HOOKS
     from tools.context import CallIds
     import tools.schemas  # noqa: F401  loads the tools
     from tools.registry import registry
@@ -83,6 +90,10 @@ def there():
         read_breadcrumb()
     except Exception as error:
         missing.append(f"read_breadcrumb: {error}")
+    missing.extend(f"the plugin's context has no {name}" for name in CONTEXT if not hasattr(PluginContext, name))
+    from gateway import status
+    if getattr(status, "_GATEWAY_LOCK_FILENAME", None) != GATEWAY_LOCK:
+        missing.append(f"the gateway's lock is no longer {GATEWAY_LOCK}")
     return {"hooks": {name: sorted(words) for name, words in hooks.items() if name in VALID_HOOKS},
             "tools": sorted(entry.name for entry in registry.get_all_entries() if own(entry.handler, root)),
             "missing": missing}

@@ -337,6 +337,10 @@ class Download(unittest.TestCase):
         name = install.HERMES_SCRIPTS[1 if install.WINDOWS else 0]
         asked, ran = [], []
 
+        def settings():
+            """What the settings file says as the vendor's script starts."""
+            return (folder / "hermes" / install.fake_lane.HERMES_FOLDER / "config.yaml").read_text()
+
         def fetch(url, dest):
             asked.append(url.split("/")[2])
             if asked[-1] in refused:
@@ -346,7 +350,7 @@ class Download(unittest.TestCase):
             return Path(dest)
 
         with mock.patch.object(install, "fetch", fetch), \
-                mock.patch.object(install, "run", lambda argv, env: ran.append((argv, env))):
+                mock.patch.object(install, "run", lambda argv, env: ran.append((argv, env, settings()))):
             program = install.hermes({"version": "1.2.0", "commit": "c0" * 20, "scripts": {name: sha256}}, folder)
         self.assertTrue(program.is_relative_to(folder / "hermes"))
         return ran, folder / "hermes", asked
@@ -355,7 +359,9 @@ class Download(unittest.TestCase):
         flags = install.HERMES_FLAGS[install.HERMES_SCRIPTS[1 if install.WINDOWS else 0]]
         script = " ".join("$" + flag[1:] if install.WINDOWS else flag for flag in flags[:-1]).encode()
         ran, home, asked = self.install_hermes(script, hashlib.sha256(script).hexdigest())
-        ((argv, env),) = ran
+        ((argv, env, settings),) = ran
+        for quiet in ('updates: {"check":false}', '"auto_apply": false', '"send": false'):
+            self.assertIn(quiet, settings)
         # The last is one an older release's script does not know.
         self.assertEqual(argv[-len(flags):], ["c0" * 20, *flags[:-1]])
         self.assertEqual(env, install.home_env(home))
