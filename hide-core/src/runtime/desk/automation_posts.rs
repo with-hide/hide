@@ -2776,7 +2776,7 @@ fn a_bot_automation_takes_an_agent_a_definition_file_adds_and_no_kind_hide_bot_d
     assert_eq!(
         automations(
             &mut runtime,
-            json!({"call": "edit", "id": id, "bot": pick("opencode")})
+            json!({"call": "edit", "id": id, "bot": pick("goose")})
         ),
         Err("automation_agent_unknown".to_owned())
     );

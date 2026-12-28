@@ -121,6 +121,7 @@ fn a_profiles_line_names_its_attempt_and_the_agents_words_and_nothing_of_its_pro
             profile: ProfileId("p1".to_owned()),
             name: "work".to_owned(),
             version: 3,
+            variables: Vec::new(),
         }
     );
     assert_eq!(
@@ -339,6 +340,91 @@ fn the_built_in_default_asks_nothing_of_its_machine() {
     );
 }
 
+/// The model and the effort of an agent that takes neither as an option go to
+/// its process alone, by the way a profile's variables do: the line names the
+/// attempt, and the executor is handed them.
+#[test]
+fn a_choice_with_no_option_reaches_the_agents_own_process_and_no_line() {
+    let choice = hide_agent_adapter::LaunchChoice {
+        model: Some("router/m-1".to_owned()),
+        effort: Some("high".to_owned()),
+    };
+    let handed = vec![
+        ("HIDE_OPENCODE_MODEL".to_owned(), "router/m-1".to_owned()),
+        ("HIDE_OPENCODE_EFFORT".to_owned(), "high".to_owned()),
+    ];
+    let default = ProfileStart {
+        account: AccountKey::Default,
+        env: Vec::new(),
+        ..start("default")
+    };
+    let node = answered(ProfileLaunch::Ready(default.clone()));
+    let request = Request::default_of("opencode").with_choice(&choice);
+    let launch = resolve(Some(&node), &request).unwrap();
+    // It still runs with the built-in default, whose record names no profile.
+    assert_eq!((launch.record(), launch.profile_facts()), (None, None));
+
+    let line = launch.line(argv(&["opencode", "--prompt=x"])).unwrap();
+    let typed = line.words.join(" ");
+    assert!(typed.ends_with(" -- opencode --prompt=x"), "{typed}");
+    assert!(
+        !typed.contains("router") && !typed.contains("HIDE_"),
+        "{typed}"
+    );
+    let attempt = line.attempt.unwrap();
+    assert_eq!(attempt.variables, handed);
+    assert_eq!(
+        exec_start(Some(&node), &attempt),
+        hide_agent_hooks::hook_request::ExecProfile::Ready(
+            hide_agent_hooks::hook_request::ExecStart {
+                label: "OpenCode".to_owned(),
+                env: handed.clone(),
+                program: None,
+                leading: Vec::new(),
+            }
+        )
+    );
+    // A conversation opened again keeps its own model, and its line is as ever.
+    let again = argv(&["opencode", "--session", "ses_1"]);
+    assert_eq!(
+        launch.line(again.clone()),
+        Ok(StartLine {
+            words: again,
+            attempt: None
+        })
+    );
+    // A copy of a conversation keeps it too: its start names the conversation
+    // alone, and its line none of it.
+    let fork = Request::default_of("opencode")
+        .with_choice(&choice)
+        .with_fork("ses_1");
+    let line = resolve(Some(&node), &fork)
+        .unwrap()
+        .line(argv(&["opencode"]))
+        .unwrap();
+    let typed = line.words.join(" ");
+    assert!(typed.ends_with(" -- opencode"), "{typed}");
+    assert_eq!(
+        line.attempt.unwrap().variables,
+        [("HIDE_OPENCODE_FORK".to_owned(), "ses_1".to_owned())]
+    );
+    // A profile's variables go first, and its start has both.
+    let work = answered(ProfileLaunch::Ready(start("work")));
+    let named = Request::new(
+        "opencode",
+        Some((ProfileId("p1".to_owned()), "work".to_owned())),
+    )
+    .with_choice(&choice);
+    let launch = resolve(Some(&work), &named).unwrap();
+    let attempt = launch.line(argv(&["opencode"])).unwrap().attempt.unwrap();
+    match exec_start(Some(&work), &attempt) {
+        hide_agent_hooks::hook_request::ExecProfile::Ready(ready) => {
+            assert_eq!(ready.env, [start("work").env, handed].concat());
+        }
+        refused => panic!("{refused:?}"),
+    }
+}
+
 #[test]
 fn a_profile_starts_as_its_machine_answers_for_it_now() {
     let node = Node::answering(Ok(serde_json::to_value(ProfileLaunch::Ready(start(
@@ -420,6 +506,7 @@ fn asked(version: u64) -> ExecAttempt {
         profile: ProfileId("p1".to_owned()),
         name: "work".to_owned(),
         version,
+        variables: Vec::new(),
     }
 }
 
@@ -517,7 +604,7 @@ fn an_executors_start_larger_than_one_answer_is_refused() {
 /// holds it; a machine on the older protocol keeps no profile, so its
 /// sessions are the default account's, while a machine that keeps profiles
 /// and does not answer starts nothing (PRD agent-profiles B19), and an agent
-/// whose sessions Hide no longer reads (OpenCode, a session line an earlier
+/// whose sessions Hide no longer reads (Goose, a session line an earlier
 /// build recorded) is refused without asking any machine.
 #[test]
 fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
@@ -570,7 +657,7 @@ fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
     }
     let retired = Node::answering(Ok(serde_json::to_value(&work).unwrap()));
     assert_eq!(
-        session_account(&retired, "opencode", &reference)
+        session_account(&retired, "goose", &reference)
             .unwrap_err()
             .code,
         SESSION_ACCOUNT_UNANSWERED

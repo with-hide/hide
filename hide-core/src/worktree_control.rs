@@ -1278,11 +1278,23 @@ fn start_task_agent(
         guard.pending_task_agent_start(id).map(|start| {
             let machine = guard.task_agent_machine(id);
             let choice = guard.task_agent_choice(id);
-            let held = guard.hold_profile_start(
-                &machine,
-                crate::launch::Request::new(&start.kind, start.profile.clone())
-                    .with_choice(&choice),
-            );
+            let profile = start.profile.as_ref().map(|(id, _)| id.0.as_str());
+            let held = guard
+                .start_choice_hook(&machine, &start.kind, profile, &choice, None)
+                .map_err(|refusal| crate::launch::Refusal {
+                    code: refusal.code(),
+                    detail: format!(
+                        "{} takes the model and the effort through Hide's own plugin, which is not in place on this machine",
+                        start.kind
+                    ),
+                })
+                .and_then(|()| {
+                    guard.hold_profile_start(
+                        &machine,
+                        crate::launch::Request::new(&start.kind, start.profile.clone())
+                            .with_choice(&choice),
+                    )
+                });
             (start, machine, held)
         })
     };
@@ -1361,7 +1373,7 @@ fn start_task_agent(
                 pane_node.as_deref(),
                 id,
                 start,
-                held.hold(),
+                Some(held),
                 &current_start,
             )
         }
@@ -1396,7 +1408,7 @@ fn launch_with_prompt_checked(
     pane_node: Option<&dyn crate::node_access::NodeLink>,
     id: u64,
     start: PendingAgentStart,
-    hold: Option<crate::launch::holds::Hold>,
+    held: Option<crate::launch::Request>,
     current: &dyn Fn() -> Result<(), String>,
 ) -> TaskAgentOutcome {
     let PendingAgentStart {
@@ -1448,7 +1460,7 @@ fn launch_with_prompt_checked(
         id,
         &pane_id,
         shell,
-        &crate::launch::Request::new(&kind, profile).held(hold),
+        &held.unwrap_or_else(|| crate::launch::Request::new(&kind, profile)),
         args,
         prompt.as_deref(),
         codex_daemon,

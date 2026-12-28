@@ -73,6 +73,8 @@ export class OpenCode {
   events = new Bus();
   streams = new Set();
   terminals = [];
+  /** What the terminals' own plugin sent as a person's prompt, with what the model reads before it. */
+  asked = [];
   made = 0;
   // What terminals said that no server half took.
   unheard = 0;
@@ -101,14 +103,14 @@ export class OpenCode {
     this.instances.clear();
     this.made += 1;
     // The server has the variables of the pane that started it.
-    Object.assign(process.env, { HIDE_PANE_ID: "w1:p1", HIDE_CAP_REF: "/capabilities/first", HIDE_INSTALL_CLI: "/first/hide" });
+    Object.assign(process.env, { HIDE_PANE_ID: "w1:p1", HIDE_CAP_REF: "/capabilities/first", HIDE_INSTALL_CLI: "/first/hide", HIDE_OPENCODE_MODEL: "acme/first" });
     process.argv.push("--service");
     try {
       for (const folder of [HOME, PROJECT]) await this.instance(folder);
     } finally {
       process.argv.pop();
     }
-    const left = ["HIDE_PANE_ID", "HIDE_CAP_REF", "HIDE_INSTALL_CLI"].filter((name) => name in process.env);
+    const left = ["HIDE_PANE_ID", "HIDE_CAP_REF", "HIDE_INSTALL_CLI", "HIDE_OPENCODE_MODEL"].filter((name) => name in process.env);
     assert.deepEqual(left, [], "the server keeps no pane's variables");
     this.events.emit({ type: "server.connected", data: {} });
   }
@@ -184,19 +186,42 @@ export class OpenCode {
     return until("the events taken", () => [...this.streams].every(({ queue, taken }) => taken && queue.length === 0));
   }
 
-  /** A terminal in pane `id`, or outside every pane, showing the conversation `sessionID` or its start screen. */
-  async terminal(id, sessionID, env = {}) {
-    const view = { sessionID, mode: "base", pending: [], focused: { plainText: "" } };
+  /**
+   * A terminal in pane `id`, or outside every pane, showing the conversation `sessionID` or its start screen, started
+   * with the variables `env` and the words `argv`. As OpenCode does, it shows and sends nothing before the plugin is set
+   * up; `opened` is that, so a test can look at what stands by then.
+   */
+  async terminal(id, sessionID, env = {}, argv = []) {
+    const view = { sessionID, mode: "base", pending: [], focused: { plainText: "" }, toasts: [] };
     const names = { ...(id ? { HIDE_PANE_ID: id, HIDE_STATE_DIR: STATE } : {}), ...env };
     Object.assign(process.env, names);
     const root = (session) => (this.sessions.get(session)?.parentID ? root(this.sessions.get(session).parentID) : session);
     const api = {
       location: { directory: PROJECT },
       client: {
+        model: { default: async () => ({ location: {}, data: this.defaultModel ?? null }) },
+        session: {
+          create: async ({ location, model }) => {
+            assert.deepEqual(location, { directory: PROJECT });
+            if (this.refuses) throw new Error(this.refuses);
+            const made = `ses_made_${this.sessions.size}`;
+            this.create(made, undefined, { model });
+            return { id: made };
+          },
+          fork: async ({ sessionID: from }) => {
+            if (this.refuses) throw new Error(this.refuses);
+            this.create("ses_forked", undefined, { fork: { sessionID: from } });
+            return { id: "ses_forked" };
+          },
+          prompt: async ({ sessionID: to, text }) => {
+            const given = await this.prompt(to, text);
+            this.asked.push({ sessionID: to, text, given, model: this.sessions.get(to).model });
+          },
+        },
         rpc: () => ({
           shows: async (input, options) => {
             const instance = this.instances.get(options?.location?.directory);
-            if (!instance?.handlers) {
+            if (this.deaf || !instance?.handlers) {
               this.unheard += 1;
               throw new Error("no plugin at that location");
             }
@@ -209,9 +234,19 @@ export class OpenCode {
         get currentFocusedRenderable() {
           return view.focused;
         },
+        destroy: () => (view.destroyed = true),
       },
-      keymap: { mode: { current: () => view.mode }, pending: () => view.pending },
-      ui: { router: { current: () => (view.sessionID ? { type: "session", sessionID: view.sessionID } : { type: "home" }) } },
+      keymap: {
+        mode: { current: () => view.mode },
+        pending: () => view.pending,
+      },
+      ui: {
+        router: {
+          current: () => (view.sessionID ? { type: "session", sessionID: view.sessionID } : { type: "home" }),
+          navigate: (to) => (view.sessionID = to.sessionID),
+        },
+        toast: { show: (toast) => view.toasts.push(toast) },
+      },
       data: {
         session: {
           get: (session) => this.sessions.get(session),
@@ -226,9 +261,17 @@ export class OpenCode {
     };
     view.api = api;
     const { default: tui } = await import(`${pathToFileURL(path.join(this.folder, "tui.js")).href}?${id}${this.terminals.length}`);
-    view.cleanup = tui.setup(api);
-    for (const name of Object.keys(names)) delete process.env[name];
     this.terminals.push(view);
+    process.argv.push(...argv);
+    // The file is loaded and the first of its setup runs before anything else does.
+    const setup = tui.setup(api);
+    view.left = Object.keys(names).filter((name) => name in process.env);
+    for (const name of Object.keys(names)) delete process.env[name];
+    view.opened = Promise.resolve(setup).then((cleanup) => {
+      view.cleanup = cleanup;
+      process.argv.splice(process.argv.length - argv.length, argv.length);
+    });
+    if (!setup?.then) await view.opened;
     return view;
   }
 

@@ -10,7 +10,9 @@
 //! into the [`Launch`] an engine start takes (`engine::AgentLaunch::launch`),
 //! and nothing else makes one. The built-in default starts as every agent
 //! always has, its line unchanged and nothing asked of its machine (D-19,
-//! B29). Another profile is asked of its machine's node
+//! B29), unless it hands the model or the fork over as a variable
+//! (`hide_agent_adapter::Launch::start_variables`), which takes the way a
+//! profile's variables do. Another profile is asked of its machine's node
 //! (`Call::ProfileLaunch`), which answers its variables and program as it
 //! checks them now, so an edit counts from the next start (D-11), a removed
 //! profile is refused by name (D-27, B20), and a program that is not there
@@ -90,6 +92,8 @@ pub(crate) struct Request {
     /// brings back an agent whose record already holds the profile.
     hold: Option<holds::Hold>,
     choice: hide_agent_adapter::LaunchChoice,
+    /// The conversation the start opens as a new one.
+    fork: Option<String>,
 }
 
 impl Request {
@@ -121,6 +125,7 @@ impl Request {
             name: profile.map(|(_, name)| name),
             hold: None,
             choice: Default::default(),
+            fork: None,
         }
     }
 
@@ -138,11 +143,18 @@ impl Request {
         self
     }
 
+    /// This start as one that opens the conversation `session` as a new one.
+    pub(crate) fn with_fork(mut self, session: &str) -> Self {
+        self.fork = Some(session.to_owned());
+        self
+    }
+
     pub(crate) fn choice(&self) -> &hide_agent_adapter::LaunchChoice {
         &self.choice
     }
 
-    /// The start's hold on its profile.
+    /// The start's hold on its profile, which a test hands its worker.
+    #[cfg(test)]
     pub(crate) fn hold(&self) -> Option<holds::Hold> {
         self.hold.clone()
     }
@@ -183,8 +195,12 @@ impl Request {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Launch {
     kind: String,
+    /// How its machine starts it: a profile, or the built-in default of a
+    /// start that hands something over as variables.
     profile: Option<(ProfileId, ProfileStart)>,
     hold: Option<holds::Hold>,
+    choice: hide_agent_adapter::LaunchChoice,
+    fork: Option<String>,
 }
 
 impl Launch {
@@ -193,9 +209,13 @@ impl Launch {
         &self.kind
     }
 
+    /// The profile it runs with, `None` for the built-in default.
+    fn named(&self) -> Option<&(ProfileId, ProfileStart)> {
+        self.profile.as_ref().filter(|(id, _)| !id.is_default())
+    }
+
     pub(crate) fn profile_facts(&self) -> Option<(&AccountKey, u64)> {
-        self.profile
-            .as_ref()
+        self.named()
             .map(|(_, start)| (&start.account, start.version))
     }
 
@@ -210,7 +230,7 @@ impl Launch {
     /// executor asks again; none for the built-in default. Refused when the
     /// machine named a program by a path this machine cannot read.
     pub(crate) fn desk_run(&self) -> Result<Option<DeskRun>, String> {
-        let Some((_, start)) = &self.profile else {
+        let Some((_, start)) = self.named() else {
             return Ok(None);
         };
         let program = match &start.program {
@@ -237,7 +257,7 @@ impl Launch {
     /// What the started agent's record keeps, `None` for the built-in
     /// default.
     pub(crate) fn record(&self) -> Option<LaunchProfile> {
-        self.profile.as_ref().map(|(id, start)| LaunchProfile {
+        self.named().map(|(id, start)| LaunchProfile {
             id: id.clone(),
             name: start.name.clone(),
             account: start.account.clone(),
@@ -258,7 +278,8 @@ impl Launch {
     }
 
     /// `argv`, the agent's own start, as the pane's shell runs it: itself
-    /// for the built-in default, with no attempt; else the `hide` beside the
+    /// for the built-in default with no variables, with no attempt; else the
+    /// `hide` beside the
     /// pane's node, `agent exec`, a new attempt
     /// (`hide_agent_hooks::hook_request::AGENT_EXEC_ATTEMPT`) first, and
     /// `argv` after `--` (`hided::agent_exec`). The profile's variables and
@@ -266,7 +287,14 @@ impl Launch {
     /// version, this start was checked with, and the executor asks for them
     /// ([`exec_start`]).
     pub(crate) fn line(&self, argv: Vec<String>) -> Result<StartLine, String> {
-        let Some((profile, start)) = &self.profile else {
+        let variables = start_of(&self.kind)
+            .map(|start| start.start_variables(&self.choice, self.fork.as_deref(), &argv))
+            .unwrap_or_default();
+        let Some((profile, start)) = self
+            .profile
+            .as_ref()
+            .filter(|(id, _)| !id.is_default() || !variables.is_empty())
+        else {
             return Ok(StartLine {
                 words: argv,
                 attempt: None,
@@ -291,6 +319,7 @@ impl Launch {
                 profile: profile.clone(),
                 name: start.name.clone(),
                 version: start.version,
+                variables,
             }),
         })
     }
@@ -303,6 +332,8 @@ impl Launch {
             kind: kind.to_owned(),
             profile: None,
             hold: None,
+            choice: Default::default(),
+            fork: None,
         }
     }
 
@@ -314,6 +345,8 @@ impl Launch {
             kind: kind.to_owned(),
             profile: Some((ProfileId(id.to_owned()), start)),
             hold: None,
+            choice: Default::default(),
+            fork: None,
         }
     }
 }
@@ -361,6 +394,10 @@ pub(crate) struct ExecAttempt {
     pub(crate) profile: ProfileId,
     pub(crate) name: String,
     pub(crate) version: u64,
+    /// What this start alone hands over beside its profile's: the model and
+    /// the effort, or the conversation it forks, of an agent that takes them
+    /// as variables.
+    pub(crate) variables: Vec<(String, String)>,
 }
 
 /// Why a start with a profile was refused before anything was typed: a
@@ -419,11 +456,25 @@ pub(crate) fn ends_a_start(code: &str) -> bool {
 /// answers for it now.
 pub(crate) fn resolve(node: Option<&dyn NodeLink>, request: &Request) -> Result<Launch, Refusal> {
     let kind = request.kind();
-    let Some((id, name)) = request.profile() else {
+    let by_variables = start_of(kind).is_some_and(|start| {
+        !start
+            .start_variables(request.choice(), request.fork.as_deref(), &[])
+            .is_empty()
+    });
+    let named = match request.profile() {
+        None if by_variables => {
+            let default = hide_agent_adapter::Profile::builtin_default(kind);
+            Some((default.id, default.name))
+        }
+        named => named,
+    };
+    let Some((id, name)) = named else {
         return Ok(Launch {
             kind: kind.to_owned(),
             profile: None,
             hold: None,
+            choice: request.choice().clone(),
+            fork: request.fork.clone(),
         });
     };
     let start = profile_start(node, kind, &id, &name, LAUNCH_TIMEOUT)?;
@@ -431,7 +482,14 @@ pub(crate) fn resolve(node: Option<&dyn NodeLink>, request: &Request) -> Result<
         kind: kind.to_owned(),
         profile: Some((id, start)),
         hold: request.hold.clone(),
+        choice: request.choice().clone(),
+        fork: request.fork.clone(),
     })
+}
+
+/// How Hide starts `kind`, a copy as the agent it copies.
+fn start_of(kind: &str) -> Option<hide_agent_adapter::Launch> {
+    hide_agent_adapter::start_adapter(kind).and_then(|row| row.start)
 }
 
 /// How the profile `id` of `kind`, known as `name`, starts on `node` now
@@ -574,8 +632,16 @@ pub(crate) fn exec_start(
         (Some(program.file), program.leading)
     });
     let ready = ExecStart {
-        label: shown(&attempt.kind, &start.name),
-        env: start.env,
+        label: if attempt.profile.is_default() {
+            agent.to_owned()
+        } else {
+            shown(&attempt.kind, &start.name)
+        },
+        env: start
+            .env
+            .into_iter()
+            .chain(attempt.variables.iter().cloned())
+            .collect(),
         program,
         leading,
     };

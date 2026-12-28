@@ -7,8 +7,11 @@
 //
 // Everything it tells is read from what OpenCode holds now, a few times a second, and never added up from events, so an
 // event that was missed while the server started again is told at the next look.
+//
+// OpenCode takes no model and no effort on its command line, so a start with one is this half's to make: OpenCode shows
+// nothing and sends nothing before each plugin is set up, and by then the conversation stands with what was chosen.
 
-import { Asker, BUDGETS, INSTALL, NAME, RPC, Reports, helperPresent, remember, withBudget } from "./server.js";
+import { Asker, BUDGETS, CHOICE, INSTALL, NAME, RPC, Reports, helperPresent, remember, withBudget } from "./server.js";
 
 // How often the terminal is looked at: a prompt typed right after a letter's line must find the pane's word told.
 const LOOK_EVERY_MS = 100;
@@ -19,6 +22,10 @@ const SAY_BUDGET_MS = 1000;
 // While the server half does not answer, as where it could not load, its word waits twice as long each time, up to this.
 const SAY_AGAIN_MS = 15000;
 const CHILD_LIMIT = 64;
+// How long the start waits for OpenCode's server to make its conversation, and how often it looks for the default model.
+const OPEN_BUDGET_MS = 20000;
+const DEFAULT_EVERY_MS = 50;
+const PROMPT_OPTION = "--prompt=";
 
 /**
  * A terminal in front of one of this Hide's panes: not one a conversation's command started, which carries that
@@ -95,7 +102,83 @@ function subagents(state, api, root, family) {
   return { working: running.length, done: state.children.size - running.length, running };
 }
 
+/** What this terminal was started with, once: none of it is left for a file loaded again or a program. */
+function takeStart() {
+  const start = {};
+  for (const [key, name] of Object.entries(CHOICE)) {
+    if (process.env[name]) start[key] = process.env[name];
+    delete process.env[name];
+  }
+  return Object.keys(start).length ? start : null;
+}
+
+/** The conversation such a start opens, or why there is none: a copy of the one it forks, or a new one. */
+async function makeConversation(api, { model, effort, fork }) {
+  const end = Date.now() + OPEN_BUDGET_MS;
+  if (fork) return answered(api.client.session.fork({ sessionID: fork }), end);
+  const location = { directory: api.location?.directory ?? process.cwd() };
+  let chosen;
+  if (model) {
+    const [providerID, ...id] = model.split("/");
+    if (!providerID || !id.join("/")) throw new Error("OpenCode names a model with its provider first, as provider/model");
+    chosen = { providerID, id: id.join("/") };
+  }
+  // An effort is one of a model's, and a server that just started does not know its default model yet.
+  while (!chosen) {
+    const { data } = (await api.client.model.default({ location })) ?? {};
+    if (data) chosen = { providerID: data.providerID, id: data.id };
+    else if (Date.now() > end) throw new Error("OpenCode has no default model to take the effort");
+    else await new Promise((resolve) => setTimeout(resolve, DEFAULT_EVERY_MS));
+  }
+  return answered(api.client.session.create({ location, model: effort ? { ...chosen, variant: effort } : chosen }), end);
+}
+
+/** The conversation `making` made, by `end`. */
+async function answered(making, end) {
+  const late = new Promise((_, reject) => setTimeout(reject, end - Date.now(), new Error("OpenCode's server did not answer")).unref?.());
+  const made = await Promise.race([making, late]);
+  return made?.data ?? made;
+}
+
+/** Ends the program before it sent anything, its terminal given back first so that the words stand in the pane. */
+function refuse(api, { model, effort, fork }, error) {
+  const asked = [model && `the model ${model}`, effort && `the effort ${effort}`];
+  const what = fork ? "a copy of the conversation to fork" : asked.filter(Boolean).join(" and ");
+  try {
+    api.renderer.destroy();
+  } catch {}
+  process.stderr.write(`hide: OpenCode could not start with ${what}: ${error?.message ?? error}. Nothing was sent.\n`);
+  process.exit(1);
+}
+
 function setup(api) {
+  const start = takeStart();
+  const watch = watchPane(api);
+  if (!start) return watch?.close;
+  return open(api, start, watch).then(() => watch?.close);
+}
+
+/** Opens the conversation this start asked for, and gives it the start line's prompt in the person's words. */
+async function open(api, start, watch) {
+  let made;
+  try {
+    made = await makeConversation(api, start);
+  } catch (error) {
+    return refuse(api, start, error);
+  }
+  api.ui.router.navigate({ type: "session", sessionID: made.id });
+  // The server half hears whose the conversation is before its first prompt.
+  await watch?.show(made.id);
+  const text = process.argv.find((word) => word.startsWith(PROMPT_OPTION))?.slice(PROMPT_OPTION.length);
+  if (!text) return;
+  // Not waited for: OpenCode draws the conversation once this is done, and the prompt waits for Hide.
+  Promise.resolve(api.client.session.prompt({ sessionID: made.id, text })).catch((error) => {
+    api.ui.toast.show({ variant: "error", title: "Hide could not send the first prompt", message: String(error?.message ?? error) });
+  });
+}
+
+/** Tells Hide what this pane shows and does; undefined outside a pane. */
+function watchPane(api) {
   // The terminal's environment is its pane's for as long as it runs.
   const env = { ...process.env };
   if (!managed(env)) return undefined;
@@ -133,7 +216,7 @@ function setup(api) {
     // None while it is being read, and empty where that brought nothing: a prompt waits for what is on its way alone.
     const guidance = state.guidance ?? (reading ? null : "");
     Object.assign(state, { sayAt: Infinity, folder: folderOf(root) });
-    say({ pane, guidance }).then((answer) => {
+    return say({ pane, guidance }).then((answer) => {
       state.unheard = answer === null ? state.unheard + 1 : 0;
       if (answer === null) state.sayAt = Date.now() + Math.min(LOOK_EVERY_MS * 2 ** state.unheard, SAY_AGAIN_MS);
     });
@@ -156,8 +239,9 @@ function setup(api) {
     leave();
     Object.assign(state, { root, pane: null, counted: null, turn: "idle", rest: "idle", ran: 0, ended: null });
     state.children.clear();
+    // First, so that the word says the guidance is on its way and not that there is none.
     void guide();
-    introduce();
+    const introduced = introduce();
     // What was to be told of the conversation before is nobody's now.
     reports.waiting.clear();
     reports.tell("session", { session_id: root, tells_cover: covered(api) !== undefined }, {
@@ -170,6 +254,7 @@ function setup(api) {
         introduce();
       },
     });
+    return introduced;
   };
   const look = () => {
     const route = api.ui.router.current();
@@ -219,12 +304,13 @@ function setup(api) {
   introduce();
   quiet(look)();
   const timer = setInterval(quiet(look), LOOK_EVERY_MS);
-  return () => {
+  const close = () => {
     clearInterval(timer);
     off?.();
     asker.close();
     quiet(leave)();
   };
+  return { show, close };
 }
 
 export default { id: `${NAME}.tui`, setup };

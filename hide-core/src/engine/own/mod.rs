@@ -5880,6 +5880,7 @@ mod tests {
             profile: hide_agent_adapter::ProfileId("p1".to_owned()),
             name: "gw".to_owned(),
             version: 1,
+            variables: Vec::new(),
         }
     }
 
@@ -8357,8 +8358,8 @@ mod tests {
         );
     }
 
-    /// 1.3.0 stops supporting OpenCode: a pane a build before it saved as
-    /// running OpenCode comes back as a plain terminal, named as not
+    /// A pane an earlier build saved as running an agent Hide no longer
+    /// supports (Goose) comes back as a plain terminal, named as not
     /// resumed so the core ends its registration, and the other pane's
     /// agent resumes as before.
     #[test]
@@ -8373,7 +8374,7 @@ mod tests {
             for tab in workspace["tabs"].as_array_mut().unwrap() {
                 for pane in tab["panes"].as_array_mut().unwrap() {
                     if pane["id"] == claude.as_str() {
-                        pane["agent"]["kind"] = "opencode".into();
+                        pane["agent"]["kind"] = "goose".into();
                         renamed += 1;
                     }
                 }
@@ -8391,20 +8392,20 @@ mod tests {
             "{:?}",
             holders.typed(codex)
         );
-        settles("the OpenCode pane is named", || {
+        settles("the Goose pane is named", || {
             !next.session(WAIT).unwrap().not_resumed().is_empty()
         });
         let left = next.session(WAIT).unwrap().not_resumed();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].pane_id, *claude);
-        assert_eq!(left[0].agent, "opencode");
+        assert_eq!(left[0].agent, "goose");
         assert!(
-            left[0].why.contains("no agent definition names opencode"),
+            left[0].why.contains("no agent definition names goose"),
             "{}",
             left[0].why
         );
         assert!(
-            !holders.typed(claude).starts_with("opencode"),
+            !holders.typed(claude).starts_with("goose"),
             "{:?}",
             holders.typed(claude)
         );

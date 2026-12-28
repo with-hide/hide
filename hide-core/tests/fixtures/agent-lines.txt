@@ -571,6 +571,97 @@ hermes reports its session's path: false
 hermes is jsonl: false
 hermes needs a native proof: true
 hermes proof reference: id
+opencode start asks default macos: opencode
+opencode start asks default windows: & opencode
+opencode start-with-prompt asks default macos: opencode '--prompt=-x @y'
+opencode start-with-prompt asks default windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '"--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume asks default macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001
+opencode resume asks default windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork asks default macos: opencode
+opencode fork asks default windows: & opencode
+opencode start asks model macos: opencode
+opencode start asks model windows: & opencode
+opencode start-with-prompt asks model macos: opencode '--prompt=-x @y'
+opencode start-with-prompt asks model windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '"--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume asks model macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001
+opencode resume asks model windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork asks model macos: opencode
+opencode fork asks model windows: & opencode
+opencode start asks effort macos: opencode
+opencode start asks effort windows: & opencode
+opencode start-with-prompt asks effort macos: opencode '--prompt=-x @y'
+opencode start-with-prompt asks effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '"--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume asks effort macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001
+opencode resume asks effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork asks effort macos: opencode
+opencode fork asks effort windows: & opencode
+opencode start asks model+effort macos: opencode
+opencode start asks model+effort windows: & opencode
+opencode start-with-prompt asks model+effort macos: opencode '--prompt=-x @y'
+opencode start-with-prompt asks model+effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '"--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume asks model+effort macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001
+opencode resume asks model+effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork asks model+effort macos: opencode
+opencode fork asks model+effort windows: & opencode
+opencode start full default macos: opencode --auto
+opencode start full default windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start-with-prompt full default macos: opencode --auto '--prompt=-x @y'
+opencode start-with-prompt full default windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto' '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '--auto "--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume full default macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001 --auto
+opencode resume full default windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001 '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001 --auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork full default macos: opencode --auto
+opencode fork full default windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start full model macos: opencode --auto
+opencode start full model windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start-with-prompt full model macos: opencode --auto '--prompt=-x @y'
+opencode start-with-prompt full model windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto' '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '--auto "--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume full model macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001 --auto
+opencode resume full model windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001 '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001 --auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork full model macos: opencode --auto
+opencode fork full model windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start full effort macos: opencode --auto
+opencode start full effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start-with-prompt full effort macos: opencode --auto '--prompt=-x @y'
+opencode start-with-prompt full effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto' '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '--auto "--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume full effort macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001 --auto
+opencode resume full effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001 '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001 --auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork full effort macos: opencode --auto
+opencode fork full effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start full model+effort macos: opencode --auto
+opencode start full model+effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode start-with-prompt full model+effort macos: opencode --auto '--prompt=-x @y'
+opencode start-with-prompt full model+effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto' '--prompt=-x @y'}else{(Start-Process -FilePath opencode -ArgumentList '--auto "--prompt=-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+opencode resume full model+effort macos: opencode --session 3f2b1c00-0000-4000-8000-000000000001 --auto
+opencode resume full model+effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--session' 3f2b1c00-0000-4000-8000-000000000001 '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--session 3f2b1c00-0000-4000-8000-000000000001 --auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode fork full model+effort macos: opencode --auto
+opencode fork full model+effort windows: if((Get-Command opencode -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& opencode '--auto'}else{(Start-Process -FilePath opencode -ArgumentList '--auto' -NoNewWindow -PassThru).WaitForExit()}
+opencode efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+opencode full access options: Options([["--auto"]])
+opencode ["--", "x"] carries a prompt: true
+opencode ["-i", "x"] carries a prompt: false
+opencode ["--prompt-interactive=x"] carries a prompt: false
+opencode closes its pane when sleeping: false
+opencode quit key: Some("ctrl+c")
+opencode quit again: Some("again to exit")
+opencode sleeps without a session: false
+opencode resume reports the session: true
+opencode brief after session: false
+opencode takes one paste, macos and windows: true true
+opencode turn takes brief: false
+opencode prompt hook records: false
+opencode switch: Switch { model: None, effort: None, efforts: [], model_resets_effort: false }
+opencode wire name: "opencode"
+opencode engine kind: opencode
+opencode reads turns: true
+opencode waits while working: false
+opencode reads tool failures: true
+opencode wake devices: false
+opencode background ends: true
+opencode knows background: false
+opencode reports its session's path: false
+opencode is jsonl: false
+opencode needs a native proof: true
+opencode proof reference: id
 cursor wire name: "cursor"
 cursor engine kind: cursor
 cursor reads turns: false
@@ -597,5 +688,7 @@ antigravity typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 antigravity typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 hermes typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 hermes typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+opencode typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+opencode typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 copilot typed prompt, windows=false: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]
 copilot typed prompt, windows=true: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]

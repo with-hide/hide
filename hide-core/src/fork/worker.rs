@@ -240,7 +240,8 @@ fn run_agent_fork_with_registration(
         Some(node),
         &(grants.profile)(
             crate::launch::Request::recorded(&request.agent, request.profile.as_ref())
-                .with_choice(&request.launch),
+                .with_choice(&request.launch)
+                .with_fork(&request.session_id),
         )?,
     )
     .map_err(String::from)?;

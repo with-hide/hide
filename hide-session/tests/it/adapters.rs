@@ -136,6 +136,7 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
         Agent::Omp,
         Agent::Antigravity,
         Agent::Hermes,
+        Agent::OpenCode,
         Agent::Cursor,
     ];
     assert_eq!(readers.len(), expected.len());
@@ -145,8 +146,6 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
     assert_eq!(Agent::from_kind("cursor"), Some(Agent::Cursor));
     assert!(hide_agent_adapter::adapter("cursor").is_none());
     assert!(hide_agent_adapter::start_kind("cursor").is_none());
-    // OpenCode's reader waits outside every listing until Hide can start it.
-    assert_eq!(Agent::from_kind("opencode"), None);
 }
 
 /// 2026-10-03T01:00:00Z, when every fixture's conversation starts.

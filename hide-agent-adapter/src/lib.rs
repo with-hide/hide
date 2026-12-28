@@ -50,7 +50,6 @@ pub enum AgentId {
 impl AgentId {
     pub const fn adapter(self) -> &'static AgentAdapter {
         match self {
-            Self::OpenCode => &declarations::OPENCODE,
             Self::Cursor => &declarations::RETIRED_CURSOR,
             _ => &ADAPTERS[self as usize],
         }
@@ -465,8 +464,12 @@ impl Launch {
         with_session(self.resume, session)
     }
 
-    /// The words that open `session` as a new conversation.
+    /// The words that open `session` as a new conversation; none for a CLI
+    /// whose start says it by a variable ([`Self::start_variables`]).
     pub fn fork_arguments(&self, session: &str) -> Vec<String> {
+        if start_variable(self.fork).is_some() {
+            return Vec::new();
+        }
         with_session(self.fork, session)
     }
 
@@ -587,7 +590,53 @@ impl LaunchChoice {
     }
 }
 
+/// The variable a start hands a value over by, for an agent whose CLI has no
+/// option for it (`[launch] model = ["NAME={}"]`, `fork = ["NAME={session}"]`).
+fn start_variable(words: &'static [&'static str]) -> Option<&'static str> {
+    words
+        .first()
+        .filter(|word| !word.starts_with('-'))
+        .and_then(|word| word.split_once('='))
+        .map(|(name, _)| name)
+}
+
+/// The words of `choice`'s option with `value` in them; none for one handed
+/// over by a variable.
+fn option_words(words: &'static [&'static str], value: &str) -> Vec<String> {
+    if start_variable(words).is_some() {
+        return Vec::new();
+    }
+    words.iter().map(|part| part.replace("{}", value)).collect()
+}
+
 impl Launch {
+    /// What a start hands over as variables of the agent's process alone, for
+    /// a CLI with no option for it: Hide's script in the agent reads them.
+    /// That is the conversation `fork` opens as a new one, which keeps the
+    /// model it has, as one that is opened again does, or for a new
+    /// conversation the `choice`, one [`Self::choice_arguments`] took. `args`
+    /// are the start's own.
+    pub fn start_variables(
+        &self,
+        choice: &LaunchChoice,
+        fork: Option<&str>,
+        args: &[String],
+    ) -> Vec<(String, String)> {
+        if let Some(session) = fork {
+            return start_variable(self.fork)
+                .map(|name| (name.to_owned(), session.to_owned()))
+                .into_iter()
+                .collect();
+        }
+        if args.iter().any(|arg| arg == self.resume_flag()) {
+            return Vec::new();
+        }
+        [(self.model, &choice.model), (self.effort, &choice.effort)]
+            .into_iter()
+            .filter_map(|(words, value)| Some((start_variable(words)?.to_owned(), value.clone()?)))
+            .collect()
+    }
+
     /// The arguments a start or a restart adds for `choice`, in the form the
     /// agent declares; refused with the reason for a model or an effort it
     /// does not take.
@@ -610,7 +659,7 @@ impl Launch {
             if let Some(refusal) = model_refusal(model) {
                 return Err(format!("model `{model}` is refused: {refusal}"));
             }
-            arguments.extend(self.model.iter().map(|part| part.replace("{}", model)));
+            arguments.extend(option_words(self.model, model));
         }
         if let Some(effort) = effort {
             if self.efforts.is_empty() {
@@ -622,7 +671,7 @@ impl Launch {
                     self.efforts.join(", ")
                 ));
             }
-            arguments.extend(self.effort.iter().map(|part| part.replace("{}", effort)));
+            arguments.extend(option_words(self.effort, effort));
         }
         Ok(arguments)
     }
@@ -949,23 +998,6 @@ impl AgentAdapter {
             .unwrap_or_else(|| panic!("{} declares no {path:?} place", self.id))
             .to_path_buf()
     }
-}
-
-/// Every agent that declares what Hide does with it: the ones Hide offers
-/// ([`ADAPTERS`]), and one whose row waits outside that list until Hide can
-/// start it ([`waits`]), OpenCode's today. What an agent already has of Hide's
-/// asks this one, since a script in its folder speaks whether Hide offers the
-/// agent yet or not.
-pub fn declared() -> impl Iterator<Item = &'static AgentAdapter> {
-    ADAPTERS.iter().chain([AgentId::OpenCode.adapter()])
-}
-
-/// Whether the built-in agent `id` is declared and its row waits outside
-/// [`ADAPTERS`]: Hide offers it nowhere, so its definition file is not among
-/// the built-in ones ([`definition::builtins`]) either. No pane is known by it,
-/// and a file of the operator's own with the same id is theirs.
-pub(crate) fn waits(id: &str) -> bool {
-    declared().any(|row| row.id == id) && !ADAPTERS.iter().any(|row| row.id == id)
 }
 
 /// The adapter whose hooks, session reader and behavior an agent of `kind`

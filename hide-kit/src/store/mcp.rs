@@ -348,7 +348,11 @@ impl Applier for McpApplier {
     }
 
     fn retired(&self, place: &Place) -> bool {
-        crate::retired_agents::is_retired(agent_of(place))
+        let agent = agent_of(place);
+        crate::retired_agents::is_retired(agent)
+            || ADAPTERS
+                .iter()
+                .any(|row| row.id == agent && row.declaration().mcp_format().is_none())
     }
 
     fn columns(&self) -> Vec<Column> {

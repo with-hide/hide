@@ -186,6 +186,7 @@ fn the_built_in_definitions_are_herdrs_twenty_two_and_omp() {
             "maki",
             "muse",
             "omp",
+            "opencode",
             "pi",
             "qodercli",
             "qwen",
@@ -213,6 +214,7 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
         (AgentId::Omp, Hooks::Omp),
         (AgentId::Antigravity, Hooks::Agy),
         (AgentId::Hermes, Hooks::Hermes),
+        (AgentId::OpenCode, Hooks::OpenCode),
         (AgentId::Cursor, Hooks::None),
     ];
     assert_eq!(
@@ -265,16 +267,15 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
     }
 }
 
-/// Hide reads OpenCode's sessions and offers the agent nowhere yet, so its own
-/// definition file is not among the built-in ones: one a person wrote for it is
-/// the whole of what Hide knows of the program, as before.
+/// A person who kept OpenCode by a file of their own while Hide had no row for
+/// it has a file for a built-in agent now: Hide's own is the agent, and theirs
+/// is refused in words that say what it may still change.
 #[test]
-fn a_persons_own_opencode_file_is_read_as_the_agent_it_describes() {
+fn a_persons_own_opencode_file_gives_way_to_the_agent_hide_has() {
     let catalog = Catalog::read(vec![text(
         "opencode.toml",
         "schema = 1\nid = \"opencode\"\nname = \"My OpenCode\"\nexecutables = [\"opencode\"]\nhooks = \"none\"\n",
     )]);
-    assert!(catalog.rejected.is_empty(), "{:?}", catalog.rejected);
     let own: Vec<_> = catalog
         .definitions
         .iter()
@@ -283,8 +284,17 @@ fn a_persons_own_opencode_file_is_read_as_the_agent_it_describes() {
     let [own] = own.as_slice() else {
         panic!("one definition of it, not {}", own.len())
     };
-    assert_eq!(own.name, "My OpenCode");
-    assert_eq!(own.source, Source::User("opencode.toml".into()));
+    assert_eq!(
+        (own.name.as_str(), &own.source),
+        ("OpenCode", &Source::Builtin)
+    );
+    let [refused] = catalog.rejected.as_slice() else {
+        panic!("{:?}", catalog.rejected)
+    };
+    assert!(
+        refused.reason.contains("may change [screen] only"),
+        "{refused:?}"
+    );
 }
 
 #[test]

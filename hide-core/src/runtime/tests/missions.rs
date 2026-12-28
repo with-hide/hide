@@ -4935,7 +4935,7 @@ fn the_open_missions_published_events_share_the_cores_list() {
     );
 }
 
-/// 1.3.0 stops supporting OpenCode: a mission saved while OpenCode ran its
+/// A mission saved while an agent Hide no longer supports (Goose) ran its
 /// Conductor and a node's worker reads back whole, its Conductor taking no
 /// banner answer as any agent the doorbell does not ring, and its node's
 /// worker kept as written for the Conductor to replan.
@@ -4952,8 +4952,8 @@ fn a_mission_saved_with_an_agent_hide_no_longer_supports_reads_back() {
     .unwrap();
     let encoded = crate::missions::encode_mission(&guard.missions.book.missions[0]).unwrap();
     let mut written: Value = serde_json::from_slice(&encoded).unwrap();
-    written["missions"][0]["conductor"]["actor"]["kind"] = json!("opencode");
-    written["missions"][0]["nodes"][0]["worker"]["agent"] = json!("opencode");
+    written["missions"][0]["conductor"]["actor"]["kind"] = json!("goose");
+    written["missions"][0]["nodes"][0]["worker"]["agent"] = json!("goose");
     let saved = fixture._root.path().join("saved");
     std::fs::create_dir(&saved).unwrap();
     std::fs::write(
@@ -4969,10 +4969,10 @@ fn a_mission_saved_with_an_agent_hide_no_longer_supports_reads_back() {
     ));
     guard.install_mission_store(store, restored);
     let mission = &guard.missions.book.missions[0];
-    assert_eq!(mission.conductor.actor.kind, "opencode");
+    assert_eq!(mission.conductor.actor.kind, "goose");
     assert_eq!(
         mission.blueprint.nodes[0].worker.as_ref().unwrap().agent,
-        "opencode"
+        "goose"
     );
     guard.refresh_missions();
     assert!(!guard.snapshot.missions.items[0].conductor.takes_answers);

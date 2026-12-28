@@ -11,7 +11,7 @@
 //!   only from one the kernel shows in that pane, under the program in front
 //!   of its terminal, and only while that program is the agent's: the
 //!   arguments the system started it with name one of the definition's
-//!   programs or the module they run. Hide keeps the word in a record of its
+//!   programs, a copy's of it (`based_on`), or the module they run. Hide keeps the word in a record of its
 //!   own with that program's pid and start ([`hide_kit::panes::Shown`]);
 //! - a caller under the shared process names a conversation, and speaks for
 //!   the pane whose record names it, for as long as the program that was in
@@ -45,8 +45,8 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hide_agent_adapter::definition::{Definition, Shared, builtin, builtins, run_as};
-use hide_agent_adapter::{AccountPath, declared};
+use hide_agent_adapter::definition::{Definition, Shared, builtin, run_as};
+use hide_agent_adapter::{ADAPTERS, AccountPath};
 use hide_agent_hooks::hook_request::PANE_OPENING;
 use hide_kit::panes::{RunningPane, Shown};
 use hide_platform::{process, program};
@@ -121,12 +121,12 @@ pub fn place<T>(
     let Some(conversation) = conversation.filter(|named| !named.is_empty()) else {
         return named;
     };
-    let accounts = crate::profiles::session_accounts(node.state, node.home);
+    let (accounts, agents) = crate::profiles::machine(node.state, node.home);
     let shell = named.as_ref().ok().and_then(shell);
-    match judge(&accounts, peer, shell, conversation, node.panes) {
+    match judge(&accounts, &agents, peer, shell, conversation, node.panes) {
         Caller::Outside => {
             if let (Ok(pane), Some(shell)) = (&named, shell)
-                && let Some(shown) = said_to_show(peer, shell, conversation)
+                && let Some(shown) = said_to_show(&agents, peer, shell, conversation)
                 && let Err(error) = (node.note)(pane, &shown)
             {
                 hide_platform::diagnostic!(serde_json::json!({
@@ -148,17 +148,16 @@ pub fn place<T>(
 /// The word of `peer`, which runs under `shell`, that the pane shows
 /// `conversation`: only from the program in front of the pane or from one
 /// under it, and only of an agent whose conversations run elsewhere.
-fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
+fn said_to_show(agents: &[Definition], peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
     let (peer, shell) = (u32::try_from(peer).ok()?, u32::try_from(shell).ok()?);
     if conversation.len() > SESSION_BYTES {
         return None;
     }
     let front = process::front_of(shell).ok()?;
     let started = process::start_time(front).ok()?;
-    let of_such_an_agent = declared().any(|row| {
+    let of_such_an_agent = ADAPTERS.iter().any(|row| {
         row.definition.shared.as_ref().is_some_and(|shared| {
-            builtin(row.id)
-                .is_some_and(|agent| runs(builtins(), agent, shared, front) == Some(true))
+            builtin(row.id).is_some_and(|agent| runs(agents, agent, shared, front) == Some(true))
         })
     });
     if !of_such_an_agent || !process::descends_from(peer, front) {
@@ -177,19 +176,24 @@ fn said_to_show(peer: i32, shell: i32, conversation: &str) -> Option<Shown> {
 /// Whether an agent runs `peer` from its shared process, whatever `peer`
 /// says of itself: a program of an agent's, though it runs in no pane.
 pub fn serves(state: Option<&Path>, home: &Path, peer: i32) -> bool {
-    let accounts = crate::profiles::session_accounts(state, home);
-    u32::try_from(peer).is_ok_and(|peer| served(&accounts, peer).is_some())
+    let (accounts, agents) = crate::profiles::machine(state, home);
+    u32::try_from(peer).is_ok_and(|peer| served(&accounts, &agents, peer).is_some())
 }
 
 /// The shared process `peer` descends from, with the account it serves.
-fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
+fn served<'a>(
+    accounts: &hide_session::Accounts,
+    agents: &'a [Definition],
+    peer: u32,
+) -> Option<Served<'a>> {
     accounts.resolved().find_map(|(agent, account)| {
         let row = agent.adapter();
         let shared = row.definition.shared.as_ref()?;
         let agent = builtin(row.id)?;
         let file = account.path(AccountPath::Process)?;
-        let process = serving(builtins(), agent, shared, file)?;
+        let process = serving(agents, agent, shared, file)?;
         process::descends_from(peer, process).then_some(Served {
+            agents,
             agent,
             shared,
             process,
@@ -198,7 +202,9 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
 }
 
 /// An account's shared process and the agent it runs.
-struct Served {
+struct Served<'a> {
+    /// Every agent this machine knows a program as.
+    agents: &'a [Definition],
     agent: &'static Definition,
     shared: &'static Shared,
     process: u32,
@@ -206,6 +212,7 @@ struct Served {
 
 fn judge(
     accounts: &hide_session::Accounts,
+    agents: &[Definition],
     peer: i32,
     shell: Option<i32>,
     conversation: &str,
@@ -214,7 +221,7 @@ fn judge(
     let Ok(peer) = u32::try_from(peer) else {
         return Caller::Outside;
     };
-    let Some(served) = served(accounts, peer) else {
+    let Some(served) = served(accounts, agents, peer) else {
         return Caller::Outside;
     };
     let shell = shell.and_then(|shell| u32::try_from(shell).ok());
@@ -315,15 +322,15 @@ fn started_by(pid: u32, written: SystemTime) -> Option<bool> {
 }
 
 /// Whether the process `pid` is a program of `agent`'s by the arguments the
-/// system started it with: known by one of its names, or a runtime known as
-/// none of `agents` that runs its module.
+/// system started it with: known by one of its names or of a copy of it
+/// (`based_on`), or a runtime known as none of `agents` that runs its module.
 fn runs(agents: &[Definition], agent: &Definition, shared: &Shared, pid: u32) -> Option<bool> {
     let system_name = process::name_of(pid).ok()?;
     let argv = process::argv_of(pid).unwrap_or_default();
     let name = program::name(&system_name, &argv);
     let package = program::package(&system_name, &argv);
     Some(match run_as(agents, &name, package.as_deref()) {
-        Some(known) => known.id == agent.id,
+        Some(known) => known.runtime_id() == agent.id,
         None => shared
             .module
             .as_ref()
@@ -333,7 +340,7 @@ fn runs(agents: &[Definition], agent: &Definition, shared: &Shared, pid: u32) ->
 
 /// Whether the program in front of `pane` is a client of the agent's that
 /// started within [`OPENING`] and has said nothing of what the pane shows.
-fn opening(served: &Served, pane: &RunningPane) -> Option<bool> {
+fn opening(served: &Served<'_>, pane: &RunningPane) -> Option<bool> {
     let front = process::front_of(pane.shell).ok()?;
     let started = process::start_time(front).ok()?;
     let said = |shown: &Shown| (shown.pid, shown.started) == (front, started);
@@ -343,13 +350,17 @@ fn opening(served: &Served, pane: &RunningPane) -> Option<bool> {
     let since = SystemTime::now().duration_since(process::started_at(front).ok()?);
     Some(
         since.is_ok_and(|since| since < OPENING)
-            && runs(builtins(), served.agent, served.shared, front)?,
+            && runs(served.agents, served.agent, served.shared, front)?,
     )
 }
 
 /// When `pane` came to show `conversation`, while it still does; otherwise
 /// why not, as the log names it.
-fn shown_at(served: &Served, pane: &RunningPane, conversation: &str) -> Result<u64, &'static str> {
+fn shown_at(
+    served: &Served<'_>,
+    pane: &RunningPane,
+    conversation: &str,
+) -> Result<u64, &'static str> {
     let shown = pane.shown.as_ref().ok_or("nothing_said")?;
     if shown.session != conversation {
         return Err("another_conversation");
@@ -359,7 +370,7 @@ fn shown_at(served: &Served, pane: &RunningPane, conversation: &str) -> Result<u
     if (front, started) != (shown.pid, shown.started) {
         return Err("another_program_since");
     }
-    if !runs(builtins(), served.agent, served.shared, front).ok_or("unreadable_program")? {
+    if !runs(served.agents, served.agent, served.shared, front).ok_or("unreadable_program")? {
         return Err("another_agent");
     }
     Ok(shown.at_unix_ms)

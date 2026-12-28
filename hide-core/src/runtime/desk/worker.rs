@@ -853,9 +853,11 @@ mod tests {
         AdapterId::all()
             .filter_map(|adapter| {
                 // Every built-in agent but Echo, by its kind.
-                let name = ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
-                    .into_iter()
-                    .find(|name| *name == adapter.as_str())?;
+                let name = [
+                    "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "opencode",
+                ]
+                .into_iter()
+                .find(|name| *name == adapter.as_str())?;
                 Some((
                     name,
                     look(
@@ -886,6 +888,7 @@ mod tests {
                 // An agent a definition file adds runs its own program:
                 // nothing is fetched for it.
                 ("hermes", (DeskAgentState::Ready, None)),
+                ("opencode", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.

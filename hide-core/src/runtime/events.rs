@@ -4053,6 +4053,26 @@ impl Runtime {
                     );
                     return true;
                 }
+                // Hide's own script in the agent makes the fork for a CLI
+                // that has no option for one.
+                let machine = crate::address::pane_device(&pane_id).unwrap_or(self.node.as_str());
+                if let Err(refusal) = self.start_choice_hook(
+                    machine,
+                    &agent_kind,
+                    profile.as_ref().map(|profile| profile.id.0.as_str()),
+                    &launch,
+                    Some(&session_id),
+                ) {
+                    self.set_error(
+                        "pane.fork_hook_not_ready",
+                        format!(
+                            "Pane {pane_id} is not forked: Hide's plugin in the agent makes the fork, and it is not in place ({})",
+                            refusal.code()
+                        ),
+                        false,
+                    );
+                    return true;
+                }
                 self.fork_sequence += 1;
                 let name = fork_name(
                     &pane_id,

@@ -327,7 +327,7 @@ mod tests {
             br#"{"toolName":"Bash","toolInput":{"command":"ls"}}"#,
             br#"{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}"#,
         ];
-        for row in hide_agent_adapter::declared() {
+        for row in hide_agent_adapter::ADAPTERS {
             let Some(dialect) = row.guard else { continue };
             assert_eq!(
                 sent.iter()

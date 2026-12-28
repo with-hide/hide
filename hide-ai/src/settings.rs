@@ -729,9 +729,9 @@ mod tests {
         std::fs::remove_dir_all(home).expect("the temporary home is removable");
     }
 
-    /// B38/D-15: a retired Gemini or OpenCode (1.3.0) choice uses the same
-    /// policy as any unknown provider, without silently enabling requests on
-    /// the internal default.
+    /// B38/D-15: a choice of Gemini, retired, or OpenCode, which answers no
+    /// single question since 1.3.0, uses the same policy as any unknown
+    /// provider, without silently enabling requests on the internal default.
     #[test]
     fn retired_choices_cannot_run_or_fall_back_and_keep_their_model_data() {
         for retired in ["gemini-cli", "gemini", "opencode"] {

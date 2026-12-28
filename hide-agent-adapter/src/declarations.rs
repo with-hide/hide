@@ -27,6 +27,20 @@ const HERMES_NO_LIMITS: Support<LimitSource> = absent(
     "The agent exposes its own subscription limits.",
 );
 
+/// OpenCode 2 answers one question with `opencode run`, which runs in the
+/// account's own server.
+const OPENCODE_NO_READ_ONLY_RUN: CapabilityAbsence = CapabilityAbsence {
+    reason: "OpenCode answers one question (`opencode run`) in the server every conversation of the account shares, with the account's own tools, plugins and agents, and keeps the question as a conversation of the person's; no option gives it no tools and keeps nothing.",
+    evidence: "docs/ai-providers/providers.md#providers",
+    would_change: "An OpenCode option that answers one question with no tool, no plugin and no conversation kept, proven on every system as the other providers' is.",
+};
+
+const OPENCODE_NO_LIMITS: Support<LimitSource> = absent(
+    AbsenceKind::NoSuchData,
+    "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+    "The agent exposes its own subscription limits.",
+);
+
 /// Hermes keeps the effort of a subagent's run and none of the session's own.
 const HERMES_NO_EFFORT: CapabilityAbsence = CapabilityAbsence {
     reason: "Hermes writes the effort a session runs at into no record of it; only a subagent's row names one.",
@@ -1091,14 +1105,121 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         updates: HERMES_UPDATES,
         logo_id: "hermes",
     },
+    AgentAdapter {
+        key: AgentId::OpenCode,
+        fake_home: journey::FakeHome::Proven {
+            key_env: "JOURNEY_FAKE_KEY",
+            auto_update: journey::AutoUpdate::Config {
+                path: ".config/opencode/opencode.json",
+                windows_path: None,
+                key: "autoupdate",
+                value: "false",
+            },
+            evidence: "https://opencode.ai/v2/docs/config/",
+        },
+        id: defs::OPENCODE.id,
+        definition: &defs::OPENCODE,
+        label: defs::OPENCODE.name,
+        picker_label: "OpenCode",
+        sidebar_label: None,
+        aliases: defs::OPENCODE.aliases,
+        executables: defs::OPENCODE.executables,
+        minimum: Some(MinimumVersion {
+            version: "2.1.0",
+            evidence: "docs/adr/0076-opencode-2-alone.md",
+        }),
+        skill_location: SkillLocation::Shared,
+        // Read of 2.6.7 on 2026-12-28, in its own request to the model.
+        skill_also_reads: &[SkillLocation::Claude],
+        hook: HookInstall::Plugin(PluginDialect::OpenCode),
+        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
+        engine_kind: "opencode",
+        ai: Support::Unsupported(OPENCODE_NO_READ_ONLY_RUN),
+        default_on: false,
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::OpenCode,
+            context: true,
+        }),
+        guard: Some(HookDialect::OpenCode),
+        subagent_counts: Some(HookDialect::OpenCode),
+        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
+        // Rung at rest, once the screen read right before the bell shows its
+        // empty prompt and the plugin's terminal half said that nothing
+        // stands over it: sixteen windows leave that prompt on show under
+        // them, in no colour of the terminal's own
+        // (`docs/agent-hooks/opencode.md`, What covers the prompt).
+        bell: Some(Bell {
+            covered_unseen: true,
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &['┃'],
+        }),
+        scenes: scene_declarations::OPENCODE,
+        turn_end_letters: None,
+        tool_letters: Some(HookDialect::OpenCode),
+        session: Some(SessionFormat::OpenCode),
+        conversation: Some(SessionFormat::OpenCode),
+        titles: Support::Supported(SessionFormat::OpenCode),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::OpenCode,
+            absent: &[],
+        }),
+        composer: Support::Supported(Composer {
+            // The last line inside the bar is the agent and the model, never
+            // input; it says `Shell` alone while Enter runs a command.
+            region: Region::Bar {
+                side: '┃',
+                close: '╹',
+                elsewhere: "Shell",
+            },
+            marker: &[],
+            under: None,
+            // Its hint, on the start screen alone, in a colour of the theme.
+            empty: &[Placeholder {
+                text: "Ask anything…",
+                style: Style::Any,
+                cut: false,
+                suggests: false,
+            }],
+            // (`tests/fixtures/composer/opencode-2.6.7-3-pasted.ansi`)
+            pasted: Some(PasteMark {
+                words: "[Pasted ~{count} lines]",
+                count: LineCount::Lines,
+            }),
+            unmarked_suggestion: false,
+            // Its pickers do leave the empty prompt on show; the plugin says
+            // that the agent waits meanwhile, and no composer is read then.
+            pickers_measured: true,
+        }),
+        // OpenCode 2.1.0 and 2.6.7 hold `--prompt=<prompt>` until their models
+        // are there and send it as typed (measured 2026-12-28); one typed
+        // after the start is lost under the notice of a new version.
+        input: &[
+            InputRung::AgentApi(AgentApi::LaunchPrompt),
+            InputRung::Typed,
+        ],
+        start: Some(defs::OPENCODE.launch()),
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: OPENCODE_NO_LIMITS,
+                weekly: OPENCODE_NO_LIMITS,
+                scoped: OPENCODE_NO_LIMITS,
+                monthly: OPENCODE_NO_LIMITS,
+            },
+            tokens: Support::Supported(TokenSource::OpenCodeMessages),
+            cost: Support::Supported(CostBasis::Recorded),
+            models: Support::Supported(ModelFrom::UsageRecord),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://opencode.ai/v2/docs/skills/",
+        install_url: "https://opencode.ai/v2/docs/",
+        updates: OPENCODE_UPDATES,
+        logo_id: "opencode",
+    },
 ];
-
-/// What Hide does not do with OpenCode yet: it starts none.
-const OPENCODE_NOT_STARTED: CapabilityAbsence = CapabilityAbsence {
-    reason: "Hide reads OpenCode's conversations and starts none yet.",
-    evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
-    would_change: "OpenCode's start and scenes are built and proven on the real agent.",
-};
 
 /// "OpenCode 1 now offers the upgrade to OpenCode 2.0"; its option is in
 /// `opencode upgrade --help` (1.19.6): "upgrade to OpenCode 2 and remove
@@ -1155,84 +1276,6 @@ const OPENCODE_UPDATES: &[UpdateRoute] = &[
         source: "https://formulae.brew.sh/formula/opencode https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
     },
 ];
-
-/// OpenCode 2, whose conversations Hide reads and which it does not start yet.
-/// The row stays out of `ADAPTERS`, so no listing, picker or setting names it
-/// and its definition file is not among the built-in ones until Hide can start
-/// it; the change that gives it its start moves it there, in the place its
-/// `AgentId` has.
-pub(super) const OPENCODE: AgentAdapter = {
-    const NO_LIMITS: Support<LimitSource> = absent(
-        AbsenceKind::NoSuchData,
-        "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
-        "The agent exposes its own subscription limits.",
-    );
-    AgentAdapter {
-        key: AgentId::OpenCode,
-        fake_home: journey::FakeHome::Exception {
-            auto_update: None,
-            reason: "The agent journey does not run OpenCode yet.",
-        },
-        id: defs::OPENCODE.id,
-        definition: &defs::OPENCODE,
-        label: defs::OPENCODE.name,
-        picker_label: "OpenCode",
-        sidebar_label: Some("OpenCode"),
-        aliases: defs::OPENCODE.aliases,
-        executables: defs::OPENCODE.executables,
-        minimum: Some(MinimumVersion {
-            version: "2.1.0",
-            evidence: "docs/adr/0076-opencode-2-alone.md",
-        }),
-        skill_location: SkillLocation::Shared,
-        skill_also_reads: &[],
-        hook: HookInstall::Plugin(PluginDialect::OpenCode),
-        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
-        engine_kind: "opencode",
-        ai: Support::Unsupported(OPENCODE_NOT_STARTED),
-        default_on: false,
-        prompt_hook: Some(PromptHook {
-            dialect: HookDialect::OpenCode,
-            context: true,
-        }),
-        guard: Some(HookDialect::OpenCode),
-        subagent_counts: Some(HookDialect::OpenCode),
-        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
-        bell: None,
-        scenes: no_scenes(OPENCODE_NOT_STARTED),
-        turn_end_letters: None,
-        tool_letters: Some(HookDialect::OpenCode),
-        session: Some(SessionFormat::OpenCode),
-        conversation: Some(SessionFormat::OpenCode),
-        titles: Support::Supported(SessionFormat::OpenCode),
-        thread: Support::Supported(ThreadReading {
-            format: SessionFormat::OpenCode,
-            absent: &[],
-        }),
-        composer: Support::Unsupported(OPENCODE_NOT_STARTED),
-        input: TYPED_ONLY,
-        start: None,
-        usage: UsageDeclaration {
-            limits: LimitDeclaration {
-                five_hour: NO_LIMITS,
-                weekly: NO_LIMITS,
-                scoped: NO_LIMITS,
-                monthly: NO_LIMITS,
-            },
-            tokens: Support::Supported(TokenSource::OpenCodeMessages),
-            cost: Support::Supported(CostBasis::Recorded),
-            models: Support::Supported(ModelFrom::UsageRecord),
-            attribution: Attribution {
-                session: Support::Supported(AttributionFrom::UsageRecord),
-                project: Support::Supported(AttributionFrom::UsageRecord),
-            },
-        },
-        doc_url: "https://opencode.ai/v2/docs/skills/",
-        install_url: "https://opencode.ai/v2/docs/",
-        updates: OPENCODE_UPDATES,
-        logo_id: "opencode",
-    }
-};
 
 /// Historical descriptor retained for stored Cursor conversations and retirement only.
 /// Active support and installation always iterate `ADAPTERS`.

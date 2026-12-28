@@ -3521,23 +3521,20 @@ mod tests {
             ..Stored::default()
         };
         let mut value: serde_json::Value = serde_json::from_slice(&encode(&book).unwrap()).unwrap();
-        value["automations"][1]["bot"]["agent"]["agent"] = "opencode".into();
+        value["automations"][1]["bot"]["agent"]["agent"] = "goose".into();
 
         let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the book reads");
         assert_eq!(read.automations[0], kept);
-        let opencode = hide_desk::AdapterId::named("opencode").expect("a well-formed kind");
-        assert!(!opencode.listed());
+        let goose = hide_desk::AdapterId::named("goose").expect("a well-formed kind");
+        assert!(!goose.listed());
         let Runner::Bot(run) = &read.automations[1].runner else {
             panic!("the bot automation stays one");
         };
-        assert_eq!(
-            run.agent.as_ref().and_then(|pick| pick.agent),
-            Some(opencode)
-        );
+        assert_eq!(run.agent.as_ref().and_then(|pick| pick.agent), Some(goose));
         let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
         assert_eq!(
             written["automations"][1]["bot"]["agent"],
-            serde_json::json!({"agent": "opencode", "model": "m", "effort": null})
+            serde_json::json!({"agent": "goose", "model": "m", "effort": null})
         );
     }
 

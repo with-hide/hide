@@ -710,10 +710,8 @@ fn route(key: AgentId) -> Option<Route> {
         AgentId::Grok => native(&["agent", "--no-leader", "stdio"]),
         // Retired: Hide starts no Cursor.
         AgentId::Cursor => return None,
-        // Its definition file's `[acp]` adds it ([`added_of`]).
-        AgentId::Hermes => return None,
-        // Read and not started yet, by a bot either.
-        AgentId::OpenCode => return None,
+        // Their definition files' `[acp]` adds them ([`added_of`]).
+        AgentId::Hermes | AgentId::OpenCode => return None,
     })
 }
 
@@ -1039,7 +1037,7 @@ pub(crate) mod tests {
         let own = own_added();
         // The built-in files' until a read, whatever the process holds.
         let before: Vec<AdapterId> = AdapterId::all().collect();
-        assert_eq!(before.last().map(|agent| agent.as_str()), Some("hermes"));
+        assert_eq!(before.last().map(|agent| agent.as_str()), Some("opencode"));
         let moved = replace_added(&read.definitions);
         assert_eq!((moved.started, moved.words), (vec![probe], true));
         assert_eq!(probe.label(), "Probe");
@@ -1080,7 +1078,7 @@ pub(crate) mod tests {
     /// wherever it is read, and is no agent to pick or start.
     #[test]
     fn a_kind_desk_does_not_speak_with_reads_and_writes_back_as_written_and_starts_nothing() {
-        for unknown in ["cursor", "opencode", "an-agent-from-later"] {
+        for unknown in ["cursor", "goose", "an-agent-from-later"] {
             let read: AdapterId = serde_json::from_value(json!(unknown)).unwrap();
             assert_eq!(serde_json::to_value(read).unwrap(), json!(unknown));
             assert_eq!(read.as_str(), unknown);
@@ -1128,7 +1126,7 @@ pub(crate) mod tests {
         assert_eq!(
             names,
             [
-                "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "echo"
+                "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "opencode", "echo"
             ]
         );
         assert_eq!(hermes.label(), "Hermes");

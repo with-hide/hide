@@ -699,7 +699,9 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
 /// not offer yet among them.
 #[cfg(test)]
 pub(crate) fn guarded_rows() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
-    hide_agent_adapter::declared().filter(|row| row.guard.is_some())
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .filter(|row| row.guard.is_some())
 }
 
 /// A write of the file `path` as each runtime's plainest file tool sends it,

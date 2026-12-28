@@ -432,3 +432,65 @@ pub(super) const HERMES: SceneDeclaration = SceneDeclaration {
         "A line above the prompt, which rests and reads empty (read in the source of 1.1.1). The journey turns the check off, which needs the network.",
     ),
 };
+
+pub(super) const OPENCODE: SceneDeclaration = SceneDeclaration {
+    rest: has(
+        REST,
+        "The prompt reads empty, also after a key typed and erased, and the line goes in as one prompt whose hidden message brings the letter.",
+    ),
+    rest_draft: has(
+        DRAFT,
+        "Held: the composer reads `not_empty`. A draft of blanks alone reads empty and the plugin says it.",
+    ),
+    working: has(
+        WORKING,
+        "Held for the next tool result, or the rest; the composer is not read.",
+    ),
+    interrupted: has(
+        // The second Esc within a moment stops the turn (`[interrupt]`).
+        Door::Keys {
+            from: Stage::Working,
+            open: &[Key::Esc, Key::Esc],
+            close: &[Key::ClearComposer],
+        },
+        "Stopped before the answer began, the prompt holds the words that were sent and reads `not_empty`; stopped later it reads empty, and the line goes in as one prompt.",
+    ),
+    // The journey checks it on every system: OpenCode leaves its empty prompt
+    // on show under every picker, darker and in no colour of its own, so only
+    // the plugin's word holds the bell.
+    session_picker: has_checked(
+        command!("/sessions"),
+        "Held: the empty prompt stays on show under the picker, and the plugin says that the agent waits, as under the command palette, the timeline, the settings, the themes, the diff and the terminal panel.",
+    ),
+    model_picker: has(
+        command!("/models"),
+        "Held: the empty prompt stays on show under the picker, and the plugin says that the agent waits.",
+    ),
+    popup: has(
+        popup!("/"),
+        "Held: the `/` and `@` lists open on a typed character, which reads `not_empty`.",
+    ),
+    tool_approval: has(
+        SHELL,
+        "Held: the plugin and the screen say it waits, and the approval stands in the prompt's place. OpenCode asks only where the account's `permissions` say so.",
+    ),
+    question: has(
+        ASK,
+        "Held: the plugin, the session and the screen say it waits, and the question stands in the prompt's place.",
+    ),
+    plan_approval: lacks(
+        "The Plan agent of OpenCode 2 writes its plan as an answer and asks nothing.",
+        "hide-agent-adapter/tests/fixtures/composer/scenes/opencode-2.6.7.json",
+        "An OpenCode version that asks for a plan's approval.",
+    ),
+    trust_dialog: NO_FOLDER_TRUST,
+    hooks_review: NO_HOOK_REVIEW,
+    first_run: has(
+        EMPTY_ACCOUNT,
+        "Held: with no provider the list to connect one stands over the prompt, which keeps the first words unsent, and the plugin says that the agent waits.",
+    ),
+    update_notice: has(
+        UPDATE_CHECK,
+        "Held: the notice of what a new version brought opens by itself over the empty prompt at a start with no first prompt, and the plugin says that the agent waits. That a newer version exists is a line on the start screen. The journey turns the check off, which needs the network.",
+    ),
+};

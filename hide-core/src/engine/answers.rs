@@ -342,6 +342,7 @@ mod tests {
         ("gemini", &[]),
         ("grok", &[]),
         ("hermes", &[]),
+        ("opencode", &[]),
         ("kilo", &[]),
         ("kimi", &[]),
         ("kiro", &[]),

@@ -323,6 +323,45 @@ impl Runtime {
         }
     }
 
+    /// Whether a start of `kind` with `choice`, or as a fork of the
+    /// conversation `fork`, has what reads them: for an agent where that is
+    /// Hide's own script's to do
+    /// (`hide_agent_adapter::Launch::start_variables`), a start on a machine
+    /// without the script would run on another model than the one asked for,
+    /// or open an empty conversation, and say nothing. Any other start needs
+    /// nothing more here.
+    pub(crate) fn start_choice_hook(
+        &self,
+        machine: &str,
+        kind: &str,
+        profile: Option<&str>,
+        choice: &hide_agent_adapter::LaunchChoice,
+        fork: Option<&str>,
+    ) -> Result<(), HookRefusal> {
+        let by_script = hide_agent_adapter::start_adapter(kind)
+            .and_then(|row| row.start)
+            .is_some_and(|start| !start.start_variables(choice, fork, &[]).is_empty());
+        if !by_script {
+            return Ok(());
+        }
+        let never_installed = (machine != self.node.as_str()
+            && self.device_kit_declined(machine).is_some())
+            || self.kit_states.get(machine).is_some_and(|kit| {
+                matches!(
+                    kit.unavailable,
+                    Some(
+                        KitUnavailable::NoConsent
+                            | KitUnavailable::ConsentOutdated
+                            | KitUnavailable::UnsupportedPlatform
+                    )
+                )
+            });
+        if never_installed {
+            return Err(HookRefusal::Missing);
+        }
+        self.start_hook(machine, kind, profile).after_pass()
+    }
+
     pub(crate) fn start_hook_proof(
         &self,
         machine: &str,
@@ -626,6 +665,51 @@ mod tests {
             StartHook::Ready
         );
     }
+    /// OpenCode's model is Hide's plugin's to choose and its fork the
+    /// plugin's to make, so a start with either is refused where the plugin
+    /// is not, on a machine whose kit never ran too; one with none, and an
+    /// agent that takes it as an option, start as ever.
+    #[test]
+    fn a_choice_only_hides_plugin_can_make_needs_the_plugin_in_place() {
+        let mut runtime = crate::runtime::tests::runtime();
+        let machine = runtime.node.as_str().to_owned();
+        let model = hide_agent_adapter::LaunchChoice {
+            model: Some("router/m-1".into()),
+            effort: None,
+        };
+        let none = hide_agent_adapter::LaunchChoice::default();
+        let mut report = |state, why, unavailable| {
+            let mut kit = kit(state, why, true);
+            kit.agents[0].id = "opencode".into();
+            kit.unavailable = unavailable;
+            runtime.kit_states.insert(machine.clone(), kit);
+            [
+                runtime.start_choice_hook(&machine, "opencode", None, &model, None),
+                runtime.start_choice_hook(&machine, "opencode", None, &none, None),
+                runtime.start_choice_hook(&machine, "opencode", None, &none, Some("ses_1")),
+                runtime.start_choice_hook(&machine, "claude", None, &model, Some("s-1")),
+            ]
+        };
+        let refused = |refusal| [Err(refusal), Ok(()), Err(refusal), Ok(())];
+        assert_eq!(report(ComponentState::Installed, None, None), [Ok(()); 4]);
+        assert_eq!(
+            report(ComponentState::NotInstalled, None, None),
+            refused(HookRefusal::Missing)
+        );
+        assert_eq!(
+            report(ComponentState::Off, None, None),
+            refused(HookRefusal::Off)
+        );
+        assert_eq!(
+            report(
+                ComponentState::Installed,
+                None,
+                Some(KitUnavailable::NoConsent)
+            ),
+            refused(HookRefusal::Missing)
+        );
+    }
+
     #[test]
     fn a_selected_account_starts_even_when_the_default_account_is_not_set_up() {
         let mut report = kit(ComponentState::Absent, Some(PartCause::AgentAbsent), true);

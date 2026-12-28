@@ -9847,9 +9847,10 @@ mod tests {
                 ("omp", "omp", None),
                 // Hide AI reading it signed out is not its refusal.
                 ("agy", "Antigravity", None),
-                // One a built-in definition file adds, its program in
+                // Those a built-in definition file adds, their programs in
                 // place: after the catalog's.
                 ("hermes", "Hermes", None),
+                ("opencode", "OpenCode", None),
             ]
         );
         // An adapter in place is not a sign-in: Pi is ready.

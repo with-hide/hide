@@ -758,11 +758,11 @@ mod tests {
                 .is_none()
             );
         }
-        // A tab closed while OpenCode ran in it, before 1.3.0 stopped
+        // A tab closed while Goose ran in it, before Hide stopped
         // supporting it, names a program Hide no longer starts.
         assert!(
             resume_arguments(&ClosedAgent {
-                kind: "opencode".into(),
+                kind: "goose".into(),
                 session_id: Some("ses_native".into()),
                 ..Default::default()
             })
