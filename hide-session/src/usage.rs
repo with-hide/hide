@@ -238,15 +238,19 @@ impl Calls {
     }
 }
 
-/// Where `agent`'s usage is read from, and its folders.
-fn counted(accounts: &Accounts, agent: Agent) -> Result<(&'static Counted, Vec<PathBuf>), Refusal> {
+/// Where `agent`'s model calls are counted from.
+fn counted(agent: Agent) -> Result<&'static Counted, Refusal> {
     let counted = crate::store::of(agent).usage.as_ref();
-    let counted = counted.ok_or(Refusal::Unsupported)?;
-    let folders = (counted.folders)(accounts, agent);
+    counted.ok_or(Refusal::Unsupported)
+}
+
+/// The folders `agent`'s usage is read from.
+fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
+    let folders = (counted(agent)?.folders)(accounts, agent);
     if folders.is_empty() {
         return Err(Refusal::Unsupported);
     }
-    Ok((counted, folders))
+    Ok(folders)
 }
 
 /// Lists native candidates without reading conversation bodies or following
@@ -254,8 +258,11 @@ fn counted(accounts: &Accounts, agent: Agent) -> Result<(&'static Counted, Vec<P
 /// independently, including folders containing no session files.
 pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidates, Refusal> {
     let mut out = Candidates::default();
-    let (counted, folders) = counted(accounts, agent)?;
-    let mut pending: Vec<_> = folders.into_iter().map(|p| (p, 0)).collect();
+    let counted = counted(agent)?;
+    let mut pending: Vec<_> = roots(accounts, agent)?
+        .into_iter()
+        .map(|p| (p, 0))
+        .collect();
     let mut visited = 0;
     while let Some((path, depth)) = pending.pop() {
         visited += 1;
@@ -339,8 +346,7 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
 fn checked_path(accounts: &Accounts, agent: Agent, path: &Path) -> Result<PathBuf, Refusal> {
     let canonical =
         hide_platform::fs::identity::canonical(path).map_err(|_| Refusal::Unreadable)?;
-    let (_, folders) = counted(accounts, agent)?;
-    let allowed = folders.into_iter().any(|root| {
+    let allowed = roots(accounts, agent)?.into_iter().any(|root| {
         hide_platform::fs::identity::canonical(&root)
             .is_ok_and(|root| canonical != root && canonical.starts_with(root))
     });
@@ -372,7 +378,7 @@ pub fn read(
     saved: Option<Checkpoint>,
 ) -> Result<Step, Refusal> {
     let started = Instant::now();
-    let (counted, _) = counted(accounts, agent)?;
+    let counted = counted(agent)?;
     let file = checked_file(accounts, agent, path)?;
     let identity = crate::source::file::incarnation(&file).map_err(|_| Refusal::Unreadable)?;
     let size = file.metadata().map_err(|_| Refusal::Unreadable)?.len();

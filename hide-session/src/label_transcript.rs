@@ -373,6 +373,7 @@ pub const MAX_SUBAGENT_FILES: usize = 16;
 pub const SUBAGENT_FILES_CAPPED: &str = "subagent_files_capped";
 /// The most subagent bytes one read takes; the rest waits for the next read.
 const SUBAGENT_READ_BUDGET: u64 = 2 * 1024 * 1024;
+
 /// The request's session, its proven owner, and the next bounded chunk.
 ///
 /// The owner is proven before and after the read; a file replaced or
