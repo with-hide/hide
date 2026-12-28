@@ -7093,6 +7093,7 @@ mod tests {
                     state: hide_kit::ComponentState::Installed,
                     why: None,
                     location: None,
+                    settings: None,
                     repairs: false,
                 },
                 hook: None,
