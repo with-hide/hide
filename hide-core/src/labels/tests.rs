@@ -6813,6 +6813,7 @@ fn a_delegated_turn_end_keeps_only_questions_its_own_answer_asks() {
 #[test]
 fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgment() {
     use crate::links::ledger::LedgerUpdate;
+    const LATER: u64 = 4_094_496_000_000;
     let harness = Harness::new();
     let store = harness.store();
     let client = crate::links::worker::LinkClient::open_mailbox_for_test();
@@ -6836,10 +6837,7 @@ fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgmen
         },
         Default::default(),
     );
-    let mut turns = vec![
-        ("user", "릴리스 준비해줘"),
-        ("assistant", "합칠까요? 지울까요? 올릴까요?"),
-    ];
+    let mut turns = Vec::new();
     let told = |harness: &Harness| {
         harness
             .backend
@@ -6850,16 +6848,23 @@ fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgmen
             .unwrap()
             .contains("quote each question they answer")
     };
-    for (seq, message, named) in [
-        (2, "계획부터 다시 보여줘", Vec::new()),
+    for (seq, message, reply, named) in [
+        (
+            1,
+            "릴리스 준비해줘",
+            "합칠까요? 지울까요? 올릴까요?",
+            Vec::new(),
+        ),
+        (2, "계획부터 다시 보여줘", "알겠습니다", Vec::new()),
         (
             3,
             "\"/tmp/a.png\" > [질문에 답함] 합칠까요?\n\n응\n\n> [질문에 답함] 올릴까요?\n\n아니",
+            "알겠습니다",
             vec!["합칠까요?", "올릴까요?"],
         ),
     ] {
-        turns.extend([("user", message), ("assistant", "알겠습니다")]);
-        let path = harness.session("a", "native-a", &turns);
+        turns.extend([("user", message), ("assistant", reply)]);
+        let path = later_session(&harness, &turns);
         harness.backend.answer("릴리스 준비", "done", "");
         observe(&mut worker, &agent(&path, "idle", seq));
         settle(&mut worker, &woken);
@@ -6876,12 +6881,12 @@ fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgmen
         assert_eq!(answers.last().unwrap().named, named, "{message}");
     }
     // Asked between the plain message (at second 2) and the answer (at 4).
-    let path = harness.session("a", "native-a", &turns);
+    let path = later_session(&harness, &turns);
     let answered = shown_facts(&worker, &agent(&path, "idle", 3))
         .unwrap()
         .answered;
     let settled = ["합칠까요?", "지울까요?", "올릴까요?"]
-        .map(|question| answered.settles(question, 1_790_812_800_000 + 3_000));
+        .map(|question| answered.settles(question, LATER + 3_000));
     assert_eq!(settled, [true, false, true]);
 }
 
