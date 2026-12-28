@@ -153,10 +153,11 @@ fn after_typed_path(text: &str) -> Option<&str> {
                 chars.next();
             }
             '"' if ch == '"' => break at + 1,
-            '\'' if POWERSHELL_QUOTES.contains(&ch) => {
-                if chars.next_if(|(_, next)| *next == ch).is_none() {
-                    break at + ch.len_utf8();
-                }
+            // A doubled quote is one of the path's own.
+            '\'' if POWERSHELL_QUOTES.contains(&ch)
+                && chars.next_if(|(_, next)| *next == ch).is_none() =>
+            {
+                break at + ch.len_utf8();
             }
             _ => {}
         }
