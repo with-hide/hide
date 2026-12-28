@@ -30,8 +30,7 @@ test("answers two of a session's three questions on the pane's sheet in one mess
       { text: "상품 사진이 없는데 임시 그림으로 채울까요?", quote: "나머지는 임시 그림으로 채울까요?" },
       { text: "첫 화면을 이대로 공개해도 될까요?", quote: "이대로 공개할까요?", ask_type: "human_only" as const },
     ];
-    const reply = `토스는 카드와 계좌이체가 한 번에 돼요. ${asks[0]!.quote}\n\n사진이 있는 상품은 9개예요. ${asks[1]!.quote}\n\n첫 화면이 됐어요. ${asks[2]!.quote}`;
-    const label: FixtureLabel = { task: "쇼핑몰 만들기", at, cwd: path.join(engine.root, "fixture"), end: "question", reply, request: "쇼핑몰 첫 버전 만들기", work: { missed: asks.map((ask) => ({ kind: "ask" as const, ...ask })), resolved: [] } };
+    const label: FixtureLabel = { task: "쇼핑몰 첫 버전 만들기", at, cwd: path.join(engine.root, "fixture"), end: "question", reply: "세 가지를 정해 주세요.", request: "쇼핑몰 첫 버전 만들기", work: { missed: asks.map((ask) => ({ kind: "ask" as const, ...ask })), resolved: [] } };
     const { pane } = await startWork(engine, daemon, label);
     await withControl(daemon, (control) => showTabOf(control, pane));
     const row = page.locator(`[data-pane-ask-open="${pane}"]`);
@@ -46,7 +45,8 @@ test("answers two of a session's three questions on the pane's sheet in one mess
     const sheet = page.locator(`[data-pane-ask-sheet="${pane}"]`);
     const field = sheet.locator("[data-pane-answer-field]");
     await expect(field).toBeFocused();
-    await expect(sheet.locator("[data-pane-ask-why-words]")).toHaveText(`토스는 카드와 계좌이체가 한 번에 돼요. ${asks[0]!.quote}`);
+    // Why it was asked is read from the session's own message, with the question's sentence lit in it.
+    await expect(sheet.locator("[data-pane-ask-why-words] mark")).toHaveText(asks[0]!.quote);
     await screenshot(page, "answer-sheet-open");
     await page.keyboard.insertText("토스 먼저요");
     await page.keyboard.press("Enter");
