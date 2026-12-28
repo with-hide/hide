@@ -170,7 +170,9 @@ fn type_command(
 /// delivery reads a held letter's composer by (`docs/delivery.md`, Reading the
 /// composer). A screen with no composer as declared is no prompt of the
 /// agent's (an editor agy opened on a stray key, a question): nothing is
-/// typed and the fork fails. A screen the declaration cannot otherwise confirm
+/// typed and the fork fails. An agent that told Hide which conversation its
+/// pane shows has its chat up, so there it is read again: Hermes draws no
+/// prompt while it writes out the conversation `/resume` took. A screen the declaration cannot otherwise confirm
 /// empty (a cut screen, or text that outlasts the erase, as a hint a later agy
 /// draws might) is typed into as before and logged. Bounded by `deadline` and
 /// `ERASE_LIMIT`.
@@ -210,6 +212,12 @@ fn clear_composer(
         }
         match composer.judge(&screen.text) {
             Verdict::Empty => return Ok(()),
+            Verdict::NotFound
+                if row.start.is_some_and(|start| start.resume_reports_session)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(FORK_POLL);
+            }
             // No composer on the screen is a pane that is not the agent's
             // prompt (an editor agy opened on a stray key, a question), and
             // what is typed into it is not a command: nothing is typed.

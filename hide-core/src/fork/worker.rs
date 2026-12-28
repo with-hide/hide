@@ -1090,6 +1090,8 @@ mod tests {
         ]));
         let typed = Arc::new(Mutex::new(Vec::new()));
         let line = typed.clone();
+        // It draws no prompt while it writes out the conversation it took.
+        let screens = Arc::new(Mutex::new(vec![EMPTY, "Resumed session", EMPTY]));
         let fake = FakeEngine::start(move |method, params| match method {
             "pane_agent_status" => reply(crate::agent_state::agent_turn::Screen::from("idle")),
             "pane_session" => {
@@ -1107,7 +1109,7 @@ mod tests {
                 reply((Some("hermes".to_owned()), session))
             }
             "read_screen" => reply(crate::engine::PaneText {
-                text: EMPTY.to_owned(),
+                text: screens.lock().unwrap().remove(0).to_owned(),
                 truncated: false,
             }),
             "submit_text" => {
@@ -1146,6 +1148,7 @@ mod tests {
                 &types,
                 &shown,
                 &shown,
+                &["read_screen"],
                 &types,
                 &["pane_session", "pane_session"],
             ]
