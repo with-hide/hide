@@ -18,6 +18,7 @@ use crate::{Agent, SESSION_INCREMENT_READ_LIMIT_BYTES, SESSION_LINE_LIMIT_BYTES}
 pub(crate) mod grok;
 pub mod hermes;
 pub mod kept;
+pub(crate) mod opencode;
 mod records;
 
 pub(crate) use records::Context;
@@ -194,7 +195,28 @@ pub struct Step {
 }
 
 /// Where an agent's model calls are counted from, as its store answers.
-pub(crate) struct Counted {
+pub(crate) enum Counted {
+    Files(CountedFiles),
+    Rows(CountedRows),
+}
+
+/// Calls counted from sessions kept as rows: each session is one candidate, as
+/// a session file is, under the path its readers name it by.
+#[allow(clippy::type_complexity)] // a question reads best with its whole signature
+pub(crate) struct CountedRows {
+    /// The sessions in one account's database written since a time, a
+    /// subagent's among them, at most `limit`; none with no database there.
+    pub(crate) list: fn(
+        database: &Path,
+        since_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<Candidate>, crate::ReadRefusal>,
+    /// One step's read of a session, on from where the last one ended.
+    pub(crate) read: fn(session: &Path, saved: Checkpoint) -> Result<Step, Refusal>,
+}
+
+/// Calls counted from files.
+pub(crate) struct CountedFiles {
     /// The folders its usage is read from, in every account the node
     /// registered.
     pub(crate) folders: fn(&Accounts, Agent) -> Vec<PathBuf>,
@@ -212,11 +234,11 @@ pub(crate) struct Counted {
 
 impl Counted {
     /// The agent's own session files, whose records say all that is counted.
-    pub(crate) const RECORDS: Self = Self {
+    pub(crate) const RECORDS: Self = Self::Files(CountedFiles {
         folders: crate::session_roots,
         files: SessionFiles::Named(crate::catalog::is_jsonl),
         begin: |_, agent, _, _| Ok(Calls::in_records(agent)),
-    };
+    });
 }
 
 /// How one step reads the calls of a file.
@@ -249,9 +271,12 @@ fn counted(agent: Agent) -> Result<&'static Counted, Refusal> {
     counted.ok_or(Refusal::Unsupported)
 }
 
-/// The folders `agent`'s usage is read from.
+/// The folders the files of `agent`'s usage are in.
 fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
-    let folders = (counted(agent)?.folders)(accounts, agent);
+    let Counted::Files(counted) = counted(agent)? else {
+        return Err(Refusal::Unsupported);
+    };
+    let folders = (counted.folders)(accounts, agent);
     if folders.is_empty() {
         return Err(Refusal::Unsupported);
     }
@@ -262,8 +287,11 @@ fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
 /// directory links. The discovery work and the retained candidates are capped
 /// independently, including folders containing no session files.
 pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidates, Refusal> {
+    let counted = match counted(agent)? {
+        Counted::Files(counted) => counted,
+        Counted::Rows(counted) => return Ok(list_rows(accounts, agent, counted, since_ms)),
+    };
     let mut out = Candidates::default();
-    let counted = counted(agent)?;
     let mut pending: Vec<_> = roots(accounts, agent)?
         .into_iter()
         .map(|p| (p, 0))
@@ -348,6 +376,33 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
     Ok(out)
 }
 
+/// The candidates of every account's database, each asked once. One that
+/// cannot be read now, busy as it routinely is, is counted as passed over, so
+/// the listing is made again and no session of it is taken for gone.
+fn list_rows(
+    accounts: &Accounts,
+    agent: Agent,
+    counted: &CountedRows,
+    since_ms: u64,
+) -> Candidates {
+    let mut out = Candidates::default();
+    let mut asked: Vec<PathBuf> = Vec::new();
+    for (_, root) in accounts.roots(agent) {
+        if asked.contains(&root.place) {
+            continue;
+        }
+        match (counted.list)(&root.place, since_ms, CANDIDATE_LIMIT + 1) {
+            Ok(found) => out.files.extend(found),
+            Err(_) => out.skipped += 1,
+        }
+        asked.push(root.place.clone());
+    }
+    out.capped = out.files.len() > CANDIDATE_LIMIT;
+    out.files.truncate(CANDIDATE_LIMIT);
+    out.files.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
 fn checked_path(accounts: &Accounts, agent: Agent, path: &Path) -> Result<PathBuf, Refusal> {
     let canonical =
         hide_platform::fs::identity::canonical(path).map_err(|_| Refusal::Unreadable)?;
@@ -383,7 +438,14 @@ pub fn read(
     saved: Option<Checkpoint>,
 ) -> Result<Step, Refusal> {
     let started = Instant::now();
-    let counted = counted(agent)?;
+    let counted = match counted(agent)? {
+        Counted::Files(counted) => counted,
+        Counted::Rows(counted) => {
+            crate::inside_session_root(accounts, &[agent], path)
+                .map_err(|_| Refusal::OutsideRoot)?;
+            return (counted.read)(path, saved.unwrap_or_default());
+        }
+    };
     let file = checked_file(accounts, agent, path)?;
     let identity = crate::source::file::incarnation(&file).map_err(|_| Refusal::Unreadable)?;
     let size = file.metadata().map_err(|_| Refusal::Unreadable)?.len();

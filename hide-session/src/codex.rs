@@ -62,7 +62,7 @@ pub(crate) static STORE: Store = Store {
         depth: 4,
         files: SessionFiles::Named(is_jsonl),
     },
-    usage: Some(Counted {
+    usage: Some(Counted::Files(CountedFiles {
         // Codex moves a session it archives out of its sessions folder.
         folders: |accounts, agent| {
             let archived = accounts.places(agent, AccountPath::Usage);
@@ -73,7 +73,7 @@ pub(crate) static STORE: Store = Store {
                 .collect()
         },
         ..Counted::RECORDS
-    }),
+    })),
     title: |accounts, request, path, _| thread_name(accounts, request, path),
     standing: None,
     subagents: None,

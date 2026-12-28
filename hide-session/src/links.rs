@@ -692,6 +692,35 @@ pub(crate) fn hermes_line(item: &Value, _offset: u64, links: &mut LinkAccumulato
     }
 }
 
+/// OpenCode keeps a session's id and folder in the session's own row, as
+/// Hermes does; a message of the agent's holds its calls with their results.
+pub(crate) fn opencode_line(item: &Value, _offset: u64, links: &mut LinkAccumulator) {
+    let Ok(at) = crate::timestamp_ms(item.get("timestamp")) else {
+        return;
+    };
+    if item["open"] == true {
+        return;
+    }
+    links.activity(at);
+    let calls: Vec<_> = crate::opencode::calls(item)
+        .map(|call| {
+            let (name, input) = (call["name"].as_str(), &call["state"]["input"]);
+            let syntax = call_shell::syntax(HookDialect::OpenCode, name.unwrap_or_default());
+            links.call_made(call["id"].as_str(), name, input, syntax);
+            (input, None, syntax)
+        })
+        .collect();
+    links.calls(calls.into_iter(), at);
+    for call in crate::opencode::calls(item).filter(|call| crate::opencode::ended(call)) {
+        links.output_of(
+            call["id"].as_str(),
+            &[&crate::opencode::printed(call)],
+            call["time"]["completed"].as_u64().unwrap_or(at),
+            crate::opencode::failed(call),
+        );
+    }
+}
+
 /// Codex: what one record says about links.
 pub(crate) fn codex_line(item: &Value, _offset: u64, links: &mut LinkAccumulator) {
     links.sidechain_line = links.facts.subagent;

@@ -758,6 +758,16 @@ impl TurnTracker {
         }
     }
 
+    /// Folds the mark of the record at `offset` its agent is still writing. The
+    /// record is not settled: the same offset folds again once it is whole, so
+    /// its answer clears the wait its question opened.
+    pub fn fold_open(&mut self, offset: u64, mark: &TurnMark) {
+        if offset >= self.through {
+            self.fold(offset, mark);
+            self.through = offset;
+        }
+    }
+
     /// Folds the mark of the record at `offset`; a record before what was
     /// already folded is ignored.
     pub fn fold(&mut self, offset: u64, mark: &TurnMark) {

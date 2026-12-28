@@ -90,11 +90,11 @@ pub(crate) static STORE: Store = Store {
         depth: 2,
         files: SessionFiles::Named(is_conversation),
     },
-    usage: Some(Counted {
+    usage: Some(Counted::Files(CountedFiles {
         folders: crate::session_roots,
         files: SessionFiles::Named(is_conversation),
         begin: |accounts, _, path, _| crate::usage::grok::begin(accounts, path),
-    }),
+    })),
     title: |_, _, _, parsed| parsed.title.clone(),
     standing: Some(standing),
     subagents: None,

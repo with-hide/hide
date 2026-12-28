@@ -3,7 +3,7 @@
 //!
 //! An agent keeps its sessions as files in folders (Claude Code, Codex, Pi,
 //! omp, Grok), beside an index that says whose they are (agy), as a database
-//! each (Cursor) or as rows of one database (Hermes). A reader asks the store
+//! each (Cursor) or as rows of one database (Hermes, OpenCode). A reader asks the store
 //! and never which agent it has: an agent left out of [`of`], or one that
 //! leaves a question of [`Store`] open, does not compile, and one that has no
 //! answer says so in its own row. How one record reads is the format's
@@ -79,8 +79,8 @@ pub(crate) struct Store {
     pub(crate) catalog: Catalog,
     /// The sessions a listing for links names.
     pub(crate) links: Links,
-    /// The files that hold what its model calls spent, `None` for an agent
-    /// Hide counts nothing of.
+    /// Where what its model calls spent is read, `None` for an agent Hide
+    /// counts nothing of.
     pub(crate) usage: Option<Counted>,
     /// The session's title as its label takes it, from what a read of its
     /// records gave or from where else the agent keeps it.
@@ -126,10 +126,10 @@ pub(crate) enum Records {
     /// JSON lines appended to a file of the session's own; a position is an
     /// offset in it, and its stamp moves with it.
     Lines,
-    /// Rows of one database; a position is a row's id, and the proof of a
-    /// session is read from the session's own row, so it says what a stamp
-    /// says of a file. `ConversationCursor::read_rows` reads Hermes's.
-    Rows,
+    /// Rows of one database, read by this; a position is a row's place, and
+    /// the proof of a session is read from the session's own row, so it says
+    /// what a stamp says of a file.
+    Rows(crate::rows::Read),
     /// A graph with no order to read on in, read whole by its scope
     /// (`ConversationCursor::read_confirmed`, Cursor's).
     Graph,
@@ -146,6 +146,7 @@ pub(crate) fn of(agent: Agent) -> &'static Store {
         Agent::Cursor => &crate::cursor::STORE,
         Agent::Antigravity => &crate::antigravity::STORE,
         Agent::Hermes => &crate::hermes::STORE,
+        Agent::OpenCode => &crate::opencode::STORE,
     }
 }
 

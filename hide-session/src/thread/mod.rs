@@ -44,6 +44,7 @@ mod cursor;
 mod grok;
 mod hermes;
 mod hide_call;
+mod opencode;
 mod pi;
 
 pub use choice::{Field, PageChoice, Ran, Replied, Replies, SessionChoice, Taken, Unread};
@@ -76,8 +77,8 @@ pub const IMAGE_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 /// Where the page before a [`ThreadPage`] ends, for the session it came from.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadCursor {
-    /// A record boundary: a byte offset in a session file, or the id of a
-    /// message in Hermes's database.
+    /// A record boundary: a byte offset in a session file, or the place of a
+    /// message in a session kept as rows (`crate::rows`).
     position: u64,
     /// The file the position belongs to; a file replaced at the same path
     /// refuses the cursor instead of reading from a stranger's boundary.
@@ -194,13 +195,16 @@ enum Reader {
     Lines(Lines),
     /// Cursor's content-addressed chat store.
     Cursor,
-    /// Hermes's database of sessions, a row a message.
-    Hermes,
+    /// Rows of one database, a message each, drawn by this.
+    Rows(DrawRow),
     /// Declared unreadable; the adapter row says why. Every format has a
     /// converter now; a new format is declared here until it has one.
     #[allow(dead_code)]
     Unsupported,
 }
+
+/// Draws the message at a place of the session a path names.
+type DrawRow = fn(session: &Path, place: u64, message: &Value, thread: &mut Thread);
 
 #[derive(Clone, Copy)]
 struct Lines {
@@ -238,7 +242,8 @@ const fn reader(format: SessionFormat) -> Reader {
         SessionFormat::Pi | SessionFormat::Omp => Reader::Lines(pi::LINES),
         SessionFormat::Antigravity => Reader::Lines(antigravity::LINES),
         SessionFormat::Cursor => Reader::Cursor,
-        SessionFormat::Hermes => Reader::Hermes,
+        SessionFormat::Hermes => Reader::Rows(|_, id, item, thread| hermes::record(id, item, thread)),
+        SessionFormat::OpenCode => Reader::Rows(opencode::record),
     }
 }
 
@@ -369,7 +374,8 @@ fn kept_beside(agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
         | SessionFormat::Omp
         | SessionFormat::Cursor
         | SessionFormat::Antigravity
-        | SessionFormat::Hermes => None,
+        | SessionFormat::Hermes
+        | SessionFormat::OpenCode => None,
     };
     match kept {
         None => {}
@@ -408,13 +414,17 @@ fn read_records(
             })
             .map_err(ReadRefusal::from)
         }
-        Reader::Hermes => {
+        Reader::Rows(draw) => {
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
             crate::confirm_session_file(accounts, agent, path, Some(&scope.id), Some(&scope.cwd))
                 .map_err(|error| ReadRefusal::of(&error))?;
-            read_rows(path, accounts.home(), ends, read)
+            let crate::store::Records::Rows(rows) = crate::store::of(agent).records else {
+                return Err(ReadRefusal::from("thread_unsupported"));
+            };
+            let thread = Thread::new(ends).at_home(accounts.home());
+            read_rows(path, rows, draw, thread, read)
         }
         Reader::Lines(lines) => {
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
@@ -431,16 +441,17 @@ fn read_records(
     }
 }
 
-/// The page of a session of Hermes's `read` asks for. One read of the
+/// The page `read` asks for of a session kept as rows. One read of the
 /// database takes the session's row and the page's messages together, so what
 /// the page says is of one moment.
 fn read_rows(
     path: &Path,
-    home: &Path,
-    ends: bool,
+    rows: crate::rows::Read,
+    draw: DrawRow,
+    mut thread: Thread,
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
-    use crate::hermes::Span;
+    use crate::rows::{Ask, Span};
     let (span, budget, given) = match read {
         ThreadRead::Newest => (Span::Before(u64::MAX), THREAD_PAGE_BYTES, None),
         ThreadRead::Before(cursor) => (
@@ -450,14 +461,22 @@ fn read_rows(
         ),
         ThreadRead::From(cursor) => (Span::From(cursor.position), THREAD_TAIL_BYTES, Some(cursor)),
     };
-    let page = crate::hermes::page(path, budget, THREAD_PAGE_BYTES as usize, |_| span)?;
-    let incarnation = page.session.identity().incarnation();
-    if given.is_some_and(|cursor| !page.session.stands(&cursor.incarnation, cursor.position)) {
+    let page = rows(
+        path,
+        &Ask {
+            span,
+            taken: given.map(|cursor| cursor.incarnation.as_str()),
+            budget,
+            limit: THREAD_PAGE_BYTES as usize,
+        },
+    )?;
+    if page.moved {
         return Err("thread_cursor_stale".into());
     }
-    let mut thread = Thread::new(ends).at_home(home);
     let mut latest = None;
-    for record in &page.records {
+    // The message still being written is drawn as far as it goes, and drawn
+    // again by the next read, which starts before it.
+    for record in page.records.iter().chain(&page.open) {
         let mut at = record_at(&record.value);
         // A summary merged into a copy carries that message's time; the
         // compaction came after every message before it.
@@ -466,23 +485,25 @@ fn read_rows(
         }
         latest = latest.max(at);
         thread.at(at);
-        hermes::record(record.id, &record.value, &mut thread);
+        draw(path, record.at, &record.value, &mut thread);
     }
     if thread.nothing_readable() {
         return Err("thread_records_unreadable".into());
     }
     let cursor = |position| ThreadCursor {
         position,
-        incarnation: incarnation.clone(),
+        incarnation: page.held.identity.incarnation(),
     };
     let more = page.more && matches!(span, Span::From(_));
     let mut drawn = page_of(thread, cursor(page.start), cursor(page.end), more);
-    // The session's row names the model it runs with now, which only a
-    // session of one model proves of a reply (`crate::hermes`).
-    if !matches!(read, ThreadRead::Before(_))
-        && let Some(model) = page.session.model()
-    {
-        choice::name_after(&mut drawn, Field::Model, model);
+    // The session's row names what it runs with now.
+    if !matches!(read, ThreadRead::Before(_)) {
+        let now = page.held.choice;
+        for (field, name) in [(Field::Model, now.model), (Field::Effort, now.effort)] {
+            if let Some(name) = name {
+                choice::name_after(&mut drawn, field, &name);
+            }
+        }
     }
     Ok(drawn)
 }

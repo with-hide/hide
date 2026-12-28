@@ -145,7 +145,7 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
     assert_eq!(Agent::from_kind("cursor"), Some(Agent::Cursor));
     assert!(hide_agent_adapter::adapter("cursor").is_none());
     assert!(hide_agent_adapter::start_kind("cursor").is_none());
-    // OpenCode is no longer an agent Hide reads, and keeps no history reader.
+    // OpenCode's reader waits outside every listing until Hide can start it.
     assert_eq!(Agent::from_kind("opencode"), None);
 }
 
@@ -186,7 +186,8 @@ pub(crate) fn home(agent: Agent) -> tempfile::TempDir {
         | Agent::Omp
         | Agent::Cursor
         | Agent::Antigravity
-        | Agent::Hermes => {
+        | Agent::Hermes
+        | Agent::OpenCode => {
             unreachable!("Native file fixtures bind their cwd to an owned checkout")
         }
     }
@@ -203,6 +204,7 @@ pub(crate) fn request(agent: Agent) -> LabelTranscriptRequest {
         Agent::Cursor => "a1b2c3d4-0000-4000-8000-000000000001",
         Agent::Antigravity => AGY_ID,
         Agent::Hermes => unreachable!("Hermes's sessions are read in hermes.rs"),
+        Agent::OpenCode => unreachable!("OpenCode's sessions are read in opencode.rs"),
     };
     LabelTranscriptRequest {
         account: Default::default(),

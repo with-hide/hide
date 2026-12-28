@@ -1,3 +1,4 @@
+use crate::rows::{Ask, Span};
 use crate::source::FileIdentity;
 use crate::source::frame::{Frame, Framer};
 use crate::store::Records;
@@ -40,20 +41,26 @@ impl ConversationCheckpoint {
     pub(crate) fn for_turn(agent: Agent, path: &Path, offset: u64) -> Result<Self> {
         match crate::store::of(agent).records {
             Records::Lines => Self::for_line(path, offset),
-            Records::Rows => Self::for_row(path, offset),
+            Records::Rows(read) => Self::for_row(read, path, offset),
             Records::Graph => Err(SessionError::Checkpoint("turn_offset_invalid".into())),
         }
     }
 
-    fn for_row(path: &Path, offset: u64) -> Result<Self> {
-        let page = crate::hermes::page(path, 1, 1, |_| crate::hermes::Span::From(offset))
+    fn for_row(read: crate::rows::Read, path: &Path, offset: u64) -> Result<Self> {
+        let ask = Ask {
+            span: Span::From(offset),
+            taken: None,
+            budget: 1,
+            limit: 1,
+        };
+        let page = read(path, &ask)
             .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
-        if page.records.first().map(|record| record.id) != Some(offset) {
+        if page.records.first().map(|record| record.at) != Some(offset) {
             return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
         }
         Ok(crate::CursorCheckpoint {
             offset,
-            identity: Some(page.session.identity()),
+            identity: Some(page.held.identity),
             pending: Vec::new(),
         }
         .into())
@@ -316,7 +323,7 @@ impl ConversationCursor {
         scope: &crate::SessionReadScope,
     ) -> Result<ParsedSession> {
         match crate::store::of(agent).records {
-            Records::Lines | Records::Rows => return self.read(agent, path),
+            Records::Lines | Records::Rows(_) => return self.read(agent, path),
             Records::Graph => {}
         }
         let result = crate::cursor::read(
@@ -348,34 +355,33 @@ impl ConversationCursor {
                     .map_err(|error| SessionError::io("open", path, error))?;
                 self.read_file_with_budget(agent, path, &file, budget)
             }
-            Records::Rows => self.read_rows(agent, path, budget),
+            Records::Rows(read) => self.read_rows(read, agent, path, budget),
             Records::Graph => Err(SessionError::UnsupportedSessionKind),
         }
     }
 
-    /// The messages written to a session of Hermes's since the last read: a
-    /// position is the id a message has in Hermes's database, and one taken
-    /// before Hermes changed what was read starts over (`crate::hermes`).
-    fn read_rows(&mut self, agent: Agent, path: &Path, budget: u64) -> Result<ParsedSession> {
+    /// The messages written since the last read to a session kept as rows; a
+    /// position taken before the agent changed what was read starts over.
+    fn read_rows(
+        &mut self,
+        read: crate::rows::Read,
+        agent: Agent,
+        path: &Path,
+        budget: u64,
+    ) -> Result<ParsedSession> {
         self.has_more = false;
-        let (saved, from) = (self.identity, self.framer.offset());
-        let page = crate::hermes::page(
-            path,
-            budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES),
-            SESSION_LINE_LIMIT_BYTES,
-            |session| {
-                let stands = saved.is_none_or(|saved| session.stands(&saved.incarnation(), from));
-                crate::hermes::Span::From(if stands { from } else { 0 })
-            },
-        )
-        .map_err(|refusal| match refusal.reason() {
+        let taken = self.identity.map(|saved| saved.incarnation());
+        let ask = Ask {
+            span: Span::From(self.framer.offset()),
+            taken: taken.as_deref(),
+            budget: budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES),
+            limit: SESSION_LINE_LIMIT_BYTES,
+        };
+        let page = read(path, &ask).map_err(|refusal| match refusal.reason() {
             "session_file_missing" => SessionError::SessionFileMissing,
             _ => SessionError::unproven(&anyhow::Error::new(refusal)),
         })?;
-        let identity = page.session.identity();
-        let rescan_reason = saved
-            .filter(|saved| !page.session.stands(&saved.incarnation(), from))
-            .map(|_| crate::RescanReason::Replaced);
+        let rescan_reason = page.moved.then_some(crate::RescanReason::Replaced);
         let creating = match rescan_reason {
             Some(_) => Vec::new(),
             None => self.creating.clone(),
@@ -383,17 +389,21 @@ impl ConversationCursor {
         let mut found = crate::links::LinkAccumulator::resuming(creating);
         let mut parsed = crate::parse_values(
             agent,
-            page.records.iter().map(|record| (record.id, &record.value)),
+            page.records.iter().map(|record| (record.at, &record.value)),
             &mut found,
         );
+        // Read again whole once it is written; until then only what it asks.
+        parsed.open_mark = page
+            .open
+            .and_then(|open| crate::open_mark(agent, open.at, &open.value));
         parsed.rescan_reason = rescan_reason;
         self.creating = found.creating().to_vec();
         parsed.links = found.finish();
-        let (title, custom_title) = page.session.titles();
+        let (title, custom_title) = page.held.titles;
         parsed.title = Some(title);
         parsed.custom_title = Some(custom_title);
         self.framer = Framer::new(SESSION_LINE_LIMIT_BYTES, page.end);
-        self.identity = Some(identity);
+        self.identity = Some(page.held.identity);
         self.classifier = None;
         self.has_more = page.more;
         self.read_bytes = page.bytes;
