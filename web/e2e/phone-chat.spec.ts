@@ -5,6 +5,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import { atRest, fromEnd, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { unchangedForFrames } from "./wait";
 import { screenshot } from "./wire";
 import { openHead } from "./phone-head";
 
@@ -41,7 +42,8 @@ async function comesBack(page: Page, scroller: Locator) {
   const at = await box(down);
   expect([at.width, at.height]).toEqual([44, 44]);
   await down.tap();
-  await expect.poll(() => fromEnd(scroller)).toBeLessThanOrEqual(1);
+  // At once: nothing scrolls past on the way (operator, 2026-12-28).
+  expect(await fromEnd(scroller)).toBe(0);
   await expect(down).toHaveCount(0);
 }
 
@@ -72,6 +74,33 @@ test("a session's head is two lines with the way to its terminal at its right an
   const sheet = await openHead(page);
   await expect(sheet.locator('[data-phone-head-mission="mission-one"]')).toBeVisible();
   await screenshot(page, "phone-chat-session-head");
+});
+
+test("a message that comes under a finger moves neither the words under it nor the scroll, and stands at the end once the finger left", async ({ page, relay }) => {
+  relay.state.spoken = spoken();
+  await pairRelay(page, relay);
+  await enter(page, '[data-phone-agent$="|pane-one"]');
+  const scroller = page.locator("[data-desk-thread-conversation]");
+  await expect(page.getByText("40번째 답이에요.")).toBeInViewport();
+  const input = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) => input.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 200, y, id: 0 }] });
+  await touch("touchStart", 300);
+  for (let y = 320; y <= 600; y += 20) await touch("touchMove", y);
+  await expect.poll(() => fromEnd(scroller)).toBeGreaterThan(200);
+  // The finger holds still, and the page has caught up with it.
+  await unchangedForFrames(page, () => fromEnd(scroller));
+  const words = page.getByText("36번째 답이에요.");
+  const [stood, scrolled] = [(await box(words)).y, await fromEnd(scroller)];
+  await relay.tell({ type: "conversation", device_id: "test-device", pane_id: "pane-one", state: "ok", mode: "append", before: null, messages: [{ id: 41, who: "you", text: "41번째 부탁이에요.", truncated: false, at_ms: Date.now() }] } as never);
+  await expect(page.getByText("41번째 부탁이에요.")).toBeAttached();
+  await expect.poll(async () => Math.abs((await box(words)).y - stood)).toBeLessThan(1);
+  expect(await fromEnd(scroller)).toBe(scrolled);
+  await touch("touchEnd");
+  // The scroll at rest, what came joins it and the words read stand where they stood.
+  await expect.poll(() => fromEnd(scroller)).toBeGreaterThan(scrolled + 40);
+  await expect.poll(async () => Math.abs((await box(words)).y - stood)).toBeLessThan(1);
+  await comesBack(page, scroller);
+  await expect(page.getByText("41번째 부탁이에요.")).toBeInViewport({ ratio: 1 });
 });
 
 test("reading further up a session keeps its place as a message comes, and one press goes back to the end (c2)", async ({ page, relay }) => {
@@ -220,6 +249,8 @@ for (const width of [393, 360]) {
       const top = element.getBoundingClientRect().top;
       return Math.round([...element.querySelectorAll("[data-scroll-anchor]")].map((row) => row.getBoundingClientRect()).find((row) => row.bottom > top)!.top - top);
     });
+    // The list has opened and the scroll is at rest.
+    await unchangedForFrames(page, place);
     const read = await place();
     await write.scrollIntoViewIfNeeded();
     await write.tap();

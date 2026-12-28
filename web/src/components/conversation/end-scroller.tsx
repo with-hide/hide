@@ -31,7 +31,8 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
   follows?: boolean;
   rowNow?: (row: string) => string | undefined;
   low?: boolean;
-  onNearTop?: () => void;
+  /** The reader nears the top of what is drawn: by a scroll (`reading`), or as too little over them was laid out. */
+  onNearTop?: (reading: boolean) => void;
   onNearEnd?: () => void;
   children: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, "onScroll">) {
@@ -58,7 +59,8 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     /** The row read at the top while the end is away, and how far over the end it stood in a box of that height: only what comes under it changes that. */
     let read: { row: string; over: number; tall: number } | null = null;
     let tucked = 0;
-    let touching = false;
+    /** The fingers down, until the last leaves; null with none. */
+    let fingers: AbortController | null = null;
     let moving = false;
     let last = 0;
     let rests: ReturnType<typeof setTimeout> | undefined;
@@ -96,7 +98,10 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     const hold = () => {
       if (scroller.clientHeight === 0) return;
       // Too short to scroll, it is read on by itself.
-      if (scroller.scrollHeight <= scroller.clientHeight) latest.current.onNearEnd?.();
+      if (scroller.scrollHeight <= scroller.clientHeight && latest.current.onNearEnd) {
+        if (!back && !read) note();
+        latest.current.onNearEnd();
+      }
       if (back) {
         shown = comeBack() ?? null;
         return;
@@ -111,7 +116,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       else scroller.scrollTop -= under;
     };
     const rest = () => {
-      if (touching) return;
+      if (fingers) return;
       // A page busy for a while hears its scrolls late, so where it stands says whether it rests.
       if (scroller.scrollTop !== last) return wait();
       moving = false;
@@ -128,6 +133,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       clearTimeout(rests);
       rests = setTimeout(rest, RESTS_MS);
     };
+    const nearTop = () => fromTop(scroller) < AHEAD_VIEWS * scroller.clientHeight;
     const scrolled = () => {
       // The scroll its own try to come back made is not the reader's.
       if (back && scroller.scrollTop === put) return;
@@ -136,17 +142,22 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       wait();
       hold();
       note();
-      if (fromTop(scroller) < AHEAD_VIEWS * scroller.clientHeight) latest.current.onNearTop?.();
+      if (nearTop()) latest.current.onNearTop?.(true);
       if (fromEnd(scroller) < NEXT_PX) latest.current.onNearEnd?.();
     };
-    const touch = () => {
-      back = null;
-      touching = moving = true;
-      clearTimeout(rests);
-    };
-    const lift = () => {
-      touching = false;
+    const lift = (event: TouchEvent) => {
+      if (event.touches.length > 0) return;
+      fingers?.abort();
+      fingers = null;
       wait();
+    };
+    // A finger's end is told where it came down, which may have left the page by then: words drawn again, a line that went.
+    const touch = ({ target }: TouchEvent) => {
+      back = null;
+      moving = true;
+      clearTimeout(rests);
+      fingers ??= new AbortController();
+      for (const end of ["touchend", "touchcancel"] as const) (target as HTMLElement).addEventListener(end, lift, { passive: true, signal: fingers.signal });
     };
     // A find's hit or a pressed question is brought into view: the end is left, wherever that lands.
     const navigate = () => {
@@ -163,13 +174,14 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
 
     if (back) comeBack();
     else if (scroller.scrollTop !== 0) scroller.scrollTop = 0;
-    const laidOut = new ResizeObserver(hold);
+    const laidOut = new ResizeObserver(() => {
+      hold();
+      if (scroller.clientHeight > 0 && nearTop()) latest.current.onNearTop?.(false);
+    });
     laidOut.observe(scroller);
     laidOut.observe(content);
     scroller.addEventListener("scroll", scrolled, { passive: true });
     scroller.addEventListener("touchstart", touch, { passive: true });
-    scroller.addEventListener("touchend", lift, { passive: true });
-    scroller.addEventListener("touchcancel", lift, { passive: true });
     scroller.addEventListener(CONVERSATION_NAVIGATE, navigate);
     scroller.addEventListener(CONVERSATION_TO_END, toEnd);
     return () => {
@@ -177,8 +189,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       laidOut.disconnect();
       scroller.removeEventListener("scroll", scrolled);
       scroller.removeEventListener("touchstart", touch);
-      scroller.removeEventListener("touchend", lift);
-      scroller.removeEventListener("touchcancel", lift);
+      fingers?.abort();
       scroller.removeEventListener(CONVERSATION_NAVIGATE, navigate);
       scroller.removeEventListener(CONVERSATION_TO_END, toEnd);
       if (scrollKey !== null) keepScroll(scrollKey, back ?? (atEnd ? null : scrollPlace(scroller)));

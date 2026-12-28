@@ -1,5 +1,5 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type ReactNode, type Ref, type RefAttributes, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type ReactNode, type Ref, type RefAttributes, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure, WorkingPhase } from "../../desk";
 import { askPlace, unquotedMentions } from "../../desk";
 import { letterPeerName } from "../letter-mark";
@@ -49,6 +49,7 @@ import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { EndScroller } from "../conversation/end-scroller";
 import { LatestButton } from "../conversation/latest-button";
+import { useRowsFromEnd } from "../conversation/rows-from-end";
 import { BackgroundEndLine, LiveCall, ThreadImage } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { AT_END, useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
@@ -392,7 +393,7 @@ function useThreadList(on: boolean, ref: RefObject<HTMLDivElement | null>, rows:
   const atEnd = useRef(kept === null);
   const lastTop = useRef(0);
   const touching = useRef(false);
-  const { virtualizer, indexOf, aliasOf } = useDrawnRows({
+  const { virtualizer, indexOf, aliasOf, rowIndex } = useDrawnRows({
     enabled: on,
     scroller: () => ref.current,
     rows,
@@ -545,23 +546,11 @@ function useThreadList(on: boolean, ref: RefObject<HTMLDivElement | null>, rows:
     heading.current = null;
     follow();
   }, [follow]);
-  return { list, aliasOf, onScroll, onWheel, onKeyDown: () => steer(), onPointerDown, onTouchStart, onTouchMove, onTouchEnd, virtualizer, toEnd, release };
+  return { list, aliasOf, rowIndex, onScroll, onWheel, onKeyDown: () => steer(), onPointerDown, onTouchStart, onTouchMove, onTouchEnd, virtualizer, toEnd, release };
 }
 
 /** A row of the desktop's conversation, which stands where the rows over it end. */
 const NEAR_ROW = "absolute inset-x-0";
-
-/** What a phone's screen shows of a conversation's end, and some over it. */
-const FIRST_ROWS = 24;
-
-/**
- * Every row of a phone's conversation, the ones its end shows first and those over them right after, which moves nothing: the box counts
- * from its end (`EndScroller`). One come back to `at` a place further up has that at once.
- */
-function EveryRow({ count, at, draw }: { count: number; at: ScrollPlace | null; draw: (index: number) => ReactNode }) {
-  const from = useDeferredValue(0, at ? 0 : Math.max(0, count - FIRST_ROWS));
-  return Array.from({ length: Math.max(0, count - from) }, (_, index) => draw(from + index));
-}
 
 /** How long after a key the scrolls that follow are the reader's own. */
 const STEER_MS = 250;
@@ -576,6 +565,7 @@ const LIT_MS = 2_000;
 
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_ROWS: readonly ConversationRow[] = [];
+const NO_BOX: RefObject<HTMLDivElement | null> = { current: null };
 
 /** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), the row (a question or a piece of running work), and which press it was. */
 type Lit = { id: string; sentence: MarkdownMark | null; ask: string; press: number };
@@ -701,7 +691,9 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const phoneViews = turnViews ?? NO_TURN_VIEWS;
   const box = useRef<HTMLDivElement>(null);
   const hover = useMessageHover();
-  const selected = useSelectedRows(box);
+  const phone = size === "phone";
+  // A row the phone drew stays, a selection's too.
+  const selected = useSelectedRows(phone ? NO_BOX : box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
   // What ↑ calls back into the box: the operator's own messages the record holds.
@@ -757,8 +749,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const litId = lit?.id ?? null;
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
-  const phone = size === "phone";
   const scroller = useThreadList(!phone, box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null);
+  const shown = useRowsFromEnd(phone ? rows : NO_ROWS, scroller.rowIndex, keep, scrollKey === null ? null : (keptScroll(scrollKey)?.anchor ?? null));
   const toEnd = () => (phone ? goToEnd(box.current) : scroller.toEnd());
   // Words said here bring the conversation to its end, where they stand, wherever the reader was.
   useLayoutEffect(() => {
@@ -879,7 +871,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   };
   const conversation = listed ? (
     // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
-    phone ? <ol className="mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0 py-md" data-desk-thread-lines={lines.length}><EveryRow count={rows.length} at={scrollKey === null ? null : keptScroll(scrollKey)} draw={drawRow} /></ol> : (
+    phone ? <ol className="mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0 py-md" data-desk-thread-lines={lines.length}>{rows.slice(shown.from).map((_, index) => drawRow(shown.from + index))}</ol> : (
       // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
       <ol ref={scroller.list} className={cn("relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0", early && "mt-auto")} style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
         {scroller.virtualizer.getVirtualItems().map(({ index, start }) => drawRow(index, { ref: scroller.virtualizer.measureElement, "data-index": index, className: NEAR_ROW, style: { top: start } }))}
@@ -906,7 +898,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""} data-thread-size={size}>
       {phone ? (
-        <EndScroller box={box} scrollKey={scrollKey} follows={onLatest === undefined} rowNow={(row) => scroller.aliasOf.get(row)} low={early} onNearTop={onReachTop} data-desk-thread-conversation="true" className="min-h-0 flex-1">{conversation}</EndScroller>
+        <EndScroller box={box} scrollKey={scrollKey} follows={onLatest === undefined} rowNow={(row) => scroller.aliasOf.get(row)} low={early} onNearTop={(reading) => { if (!shown.more() && reading) onReachTop?.(); }} data-desk-thread-conversation="true" className="min-h-0 flex-1">{conversation}</EndScroller>
       ) : (
         <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} onTouchStart={scroller.onTouchStart} onTouchMove={scroller.onTouchMove} onTouchEnd={scroller.onTouchEnd} onTouchCancel={scroller.onTouchEnd} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain [overflow-anchor:none]">{conversation}</div>
       )}

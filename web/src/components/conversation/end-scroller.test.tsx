@@ -27,7 +27,8 @@ const seen = (key: string) => {
 };
 const laidOut = () => act(async () => watched.forEach((tell) => tell()));
 const scroll = (to: number) => act(async () => { top = to; box().dispatchEvent(new Event("scroll")); });
-const finger = (type: "touchstart" | "touchend") => act(async () => { box().dispatchEvent(new Event(type)); });
+/** A finger comes down or leaves on `on`, with `left` still down. */
+const finger = (type: "touchstart" | "touchend", left = type === "touchstart" ? 1 : 0, on: Element = words()) => act(async () => { on.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: Array.from({ length: left }, () => ({}) as Touch) })); });
 const rests = () => act(async () => { vi.advanceTimersByTime(200); });
 
 function Conversation({ follows }: { follows: boolean }) {
@@ -135,6 +136,23 @@ it("tucks what comes under a throw away until it rests, writing no scroll before
   expect([seen("r8"), tucked(), top]).toEqual([coasting, 0, -1030]);
 });
 
+it("waits for the last finger, and hears one leave whose row was drawn again under it", async () => {
+  await reading(700);
+  const row = words().querySelector('[data-scroll-anchor="r12"]')!;
+  await finger("touchstart", 1, row);
+  await finger("touchstart", 2);
+  rows.push(["one", 80]);
+  await draw();
+  await finger("touchend", 1);
+  await rests();
+  expect([writes, tucked()]).toEqual([0, 80]);
+  rows = rows.filter(([key]) => key !== "r12");
+  await draw();
+  await finger("touchend", 0, row);
+  await rests();
+  expect(tucked()).toBe(0);
+});
+
 it("shows what was tucked away once a throw that reached the end rests there", async () => {
   await reading(300);
   await finger("touchstart");
@@ -230,11 +248,17 @@ it("holds the place where what is held ends before the conversation does, as the
   expect(top).toBe(0);
 });
 
-it("reads the page before ahead of the top, so a throw goes on into it", async () => {
+it("tells that the top nears two screens before it, so a throw goes on into the page before", async () => {
   await reading(500);
   expect(near.top).not.toHaveBeenCalled();
   await scroll(-900);
-  expect(near.top).toHaveBeenCalled();
+  expect(near.top).toHaveBeenLastCalledWith(true);
+});
+
+it("tells of too little over the reader as it is laid out, before any scroll", async () => {
+  rows = rows.slice(0, 5);
+  await draw();
+  expect(near.top).toHaveBeenLastCalledWith(false);
 });
 
 it("stays at a row brought into view on purpose", async () => {
@@ -246,5 +270,7 @@ it("stays at a row brought into view on purpose", async () => {
   const at = seen("r8");
   rows.push(["new", 80]);
   await draw();
+  room = 250;
+  await laidOut();
   expect(seen("r8")).toBe(at);
 });

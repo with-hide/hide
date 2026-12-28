@@ -146,6 +146,14 @@ it("holds a remembered item through automatic movement until the operator scroll
   box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(300);
 });
 
+it("holds a remembered item near the end as the box alone gets shorter", async () => {
+  keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await draw();
+  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: 780 - top, bottom: 1000 - top } as DOMRect);
+  resize(box.firstElementChild!); expect(top).toBe(780);
+  client -= 60; resize(box); expect(top).toBe(780);
+});
+
 it("does not take editing or composition keys as conversation scrolling", async () => {
   await draw();
   const input = document.createElement("textarea"); box.firstElementChild!.append(input);

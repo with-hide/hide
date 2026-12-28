@@ -293,7 +293,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
       {onFindClose && thread !== null ? <ThreadFindBar thread={thread} onClose={onFindClose} /> : null}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
-      <EndScroller box={scroller} scrollKey={scrollKey} follows={!beyond} low={atFoot && !held} onNearTop={olderMore ? earlier : undefined} onNearEnd={beyond ? later : undefined} {...TALK} className={cn(TALK_SHARE, dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <EndScroller box={scroller} scrollKey={scrollKey} follows={!beyond} low={atFoot && !held} onNearTop={olderMore ? (reading) => { if (reading) earlier(); } : undefined} onNearEnd={beyond ? later : undefined} {...TALK} className={cn(TALK_SHARE, dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null || !page || page.state === "reading" || page.state === "failed" || !held ? (
           // Words said while a conversation is read stand at the foot, where its last message will be, and those it begins with at its top.
           <div key="reading" className="flex flex-col" data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>
