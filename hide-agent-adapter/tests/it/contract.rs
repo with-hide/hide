@@ -556,6 +556,8 @@ fn opencode_is_declared_and_offered_nowhere_yet() {
     let row = AgentId::OpenCode.adapter();
     assert_eq!(row.session, Some(SessionFormat::OpenCode));
     assert!(row.start.is_none() && adapter("opencode").is_none());
+    // What its plugin says is read as its own already, a cover's end among it.
+    assert!(definition::builtin_hooks(row.id).is_some_and(|hooks| hooks.ends_waits()));
     assert!(ADAPTERS.iter().all(|listed| listed.id != row.id));
     assert!(SessionFormat::supported().all(|format| format != SessionFormat::OpenCode));
     assert!(web_contract().all(|listed| listed.id != row.id));

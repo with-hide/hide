@@ -8,7 +8,7 @@ name = "OpenCode"
 executables = ["opencode", "opencode2"]
 packages = ["@opencode/cli"]
 home = "~/.config/opencode"
-hooks = "none"
+hooks = "opencode"
 
 # How Hide reads its conversations and what they prove
 # (docs/adr/0018-agent-definition-files.md), measured on OpenCode 2.1.0 and
