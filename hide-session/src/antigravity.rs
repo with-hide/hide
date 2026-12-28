@@ -12,12 +12,15 @@ use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
+use crate::catalog::Catalog;
+use crate::label_owner::prove_file;
+use crate::native_file::owner;
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
 use crate::store::Store;
 use crate::turns::{ToolTurnMark, TurnMark};
 use crate::{
-    ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
+    Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
     SkipReason,
 };
 
@@ -41,6 +44,18 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
 pub(crate) static STORE: Store = Store {
     below_home: None,
     checked_path: |root, path| checked_path(&root.anchor, path),
+    locate,
+    // agy finds a conversation by its id alone, in no folder of its cwd.
+    proof: |accounts, path, reported_id, cwd| {
+        prove_file(Agent::Antigravity, path, reported_id, |_| {
+            owner(header(path)?, cwd, accounts, directory_of(path), |accounts, id, _| {
+                Ok(directory(accounts.home(), id))
+            })
+        })
+    },
+    header: Some(|_, path| header(path)),
+    route: Some(|accounts, path, id, cwd| confirm_route(accounts.home(), path, id, cwd)),
+    catalog: Catalog::Folders(|root, since_unix_ms| worked_folders(&root.anchor, since_unix_ms)),
 };
 
 /// The folder of agy's conversation folders below the home: its account's
@@ -132,12 +147,12 @@ pub(crate) fn id_of(path: &Path) -> Option<&str> {
 }
 
 /// Conversation `id`'s own folder.
-pub(crate) fn directory(home: &Path, id: &str) -> PathBuf {
+fn directory(home: &Path, id: &str) -> PathBuf {
     home.join(sessions()).join(id)
 }
 
 /// The conversation folder a transcript path lies in.
-pub(crate) fn directory_of(path: &Path) -> Option<&Path> {
+fn directory_of(path: &Path) -> Option<&Path> {
     path.ancestors().nth(TRANSCRIPT.len())
 }
 
@@ -149,7 +164,7 @@ fn home_of(path: &Path) -> Option<&Path> {
 
 /// `path` resolved, refused unless it is exactly a conversation's
 /// transcript under agy's folder with no link anywhere below the home.
-pub(crate) fn checked_path(
+fn checked_path(
     home: &Path,
     path: &Path,
 ) -> std::result::Result<PathBuf, crate::RootRefusal> {
@@ -398,7 +413,7 @@ fn roots(db: &Connection) -> rusqlite::Result<Vec<Columns>> {
 /// newest [`SEARCH_ROWS`] root rows of agy's index, for the folders agents
 /// worked in (`SessionCatalog::worked_folders`). No index means no folders;
 /// an index Hide cannot read answers why.
-pub(crate) fn worked_folders(
+fn worked_folders(
     home: &Path,
     since_unix_ms: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, String> {
@@ -435,7 +450,7 @@ fn in_checkout(rows: Vec<Columns>, cwd: &Path) -> impl Iterator<Item = Row> + '_
 
 /// The id and checkout of the conversation whose transcript is `path`,
 /// refused for a subagent's conversation: it is never an operator's session.
-pub(crate) fn header(path: &Path) -> Result<Header> {
+fn header(path: &Path) -> Result<Header> {
     let id = id_of(path).ok_or_else(|| anyhow!("label_session_id_invalid"))?;
     let home = home_of(path).ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
     let row = row(home, id)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
@@ -458,7 +473,7 @@ pub(crate) fn title(path: &Path) -> Option<String> {
 /// `agy --conversation <id>` resumes the conversation agy stores under that
 /// id wherever it was started, so the route holds when this transcript is
 /// that conversation's, its row names `cwd`, and agy still has its store.
-pub(crate) fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
+fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
     let checked = checked_path(home, path).map_err(|_| anyhow!("session_route_unconfirmed"))?;
     if id_of(&checked) != Some(id) {
         return Err(anyhow!("session_route_missing"));
@@ -495,7 +510,7 @@ pub(crate) fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> R
 
 /// The transcript of the reported conversation, or with none reported the
 /// newest one the operator started in `cwd`.
-pub(crate) fn locate(
+fn locate(
     accounts: &crate::Accounts,
     identity: Option<&crate::SessionIdentity>,
     cwd: Option<&str>,
@@ -522,7 +537,7 @@ pub(crate) fn locate(
     let path = transcript(home, &id);
     crate::confirm_session_file(
         accounts,
-        crate::Agent::Antigravity,
+        Agent::Antigravity,
         &path,
         Some(&id),
         Some(cwd),

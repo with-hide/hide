@@ -1,9 +1,135 @@
 //! Codex's sessions: one JSONL file each (a rollout), by the day it began,
 //! `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl`.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::anyhow;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::account::Accounts;
+use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
+use crate::label_owner::prove_file;
+use crate::source::facts;
 use crate::store::Store;
+use crate::{
+    Agent, CODEX_FALLBACK_DAYS, DiscoveryBudget, Result, SessionError, SessionIdentity,
+    jsonl_files, newest_directories,
+};
 
 pub(crate) static STORE: Store = Store {
     below_home: None,
     checked_path: crate::native_file::checked_below,
+    locate,
+    proof: |_, path, reported_id, _| {
+        prove_file(Agent::Codex, path, reported_id, |file| {
+            Ok(facts::codex_meta_of(file)
+                .map_err(|error| match error {
+                    // Said as a lookup of a Pi or omp header over the cap says it.
+                    SessionError::Capacity { .. } => anyhow!(error.to_string()),
+                    _ => anyhow!("label_session_metadata_read_failed"),
+                })?
+                .and_then(|meta| meta["payload"]["id"].as_str().map(str::to_owned)))
+        })
+    },
+    header: None,
+    route: None,
+    catalog: Catalog::Files(Files {
+        walk: |root, files, walk| collect(root, 4, true, is_jsonl, files, walk),
+        folder: |_, path| {
+            let file = crate::source::open(path).map_err(HeaderError::unreadable)?;
+            facts::codex_meta_of(file)
+                .map(|meta| {
+                    meta.as_ref()
+                        .and_then(|value| value.pointer("/payload/cwd"))
+                        .and_then(Value::as_str)
+                        .map(PathBuf::from)
+                })
+                .map_err(|error| HeaderError::Refused(error.to_string()))
+        },
+        row: |_, path, cwd, kept| {
+            Some(list_transcript(Agent::Codex, path, cwd, kept, listed_id))
+        },
+        kept: Some(|_, _, _| true),
+    }),
 };
+
+/// The listing reached this file because its `session_meta` named its cwd
+/// within the cap; a file rewritten since keeps the path's id.
+fn listed_id(path: &Path) -> String {
+    let explicit = facts::codex_meta(path).ok().flatten().and_then(|value| {
+        value
+            .pointer("/payload/id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    explicit.unwrap_or_else(|| {
+        let digest = Sha256::digest(path.to_string_lossy().as_bytes());
+        format!("codex:{digest:x}")
+    })
+}
+
+fn locate(
+    accounts: &Accounts,
+    identity: Option<&SessionIdentity>,
+    cwd: Option<&str>,
+    budget: &mut DiscoveryBudget,
+) -> Result<PathBuf> {
+    let root = crate::session_root(accounts, Agent::Codex).expect("Codex keeps a file per session");
+    match identity {
+        Some(SessionIdentity::Path(path)) => crate::store::reported_file(path),
+        Some(SessionIdentity::Id(id)) => path_for_id(&root, id, budget),
+        None => newest_in(
+            &root,
+            cwd.ok_or(SessionError::CwdUnavailable)?,
+            budget,
+        ),
+    }
+}
+
+fn path_for_id(root: &Path, id: &str, budget: &mut DiscoveryBudget) -> Result<PathBuf> {
+    for directory in recent_days(root, budget)? {
+        for path in jsonl_files(&directory, budget)? {
+            if path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains(id))
+            {
+                return Ok(path);
+            }
+        }
+    }
+    Err(SessionError::SessionFileMissing)
+}
+
+fn newest_in(root: &Path, cwd: &str, budget: &mut DiscoveryBudget) -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    for directory in recent_days(root, budget)? {
+        for path in jsonl_files(&directory, budget)? {
+            let Some(modified) = fs::metadata(&path).and_then(|data| data.modified()).ok() else {
+                continue;
+            };
+            candidates.push((modified, path));
+        }
+    }
+    candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, path) in candidates {
+        if facts::codex_cwd(&path)?.as_deref() == Some(cwd) {
+            return Ok(path);
+        }
+    }
+    Err(SessionError::SessionFileMissing)
+}
+
+fn recent_days(root: &Path, budget: &mut DiscoveryBudget) -> Result<Vec<PathBuf>> {
+    let mut days = Vec::new();
+    for year in newest_directories(root, 2, budget)? {
+        for month in newest_directories(&year, 2, budget)? {
+            days.extend(newest_directories(&month, CODEX_FALLBACK_DAYS, budget)?);
+        }
+    }
+    days.sort();
+    days.reverse();
+    days.truncate(CODEX_FALLBACK_DAYS);
+    Ok(days)
+}

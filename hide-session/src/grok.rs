@@ -10,14 +10,19 @@
 //! bundled user guide, `17-sessions.md` and `19-plan-mode.md`.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
+use crate::account::Accounts;
+use crate::catalog::{Catalog, Files, SessionCatalogError, Walk, header_folder, read_whole};
+use crate::label_owner::prove_file;
+use crate::native_file::{Checkouts, inside_root, root_holding};
+use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
 use crate::store::Store;
 use crate::turns::{TurnMark, UserTurnContent};
-use crate::{ConversationEvent, EventKind, LineResult, SkipReason};
+use crate::{Agent, ConversationEvent, EventKind, LineResult, SkipReason};
 
 /// The conversation file inside a session directory.
 pub(crate) const UPDATES: &str = "updates.jsonl";
@@ -48,6 +53,48 @@ pub(crate) struct Summary {
 pub(crate) static STORE: Store = Store {
     below_home: None,
     checked_path: crate::native_file::checked_below,
+    locate: |accounts, identity, cwd, budget| FOLDERS.locate(accounts, identity, cwd, budget),
+    proof: |accounts, path, reported_id, cwd| {
+        prove_file(Agent::Grok, path, reported_id, |_| {
+            FOLDERS.owner(header(path, &mut { u64::MAX })?, path, cwd, accounts)
+        })
+    },
+    header: Some(|_, path| header(path, &mut { u64::MAX })),
+    route: Some(confirm_route),
+    catalog: Catalog::Files(Files {
+        walk: collect,
+        folder: |_, path| header_folder(header(path, &mut { u64::MAX })),
+        row: |accounts, path, cwd, _| {
+            read_whole(accounts, Agent::Grok, path, cwd, |path, _, parsed| {
+                // Grok keeps its current title and when the session was
+                // made beside the conversation.
+                let summary = summary(path, &mut 0).ok();
+                let opened = summary
+                    .as_ref()
+                    .and_then(|summary| summary.created_at_unix_ms);
+                (parsed.title, parsed.custom_title) = summary.map(|summary| summary.title).unzip();
+                opened
+            })
+        },
+        // Its title and checkout are in a file beside the conversation.
+        kept: None,
+    }),
+};
+
+static FOLDERS: Checkouts = Checkouts {
+    agent: Agent::Grok,
+    folder: |root, _, cwd| Ok(root.place.join(group_name(cwd)?)),
+    folder_of: group_of,
+    files: |group, reported_id, budget| {
+        Ok(match reported_id {
+            Some(id) => vec![group.join(id).join(UPDATES)],
+            None => crate::read_directory(group, budget)?
+                .into_iter()
+                .map(|session| session.join(UPDATES))
+                .collect(),
+        })
+    },
+    header,
 };
 
 /// `urlencoding::encode` of the cwd, which Grok uses as the group name.
@@ -102,18 +149,6 @@ fn sibling(path: &Path, name: &str, limit: u64, read_bytes: &mut u64) -> Result<
     Ok(Some(bytes))
 }
 
-/// Why a summary is refused for being no pane's root conversation.
-pub(crate) const NOT_ROOT: &str = "label_session_not_root";
-
-/// Why a summary is refused for naming no absolute folder.
-pub(crate) const CWD_UNCONFIRMED: &str = "label_session_cwd_unconfirmed";
-
-/// Whether a refused summary's `reason` says it names no folder a session
-/// could be placed in: it is no operator's session, or its folder is not one.
-pub(crate) fn places_in_no_folder(reason: &str) -> bool {
-    reason == NOT_ROOT || reason == CWD_UNCONFIRMED
-}
-
 /// Native identity, cwd and title from `summary.json`. A subagent child,
 /// a headless run or a hidden session is no pane's root conversation.
 pub(crate) fn summary(path: &Path, read_bytes: &mut u64) -> Result<Summary> {
@@ -165,6 +200,111 @@ pub(crate) fn summary(path: &Path, read_bytes: &mut u64) -> Result<Summary> {
         model: value["current_model_id"].as_str().map(str::to_owned),
         effort: value["reasoning_effort"].as_str().map(str::to_owned),
     })
+}
+
+/// The id, cwd and start a session's summary names, charging every byte read
+/// to `remaining`, a refused summary's too.
+fn header(path: &Path, remaining: &mut u64) -> Result<Header> {
+    if *remaining == 0 {
+        return Err(anyhow!("session_discovery_read_capacity"));
+    }
+    let mut read = 0;
+    let summary = summary(path, &mut read);
+    let over_budget = read > *remaining;
+    *remaining = remaining.saturating_sub(read);
+    // A summary over the naming cap is refused for its size first: that
+    // is what is wrong with it, whatever the budget left.
+    match summary {
+        Err(error) if error.to_string() == "label_session_metadata_line_capacity" => Err(error),
+        _ if over_budget => Err(anyhow!("session_discovery_read_capacity")),
+        summary => summary.map(|summary| Header {
+            id: summary.id,
+            cwd: summary.cwd,
+            opened_at_unix_ms: summary.created_at_unix_ms,
+        }),
+    }
+}
+
+/// `grok --resume <id>` takes the session folder named `<id>` in the
+/// launch cwd's own group before searching any other group, so that folder
+/// holding this session's summary is the one it resumes.
+fn confirm_route(accounts: &Accounts, path: &Path, id: &str, cwd: &Path) -> Result<()> {
+    let unconfirmed = |_| anyhow!("session_route_unconfirmed");
+    let checked = inside_root(accounts, Agent::Grok, path).map_err(unconfirmed)?;
+    let root = root_holding(accounts, Agent::Grok, path)
+        .ok_or_else(|| anyhow!("session_route_unconfirmed"))?;
+    if !cwd.is_absolute() || cwd.components().any(|part| part == Component::ParentDir) {
+        return Err(anyhow!("session_route_unconfirmed"));
+    }
+    let cwd = hide_platform::fs::identity::canonical(cwd)
+        .map_err(|_| anyhow!("session_route_unconfirmed"))?;
+    let group = (FOLDERS.folder)(root, accounts.home(), &cwd)?;
+    let group = inside_root(accounts, Agent::Grok, &group).map_err(unconfirmed)?;
+    if group_of(&checked) != Some(group.as_path()) {
+        return Err(anyhow!("session_route_unconfirmed"));
+    }
+    let summary = summary(&checked, &mut 0).map_err(|error| {
+        if error.to_string() == "label_session_not_root" {
+            error
+        } else {
+            anyhow!("session_route_unconfirmed")
+        }
+    })?;
+    if summary.id != id {
+        return Err(anyhow!("session_route_missing"));
+    }
+    Ok(())
+}
+
+/// Grok keeps a folder per session, grouped by cwd; only its conversation
+/// file is a session, and a folder's other files are never visited.
+fn collect(
+    root: &Path,
+    output: &mut Vec<PathBuf>,
+    walk: &mut Walk,
+) -> std::result::Result<(), SessionCatalogError> {
+    // Grok's own sweep may remove a folder between two listings.
+    let entries = |directory: &Path| match std::fs::read_dir(directory) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(SessionCatalogError::Io {
+            operation: "read_directory",
+            path: directory.to_path_buf(),
+            source,
+        }),
+    };
+    let folders = |entries: std::fs::ReadDir, walk: &mut Walk| {
+        let mut folders = Vec::new();
+        for entry in entries {
+            if !walk.visit() {
+                break;
+            }
+            let entry = entry.map_err(|source| SessionCatalogError::Io {
+                operation: "read_entry",
+                path: root.to_path_buf(),
+                source,
+            })?;
+            // A link or a dot entry is no native session folder.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !entry.file_name().to_string_lossy().starts_with('.')
+            {
+                folders.push(entry.path());
+            }
+        }
+        Ok::<_, SessionCatalogError>(folders)
+    };
+    let Some(groups) = entries(root)? else {
+        return Ok(());
+    };
+    for group in folders(groups, walk)? {
+        let Some(sessions) = entries(&group)? else {
+            continue;
+        };
+        for session in folders(sessions, walk)? {
+            output.push(session.join(UPDATES));
+        }
+    }
+    Ok(())
 }
 
 /// The plan awaiting the operator's approval, if any: `plan_mode.json`

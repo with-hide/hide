@@ -945,12 +945,7 @@ pub fn candidates(
             // Its history has no link reader (`ReaderFeature::Links`).
             crate::Agent::Cursor => continue,
         };
-        let roots = if agent.requires_native_file_proof() {
-            crate::native_file::roots(accounts, agent)
-        } else {
-            crate::session_roots(accounts, agent)
-        };
-        for root in roots {
+        for root in crate::catalog::stores(accounts, agent) {
             walk(&root, agent, depth, window, &mut found, &mut visited)?;
         }
     }
@@ -1096,8 +1091,8 @@ fn read_one(accounts: &Accounts, request: &ReadRequest) -> ReadAnswer {
         crate::ConversationCursor::new,
         crate::ConversationCursor::restore,
     );
-    let pi_before = if request.agent.requires_native_file_proof() {
-        match crate::source::facts::header(request.agent, &path).and_then(|header| {
+    let pi_before = if let Some(header) = crate::store::of(request.agent).header {
+        match header(accounts, &path).and_then(|header| {
             crate::confirm_session_file(
                 accounts,
                 request.agent,

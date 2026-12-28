@@ -231,22 +231,15 @@ fn read_found(
         return Err("session_route_owner_changed".into());
     }
     if request.exact_route {
-        if !request.agent.requires_native_file_proof() {
-            return Err("session_route_unsupported".into());
-        }
+        let confirm_route = crate::store::of(request.agent)
+            .route
+            .ok_or("session_route_unsupported")?;
         let native_id = before
             .native_session_id
             .as_deref()
             .ok_or("session_route_unconfirmed")?;
         let cwd = request.cwd.as_deref().ok_or("session_route_unconfirmed")?;
-        crate::native_file::confirm_route(
-            accounts,
-            request.agent,
-            &path,
-            native_id,
-            Path::new(cwd),
-        )
-        .map_err(|error| ReadRefusal::of(&error))?;
+        confirm_route(accounts, &path, native_id, Path::new(cwd)).map_err(|error| ReadRefusal::of(&error))?;
     }
     if request.agent == Agent::Hermes {
         // The proof and the look are each one read of the session's own row,

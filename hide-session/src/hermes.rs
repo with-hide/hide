@@ -36,6 +36,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
 use crate::account::{Accounts, Root};
+use crate::catalog::Catalog;
 use crate::label_owner::valid_native_id;
 use crate::source::FileIdentity;
 use crate::source::facts::Header;
@@ -59,6 +60,16 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
 pub(crate) static STORE: Store = Store {
     below_home: None,
     checked_path,
+    locate: |accounts, identity, cwd, _| locate(accounts, identity, cwd),
+    proof: |_, path, reported_id, cwd| proof(path, reported_id, cwd),
+    header: Some(|_, path| header(path)),
+    // `hermes --resume <id>` opens the session its database keeps under
+    // that id whichever folder it is started in, so the session's own
+    // row is the route's proof.
+    route: Some(|_, path, id, cwd| proof(path, Some(id), cwd.to_str()).map(drop)),
+    catalog: Catalog::Folders(|root, since| {
+        worked_folders(&root.place, since).map_err(String::from)
+    }),
 };
 
 /// SQLite's work in one read, past what a page of the smallest rows takes.
@@ -150,7 +161,7 @@ pub(crate) fn split(path: &Path) -> Option<(&Path, &str)> {
 
 /// `path` resolved, refused unless it names a session directly below the
 /// database of the account `root`, with no link on the way to it.
-pub(crate) fn checked_path(root: &Root, path: &Path) -> std::result::Result<PathBuf, RootRefusal> {
+fn checked_path(root: &Root, path: &Path) -> std::result::Result<PathBuf, RootRefusal> {
     let (database, id) = split(path).ok_or(RootRefusal::Outside)?;
     let checked = crate::native_file::checked_path_under(&root.anchor, root.suffix(), &root.place)?;
     if database != root.place
@@ -376,7 +387,7 @@ fn read_session(path: &Path) -> std::result::Result<Session, ReadRefusal> {
 /// the session has to have run in `cwd`. Its reach counts messages by their ids, as
 /// its conversation read does. A session has no file of its own to watch, so
 /// none is named.
-pub(crate) fn proof(
+fn proof(
     path: &Path,
     reported_id: Option<&str>,
     cwd: Option<&str>,
@@ -406,7 +417,7 @@ pub(crate) fn proof(
 }
 
 /// The id, folder and start of the session `path` names.
-pub(crate) fn header(path: &Path) -> anyhow::Result<Header> {
+fn header(path: &Path) -> anyhow::Result<Header> {
     let (_, id) = split(path).ok_or_else(|| anyhow!("label_session_id_invalid"))?;
     let session = read_session(path).map_err(anyhow::Error::new)?;
     Ok(Header {
@@ -421,7 +432,7 @@ pub(crate) fn header(path: &Path) -> anyhow::Result<Header> {
 
 /// The path of the reported session, or with none reported of the newest one
 /// the operator started in `cwd`.
-pub(crate) fn locate(
+fn locate(
     accounts: &Accounts,
     identity: Option<&crate::SessionIdentity>,
     cwd: Option<&str>,
@@ -549,7 +560,7 @@ pub(crate) fn keeps(database: &Path, id: &str) -> std::result::Result<bool, Read
 
 /// The folders the operator's sessions in `database` worked in since `since`,
 /// each session's with when it was last written; none with no database there.
-pub(crate) fn worked_folders(
+fn worked_folders(
     database: &Path,
     since: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, ReadRefusal> {

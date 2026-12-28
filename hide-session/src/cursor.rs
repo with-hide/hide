@@ -9,11 +9,19 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use anyhow::anyhow;
+use hide_agent_adapter::AccountKey;
 use prost::Message;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::account::Accounts;
+use crate::catalog::{
+    Catalog, Files, HeaderError, ProjectSession, SessionAvailability, collect, compact_snippet,
+    first_human,
+};
+use crate::file_cache::Listed;
 use crate::store::Store;
 use crate::{
     ConversationEvent, EventKind, ParsedSession, RescanReason, Result, RootRefusal, SessionError,
@@ -36,7 +44,79 @@ pub(crate) const CWD_UNCONFIRMED: &str = "cursor_cwd_unconfirmed";
 pub(crate) static STORE: Store = Store {
     below_home: Some(SESSIONS),
     checked_path: |root, path| checked_path(&root.anchor, path).map_err(|_| RootRefusal::Outside),
+    locate: |accounts, identity, cwd, budget| locate(accounts.home(), identity, cwd, budget),
+    proof: |accounts, path, reported_id, cwd| {
+        let accounts = accounts.ok_or_else(|| anyhow!("label_session_outside_roots"))?;
+        let cwd = cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?;
+        proof(accounts.home(), path, reported_id, cwd).map_err(|error| anyhow!(error.to_string()))
+    },
+    header: Some(|accounts, path| {
+        let header = header(accounts.home(), path).map_err(|error| anyhow!(error.to_string()))?;
+        Ok(crate::source::facts::Header {
+            id: header.id,
+            cwd: header.cwd,
+            opened_at_unix_ms: None,
+        })
+    }),
+    route: Some(|accounts, path, id, cwd| {
+        confirm_route(accounts.home(), path, id, cwd).map_err(|error| anyhow!(error.to_string()))
+    }),
+    catalog: Catalog::Files(Files {
+        walk: |root, files, walk| {
+            let store = |path: &Path| path.file_name().is_some_and(|name| name == "store.db");
+            collect(root, 2, false, store, files, walk)
+        },
+        folder: |accounts, path| {
+            header(accounts.home(), path)
+                .map(|header| Some(header.cwd))
+                .map_err(|error| match &error {
+                    SessionError::Checkpoint(reason) if reason == CWD_UNCONFIRMED => {
+                        HeaderError::NoFolder
+                    }
+                    _ => HeaderError::unreadable(&error),
+                })
+        },
+        row,
+        // Only a read proves its database.
+        kept: None,
+    }),
 };
+
+/// One chat as a project's sessions list it, its whole graph read.
+fn row(accounts: &Accounts, path: &Path, cwd: &Path, _: Option<Listed>) -> Option<Listed> {
+    let home = accounts.home();
+    let header = header(home, path).ok()?;
+    let scope = crate::SessionReadScope {
+        id: header.id.clone(),
+        cwd: cwd.to_str()?.to_owned(),
+    };
+    let (events, availability) = match read_all(home, path, &scope) {
+        Ok(parsed) => (parsed.events, SessionAvailability::Available),
+        Err(error) => (
+            Vec::new(),
+            SessionAvailability::Unavailable {
+                reason: error.to_string(),
+            },
+        ),
+    };
+    let session = ProjectSession {
+        id: header.id,
+        agent: crate::Agent::Cursor,
+        locator: path.to_path_buf(),
+        checkout_path: cwd.to_path_buf(),
+        first_human_request: first_human(&events).map(compact_snippet),
+        started_at_unix_ms: events
+            .first()
+            .and_then(|event| (event.at_unix_ms != 0).then_some(event.at_unix_ms)),
+        updated_at_unix_ms: header.updated_at.unwrap_or(header.created_at),
+        title: None,
+        event_count: events.len(),
+        availability,
+        stamp: None,
+        account: AccountKey::Default,
+    };
+    Some((session, None))
+}
 
 fn invalid(reason: &'static str) -> SessionError {
     SessionError::Checkpoint(reason.to_owned())
@@ -97,7 +177,7 @@ fn uuid(id: &str) -> bool {
         })
 }
 
-pub(crate) fn directory(cwd: &Path) -> Result<String> {
+fn directory(cwd: &Path) -> Result<String> {
     let spelling = cwd
         .to_str()
         .filter(|value| !value.chars().any(char::is_control))
@@ -106,7 +186,7 @@ pub(crate) fn directory(cwd: &Path) -> Result<String> {
     Ok(format!("{:x}", md5::compute(spelling.as_bytes())))
 }
 
-pub(crate) fn checked_path(home: &Path, path: &Path) -> Result<PathBuf> {
+fn checked_path(home: &Path, path: &Path) -> Result<PathBuf> {
     let checked = crate::native_file::checked_path_under(home, Path::new(SESSIONS), path)
         .map_err(|_| invalid("cursor_path_unconfirmed"))?;
     let root = hide_platform::fs::identity::canonical(home.join(SESSIONS))
@@ -1117,7 +1197,7 @@ pub(crate) fn activity(
     })
 }
 
-pub(crate) fn proof(
+fn proof(
     home: &Path,
     path: &Path,
     reported_id: Option<&str>,
@@ -1164,7 +1244,7 @@ pub(crate) fn proof(
     Ok(result)
 }
 
-pub(crate) fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
+fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
     if !uuid(id) {
         return Err(invalid("cursor_session_id_invalid"));
     }
@@ -1292,7 +1372,7 @@ fn root_contains(root: &Path, id: &str, budget: &mut crate::DiscoveryBudget) -> 
     Ok(found)
 }
 
-pub(crate) fn locate(
+fn locate(
     home: &Path,
     identity: Option<&crate::SessionIdentity>,
     cwd: Option<&str>,

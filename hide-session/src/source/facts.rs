@@ -40,6 +40,18 @@ pub(crate) struct Header {
     pub opened_at_unix_ms: Option<u64>,
 }
 
+/// Why a header is refused for being no pane's root conversation.
+pub(crate) const NOT_ROOT: &str = "label_session_not_root";
+
+/// Why a header is refused for naming no absolute folder.
+pub(crate) const CWD_UNCONFIRMED: &str = "label_session_cwd_unconfirmed";
+
+/// Whether a refused header's `reason` says it names no folder a session
+/// could be placed in: it is no operator's session, or its folder is not one.
+pub(crate) fn places_in_no_folder(reason: &str) -> bool {
+    reason == NOT_ROOT || reason == CWD_UNCONFIRMED
+}
+
 fn naming_capacity() -> SessionError {
     SessionError::Capacity {
         resource: "line_bytes",
@@ -197,55 +209,6 @@ pub(crate) fn codex_cwd(path: &Path) -> Result<Option<String>> {
     }))
 }
 
-/// The native header of a Pi, omp, Grok or agy session.
-pub(crate) fn header(agent: Agent, path: &Path) -> anyhow::Result<Header> {
-    let mut remaining = u64::MAX;
-    header_budgeted(agent, path, &mut remaining)
-}
-
-/// [`header`], charging the bytes it reads to `remaining`.
-pub(crate) fn header_budgeted(
-    agent: Agent,
-    path: &Path,
-    remaining: &mut u64,
-) -> anyhow::Result<Header> {
-    if agent == Agent::Antigravity {
-        // The index row, not the transcript, names the conversation's checkout.
-        return crate::antigravity::header(path);
-    }
-    if agent == Agent::Hermes {
-        return crate::hermes::header(path);
-    }
-    if *remaining == 0 {
-        return Err(anyhow!("session_discovery_read_capacity"));
-    }
-    if agent == Agent::Grok {
-        let mut read = 0;
-        let summary = crate::grok::summary(path, &mut read);
-        // Every byte read is charged, a refused summary's too.
-        let over_budget = read > *remaining;
-        *remaining = remaining.saturating_sub(read);
-        // A summary over the naming cap is refused for its size first: that
-        // is what is wrong with it, whatever the budget left.
-        if let Err(error) = &summary
-            && error.to_string() == "label_session_metadata_line_capacity"
-        {
-            return summary.map(|_| unreachable!());
-        }
-        if over_budget {
-            return Err(anyhow!("session_discovery_read_capacity"));
-        }
-        let summary = summary?;
-        return Ok(Header {
-            id: summary.id,
-            cwd: summary.cwd,
-            opened_at_unix_ms: summary.created_at_unix_ms,
-        });
-    }
-    let file = super::open(path).map_err(|_| anyhow!("label_session_file_unavailable"))?;
-    native_header(agent, file, remaining)
-}
-
 /// The next record of a strict header: whole, within the naming cap and
 /// JSON. Every byte the scan read for it is charged to `remaining` once,
 /// what it read past the record into its buffer and a refused or failed
@@ -295,7 +258,7 @@ pub(crate) fn native_header(
     head.set_strict(true);
     let first = header_record(&mut head, remaining)?;
     let value = if agent == Agent::Omp && first["type"] == "title" {
-        crate::native_file::title_snapshot(&first)
+        crate::pi::title_snapshot(&first)
             .ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
         header_record(&mut head, remaining)?
     } else {
@@ -372,7 +335,7 @@ pub(crate) fn omp_title(
     match record {
         Some(HeadRecord::Complete(record)) => {
             let value = serde_json::from_slice(&record).map_err(|_| unconfirmed())?;
-            crate::native_file::title_snapshot(&value).ok_or_else(unconfirmed)
+            crate::pi::title_snapshot(&value).ok_or_else(unconfirmed)
         }
         Some(HeadRecord::Passed) => Err(naming_capacity()),
         Some(HeadRecord::Unfinished(_)) if *read_bytes - before >= allowance => Err(spent()),
