@@ -449,19 +449,21 @@ fn page(path: &Path, ask: &Ask<'_>) -> Result<Page, ReadRefusal> {
 
 /// The place of the message `id`'s session is being written into: the newest
 /// one a turn is made of, unless it says it ended. An older one that never said
-/// so was left behind by a program that died, and is read as it stands.
+/// so was left behind by a program that died, and is read as it stands. A
+/// command the person runs themselves (`!`) or a notice may be written beside an
+/// answer under way and says nothing of it.
 pub(crate) fn open_at(connection: &Connection, id: &str) -> rusqlite::Result<Option<u64>> {
     let newest = connection
         .query_row(
             &format!(
                 "SELECT seq, CASE \
                  WHEN octet_length(data) > {SCAN_LIMIT_BYTES} OR NOT json_valid(data) THEN 0 \
-                 WHEN type IN ('assistant', 'shell') \
+                 WHEN type = 'assistant' \
                  THEN json_extract(data, '$.time.completed') IS NULL \
                  WHEN type = 'compaction' \
                  THEN coalesce(json_extract(data, '$.status') = 'running', 0) ELSE 0 END \
                  FROM session_message WHERE session_id = ?1 \
-                 AND type IN ('user', 'assistant', 'shell', 'compaction', 'idle') \
+                 AND type IN ('user', 'assistant', 'compaction', 'idle') \
                  ORDER BY seq DESC LIMIT 1"
             ),
             [id],

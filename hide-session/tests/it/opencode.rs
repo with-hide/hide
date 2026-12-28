@@ -591,6 +591,13 @@ fn an_answer_is_read_once_it_is_whole() {
     );
     let text = |words: &str| json!({"type": "text", "text": words});
     part(&server, TURNS, seq, 0, &text("이어"));
+    // The person's own `!ls` beside it ends no answer.
+    write(
+        &server,
+        TURNS,
+        "shell",
+        json!({"shellID": "sh_1", "command": "ls", "status": "exited"}),
+    );
     let writing = laid.label_on(TURNS, &first).unwrap();
     assert_eq!(said(&writing, LabelEventKind::Human), ["이어서 말해 줘"]);
     assert!(said(&writing, LabelEventKind::Assistant).is_empty());
