@@ -34,8 +34,8 @@ pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
     Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
     MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, ProofReference,
-    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, Shared, SignIn, Switch, Systems,
-    Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, SignIn, Switch, Systems, Template,
+    TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
     switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
@@ -60,11 +60,22 @@ pub struct Builtin {
     pub find: Option<Find>,
     pub input: Input,
     pub session: Option<Session>,
+    /// That one background process runs the agent's conversations
+    /// (`[shared]`).
+    pub shared: Option<Shared>,
     pub start_args: &'static [&'static str],
     pub resume_session: Option<&'static [&'static str]>,
     pub resume_last: Option<&'static [&'static str]>,
     /// The file itself, for the screen rules.
     pub text: &'static str,
+}
+
+/// The process an agent's conversations share and how its programs are known
+/// (`[shared]`; `file::SharedFile` says what each field means).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shared {
+    pub process: &'static str,
+    pub module: Option<&'static str>,
 }
 
 impl Builtin {
@@ -90,7 +101,7 @@ impl Builtin {
 }
 
 pub(crate) mod builtin {
-    use super::{Builtin, Hooks, Input, ProofReference, Session, Systems};
+    use super::{Builtin, Hooks, Input, ProofReference, Session, Shared, Systems};
     use crate::{AlreadyOpen, Find, FullAccess, Launch, Quit};
     include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
 }
@@ -153,9 +164,6 @@ pub struct Definition {
     /// The keys that interrupt a turn under way (`[interrupt]`); built-in
     /// agents alone, and their copies.
     pub interrupt: Option<Interrupt>,
-    /// That one background process runs the agent's conversations
-    /// (`[shared]`); built-in agents alone, and their copies.
-    pub shared: Option<Shared>,
     /// The line the operator runs in a terminal to sign the agent in, and
     /// whether Hide reads that sign-in (`[sign_in]`); built-in agents alone,
     /// and their copies.
@@ -616,7 +624,6 @@ fn new_definition(
         desk: file.desk.unwrap_or_default(),
         switch: file.switch.unwrap_or_default(),
         interrupt: file.interrupt,
-        shared: file.shared,
         sign_in: file.sign_in,
         source,
         based_on: None,
@@ -711,7 +718,6 @@ fn based_on(
         desk: builtin.desk.clone(),
         switch: builtin.switch.clone(),
         interrupt: builtin.interrupt.clone(),
-        shared: builtin.shared.clone(),
         sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),

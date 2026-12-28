@@ -125,13 +125,13 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     let pane = daemon.window.until("the project's pane", pane_of).await;
     let geometry = json!({"pane_id": pane, "cols": 120, "rows": 40, "new_view": true});
     daemon.window.send("terminal_viewport", geometry).await;
-    let agent = hide_agent_adapter::definition::builtins()
-        .iter()
+    let agent = hide_agent_adapter::declared()
+        .map(|row| row.definition)
         .find(|definition| definition.shared.is_some())
         .unwrap();
     let shared = agent.shared.as_ref().unwrap();
     // Both programs run under the agent's own name, by which Hide knows them.
-    let exe = app.home.join(&agent.executables[0]);
+    let exe = app.home.join(agent.executables[0]);
     std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &exe).unwrap();
     let said = app.home.join("said");
     let line = format!(
@@ -169,7 +169,7 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         let state = account.path(hide_agent_adapter::AccountPath::State)?;
         (known.adapter().id == agent.id).then(|| state.to_owned())
     });
-    let holder = folder.unwrap().join(&shared.process);
+    let holder = folder.unwrap().join(shared.process);
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
     std::fs::write(holder, json!({ "pid": server.id() }).to_string()).unwrap();
 

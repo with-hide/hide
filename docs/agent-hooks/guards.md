@@ -108,7 +108,23 @@ How it fails (D-27):
 - A payload past the helper's 256 KiB read is judged by the tool name and the paths that arrived, a patch's file lines included; a shell command cut short is not judged.
 - agy sorts its payload's keys, so a long file write is cut inside its new text, before the tool's name and target; such a write is refused in a project where a protection judges writes, since its target may be one the protection guards.
 
-The payload each runtime sends, observed on the versions Hide installs into (`hide_agent_hooks::guardrails::payload`):
+### What the guards judge
+
+The project guardrails, the pane's plan, the Hide global instruction's guard and the opener guard judge a call by what it is read as, by one rule for every agent.
+`hide_agent_hooks::guardrails::payload` reads it for all of them but one: the opener guard of an agent with a command hook reads the shell call through `pre_tool::read_call`.
+
+- A shell tool's command, by its words, in [the syntax of the shell that runs it](#which-shell-reads-a-call).
+- Code a call carries as text, run inline (`python3 -c`, `node -e`) or by a tool for it (Hermes's `execute_code` and `browser_exec`, the `eval` of omp and omo), as the shell command that runs the same text inline.
+  The guards read no programming language: such code that writes a protected file, pushes to the base branch or opens a page by its own calls runs, and is refused only for naming the Hide global instruction beside its folder, or a protected file by a text that is that file's path.
+  What the code does through the agent's own tools is a call of that tool, and is judged as one.
+- A write or a read of the files the call names.
+  A script's write whose files Hide cannot read is refused where a guard judges writes; a command hook's with no path it knows runs.
+- Nothing else, in any agent: search, the web and its pages, questions, plans, messages, the agent's own memory, notes, skills and jobs, and the tools of an MCP server or of another extension or plugin.
+
+An agent with a script of Hide's gets these lists written into it by the kit, and they hold every built-in tool of the version its guide names, judged or not: a tool in neither part is one nobody has decided on.
+Which of its tools is read as what is in the agent's guide: [Pi and omp](pi-omp.md#the-tools-the-guards-judge), [Hermes](hermes.md#the-tools-the-guards-judge).
+
+The payload each runtime sends, observed on the versions Hide installs into:
 
 | Runtime | Reads | Writes | Shell |
 |---|---|---|---|
@@ -119,7 +135,6 @@ The payload each runtime sends, observed on the versions Hide installs into (`hi
 | Hermes 1.1.1 | `read_file`, `vision_analyze`, `video_analyze` | `write_file`, `patch`, `text_to_speech` | `terminal`, `process_manage`, `execute_code`, `browser_exec` ([The tools the guards judge](hermes.md#the-tools-the-guards-judge)) |
 
 A key another version renames reads as no path, and the call runs.
-The guards read a shell command's words and no programming language, in every agent: code run inline (`python3 -c`, `node -e`) or by a tool for it (Hermes's `execute_code` and `browser_exec`, the `eval` of omp and omo) that writes a protected file, pushes to the base branch or opens a page by its own calls runs, and is refused only for naming the Hide global instruction beside its folder, or a protected file by a text that is that file's path.
 Claude Code's and Codex's hooks select the file tools from matcher version eight (`hide-subagents@8`) and Grok's from `hide-guidance@5` (from `@6` their entries carry no matcher at all, so every tool call reaches the hook for the letters due while the agent works); the Pi and omp extension sends a call of the guards' own list (`guardrails::payload::script_tools`) to the helper only while some project of the machine has a protection on, read again when the policy file changes, or the pane's plan bounds it ([The pane's plan record](#the-panes-plan-record)), so a machine with neither starts no helper for a file tool (B27); a write whose file it cannot read is judged as one Hide could not read; a missing or unreadable policy sends the call in a pane, where the helper records why, and starts nothing outside one.
 A session outside a pane, or an agent started in another agent's shell, says so (`guard_only`), and the helper then runs the guardrails alone, whatever pane variables the shell inherited.
 A command hook pays one policy read per call and parses the payload only when some protection is on ([PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#the-guardrails-on-a-pre-tool-call)).

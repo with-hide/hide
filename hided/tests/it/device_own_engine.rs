@@ -408,10 +408,12 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
     panes
         .recovered(Duration::from_secs(10))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    let shared = hide_agent_adapter::definition::builtin("hermes")
-        .and_then(|definition| definition.shared.as_ref())
+    let shared = hide_agent_adapter::AgentId::Hermes
+        .adapter()
+        .definition
+        .shared
         .context("the agent's shared process")?;
-    let module = shared.module.as_deref().context("the agent's module")?;
+    let module = shared.module.context("the agent's module")?;
     let agent = device.environment.home.join("agent.py");
     std::fs::write(&agent, AGENT)?;
     // Code handed to `-c` that names the agent's module, as its own launcher
@@ -459,11 +461,7 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()?;
-    let holder = device
-        .environment
-        .home
-        .join(".hermes")
-        .join(&shared.process);
+    let holder = device.environment.home.join(".hermes").join(shared.process);
     std::fs::create_dir_all(holder.parent().context("a folder")?)?;
     std::fs::write(
         holder,

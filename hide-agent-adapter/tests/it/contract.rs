@@ -2,9 +2,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::composer::Region;
-use hide_agent_adapter::{
-    ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter, definition,
-};
+use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter, declared};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -12,12 +10,6 @@ fn root() -> PathBuf {
         .parent()
         .unwrap()
         .to_owned()
-}
-
-/// Every agent that declares what Hide does with it: the ones Hide offers,
-/// and Hermes, which Hide does not start yet.
-fn declared() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
-    ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
 }
 
 #[test]
@@ -53,11 +45,11 @@ fn declarations_match_independent_support_samples() {
                 "a name finds an agent Hide offers and no other"
             );
         }
-        if let HookInstall::Plugin(dialect) = row.hook {
+        if let HookInstall::Plugin(_) = row.hook {
             assert_eq!(
-                dialect.shares_a_process(),
-                definition::builtin(row.id).is_some_and(|agent| agent.shared.is_some()),
-                "{}: the plugin's helper and the agent's definition say alike where it runs",
+                row.guard.map(|dialect| dialect.adapter().id),
+                Some(row.id),
+                "{}: the script's helper reads its calls in the agent's own dialect, which `guard` names",
                 row.id
             );
         }

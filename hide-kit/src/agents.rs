@@ -174,17 +174,11 @@ const fn project(declaration: &'static hide_agent_adapter::AgentAdapter) -> Agen
                 HookSupport::Part(ComponentId::ClaudeCodeHook)
             }
             HookInstall::Runtime(HookDialect::Codex) => HookSupport::Part(ComponentId::CodexHook),
-            // Pi's and omp's dialects are spoken by a script of Hide's, and
-            // Grok's and Cursor's by the guidance file, never by a settings
-            // file; the table is a constant, so a declaration saying otherwise
-            // fails the build.
-            HookInstall::Runtime(HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes) => {
-                panic!("this agent's hook is a script file of Hide's, not a settings file")
-            }
-            HookInstall::Runtime(
-                HookDialect::Grok | HookDialect::Cursor | HookDialect::Antigravity,
-            ) => {
-                panic!("Grok's, Cursor's and agy's hooks are installed as a guidance file")
+            // Every other dialect is spoken by a script or a guidance file of
+            // Hide's; the table is a constant, so a declaration saying
+            // otherwise fails the build.
+            HookInstall::Runtime(_) => {
+                panic!("this agent's hook is a file of Hide's own, not a settings file's entry")
             }
             HookInstall::Guidance(GuidanceDialect::Cursor) => {
                 HookSupport::Guidance(GuidanceAgent::Cursor)

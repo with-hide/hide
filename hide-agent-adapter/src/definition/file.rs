@@ -109,7 +109,7 @@ struct File {
     /// That one background process runs the agent's conversations
     /// ([`Shared`]); the built-in files' alone.
     #[serde(default)]
-    pub shared: Option<Shared>,
+    pub shared: Option<SharedFile>,
     /// How the operator signs the agent in ([`SignIn`]); the built-in files'
     /// alone.
     #[serde(default)]
@@ -504,10 +504,11 @@ pub const INTERRUPT_KEY_NAMES: [&str; 2] = ["esc", "ctrl-c"];
 /// says, from the program in front of a pane, which conversation the pane
 /// shows, and names the conversation it asks for from the shared process
 /// (`hide_host::shared_process`, ADR 0009). An agent that leaves the table
-/// out speaks for a pane only from under that pane's shell.
+/// out speaks for a pane only from under that pane's shell. `build.rs` writes
+/// it out as the constant [`super::Shared`].
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Shared {
+pub struct SharedFile {
     /// The file the process holds while it runs, below the account's folder
     /// (`[account.paths] state`): JSON whose `pid` is its own.
     pub process: String,
@@ -520,7 +521,7 @@ pub struct Shared {
     pub module: Option<String>,
 }
 
-fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
+fn check_shared(name: &str, shared: &SharedFile) -> Result<(), String> {
     let part = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']);
     if !shared.process.split('/').all(part) {
         return Err(format!(
@@ -1158,7 +1159,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
-    pub shared: Option<Shared>,
+    pub shared: Option<SharedFile>,
     pub sign_in: Option<SignIn>,
     /// `logo`: the picture's path as written, relative to the folder.
     pub logo: Option<String>,
