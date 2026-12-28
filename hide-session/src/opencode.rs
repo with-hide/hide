@@ -91,6 +91,7 @@ pub(crate) static STORE: Store = Store {
         read: crate::usage::opencode::read,
     })),
     title: |_, _, _, parsed| parsed.title.clone(),
+    unread_forms: &[SCHEMA_UNKNOWN, ONE_ONLY],
     standing: None,
     subagents: None,
 };

@@ -22,6 +22,7 @@ fn kit(omp_on: bool) -> hide_kit::KitReport {
         reason: None,
         why: None,
         location: None,
+        settings: None,
     };
     hide_kit::KitReport {
         agents: vec![hide_kit::AgentReport {

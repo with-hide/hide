@@ -14,9 +14,6 @@ import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { SelectButton } from "./ui/select";
 
-/** The longest model name a start takes (`hide_agent_adapter::valid_model`). */
-const MAX_MODEL_NAME = 80;
-
 /** Why there is no list to choose from. */
 export function noListReason(catalog: Extract<ModelCatalog, { state: "unavailable" }>, t: TFunction<"translation">): string {
   return catalog.reason === null ? t("agentPicker.catalogEmpty") : t("agentPicker.catalogUnavailable", { reason: catalog.reason });
@@ -37,7 +34,6 @@ export function ModelNameField({ model, reason, onChange, onDone, size = "defaul
         placeholder={t("agentPicker.modelDefault")}
         aria-label={t("common.model")}
         aria-describedby={note}
-        maxLength={MAX_MODEL_NAME}
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="none"

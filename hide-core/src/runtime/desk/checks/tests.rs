@@ -1383,7 +1383,7 @@ impl Desk {
 /// A finished reply goes to the bot as it settles, once, whatever the thread
 /// asks: the bot hears that the question waits already, and may end without a
 /// word. Putting the question away says nothing more, and what the thread
-/// finishes after the answer is a result too.
+/// finishes after the answer given in the main conversation is a result too.
 #[test]
 fn a_finished_reply_reaches_the_bot_once_while_its_thread_asks() {
     for asks in ASKS {
@@ -1408,7 +1408,8 @@ fn a_finished_reply_reaches_the_bot_once_while_its_thread_asks() {
         assert!(desk.quiet(), "{asks:?}: brought back");
         assert_eq!(desk.held(), (1, 0), "{asks:?}");
 
-        let (on, _) = desk.turn(json!({"thread": thread, "text": "Friday"}));
+        let said = json!({"thread": thread, "text": "Friday", "from_conversation": true});
+        let (on, _) = desk.turn(said);
         assert!(desk.quiet(), "{asks:?}: it works on");
         desk.end(&on, TurnOutcome::Done);
         // What it asked is over.
@@ -1506,7 +1507,8 @@ fn work_asked_of_a_thread_whose_question_was_put_away_stays_there() {
 }
 
 /// Hide AI reads a reply after it went back as often as before: the answer to
-/// what it read goes on with that work, which reports once more.
+/// what it read, given in the main conversation, goes on with that work, which
+/// reports once more.
 #[test]
 fn a_reply_read_as_a_question_after_it_went_back_owes_the_next_result() {
     let mut desk = Desk::new();
@@ -1515,10 +1517,67 @@ fn a_reply_read_as_a_question_after_it_went_back_owes_the_next_result() {
     desk.end(&told, TurnOutcome::Done);
     desk.read_as_question(thread, "Merge it?");
     assert!(desk.quiet(), "the reply went once");
-    let (on, _) = desk.turn(json!({"thread": thread, "text": "Merge it"}));
+    let said = json!({"thread": thread, "text": "Merge it", "from_conversation": true});
+    let (on, _) = desk.turn(said);
     desk.end(&on, TurnOutcome::Done);
     let (told, _) = desk.told();
     assert!(told.text.contains(&format!("[Result #{thread}]")));
+}
+
+/// The operator's words are answered where they said them (2026-12-28): once
+/// the result went back, what they say in the thread goes on there alone,
+/// answer or not, though it asks again; an answer given in the main
+/// conversation, over its box or in its words, brings what comes of it back,
+/// and never the reply that stayed in the thread.
+#[test]
+fn an_answer_is_told_where_the_operator_gave_it() {
+    for asks in ASKS {
+        let mut desk = Desk::new();
+        let (thread, _) = desk.worked_and_asks(asks);
+        let (told, _) = desk.told();
+        desk.end(&told, TurnOutcome::Done);
+
+        let (on, grant) = desk.turn(json!({"thread": thread, "text": "Friday"}));
+        desk.runtime.snapshot.navigator.agents.clear();
+        desk.runtime.desk_note_session_asks();
+        let card = desk.ask(grant, "Which room?", &["The big one", "The small one"]);
+        desk.end(&on, TurnOutcome::Done);
+        assert!(desk.quiet(), "{asks:?}: said in the thread");
+
+        let press = json!({"thread": thread, "text": "The big one", "ask": card, "way": "choice",
+            "from_conversation": true});
+        let (on, grant) = desk.turn(press);
+        let card = desk.ask(grant, "Who opens?", &[]);
+        desk.end(&on, TurnOutcome::Done);
+        let (told, _) = desk.told();
+        assert_eq!(told.text.matches("[Result #").count(), 1, "{asks:?}");
+        desk.end(&told, TurnOutcome::Done);
+
+        let (words, bot) = desk.say("Mina does");
+        desk.answer(bot, thread, card).unwrap();
+        let (on, _) = desk.next();
+        assert_eq!(on.thread, thread, "{asks:?}");
+        desk.end(&words, TurnOutcome::Done);
+        desk.end(&on, TurnOutcome::Done);
+        let (told, _) = desk.told();
+        assert_eq!(told.text.matches("[Result #").count(), 1, "{asks:?}");
+    }
+}
+
+/// The main conversation's own question, answered over its box, is told
+/// nothing of itself.
+#[test]
+fn an_answer_to_the_main_conversations_own_question_is_no_result() {
+    let mut desk = Desk::new();
+    let (turn, grant) = desk.say("plan the week");
+    let card = desk.ask(grant, "Which day?", &["Tuesday", "Friday"]);
+    desk.end(&turn, TurnOutcome::Done);
+    let press = json!({"thread": ROOM, "text": "Friday", "ask": card, "way": "choice",
+        "from_conversation": true});
+    let (on, _) = desk.turn(press);
+    desk.end(&on, TurnOutcome::Done);
+    assert!(desk.quiet());
+    assert_eq!(desk.held().0, 0);
 }
 
 /// A thread whose turn holds nothing but its card has no result, before the
@@ -1586,7 +1645,8 @@ fn a_bot_takes_no_place_of_a_question_its_thread_asks() {
             desk.fold(&id, "open");
         }
         assert_eq!(desk.ids(), [id.as_str()], "{away}: the thread's own");
-        let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "choice"});
+        let press = json!({"thread": job.thread, "text": "Friday", "ask": card, "way": "choice",
+            "from_conversation": true});
         let (on, _) = desk.turn(press);
         assert_eq!(on.thread, job.thread, "{away}: back to who asked");
         desk.end(&on, TurnOutcome::Done);

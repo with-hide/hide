@@ -112,7 +112,7 @@ fn launch(
         None => "None".to_owned(),
     };
     Ok(format!(
-        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, fork_typed: {:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
+        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, fork_typed: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
         launch.model,
         launch.effort,
         if launch.effort.is_empty() {

@@ -1026,11 +1026,8 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
         hide_session::ReadRefusal::Refused(reason) => match reason.as_str() {
             "session_file_missing" => ErrorCode::NotFound,
             hide_session::account::ACCOUNT_UNREGISTERED => ErrorCode::OutsideRoot,
-            "session_kind_unsupported"
-            | "thread_unsupported"
-            | hide_session::hermes::SCHEMA_UNKNOWN
-            | hide_session::opencode::SCHEMA_UNKNOWN
-            | hide_session::opencode::ONE_ONLY => ErrorCode::Unsupported,
+            "session_kind_unsupported" | "thread_unsupported" => ErrorCode::Unsupported,
+            _ if refusal.is_unread_form() => ErrorCode::Unsupported,
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },

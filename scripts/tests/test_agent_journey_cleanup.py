@@ -180,9 +180,7 @@ class LocalStarts(unittest.TestCase):
         for row in active_rows(load_contract(Path(__file__).resolve().parents[2])):
             kind, update = row["agent_cli"], row["fake_home"]["auto_update"]
             with self.subTest(kind=kind):
-                # What the route makes before it: the agent's private folder.
-                if ROUTES[kind]["config"]:
-                    private_directory(home / ROUTES[kind]["config"])
+                # The route makes no folder of its own before it for an agent whose login it copies none of.
                 variables, reason = update_check(kind, home, update)
                 if reason:
                     left_on[kind] = reason

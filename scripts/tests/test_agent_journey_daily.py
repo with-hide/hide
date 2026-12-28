@@ -406,12 +406,15 @@ class Runner(unittest.TestCase):
         self.assertEqual((code, record["run"]), (0, "ok"))
         selected = journeys[0][journeys[0].index("--agents") + 1].split(",")
         self.assertEqual(sorted(selected), sorted(key for key in kinds
-                                                  if key not in silent and key not in daily.EXCLUDED_AGENTS))
+                                                  if key not in silent and key not in daily.EXCLUDED_AGENTS
+                                                  and kinds[key] not in daily.UNSTARTED))
         rows = {row["id"]: row for row in record["agents"]}
         self.assertEqual(list(rows), list(kinds))
         self.assertEqual((rows["codex"]["result"], rows["codex"]["outside"]), ("login needed", "login needed"))
         self.assertEqual((rows["grok"]["result"], rows["grok"]["outside"]), ("not measured", "usage limit"))
-        for key in set(daily.EXCLUDED_AGENTS) & set(kinds):
+        for key in kinds:
+            if key not in daily.EXCLUDED_AGENTS and kinds[key] not in daily.UNSTARTED:
+                continue
             self.assertEqual(rows[key]["result"], "excluded")
         self.assertEqual(rows["claude-code"]["result"], "pass")
 

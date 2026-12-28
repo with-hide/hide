@@ -33,7 +33,8 @@ use serde_json::{Value, json};
 
 use crate::adapters::{self, home, request};
 
-/// The agents whose sessions are files of records.
+/// The agents whose sessions are files of records, by hand: no check asks for
+/// one that is left out.
 const FILE_AGENTS: [Agent; 6] = [
     Agent::Claude,
     Agent::Codex,

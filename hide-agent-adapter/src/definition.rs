@@ -399,6 +399,12 @@ pub enum SwitchTo<'a> {
     Effort(&'a str),
 }
 
+/// Whether a model name may stand in a line typed into a running session: one
+/// a start takes, less `@`, which opens a list of files in some composers.
+fn typed_model(model: &str) -> bool {
+    crate::model_refusal(model).is_none() && !model.contains('@')
+}
+
 impl Switch {
     /// The line that makes `to` in a session that runs with `now`, as
     /// `[switch]` writes it: refused as `switch_unsupported` for a slot the
@@ -414,7 +420,7 @@ impl Switch {
         match to {
             SwitchTo::Model(model) => {
                 let line = self.model.as_deref().ok_or("switch_unsupported")?;
-                if !crate::valid_model(model) {
+                if !typed_model(model) {
                     return Err("invalid_model");
                 }
                 Ok(line.replace("{model}", model))
@@ -429,7 +435,7 @@ impl Switch {
                     return Ok(line);
                 }
                 let model = now.model.as_deref().ok_or("needs_model")?;
-                if !crate::valid_model(model) {
+                if !typed_model(model) {
                     return Err("invalid_model");
                 }
                 Ok(line.replace("{model}", model))

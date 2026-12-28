@@ -8,7 +8,7 @@ from agent_live_check.protection import MAX_CONFIG_FILES, ProtectionError, share
 from . import claude_watch, database_watch
 from .watch_markers import MAX_SCAN_BYTES, Markers
 
-WATCH = (".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi")
+WATCH = (".claude", ".codex", ".gemini", ".grok", ".hermes", "AppData/Local/hermes", ".omp", ".pi")
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.
@@ -21,6 +21,7 @@ CONFIGURATION = (
     ".omp/agent/config.yml", ".omp/agent/config.yaml", ".omp/agent/models.yml",
     ".omp/agent/settings.json", ".omp/agent/secrets.yml", ".omp/agent/secret-placeholder.key",
     ".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json",
+    "AppData/Local/hermes/config.yaml", "AppData/Local/hermes/.env", "AppData/Local/hermes/auth.json",
 )
 
 

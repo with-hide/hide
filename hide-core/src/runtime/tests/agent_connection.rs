@@ -129,6 +129,7 @@ pub(super) fn kit_rows(runtime: &mut Runtime, codex_daemon_on: Option<bool>) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                settings: None,
                 repairs: false,
             };
             crate::model::KitAgentSnapshot {

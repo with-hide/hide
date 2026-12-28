@@ -475,6 +475,7 @@ mod tests {
                     state: ComponentState::Installed,
                     why: None,
                     location: None,
+                    settings: None,
                     repairs: false,
                 },
                 hook: Some(KitPieceSnapshot::of(
@@ -483,6 +484,7 @@ mod tests {
                         reason: None,
                         why: cause.map(|cause| PartWhy { cause, value: None }),
                         location: None,
+                        settings: None,
                     },
                     true,
                 )),
@@ -658,6 +660,7 @@ mod tests {
             state: ComponentState::Installed,
             why: None,
             location: None,
+            settings: None,
             repairs: false,
         });
         report.profiles = Some(profile);

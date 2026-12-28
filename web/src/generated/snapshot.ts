@@ -5138,6 +5138,10 @@ export interface KitPiece {
   why: KitWhy | null;
   location: string | null;
   /**
+   * The agent's own settings file the piece adds a line to as well.
+   */
+  settings?: string;
+  /**
    * Whether Reinstall repairs this piece ([`reinstall_repairs`]).
    */
   repairs: boolean;

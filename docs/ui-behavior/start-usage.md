@@ -47,6 +47,7 @@ A start on a connected device lists that device's own models and defaults once t
 While the catalog is being read the model menu shows the remembered model or `모델`, is disabled, and gives the reason in its tooltip; starting is never held back by it.
 Once the reading is over and there is no list to open, whatever the agent (Hermes has none Hide can read; a list that failed to read, a signed-out agent's too), the box opens to one line to type a model's name in, with why there is no list and `모델 이름을 적으세요. 비워 두면 기본 모델을 써요.` under it (`ModelNameSelect`, `web/src/components/model-name.tsx`).
 It shows the name typed, or `기본 모델` while the line is empty, which sends none; the name goes to the agent as one argument, less the spaces around it, and a name the agent does not know is said by the agent in its pane, never swapped by Hide.
+A name with a space or a sign no model has, and one that is too long, is refused by the core as the start is asked, in words that say which (`coreError.start.modelCharacters`, `coreError.start.modelTooLong`).
 Every supported agent start, here or in a dialog, is remembered by the core with its model and effort, nothing chosen included, so the next open preselects that kind with both and no `recent` mark; the target is not remembered and follows what is in front on every open.
 Resuming a session is no choice of what to start next and leaves what is remembered as it was.
 Escape or a press outside closes the panel and keeps the text for the next open; a start that goes clears it.

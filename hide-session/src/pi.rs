@@ -54,6 +54,7 @@ pub(crate) static PI: Store = Store {
     },
     usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
+    unread_forms: &[],
     standing: None,
     subagents: None,
 };
@@ -99,6 +100,7 @@ pub(crate) static OMP: Store = Store {
     usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
     // Its title is rewritten in place, in the slot on the first line.
+    unread_forms: &[],
     standing: Some(|path, file, budget, read_bytes| {
         Ok(Standing {
             title: omp_title(path, file, budget, read_bytes)?,

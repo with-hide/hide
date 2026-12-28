@@ -31,8 +31,8 @@ import rust_scan  # noqa: E402
 
 ROOT = pathlib.Path(sys.argv[2]).resolve()
 
-# The folders the six agents keep an account in, as a path names them:
-# Claude Code's, Codex's, pi's, omp's, Grok's and agy's folders. A retired
+# The folders the seven agents keep an account in, as a path names them:
+# Claude Code's, Codex's, pi's, omp's, Grok's, agy's and Hermes's folders. A retired
 # agent's folders (`.gemini` alone, `.cursor`, OpenCode's `.config/opencode`)
 # are not an account's.
 FOLDER = re.compile(
@@ -43,6 +43,8 @@ FOLDER = re.compile(
     r"|\.omp(?:$|[/\\])"
     r"|\.grok(?:$|[/\\])"
     r"|\.gemini[/\\](?:config|antigravity-cli)"
+    r"|\.hermes(?:$|[/\\])"
+    r"|AppData[/\\]Local[/\\]hermes(?:$|[/\\])"
     r")"
 )
 
@@ -51,6 +53,9 @@ NAMES = rust_scan.agent_names(pathlib.Path(sys.argv[1]).parent)
 
 # Files that may name an agent's folder, each with why.
 ALLOWED = {
+    "hide-platform/src/programs.rs":
+        "the folders vendors' installers put a program in, Hermes's on "
+        "Windows below its account's folder",
     "hide-agent-adapter/src/declarations.rs":
         "each agent's Rust declaration: the documented install routes an "
         "update is told apart by and the configuration files a journey "

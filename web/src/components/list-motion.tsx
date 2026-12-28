@@ -119,17 +119,10 @@ function play(root: HTMLElement, before: Map<string, Before>) {
 
 /**
  * A row that is new to the list, such as the agent just started on the phone: it comes in from above its place with the light an
- * arriving row has, the list's `scroller` back at its top, or no further down than shows the row.
+ * arriving row has. The list stays where the person has it, whether the row is in sight there or not.
  */
-export function arrive(root: HTMLElement, element: HTMLElement, scroller: Element) {
-  const still = !moves();
-  const { top, height } = element.getBoundingClientRect();
-  const under = scroller.scrollTop + top - scroller.getBoundingClientRect().top;
-  const room = scroller.clientHeight;
-  const go = () => scroller.scrollTo({ top: under + 2 * height > room ? under - (room - height) / 2 : 0, behavior: still ? "auto" : "smooth" });
-  // Two frames on: WebKit drops a smooth scroll begun before it drew the place the list was just put back at (`useKeptTop`).
-  requestAnimationFrame(() => requestAnimationFrame(go));
-  if (still) return;
+export function arrive(root: HTMLElement, element: HTMLElement) {
+  if (!moves()) return;
   element.animate([{ transform: "translateY(-50%)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: seconds(root, "--motion-list-move") * 1000, easing: EASE });
   light(root, element);
 }

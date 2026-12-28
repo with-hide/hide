@@ -1040,6 +1040,32 @@ fn a_switch_off_kept_from_before_an_agent_had_a_row_ends_when_the_row_is_switche
     assert!(agent(&on, "hermes").enabled);
 }
 
+/// Hermes loads only the plugins its settings list, so the report names both
+/// files Hide writes, before anything is written too: the first run says
+/// what will change.
+#[test]
+fn hermess_hook_names_the_settings_that_turn_its_plugin_on() {
+    let fixture = Fixture::new();
+    installed(&fixture.home().join(".local/bin"), "hermes");
+    let account = adapter_place(
+        &fixture,
+        hide_agent_adapter::AgentId::Hermes,
+        hide_agent_adapter::AccountPath::State,
+    );
+    std::fs::create_dir_all(&account).unwrap();
+
+    let hook = agent(&status(&fixture.target), "hermes")
+        .hook
+        .clone()
+        .unwrap();
+
+    assert_eq!(hook.state, ComponentState::Off);
+    assert_eq!(
+        hook.settings.as_deref().map(Path::new),
+        Some(&*account.join("config.yaml"))
+    );
+}
+
 #[test]
 fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
     let fixture = Fixture::new();

@@ -1785,6 +1785,7 @@ fn agent_kit(
         reason: None,
         why: cause.map(|cause| hide_kit::PartWhy { cause, value: None }),
         location: None,
+        settings: None,
     };
     hide_kit::KitReport {
         codex_daemon: Some(true),

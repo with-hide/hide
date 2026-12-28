@@ -7,7 +7,6 @@ Agent journey.
 """
 
 import argparse
-import contextlib
 import datetime
 import json
 import os
@@ -38,7 +37,7 @@ from . import scene
 from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
-from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
+from .local import (ROUTES, TRUST, UNSTARTED, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
                     disable_hide_ai, omp_set_up, operator_trust, pi_started, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
@@ -314,6 +313,10 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
         kind = rows[key]["agent_cli"]
         entry = ROUTES[kind]
         agent = next(row for row in report["agents"] if row["id"] == key)
+        if kind in UNSTARTED:
+            agent["login"] = UNSTARTED[kind]
+            cells.settle_agent(table, key, UNSTARTED[kind])
+            continue
         if not executables[key]:
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue
@@ -644,7 +647,7 @@ def main(argv=None):
     runtime = guard = daemon = None
     watch = None
     # One fake model per agent, so each one's log counts that agent's requests alone.
-    servers = {}
+    servers, accounts = {}, {}
     diagnostics = []
     try:
         home = run / "probe/daemon-home"
@@ -739,7 +742,8 @@ def main(argv=None):
                                   composer_judge=composer_judge,
                                   model=rows[key]["model_flag"] and models.get(key), brief_start=not fixture_bin,
                                   failure_logs=failure_logs, scene_mode=args.scenes,
-                                  scene_repetitions=args.scene_repetitions)
+                                  scene_repetitions=args.scene_repetitions,
+                                  asked=run / f"fake-model-{key}.jsonl" if fake else None)
                 for step in STEPS:
                     journey.step(step, *((card,) if step == memory.CELL else ()))
                     if watch and agent.get("private_home", {}).get("enabled") and step == "start":
@@ -753,11 +757,10 @@ def main(argv=None):
                     cells.settle(table, key, "start_untrusted", cells.NOT_MEASURED,
                                  untrusted_reason.removeprefix("not measured: "))
                 else:
-                    # No later cell types into the agent's earlier panes.
-                    journey.close()
+                    # The agent's own pane stays open beside the two starts that follow, one at a time: an agent
+                    # whose panes share a process has to tell a later pane's first prompt from the open one's.
                     journey.step("untrusted", untrusted)
-                # A start of its own; no later cell types into it.
-                journey.close()
+                journey.close(keep=journey.pane)
                 journey.step("launch_brief", untrusted)
                 # The profile's journey, in its own account and panes.
                 journey.close()
@@ -783,9 +786,14 @@ def main(argv=None):
             server.shutdown()
             server.server_close()
         for key in list(getattr(runtime, "last_runs", ())):
-            # Of an agent whose cells did not end: its background process is under no owned process.
-            with contextlib.suppress(Exception):
-                last_run(runtime, key)
+            # Of an agent whose cells did not end: its background process is under no owned process. A run that was
+            # stopped or past its deadline ends it all the same.
+            try:
+                with runtime.owner.teardown():
+                    last_run(runtime, key, accounts.get(key))
+            except Exception as error:
+                report["failures"].append({"type": type(error).__name__,
+                                           "reason": f"{key}: its background process was not ended: {error}"})
         if runtime:
             # The hooks' records, read where the candidate keeps them beside its
             # own state folder (`hook_records.folder`), in local mode too: HOME

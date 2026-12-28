@@ -96,8 +96,8 @@ class Registration(unittest.TestCase):
                 (pin is not None, "a CLI pin in contracts/agent-clis.json"),
                 (pin is None or version(pin["version"]) >= version(minimum),
                  f"a CLI pin at or above its minimum {minimum} in contracts/agent-clis.json"),
-                (watched(row["home_folder"]),
-                 f"its folder {'/'.join(row['home_folder'])} in the operator watch of "
+                (watched(row["home_folder"]) and watched(row.get("windows_home_folder") or row["home_folder"]),
+                 f"its folder {'/'.join(row['home_folder'])}, and the one on Windows, in the operator watch of "
                  "scripts/agent_journey/fake_private.py (WATCH or CONFIGURATION)"),
                 (label in guides.support, f"a row for {label} in docs/agent-hooks.md, Support table"),
                 (label in guides.features, f"a column for {label} in docs/agent-hooks.md, Support table's features"),

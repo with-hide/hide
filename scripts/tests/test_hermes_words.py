@@ -4,6 +4,7 @@ really reads, and each thing that can move is said."""
 
 import ast
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -34,6 +35,14 @@ class Words(unittest.TestCase):
 
     def test_the_table_is_what_the_plugin_registers_and_reads(self):
         self.assertEqual(hermes_words.HOOKS, registered())
+
+    def test_the_context_table_is_what_the_plugin_asks_of_its_context(self):
+        text = PLUGIN.read_text(encoding="utf-8")
+        called = set(re.findall(r"\bctx\.(\w+)\(", text))
+        # What an older Hermes may lack is asked for by its name.
+        self.assertLessEqual(called, set(hermes_words.CONTEXT))
+        for name in (*set(hermes_words.CONTEXT) - called, hermes_words.GATEWAY_LOCK):
+            self.assertIn(f'"{name}"', text)
 
     def test_a_hermes_that_has_it_all_moved_nothing(self):
         self.assertEqual(hermes_words.moved(self.fits, GUARDS), [])
