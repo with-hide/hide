@@ -634,7 +634,7 @@ pub struct Stages {
 /// did not say what a call must; `usage_record`, they could not be written
 /// yet; `usage_capacity`, the oldest left at the size limit before their days
 /// were over).
-const CAUSES: [&str; 35] = [
+const CAUSES: [&str; 36] = [
     "session_conflict",
     "cli",
     "deadline",
@@ -670,6 +670,7 @@ const CAUSES: [&str; 35] = [
     "usage_call",
     "usage_record",
     "usage_capacity",
+    "shared_process_record",
 ];
 
 /// Fixed causes ([`CAUSES`]), private storage and a nonblocking cross-process lock.

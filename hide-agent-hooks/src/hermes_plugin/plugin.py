@@ -50,8 +50,10 @@ START_SLACK = 1.0
 ONE_QUESTION = {"-z", "--oneshot", "-Q", "--quiet", "--format"}
 # When the guidance is read ahead for a conversation that opened: the pane's chat comes to it just after Hermes says so.
 OPEN_WAITS = (0.5, 1.5)
-# What starts the account's gateway again, which reads its plugins only as it starts.
+# What starts the account's gateway again, which reads its plugins only as it starts, and how long a chat gives the
+# plugin a gateway older than this file may have to ask for its conversation: past `OPEN_WAITS`.
 START_AGAIN = "hermes gateway restart"
+GATEWAY_WAIT = 6.0
 OUTPUT_LIMIT = 64 * 1024
 # Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
 PROMPT_LIMIT = 32 * 1024
@@ -898,15 +900,16 @@ def opened_with():
     return record.get("session_id") if isinstance(written, (int, float)) and written >= started - START_SLACK else None
 
 
-def gateway_came_first():
-    """Whether the account's gateway started before this file was written, so it runs without the plugin until it starts
-    again. After an update of Hide it runs the earlier one, whose next report says that it is heard."""
+def gateway_before_this():
+    """When the account's gateway started, if that was before this file was written, else None. Until it starts again it
+    runs the plugin an update replaced, or none: Hide knows which, since the plugin asks for each conversation it opens."""
     import psutil
 
     account = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     with open(os.path.join(account, "gateway.lock"), encoding="utf-8") as file:
         gateway = psutil.Process(json.load(file)["pid"])
-    return gateway.create_time() < os.path.getmtime(__file__)
+    began = gateway.create_time()
+    return began if began < os.path.getmtime(__file__) else None
 
 
 def say_what_it_shows(plugin):
@@ -914,8 +917,13 @@ def say_what_it_shows(plugin):
     shows, each time the chat comes to one: the gateway runs them all and does not know the pane, and Hermes tells no
     plugin. The chat's own process names the one it went to by /new, /resume and /branch in `HERMES_SESSION_ID`, the
     variable Hermes gives the commands of a conversation. Hide's answer names the pane once it took the word."""
-    told, wait, blind = None, LOOK_EVERY, False
+    told, wait, blind, due = None, LOOK_EVERY, False, None
     while True:
+        if due is not None and time.monotonic() >= due:
+            due = None
+            if (began := quiet(gateway_before_this)()) is not None:
+                again = {"start_again": START_AGAIN, "process_started": began}
+                plugin.ask("session", Conversation(""), again, REPORT_BUDGET)
         shown = os.environ.get("HERMES_SESSION_ID")
         if not shown and told is None and not blind:
             try:
@@ -932,8 +940,8 @@ def say_what_it_shows(plugin):
         else:
             answer = plugin.ask("session", plugin.conversation(shown), {}, REPORT_BUDGET, shows=True)
             if answer is not None and answer.get("pane"):
-                if told is None and quiet(gateway_came_first)():
-                    plugin.ask("session", Conversation(""), {"start_again": START_AGAIN}, REPORT_BUDGET)
+                if told is None:
+                    due = time.monotonic() + GATEWAY_WAIT
                 told, wait = shown, LOOK_EVERY
             else:
                 wait = min(wait * 2, SAY_AGAIN)

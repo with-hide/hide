@@ -77,6 +77,7 @@ class Case(unittest.TestCase):
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, PATIENCE)
         self.module.REPORT_WAITS = (0.02, 0.02)
+        self.module.GATEWAY_WAIT = 0.02
         for name, value in {"POLICY": os.path.join(FOLDER, "guardrails.json"), **constants}.items():
             setattr(self.module, name, value)
         made, plugin = [], self.module.Plugin
@@ -393,8 +394,11 @@ class Showing(Case):
                 )
                 self.said(1 + said)
                 self.looked()
-                asked = [call["question"].get("start_again") for call in self.calls("session")]
-                self.assertEqual(asked, [None] + ["hermes gateway restart"] * said)
+                asked = [
+                    (call["question"].get("start_again"), call["question"].get("process_started"))
+                    for call in self.calls("session")
+                ]
+                self.assertEqual(asked, [(None, None)] + [("hermes gateway restart", began)] * said)
                 self.module.present = lambda: False
 
     def test_no_other_process_says_what_a_pane_shows(self):

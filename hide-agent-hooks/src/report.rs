@@ -420,7 +420,9 @@ impl Outcome {
 /// whose failure `doctor`, a node and the journey find.
 ///
 /// A failure replaces the last one and a success clears it, so the file
-/// describes the hook's current state rather than its history.
+/// describes the hook's current state rather than its history. One kept as
+/// [`SHARED_PROCESS`] is not about one report: only
+/// [`shared_process_answers`] ends it.
 pub fn record_outcome(
     home: &Path,
     pane_id: &str,
@@ -448,6 +450,9 @@ pub fn record_outcome_at(
 ) -> io::Result<()> {
     let path = records.join("last-report-failure.json");
     let Some(error) = outcome.message() else {
+        if matches!(last_failure_at(records), Ok(Some(kept)) if kept.event == SHARED_PROCESS) {
+            return Ok(());
+        }
         return match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -520,6 +525,47 @@ pub fn record_and_say(home: &Path, pane_id: &str, agent: &str, event: &str, outc
         }
         eprintln!("hide-agent-hooks: the hook's failure record was not kept: {error}");
     }
+}
+
+/// The event a failure is kept under when an agent's one shared process runs
+/// without Hide's script. It says how that process stands, so no other
+/// report's success ends it, another agent's or another pane's.
+pub const SHARED_PROCESS: &str = "shared process";
+
+/// Notes that Hide's script answers in the process every conversation of
+/// `agent` runs in, whichever build wrote it, and ends the failure that said
+/// it does not.
+pub fn shared_process_answers(home: &Path, agent: &str) -> io::Result<()> {
+    let records = crate::route::pane_records(home)?;
+    hide_platform::fs::private::create_dir_all(&records)?;
+    fs::write(heard_file(&records, agent), b"")?;
+    if last_failure_at(&records)?
+        .is_some_and(|kept| kept.event == SHARED_PROCESS && kept.agent == agent)
+    {
+        fs::remove_file(records.join("last-report-failure.json"))?;
+    }
+    Ok(())
+}
+
+/// Whether Hide's script answered in `agent`'s shared process since `started`,
+/// which is when that process began: one that began earlier than the script's
+/// file was written still answers with the script before it.
+pub fn shared_process_answered_since(
+    home: &Path,
+    agent: &str,
+    started: SystemTime,
+) -> io::Result<bool> {
+    match fs::metadata(heard_file(&crate::route::pane_records(home)?, agent)) {
+        Ok(heard) => Ok(heard.modified()? >= started),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Written each time the script in `agent`'s shared process asks for a
+/// conversation; its time is the answer.
+fn heard_file(records: &Path, agent: &str) -> std::path::PathBuf {
+    records.join(format!("{agent}-shared-process.heard"))
 }
 
 /// The last recorded failure for the pane this process runs in, from the
