@@ -684,7 +684,10 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
     // one whose shell nobody ever read.
     for row in guarded_rows() {
         assert!(
-            calls.iter().any(|(name, _)| name.starts_with(row.label)),
+            calls
+                .iter()
+                .filter_map(|(name, _)| name.strip_prefix(row.label))
+                .any(|tool| tool.is_empty() || tool.starts_with(' ')),
             "{}: its row declares `guard`, and no shell call of it is read here",
             row.id
         );

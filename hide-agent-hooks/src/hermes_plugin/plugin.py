@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 HELPER = __HIDE_HELPER__
 ROUTE = __HIDE_ROUTE__
 # What a pane's own shell gives a `hide` command, which a conversation's commands would find the first pane's of.
-PANE_NAMES = ["HIDE_PANE_ID", "HIDE_SESSION", "HIDE_INSTALL", "HIDE_CAP_REF", "HIDE_STATE_DIR"]
+PANE_NAMES = __HIDE_PANE_NAMES__
 VERSION = __HIDE_VERSION__
 
 # The limits every script of Hide's keeps, in milliseconds (`hide_agent_hooks::plugin::BUDGETS`): a prompt, a tool call,

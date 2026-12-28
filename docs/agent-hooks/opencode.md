@@ -1,6 +1,6 @@
 # OpenCode: Hide's plugin
 
-- Code: `hide-agent-hooks/src/opencode_plugin.rs`, `hide-agent-hooks/src/opencode_plugin/server.js`, `hide-agent-hooks/src/opencode_plugin/tui.js`, `hide-agent-hooks/src/plugin/guard_look.js`, `hide-host/src/shared_process.rs`, `scripts/agent_journey/opencode_words.py`
+- Code: `hide-agent-hooks/src/opencode_plugin.rs`, `hide-agent-hooks/src/opencode_plugin/server.js`, `hide-agent-hooks/src/opencode_plugin/tui.js`, `hide-agent-hooks/src/plugin/guard_look.js`, `hide-agent-hooks/src/plugin/helper_call.js`, `hide-host/src/shared_process.rs`, `scripts/agent_journey/opencode_words.py`
 - Index: [agent-hooks.md](../agent-hooks.md)
 
 OpenCode 2 runs every conversation of an account in one background server, whichever terminal shows it, and loads a plugin in two halves: `server.js` in that server, once for each project folder, and `tui.js` in every terminal.
@@ -36,6 +36,9 @@ The rule is the one every agent with a shared process has (`hide-host/src/shared
 - The first prompt of a new conversation can reach the server before Hide took the pane's word.
   So the terminal half tells the server half at once, on OpenCode's plugin calls (`hide.shows`), that its pane is coming to a conversation, with the guidance it read when the terminal opened, and again once Hide took it; the prompt's hook waits for that, inside its own limit.
   Past that limit, on a machine too loaded for Hide to answer, the prompt still carries the guidance; its letters come with the first tool's result, and the Memory index with the next prompt.
+  What a terminal said of a conversation ends as it leaves it, so a pane that only passed over one on its way through the tabs leaves nothing there, and where two panes show one, the guidance is the pane's that Hide names.
+  A conversation that moved to another folder is another server half's, which the terminal tells the same at its next look; its calls come with the new folder.
+  A terminal no server half answers says its word again after 0.2 seconds, doubling to 15.
   A conversation nothing was said of waits 0.3 seconds, once, and only in a server a pane's terminal ever spoke to; a machine whose OpenCode runs outside Hide waits for nothing.
   Ten panes started one after another with `--prompt=` beside an open one each had their guidance in the first request, with the real daemon.
 
@@ -58,7 +61,8 @@ The server's own `HIDE_` variables are taken out of its process, so nothing it s
 | terminal | its subagents' states | `subagents` | how many run, each with its agent and its task |
 
 - OpenCode keeps Hide's message as a `synthetic` one with no source, which the session reader reads as context the provider injected, where the Memory pass finds its receipt.
-- The guidance and the index are given while the conversation's own messages do not hold them, so a compaction brings them again, and a plain next prompt, a server that started anew, a resume and a fork do not.
+- The guidance and the index are given while the conversation's own messages do not hold them, so a compaction brings them again, and a plain next prompt and a server that started anew do not.
+  A resume or a fork in another pane does not either while that pane's guidance is the same text; a pane in another checkout, whose guidance names that one, gives its own.
 - A script's inner call (`execute`) carries no letter: its result goes to the script, and the script's own result carries it.
 - The terminal half reads the state OpenCode holds now rather than adding events up, so what was missed while a server started again is told at the next look.
   It also looks at each start and end of a turn it hears of, since a turn that fails at once is over before the next look.
@@ -104,6 +108,6 @@ Past it the helper is ended and the turn goes on as if Hide were not there.
 - With Hide closed, or too slow to answer, a prompt waits once, for at most about a second, for the pane's word to be heard, and goes with the guidance alone; the pane goes on saying its word until Hide takes it.
 - A server that ends takes its half along: the next one finds the conversation's messages holding the guidance, the terminal half says its pane again as soon as the server is up, and letters not confirmed are given again by Hide.
 - A hook, an event or a call OpenCode no longer has costs what leaned on it and nothing else.
-- At most 16 helpers run at once in each half; the server half keeps 256 conversations, 256 calls and the last 512 letters each had confirmed, and past each the oldest goes, one with letters on their way last.
+- At most 16 helpers run at once in each half, and a question past them goes unasked and is counted as lost; the server half keeps 256 conversations, 16 terminals of each, 256 calls and the last 512 letters each had confirmed, and past each the oldest goes, one with letters on their way last.
 
 `hide-agent-hooks/tests/it/opencode_plugin.rs` runs both halves in Node on a stand-in for the server and its terminals (`tests/opencode-plugin/`), each failure above among them, and once on macOS, Linux and Windows with the real helper.

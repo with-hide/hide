@@ -24,10 +24,6 @@ const TURN_TRIES = 3;
 // The first omp whose extensions cannot leave its empty prompt on show under a panel of theirs (`ctx.ui.custom`): omp
 // reports no dialog or panel, so an earlier one's would take a letter's line.
 const OMP_COVERS = [19, 2, 0];
-const OUTPUT_LIMIT = 64 * 1024;
-// Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
-const PROMPT_TEXT_LIMIT = 32 * 1024;
-const RUNNING_LIMIT = 8;
 const SESSION_LIMIT = 512;
 const CHILD_LIMIT = 64;
 const ASKED_LIMIT = 16;
@@ -35,23 +31,15 @@ const PENDING_LIMIT = 16;
 const PENDING_AGE_MS = 10 * 60 * 1000;
 const CUSTOM_TYPE = "hide";
 
+__HIDE_HELPER_CALL__
+
 __HIDE_GUARD_LOOK__
-// Any spelling of the reminder tag the model reads as one, opening or closing.
-const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
 
 // omp's subagents run in the same process and get their own binding of this factory, sharing the module: the
 // counts live here, and the main session's binding reports them. `asked` holds the tasks a `task` call asked for that
 // no subagent has taken yet, oldest first.
 // `planRecord` is where Hide keeps the pane's plan, once a prompt's answer said, and `plan` what was read there last.
 const shared = { children: new Map(), asked: [], publish: null, rootSession: null, rootNative: null, planRecord: null, plan: {} };
-
-function helperPresent() {
-  try {
-    return statSync(HELPER).isFile();
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Whether this process is a Hide Bot seat's agent (ADR 0068): it names no pane and carries the reference the core
@@ -71,108 +59,10 @@ function managed(env) {
   return helperPresent();
 }
 
-/** The helper's answer, or null when it failed, timed out or said nothing usable. */
+/** The helper's answer; a session that closed still confirms its letters and tells its counts. */
 function helper(state, operation, input, budgetMs) {
   if (state.closed && operation !== "confirm" && operation !== "subagents") return Promise.resolve(null);
-  if (state.running.size >= RUNNING_LIMIT) {
-    state.lost += 1;
-    return Promise.resolve(null);
-  }
-  // A call skipped at the cap or given up on reaches Hide's diagnostic through the next one.
-  input = { ...input, version: VERSION };
-  if (state.lost > 0) {
-    input.lost = state.lost;
-    state.lost = 0;
-  }
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn(HELPER, [AGENT, operation, ...ROUTE], { stdio: ["pipe", "pipe", "ignore"] });
-    } catch {
-      state.lost += 1;
-      resolve(null);
-      return;
-    }
-    child.hideOperation = operation;
-    state.running.add(child);
-    const chunks = [];
-    let size = 0;
-    let settled = false;
-    let timer = null;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      state.running.delete(child);
-      resolve(value);
-    };
-    // A throw in a timer would end omp's session: every callback here catches its own.
-    timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
-      state.lost += 1;
-      finish(null);
-    }, budgetMs);
-    try {
-      child.on("error", () => {
-        if (!settled) state.lost += 1;
-        finish(null);
-      });
-      child.stdout.on("error", () => finish(null));
-      child.stdout.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > OUTPUT_LIMIT) {
-          try {
-            child.kill("SIGKILL");
-          } catch {}
-          finish(null);
-          return;
-        }
-        chunks.push(chunk);
-      });
-      child.on("close", () => {
-        try {
-          finish(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-        } catch {
-          finish(null);
-        }
-      });
-      child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify(input));
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
-      finish(null);
-    }
-  });
-}
-
-function withBudget(promise, budgetMs) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), Math.max(0, budgetMs));
-    Promise.resolve(promise).then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      () => {
-        clearTimeout(timer);
-        resolve(null);
-      },
-    );
-  });
-}
-
-/** The start of a prompt, enough for Memory's retrieval, cut where JSON can still carry it. */
-function clip(text) {
-  if (typeof text !== "string") return "";
-  // A lone surrogate anywhere would make the JSON the helper reads invalid.
-  if (typeof text.toWellFormed === "function") text = text.toWellFormed();
-  if (text.length <= PROMPT_TEXT_LIMIT) return text;
-  const end = PROMPT_TEXT_LIMIT - (/[\uD800-\uDBFF]/.test(text[PROMPT_TEXT_LIMIT - 1]) ? 1 : 0);
-  return text.slice(0, end);
+  return askHelper(state, AGENT, operation, input, budgetMs);
 }
 
 /** Whether `ctx` is one of omp's subagent sessions. */
@@ -437,7 +327,7 @@ async function onPrompt(state, event, ctx) {
   holdPending(state, id, { session, letters, guided, memoryStarted });
   // Hidden: the host keeps it out of the conversation on screen and out of the title, and the reminder tags tell the
   // model it is not the operator's text. Hide writes those tags itself, so a letter cannot close them.
-  const text = `<system-reminder>\n${sections.join("\n\n").replace(REMINDER_TAG, "<\u200b$1")}\n</system-reminder>`;
+  const text = reminder(sections.join("\n\n"));
   return { message: { customType: CUSTOM_TYPE, content: text, display: false, details: { hide: id } } };
 }
 
@@ -489,7 +379,7 @@ async function onToolResult(state, event, ctx) {
   const letters = Array.isArray(answer.letters) ? answer.letters.filter((letter) => typeof letter === "string") : [];
   // A letter Hide already took is never added twice.
   if (letters.some((letter) => state.confirmed.has(letter))) return undefined;
-  const text = `<system-reminder>\n${answer.context.replace(REMINDER_TAG, "<\u200b$1")}\n</system-reminder>`;
+  const text = reminder(answer.context);
   if (letters.length > 0) holdPending(state, event.toolCallId, { session, letters, text });
   const content = [...(Array.isArray(event.content) ? event.content : []), { type: "text", text }];
   // Replacing the content alone drops a tool's structured result: it is returned with it.

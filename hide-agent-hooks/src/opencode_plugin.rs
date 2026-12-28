@@ -87,11 +87,11 @@ mod tests {
         for (half, pinned) in [
             (
                 SERVER,
-                "506ebc229edd982eca3ab93b8b11d2abe46158aa8e64cd4d5fdab5a5a9809aec",
+                "ac4067fe66bf70befbf65a10ca4c3780c12a2681d5f24dbcfb0dc385b0cc4b28",
             ),
             (
                 TERMINAL,
-                "94a88e808d9f60a79604430947f484e58f34e2342619008a158f106198b483e2",
+                "966ca832ffc52e7baba0168752b2ade6445a55139ff9b74188565976bdcc884c",
             ),
         ] {
             let text = half.text(helper);

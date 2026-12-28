@@ -16,6 +16,8 @@ const LOOK_EVERY_MS = 100;
 // before it takes the turn up again, and an end announced meanwhile would be a false one.
 const UNSAID_END_MS = 2000;
 const SAY_BUDGET_MS = 1000;
+// While the server half does not answer, as where it could not load, its word waits twice as long each time, up to this.
+const SAY_AGAIN_MS = 15000;
 const CHILD_LIMIT = 64;
 
 /**
@@ -104,8 +106,12 @@ function setup(api) {
     // The conversation the pane shows, which stays the last one it showed while the terminal is at its start screen.
     root: null,
     pane: null,
-    // Whether the server half has the last word about it: a terminal opens before the server it starts.
-    said: true,
+    // When the server half is told again, which has not answered to the last word: a terminal opens before the server it
+    // starts.
+    sayAt: Infinity,
+    unheard: 0,
+    // The folder whose server half was told, which is another one once the conversation moved.
+    folder: null,
     guidance: null,
     reading: false,
     children: new Map(),
@@ -117,14 +123,22 @@ function setup(api) {
     ended: null,
   };
   // OpenCode runs the server half once for each folder, and hands a call to the one of the folder it names.
+  const folderOf = (root) => (root && api.data.session.get(root)?.location?.directory) || api.location?.directory || process.cwd();
+  const say = (words) => {
+    const { root, folder } = state;
+    return withBudget(rpc.shows({ at: env.HIDE_PANE_ID, ...(root ? { session: root } : {}), ...words }, { location: { directory: folder } }), SAY_BUDGET_MS);
+  };
   const introduce = () => {
     const { root, pane, guidance } = state;
-    const directory = (root && api.data.session.get(root)?.location?.directory) || api.location?.directory || process.cwd();
-    const words = { ...(root ? { session: root } : {}), ...(pane ? { pane } : {}), ...(guidance ? { guidance } : {}) };
-    state.said = true;
-    withBudget(rpc.shows(words, { location: { directory } }), SAY_BUDGET_MS).then((answer) => {
-      if (answer === null) state.said = false;
+    Object.assign(state, { sayAt: Infinity, folder: folderOf(root) });
+    say({ ...(pane ? { pane } : {}), ...(guidance ? { guidance } : {}) }).then((answer) => {
+      state.unheard = answer === null ? state.unheard + 1 : 0;
+      if (answer === null) state.sayAt = Date.now() + Math.min(LOOK_EVERY_MS * 2 ** state.unheard, SAY_AGAIN_MS);
     });
+  };
+  // What the pane said of a conversation ends as it leaves it: the next prompt there may be nobody's.
+  const leave = () => {
+    if (state.root) void say({ left: true });
   };
   // The session guidance, read once for the terminal; a read that failed is made again with the next conversation.
   const guide = async () => {
@@ -137,6 +151,7 @@ function setup(api) {
     if (state.root) introduce();
   };
   const show = (root) => {
+    leave();
     Object.assign(state, { root, pane: null, counted: null, turn: "idle", rest: "idle", ran: 0, ended: null });
     state.children.clear();
     introduce();
@@ -158,7 +173,11 @@ function setup(api) {
     const route = api.ui.router.current();
     const root = route?.type === "session" ? api.data.session.root(route.sessionID) : null;
     if (typeof root === "string" && root && root !== state.root) show(root);
-    if (!state.said) introduce();
+    if (state.root !== null && folderOf(state.root) !== state.folder) {
+      leave();
+      introduce();
+    }
+    if (Date.now() >= state.sayAt) introduce();
     if (state.root === null) return;
     const family = [...new Set([state.root, ...api.data.session.family(state.root)])];
     const counts = subagents(state, api, state.root, family);
@@ -202,6 +221,7 @@ function setup(api) {
     clearInterval(timer);
     off?.();
     asker.close();
+    quiet(leave)();
   };
 }
 

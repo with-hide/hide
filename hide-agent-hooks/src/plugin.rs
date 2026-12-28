@@ -75,6 +75,10 @@ pub const BUDGETS: Budgets = Budgets {
 /// same in Python.
 const GUARD_LOOK: &str = include_str!("plugin/guard_look.js");
 
+/// How a script starts its helper and reads its answer, with what it does to
+/// the text it hands over: the one text of every script that is JavaScript.
+const HELPER_CALL: &str = include_str!("plugin/helper_call.js");
+
 /// What a plugin's file is written in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Language {
@@ -612,6 +616,10 @@ impl PluginFile {
                 crate::opener_guard::script_openers().to_string(),
             ),
             (
+                "__HIDE_PANE_NAMES__",
+                serde_json::json!(crate::pane::GIVEN_NAMES).to_string(),
+            ),
+            (
                 "__HIDE_BUDGETS__",
                 serde_json::to_value(BUDGETS)
                     .expect("numbers serialize")
@@ -621,6 +629,7 @@ impl PluginFile {
         // The look carries placeholders of its own, so it goes in before them.
         let template = self
             .template
+            .replacen("__HIDE_HELPER_CALL__", HELPER_CALL.trim_end(), 1)
             .replacen("__HIDE_GUARD_LOOK__", GUARD_LOOK.trim_end(), 1);
         let constants = self
             .constants

@@ -34,7 +34,8 @@ function put(name, value) {
   renameSync(path.join(KIT, `${name}.part`), path.join(KIT, name));
 }
 
-/** What the helper answers by operation, beside what Hide itself would: `say`, `hold` (seconds), `exit`, `closed`. */
+/** What the helper answers by operation, beside what Hide itself would: `say`, `hold` (seconds), `exit`,
+ *  `closed`, and `late`, the seconds before it hears the question at all. */
 export const answers = (by) => put("answers.json", by);
 /** The letters due for each pane. */
 export const letters = (due) => put("letters.json", due);
@@ -70,8 +71,11 @@ export class OpenCode {
   asking = new Map();
   instances = new Map();
   events = new Bus();
+  streams = new Set();
   terminals = [];
   made = 0;
+  // What terminals said that no server half took.
+  unheard = 0;
 
   /** `budgets` are the plugin's own limits, generous unless a test is about one. */
   static async start(t, budgets = 20000) {
@@ -147,6 +151,8 @@ export class OpenCode {
 
   async *subscribe(signal) {
     const queue = [];
+    const stream = { queue, taken: false };
+    this.streams.add(stream);
     let wake = () => {};
     const off = this.events.on((event) => {
       queue.push(event);
@@ -155,16 +161,27 @@ export class OpenCode {
     signal.addEventListener("abort", () => wake());
     try {
       while (!signal.aborted) {
-        if (queue.length > 0) yield queue.shift();
-        else await new Promise((resolve) => (wake = resolve));
+        if (queue.length > 0) {
+          stream.taken = false;
+          yield queue.shift();
+          continue;
+        }
+        stream.taken = true;
+        await new Promise((resolve) => (wake = resolve));
       }
     } finally {
       off();
+      this.streams.delete(stream);
     }
   }
 
   publish(type, data) {
     this.events.emit({ type, data });
+  }
+
+  /** Once every server half has done what it does with each event so far. */
+  heard() {
+    return until("the events taken", () => [...this.streams].every(({ queue, taken }) => taken && queue.length === 0));
   }
 
   /** A terminal in pane `id`, or outside every pane, showing the conversation `sessionID` or its start screen. */
@@ -179,7 +196,10 @@ export class OpenCode {
         rpc: () => ({
           shows: async (input, options) => {
             const instance = this.instances.get(options?.location?.directory);
-            if (!instance?.handlers) throw new Error("no plugin at that location");
+            if (!instance?.handlers) {
+              this.unheard += 1;
+              throw new Error("no plugin at that location");
+            }
             // As it crosses the wire.
             return instance.handlers.shows(JSON.parse(JSON.stringify(input)));
           },
@@ -232,7 +252,7 @@ export class OpenCode {
   async prompt(sessionID, text = "fix the bug") {
     const before = this.messages.get(sessionID)?.length ?? 0;
     const event = { sessionID, messageID: "msg_p", prompt: { text, files: [] }, delivery: "steer" };
-    await this.instances.get(PROJECT).hooks["session.prompt"](event);
+    await this.instances.get(this.sessions.get(sessionID)?.location.directory ?? PROJECT).hooks["session.prompt"](event);
     assert.equal(event.prompt.text, text, "the person's words are theirs");
     const [added, ...more] = (this.messages.get(sessionID) ?? []).slice(before);
     assert.deepEqual(more, []);

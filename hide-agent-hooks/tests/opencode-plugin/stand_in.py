@@ -29,6 +29,7 @@ def keep(name, value):
 agent, operation, *route = sys.argv[1:]
 question = json.loads(sys.stdin.read())
 conversation, own = os.environ.get("HIDE_SESSION"), os.environ.get("HIDE_PANE_ID")
+time.sleep(kept("answers.json", {}).get(operation, {}).get("late", 0))
 with open(os.path.join(folder, "daemon.lock"), "w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     said = kept("answers.json", {}).get(operation, {})

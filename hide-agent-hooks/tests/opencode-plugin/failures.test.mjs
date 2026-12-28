@@ -145,6 +145,20 @@ test("a server that ends between two turns or in the middle of one costs no lett
   await lastTurn("done");
 });
 
+test("a terminal no server half hears waits longer each time, and is heard once one is there", async (t) => {
+  const host = await OpenCode.start(t);
+  host.break = (ctx) => (ctx.rpc = undefined);
+  await host.serve();
+  host.create("ses_a");
+  await host.terminal("w1:p1", "ses_a");
+  await shows("w1:p1", "ses_a");
+  await sleep(1500);
+  assert.ok(host.unheard < 10, `${host.unheard} words in vain`);
+  host.break = undefined;
+  await host.serve();
+  assert.match(await host.prompt("ses_a"), /HIDE-GUIDANCE/);
+});
+
 test("a part of OpenCode that is gone or fails takes nothing of the turn along", async (t) => {
   const broken = () => {
     throw new Error("gone");

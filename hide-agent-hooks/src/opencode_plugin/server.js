@@ -33,23 +33,21 @@ const CLAIM_WAIT_MS = 300;
 // What the wait for Hide to take that word leaves of a prompt's budget for the prompt's own question.
 const PROMPT_SHARE_MS = 900;
 const LOOKUP_BUDGET_MS = 300;
-const OUTPUT_LIMIT = 64 * 1024;
-// Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
-const PROMPT_TEXT_LIMIT = 32 * 1024;
-// Questions in flight across every conversation of one half.
-const RUNNING_LIMIT = 16;
 const CONVERSATION_LIMIT = 256;
 const HANDOVER_LIMIT = 16;
 const HANDOVER_AGE_MS = 10 * 60 * 1000;
 const CONFIRMED_LIMIT = 512;
+const TERMINAL_LIMIT = 16;
 const CALL_LIMIT = 256;
 // How a Memory index a session started with is marked (`hide-session/src/label_transcript.rs`).
 const MEMORY_START = '<hide-memory-receipt event="SessionStart"';
-// Any spelling of the reminder tag the model reads as one, opening or closing.
-const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
 // What a pane's own shell gives a `hide` command to say whose it is, and with it which `hide` that is.
-const PANE_NAMES = ["HIDE_PANE_ID", "HIDE_SESSION", "HIDE_INSTALL", "HIDE_CAP_REF", "HIDE_STATE_DIR"];
+const PANE_NAMES = __HIDE_PANE_NAMES__;
 const PROGRAM_NAME = "HIDE_INSTALL_CLI";
+
+__HIDE_HELPER_CALL__
+
+export { helperPresent, withBudget };
 
 __HIDE_GUARD_LOOK__
 
@@ -59,7 +57,8 @@ const STATE_DIR = routed("--state-dir-b64");
 export const INSTALL = routed("--install-b64");
 
 // What a terminal says to this half, on OpenCode's own plugin calls: that a pane has one (`shows` with no session), that
-// its pane comes to a conversation, with the guidance it read when it opened, and the pane once Hide took that.
+// its pane (`at`) comes to a conversation, with the guidance it read when it opened, the name Hide knows the pane by once
+// it took that (`pane`), and that the pane left (`left`).
 const OBJECT = { type: "object" };
 export const RPC = { id: NAME, methods: { shows: { input: OBJECT, output: OBJECT } }, events: {} };
 
@@ -67,36 +66,7 @@ export const RPC = { id: NAME, methods: { shows: { input: OBJECT, output: OBJECT
 // folder. A server no pane's terminal ever spoke to waits for none.
 const IN_PANES = Symbol.for(`${NAME}.panes`);
 
-export function helperPresent() {
-  try {
-    return statSync(HELPER).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** `promise`, or null once `budgetMs` passed or it failed. */
-export function withBudget(promise, budgetMs) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, Math.max(0, budgetMs), null);
-    const settle = (value) => {
-      clearTimeout(timer);
-      resolve(value);
-    };
-    Promise.resolve(promise).then(settle, () => settle(null));
-  });
-}
-
-/** `text` with no reminder tag of its own, so it cannot close Hide's. */
-const safe = (text) => text.replace(REMINDER_TAG, "<\u200b$1");
-const reminder = (text) => `<system-reminder>\n${safe(text)}\n</system-reminder>`;
 const strings = (value) => (Array.isArray(value) ? value.filter((each) => typeof each === "string") : []);
-
-/** The start of a prompt, cut where JSON can still carry it: a lone surrogate would make it invalid. */
-function clip(text) {
-  const cut = /[\uD800-\uDBFF]/.test(text[PROMPT_TEXT_LIMIT - 1] ?? "") ? PROMPT_TEXT_LIMIT - 1 : PROMPT_TEXT_LIMIT;
-  return text.slice(0, cut).toWellFormed();
-}
 
 /** Keeps `key` as the newest entry of `map`, the oldest going first past `limit`, one `keep` spares after the others. */
 export function remember(map, key, value, limit, keep = () => false) {
@@ -107,7 +77,7 @@ export function remember(map, key, value, limit, keep = () => false) {
   map.delete(others.find((each) => !keep(map.get(each))) ?? others[0]);
 }
 
-/** Asks Hide's helper, each question a program of its own that ends within its budget. */
+/** Asks Hide's helper for one half. */
 export class Asker {
   constructor(env) {
     this.env = env;
@@ -117,62 +87,12 @@ export class Asker {
   }
 
   /**
-   * The helper's answer, or null when it failed, ran out of time or said nothing usable. `as` is what the question says
-   * of who asks beside this process's own variables: the conversation it speaks for (`HIDE_SESSION`), from the server
-   * for itself and from a pane for what the pane shows.
+   * The helper's answer, or null. `as` is what the question says of who asks beside this process's own variables: the
+   * conversation it speaks for (`HIDE_SESSION`), from the server for itself and from a pane for what the pane shows.
    */
   async ask(operation, input, budgetMs, as) {
     if (this.closed || budgetMs <= 0) return null;
-    if (this.running.size >= RUNNING_LIMIT) {
-      this.lost += 1;
-      return null;
-    }
-    // A question skipped at the limit or given up on reaches Hide's diagnostic through the next one.
-    const lost = this.lost;
-    this.lost = 0;
-    let answer = null;
-    try {
-      answer = await this.run(operation, { ...input, native_session: input.session_id, version: VERSION, lost }, budgetMs, as);
-    } catch {}
-    if (answer === null) this.lost += 1 + lost;
-    return answer;
-  }
-
-  run(operation, input, budgetMs, as) {
-    return new Promise((resolve) => {
-      const env = { ...this.env, ...as };
-      const child = spawn(HELPER, ["opencode", operation, ...ROUTE], { stdio: ["pipe", "pipe", "ignore"], env, windowsHide: true });
-      this.running.add(child);
-      const chunks = [];
-      let size = 0;
-      const finish = (output) => {
-        clearTimeout(timer);
-        this.running.delete(child);
-        let answer = null;
-        try {
-          answer = output === undefined ? null : JSON.parse(output);
-        } catch {}
-        resolve(answer !== null && typeof answer === "object" && !Array.isArray(answer) ? answer : null);
-      };
-      const giveUp = () => {
-        // A helper that never started has nothing to end.
-        try {
-          child.kill("SIGKILL");
-        } catch {}
-        finish();
-      };
-      const timer = setTimeout(giveUp, budgetMs);
-      child.on("error", giveUp);
-      child.stdout.on("error", giveUp);
-      child.stdout.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > OUTPUT_LIMIT) giveUp();
-        else chunks.push(chunk);
-      });
-      child.on("close", (code) => finish(code === 0 ? Buffer.concat(chunks).toString("utf8") : undefined));
-      child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify(input));
-    });
+    return askHelper(this, "opencode", operation, { ...input, native_session: input.session_id }, budgetMs, { ...this.env, ...as });
   }
 
   /** Ends every helper still at work; nothing starts after. */
@@ -247,15 +167,19 @@ function conversation(state, key) {
     pane: null,
     // Whom a question for it is asked as; the installation is said once a pane of it came to the conversation.
     as: { HIDE_SESSION: key },
-    // A terminal of a pane comes to it (`claimed`), and Hide took that (`told`); `coming` between the two.
-    coming: false,
+    // The terminals that show it, the one that came last at the end, each with its pane's guidance: `pane` is null until
+    // Hide took its word. What a terminal said ends as it leaves.
+    terminals: new Map(),
+    // One of them came (`claimed`), Hide took the word of the last that did (`told`), and one has its guidance (`briefed`).
     claimed: signal(),
     told: signal(),
-    guidance: null,
     briefed: signal(),
-    // The conversation holds its guidance and its Memory index, until something takes messages out of it.
-    guided: null,
+    // The guidance its messages hold, and whether they hold the Memory index: unknown (null) until read, and again once
+    // something took messages out.
+    guided: new Set(),
     memoryStarted: null,
+    // The prompt before this one, done with.
+    prompted: Promise.resolve(),
     plan: null,
     planSeen: {},
     asking: false,
@@ -322,15 +246,29 @@ async function said(state, of) {
 }
 
 /**
- * Keeps what a conversation holds already: given by an earlier server, copied by a fork, or gone since a compaction. A
- * conversation that cannot be read is taken for one that holds nothing.
+ * Whether a conversation holds `guidance` already, and its Memory index: given by an earlier server, copied by a fork, or
+ * gone since a compaction. A conversation that cannot be read is taken for one that holds nothing.
  */
-async function held(state, of) {
-  if (of.guided !== null && of.memoryStarted !== null) return;
-  const messages = await said(state, of);
-  const holds = (text) => messages.includes(JSON.stringify(text).slice(1, -1));
-  of.memoryStarted = holds(MEMORY_START);
-  of.guided = of.guidance !== null && holds(safe(of.guidance));
+async function holds(state, of, guidance) {
+  if (of.memoryStarted === null || (guidance && !of.guided.has(guidance))) {
+    const messages = await said(state, of);
+    const within = (text) => messages.includes(JSON.stringify(text).slice(1, -1));
+    of.memoryStarted ??= within(MEMORY_START);
+    if (guidance && within(safe(guidance))) of.guided.add(guidance);
+  }
+  return !guidance || of.guided.has(guidance);
+}
+
+/**
+ * The guidance of the terminal that speaks for a conversation: the pane's Hide named, or where it named none the last
+ * terminal whose word Hide has not taken yet, or where it did not answer the pane's it named before.
+ */
+function guidanceOf(of, answer) {
+  const terminals = [...of.terminals.entries()].reverse();
+  const named = answer === null ? of.pane : answer.pane;
+  const [, speaker] =
+    terminals.find(([at, each]) => named && (each.pane ?? at) === named) ?? terminals.find(([, each]) => !named && each.pane === null) ?? [];
+  return speaker?.guidance ?? null;
 }
 
 /** Waits for the pane that comes to this conversation, if one does, until Hide knows of it. */
@@ -349,26 +287,34 @@ async function onPrompt(state, event) {
   const { sessionID, prompt } = event;
   if (typeof prompt?.text !== "string" || (await parentOf(state, sessionID)) !== null) return;
   const of = conversation(state, sessionID);
+  // Two prompts at once are given one after the other, so neither has what the other got.
+  const given = of.prompted.then(() => give(state, of, event, deadline));
+  of.prompted = given.catch(() => {});
+  await given;
+}
+
+async function give(state, of, event, deadline) {
+  const { sessionID, prompt } = event;
   await placed(of, deadline);
-  await held(state, of);
+  const first = !(await holds(state, of, guidanceOf(of, null)));
   const memoryFirst = !of.memoryStarted;
-  const question = { prompt: clip(prompt.text), cwd: state.folder, first: !of.guided, memory_first: memoryFirst };
+  const question = { prompt: clip(prompt.text), cwd: state.folder, first, memory_first: memoryFirst };
   const answer = await ask(state, of, "prompt", question, deadline - Date.now());
   // The guidance came with the terminal's own word, so a Hide that is late to take that word or to answer costs a first
   // prompt its letters, which come with a tool's result, and never its guidance.
-  if (!answer?.pane && !of.coming && !(answer === null && of.pane !== null)) return;
+  let guidance = guidanceOf(of, answer);
   // A terminal that opens with a prompt sends it while its guidance is still being read.
-  if (answer?.pane && !of.guided && of.guidance === null && (await of.briefed.within(deadline - Date.now()))) await held(state, of);
-  const guidance = of.guided ? null : of.guidance;
-  const context = typeof answer?.context === "string" ? answer.context : "";
-  let letters = strings(answer?.letters);
+  if (answer?.pane && guidance === null && (await of.briefed.within(deadline - Date.now()))) guidance = guidanceOf(of, answer);
+  if (await holds(state, of, guidance)) guidance = null;
+  const context = answer?.pane && typeof answer.context === "string" ? answer.context : "";
+  let letters = answer?.pane ? strings(answer.letters) : [];
   // A letter Hide already took is never given twice: what came with it stays Hide's to give again.
-  const again = letters.some((letter) => given(of, letter));
+  const again = letters.some((letter) => handed(of, letter));
   if (again) letters = [];
   const text = [guidance, again ? "" : context].filter(Boolean).join("\n\n");
   if (!text) return;
   const admitted = await state.ctx.session.synthetic({ sessionID, text: reminder(text), delivery: event.delivery, resume: false });
-  if (guidance) of.guided = true;
+  if (guidance) of.guided.add(guidance);
   if (memoryFirst && answer?.memory_start === true && !again) of.memoryStarted = true;
   const id = (admitted?.data ?? admitted)?.id;
   if (letters.length === 0 || typeof id !== "string") return;
@@ -383,7 +329,7 @@ function hand(of, key, handover) {
 }
 
 /** Whether the conversation has a letter, or gets it with a message OpenCode still holds. */
-function given(of, letter) {
+function handed(of, letter) {
   return of.confirmed.has(letter) || of.confirming.has(letter) || [...of.handovers.values()].some((each) => each.letters.includes(letter));
 }
 
@@ -439,7 +385,7 @@ async function onResult(state, event) {
     const answer = await ask(state, of, "letters", {}, BUDGETS.letters);
     if (typeof answer?.context !== "string" || !answer.context) return;
     const letters = strings(answer.letters);
-    if (letters.some((letter) => given(of, letter))) return;
+    if (letters.some((letter) => handed(of, letter))) return;
     const text = reminder(answer.context);
     if (letters.length > 0) hand(of, event.id, { letters, text });
     event.result = { ...event.result, content: [...event.result.content, { type: "text", text }] };
@@ -504,30 +450,34 @@ function onEvent(state, event) {
       return;
     case "session.compaction.ended":
     case "session.revert.committed":
-      if (of) of.guided = of.memoryStarted = null;
+      if (of) Object.assign(of, { guided: new Set(), memoryStarted: null });
       return;
   }
 }
 
-/** A terminal of a pane says that it is there, comes to a conversation, or has told Hide of it: then it names its pane. */
+/** What a terminal of a pane says ({@link RPC}). */
 function onShows(state, input) {
   globalThis[IN_PANES] = true;
-  if (typeof input?.session !== "string") return;
+  if (typeof input?.session !== "string" || typeof input.at !== "string") return;
   const of = conversation(state, input.session);
+  const before = of.terminals.get(input.at);
+  if (input.left === true) {
+    of.terminals.delete(input.at);
+    // Another terminal's pane that shows it speaks for it again.
+    if (before?.pane && before.pane === of.pane) of.pane = [...of.terminals.values()].at(-1)?.pane ?? null;
+    return;
+  }
+  const pane = typeof input.pane === "string" ? input.pane : null;
+  const guidance = typeof input.guidance === "string" ? input.guidance : null;
+  remember(of.terminals, input.at, { pane, guidance }, TERMINAL_LIMIT);
   of.outside = false;
   if (INSTALL !== undefined) of.as.HIDE_INSTALL = INSTALL;
-  if (typeof input.guidance === "string" && input.guidance !== of.guidance) {
-    of.guidance = input.guidance;
-    of.guided = null;
-    of.briefed.come();
-  }
-  if (typeof input.pane === "string") {
-    of.pane = input.pane;
-    of.coming = false;
+  if (guidance) of.briefed.come();
+  if (pane) {
+    of.pane = pane;
     of.told.come();
-  } else if (!of.coming) {
+  } else if (!before) {
     of.pane = null;
-    of.coming = true;
     of.told = signal();
   }
   of.claimed.come();

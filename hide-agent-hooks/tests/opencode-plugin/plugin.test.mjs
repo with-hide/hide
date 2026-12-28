@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { KIT, OpenCode, PROJECT, answers, calls, letters, policy, shows, sleep, until } from "./host.mjs";
+import { HOME, KIT, OpenCode, PROJECT, answers, calls, letters, policy, shows, sleep, until } from "./host.mjs";
 
 const turns = (pane) => calls("turn").filter((call) => call.pane === pane).map((call) => call.question.turn);
 const lastTurn = (pane, turn) => until(`${pane} ${turn}`, () => turns(pane).at(-1) === turn);
@@ -40,7 +40,7 @@ test("each pane's conversation gets its own guidance and letters, and a letter i
 
 test("a second pane's first prompt waits for its pane's word, however late Hide takes it", async (t) => {
   const { host } = await two(t);
-  answers({ session: { hold: 0.7 }, start: { hold: 0.7 } });
+  answers({ session: { late: 0.7 }, start: { hold: 0.7 } });
   letters({ "w1:p3": ["3"] });
   // As `opencode --prompt=...` does: the terminal comes to its new conversation and sends the prompt at once.
   const view = await host.terminal("w1:p3");
@@ -67,6 +67,92 @@ test("a first prompt has its pane's guidance when Hide takes too long, and its l
   assert.doesNotMatch(next, /GUIDANCE|LETTER/, "and neither of the others comes twice");
 });
 
+test("what a pane said of a conversation it only passed over ends with it", async (t) => {
+  const { host } = await two(t);
+  const own = (words) => ({ start: { say: JSON.stringify({ pane: "w1:p3", context: words }) } });
+  // It opens in another checkout, and Hide has not answered to its word before it is on its way again.
+  answers({ ...own("OF-ANOTHER-CHECKOUT"), session: { hold: 1 } });
+  for (const session of ["ses_x", "ses_y"]) host.create(session);
+  const passing = await host.terminal("w1:p3");
+  await until("its guidance read", () => calls("start").some((call) => call.pane === "w1:p3"));
+  passing.sessionID = "ses_a";
+  await until("its word of a's", () => calls("session").at(-1).question.session_id === "ses_a" && calls("session").at(-1).pane === "w1:p3");
+  passing.sessionID = "ses_x";
+  await until("its word of x", () => calls("session").at(-1).question.session_id === "ses_x");
+  passing.sessionID = "ses_y";
+  await until("its word of y", () => calls("session").at(-1).question.session_id === "ses_y");
+  answers({});
+  assert.equal(await host.prompt("ses_x"), null, "a prompt from no pane");
+  assert.match(await host.prompt("ses_a"), /^<system-reminder>\nHIDE-GUIDANCE\n/, "the pane that shows it speaks for it");
+  assert.match(await host.prompt("ses_y"), /^<system-reminder>\nOF-ANOTHER-CHECKOUT\n/, "and the other one where it is");
+});
+
+test("of two panes that show one conversation the guidance is the one's that speaks, whoever said it last", async (t) => {
+  const host = await OpenCode.start(t);
+  host.create("ses_a");
+  answers({ start: { say: JSON.stringify({ pane: "w1:p3", context: "OF-ANOTHER-CHECKOUT" }) } });
+  const last = await host.terminal("w1:p3");
+  await until("its guidance read", () => calls("start").length === 1);
+  answers({});
+  await host.terminal("w1:p1", "ses_a");
+  await shows("w1:p1", "ses_a");
+  last.sessionID = "ses_a";
+  await shows("w1:p3", "ses_a");
+  // To the server that starts again each says it anew, in no order of theirs.
+  await host.serve();
+  assert.match(await host.prompt("ses_a"), /^<system-reminder>\nOF-ANOTHER-CHECKOUT\n/);
+});
+
+test("a conversation that moved to another folder has its pane there too, and waits for nothing", async (t) => {
+  const { host } = await two(t);
+  await host.prompt("ses_a");
+  host.sessions.get("ses_a").location = { directory: HOME };
+  letters({ "w1:p1": ["1"] });
+  const began = Date.now();
+  const given = await host.prompt("ses_a", "and there");
+  assert.match(given, /LETTER-1\./);
+  assert.doesNotMatch(given, /GUIDANCE/, "it holds it already");
+  assert.ok(Date.now() - began < 10000, "its half there heard of the pane");
+});
+
+test("two prompts at once have the guidance once", async (t) => {
+  const { host } = await two(t);
+  const prompt = (text) => host.instances.get(PROJECT).hooks["session.prompt"]({ sessionID: "ses_a", prompt: { text, files: [] }, delivery: "steer" });
+  await Promise.all([prompt("fix the bug"), prompt("and the test")]);
+  const texts = host.messages.get("ses_a").map((message) => message.text);
+  assert.deepEqual([texts.length, texts.filter((text) => text.includes("HIDE-GUIDANCE")).length], [1, 1]);
+});
+
+test("a server half with every place taken keeps the letter on its way and serves the newest conversation", async (t) => {
+  const { host } = await two(t);
+  letters({ "w1:p1": ["1"] });
+  const hook = host.instances.get(PROJECT).hooks["session.prompt"];
+  await hook({ sessionID: "ses_a", prompt: { text: "fix the bug", files: [] }, delivery: "queue" });
+  const [waiting] = host.messages.get("ses_a");
+  // Past the 256 it keeps.
+  for (let i = 0; i < 300; i += 1) await host.call(`ses_${i}`, "question", {});
+  host.publish("session.inbox.delivered", { sessionID: "ses_a", inboxID: waiting.id });
+  const [confirmed] = await until("its receipt", () => calls("confirm").length && calls("confirm"));
+  assert.deepEqual(confirmed.question.letters, ["1"]);
+  policy(true);
+  assert.equal(await host.call("ses_299", "write", { path: ".env" }), "Not run: refused for None");
+});
+
+test("past sixteen questions at once a call runs unasked, and Hide hears that one was lost", async (t) => {
+  const { host } = await two(t);
+  await host.prompt("ses_a");
+  policy(true);
+  answers({ tool: { hold: 2 } });
+  const asked = calls("tool").length;
+  const held = Array.from({ length: 16 }, (_, i) => host.call("ses_a", "write", { path: ".env" }, `call_${i}`));
+  await until("sixteen at work", () => calls("tool").length === asked + 16);
+  assert.equal(await host.call("ses_a", "write", { path: ".env" }, "call_16"), null);
+  assert.deepEqual(new Set(await Promise.all(held)), new Set(["Not run: refused for w1:p1"]));
+  answers({});
+  assert.equal(await host.call("ses_a", "write", { path: ".env" }, "call_17"), "Not run: refused for w1:p1");
+  assert.equal(calls("tool").at(-1).question.lost, 1);
+});
+
 test("a letter that comes while the conversation works stands after a tool's result", async (t) => {
   const { host } = await two(t);
   await host.prompt("ses_a");
@@ -79,7 +165,7 @@ test("a letter that comes while the conversation works stands after a tool's res
   // Another plugin took Hide's text out: the letter never reached the model and comes again.
   const [, lost] = await host.result("ses_a", "call_4", { stored: (content) => content.slice(0, 1) });
   assert.match(lost, /^<system-reminder>\nLETTER-1\.\n<\/system-reminder>$/);
-  await sleep(100);
+  await host.heard();
   assert.deepEqual(calls("confirm"), []);
   const [result, given] = await host.result("ses_a", "call_5");
   assert.equal(result, "RESULT");
@@ -177,7 +263,7 @@ test("a conversation's command runs as the pane that shows it, and never as the 
   assert.deepEqual(host.command("hide inbox", {}), {});
   host.rest("ses_a");
   host.rest("ses_b");
-  await sleep(100);
+  await host.heard();
   // One the person typed keeps the terminal's, and one of a pane that went elsewhere loses them.
   assert.deepEqual(host.command("hide inbox", own), own);
   a.sessionID = "ses_b";
@@ -289,6 +375,7 @@ test("the guidance comes again once a compaction took it, and not after a server
   assert.equal(await host.prompt("ses_fork"), null);
   host.messages.set("ses_fork", []);
   host.publish("session.compaction.ended", { sessionID: "ses_fork" });
+  await host.heard();
   assert.match(await host.prompt("ses_fork"), /HIDE-GUIDANCE\n\n<hide-memory-receipt/);
 });
 

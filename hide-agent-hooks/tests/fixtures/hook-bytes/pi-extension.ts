@@ -1,4 +1,4 @@
-// hide-extension@21 sha256=62c67d7d1451747cca420821695c20194f6793354ca5f19bf11d0f3f06f87762
+// hide-extension@21 sha256=cc5cad117762c2bda9addd6a08d7b397c7d4998b16c2ef0ac9c4d7bad3829f2c
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -25,16 +25,117 @@ const TURN_TRIES = 3;
 // The first omp whose extensions cannot leave its empty prompt on show under a panel of theirs (`ctx.ui.custom`): omp
 // reports no dialog or panel, so an earlier one's would take a letter's line.
 const OMP_COVERS = [19, 2, 0];
-const OUTPUT_LIMIT = 64 * 1024;
-// Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
-const PROMPT_TEXT_LIMIT = 32 * 1024;
-const RUNNING_LIMIT = 8;
 const SESSION_LIMIT = 512;
 const CHILD_LIMIT = 64;
 const ASKED_LIMIT = 16;
 const PENDING_LIMIT = 16;
 const PENDING_AGE_MS = 10 * 60 * 1000;
 const CUSTOM_TYPE = "hide";
+
+// How a script of Hide's that is JavaScript asks its helper, one text in each of them
+// (`src/plugin/helper_call.js`): a program of its own for every question, started with no shell, which ends within the
+// question's limit and answers one JSON object. Nothing here throws, whatever becomes of it.
+const OUTPUT_LIMIT = 64 * 1024;
+// Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
+const PROMPT_TEXT_LIMIT = 32 * 1024;
+// Questions in flight at once in one script.
+const RUNNING_LIMIT = 16;
+// Any spelling of the reminder tag the model reads as one, opening or closing.
+const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
+
+function helperPresent() {
+  try {
+    return statSync(HELPER).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** `promise`, or null once `budgetMs` passed or it failed. */
+function withBudget(promise, budgetMs) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, budgetMs), null);
+    const settle = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    Promise.resolve(promise).then(settle, () => settle(null));
+  });
+}
+
+/** The start of a prompt, enough for Memory's retrieval, cut where JSON can still carry it. */
+function clip(text) {
+  if (typeof text !== "string") return "";
+  // A lone surrogate anywhere would make the JSON the helper reads invalid.
+  if (typeof text.toWellFormed === "function") text = text.toWellFormed();
+  if (text.length <= PROMPT_TEXT_LIMIT) return text;
+  const end = PROMPT_TEXT_LIMIT - (/[\uD800-\uDBFF]/.test(text[PROMPT_TEXT_LIMIT - 1]) ? 1 : 0);
+  return text.slice(0, end);
+}
+
+/** `text` with no reminder tag of its own, so it cannot close Hide's. */
+const safe = (text) => text.replace(REMINDER_TAG, "<\u200b$1");
+const reminder = (text) => `<system-reminder>\n${safe(text)}\n</system-reminder>`;
+
+/**
+ * The helper's answer to `agent`'s question, or null when it failed, ran out of time or said nothing usable. `asker`
+ * holds the helpers at work (`running`) and how many questions got no answer since the last that did (`lost`), which
+ * reaches Hide's diagnostic through the next one. `env` is the helper's environment, this process's where none is given.
+ */
+function askHelper(asker, agent, operation, input, budgetMs, env) {
+  if (asker.running.size >= RUNNING_LIMIT) {
+    asker.lost += 1;
+    return Promise.resolve(null);
+  }
+  const lost = asker.lost;
+  asker.lost = 0;
+  return new Promise((resolve) => {
+    let child, timer;
+    let size = 0;
+    let settled = false;
+    const chunks = [];
+    const finish = (output) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      asker.running.delete(child);
+      let answer = null;
+      try {
+        answer = JSON.parse(output);
+      } catch {}
+      if (answer === null || typeof answer !== "object" || Array.isArray(answer)) {
+        answer = null;
+        asker.lost += 1 + lost;
+      }
+      resolve(answer);
+    };
+    const giveUp = () => {
+      // A helper that never started has nothing to end.
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      finish();
+    };
+    try {
+      child = spawn(HELPER, [agent, operation, ...ROUTE], { stdio: ["pipe", "pipe", "ignore"], env, windowsHide: true });
+      child.hideOperation = operation;
+      asker.running.add(child);
+      timer = setTimeout(giveUp, Math.max(0, budgetMs));
+      child.on("error", giveUp);
+      child.stdout.on("error", giveUp);
+      child.stdout.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > OUTPUT_LIMIT) giveUp();
+        else chunks.push(chunk);
+      });
+      child.on("close", (code) => finish(code === 0 ? Buffer.concat(chunks).toString("utf8") : undefined));
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify({ ...input, version: VERSION, ...(lost > 0 ? { lost } : {}) }));
+    } catch {
+      giveUp();
+    }
+  });
+}
 
 // The guard's own look at a tool call before the helper is started for it, one text in every script of Hide's that is
 // JavaScript (`src/plugin/guard_look.js`), so nearly every call starts no program.
@@ -155,22 +256,12 @@ function guardQuestion(tool, input, inside, bounds) {
   if (does === "code" && !args.code) return null;
   return namesGlobal(JSON.stringify(input ?? {})) || bounded() ? { tool, args } : null;
 }
-// Any spelling of the reminder tag the model reads as one, opening or closing.
-const REMINDER_TAG = /<(\s*\/?\s*system-reminder)/gi;
 
 // omp's subagents run in the same process and get their own binding of this factory, sharing the module: the
 // counts live here, and the main session's binding reports them. `asked` holds the tasks a `task` call asked for that
 // no subagent has taken yet, oldest first.
 // `planRecord` is where Hide keeps the pane's plan, once a prompt's answer said, and `plan` what was read there last.
 const shared = { children: new Map(), asked: [], publish: null, rootSession: null, rootNative: null, planRecord: null, plan: {} };
-
-function helperPresent() {
-  try {
-    return statSync(HELPER).isFile();
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Whether this process is a Hide Bot seat's agent (ADR 0068): it names no pane and carries the reference the core
@@ -190,108 +281,10 @@ function managed(env) {
   return helperPresent();
 }
 
-/** The helper's answer, or null when it failed, timed out or said nothing usable. */
+/** The helper's answer; a session that closed still confirms its letters and tells its counts. */
 function helper(state, operation, input, budgetMs) {
   if (state.closed && operation !== "confirm" && operation !== "subagents") return Promise.resolve(null);
-  if (state.running.size >= RUNNING_LIMIT) {
-    state.lost += 1;
-    return Promise.resolve(null);
-  }
-  // A call skipped at the cap or given up on reaches Hide's diagnostic through the next one.
-  input = { ...input, version: VERSION };
-  if (state.lost > 0) {
-    input.lost = state.lost;
-    state.lost = 0;
-  }
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn(HELPER, [AGENT, operation, ...ROUTE], { stdio: ["pipe", "pipe", "ignore"] });
-    } catch {
-      state.lost += 1;
-      resolve(null);
-      return;
-    }
-    child.hideOperation = operation;
-    state.running.add(child);
-    const chunks = [];
-    let size = 0;
-    let settled = false;
-    let timer = null;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      state.running.delete(child);
-      resolve(value);
-    };
-    // A throw in a timer would end omp's session: every callback here catches its own.
-    timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
-      state.lost += 1;
-      finish(null);
-    }, budgetMs);
-    try {
-      child.on("error", () => {
-        if (!settled) state.lost += 1;
-        finish(null);
-      });
-      child.stdout.on("error", () => finish(null));
-      child.stdout.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > OUTPUT_LIMIT) {
-          try {
-            child.kill("SIGKILL");
-          } catch {}
-          finish(null);
-          return;
-        }
-        chunks.push(chunk);
-      });
-      child.on("close", () => {
-        try {
-          finish(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-        } catch {
-          finish(null);
-        }
-      });
-      child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify(input));
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
-      finish(null);
-    }
-  });
-}
-
-function withBudget(promise, budgetMs) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), Math.max(0, budgetMs));
-    Promise.resolve(promise).then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      () => {
-        clearTimeout(timer);
-        resolve(null);
-      },
-    );
-  });
-}
-
-/** The start of a prompt, enough for Memory's retrieval, cut where JSON can still carry it. */
-function clip(text) {
-  if (typeof text !== "string") return "";
-  // A lone surrogate anywhere would make the JSON the helper reads invalid.
-  if (typeof text.toWellFormed === "function") text = text.toWellFormed();
-  if (text.length <= PROMPT_TEXT_LIMIT) return text;
-  const end = PROMPT_TEXT_LIMIT - (/[\uD800-\uDBFF]/.test(text[PROMPT_TEXT_LIMIT - 1]) ? 1 : 0);
-  return text.slice(0, end);
+  return askHelper(state, AGENT, operation, input, budgetMs);
 }
 
 /** Whether `ctx` is one of omp's subagent sessions. */
@@ -556,7 +549,7 @@ async function onPrompt(state, event, ctx) {
   holdPending(state, id, { session, letters, guided, memoryStarted });
   // Hidden: the host keeps it out of the conversation on screen and out of the title, and the reminder tags tell the
   // model it is not the operator's text. Hide writes those tags itself, so a letter cannot close them.
-  const text = `<system-reminder>\n${sections.join("\n\n").replace(REMINDER_TAG, "<\u200b$1")}\n</system-reminder>`;
+  const text = reminder(sections.join("\n\n"));
   return { message: { customType: CUSTOM_TYPE, content: text, display: false, details: { hide: id } } };
 }
 
@@ -608,7 +601,7 @@ async function onToolResult(state, event, ctx) {
   const letters = Array.isArray(answer.letters) ? answer.letters.filter((letter) => typeof letter === "string") : [];
   // A letter Hide already took is never added twice.
   if (letters.some((letter) => state.confirmed.has(letter))) return undefined;
-  const text = `<system-reminder>\n${answer.context.replace(REMINDER_TAG, "<\u200b$1")}\n</system-reminder>`;
+  const text = reminder(answer.context);
   if (letters.length > 0) holdPending(state, event.toolCallId, { session, letters, text });
   const content = [...(Array.isArray(event.content) ? event.content : []), { type: "text", text }];
   // Replacing the content alone drops a tool's structured result: it is returned with it.
