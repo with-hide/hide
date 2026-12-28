@@ -3465,6 +3465,74 @@ mod tests {
         )));
     }
 
+    /// A guest's question answered over the main box (2026-12-28) brings
+    /// the guest's reply back as the result of the thread it takes part in,
+    /// once; its own seat is no thread and has none.
+    #[test]
+    fn a_guest_s_question_answered_in_the_main_conversation_is_the_thread_s_result() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"bot": "hide", "start": "new", "text": "변경 내역 정리해 줘", "intent": "a"}}),
+        )
+        .unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        let lead = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, lead, post.tag, "정리했어요.");
+        runtime.tick_desk_results(u64::MAX);
+        let told = sent(&received);
+        assert!(
+            told.text
+                .contains(&format!("[Result #{thread}] 정리했어요."))
+        );
+        let room = runtime.desk.seats.of(told.thread).unwrap();
+        said(&mut runtime, room, told.tag, "정리가 끝났어요.");
+
+        call(
+            &mut runtime,
+            json!({"send": {"thread": thread, "text": "공지용 한 줄로", "to": ["b1"]}}),
+        )
+        .unwrap();
+        runtime.desk_dispatch();
+        let work = sent(&received);
+        let seat_line = work.thread;
+        let guest_seat = runtime.desk.seats.of(seat_line).unwrap();
+        let guest = caller_in(&mut runtime, guest_seat);
+        let device = runtime.node.as_str().to_owned();
+        let asked = ("어느 문구로 낼까요?", &["①".into(), "②".into()][..]);
+        runtime
+            .desk_thread_ask_in(&device, &guest, asked, None, None, false)
+            .unwrap();
+        said(&mut runtime, guest_seat, work.tag, "둘로 좁혔어요.");
+        runtime.tick_desk_results(u64::MAX);
+        assert!(received.try_iter().all(|order| !matches!(
+            order,
+            super::super::worker::Order::Seat(_, super::super::seat::SeatOrder::Send(_))
+        )));
+
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let check = &section.bots[0].checks[0];
+        let crate::model::DeskCheckKind::Question { item, .. } = &check.what else {
+            panic!("{check:?}");
+        };
+        let press = json!({"send": {"thread": check.thread, "text": "①", "ask": item,
+            "way": "choice", "from_conversation": true}});
+        call(&mut runtime, press).unwrap();
+        runtime.desk_dispatch();
+        let on = sent(&received);
+        said(&mut runtime, guest_seat, on.tag, "①로 냈어요.");
+        runtime.tick_desk_results(u64::MAX);
+        let told = sent(&received);
+        assert_eq!(told.text.matches("[Result #").count(), 1, "{}", told.text);
+        assert!(
+            told.text
+                .contains(&format!("[Result #{thread}] ①로 냈어요."))
+        );
+    }
+
     /// A box holds `@마케팅` as words alone, so a message that picked a bot
     /// stays where it is when ■ stops it, in a thread that bot leads and in
     /// one another bot leads, however long it waited; the message after it

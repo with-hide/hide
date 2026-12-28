@@ -275,10 +275,10 @@ function knownCall(box: BotBox, intent: string | null): BotThreadCall {
 /** The refusals that say so. */
 const NEVER_CAME: ReadonlySet<string | undefined> = new Set(["not_known", "message_size"]);
 
-/** `sent` naming the card its box's question has, so of several standing over the box its words answer that one alone, and, `main`, that it was answered in the bot's main conversation. */
-function answering(sent: BotThreadCall, quote: DeskQuote | undefined, main: boolean): BotThreadCall {
+/** `sent` naming the card its box's question has, so of several standing over the box its words answer that one alone, and whether a thread was answered in its bot's main conversation (`main`), null to a computer that takes no such word. */
+function answering(sent: BotThreadCall, quote: DeskQuote | undefined, main: boolean | null): BotThreadCall {
   if (!("send" in sent)) return sent;
-  return { send: { ...sent.send, ...(quote?.card !== undefined ? { ask: quote.card, way: "direct" as const } : {}), ...(main ? { from_conversation: true as const } : {}) } };
+  return { send: { ...sent.send, ...(quote?.card !== undefined ? { ask: quote.card, way: "direct" as const } : {}), ...(main !== null && sent.send.thread !== undefined ? { from_conversation: main } : {}) } };
 }
 
 /** Whether `text` from `box`, with `files` files, fits one message hided reads (`MAX_FRAME_BYTES`). */
@@ -525,8 +525,8 @@ function press(box: BotBox, key: string, filesBox: string, text: string, { draft
   const to = state.botTalks ? pickedBots(pressed.draft?.bots, pressed.text) : [];
   // An answer to another thread's question goes to that thread, from whichever box it was written in.
   const answers = spoken ? null : answeredThread(draft?.quote);
-  // Said in the main conversation, to a computer that takes the word: an older one refuses a send field it does not know.
-  const main = state.answersFromConversation && (answers !== null || (box.kind === "answer" && box.main === true));
+  // Where a thread was answered, to a computer that takes the word: an older one refuses a send field it does not know.
+  const main = state.answersFromConversation ? answers !== null || (box.kind === "answer" && box.main === true) : null;
   const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote, main);
   const went = call(id, send, { kind: "send", from: box, box: key, sent: pressed, unanswered: kept }, tap);
   patch(went ? { botSending: { requestId: id, box: key, sent }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });

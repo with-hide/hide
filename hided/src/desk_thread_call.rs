@@ -980,7 +980,7 @@ mod tests {
             &core,
         );
         assert_eq!(frame["payload"]["ok"], true, "{frame}");
-        assert_eq!(core.calls.lock().unwrap().len(), 6);
+        assert_eq!(core.calls.lock().unwrap().len(), 7);
 
         let settings = json!({"name": "Painter", "look": {"animal": "fox", "color": "teal"},
             "photo": "face.png", "agent": "codex", "model": null, "effort": null,

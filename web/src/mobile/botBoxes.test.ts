@@ -281,7 +281,7 @@ it("sends an answer written in the conversation's box to the thread that asked, 
 });
 
 // Where the operator answers decides who is told what comes of it (2026-12-28); an older computer refuses a send field it does not know.
-it("says that a thread's question was answered in the main conversation, only there and only to a computer that takes it", () => {
+it("says whether a thread's question was answered in the main conversation, only to a computer that takes the word", () => {
   const quote = { item: 24, who: null, at_ms: 5, line: "이슈로 남길까요?", asks: "desk:43:24", card: 24 };
   const inMain = () => {
     setBotDraft(boxKey(TALK), { text: "응", quote: { ...quote, thread: 43 } });
@@ -297,7 +297,7 @@ it("says that a thread's question was answered in the main conversation, only th
   expect(inMain()).toEqual([true, true]);
   void answerBot(43, 24, "남기기", "choice");
   answer({ ok: true, value: { thread: 43 } });
-  expect(last(), "its card in the thread").toEqual({ thread: 43, text: "남기기", ask: 24, way: "choice" });
+  expect(last(), "its card in the thread").toEqual({ thread: 43, text: "남기기", ask: 24, way: "choice", from_conversation: false });
   patch({ answersFromConversation: false });
 });
 

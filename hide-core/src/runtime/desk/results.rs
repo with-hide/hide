@@ -396,10 +396,10 @@ impl Runtime {
     /// told in its bot's conversation. The operator's words are answered
     /// where they said them: in that conversation (`from_conversation`) it
     /// is, and in the thread, once its result went back, the talk goes on
-    /// there alone, whether they answer its question or not. A thread an
-    /// automation runs in goes by the automation's own setting there
-    /// (`Notify::speaks`). Anyone else's words that answer nothing it asks
-    /// begin work of its own as well.
+    /// there alone, whether they answer its question or not. An automation
+    /// set to keep its runs in their thread keeps what follows an answer
+    /// there too, wherever they gave it (`Notify::speaks`). Anyone else's
+    /// words that answer nothing it asks begin work of its own as well.
     pub(super) fn desk_result_follows(
         &mut self,
         thread: u64,
@@ -414,6 +414,17 @@ impl Runtime {
         if line.is_conversation() {
             return;
         }
+        // A guest works on a seat of its own and speaks in the thread it
+        // takes part in, whose result its reply is; what a bot calls it for
+        // moves nothing.
+        let (thread, line) = match line.host_here() {
+            Some(host) if author.is_operator() => match self.desk.threads.line(host) {
+                Some(line) => (host, line),
+                None => return,
+            },
+            Some(_) => return,
+            None => (thread, line),
+        };
         if line.reporting {
             // The message can arrive before the room's settling interval
             // ends, or while a bot run's result waits for its time's others.

@@ -63,7 +63,8 @@ While the thread's own question about a session waits for the operator, that ses
 A shortcut, a thread the bot opens or a request the conversation sends to an existing thread owes one result ([delegation commands](../delivery/identities-and-views.md#delegating-from-the-conversation)).
 The core waits for the thread and its children to finish, and for no question to the operator: the reply goes back while one stands ([확인할 것](../ui-behavior/hide-bot/waiting.md)).
 What follows is told where the operator said it (`Runtime::desk_result_follows`, operator 2026-12-28): an answer given in the main conversation, over its box or in its words, owes that conversation the thread's next finished reply, and once a result went back, anything they say in the thread, an answer to its question too, stays there.
-A thread an automation runs in goes by that automation's own setting instead ([ADR 0070](../adr/0070-one-thread-per-bot-automation.md)).
+An answer to a guest's question counts for the thread the guest takes part in.
+An automation set to keep its runs in their thread keeps what follows an answer there too, wherever it was given ([ADR 0070](../adr/0070-one-thread-per-bot-automation.md)).
 An idle conversation allows one second from the change to Done to gather nearby ends.
 The conversation saves the letter and a receipt keyed by thread and finished reply together, so an older sending index cannot repeat the letter.
 The thread counts as read, unless it still asks, and the next conversation turn takes pending results together, including those received during an earlier answer.
