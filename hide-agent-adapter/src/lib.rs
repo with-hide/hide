@@ -509,15 +509,43 @@ impl FullAccess {
 /// a parameter in it stays literal (`opus[1m]` and `$HOME` reached the agent
 /// unchanged through zsh, measured on Herdr 0.9.5, 2026-10-18), and the name
 /// is held to the characters model ids use so it can never read as an option
-/// or carry a space or a control character.
-pub fn valid_model(model: &str) -> bool {
+/// or carry a space or a control character. `None` is a name it takes.
+pub fn model_refusal(model: &str) -> Option<ModelRefusal> {
     // A leading dash would read as an option to the agent's CLI.
-    !model.is_empty()
+    let taken = !model.is_empty()
         && !model.starts_with('-')
-        && model.len() <= 80
         && model
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/[]".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/@[]".contains(&byte));
+    if !taken {
+        return Some(ModelRefusal::Characters);
+    }
+    (model.len() > MODEL_NAME_LIMIT).then_some(ModelRefusal::Length)
+}
+
+/// The longest model name a start takes.
+const MODEL_NAME_LIMIT: usize = 80;
+
+/// What of a model name a start does not take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelRefusal {
+    /// A space or a sign no model id has, or a dash in front.
+    Characters,
+    Length,
+}
+
+impl std::fmt::Display for ModelRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Characters => formatter.write_str(
+                "a model name holds letters, digits and -._:/@[] alone and does not begin with -",
+            ),
+            Self::Length => write!(
+                formatter,
+                "a model name is at most {MODEL_NAME_LIMIT} characters"
+            ),
+        }
+    }
 }
 
 /// The model and reasoning effort an agent was started with; both empty is
@@ -561,8 +589,8 @@ impl Launch {
             if self.model.is_empty() {
                 return Err("this agent takes no model at launch".to_owned());
             }
-            if !valid_model(model) {
-                return Err(format!("model `{model}` is not a model name"));
+            if let Some(refusal) = model_refusal(model) {
+                return Err(format!("model `{model}` is refused: {refusal}"));
             }
             arguments.extend(self.model.iter().map(|part| part.replace("{}", model)));
         }
