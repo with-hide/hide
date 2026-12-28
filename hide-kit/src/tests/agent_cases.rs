@@ -1086,7 +1086,8 @@ fn an_agent_switched_on_keeps_its_switch_and_its_hook_through_the_passes_after_i
         assert_eq!(
             hook(&on, row.id),
             Some(ComponentState::Installed),
-            "{}: {:?}",
+            "{}: switched on, its hook did not go in, so nothing after it is proven; the report \
+             says why, and what the agent's first run leaves is made above: {:?}",
             row.id,
             agent(&on, row.id)
         );

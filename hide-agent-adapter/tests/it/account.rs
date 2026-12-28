@@ -70,6 +70,9 @@ struct Agent {
     /// folder ("" for the folder itself); a named account sets the name.
     vars: &'static [(&'static str, &'static str)],
     forbid: &'static [&'static str],
+    /// Its own folder below the home on Windows, looked up there; `state` of
+    /// `default` is the one on macOS and Linux.
+    windows: &'static str,
     default: [At; 10],
     profile: [At; 10],
 }
@@ -77,12 +80,13 @@ struct Agent {
 // The order of AccountPath::ALL: hooks, hook_trust, plugins, skills,
 // folder_trust, sessions, login, state, usage, mcp. The MCP files are
 // each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
-const AGENTS: [Agent; 6] = [
+const AGENTS: [Agent; 7] = [
     Agent {
         kind: "claude-code",
         by: By::Folder,
         vars: &[("CLAUDE_CONFIG_DIR", "")],
         forbid: &[],
+        windows: ".claude",
         default: [
             At::Home(".claude/settings.json"),
             At::None,
@@ -113,6 +117,7 @@ const AGENTS: [Agent; 6] = [
         by: By::Folder,
         vars: &[("CODEX_HOME", "")],
         forbid: &["CODEX_SQLITE_HOME"],
+        windows: ".codex",
         default: [
             At::Home(".codex/hooks.json"),
             At::Home(".codex/config.toml"),
@@ -143,6 +148,7 @@ const AGENTS: [Agent; 6] = [
         by: By::Folder,
         vars: &[("PI_CODING_AGENT_DIR", "")],
         forbid: &["PI_CODING_AGENT_SESSION_DIR"],
+        windows: ".pi/agent",
         default: [
             At::None,
             At::None,
@@ -173,6 +179,7 @@ const AGENTS: [Agent; 6] = [
         by: By::Name,
         vars: &[("OMP_PROFILE", "")],
         forbid: &["PI_CODING_AGENT_DIR", "PI_PROFILE", "PI_CONFIG_DIR"],
+        windows: ".omp/agent",
         default: [
             At::None,
             At::None,
@@ -203,6 +210,7 @@ const AGENTS: [Agent; 6] = [
         by: By::Folder,
         vars: &[("GROK_HOME", "")],
         forbid: &[],
+        windows: ".grok",
         default: [
             At::Home(".grok/hooks/hide.json"),
             At::None,
@@ -233,6 +241,7 @@ const AGENTS: [Agent; 6] = [
         by: By::None,
         vars: &[],
         forbid: &[],
+        windows: ".gemini/config",
         default: [
             At::Home(".gemini/config/hooks.json"),
             At::None,
@@ -248,6 +257,39 @@ const AGENTS: [Agent; 6] = [
         // agy has no profile of its own account (D-14).
         profile: [At::None; 10],
     },
+    // Its folder is in the local application data on Windows
+    // (`_platform_default_hermes_home`, 1.1.1).
+    Agent {
+        kind: "hermes",
+        by: By::Folder,
+        vars: &[("HERMES_HOME", "")],
+        forbid: &[],
+        windows: "AppData/Local/hermes",
+        default: [
+            At::None,
+            At::None,
+            At::Home(".hermes/plugins"),
+            At::Home(".hermes/skills"),
+            At::None,
+            At::Home(".hermes/state.db"),
+            At::None,
+            At::Home(".hermes"),
+            At::None,
+            At::None,
+        ],
+        profile: [
+            At::None,
+            At::None,
+            At::Account("plugins"),
+            At::Account("skills"),
+            At::None,
+            At::Account("state.db"),
+            At::None,
+            At::Account(""),
+            At::None,
+            At::None,
+        ],
+    },
 ];
 
 fn place(at: At, account: &std::path::Path) -> Place {
@@ -256,6 +298,25 @@ fn place(at: At, account: &std::path::Path) -> Place {
         At::Shared => Place::Shared,
         At::Home(relative) => Place::At(under(&home(), relative)),
         At::Account(relative) => Place::At(under(account, relative)),
+    }
+}
+
+/// Where `at` of the default account is on `os`: what lies in the agent's own
+/// folder is in the one it has on Windows there.
+fn default_place(agent: &Agent, os: Os, at: At) -> Place {
+    let state = AccountPath::ALL
+        .into_iter()
+        .position(|path| path == AccountPath::State)
+        .unwrap();
+    match (os, at, agent.default[state]) {
+        (Os::Windows, At::Home(relative), At::Home(own)) => {
+            let below = relative
+                .strip_prefix(own)
+                .filter(|below| below.is_empty() || below.starts_with('/'));
+            let there = below.map(|below| format!("{}{below}", agent.windows));
+            Place::At(under(&home(), there.as_deref().unwrap_or(relative)))
+        }
+        _ => place(at, &home()),
     }
 }
 
@@ -298,21 +359,42 @@ fn each_agent_names_the_shape_of_its_mcp_file() {
     }
 }
 
+/// Every test of this file walks `AGENTS`, so an agent that is not in it is
+/// tested by none of them, and a folder that Windows puts elsewhere and nobody
+/// looked up there would read as the same one.
 #[test]
-fn the_default_profile_reads_each_agents_default_places_and_sets_nothing() {
+fn every_listed_agent_has_its_places_written_here() {
+    let missing: Vec<_> = hide_agent_adapter::ADAPTERS
+        .iter()
+        .map(|row| row.id)
+        .filter(|id| AGENTS.iter().all(|agent| agent.kind != *id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "look up where {missing:?} keep each of their places, on Windows too, in the program \
+         itself, and add them to `AGENTS` in hide-agent-adapter/tests/it/account.rs"
+    );
+}
+
+#[test]
+fn the_default_profile_reads_each_agents_default_places_on_every_system_and_sets_nothing() {
     for agent in &AGENTS {
         let definition = builtin(agent.kind).unwrap();
-        let account = resolve(definition, &Profile::builtin_default(agent.kind), &node())
-            .unwrap_or_else(|refusal| panic!("{}: {refusal}", agent.kind));
-        assert_eq!(account.key, AccountKey::Default, "{}", agent.kind);
-        assert!(account.env.is_empty(), "{}", agent.kind);
-        for (path, at) in AccountPath::ALL.into_iter().zip(agent.default) {
-            assert_eq!(
-                account.place(path),
-                &place(at, &home()),
-                "{} {path:?}",
-                agent.kind
-            );
+        for os in [Os::Unix, Os::Windows] {
+            let node = node().on(os);
+            let account = resolve(definition, &Profile::builtin_default(agent.kind), &node)
+                .unwrap_or_else(|refusal| panic!("{}: {refusal}", agent.kind));
+            assert_eq!(account.key, AccountKey::Default, "{}", agent.kind);
+            assert!(account.env.is_empty(), "{}", agent.kind);
+            for (path, at) in AccountPath::ALL.into_iter().zip(agent.default) {
+                assert_eq!(
+                    account.place(path),
+                    &default_place(agent, os, at),
+                    "{0} {path:?} on {os:?}: `[account]` of hide-agent-adapter/agents/{0}.toml \
+                     says where, with `windows_default` for a folder that is elsewhere on Windows",
+                    agent.kind
+                );
+            }
         }
     }
 }
@@ -765,86 +847,4 @@ fn a_profile_resolves_only_against_its_own_agent_and_says_no_value() {
         ),
         Err(Refusal::AccountUnsupported { .. })
     ));
-}
-
-/// Each listed agent's own folder below the home, on macOS and Linux and on
-/// Windows, as its program or its vendor's documentation says it for each: a
-/// folder that Windows puts elsewhere and nobody looked up there reads as the
-/// same one, and Hide would install into a folder the agent never opens.
-#[test]
-fn every_listed_agents_folder_is_known_on_every_system() {
-    const FOLDERS: [(&str, &str, &str); 7] = [
-        ("claude-code", ".claude", ".claude"),
-        ("codex", ".codex", ".codex"),
-        ("grok", ".grok", ".grok"),
-        ("pi", ".pi/agent", ".pi/agent"),
-        ("omp", ".omp/agent", ".omp/agent"),
-        ("antigravity", ".gemini/config", ".gemini/config"),
-        ("hermes", ".hermes", "AppData/Local/hermes"),
-    ];
-    let mut wrong = Vec::new();
-    for row in hide_agent_adapter::ADAPTERS {
-        let Some((_, unix, windows)) = FOLDERS.iter().find(|(id, ..)| *id == row.id) else {
-            wrong.push(format!(
-                "{}: look up where it keeps its folder on Windows too and add its line to \
-                 `FOLDERS` here",
-                row.id
-            ));
-            continue;
-        };
-        for (os, folder) in [(Os::Unix, unix), (Os::Windows, windows)] {
-            let account = resolve(
-                builtin(row.id).unwrap(),
-                &Profile::builtin_default(row.id),
-                &node().on(os),
-            )
-            .unwrap();
-            let expected = under(&home(), folder);
-            if account.path(AccountPath::State) != Some(expected.as_path()) {
-                wrong.push(format!(
-                    "{}: on {os:?} its folder is ~/{folder} and its definition says {:?}; name it \
-                     in hide-agent-adapter/agents/{}.toml, `[account.vars]` (`default`, and \
-                     `windows_default` where Windows differs)",
-                    row.id,
-                    account.path(AccountPath::State),
-                    row.id
-                ));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// Hermes keeps its folder in the home on macOS and Linux and in the local
-/// application data on Windows (`_platform_default_hermes_home`, 1.1.1), and
-/// `HERMES_HOME` moves it on every system.
-#[test]
-fn hermes_keeps_its_folder_where_each_system_puts_it() {
-    let hermes = builtin("hermes").unwrap();
-    for (os, folder) in [(Os::Unix, ".hermes"), (Os::Windows, "AppData/Local/hermes")] {
-        let account = resolve(hermes, &Profile::builtin_default("hermes"), &node().on(os)).unwrap();
-        assert_eq!(
-            account.path(AccountPath::Sessions),
-            Some(under(&home(), &format!("{folder}/state.db")).as_path()),
-            "{os:?}"
-        );
-        assert_eq!(
-            account.path(AccountPath::Plugins),
-            Some(under(&home(), &format!("{folder}/plugins")).as_path()),
-            "{os:?}"
-        );
-    }
-    let folder = absolute("/accounts/work");
-    let spelled = folder.to_string_lossy().into_owned();
-    let account = resolve(
-        hermes,
-        &profile("hermes", Some(AccountRef::Folder(spelled.clone())), &[]),
-        &node(),
-    )
-    .unwrap();
-    assert_eq!(account.env, [("HERMES_HOME".to_owned(), spelled)]);
-    assert_eq!(
-        account.path(AccountPath::Sessions),
-        Some(folder.join("state.db").as_path())
-    );
 }
