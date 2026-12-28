@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { configureAttachments } from "./attachments";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { sessionAnswers } from "./deskQuote";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { PaneAskMark } from "./PaneAskRow";
 import { PaneHeaderBand } from "./PaneHeaderBand";
@@ -39,7 +40,7 @@ const QUESTION: PaneBand = { kind: "answer", reason: PAY.text, since_unix_ms: 1_
 const APPROVAL = { kind: "approval", reason: "Run npm install", since_unix_ms: 1_000, action: null, more: 0 } as PaneBand;
 
 /** The pane `solo` over a terminal that holds the keyboard, and what the core receives. */
-async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {} }: { band?: PaneBand | null; mode?: string; row?: Partial<AgentRow> } = {}) {
+async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {}, progress = "Wiring the payment screen" }: { band?: PaneBand | null; mode?: string; row?: Partial<AgentRow>; /** What a working turn says beyond its request. */ progress?: string | null } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = () => {};
@@ -55,7 +56,7 @@ async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {} 
   const draw = async (next: { asks?: Ask[]; band?: PaneBand | null; waiting?: NonNullable<AgentRow["open_asks"]>["waiting"]; answer?: { ask: string; text: string | null; phase?: "failed" | "ready" } }) => {
     if (next.asks) asks = next.asks;
     if (next.band !== undefined) band = next.band;
-    const header = { working: band === null, notice: null, band, request: { text: "Build the shop", images: 0 }, progress: band ? null : "Wiring the payment screen" } as PaneHeader;
+    const header = { working: band === null, notice: null, band, request: { text: "Build the shop", images: 0 }, progress: band ? null : progress } as PaneHeader;
     const read = next.answer ? { pane_id: "solo", offset: null, ask: next.answer.ask, phase: next.answer.phase ?? "ready", text: next.answer.text } : useShellStore.getState().rest?.turn_answer;
     const rest = { status: { pane_focus_request: null }, terminal: { headers: { solo: header } }, ui_state: { pane_turn_row_mode: mode }, turn_answer: read } as unknown as SnapshotRest;
     const agent = legacyAgentRow({ id: "solo", pane_id: "solo", identity_label: "Shop", agent_kind: "claude", device_id: localDeviceId(rest), session_id: "s1", ...row });
@@ -266,12 +267,18 @@ it("shows answers sent at work as waiting, and gives them back on Cancel (13, 14
   await at.settle("queued");
   await at.draw({ waiting: [{ line: 7, text, paused: false }] });
   const chip = () => at.container.querySelector<HTMLElement>("[data-pane-answers-waiting]");
-  expect([at.sheet(), chip()?.textContent, at.container.querySelector("[data-pane-open-asks]")]).toEqual([null, "2 answers waitingCancel", null]);
+  expect([at.sheet(), chip()?.textContent, at.container.querySelector("[data-pane-open-asks]")]).toEqual([null, "Answers waiting: 2Cancel", null]);
   await at.click(chip()!.querySelector("[data-pane-answers-cancel]"));
   expect(at.payloads("input_queue_remove")).toEqual([{ pane_id: "solo", id: 7 }]);
   await at.draw({});
   expect(chip()).toBeNull();
   expect([at.words("pay"), at.words("picture")], "the sheet is open again with them").toEqual(["Toss first", "Yes"]);
+});
+
+it("ends a turn that says nothing but its request with the questions left and the answers waiting, after no arrow (13)", async () => {
+  const at = await pane([PAY, PICTURE], { band: null, progress: null });
+  await at.draw({ waiting: [{ line: 7, text: sessionAnswers([{ question: PAY.text, words: "Toss first" }], "Answered"), paused: false }] });
+  expect(at.container.querySelector("[data-pane-header-band]")?.textContent).toBe("Build the shop· To check 1Answers waiting: 1Cancel");
 });
 
 it.each([

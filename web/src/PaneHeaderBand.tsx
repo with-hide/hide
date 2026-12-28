@@ -170,12 +170,12 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
       {childConnection ? <span className={cn("min-w-0 truncate", ownProgress ? "max-w-1/4 shrink" : "flex-1")} title={childConnection} data-pane-child-connection={paneId}>{childConnection}</span> : null}
       {asks(true)}
     </>}
-    <AnswersWaiting paneId={paneId} asks={questions} actions={actions} onTakeBack={takeBack} />
   </>;
+  const answersWaiting = questions.waiting.length > 0 ? <AnswersWaiting paneId={paneId} asks={questions} actions={actions} onTakeBack={takeBack} /> : null;
   const kind = band?.kind ?? (finished ? "finished" : ownProgress ? "progress" : waiting || background ? "waiting" : request ? "request" : below ? "children" : questions.waiting.length > 0 ? "answers" : openAsks.length > 0 ? "open_asks" : "thread");
   // A working turn with no word beyond its request, or a parent with no turn
   // to show, draws no answer at all, so two lines never add an empty one.
-  const answered = (kind !== "request" && kind !== "children" && kind !== "open_asks" && kind !== "thread") || childConnection !== null || questions.waiting.length > 0;
+  const answered = (kind !== "request" && kind !== "children" && kind !== "open_asks" && kind !== "answers" && kind !== "thread") || childConnection !== null;
   const twoLines = mode === "two_lines";
   // With a request the whole `<request> → <answer>` is the turn card's one
   // trigger: its button lies behind the row, the words let a press through
@@ -189,8 +189,8 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
         no turn grows over the terminal; two lines stack the parts, each cut. */}
     <div className={cn("relative flex min-w-0 gap-x-xs border-t border-border bg-card px-sm text-caption text-muted-foreground", twoLines ? "flex-col items-stretch" : "flex-nowrap items-center")} data-pane-header-band={kind} data-pane-turn={request ? paneId : undefined} data-pane-turn-row-mode={mode}>
       {request ? <PaneTurnCard paneId={paneId} actions={actions} anchorClassName="peer/turn absolute inset-0" trigger={(state) => <TurnRowButton paneId={paneId} request={request} state={state} />} /> : null}
-      {thread !== null || tree || request || (openAsks.length > 0 && !answered) ? (
-        <div key="request" className={cn("flex h-(--size-pane-header) min-w-0 shrink items-center gap-xs", !twoLines && answered ? "max-w-2/5" : "max-w-full", through, request && "text-subtle-foreground", request && TURN_LIT)} data-pane-turn-part="request">
+      {thread !== null || tree || request || ((openAsks.length > 0 || answersWaiting) && !answered) ? (
+        <div key="request" className={cn("flex h-(--size-pane-header) min-w-0 shrink items-center gap-xs", !twoLines && answered ? "max-w-2/5" : "max-w-full", !twoLines && !answered && answersWaiting && "grow", through, request && "text-subtle-foreground", request && TURN_LIT)} data-pane-turn-part="request">
           {/* The way back to the thread that started the session leads the row (final.html ⑤). */}
           <PaneThreadChip paneId={paneId} actions={actions} turnRow />
           {tree}
@@ -198,12 +198,14 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
           {/* With no answer the questions end the request; with no request either, the oldest question says what waits. */}
           {answered ? null : asks(request !== null)}
           {openAsks.length > 0 && !request && !answered ? <span className="min-w-0 truncate" data-pane-open-ask-text={paneId}>{openAsks[0]!.text}</span> : null}
+          {answered ? null : answersWaiting}
         </div>
       ) : null}
       {answered ? (
         <div key="answer" className={cn("flex h-(--size-pane-header) min-w-0 max-w-full items-center gap-xs", !twoLines && "grow", !twoLines && !request && "basis-0", through, request && TURN_LIT)} data-pane-turn-part="answer">
           {request ? <span aria-hidden="true" className="shrink-0 text-subtle-foreground">→</span> : null}
           {answer}
+          {answersWaiting}
         </div>
       ) : null}
     </div>

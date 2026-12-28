@@ -64,6 +64,7 @@ One that cannot be read leaves the lines out, and the answer needs none of them.
 
 - At rest the words are typed at once, as words an approval refuses (`Typed::AtRest`), and the questions leave the row with the Enter, before the session's record says so; the sheet closes and the keyboard goes back to the terminal.
 - At work they join the pane's waiting line ([the waiting line](session-thread/waiting-line.md#the-waiting-line)) and go once at the agent's rest: the turn's row says `답 N개 대기 중` in the questions' place with `취소`, which takes them out of the line and opens the sheet with them again; a line that stopped reads `답 N개 멈춤` with `이어 보내기`.
+  The turn they begin reads as the answer itself, the question it names left out (`request_summary`, `hide-core/src/request_view.rs`).
 - Over an approval or a question on the agent's screen, over words left in the terminal, asleep, closed, on another session or a device that does not answer, nothing is typed or queued, one line says why, and the answers stay; the first two lead to the terminal.
 - A second press, and a press in another window for a question already answered, type nothing.
 - A connection lost before the pane answered may have typed the words, so the sheet says so and sends nothing more until the operator has gone to that terminal.
