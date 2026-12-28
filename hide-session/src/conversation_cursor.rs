@@ -1100,20 +1100,19 @@ impl LargeRecord {
     /// What a discarded Claude Code record leaves of it, by its kind and the
     /// calls it names.
     pub(crate) fn claude_wake_mark(&self) -> Option<TurnMark> {
-        let scan = self;
         let lost = || Some(TurnMark::Wake(vec![WakeMark::Lost]));
-        let marks: Vec<_> = match Record::of(&scan.root_kind) {
+        let marks: Vec<_> = match Record::of(&self.root_kind) {
             // A record with no kind is one whose kind is not known.
-            None if scan.root_kind.is_empty() => return lost(),
+            None if self.root_kind.is_empty() => return lost(),
             None => return None,
             Some(Record::Attachment | Record::QueueOperation) => return lost(),
-            _ if scan.wake_lost || scan.tool_capacity => return lost(),
-            Some(Record::Assistant) => scan
+            _ if self.wake_lost || self.tool_capacity => return lost(),
+            Some(Record::Assistant) => self
                 .wake_calls
                 .iter()
                 .map(|call| WakeMark::Call { call: call.clone() })
                 .collect(),
-            Some(Record::User) => scan
+            Some(Record::User) => self
                 .tools
                 .iter()
                 .filter_map(|tool| match tool {
