@@ -379,6 +379,32 @@ mod answers {
         }
     }
 
+    /// A pane that just opened may still say it shows the conversation: the
+    /// plugin is told to ask a prompt again, and nothing is recorded as a
+    /// failure.
+    #[test]
+    fn a_conversation_whose_pane_is_just_opening_is_to_ask_again() {
+        let machine = Machine::new();
+        for operation in ["start", "prompt", "letters"] {
+            assert_eq!(
+                ask(
+                    &machine,
+                    operation,
+                    "opening-1",
+                    json!({"prompt": "Fix it"})
+                ),
+                json!({"pane": null, "opening": true}),
+                "{operation}"
+            );
+        }
+        let call = json!({"tool": "terminal", "args": {"command": "ls"}});
+        assert_eq!(
+            ask(&machine, "tool", "opening-1", call),
+            json!({"pane": null})
+        );
+        assert!(!machine.records().join("delivery-diagnostics.json").exists());
+    }
+
     #[test]
     fn a_shell_call_that_opens_a_result_is_refused_in_the_pane_that_shows_it_alone() {
         let machine = Machine::new();

@@ -17,7 +17,8 @@
 //! it was started for (`HIDE_SESSION`) and speaks for that one, and its
 //! answer names it (`pane`). A conversation no pane shows gets the guards of
 //! its project and nothing else, and what its model calls spent is kept as any
-//! other's (`usage`).
+//! other's (`usage`); `opening` says that a pane which just opened may still
+//! turn out to show it.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use hide_agent_adapter::{
     AgentAdapter, HookDialect, HookInstall, PluginDialect, SessionFormat, declared,
 };
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
-use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
+use hide_agent_hooks::hook_request::{HookCommand, PANE_OPENING, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::turn_letters::Turn;
@@ -173,18 +174,35 @@ impl Agent {
     }
 }
 
-/// The pane that shows the conversation this helper was started for, taken as
-/// the one it speaks for; `None` when the daemon names none.
-fn placed(home: &Path, deadline: Instant) -> Option<String> {
-    let answer = delivery::answer_of(HookCommand::Registration {}, deadline)
-        .0
-        .map_err(|failure| delivery::diagnose_failure(home, &failure))
-        .ok()?;
-    let pane = answer["result"]["pane_id"]
+/// Where the conversation this helper was started for stands.
+#[derive(PartialEq)]
+enum Placed {
+    /// The pane that shows it, which the helper speaks for.
+    In(String),
+    /// In none yet, while a pane that just opened may still say it shows it.
+    Opening,
+    Nowhere,
+}
+
+/// Asks the daemon for the pane, and takes it as the one the helper speaks
+/// for.
+fn placed(home: &Path, deadline: Instant) -> Placed {
+    let answer = match delivery::answer_of(HookCommand::Registration {}, deadline).0 {
+        Ok(answer) if answer["reason"] == PANE_OPENING => return Placed::Opening,
+        Ok(answer) => answer,
+        Err(failure) => {
+            delivery::diagnose_failure(home, &failure);
+            return Placed::Nowhere;
+        }
+    };
+    let Some(pane) = answer["result"]["pane_id"]
         .as_str()
-        .filter(|pane| !pane.is_empty())?;
+        .filter(|pane| !pane.is_empty())
+    else {
+        return Placed::Nowhere;
+    };
     hide_agent_hooks::pane::speak_for(pane.to_owned());
-    Some(pane.to_owned())
+    Placed::In(pane.to_owned())
 }
 
 /// Answers one operation of `agent`'s script.
@@ -238,8 +256,16 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
     {
         delivery::diagnose(&home, "shared_process_record");
     }
-    if shown == Some(None) && operation != Some("tool") {
-        answer(&json!({ "pane": null }));
+    let nowhere = match shown {
+        Some(Placed::Nowhere) => Some(json!({ "pane": null })),
+        // The script asks a prompt again in a moment.
+        Some(Placed::Opening) => Some(json!({ "pane": null, "opening": true })),
+        _ => None,
+    };
+    if let Some(nowhere) = &nowhere
+        && operation != Some("tool")
+    {
+        answer(nowhere);
         return;
     }
     let mut output = match operation {
@@ -266,8 +292,10 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
         Some("session") => session_start(&home, agent, input, started),
         _ => json!({}),
     };
-    if let Some(shown) = shown {
-        output["pane"] = json!(shown);
+    match shown {
+        Some(Placed::In(pane)) => output["pane"] = json!(pane),
+        Some(_) => output["pane"] = Value::Null,
+        None => {}
     }
     answer(&output);
 }

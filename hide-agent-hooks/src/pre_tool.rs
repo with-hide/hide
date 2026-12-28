@@ -192,6 +192,7 @@ pub fn registration(deadline: Instant) -> Registration {
                 | "pane_unavailable"
                 | "pane_changed"
                 | "caller_not_in_pane"
+                | crate::hook_request::PANE_OPENING
         )
     ) {
         Registration::NotRegistered

@@ -52,19 +52,24 @@ After `/new`, `/resume` and `/branch` the chat's process names the one it went t
 It tells Hide once for each, with the pane's own environment and that conversation's id, and again until Hide took it.
 Hide keeps the word in a record of its own, so nothing of Hermes's is written; the pane's session is right by it before the conversation's next turn.
 For at most a quarter of a second and that call after a move, Hide still takes the pane for the one it left.
+
+A chat opened with a first prompt sends it before it has loaded the plugin, so a gateway that already runs, for another pane, has the prompt tenths of a second before the pane's word.
+Hide then answers `opening` in place of no pane, while a Hermes that started in one of its panes within the last minute has said nothing yet (`Caller::Opening`), and the plugin asks for the same prompt again until the word is there, 6 seconds at most (`OPENING_WAIT`).
+A chat outside Hide's panes waits for nothing unless such a pane opens at that very moment.
 A gateway, a run for one question (`-z`, `--oneshot`, `-Q`, `--format`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing; a chat opened with a first prompt (`--query`) is an ordinary one.
 
 Hermes promises a plugin neither its record's reader nor that variable.
 When the reader is gone the chat says so once in Hermes's log and to Hide, which shows it in Settings and `doctor` as the hook's failure, and what the chat moves to is still told.
 A chat that opened before Hide was turned on for Hermes never loads the plugin, so its pane is given nothing until it is opened again.
-On a loaded machine Hermes can load the plugin in the chat well after the chat takes prompts (34 seconds, seen once): a prompt sent before that goes as typed, and the next one brings the guidance and the letters that waited, so they are late and never lost.
+On a loaded machine Hermes can load the plugin in the chat well after the chat takes prompts (34 seconds, seen once): a prompt sent before that goes as typed once the wait is over, and the turn's first tool result, else the next prompt, brings the guidance and the letters that waited, so they are late and never lost.
 A chat that ends or is killed says nothing; Hide sees that its program is no longer in front, so the word it left counts for nothing and the pane's row has no agent.
 A conversation the chat runs itself, with no gateway, is the pane's by the chat's own place under the pane's shell, and nothing of the above is asked for it.
 
 A conversation no pane shows gets nothing, and Hermes's log says once that Hide found no pane for it; it is asked again at its next event.
 That holds for a conversation of Hermes outside Hide, one of the gateway's own (a chat platform, a scheduled job), one whose pane went on to another, one shown by `hermes --tui`, which loads no plugin, and one whose chat loaded none.
 With `session.terminal_continue: false` Hermes keeps no record, so a chat says nothing until its first `/new`, `/resume` or `/branch`.
-Its next prompt asks again, and a conversation of a terminal, whose chat may not have told Hide yet, at its turn's first tool result and then once in 15 seconds at most; nothing else of it starts a program meanwhile.
+Its next prompt asks again, and a conversation of a terminal, whose chat may not have told Hide yet, at its turn's first guarded call or tool result, then once in 15 seconds at most, and at every call that would open a result; nothing else of it starts a program meanwhile.
+A pane found that way has its guards from that call on, and the guidance its prompt went without with the next tool result.
 The project guardrails and the guard of the Hide global instruction are the exception: they hold in every session, so they judge every conversation's tools.
 What a model call spent is the other: it belongs to the account and is counted for every conversation ([What its model calls spent](#what-its-model-calls-spent)).
 

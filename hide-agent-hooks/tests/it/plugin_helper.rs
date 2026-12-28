@@ -52,6 +52,7 @@ case "$1 $2" in
     case "${HIDE_SESSION-none}" in
       none) printf '{"ok":true,"result":{"pane_id":"%s"}}\n' "${HIDE_PANE_ID-}" ;;
       shown*) echo '{"ok":true,"result":{"pane_id":"w1:p7"}}' ;;
+      opening*) echo '{"ok":false,"reason":"pane_opening"}'; exit 2 ;;
       *) echo '{"ok":true,"result":{"pane_id":null}}' ;;
     esac ;;
   "hook status")
