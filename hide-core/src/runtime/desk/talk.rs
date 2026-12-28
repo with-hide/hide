@@ -3528,10 +3528,8 @@ mod tests {
         runtime.tick_desk_results(u64::MAX);
         let told = sent(&received);
         assert_eq!(told.text.matches("[Result #").count(), 1, "{}", told.text);
-        assert!(
-            told.text
-                .contains(&format!("[Result #{thread}] ①로 냈어요."))
-        );
+        let result = format!("[Result #{thread}] ①로 냈어요.");
+        assert!(told.text.contains(&result), "{}", told.text);
     }
 
     /// A box holds `@마케팅` as words alone, so a message that picked a bot
