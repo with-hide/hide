@@ -11,6 +11,7 @@ mod environment;
 mod hermes;
 mod links;
 mod native_listing;
+mod opencode;
 mod session_account;
 mod source;
 mod thread;

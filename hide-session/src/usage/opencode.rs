@@ -115,13 +115,15 @@ pub(crate) fn read(path: &Path, saved: Checkpoint) -> Result<Step, Refusal> {
                     || !stands(connection, id, saved.offset)?
             }
         };
-        let mut checkpoint = if rescanned { Checkpoint::default() } else { saved };
+        let mut checkpoint = if rescanned {
+            Checkpoint::default()
+        } else {
+            saved
+        };
         checkpoint.identity = Some(identity);
         checkpoint.parser_version = PARSER_VERSION;
         let open = open_at(connection, id)?.unwrap_or(u64::MAX);
-        let same = |row: &str| {
-            format!("json_remove({row}.data, '$.time.completed', '$.metadata')")
-        };
+        let same = |row: &str| format!("json_remove({row}.data, '$.time.completed', '$.metadata')");
         let found = connection
             .prepare(&format!(
                 "SELECT m.seq, m.id, m.time_created, m.looked, \

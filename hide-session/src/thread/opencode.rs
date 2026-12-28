@@ -32,7 +32,11 @@ pub(super) fn record(path: &Path, at: u64, message: &Value, thread: &mut Thread)
         Some("user") => {
             let words = message["text"].as_str().map(Part::Text);
             let pictures = files(message).filter_map(|file| picture(database, file));
-            thread.user(Some(id), Origin::Operator, words.into_iter().chain(pictures));
+            thread.user(
+                Some(id),
+                Origin::Operator,
+                words.into_iter().chain(pictures),
+            );
         }
         Some("assistant") => assistant(database, id, message, thread),
         Some("synthetic") if background(message).is_some() => match background_end(message) {
@@ -203,9 +207,7 @@ fn call(id: &str, name: &str, input: &Value, cwd: &str) -> Call {
         "glob" | "grep" => titled(ToolKind::Search, "Search", text("pattern")),
         "webfetch" => titled(ToolKind::Fetch, "Fetch", text("url")),
         "websearch" => titled(ToolKind::Fetch, "Search the web for", text("query")),
-        "subagent" | "task" => {
-            made(ToolKind::Think).title(text("description").unwrap_or(name))
-        }
+        "subagent" | "task" => made(ToolKind::Think).title(text("description").unwrap_or(name)),
         _ => made(ToolKind::Other),
     };
     match path {
@@ -255,7 +257,9 @@ fn background_end(message: &Value) -> Option<BackgroundEnd> {
     end.exit_code = exit_code;
     end.description = message["description"].as_str().map(str::to_owned);
     if kind == BackgroundKind::Subagent {
-        end.output = message["text"].as_str().map(|text| untagged(text).to_owned());
+        end.output = message["text"]
+            .as_str()
+            .map(|text| untagged(text).to_owned());
     }
     Some(end)
 }

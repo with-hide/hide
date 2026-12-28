@@ -265,6 +265,28 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
     }
 }
 
+/// Hide reads OpenCode's sessions and offers the agent nowhere yet, so its own
+/// definition file is not among the built-in ones: one a person wrote for it is
+/// the whole of what Hide knows of the program, as before.
+#[test]
+fn a_persons_own_opencode_file_is_read_as_the_agent_it_describes() {
+    let catalog = Catalog::read(vec![text(
+        "opencode.toml",
+        "schema = 1\nid = \"opencode\"\nname = \"My OpenCode\"\nexecutables = [\"opencode\"]\nhooks = \"none\"\n",
+    )]);
+    assert!(catalog.rejected.is_empty(), "{:?}", catalog.rejected);
+    let own: Vec<_> = catalog
+        .definitions
+        .iter()
+        .filter(|definition| definition.id == "opencode")
+        .collect();
+    let [own] = own.as_slice() else {
+        panic!("one definition of it, not {}", own.len())
+    };
+    assert_eq!(own.name, "My OpenCode");
+    assert_eq!(own.source, Source::User("opencode.toml".into()));
+}
+
 #[test]
 fn an_empty_folder_leaves_the_built_in_agents() {
     let catalog = Catalog::read(Vec::new());

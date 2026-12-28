@@ -767,6 +767,35 @@ fn a_profile_resolves_only_against_its_own_agent_and_says_no_value() {
     ));
 }
 
+/// OpenCode keeps the same folders under the home on every system (2.6.7), and
+/// an account of its own is moved by its three XDG folders together.
+#[test]
+fn opencode_keeps_its_database_in_its_data_folder_on_every_system() {
+    let row = hide_agent_adapter::AgentId::OpenCode.adapter();
+    for os in [Os::Unix, Os::Windows] {
+        let own = Profile::builtin_default("opencode");
+        let account = row.resolve(&own, &node().on(os)).unwrap();
+        assert_eq!(
+            account.path(AccountPath::Sessions),
+            Some(under(&home(), ".local/share/opencode/opencode.db").as_path()),
+            "{os:?}"
+        );
+    }
+    let folder = absolute("/accounts/work");
+    let spelled = folder.to_string_lossy().into_owned();
+    let work = profile("opencode", Some(AccountRef::Folder(spelled)), &[]);
+    let account = row.resolve(&work, &node()).unwrap();
+    assert_eq!(
+        account.path(AccountPath::Sessions),
+        Some(under(&folder, "data/opencode/opencode.db").as_path())
+    );
+    let moved: Vec<&str> = account.env.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        moved,
+        ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
+    );
+}
+
 /// Hermes keeps its folder in the home on macOS and Linux and in the local
 /// application data on Windows (`_platform_default_hermes_home`, 1.1.1), and
 /// `HERMES_HOME` moves it on every system.

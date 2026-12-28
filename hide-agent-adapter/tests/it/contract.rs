@@ -41,8 +41,8 @@ fn declarations_match_independent_support_samples() {
             );
             assert_eq!(
                 adapter(&format!(" {} ", name.to_ascii_uppercase())).map(|found| found.id),
-                Some(row.id),
-                "a name finds its agent"
+                (row.key != AgentId::OpenCode).then_some(row.id),
+                "a name finds an agent Hide offers and no other"
             );
         }
         if let HookInstall::Plugin(_) = row.hook {
@@ -544,6 +544,29 @@ fn every_session_format_is_named_as_it_serializes() {
     for format in SessionFormat::ALL {
         assert_eq!(serde_json::json!(format), format.name());
     }
+}
+
+/// OpenCode's sessions are read and the agent is offered nowhere: no kind
+/// names it, nothing starts it, no pane is known by its definition file, and
+/// neither the web shell's contract nor the journey's lists it. The change that
+/// lets Hide start it moves its row into `ADAPTERS`, and this test goes with it.
+#[test]
+fn opencode_is_declared_and_offered_nowhere_yet() {
+    use hide_agent_adapter::{SessionFormat, definition, web_contract};
+    let row = AgentId::OpenCode.adapter();
+    assert_eq!(row.session, Some(SessionFormat::OpenCode));
+    assert!(row.start.is_none() && adapter("opencode").is_none());
+    assert!(ADAPTERS.iter().all(|listed| listed.id != row.id));
+    assert!(SessionFormat::supported().all(|format| format != SessionFormat::OpenCode));
+    assert!(web_contract().all(|listed| listed.id != row.id));
+    assert!(definition::builtin(row.id).is_none());
+    for name in row.executables {
+        assert!(definition::run_as(definition::builtins(), name, None).is_none());
+    }
+    assert!(
+        definition::run_as(definition::builtins(), "node", Some("@opencode/cli")).is_none(),
+        "nor by the package it was installed from"
+    );
 }
 
 #[test]

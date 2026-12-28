@@ -483,8 +483,9 @@ fn messages(
     ask: &Ask<'_>,
 ) -> rusqlite::Result<Page> {
     let own = session.identity().incarnation();
-    let (span, moved) =
-        ask.stand(|taken, place| Ok::<_, rusqlite::Error>(taken == own && stands(connection, id, place)?))?;
+    let (span, moved) = ask.stand(|taken, place| {
+        Ok::<_, rusqlite::Error>(taken == own && stands(connection, id, place)?)
+    })?;
     let open = open_at(connection, id)?;
     // The message under way comes after every one that is whole, wherever a
     // notice was written beside it.
@@ -866,8 +867,8 @@ pub(crate) fn turn(item: &Value) -> Result<Option<TurnMark>, SkipReason> {
                 if marks.len() == crate::turns::native::TOOL_MARK_LIMIT {
                     return Err(SkipReason::UserTurnCapacity);
                 }
-                let id = crate::turns::native::id(call.get("id"))?
-                    .ok_or(SkipReason::UserTurnInvalid)?;
+                let id =
+                    crate::turns::native::id(call.get("id"))?.ok_or(SkipReason::UserTurnInvalid)?;
                 marks.push(if asked {
                     ToolTurnMark::Asked {
                         call: id,
@@ -889,4 +890,66 @@ pub(crate) fn kept_file(database: &Path, uri: &str) -> Option<PathBuf> {
     let digest = uri.strip_prefix("media:")?;
     (digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| database.with_file_name("blobs").join(digest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A listing names the operator's conversations written in its time, the
+    /// newest first, and the folder of each; the title OpenCode 1 gave one that
+    /// nobody named is none.
+    #[test]
+    fn a_listing_names_the_operators_sessions_by_when_they_were_written() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = hide_platform::fs::identity::canonical(home.path()).unwrap();
+        let database = folder.join("opencode.db");
+        assert!(listed_in(&database, 0, u64::MAX, 9).unwrap().is_empty());
+        assert!(!keeps(&database, "ses_a").unwrap());
+        let checkout = hide_platform::path::to_wire(&folder).unwrap();
+        let server = Connection::open(&database).unwrap();
+        server
+            .execute_batch(
+                &include_str!("../tests/fixtures/adapters/opencode-2.6.7/moved.sql")
+                    .replace("/work/app", &checkout),
+            )
+            .unwrap();
+        let listed = |since, until| {
+            listed_in(&database, since, until, 9)
+                .unwrap()
+                .into_iter()
+                .map(|session| (session.id, session.written_ms))
+                .collect::<Vec<_>>()
+        };
+        let all = listed(0, u64::MAX);
+        let ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "ses_d457a6f06ffe0kHmKn3DKuHlCm",
+                "ses_d457c00f9ffehMZtKL0shF2uGq",
+                "ses_d457da370ffejrYTN83Erf2GWO",
+            ],
+            "the subagent's is none of them"
+        );
+        assert_eq!(all[0].1, 1_798_425_645_413, "its last message");
+        assert_eq!(listed(all[1].1, all[0].1 - 1), all[1..2]);
+        assert_eq!(
+            newest_in(&database, folder.to_str().unwrap()).unwrap(),
+            Some(all[0].0.clone())
+        );
+        assert!(keeps(&database, ids[1]).unwrap());
+
+        let title = |given: &str| {
+            server
+                .execute(
+                    "UPDATE session_v2 SET title = ?1 WHERE id = ?2",
+                    [given, ids[2]],
+                )
+                .unwrap();
+            read_session(&database.join(ids[2])).unwrap().title
+        };
+        assert_eq!(title("New session - 2026-11-01T02:03:04.567Z"), "");
+        assert_eq!(title("New session - 로그인"), "New session - 로그인");
+    }
 }

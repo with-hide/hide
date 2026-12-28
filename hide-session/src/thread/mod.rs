@@ -242,7 +242,9 @@ const fn reader(format: SessionFormat) -> Reader {
         SessionFormat::Pi | SessionFormat::Omp => Reader::Lines(pi::LINES),
         SessionFormat::Antigravity => Reader::Lines(antigravity::LINES),
         SessionFormat::Cursor => Reader::Cursor,
-        SessionFormat::Hermes => Reader::Rows(|_, id, item, thread| hermes::record(id, item, thread)),
+        SessionFormat::Hermes => {
+            Reader::Rows(|_, id, item, thread| hermes::record(id, item, thread))
+        }
         SessionFormat::OpenCode => Reader::Rows(opencode::record),
     }
 }
