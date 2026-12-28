@@ -128,6 +128,44 @@ pub fn typed_path(path: &str) -> String {
     quoted
 }
 
+/// `text` past the paths [`typed_path`] typed before its words, each with
+/// the space after it, as the page reads them (`attachedOf` in
+/// `web/src/deskComposer.ts`).
+pub fn after_typed_paths(text: &str) -> &str {
+    let mut rest = text;
+    while let Some(after) = after_typed_path(rest) {
+        rest = after;
+    }
+    rest
+}
+
+fn after_typed_path(text: &str) -> Option<&str> {
+    let quote = text.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+    let path = &text[1..];
+    if !(path.starts_with('/') || path.starts_with(r"\\") || is_windows_path(path)) {
+        return None;
+    }
+    let mut chars = path.char_indices().peekable();
+    let end = loop {
+        let (at, ch) = chars.next()?;
+        match quote {
+            '"' if ch == '\\' => {
+                chars.next();
+            }
+            '"' if ch == '"' => break at + 1,
+            // A doubled quote is one of the path's own.
+            '\'' if POWERSHELL_QUOTES.contains(&ch)
+                && chars.next_if(|(_, next)| *next == ch).is_none() =>
+            {
+                break at + ch.len_utf8();
+            }
+            _ => {}
+        }
+    };
+    let rest = &path[end..];
+    rest.strip_prefix(' ').or(rest.is_empty().then_some(rest))
+}
+
 /// Whether an absolute path is a Windows one, on a drive or a share, in
 /// either separator.
 fn is_windows_path(path: &str) -> bool {
@@ -139,7 +177,7 @@ fn is_windows_path(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{typed_path, windows_argument};
+    use super::{after_typed_paths, typed_path, windows_argument};
     use crate::Syntax;
 
     #[test]
@@ -171,6 +209,26 @@ mod tests {
             ("//wsl$/Ubuntu/a.txt", "'//wsl$/Ubuntu/a.txt'"),
         ] {
             assert_eq!(typed_path(path), typed);
+        }
+    }
+
+    #[test]
+    fn the_words_after_typed_paths_are_read_whatever_the_paths_hold() {
+        let paths = [
+            "/tmp/한글's $HOME \\\".png",
+            r"C:\work\한글 it's.png",
+            r"C:\a\it's $5.png",
+            "C:/a/\u{201C}b\u{2019}s\u{201D}.png",
+            r"\\server\share\a b.txt",
+        ];
+        let typed: Vec<String> = paths.iter().map(|path| typed_path(path)).collect();
+        assert_eq!(
+            after_typed_paths(&format!("{} \"말\" 그대로", typed.join(" "))),
+            "\"말\" 그대로"
+        );
+        assert_eq!(after_typed_paths(&typed[0]), "");
+        for words in ["그냥 말", "\"말\" 뒤", "\"/tmp/a.png\"뒤", "\"/tmp/열린"] {
+            assert_eq!(after_typed_paths(words), words);
         }
     }
 

@@ -19,7 +19,7 @@ import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
 import { SignInCommand } from "../../settings/SignInCommand";
 import { useSessionThread } from "../../sessionThread";
-import { sessionAnswer } from "../../deskQuote";
+import { sessionAnswers } from "../../deskQuote";
 import { AnswerBand } from "./post-menu";
 import { answerInSession, sessionDraft, visitSessionTerminal } from "../../sessionDrafts";
 import { remoteTargetOfPane } from "../../remote";
@@ -183,7 +183,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     const files = tray.outgoing();
     if (!thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain || !files) return;
     if (!canSend()) return;
-    const request = submitThreadInput(thread.generation, thread.pane_id, answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text, files.map(({ name, bytes }) => ({ name, bytes })));
+    const request = submitThreadInput(thread.generation, thread.pane_id, answers ? sessionAnswers([{ question: answers.text, words: text }], t("desk.asks.answered")) : text, files.map(({ name, bytes }) => ({ name, bytes })));
     if (request && typeof request === "object") {
       setNotice(words(request.refused));
     } else if (request) {

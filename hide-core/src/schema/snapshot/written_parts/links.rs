@@ -158,6 +158,7 @@ fn missed_work() -> MissedWork {
         creating: true,
         reason: Some(text("reason")),
         reopened: Default::default(),
+        operator_only: None,
         given: Default::default(),
         quote: Some(text("quote")),
     }

@@ -21,7 +21,7 @@ import type { DrawnSleep } from "../sleep";
 import { copyOnPhone } from "./parts";
 import type { AskLine } from "../components/open-asks";
 import { AnswerBand } from "../components/desk/post-menu";
-import { sessionAnswer } from "../deskQuote";
+import { sessionAnswers } from "../deskQuote";
 import { PHONE_FACE } from "./ListRows";
 import { Composer } from "./layout";
 import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, pressLook, readLatest, sendChoice, sendInterrupt, sendKept, sendLeftover, sendMessage, sendReply, setTab, takeKept, wakeAgent } from "./connection";
@@ -565,7 +565,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const leftover = usePhone((s) => s.detail?.leftover ?? null);
   // The words go after what is written, unsent; a reply to the terminal is typed.
   const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => (agentKey ? usePhone.getState().replyDrafts[keyTag(agentKey)]?.text ?? "" : ""), setText);
-  const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text;
+  const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswers([{ question: answers.text, words: text }], t("desk.asks.answered")) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   // Words for the conversation wait their turn there themselves (`sendMessage`); a reply typed over the terminal waits in the field.
   const sent = usePhone((s) => s.sent);

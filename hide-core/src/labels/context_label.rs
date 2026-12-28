@@ -29,7 +29,7 @@ use std::time::Duration;
 pub(crate) const FEATURE_ID: &str = "context_label";
 /// Bumped whenever a prompt or a schema changes, so a log line can be read
 /// against the pair that produced it.
-pub(crate) const SCHEMA_VERSION: &str = "context_label.v32";
+pub(crate) const SCHEMA_VERSION: &str = "context_label.v33";
 /// The effort a label asks of Codex, whether it is the first agent or the
 /// fallback (PRD label-judgment-fixes D-12): measured on gpt-5.6-luna over
 /// 104 label answers, `medium` turned no question into done, while the
@@ -311,6 +311,17 @@ fn end_schema(limits: LabelLimits) -> Value {
 /// relay to the operator (PRD hide-bot-threads D-29, bot-thread-analysis
 /// D-12): `relayed_questions` reads the lines it asks for.
 const RELAY_INSTRUCTION: &str = " The open questions whose IDs start with child- are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.";
+
+/// What a turn end is told when the operator's requests in it only answered
+/// questions by name (`session_answer`): the others stay open unless the
+/// turn settled them too, which then needs its reason, since Hide folds such
+/// a one rather than closing it.
+const NAMED_ANSWER_INSTRUCTION: &str = " In this turn the rule that every earlier open ask closes does not hold: the operator's requests quote each question they answer ('> [...] question', then the answer) and close only those. Every other <open-missed> ask stays open by itself: list it in missed, with its same_as, only when the last assistant answer asks it again, and leave it out of resolved. The one exception: this turn, the operator's words included, plainly settled it too; then list it in resolved, here with a reason naming what settled it, never an empty string.";
+
+/// Tells the turn end `request` that this turn's answers name their questions.
+pub(crate) fn named_answers(request: &mut AiRequest) {
+    request.system.push_str(NAMED_ANSWER_INSTRUCTION);
+}
 
 /// A turn end that weighs `children` questions of the sessions a Hide Bot
 /// thread started: told which they are, and given a line for each in its
