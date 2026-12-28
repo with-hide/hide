@@ -108,7 +108,16 @@ class Case(unittest.TestCase):
         kept.setdefault("usage", said({"counted": True}))
         with open(os.path.join(FOLDER, "answers.new"), "w", encoding="utf-8") as file:
             json.dump(kept, file)
-        os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))
+        self.wait("the end of a helper's reading", self.swap_answers)
+
+    @staticmethod
+    def swap_answers():
+        """Windows replaces no file while a helper of an earlier report still reads it."""
+        try:
+            os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))
+        except PermissionError:
+            return False
+        return True
 
     def policy(self, **rules):
         """The guardrails policy the core writes, with `rules` on one project; none on, as at its start."""
