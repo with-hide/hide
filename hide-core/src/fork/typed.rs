@@ -120,6 +120,12 @@ pub(super) fn fork_typed(
                 return Ok::<(), String>(());
             }
             if !asked {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "pane_fork",
+                    "kind": "fork.waits_for_answer",
+                    "pane_id": pane_id,
+                    "agent": row.engine_kind,
+                }));
                 asks()?;
                 asked = true;
             }
