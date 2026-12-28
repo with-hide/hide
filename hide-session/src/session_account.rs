@@ -53,7 +53,7 @@ pub fn read(
     if request.reference_kind != agent.proof_reference_kind() {
         return Err("session_kind_unsupported".into());
     }
-    (crate::store::of(agent).account)(accounts, &request.reference_value)
+    (crate::store::of(agent).account)(accounts, agent, &request.reference_value)
 }
 
 fn default_alone(accounts: &Accounts, agent: Agent, id: &str) -> Result<AccountKey, ReadRefusal> {

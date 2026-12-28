@@ -197,12 +197,21 @@ pub struct Step {
 pub(crate) struct Counted {
     /// The folders its usage is read from, in every account the node
     /// registered.
-    pub(crate) folders: fn(&Accounts) -> Vec<PathBuf>,
+    pub(crate) folders: fn(&Accounts, Agent) -> Vec<PathBuf>,
     /// The files in them.
     pub(crate) files: SessionFiles,
     /// Begins one step's read of a file, with what the agent keeps of its
     /// session beside it.
-    pub(crate) begin: fn(&Accounts, &Path, &mut Context) -> Result<Calls, Refusal>,
+    pub(crate) begin: fn(&Accounts, Agent, &Path, &mut Context) -> Result<Calls, Refusal>,
+}
+
+impl Counted {
+    /// The agent's own session files, whose records say all that is counted.
+    pub(crate) const RECORDS: Self = Self {
+        folders: crate::session_roots,
+        files: SessionFiles::Named(crate::catalog::is_jsonl),
+        begin: |_, agent, _, _| Ok(Calls::in_records(agent)),
+    };
 }
 
 /// How one step reads the calls of a file.
@@ -233,7 +242,7 @@ impl Calls {
 fn counted(accounts: &Accounts, agent: Agent) -> Result<(&'static Counted, Vec<PathBuf>), Refusal> {
     let counted = crate::store::of(agent).usage.as_ref();
     let counted = counted.ok_or(Refusal::Unsupported)?;
-    let folders = (counted.folders)(accounts);
+    let folders = (counted.folders)(accounts, agent);
     if folders.is_empty() {
         return Err(Refusal::Unsupported);
     }
@@ -391,7 +400,7 @@ pub fn read(
     }
     checkpoint.identity = Some(identity);
     checkpoint.parser_version = PARSER_VERSION;
-    let calls = (counted.begin)(accounts, path, &mut checkpoint.context)?;
+    let calls = (counted.begin)(accounts, agent, path, &mut checkpoint.context)?;
     if calls.counted_elsewhere {
         checkpoint.offset = size;
         checkpoint.finished = true;

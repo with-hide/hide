@@ -69,7 +69,7 @@ pub(crate) struct Store {
         ConfirmedLabelSession,
     ) -> Result<(SessionActivity, String), ReadRefusal>,
     /// Which account holds the session a resume names by its proof reference.
-    pub(crate) account: fn(&Accounts, &str) -> Result<AccountKey, ReadRefusal>,
+    pub(crate) account: fn(&Accounts, Agent, &str) -> Result<AccountKey, ReadRefusal>,
     /// How its records are kept, which says how a reader goes on reading them.
     pub(crate) records: Records,
     /// The sessions a catalog read lists and the folders they worked in.

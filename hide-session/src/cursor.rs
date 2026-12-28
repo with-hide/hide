@@ -76,7 +76,7 @@ pub(crate) static STORE: Store = Store {
         }
         Ok((activity, after.incarnation))
     },
-    account: |_, _| Ok(AccountKey::Default),
+    account: |_, _, _| Ok(AccountKey::Default),
     records: Records::Graph,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| {

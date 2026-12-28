@@ -66,7 +66,7 @@ pub(crate) static STORE: Store = Store {
     header: Some(|_, path| header(path, &mut { u64::MAX })),
     route: Some(confirm_route),
     activity: session_activity::of_file,
-    account: |accounts, path| session_account::of_file(accounts, Agent::Grok, path),
+    account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: collect,
@@ -91,9 +91,9 @@ pub(crate) static STORE: Store = Store {
         files: SessionFiles::Named(is_conversation),
     },
     usage: Some(Counted {
-        folders: |accounts| crate::session_roots(accounts, Agent::Grok),
+        folders: crate::session_roots,
         files: SessionFiles::Named(is_conversation),
-        begin: |accounts, path, _| crate::usage::grok::begin(accounts, path),
+        begin: |accounts, _, path, _| crate::usage::grok::begin(accounts, path),
     }),
     title: |_, _, _, parsed| parsed.title.clone(),
     standing: Some(standing),

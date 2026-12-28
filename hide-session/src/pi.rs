@@ -16,7 +16,7 @@ use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{Header, native_header, omp_title};
 use crate::store::{Records, SessionFiles, Standing, Store};
-use crate::usage::{Calls, Counted};
+use crate::usage::Counted;
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult,
     SESSION_INCREMENT_READ_LIMIT_BYTES, SessionError, session_account, session_activity,
@@ -36,7 +36,7 @@ pub(crate) static PI: Store = Store {
     header: Some(|_, path| header(Agent::Pi, path, &mut { u64::MAX })),
     route: Some(|accounts, path, id, cwd| confirm_route(accounts, Agent::Pi, path, id, cwd)),
     activity: session_activity::of_file,
-    account: |accounts, path| session_account::of_file(accounts, Agent::Pi, path),
+    account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
@@ -52,11 +52,7 @@ pub(crate) static PI: Store = Store {
         depth: 1,
         files: SessionFiles::Named(is_jsonl),
     },
-    usage: Some(Counted {
-        folders: |accounts| crate::session_roots(accounts, Agent::Pi),
-        files: SessionFiles::Named(is_jsonl),
-        begin: |_, _, _| Ok(Calls::in_records(Agent::Pi)),
-    }),
+    usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
     standing: None,
     subagents: None,
@@ -84,7 +80,7 @@ pub(crate) static OMP: Store = Store {
     header: Some(|_, path| header(Agent::Omp, path, &mut { u64::MAX })),
     route: Some(|accounts, path, id, cwd| confirm_route(accounts, Agent::Omp, path, id, cwd)),
     activity: session_activity::of_file,
-    account: |accounts, path| session_account::of_file(accounts, Agent::Omp, path),
+    account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
@@ -100,11 +96,7 @@ pub(crate) static OMP: Store = Store {
         depth: 1,
         files: SessionFiles::Named(is_jsonl),
     },
-    usage: Some(Counted {
-        folders: |accounts| crate::session_roots(accounts, Agent::Omp),
-        files: SessionFiles::Named(is_jsonl),
-        begin: |_, _, _| Ok(Calls::in_records(Agent::Omp)),
-    }),
+    usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
     // Its title is rewritten in place, in the slot on the first line.
     standing: Some(|path, file, budget, read_bytes| {

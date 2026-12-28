@@ -12,7 +12,7 @@ use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::source::facts::{self, Wanted};
 use crate::store::{Records, SessionFiles, Store};
-use crate::usage::{Calls, Counted};
+use crate::usage::Counted;
 use crate::{
     Agent, DiscoveryBudget, Result, SessionError, SessionIdentity, jsonl_files, read_directory,
     session_account, session_activity,
@@ -38,7 +38,7 @@ pub(crate) static STORE: Store = Store {
     header: None,
     route: None,
     activity: session_activity::of_file,
-    account: |accounts, path| session_account::of_file(accounts, Agent::Claude, path),
+    account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| collect(root, 2, true, is_jsonl, files, walk),
@@ -61,11 +61,7 @@ pub(crate) static STORE: Store = Store {
         depth: 3,
         files: SessionFiles::Named(is_jsonl),
     },
-    usage: Some(Counted {
-        folders: |accounts| crate::session_roots(accounts, Agent::Claude),
-        files: SessionFiles::Named(is_jsonl),
-        begin: |_, _, _| Ok(Calls::in_records(Agent::Claude)),
-    }),
+    usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
     standing: None,
     subagents: Some(|session| {

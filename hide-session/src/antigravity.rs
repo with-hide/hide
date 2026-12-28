@@ -64,7 +64,7 @@ pub(crate) static STORE: Store = Store {
     route: Some(|accounts, path, id, cwd| confirm_route(accounts.home(), path, id, cwd)),
     activity: crate::session_activity::of_file,
     // Its sessions stay in the default account: it keeps no profile account.
-    account: |_, _| Ok(AccountKey::Default),
+    account: |_, _, _| Ok(AccountKey::Default),
     records: Records::Lines,
     catalog: Catalog::Folders(|root, since_unix_ms| worked_folders(&root.anchor, since_unix_ms)),
     links: Links::Files {
@@ -72,9 +72,9 @@ pub(crate) static STORE: Store = Store {
         files: SessionFiles::InEach(listed),
     },
     usage: Some(Counted {
-        folders: |accounts| crate::session_roots(accounts, Agent::Antigravity),
+        folders: crate::session_roots,
         files: SessionFiles::InEach(listed),
-        begin: |accounts, path, context| {
+        begin: |accounts, agent, path, context| {
             let id = id_of(path).ok_or(Refusal::OutsideRoot)?;
             // The checkout attributes the calls; a conversation the index does
             // not place yet is still counted, under no project until it does. An
@@ -82,7 +82,7 @@ pub(crate) static STORE: Store = Store {
             // which the next pass repeats, rather than losing the project.
             let cwd = checkout(accounts.home(), id).map_err(|IndexBusy| Refusal::Database)?;
             context.of_session(id, cwd.and_then(|cwd| cwd.to_str().map(str::to_owned)));
-            Ok(Calls::in_records(Agent::Antigravity))
+            Ok(Calls::in_records(agent))
         },
     }),
     // agy keeps a conversation's title in its index, not its transcript.

@@ -81,9 +81,9 @@ pub(crate) static STORE: Store = Store {
     links: Links::Rows(changed),
     // Hermes keeps totals with no day; Hide keeps its calls.
     usage: Some(Counted {
-        folders: |accounts| vec![kept::folder(accounts.home(), Agent::Hermes)],
+        folders: |accounts, agent| vec![kept::folder(accounts.home(), agent)],
         files: SessionFiles::Named(is_jsonl),
-        begin: |_, _, _| Ok(kept::begin()),
+        begin: |_, _, _, _| Ok(kept::begin()),
     }),
     title: |_, _, _, parsed| parsed.title.clone(),
     standing: None,
@@ -566,13 +566,17 @@ fn newest_in(database: &Path, cwd: &str) -> std::result::Result<Option<String>, 
 /// asked once however many accounts name it. One that is not there keeps
 /// none; one that cannot be read refuses the answer rather than naming
 /// another account.
-fn account(accounts: &Accounts, id: &str) -> std::result::Result<AccountKey, ReadRefusal> {
+fn account(
+    accounts: &Accounts,
+    agent: Agent,
+    id: &str,
+) -> std::result::Result<AccountKey, ReadRefusal> {
     if !valid_native_id(id) {
         return Err("session_id_invalid".into());
     }
     let mut asked = Vec::new();
     let mut holding = None;
-    for (key, root) in accounts.roots(Agent::Hermes) {
+    for (key, root) in accounts.roots(agent) {
         let database = hide_platform::fs::identity::canonical(&root.place)
             .unwrap_or_else(|_| root.place.clone());
         if asked.contains(&database) {
