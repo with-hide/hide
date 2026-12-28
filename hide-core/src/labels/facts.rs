@@ -734,6 +734,26 @@ mod tests {
         assert!(named.settles("합칠까요?", 10) && !named.settles("지울까요?", 10));
     }
 
+    /// Facts saved between two answers and read back, as a restart does,
+    /// keep what the first one answered beside the last request.
+    #[test]
+    fn what_each_answer_named_is_kept_across_a_restart() {
+        let mut facts: SessionFacts = serde_json::from_value(json!({"operator_request": {
+            "text": "> [질문에 답함] 지울까요?\n\n아니", "at_unix_ms": 21,
+            "requester": {"kind": "operator"}
+        }}))
+        .unwrap();
+        let mut answered = crate::session_answer::Answered::default();
+        answered.note("> [질문에 답함] 합칠까요?\n\n응", 20);
+        answered.note("> [질문에 답함] 지울까요?\n\n아니", 21);
+        facts.answered = Some(answered);
+        let read: SessionFacts =
+            serde_json::from_value(serde_json::to_value(&facts).unwrap()).unwrap();
+        let settled =
+            ["합칠까요?", "지울까요?", "올릴까요?"].map(|one| read.answered().settles(one, 10));
+        assert_eq!(settled, [true, true, false]);
+    }
+
     // The turn card's head reads an answer's words: a table, a code block and
     // a rule are passed over, and Markdown's marks are left out.
     #[test]
