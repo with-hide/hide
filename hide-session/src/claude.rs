@@ -171,8 +171,8 @@ mod tests {
                 "-Users-example--hide-dev-vlp-home-work",
             ),
             (
-                "/Users/example/.hide/worktrees/herdr_ide/fix device",
-                "-Users-example--hide-worktrees-herdr-ide-fix-device",
+                "/Users/example/.hide/worktrees/other_ide/fix device",
+                "-Users-example--hide-worktrees-other-ide-fix-device",
             ),
             ("C:\\Users\\example\\proj.x", "C--Users-example-proj-x"),
             ("/tmp/caf\u{e9}/\u{1f600}", "-tmp-caf----"),
