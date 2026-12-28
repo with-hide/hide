@@ -1117,6 +1117,8 @@ AGENT_FILES = (
     ("hide-session/src/thread/pi.rs", ("omp",)),
     # The read of a session database, agy's index and Hermes's.
     ("hide-session/src/sqlite.rs", ("antigravity", "hermes")),
+    # A session kept as rows of a database, Hermes's.
+    ("hide-session/src/rows.rs", ("hermes",)),
     # Hermes alone keeps its plugins in a list of its settings, runs every
     # conversation in one process and is counted from its hook's words.
     ("hide-agent-hooks/src/yaml_list.rs", ("hermes",)),
