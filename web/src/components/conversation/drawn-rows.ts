@@ -63,7 +63,7 @@ function keepsReadingPlace({ index }: VirtualItem, instance: Virtualizer<HTMLEle
  * message), the row `held` (the place being restored) and the row at `foot` are drawn wherever they stand. A page read in
  * above, or a row above the viewport changing height, leaves the rows being read where they were.
  */
-export function useDrawnRows({ enabled = true, scroller, rows, estimate, keep, held, foot = null, pad, margin = 0, followsEnd, still }: {
+export function useDrawnRows({ enabled = true, scroller, rows, estimate, keep, held, foot = null, pad, margin = 0, followsEnd }: {
   /** Whether rows are left out at all; a list that draws every row of its own passes none. */
   enabled?: boolean;
   scroller: () => HTMLElement | null;
@@ -79,8 +79,6 @@ export function useDrawnRows({ enabled = true, scroller, rows, estimate, keep, h
   margin?: number;
   /** The rows alone fill the scroller, so a row growing at its end is followed here; else the caller follows its own foot. */
   followsEnd: boolean;
-  /** A moment in which the scroll must not be moved for a row's new height (a finger on the phone's page). */
-  still?: (scrolling: boolean) => boolean;
 }) {
   // Built from the rows drawn now, no more, so a reading place or a selection held on a key the row had follows it.
   const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows]);
@@ -134,7 +132,7 @@ export function useDrawnRows({ enabled = true, scroller, rows, estimate, keep, h
   // scroll by as much, whichever way the reader scrolls, so what they read stays put: a row measured for the first
   // time when its top is above the viewport, a row measured again when the whole of it is. The library's own rule
   // skips the second while scrolling up, which let the reading line move.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => !still?.(instance.isScrolling) && keepsReadingPlace(item, instance);
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => keepsReadingPlace(item, instance);
   // What the rows no longer hold (a page let go, a thread read anew) is forgotten, so the measured heights stay as
   // many as the rows.
   useEffect(() => {

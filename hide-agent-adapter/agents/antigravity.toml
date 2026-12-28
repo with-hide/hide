@@ -39,7 +39,7 @@ prompt = ["-i", "--prompt-interactive"]
 # 1.4.0 forks only through its `/fork` command, typed once the resumed
 # conversation is up (`hide-core/src/fork/typed.rs`).
 fork = ["--conversation", "{session}"]
-fork_typed = "/fork"
+fork_typed = ["/fork"]
 # 1.4.9 (measured 2026-10-29).
 quit = { key = "ctrl+c", again = "press ctrl+c again to exit" }
 # It reports its conversation only once its first prompt is sent (PRD

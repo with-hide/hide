@@ -571,7 +571,8 @@ pub(crate) enum Over {
 type Marks = fn(LargeRecord) -> Option<(SkipReason, Discard)>;
 
 impl Over {
-    /// A format whose record over the cap says nothing the scan can prove.
+    /// A format whose record over the cap says nothing the scan can prove, nor
+    /// that it may have lost a wake the agent's definition declares.
     pub(crate) const UNREADABLE: Self = Self::Marks {
         reset: None,
         wake: None,

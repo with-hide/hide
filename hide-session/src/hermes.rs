@@ -86,6 +86,7 @@ pub(crate) static STORE: Store = Store {
         begin: |_, _, _, _| Ok(kept::begin()),
     }),
     title: |_, _, _, parsed| parsed.title.clone(),
+    unread_forms: &[SCHEMA_UNKNOWN],
     standing: None,
     subagents: None,
 };

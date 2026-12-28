@@ -212,6 +212,7 @@ pub(crate) struct Counted {
 
 impl Counted {
     /// The agent's own session files, whose records say all that is counted.
+    /// An agent `records::parse` has no arm for compiles and counts nothing.
     pub(crate) const RECORDS: Self = Self {
         folders: crate::session_roots,
         files: SessionFiles::Named(crate::catalog::is_jsonl),

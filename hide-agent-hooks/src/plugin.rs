@@ -231,6 +231,13 @@ impl Plugin {
         }
     }
 
+    /// The agent's settings file that turns the plugin on, for an agent that
+    /// loads only the ones its settings list.
+    pub fn settings<'h>(&self, at: impl Into<AccountAt<'h>>) -> Option<PathBuf> {
+        let listing = self.listing?;
+        Some(self.config_directory(at).join(listing.file))
+    }
+
     /// The name the agent knows the plugin of installation `install` by.
     fn name(&self, install: Option<&str>) -> String {
         named(self.entry().own_folder.unwrap_or("hide"), install)

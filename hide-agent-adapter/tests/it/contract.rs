@@ -620,12 +620,15 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
             dialect.choice_arguments(&LaunchChoice::default()).unwrap(),
             Vec::<String>::new()
         );
-        // A glob in a model id stays one literal argument (the engine quotes it).
-        let model = dialect.choice_arguments(&choice(Some("opus[1m]"), None));
-        if let Some(option) = model_option(row.id) {
-            assert_eq!(model.unwrap(), [option, "opus[1m]"], "{}", row.id);
-        } else {
-            assert!(model.is_err(), "{} takes no model", row.id);
+        // A glob in a model id stays one literal argument (the engine quotes
+        // it), as does the date Vertex puts behind an at sign.
+        for name in ["opus[1m]", "claude-sonnet-4@20250514"] {
+            let model = dialect.choice_arguments(&choice(Some(name), None));
+            if let Some(option) = model_option(row.id) {
+                assert_eq!(model.unwrap(), [option, name], "{}", row.id);
+            } else {
+                assert!(model.is_err(), "{} takes no model", row.id);
+            }
         }
         for unsafe_model in ["model; rm -rf /", "--yolo", "", "two words"] {
             assert!(

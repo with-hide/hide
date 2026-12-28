@@ -129,6 +129,7 @@ fn a_newer_helpers_unknown_row_is_omitted_while_known_rows_keep_their_features()
             reason: None,
             why: None,
             location: None,
+            settings: None,
         },
         hook: None,
         update: None,

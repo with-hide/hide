@@ -2281,6 +2281,35 @@ fn unconfirmed_fork_input_keeps_the_successful_fork_pane() {
     assert_eq!(diagnostic_count(&runtime, "pane.fork_failed"), 0);
 }
 
+/// A fork whose agent asks something lets the person's keys go while it asks,
+/// and holds what they type after it until the fork is made.
+#[test]
+fn a_fork_that_asked_holds_the_keys_again_once_it_is_answered() {
+    let source = "w-order:t1:p";
+    let pane = "w-order:t4:p";
+    let (mut runtime, _) = setup();
+    let terminals = record_terminals(&mut runtime);
+    pending_fork(&mut runtime, source, Some("fork-keys"));
+    runtime.ingest_fork_pane(source, Some("w-order:t4"), pane);
+    runtime.discard_fork_input(source);
+    terminals.take();
+    runtime.hold_fork_input_again(source, pane);
+    let opened = terminals.take();
+    let again = opened
+        .iter()
+        .find_map(|control| match control {
+            TerminalControl::RequestHold {
+                request,
+                pane: held,
+            } if held == pane => Some(request),
+            _ => None,
+        })
+        .expect("the pane's keys are held");
+    runtime.ingest_fork_result(source, Ok(pane.into()), 0);
+    assert!(terminals.take().iter().any(|control| matches!(control,
+        TerminalControl::RequestResolve { request, pane: to } if request == again && to == pane)));
+}
+
 /// A panicking worker and a vanished runtime both end the node's holder.
 #[test]
 fn fork_worker_panic_and_runtime_teardown_discard_the_node_request() {

@@ -72,7 +72,7 @@ A bot of a device this one opens is named with `--device <device id>` beside its
 
 `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
 The sender and receiver keep the other thread's number on the letter.
-A request from a conversation brings the finished work back automatically.
+A request from a conversation brings the finished work back automatically, and an answer the operator gives there to the thread's question does too; one they give in the thread stays in it.
 Like opening work, a new request to a thread requires a turn carrying an operator message.
 A summary alone cannot start another round of work, but a turn carrying both the message and results can.
 The one exception is a talk between bots: a turn with no operator message may answer, with `hide thread call <bot> --thread <n>`, in a thread its conversation opened while that thread's talk has calls left, each call counted ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md), The talk).

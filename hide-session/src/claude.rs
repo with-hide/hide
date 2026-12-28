@@ -63,6 +63,7 @@ pub(crate) static STORE: Store = Store {
     },
     usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
+    unread_forms: &[],
     standing: None,
     subagents: Some(|session| {
         Some(

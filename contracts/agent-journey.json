@@ -1889,6 +1889,7 @@
       "auto_update": {
         "kind": "config",
         "path": ".hermes/config.yaml",
+        "windows_path": "AppData/Local/hermes/config.yaml",
         "key": "updates",
         "value": "{\"check\":false}"
       },

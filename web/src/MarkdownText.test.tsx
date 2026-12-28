@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeskReply } from "./components/desk/desk-chat";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { markdownLive } from "./editor/markdownLivePlugin";
-import { MarkdownText, type MarkdownChip } from "./MarkdownText";
+import { MarkdownText, type MarkdownChip, type MarkdownMark } from "./MarkdownText";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // The Live plan is built where the text's parts are swapped in; counting its builds counts the swaps.
@@ -39,6 +39,21 @@ const steps = [
   "\n@pane(w1:p7 journey) 가 맡고 있습니다.\n\n```ts\nconst a = 1;\n",
   "const b = 2;\n",
 ];
+
+// A phone's find brings another page of the record, whose rows take the places of the ones drawn: the words and what is lit in them
+// change at once.
+it("lights a stretch that comes with the text it is in", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  mounted.push(root);
+  const draw = (text: string, mark: MarkdownMark | null) => act(async () => root.render(<TooltipProvider><MarkdownText text={text} mark={mark} /></TooltipProvider>));
+  await draw("답 12 가가가가", null);
+  await draw("세션 만료는 자정이에요.", { from: 3, to: 5 });
+  expect(host.querySelector("[data-markdown-lit]")?.textContent).toBe("만료");
+  await draw("이제 만료는 정오예요.", { from: 3, to: 5 });
+  expect([...host.querySelectorAll("[data-markdown-lit]")].map((one) => one.textContent)).toEqual(["만료"]);
+});
 
 it("keeps every part drawn before a streamed update as the same node, and draws what the update added", async () => {
   const host = document.createElement("div");

@@ -482,6 +482,22 @@ def emitter_verdict(session):
     return FAIL, "Hide's registration ledger did not name a native session"
 
 
+def guidance_verdict(row, asked, token):
+    """Whether the request that asked for `token`, a session's first, carried
+    Hide's guidance. `asked` is the fake model's log of requests, None in a run
+    on a provider, which shows nobody its requests; an agent `row` declares no
+    guidance for has none to carry."""
+    if asked is None or not row["cells"]["guidance_memory"]:
+        return PASS, "its request's guidance is not looked at"
+    # A title some agents ask for beside the turn, of the prompt alone, offers no tools.
+    first = next((request for request in asked if request.get("answered") == token and request.get("tools")), None)
+    if first is None:
+        return FAIL, "the fake model was asked for no such token"
+    if not first["guidance"]:
+        return FAIL, "the first prompt reached the model without Hide's guidance"
+    return PASS, "the first prompt carried Hide's guidance"
+
+
 def start_verdict(*verdicts):
     """The first verdict that did not pass, a turn never answered last, or
     all of their reasons. A provider's limit explains only that turn, so a

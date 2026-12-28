@@ -87,6 +87,7 @@ pub(crate) static STORE: Store = Store {
     }),
     // agy keeps a conversation's title in its index, not its transcript.
     title: |_, _, path, _| title(path),
+    unread_forms: &[],
     standing: None,
     subagents: None,
 };

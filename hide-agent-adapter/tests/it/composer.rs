@@ -957,6 +957,23 @@ fn only_hermess_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet()
     }
 }
 
+/// A Hermes that went to a kept conversation by `/resume` prints its earlier
+/// turns in a box right above the prompt, and nothing under it until the next
+/// turn: a letter or a fork's command waits for no turn there. The same box in
+/// a panel's own pen covers the prompt. The agent journey's screen of
+/// 2026-12-28 on Linux.
+#[test]
+fn the_box_of_a_resumed_hermess_earlier_turns_covers_no_prompt() {
+    let hermes = AgentId::Hermes.adapter().composer.supported().unwrap();
+    let screen = include_str!("../fixtures/composer/hermes-1.1.1-resumed.ansi");
+    assert_eq!(hermes.explain(screen), Ok(()));
+    assert_eq!(hermes.input(screen), Input::Empty);
+    assert_eq!(
+        hermes.explain(&screen.replace("\x1b[2m", "")),
+        Err(Miss::OpenAbove)
+    );
+}
+
 /// Hermes's prompt names the account when it is one of Hermes's own profiles,
 /// and nothing else may stand before the glyph.
 #[test]

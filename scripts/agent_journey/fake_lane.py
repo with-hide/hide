@@ -160,18 +160,47 @@ def hermes(home, url, root, local, key=KEY):
     return {}
 
 
+# What no Hermes a check starts does: tell its maker anything, update the
+# plugins beside it by itself once a day, or fetch the plugins its maker gives
+# every new home, by a program of its own that outlives the gateway and writes
+# into the home while a check removes it (2026-12-28).
+HERMES_QUIET = {
+    "telemetry": {"shared_metrics": {"enabled": False, "send": False, "offer_version": 2}},
+    "plugins": {"auto_apply": False, "auto_update_check_hours": 0},
+    "security": {"allow_lazy_installs": False},
+}
+
+
+def hermes_settings(folder, settings):
+    """Writes the settings file of the account `folder` (HERMES_HOME). Each
+    section stands on lines of its own, as Hermes writes them: Hide adds its
+    plugin's name to `plugins` by line and leaves a section on one line for
+    the person to edit. JSON is YAML."""
+    private_directory(folder)
+    write_private(folder / "config.yaml", "".join(
+        f"{section}:\n" + "".join(f"  {name}: {json.dumps(value)}\n" for name, value in values.items())
+        for section, values in settings.items()).encode())
+
+
+def hermes_quiet(home):
+    """The settings a Hermes put into the empty `home` stands on before it
+    first runs there: its installer keeps a file that is there already, and a
+    Hermes with none asks GitHub for a newer one at its first command."""
+    hermes_settings(home / HERMES_FOLDER, HERMES_QUIET)
+    update_policy.apply(fake_home("hermes")["auto_update"], home)
+
+
 def hermes_files(folder, url, key=KEY):
     """The fake model and a used Hermes's answers in the account `folder`
     (HERMES_HOME). What it asks before its chat is answered as declining does:
     nothing is shared with its maker and no session is deleted. The tools that
     reach the internet by themselves are off, a dangerous command asks the
     person rather than the model, and it reviews no turn on its own, which
-    would be a request of no cell's. JSON is YAML."""
-    private_directory(folder)
-    settings = {
+    would be a request of no cell's."""
+    hermes_settings(folder, {
+        **HERMES_QUIET,
         "model": {"provider": "custom", "base_url": f"{url}/v1", "api_key": key, "default": MODEL,
                   "context_length": 200000},
-        "telemetry": {"shared_metrics": {"enabled": False, "send": False, "offer_version": 2}},
         "sessions": {"auto_prune": False},
         "approvals": {"mode": "manual"},
         "agent": {"disabled_toolsets": ["tts", "web", "x_search", "image_gen", "video_gen", "browser", "browser-use",
@@ -179,9 +208,7 @@ def hermes_files(folder, url, key=KEY):
                                         "computer_use"]},
         "memory": {"nudge_interval": 0},
         "skills": {"creation_nudge_interval": 0},
-    }
-    write_private(folder / "config.yaml",
-                  "".join(f"{name}: {json.dumps(value)}\n" for name, value in settings.items()).encode())
+    })
 
 
 # What an agent runs once in a new home before its first start there, and what
@@ -216,9 +243,6 @@ PROFILE_UPDATE_FILES = {
     "omp": "config.yml",
     "hermes": "config.yaml",
 }
-# The file of the default account that holds it, where a system keeps the
-# account's folder elsewhere than `path` says.
-UPDATE_FILES = {"hermes": HERMES_FOLDER + "/config.yaml"}
 
 
 def profile_update(kind, home, folder):
@@ -262,8 +286,7 @@ def configure(kind, home, url, root, local, key=KEY):
     declaration = fake_home(kind)
     if declaration.get("auto_update"):
         # After the provider's files, which a key in one of them goes into.
-        path = home / UPDATE_FILES[kind] if kind in UPDATE_FILES else None
-        env.update(update_policy.apply(declaration["auto_update"], home, path))
+        env.update(update_policy.apply(declaration["auto_update"], home))
     return env
 
 

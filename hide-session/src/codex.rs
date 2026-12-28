@@ -75,6 +75,7 @@ pub(crate) static STORE: Store = Store {
         ..Counted::RECORDS
     }),
     title: |accounts, request, path, _| thread_name(accounts, request, path),
+    unread_forms: &[],
     standing: None,
     subagents: None,
 };
