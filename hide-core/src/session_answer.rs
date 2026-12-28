@@ -28,9 +28,11 @@ pub(crate) fn question_line(question: &str) -> String {
 /// The questions `message` answers by name, each as its [`question_line`], in
 /// their order; empty for a message that does not begin with one, which
 /// answers every question before it. The files a composer put before the words
-/// are read past.
+/// are read past, and so is the block Claude Code records a message of
+/// several lines in, since Hide pastes it (`hide_session::pasted`).
 pub(crate) fn named_questions(message: &str) -> Vec<String> {
-    let lines: Vec<&str> = hide_shell::quote::after_typed_paths(message)
+    let message = hide_session::pasted::typed_text(message);
+    let lines: Vec<&str> = hide_shell::quote::after_typed_paths(&message)
         .split('\n')
         .collect();
     let named = |at: usize| {
@@ -136,6 +138,12 @@ mod tests {
         for case in fixture.written.iter().chain(&fixture.read) {
             let lines: Vec<&str> = case.answers.iter().map(|one| one.line.as_str()).collect();
             assert_eq!(named_questions(&case.text), lines, "{}", case.case);
+            // As Claude Code 2.1.358 records a paste of four lines or more.
+            let pasted = format!(
+                "\n\n<pasted_content id=\"9343\">\n{}\n</pasted_content id=\"9343\">\n",
+                case.text
+            );
+            assert_eq!(named_questions(&pasted), lines, "{} pasted", case.case);
             for answer in &case.answers {
                 if let Some(question) = &answer.question {
                     assert_eq!(question_line(question), answer.line, "{}", case.case);
