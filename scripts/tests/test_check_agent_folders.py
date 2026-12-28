@@ -33,7 +33,7 @@ class CheckAgentFolders(unittest.TestCase):
         for literal in ['".codex"', '".claude/projects"', '".pi/agent"', '".omp/agent/sessions"',
                         '".grok"', '".gemini/config"', '".claude.json"', 'r".grok/sessions"',
                         '".hermes/state.db"', '"AppData/Local/hermes"', 'r"AppData\\Local\\hermes"',
-                        '"C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\hermes\\\\plugins"']:
+                        '"D:\\\\home\\\\AppData\\\\Local\\\\hermes\\\\plugins"']:
             result = check({"crate/src/lib.rs": f"fn f() {{}}\nconst X: &str = {literal};\n"})
             self.assertEqual(result.returncode, 1, literal)
             self.assertIn("crate/src/lib.rs:2: names an agent's folder", result.stderr)
