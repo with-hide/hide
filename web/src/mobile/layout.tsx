@@ -239,10 +239,13 @@ function RunningClock({ since }: { since: number }) {
   return text === null ? null : <span className="text-muted-foreground tabular-nums">{text}</span>;
 }
 
-/** The most lines a reply field grows to before it scrolls (Doop 06). */
-const COMPOSER_LINES = 4;
+/** The most lines a reply field grows to before it scrolls (operator 2026-12-28); a short screen, such as over the keyboard, holds fewer (`FIELD_MOST`). */
+const COMPOSER_LINES = 6;
 /** A line of the field with the room over and under it is a finger's height. The room is the field's edge, not its padding, so a press on it is the field's and the words that scroll out of it go by whole lines. */
-const FIELD_LINE = "min-h-(--size-touch-target) border-0 border-solid border-transparent leading-normal [border-block-width:max(var(--spacing-xs),calc((var(--size-touch-target)-1.5*var(--text-title))/2))]";
+const FIELD_LINE = "min-h-(--size-touch-target) border-0 border-solid border-transparent leading-normal [border-block-width:max(var(--spacing-xs),calc((var(--size-touch-target)-1.5*var(--text-subhead))/2))]";
+
+/** No taller than a quarter of what the keyboard leaves of the screen, in whole lines, so the talk over the box keeps its share (`TALK_SHARE`). */
+const FIELD_MOST = "max-h-[calc(round(down,var(--phone-viewport-height,100vh)*0.25,1.5*var(--text-subhead))+max(2*var(--spacing-xs),var(--size-touch-target)-1.5*var(--text-subhead)))]";
 
 /** A press on the field's buttons, or on its frame, takes no focus, so the words keep the cursor and the phone's keyboard stays up. */
 const keepCursor = (event: MouseEvent<HTMLElement>) => {
@@ -250,16 +253,16 @@ const keepCursor = (event: MouseEvent<HTMLElement>) => {
 };
 
 /**
- * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end, lit once there is something to
- * send. With `lines` it takes new lines (the keyboard's return key writes one; only the send sends) and grows to four lines, send and
- * what stands beside it staying by the last.
+ * The field a reply is written in (Doop 02, 06, 11, 14), in a rounded frame with the round send at its end, lit once there is something
+ * to send. With `lines` it takes new lines (the keyboard's return key writes one; only the send sends) and grows to six, the words as
+ * wide as the frame and every control in a row under them (operator 2026-12-28); a field of one line has its controls beside it.
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  * With the computer out of reach (`away`) it is off as `disabled` makes it, but not under what is being written: a field switched off
  * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off. A field that `keeps` what is
  * sent with no link (`later.ts`) stays on, and so does its send as `sendDisabled` says.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, keeps = false, sendDisabled, lines = false, ring = false, over, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, keeps = false, sendDisabled, lines = false, ring = false, over, lead, bar, trail, sendPlace, input, send, onStop, stopping = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -273,9 +276,11 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   ring?: boolean;
   /** A field over the written words, in their look: `shown`, it hides them, from a screen reader too, and takes what is typed. It stays there while it is not. */
   over?: { shown: boolean; field: (className: string) => ReactNode };
-  /** What stands before the field inside its frame, such as the reply bar's `+` (Doop 08). */
+  /** What stands first among the controls, such as the reply bar's `+` (Doop 08). */
   lead?: ReactNode;
-  /** What stands after the field, before stop and send, such as a Hide Bot thread's context share. */
+  /** What stands after `lead` in the row under the words (`lines`), such as a bot box's agent chip. */
+  bar?: ReactNode;
+  /** What stands before stop and send, such as 🎤. */
   trail?: ReactNode;
   /** What stands in send's place instead, such as a bot box's talk mode while it holds nothing to send. */
   sendPlace?: ReactNode;
@@ -296,12 +301,9 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
     onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },
     onBlur: (event) => { setWriting(false); input?.onBlur?.(event); },
   };
-  const field = "min-w-0 flex-1 rounded-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
-  return (
-    // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
-    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-end gap-xs rounded-(--spacing-xl) border border-border bg-card py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", lead ? "pl-xxs" : "pl-lg", off && "opacity-(--opacity-disabled)")} onMouseDown={keepCursor} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
-      {lead}
-      <div className="relative flex min-w-0 flex-1">
+  const field = "min-w-0 flex-1 rounded-none bg-transparent px-none text-subhead text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
+  const words = (
+    <div className={cn("relative flex min-w-0", lines ? "px-lg" : "flex-1")}>
       {lines ? (
         <Textarea
           {...(input as ComponentProps<typeof Textarea>)}
@@ -316,7 +318,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
           inert={over?.shown}
           enterKeyHint="enter"
           autoComplete="off"
-          className={cn(field, FIELD_LINE, over?.shown && "opacity-0")}
+          className={cn(field, FIELD_LINE, FIELD_MOST, over?.shown && "opacity-0")}
         />
       ) : (
         <Input
@@ -334,20 +336,43 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
         />
       )}
       {over?.field(cn(field, FIELD_LINE))}
-      </div>
-      <div className="flex shrink-0 items-center gap-xs">
-        {trail}
-        {onStop ? (
-          <Button variant={stopping ? "tint" : "secondary"} size="icon" type="button" aria-label={t("desk.composer.stop")} aria-pressed={stopping || undefined} disabled={disabled || away} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
-            <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
-          </Button>
-        ) : null}
-        {sendPlace ?? (
-          <Button variant={sendDisabled ? "secondary" : "default"} size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
-            <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-          </Button>
-        )}
-      </div>
+    </div>
+  );
+  const sends = (
+    <div className="flex shrink-0 items-center gap-xs">
+      {trail}
+      {onStop ? (
+        <Button variant={stopping ? "tint" : "secondary"} size="icon" type="button" aria-label={t("desk.composer.stop")} aria-pressed={stopping || undefined} disabled={disabled || away} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
+          <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
+        </Button>
+      ) : null}
+      {sendPlace ?? (
+        <Button variant={sendDisabled ? "secondary" : "default"} size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
+          <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+        </Button>
+      )}
+    </div>
+  );
+  return (
+    // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 rounded-(--spacing-xl) border border-border bg-card has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", lines ? "flex-col" : "items-end gap-xs py-xxs pr-xxs", !lines && (lead ? "pl-xxs" : "pl-lg"), ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", off && "opacity-(--opacity-disabled)")} onMouseDown={keepCursor} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+      {lines ? (
+        <>
+          {words}
+          {/* It stands over the field's own edge, so the two take less room, and a press there is a control's where one is. */}
+          <div className={cn("relative -mt-xs flex min-w-0 items-center gap-xs pr-xxs pb-xxs", lead ? "pl-xxs" : "pl-md")} data-phone-composer-row="true">
+            {lead}
+            <div className="flex min-w-0 flex-1">{bar}</div>
+            {sends}
+          </div>
+        </>
+      ) : (
+        <>
+          {lead}
+          {words}
+          {sends}
+        </>
+      )}
     </form>
   );
 }

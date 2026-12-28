@@ -6,7 +6,7 @@ import type { RowSpan } from "./drawn-rows";
 
 /** What a phone's screen shows of a conversation's end and two screens over it, in rows. */
 const FIRST_ROWS = 24;
-/** The rows that join each time: each piece of words is an editor of its own, a few milliseconds to make. */
+/** The rows that join each time. */
 const MORE_ROWS = 12;
 
 /**
