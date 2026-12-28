@@ -160,11 +160,14 @@ def hermes(home, url, root, local, key=KEY):
     return {}
 
 
-# What no Hermes a check starts does: tell its maker anything, or update the
-# plugins beside it by itself once a day.
+# What no Hermes a check starts does: tell its maker anything, update the
+# plugins beside it by itself once a day, or fetch the plugins its maker gives
+# every new home, by a program of its own that outlives the gateway and writes
+# into the home while a check removes it (2026-12-28).
 HERMES_QUIET = {
     "telemetry": {"shared_metrics": {"enabled": False, "send": False, "offer_version": 2}},
     "plugins": {"auto_apply": False, "auto_update_check_hours": 0},
+    "security": {"allow_lazy_installs": False},
 }
 
 
