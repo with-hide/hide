@@ -307,6 +307,7 @@ impl Diagnosis {
     /// `records_error` rather than refusing the whole diagnosis.
     pub fn read_at(home: &Path, search: &OsStr, records: std::io::Result<PathBuf>) -> Self {
         Self {
+            // First: what the runtimes ask below is then remembered.
             versions: rung_agent_versions(search),
             ..Self::read_toward(
                 home,
@@ -403,25 +404,39 @@ impl Diagnosis {
 /// (2026-12-28), astride the 750 ms this once was, and Hide then often knew
 /// no version of it. With every core taken twice over it needs 4.3 to 4.9 s:
 /// that is asked again after [`UNREAD_RETRY`], since a program that hangs
-/// holds the kit's worker this long each time, and the core waits a bounded
-/// time for the whole diagnosis.
+/// holds the whole diagnosis this long each time, and the core waits a bounded
+/// time for it.
 const RUNTIME_VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// [`Diagnosis::versions`]: each program's `--version`, asked once per version
 /// of its file ([`program_version`]). One that is not found or answers no
-/// version is left out.
+/// version is left out. They are asked side by side, so all of them together
+/// take one [`RUNTIME_VERSION_PROBE_TIMEOUT`] at most and a program that hangs
+/// costs only its own version.
 fn rung_agent_versions(search: &OsStr) -> BTreeMap<String, String> {
-    hide_agent_adapter::ADAPTERS
+    let programs = hide_agent_adapter::ADAPTERS
         .iter()
         .filter(|row| row.bell.is_some())
         .filter_map(|row| {
-            let program = row
-                .executables
-                .iter()
-                .find_map(|name| Program::find(search, name))?;
-            Some((row.id.to_owned(), program_version(&program)?))
+            let mut names = row.executables.iter();
+            Some((row.id, names.find_map(|name| Program::find(search, name))?))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    std::thread::scope(|scope| {
+        let asked = programs
+            .iter()
+            .map(|(id, program)| (*id, scope.spawn(|| program_version(program))))
+            .collect::<Vec<_>>();
+        asked
+            .into_iter()
+            .filter_map(|(id, answer)| {
+                let version = answer
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                Some((id.to_owned(), version?))
+            })
+            .collect()
+    })
 }
 
 /// Whether the runtime found on `search` is new enough for the hook Hide
