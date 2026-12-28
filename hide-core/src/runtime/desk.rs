@@ -997,8 +997,6 @@ impl DeskEvent {
 pub(super) struct Answering {
     pub ask: Option<u64>,
     pub way: Option<crate::model::DeskAnswerWay>,
-    /// Said in the bot's main conversation (`DeskThreadSend::from_conversation`).
-    pub from_conversation: bool,
     /// Where the operator replied from; none for an outside connection.
     pub surface: Option<crate::product_analytics::ActiveSurface>,
     /// Who wrote the reply (PRD external-connections D-29).
@@ -2282,7 +2280,6 @@ impl Runtime {
         let Answering {
             ask,
             way,
-            from_conversation,
             surface,
             author,
             intent,
@@ -2385,10 +2382,21 @@ impl Runtime {
         if !left_out && !restart && !lost && !body.reply_room(line) {
             return Err("desk_queued_full");
         }
-        self.desk_result_follows(thread, &author, from_conversation, answered.is_some());
+        // The operator's words were judged as they came in
+        // (`desk_result_follows`). Another's that answer nothing it asks, to
+        // a thread at rest whose reply went back, begin work of its own,
+        // which stays there.
+        let own = line.reporting
+            && !author.is_operator()
+            && self
+                .desk_result_went(thread)
+                .is_some_and(|facts| answered.is_none() && !facts.asks);
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
+        if own {
+            line.reporting = false;
+        }
         if author.is_plain_operator() {
             line.operator_at_ms = Some(crate::links::now_ms());
         }

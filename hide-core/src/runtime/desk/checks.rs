@@ -629,7 +629,6 @@ impl Runtime {
                 let answering = super::Answering {
                     ask: None,
                     way: None,
-                    from_conversation: false,
                     surface,
                     author: send.author,
                     intent: send.intent,
