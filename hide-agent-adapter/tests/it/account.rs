@@ -767,6 +767,54 @@ fn a_profile_resolves_only_against_its_own_agent_and_says_no_value() {
     ));
 }
 
+/// Each listed agent's own folder below the home, on macOS and Linux and on
+/// Windows, as its program or its vendor's documentation says it for each: a
+/// folder that Windows puts elsewhere and nobody looked up there reads as the
+/// same one, and Hide would install into a folder the agent never opens.
+#[test]
+fn every_listed_agents_folder_is_known_on_every_system() {
+    const FOLDERS: [(&str, &str, &str); 7] = [
+        ("claude-code", ".claude", ".claude"),
+        ("codex", ".codex", ".codex"),
+        ("grok", ".grok", ".grok"),
+        ("pi", ".pi/agent", ".pi/agent"),
+        ("omp", ".omp/agent", ".omp/agent"),
+        ("antigravity", ".gemini/config", ".gemini/config"),
+        ("hermes", ".hermes", "AppData/Local/hermes"),
+    ];
+    let mut wrong = Vec::new();
+    for row in hide_agent_adapter::ADAPTERS {
+        let Some((_, unix, windows)) = FOLDERS.iter().find(|(id, ..)| *id == row.id) else {
+            wrong.push(format!(
+                "{}: look up where it keeps its folder on Windows too and add its line to \
+                 `FOLDERS` here",
+                row.id
+            ));
+            continue;
+        };
+        for (os, folder) in [(Os::Unix, unix), (Os::Windows, windows)] {
+            let account = resolve(
+                builtin(row.id).unwrap(),
+                &Profile::builtin_default(row.id),
+                &node().on(os),
+            )
+            .unwrap();
+            let expected = under(&home(), folder);
+            if account.path(AccountPath::State) != Some(expected.as_path()) {
+                wrong.push(format!(
+                    "{}: on {os:?} its folder is ~/{folder} and its definition says {:?}; name it \
+                     in hide-agent-adapter/agents/{}.toml, `[account.vars]` (`default`, and \
+                     `windows_default` where Windows differs)",
+                    row.id,
+                    account.path(AccountPath::State),
+                    row.id
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Hermes keeps its folder in the home on macOS and Linux and in the local
 /// application data on Windows (`_platform_default_hermes_home`, 1.1.1), and
 /// `HERMES_HOME` moves it on every system.
