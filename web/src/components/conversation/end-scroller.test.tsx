@@ -27,8 +27,8 @@ const seen = (key: string) => {
 };
 const laidOut = () => act(async () => watched.forEach((tell) => tell()));
 const scroll = (to: number) => act(async () => { top = to; box().dispatchEvent(new Event("scroll")); });
-/** A finger comes down or leaves on `on`, with `left` still down. */
-const finger = (type: "touchstart" | "touchend", left = type === "touchstart" ? 1 : 0, on: Element = words()) => act(async () => { on.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: Array.from({ length: left }, () => ({}) as Touch) })); });
+/** Finger `identifier` comes down or leaves on `on`. */
+const finger = (type: "touchstart" | "touchend", identifier = 1, on: Element = words()) => act(async () => { on.dispatchEvent(new TouchEvent(type, { bubbles: true, changedTouches: [{ identifier } as Touch] })); });
 const rests = () => act(async () => { vi.advanceTimersByTime(200); });
 
 function Conversation({ follows }: { follows: boolean }) {
@@ -143,12 +143,12 @@ it("waits for the last finger, and hears one leave whose row was drawn again und
   await finger("touchstart", 2);
   rows.push(["one", 80]);
   await draw();
-  await finger("touchend", 1);
+  await finger("touchend", 2);
   await rests();
   expect([writes, tucked()]).toEqual([0, 80]);
   rows = rows.filter(([key]) => key !== "r12");
   await draw();
-  await finger("touchend", 0, row);
+  await finger("touchend", 1, row);
   await rests();
   expect(tucked()).toBe(0);
 });

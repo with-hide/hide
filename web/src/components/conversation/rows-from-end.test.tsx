@@ -42,6 +42,14 @@ it("draws a long conversation's end first, more over it when asked, and none of 
   expect(await draw(named(300, 400))).toBe("r376");
 });
 
+// A turn cut by a page's edge folds into one line named by the first step held, so the page before gives that line another name.
+it("keeps every row drawn as the page before names the first of them anew", async () => {
+  const { draw, more } = shown();
+  await draw([{ key: "10~trail" }, ...named(14, 60)]);
+  while ((await more())[0]) { /* up to the top */ }
+  expect(await draw([{ key: "u1" }, { key: "1~trail" }, ...named(14, 60)])).toBe("1~trail");
+});
+
 it("draws down from a message brought into view, which stays once it is lit no more, and from the place come back to", async () => {
   const { draw } = shown();
   expect(await draw(named(0, 100), [["r40", "r40"]])).toBe("r40");

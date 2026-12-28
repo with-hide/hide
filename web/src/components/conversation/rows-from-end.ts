@@ -1,7 +1,7 @@
 // Which rows of a phone's conversation are drawn: the ones its end shows first, and more over them as the reader nears their top. A row
 // over what is read moves nothing (`EndScroller`), so rows join there without a height being guessed, and one drawn stays.
 
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef } from "react";
 import type { RowSpan } from "./drawn-rows";
 
 /** What a phone's screen shows of a conversation's end and two screens over it, in rows. */
@@ -14,15 +14,21 @@ const MORE_ROWS = 12;
  * message brought into view, a find's hit) and the row `kept` (the place come back to) are drawn, with all under them.
  */
 export function useRowsFromEnd(rows: readonly { key: string }[], rowIndex: (key: string) => number | undefined, keep: readonly RowSpan[], kept: string | null): { from: number; more: () => boolean } {
-  const [top, setTop] = useState<string | null>(null);
-  const reached = [top, kept, ...keep.map(([first]) => first)].flatMap((key) => (key === null ? [] : (rowIndex(key) ?? [])));
-  const from = Math.max(0, Math.min(rows.length - FIRST_ROWS, ...reached));
-  // Kept by its row, so an older page that joins and words that come leave the same rows drawn.
-  const first = rows[from]?.key ?? null;
-  if (first !== top) setTop(first);
+  /** The rows drawn last, by key, which say where they start among rows that joined over and under them. */
+  const drawn = useRef<readonly string[]>([]);
+  const redraw = useReducer((times: number) => times + 1, 0)[1];
+  // A page that joins can name the first of them anew (a turn's one line, by the step it begins with now): it stands over the next.
+  const known = drawn.current.findIndex((key) => rowIndex(key) !== undefined);
+  const start = known < 0 ? rows.length : rowIndex(drawn.current[known]!)! - known;
+  const reached = [kept, ...keep.map(([first]) => first)].flatMap((key) => (key === null ? [] : (rowIndex(key) ?? [])));
+  const from = Math.max(0, Math.min(rows.length - FIRST_ROWS, start, ...reached));
+  useLayoutEffect(() => {
+    drawn.current = rows.slice(from).map((row) => row.key);
+  }, [rows, from]);
   const more = useCallback(() => {
     if (from === 0) return false;
-    setTop(rows[Math.max(0, from - MORE_ROWS)]!.key);
+    drawn.current = rows.slice(Math.max(0, from - MORE_ROWS)).map((row) => row.key);
+    redraw();
     return true;
   }, [rows, from]);
   return { from, more };

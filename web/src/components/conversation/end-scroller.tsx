@@ -59,8 +59,9 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     /** The row read at the top while the end is away, and how far over the end it stood in a box of that height: only what comes under it changes that. */
     let read: { row: string; over: number; tall: number } | null = null;
     let tucked = 0;
-    /** The fingers down, until the last leaves; null with none. */
-    let fingers: AbortController | null = null;
+    /** The fingers that came down on the conversation and did not leave yet. */
+    const fingers = new Set<number>();
+    const heard = new AbortController();
     let moving = false;
     let last = 0;
     let rests: ReturnType<typeof setTimeout> | undefined;
@@ -116,7 +117,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       else scroller.scrollTop -= under;
     };
     const rest = () => {
-      if (fingers) return;
+      if (fingers.size > 0) return;
       // A page busy for a while hears its scrolls late, so where it stands says whether it rests.
       if (scroller.scrollTop !== last) return wait();
       moving = false;
@@ -145,19 +146,17 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       if (nearTop()) latest.current.onNearTop?.(true);
       if (fromEnd(scroller) < NEXT_PX) latest.current.onNearEnd?.();
     };
-    const lift = (event: TouchEvent) => {
-      if (event.touches.length > 0) return;
-      fingers?.abort();
-      fingers = null;
-      wait();
+    const lift = ({ changedTouches }: TouchEvent) => {
+      for (const { identifier } of Array.from(changedTouches)) fingers.delete(identifier);
+      if (fingers.size === 0) wait();
     };
     // A finger's end is told where it came down, which may have left the page by then: words drawn again, a line that went.
-    const touch = ({ target }: TouchEvent) => {
+    const touch = ({ target, changedTouches }: TouchEvent) => {
       back = null;
       moving = true;
       clearTimeout(rests);
-      fingers ??= new AbortController();
-      for (const end of ["touchend", "touchcancel"] as const) (target as HTMLElement).addEventListener(end, lift, { passive: true, signal: fingers.signal });
+      for (const { identifier } of Array.from(changedTouches)) fingers.add(identifier);
+      for (const end of ["touchend", "touchcancel"] as const) (target as HTMLElement).addEventListener(end, lift, { passive: true, signal: heard.signal });
     };
     // A find's hit or a pressed question is brought into view: the end is left, wherever that lands.
     const navigate = () => {
@@ -189,7 +188,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       laidOut.disconnect();
       scroller.removeEventListener("scroll", scrolled);
       scroller.removeEventListener("touchstart", touch);
-      fingers?.abort();
+      heard.abort();
       scroller.removeEventListener(CONVERSATION_NAVIGATE, navigate);
       scroller.removeEventListener(CONVERSATION_TO_END, toEnd);
       if (scrollKey !== null) keepScroll(scrollKey, back ?? (atEnd ? null : scrollPlace(scroller)));
