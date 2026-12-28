@@ -5,6 +5,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::agent_state::agent_turn::{Screen, screen_at_rest, screen_holds_prompt};
 use crate::engine::Engine;
 use crate::fork::{ForkRequest, forkable};
 use crate::live::{CONTROL_WAIT, failed};
@@ -29,9 +30,12 @@ const CLEAR_WAIT: Duration = Duration::from_secs(10);
 /// reads both. An agent redrawing the resumed conversation can read working
 /// for a moment as it starts, which leaves its rest `done`.
 fn at_rest(engine: &dyn Engine, pane_id: &str) -> Result<bool, String> {
+    look(engine, pane_id).map(|screen| screen_at_rest(&screen))
+}
+
+fn look(engine: &dyn Engine, pane_id: &str) -> Result<Screen, String> {
     engine
         .pane_agent_status(CONTROL_WAIT, pane_id)
-        .map(|status| crate::agent_state::agent_turn::screen_at_rest(&status))
         .map_err(failed("pane.get"))
 }
 
@@ -71,13 +75,19 @@ fn poll<T>(
 /// agy names none before its next prompt, so its fork is found in its own
 /// index ([`super::antigravity`]) and told to the engine from here.
 ///
+/// A question the agent asks before its chat is the person's: `asks` lets
+/// them type into the pane, and the wait for the chat begins again once the
+/// question is answered. It ends with the pane.
+///
 /// A failure leaves the source conversation as it was, and the caller closes
 /// the pane.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code: a question stands until the person answers it or its pane ends
 pub(super) fn fork_typed(
     engine: &dyn Engine,
     node: &dyn crate::node_access::NodeLink,
     request: &ForkRequest,
     pane_id: &str,
+    asks: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     let row = forkable(&request.agent).ok_or("this agent has no fork")?;
     let Some(start) = row.start else {
@@ -89,17 +99,32 @@ pub(super) fn fork_typed(
     };
     let (agent, tells) = (row.label, start.resume_reports_session);
     let shows = |wanted: Option<&String>| {
-        poll(
-            Instant::now() + FORK_WAIT,
-            || format!("{agent} did not open the conversation to fork in time"),
-            || {
-                let opened = at_rest(engine, pane_id)?
-                    && (!tells
-                        || reported(engine, pane_id)?
-                            .is_some_and(|now| wanted.is_none_or(|wanted| now == *wanted)));
-                Ok(opened.then_some(()))
-            },
-        )
+        let mut asked = false;
+        loop {
+            let asking = poll(
+                Instant::now() + FORK_WAIT,
+                || format!("{agent} did not open the conversation to fork in time"),
+                || {
+                    let screen = look(engine, pane_id)?;
+                    if screen_holds_prompt(&screen) {
+                        return Ok(Some(true));
+                    }
+                    let opened = screen_at_rest(&screen)
+                        && (!tells
+                            || reported(engine, pane_id)?
+                                .is_some_and(|now| wanted.is_none_or(|wanted| now == *wanted)));
+                    Ok(opened.then_some(false))
+                },
+            )?;
+            if !asking {
+                return Ok::<(), String>(());
+            }
+            if !asked {
+                asks()?;
+                asked = true;
+            }
+            thread::sleep(FORK_POLL);
+        }
     };
     for open in opening {
         // An id with a blank in it would be more than the one word.
@@ -172,10 +197,10 @@ fn type_command(
 /// agent's (an editor agy opened on a stray key, a question): nothing is
 /// typed and the fork fails. An agent that told Hide which conversation its
 /// pane shows has its chat up, so there it is read again: Hermes draws no
-/// prompt while it writes out the conversation `/resume` took. A screen the declaration cannot otherwise confirm
-/// empty (a cut screen, or text that outlasts the erase, as a hint a later agy
-/// draws might) is typed into as before and logged. Bounded by `deadline` and
-/// `ERASE_LIMIT`.
+/// empty prompt while a command of its own runs, as `/resume` does. A screen
+/// the declaration cannot otherwise confirm empty (a cut screen, or text that
+/// outlasts the erase, as a hint a later agy draws might) is typed into as
+/// before and logged. Bounded by `deadline` and `ERASE_LIMIT`.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code: the agent redraws between erases
 fn clear_composer(
     engine: &dyn Engine,

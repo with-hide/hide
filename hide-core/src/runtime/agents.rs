@@ -3939,7 +3939,9 @@ impl Runtime {
     }
 
     /// Readiness affects held keys only. A slow or unreadable agent keeps
-    /// its successful fork and pane; the node reports actual lost bytes.
+    /// its successful fork and pane; the node reports actual lost bytes. A
+    /// fork whose agent asks the person something lets them go too: they were
+    /// typed for the chat, and the answer goes to the pane as it is typed.
     pub(crate) fn discard_fork_input(&mut self, parent_pane_id: &str) {
         let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
         self.discard_input_request(&origin, "unconfirmed");

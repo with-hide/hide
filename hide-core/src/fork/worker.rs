@@ -58,6 +58,12 @@ pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Resul
                                     }
                                 })
                         },
+                        asks: &|| {
+                            let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
+                            lock(&runtime).discard_fork_input(&request.parent_pane_id);
+                            context.notifier.notify();
+                            Ok(())
+                        },
                     },
                     &|| fork_execution_current(&context, &request),
                     |tab_id, pane_id, turn| {
@@ -179,10 +185,12 @@ fn fork_execution_current(context: &LiveContext, request: &ForkRequest) -> Resul
 /// working fork into a failure.
 /// What the runtime grants a fork before it starts: the hold on its agent's
 /// profile (`launch::holds`), and, for a fork to the side, the tab's turn for
-/// its split (`BesideTurn`).
+/// its split (`BesideTurn`); and what lets the person type into its pane when
+/// its agent asks them something before the fork is made.
 struct ForkGrants<'a> {
     profile: &'a dyn Fn(crate::launch::Request) -> Result<crate::launch::Request, String>,
     turn: &'a dyn Fn() -> Result<crate::runtime::BesideTurn, String>,
+    asks: &'a dyn Fn() -> Result<(), String>,
 }
 
 fn run_agent_fork_with_registration(
@@ -332,7 +340,7 @@ fn run_agent_fork_with_registration(
         .map(|started| started.pane_id)
         .map_err(start_error_message);
         let started = started.and_then(|pane_id| {
-            super::typed::fork_typed(mutation_engine, node, request, &pane_id)?;
+            super::typed::fork_typed(mutation_engine, node, request, &pane_id, grants.asks)?;
             Ok(pane_id)
         });
         match started {
@@ -589,6 +597,7 @@ mod tests {
                 ForkGrants {
                     profile: &Ok,
                     turn: &|| Ok(crate::runtime::BesideTurn::detached()),
+                    asks: &|| Ok(()),
                 },
                 &|| {
                     if changed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -766,6 +775,7 @@ mod tests {
                 ForkGrants {
                     profile: &Ok,
                     turn: &|| Ok(crate::runtime::BesideTurn::detached()),
+                    asks: &|| Ok(()),
                 },
                 &|| {
                     if changed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -973,6 +983,7 @@ mod tests {
                 &node,
                 &request,
                 "child-pane",
+                &|| Ok(()),
             );
             // Eight erases of eight reach the limit of 64.
             let mut stuck = vec!["pane_agent_status", "pane_agent_status", "read_screen"];
@@ -1066,7 +1077,8 @@ mod tests {
     /// second chat is refused, so the fork's chat opens empty and is told
     /// where to go. Hermes tells Hide which conversation its pane shows: it is
     /// waited on until it named the empty one, then the source, and its fork
-    /// is the next one it names; nothing is read or told for it. One that
+    /// is the next one it names; nothing is read or told for it. A question it
+    /// asks before its chat is left to the person, however long. One that
     /// names no other within the wait made none, which its caller closes the
     /// pane on.
     #[test]
@@ -1092,8 +1104,18 @@ mod tests {
         let line = typed.clone();
         // It draws no prompt while it writes out the conversation it took.
         let screens = Arc::new(Mutex::new(vec![EMPTY, "Resumed session", EMPTY]));
+        // It asks the person something before its chat, for two looks.
+        let states = Arc::new(Mutex::new(vec!["blocked", "blocked", "idle"]));
         let fake = FakeEngine::start(move |method, params| match method {
-            "pane_agent_status" => reply(crate::agent_state::agent_turn::Screen::from("idle")),
+            "pane_agent_status" => {
+                let mut states = states.lock().unwrap();
+                let now = if states.len() > 1 {
+                    states.remove(0)
+                } else {
+                    states[0]
+                };
+                reply(crate::agent_state::agent_turn::Screen::from(now))
+            }
             "pane_session" => {
                 let mut named = named.lock().unwrap();
                 let now = if named.len() > 1 {
@@ -1134,16 +1156,29 @@ mod tests {
             permission: Default::default(),
         };
         let node = hide_node::Local::new(None);
-        let result =
-            crate::fork::typed::fork_typed(fake.engine().as_ref(), &node, &request, "child-pane");
+        // The person may type from the first look at the question, before any
+        // command is, and is told once.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let result = crate::fork::typed::fork_typed(
+            fake.engine().as_ref(),
+            &node,
+            &request,
+            "child-pane",
+            &|| {
+                asked.borrow_mut().push(fake.methods().len());
+                Ok(())
+            },
+        );
         assert_eq!(result, Ok(()));
+        assert_eq!(*asked.borrow(), [1]);
         assert_eq!(*typed.lock().unwrap(), ["/resume local-source", "/branch"]);
         let shown = ["pane_agent_status", "pane_session"];
         let types = ["read_screen", "pane_agent_status", "submit_text"];
         assert_eq!(
             fake.methods(),
             [
-                &shown[..],
+                &["pane_agent_status"; 2][..],
+                &shown,
                 &shown,
                 &types,
                 &shown,
@@ -1288,6 +1323,7 @@ mod tests {
             ForkGrants {
                 profile: &Ok,
                 turn: &|| Ok(crate::runtime::BesideTurn::detached()),
+                asks: &|| Ok(()),
             },
             &|| Ok(()),
             |_, _, _| {},
