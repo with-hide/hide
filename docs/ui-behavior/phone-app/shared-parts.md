@@ -58,10 +58,11 @@ The screens going back passes stay as they were left, up to three of them (`KEPT
 What was said meanwhile joins it at its end and nothing moves, the older pages read back to included (`rejoined` in `protocol.ts`); only where more was said than one page holds does it start again from its newest page.
 An agent opened from a conversation goes back to that conversation, and one a notification opened goes back to the page under it.
 A reply being written to an agent stays until the computer takes it, under another screen and after the agent is left alike, and leaves its field then whatever stands over it.
+It passes with every word it showed, since the phone draws a message as the page's own elements and never in an editor (`DrawnPlain` in `web/src/MarkdownText.tsx`), which React would end with the screen it hides.
 Until it is on view again such a screen draws nothing, holds no timer, takes no keyboard and asks the computer for nothing, and no screen reader finds it; a sheet or a find left open on it is closed.
 The phone's store alone says where the person is; `PageStack.tsx` follows it, and a screen whose mission, bot, pull request or automation left gives way to its tab's list.
 
-In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, and let go earlier it settles and nothing has changed.
+In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, off at once while the page draws the screen under it anew, and let go earlier it settles and nothing has changed.
 Over an open menu or sheet that swipe closes it instead, and from a View, the start settings and the add-computer page it goes back as the finger is let go, with nothing following it; a swipe starting inside the page, and a finger from the edge that goes up or down or has nothing to go back from, keeps the page's own scrolling or panning.
 Android's system back goes one step in the same order, an open menu, an open sheet, the screen, and on a list with nothing open it is Android's own, which shows what is behind the app and leaves it.
 A phone browser keeps its own back swipe, and nothing on the page follows a finger there.
