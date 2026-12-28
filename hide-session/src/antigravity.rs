@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
+use crate::store::Store;
 use crate::turns::{ToolTurnMark, TurnMark};
 use crate::{
     ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
@@ -35,6 +36,11 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
     unreadable: "antigravity_db_unreadable",
     changed: "antigravity_db_changed",
     work: "antigravity_db_work_capacity",
+};
+
+pub(crate) static STORE: Store = Store {
+    below_home: None,
+    checked_path: |root, path| checked_path(&root.anchor, path),
 };
 
 /// The folder of agy's conversation folders below the home: its account's

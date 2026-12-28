@@ -39,6 +39,7 @@ use crate::account::{Accounts, Root};
 use crate::label_owner::valid_native_id;
 use crate::source::FileIdentity;
 use crate::source::facts::Header;
+use crate::store::Store;
 use crate::turns::{ToolTurnMark, TurnMark};
 use crate::{
     Agent, ConfirmedLabelSession, ConversationEvent, EventKind, LineResult, ReadRefusal,
@@ -53,6 +54,11 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
     unreadable: "hermes_db_unreadable",
     changed: "hermes_db_changed",
     work: "hermes_db_work_capacity",
+};
+
+pub(crate) static STORE: Store = Store {
+    below_home: None,
+    checked_path,
 };
 
 /// SQLite's work in one read, past what a page of the smallest rows takes.

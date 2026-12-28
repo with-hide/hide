@@ -208,7 +208,7 @@ fn confirm_metadata(
             // account the file lies in.
             let root = crate::native_file::root_holding(accounts, agent, path)
                 .ok_or_else(|| anyhow!("label_session_outside_roots"))?;
-            crate::native_file::directory_in(&root, accounts.home(), agent, &native)?
+            crate::native_file::directory_in(root, accounts.home(), agent, &native)?
         };
         let actual_directory = crate::native_file::directory_of(agent, path)
             .and_then(|parent| hide_platform::fs::identity::canonical(parent).ok());

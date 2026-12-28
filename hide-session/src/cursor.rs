@@ -14,7 +14,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{ConversationEvent, EventKind, ParsedSession, RescanReason, Result, SessionError};
+use crate::store::Store;
+use crate::{
+    ConversationEvent, EventKind, ParsedSession, RescanReason, Result, RootRefusal, SessionError,
+};
 
 pub const SESSIONS: &str = ".cursor/chats";
 pub const ARCHIVE_PAGE_LIMIT: usize = 256;
@@ -29,6 +32,11 @@ const ANCESTOR_LIMIT: usize = 64;
 
 /// Why a store is refused for a folder it names that cannot be confirmed.
 pub(crate) const CWD_UNCONFIRMED: &str = "cursor_cwd_unconfirmed";
+
+pub(crate) static STORE: Store = Store {
+    below_home: Some(SESSIONS),
+    checked_path: |root, path| checked_path(&root.anchor, path).map_err(|_| RootRefusal::Outside),
+};
 
 fn invalid(reason: &'static str) -> SessionError {
     SessionError::Checkpoint(reason.to_owned())

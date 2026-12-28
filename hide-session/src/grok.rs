@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
+use crate::store::Store;
 use crate::turns::{TurnMark, UserTurnContent};
 use crate::{ConversationEvent, EventKind, LineResult, SkipReason};
 
@@ -43,6 +44,11 @@ pub(crate) struct Summary {
     pub model: Option<String>,
     pub effort: Option<String>,
 }
+
+pub(crate) static STORE: Store = Store {
+    below_home: None,
+    checked_path: crate::native_file::checked_below,
+};
 
 /// `urlencoding::encode` of the cwd, which Grok uses as the group name.
 pub(crate) fn group_name(cwd: &Path) -> Result<String> {

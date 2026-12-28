@@ -33,7 +33,9 @@ pub mod bell_line;
 pub mod call_shell;
 pub mod calls;
 mod catalog;
+mod claude;
 mod claude_attachment;
+mod codex;
 mod conversation_cursor;
 pub mod cursor;
 mod envelope;
@@ -48,6 +50,7 @@ pub mod links;
 mod named_prs;
 mod native_file;
 pub mod pasted;
+mod pi;
 mod refusal;
 pub mod session_account;
 pub mod session_activity;
@@ -55,6 +58,7 @@ mod sightings;
 mod source;
 mod sqlite;
 pub mod stamp;
+mod store;
 pub mod thread;
 pub mod tools;
 pub mod turns;
@@ -149,16 +153,11 @@ pub const SESSION_INCREMENT_READ_LIMIT_BYTES: u64 = 1024 * 1024;
 /// Largest individual JSONL record retained or parsed by a cursor.
 pub const SESSION_LINE_LIMIT_BYTES: usize = 256 * 1024;
 
-/// The folder that holds `agent`'s session files in the account a read of
-/// it locates in (`Accounts::reading`, the default unless a read named
-/// another), `None` for an agent that keeps no file per session: that
-/// account's `sessions` place ([`account`]). Retired Cursor's is below the
-/// home.
+/// Where `agent`'s sessions lie in the account a read of it locates in
+/// (`Accounts::reading`, the default unless a read named another): that
+/// account's `sessions` place ([`account`]).
 pub fn session_root(accounts: &Accounts, agent: Agent) -> Option<PathBuf> {
-    match agent {
-        Agent::Cursor => Some(accounts.home().join(cursor::SESSIONS)),
-        _ => accounts.root(agent).map(|root| root.place.clone()),
-    }
+    accounts.root(agent).map(|root| root.place.clone())
 }
 
 /// Every folder `agent` keeps its session files in, one per account the node
@@ -167,31 +166,24 @@ pub fn session_root(accounts: &Accounts, agent: Agent) -> Option<PathBuf> {
 /// from the account's folder with no link on the way (D-36); the default
 /// account's is listed as it is, a link followed (B29).
 pub(crate) fn session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
-    match agent {
-        Agent::Cursor => session_root(accounts, agent).into_iter().collect(),
-        _ => accounts
-            .roots(agent)
-            .filter(|(key, root)| {
-                key.is_default()
-                    || native_file::checked_path_under(&root.anchor, root.suffix(), &root.place)
-                        .is_ok()
-            })
-            .map(|(_, root)| root.place.clone())
-            .collect(),
-    }
+    accounts
+        .roots(agent)
+        .filter(|(key, root)| {
+            key.is_default()
+                || native_file::checked_path_under(&root.anchor, root.suffix(), &root.place).is_ok()
+        })
+        .map(|(_, root)| root.place.clone())
+        .collect()
 }
 
 /// The default account's folders of `agent` that [`inside_session_root`]
 /// resolves a path against, every link followed.
 fn default_session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
-    match agent {
-        Agent::Cursor => session_root(accounts, agent).into_iter().collect(),
-        _ => accounts
-            .roots(agent)
-            .filter(|(key, _)| key.is_default())
-            .map(|(_, root)| root.place.clone())
-            .collect(),
-    }
+    accounts
+        .roots(agent)
+        .filter(|(key, _)| key.is_default())
+        .map(|(_, root)| root.place.clone())
+        .collect()
 }
 
 /// Why [`inside_session_root`] refused a path.
@@ -256,7 +248,7 @@ pub fn inside_session_root(
             .innermost(agent, path)
             .filter(|(key, _)| !key.is_default())
         {
-            return native_file::checked_path_under(&root.anchor, root.suffix(), path);
+            return (store::of(agent).checked_path)(root, path);
         }
         roots.extend(default_session_roots(accounts, agent));
     }

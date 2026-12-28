@@ -16,42 +16,16 @@ use crate::{
     SessionIdentity,
 };
 
-/// Routing constraint of Pi's native --session <id>: its default cwd folder
-/// is searched first. Global matches prompt to fork, so they cannot wake an
-/// existing conversation without an operator decision.
-///
-/// The account a read of `agent` locates in (`Accounts::root`): the place
-/// and the folder it is proven down from. Cursor's is below the home.
-fn reading_root(accounts: &Accounts, agent: Agent) -> std::result::Result<Root, RootRefusal> {
-    match agent {
-        Agent::Cursor => Ok(Root {
-            anchor: accounts.home().to_path_buf(),
-            place: accounts.home().join(crate::cursor::SESSIONS),
-        }),
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity | Agent::Hermes => {
-            accounts.root(agent).cloned().ok_or(RootRefusal::Outside)
-        }
-        _ => unreachable!("native-file policy requires a native-file format"),
-    }
-}
-
-/// Every account `agent` keeps sessions in (`Accounts::roots`), the default
-/// first; Cursor's one below the home.
-fn account_roots(accounts: &Accounts, agent: Agent) -> Vec<Root> {
-    match agent {
-        Agent::Cursor => reading_root(accounts, agent).into_iter().collect(),
-        _ => accounts
-            .roots(agent)
-            .map(|(_, root)| root.clone())
-            .collect(),
-    }
-}
-
 /// The account of `agent` whose place holds `path`, as spelled or with the
 /// account's folder resolved.
-pub(crate) fn root_holding(accounts: &Accounts, agent: Agent, path: &Path) -> Option<Root> {
-    account_roots(accounts, agent)
-        .into_iter()
+pub(crate) fn root_holding<'a>(
+    accounts: &'a Accounts,
+    agent: Agent,
+    path: &Path,
+) -> Option<&'a Root> {
+    accounts
+        .roots(agent)
+        .map(|(_, root)| root)
         .find(|root| below(root, path).is_ok())
 }
 
@@ -131,8 +105,10 @@ fn omp_directory(home: &Path, cwd: &Path) -> Result<OmpDirectory> {
 /// from: the session file's folder for Pi and omp, the group holding each
 /// session's folder for Grok.
 pub(crate) fn default_directory(accounts: &Accounts, agent: Agent, cwd: &Path) -> Result<PathBuf> {
-    let root = reading_root(accounts, agent).map_err(|_| anyhow!("session_route_unconfirmed"))?;
-    directory_in(&root, accounts.home(), agent, cwd)
+    let root = accounts
+        .root(agent)
+        .ok_or_else(|| anyhow!("session_route_unconfirmed"))?;
+    directory_in(root, accounts.home(), agent, cwd)
 }
 
 /// [`default_directory`] in the account `root`; omp names a checkout's
@@ -255,17 +231,9 @@ pub(crate) fn inside_root(
     path: &Path,
 ) -> std::result::Result<PathBuf, RootRefusal> {
     let mut refusal = RootRefusal::Outside;
-    for root in account_roots(accounts, agent) {
-        match below(&root, path) {
-            Ok(()) if agent == Agent::Cursor => {
-                return crate::cursor::checked_path(accounts.home(), path)
-                    .map_err(|_| RootRefusal::Outside);
-            }
-            Ok(()) if agent == Agent::Hermes => return crate::hermes::checked_path(&root, path),
-            Ok(()) if agent == Agent::Antigravity => {
-                return crate::antigravity::checked_path(accounts.home(), path);
-            }
-            Ok(()) => return checked_path_under(&root.anchor, root.suffix(), path),
+    for (_, root) in accounts.roots(agent) {
+        match below(root, path) {
+            Ok(()) => return (crate::store::of(agent).checked_path)(root, path),
             Err(RootRefusal::Outside) => {}
             Err(other) => refusal = other,
         }
@@ -288,18 +256,28 @@ fn below(root: &Root, path: &Path) -> std::result::Result<(), RootRefusal> {
     Ok(())
 }
 
-/// The folder `agent`'s sessions are read from (`reading_root`), proven.
+/// The folder `agent`'s sessions are read from (`Accounts::root`), proven.
 pub(crate) fn root(accounts: &Accounts, agent: Agent) -> std::result::Result<PathBuf, RootRefusal> {
-    let root = reading_root(accounts, agent)?;
+    checked_below_place(accounts.root(agent).ok_or(RootRefusal::Outside)?)
+}
+
+/// The account's place itself, proven down from its anchor.
+fn checked_below_place(root: &Root) -> std::result::Result<PathBuf, RootRefusal> {
     checked_path_under(&root.anchor, root.suffix(), &root.place)
+}
+
+/// `path` in the account `root`, for a store any file below the place may be
+/// read of.
+pub(crate) fn checked_below(root: &Root, path: &Path) -> std::result::Result<PathBuf, RootRefusal> {
+    checked_path_under(&root.anchor, root.suffix(), path)
 }
 
 /// Every folder `agent`'s sessions are kept in that the node registered and
 /// that can be proven, the default first: what a listing walks.
 pub(crate) fn roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
-    account_roots(accounts, agent)
-        .iter()
-        .filter_map(|root| checked_path_under(&root.anchor, root.suffix(), &root.place).ok())
+    accounts
+        .roots(agent)
+        .filter_map(|(_, root)| checked_below_place(root).ok())
         .collect()
 }
 
@@ -382,13 +360,13 @@ pub(crate) fn confirm_route(
     let root =
         root_holding(accounts, agent, path).ok_or_else(|| anyhow!("session_route_unconfirmed"))?;
     if agent == Agent::Grok {
-        return confirm_grok_route(accounts, &root, &expected, id, cwd);
+        return confirm_grok_route(accounts, root, &expected, id, cwd);
     }
     let directory = path
         .parent()
         .ok_or_else(|| anyhow!("session_route_unconfirmed"))?;
     if agent == Agent::Omp {
-        confirm_omp_migrations(&root, accounts.home(), cwd, directory)?;
+        confirm_omp_migrations(root, accounts.home(), cwd, directory)?;
     }
     let mut budget = DiscoveryBudget::default();
     let mut remaining = crate::SESSION_INCREMENT_READ_LIMIT_BYTES;
