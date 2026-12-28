@@ -99,6 +99,10 @@ pub(crate) static STORE: Store = Store {
     }),
     links: Links::Unread,
     usage: None,
+    // The native title is never read (`Metadata`).
+    title: |_, _, _, _| None,
+    standing: None,
+    subagents: None,
 };
 
 /// One chat as a project's sessions list it, its whole graph read.

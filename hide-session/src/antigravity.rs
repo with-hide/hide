@@ -85,6 +85,10 @@ pub(crate) static STORE: Store = Store {
             Ok(Calls::in_records(Agent::Antigravity))
         },
     }),
+    // agy keeps a conversation's title in its index, not its transcript.
+    title: |_, _, path, _| title(path),
+    standing: None,
+    subagents: None,
 };
 
 /// The folder of agy's conversation folders below the home: its account's
@@ -491,7 +495,7 @@ fn header(path: &Path) -> Result<Header> {
 }
 
 /// The title agy gave conversation `id`, if its index row has one.
-pub(crate) fn title(path: &Path) -> Option<String> {
+fn title(path: &Path) -> Option<String> {
     let id = id_of(path)?;
     row(home_of(path)?, id).ok().flatten()?.title
 }

@@ -21,7 +21,7 @@ use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
-use crate::store::{Records, SessionFiles, Store};
+use crate::store::{Records, SessionFiles, Standing, Store};
 use crate::turns::{TurnMark, UserTurnContent};
 use crate::usage::Counted;
 use crate::{
@@ -95,6 +95,9 @@ pub(crate) static STORE: Store = Store {
         files: SessionFiles::Named(is_conversation),
         begin: |accounts, path, _| crate::usage::grok::begin(accounts, path),
     }),
+    title: |_, _, _, parsed| parsed.title.clone(),
+    standing: Some(standing),
+    subagents: None,
 };
 
 static FOLDERS: Checkouts = Checkouts {
@@ -329,11 +332,34 @@ fn collect(
     Ok(())
 }
 
+/// Grok's current title and plan wait live beside its conversation, each
+/// replaced whole by Grok; every byte read is charged to this poll.
+fn standing(
+    path: &Path,
+    _: &File,
+    budget: u64,
+    read_bytes: &mut u64,
+) -> crate::Result<Standing> {
+    let refused = |error: anyhow::Error| crate::SessionError::Checkpoint(error.to_string());
+    let summary = summary(path, read_bytes).map_err(refused)?;
+    let hold = plan_hold(path, read_bytes).map_err(refused)?;
+    if *read_bytes > budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES) {
+        return Err(crate::SessionError::Capacity {
+            resource: "title_read_bytes",
+            limit: budget,
+        });
+    }
+    Ok(Standing {
+        title: summary.title,
+        plan_hold: hold,
+    })
+}
+
 /// The plan awaiting the operator's approval, if any: `plan_mode.json`
 /// says `Active` and `awaiting_plan_approval`, the only native record of
 /// the wait (an approval re-parked on resume writes no tool call). Its text
 /// is `plan.md`, bounded by the user-turn content limit.
-pub(crate) fn plan_hold(path: &Path, read_bytes: &mut u64) -> Result<Option<UserTurnContent>> {
+fn plan_hold(path: &Path, read_bytes: &mut u64) -> Result<Option<UserTurnContent>> {
     let Some(bytes) = sibling(path, PLAN_MODE, PLAN_MODE_LIMIT_BYTES, read_bytes)? else {
         return Ok(None);
     };

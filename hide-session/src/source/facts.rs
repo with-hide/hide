@@ -257,6 +257,8 @@ pub(crate) fn native_header(
     .with_growing_block(HEADER_FIRST_BLOCK_BYTES, super::frame::BLOCK_BYTES);
     head.set_strict(true);
     let first = header_record(&mut head, remaining)?;
+    // omp writes its title slot before the header; in Pi's file such a record
+    // stands where only the header may, so the file names no session.
     let value = if agent == Agent::Omp && first["type"] == "title" {
         crate::pi::title_snapshot(&first)
             .ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;

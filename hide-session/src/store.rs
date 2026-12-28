@@ -9,18 +9,21 @@
 //! answer says so in its own row. How one record reads is the format's
 //! (`crate::Format`, `crate::thread`), not the store's.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::AccountKey;
 
 use crate::account::{Accounts, Root};
 use crate::catalog::Catalog;
+use crate::label_transcript::LabelTranscriptRequest;
 use crate::links::Links;
 use crate::session_activity::{SessionActivity, SessionActivityRequest};
 use crate::source::facts::Header;
+use crate::turns::UserTurnContent;
 use crate::usage::Counted;
 use crate::{
-    Agent, ConfirmedLabelSession, DiscoveryBudget, ReadRefusal, RootRefusal, SessionError,
+    Agent, ConfirmedLabelSession, DiscoveryBudget, ParsedSession, ReadRefusal, RootRefusal, SessionError,
     SessionIdentity,
 };
 
@@ -76,6 +79,24 @@ pub(crate) struct Store {
     /// The files that hold what its model calls spent, `None` for an agent
     /// Hide counts nothing of.
     pub(crate) usage: Option<Counted>,
+    /// The session's title as its label takes it, from what a read of its
+    /// records gave or from where else the agent keeps it.
+    pub(crate) title: fn(&Accounts, &LabelTranscriptRequest, &Path, &ParsedSession) -> Option<String>,
+    /// What says how the session stands now outside the records appended to
+    /// its file, read on every poll within its budget and counted in the bytes
+    /// it read; `None` for an agent whose records say it all.
+    pub(crate) standing: Option<fn(&Path, &File, u64, &mut u64) -> crate::Result<Standing>>,
+    /// The folder a session's subagents keep files of their own in.
+    pub(crate) subagents: Option<fn(&Path) -> Option<PathBuf>>,
+}
+
+/// How a session stands now, replaced whole by its agent.
+pub(crate) struct Standing {
+    /// The title the agent gave and the one the operator gave, the one that is
+    /// not set empty.
+    pub(crate) title: (String, String),
+    /// The plan awaiting the operator's approval.
+    pub(crate) plan_hold: Option<UserTurnContent>,
 }
 
 /// Which files below a store's place are its sessions', for a listing that

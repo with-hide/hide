@@ -85,6 +85,9 @@ pub(crate) static STORE: Store = Store {
         files: SessionFiles::Named(is_jsonl),
         begin: |_, _, _| Ok(kept::begin()),
     }),
+    title: |_, _, _, parsed| parsed.title.clone(),
+    standing: None,
+    subagents: None,
 };
 
 /// SQLite's work in one read, past what a page of the smallest rows takes.

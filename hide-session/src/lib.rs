@@ -85,6 +85,7 @@ pub use label_owner::{
     label_reference_token, read_session_file, valid_native_id, valid_plain_id,
 };
 
+use conversation_cursor::{LargeRecord, Over};
 pub use conversation_cursor::{
     ConversationCheckpoint, ConversationCursor, ConversationRead, read_conversation,
 };
@@ -1021,7 +1022,7 @@ pub(crate) fn parse_events_into(
                 bytes,
                 ended,
             } => match conversation_cursor::pass_over(
-                agent,
+                &format.over,
                 &mut over,
                 (first, kept, bytes, ended),
                 start,
@@ -1087,6 +1088,8 @@ struct Format {
     extract: fn(&Value, &dyn Fn() -> CommandReply) -> LineResult,
     link: links::LinkLine,
     turns: Turns,
+    /// What a record over the line cap still says.
+    over: Over,
 }
 
 impl Format {
@@ -1105,6 +1108,13 @@ impl Format {
                     human_starts_turn: true,
                     replies: true,
                 },
+                over: Over::Marks {
+                    reset: None,
+                    wake: agent
+                        .reports_wake_devices()
+                        .then_some(LargeRecord::claude_wake_mark as fn(&_) -> _),
+                    marks: LargeRecord::claude,
+                },
             },
             Agent::Codex => Format {
                 extract: |item, _| parse_codex_line(item),
@@ -1115,6 +1125,11 @@ impl Format {
                     tools: Some(tools::codex as tools::Parser),
                     human_starts_turn: false,
                     replies: false,
+                },
+                over: Over::Marks {
+                    reset: Some("compacted"),
+                    wake: None,
+                    marks: LargeRecord::codex,
                 },
             },
             Agent::Grok => Format {
@@ -1127,6 +1142,7 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::Reduced,
             },
             Agent::Pi => Format {
                 extract: |item, _| pi::parse_line(Agent::Pi, item),
@@ -1138,6 +1154,7 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::UNREADABLE,
             },
             Agent::Omp => Format {
                 extract: |item, _| pi::parse_line(Agent::Omp, item),
@@ -1149,6 +1166,7 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::UNREADABLE,
             },
             Agent::Antigravity => Format {
                 extract: |item, _| antigravity::parse_line(item),
@@ -1162,6 +1180,13 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::Marks {
+                    reset: None,
+                    wake: agent
+                        .reports_wake_devices()
+                        .then_some(LargeRecord::agy_wake_mark as fn(&_) -> _),
+                    marks: LargeRecord::antigravity,
+                },
             },
             Agent::Hermes => Format {
                 extract: |item, _| hermes::parse_line(item),
@@ -1173,6 +1198,8 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                // A row says its size before it is read.
+                over: Over::UNREADABLE,
             },
             Agent::Cursor => return None,
         })

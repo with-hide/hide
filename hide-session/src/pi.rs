@@ -14,8 +14,8 @@ use crate::catalog::{Catalog, Files, collect, header_folder, is_jsonl, read_whol
 use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
-use crate::source::facts::{Header, native_header};
-use crate::store::{Records, SessionFiles, Store};
+use crate::source::facts::{Header, native_header, omp_title};
+use crate::store::{Records, SessionFiles, Standing, Store};
 use crate::usage::{Calls, Counted};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult,
@@ -57,6 +57,9 @@ pub(crate) static PI: Store = Store {
         files: SessionFiles::Named(is_jsonl),
         begin: |_, _, _| Ok(Calls::in_records(Agent::Pi)),
     }),
+    title: |_, _, _, parsed| parsed.title.clone(),
+    standing: None,
+    subagents: None,
 };
 
 pub(crate) static PI_FOLDERS: Checkouts = Checkouts {
@@ -102,6 +105,15 @@ pub(crate) static OMP: Store = Store {
         files: SessionFiles::Named(is_jsonl),
         begin: |_, _, _| Ok(Calls::in_records(Agent::Omp)),
     }),
+    title: |_, _, _, parsed| parsed.title.clone(),
+    // Its title is rewritten in place, in the slot on the first line.
+    standing: Some(|path, file, budget, read_bytes| {
+        Ok(Standing {
+            title: omp_title(path, file, budget, read_bytes)?,
+            plan_hold: None,
+        })
+    }),
+    subagents: None,
 };
 
 pub(crate) static OMP_FOLDERS: Checkouts = Checkouts {

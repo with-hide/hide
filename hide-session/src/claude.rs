@@ -66,6 +66,11 @@ pub(crate) static STORE: Store = Store {
         files: SessionFiles::Named(is_jsonl),
         begin: |_, _, _| Ok(Calls::in_records(Agent::Claude)),
     }),
+    title: |_, _, _, parsed| parsed.title.clone(),
+    standing: None,
+    subagents: Some(|session| {
+        Some(session.parent()?.join(session.file_stem()?).join("subagents"))
+    }),
 };
 
 fn locate(

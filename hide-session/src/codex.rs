@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::account::Accounts;
 use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
 use crate::label_owner::prove_file;
+use crate::label_transcript::LabelTranscriptRequest;
 use crate::links::Links;
 use crate::source::facts;
 use crate::store::{Records, SessionFiles, Store};
@@ -74,6 +75,9 @@ pub(crate) static STORE: Store = Store {
         files: SessionFiles::Named(is_jsonl),
         begin: |_, _, _| Ok(Calls::in_records(Agent::Codex)),
     }),
+    title: |accounts, request, path, _| thread_name(accounts, request, path),
+    standing: None,
+    subagents: None,
 };
 
 /// The listing reached this file because its `session_meta` named its cwd
@@ -150,3 +154,50 @@ fn recent_days(root: &Path, budget: &mut DiscoveryBudget) -> Result<Vec<PathBuf>
     days.truncate(CODEX_FALLBACK_DAYS);
     Ok(days)
 }
+
+/// How much of the end of Codex's `session_index.jsonl` is read for a
+/// session's `thread_name`; the newest entries are last.
+const CODEX_INDEX_TAIL_BYTES: u64 = 64 * 1024;
+
+/// Codex's name for the session, from the newest `session_index.jsonl`
+/// entry for its id; `None` when it has none or the index cannot be read.
+fn thread_name(
+    accounts: &Accounts,
+    request: &LabelTranscriptRequest,
+    path: &Path,
+) -> Option<String> {
+    let id = if request.reference_kind == "id" {
+        request.reference_value.clone()
+    } else {
+        id_from_file_name(path)?
+    };
+    let index = accounts
+        .place(Agent::Codex, AccountPath::State)?
+        .join("session_index.jsonl");
+    let tail = crate::read_tail(&index, CODEX_INDEX_TAIL_BYTES).ok()?;
+    tail.records_newest_first().find_map(|line| {
+        let entry = serde_json::from_str::<serde_json::Value>(line).ok()?;
+        (entry.get("id")?.as_str()? == id)
+            .then(|| {
+                entry
+                    .get("thread_name")?
+                    .as_str()
+                    .map(str::trim)
+                    .map(str::to_owned)
+            })
+            .flatten()
+            .filter(|name| !name.is_empty())
+    })
+}
+
+/// A rollout file is `rollout-<time>-<uuid>.jsonl`, and the uuid is the id.
+fn id_from_file_name(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    (id.len() == 36
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
+    .then(|| id.to_owned())
+}
+
