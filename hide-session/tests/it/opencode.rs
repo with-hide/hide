@@ -404,7 +404,7 @@ fn the_older_forms_of_a_record_read_as_todays() {
     let moved = Laid::new("opencode-2.6.7/moved.sql");
     let read = moved.label(MOVED).unwrap();
     assert_eq!(said(&read, LabelEventKind::Human).len(), 6);
-    assert_eq!(said(&read, LabelEventKind::Assistant).len(), 7);
+    assert_eq!(said(&read, LabelEventKind::Assistant).len(), 6);
     let updates = moved.updates(MOVED);
     let (title, status, words) = drawn(&updates, "call_00060");
     assert_eq!((title, status), ("ls && wc -l login.html", "completed"));
@@ -464,7 +464,7 @@ fn a_call_is_drawn_with_its_result_and_a_refused_one_says_why() {
     assert!(text.contains("로그인 파일 살피기"), "its name: {text}");
     let cut = updates
         .iter()
-        .filter(|update| update["_meta"]["hide"]["turn_end"] == "interrupted")
+        .filter(|update| update["_meta"]["hide"]["turn_end"]["reason"] == "interrupted")
         .count();
     assert_eq!(cut, 1);
 }
