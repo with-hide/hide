@@ -704,7 +704,8 @@ class Journey:
         """A start beside the agent's own open pane, whose first prompt asked
         for `value`, had Hide's guidance with it."""
         rows = [json.loads(line) for line in self.asked.read_text().splitlines()] if self.asked else None
-        return cells.guidance_verdict(self.row, rows, value)
+        guided = cells.guidance_verdict(self.row, rows, value)
+        return guided if guided[0] != cells.PASS else cells.model_verdict(self.model, rows, value)
 
     def launch_brief(self, repository):
         """A brief that starts with `@` naming a missing file, in a start of

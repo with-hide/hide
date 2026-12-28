@@ -498,6 +498,20 @@ def guidance_verdict(row, asked, token):
     return PASS, "the first prompt carried Hide's guidance"
 
 
+def model_verdict(model, asked, token):
+    """Whether the request that asked for `token`, a session's first, went to
+    `model`, the one the start named with its provider; None for a start that
+    named none. `asked` is as `guidance_verdict` takes it."""
+    if asked is None or not model:
+        return PASS, "its request's model is not looked at"
+    first = next((request for request in asked if request.get("answered") == token and request.get("tools")), None)
+    if first is None:
+        return FAIL, "the fake model was asked for no such token"
+    if first["model"] != model.split("/", 1)[-1]:
+        return FAIL, f"the first prompt went to {first['model']} and not to {model}, which the start named"
+    return PASS, "the first prompt went to the model the start named"
+
+
 def start_verdict(*verdicts):
     """The first verdict that did not pass, a turn never answered last, or
     all of their reasons. A provider's limit explains only that turn, so a

@@ -17,7 +17,7 @@ from agent_live_check.protection import ProtectionError  # noqa: E402
 
 ROWS = {row["id"]: row for row in load_contract(ROOT)}
 # The scenes the ordinary run opens on every system (`has_checked`, scene_declarations.rs).
-CHECKED = [("codex", "model_picker"), ("hermes", "model_picker")]
+CHECKED = [("codex", "model_picker"), ("hermes", "model_picker"), ("opencode", "session_picker")]
 
 
 def case(row, name):
@@ -243,15 +243,15 @@ class Settling(unittest.TestCase):
             scene.release, scene.watch = original
         return journey, calls
 
-    def test_the_ordinary_run_opens_only_the_checked_model_pickers(self):
-        for key, _ in CHECKED:
+    def test_the_ordinary_run_opens_only_the_checked_pickers(self):
+        for key, picker in CHECKED:
             with self.subTest(agent=key):
                 journey, calls = self.measured(key, scene.CHECK)
-                self.assertEqual(calls, [("release", "model_picker")])
+                self.assertEqual(calls, [("release", picker)])
                 settled = journey.table[key]
                 self.assertEqual(settled["scene_popup"]["status"], cells.NOT_MEASURED)
                 self.assertEqual(settled["scene_tool_approval"]["status"], cells.NOT_MEASURED)
-                self.assertEqual(settled["scene_model_picker"]["status"], cells.PENDING, "the probe settles it")
+                self.assertEqual(settled[f"scene_{picker}"]["status"], cells.PENDING, "the probe settles it")
 
     def test_an_agent_with_no_release_check_opens_nothing_in_the_ordinary_run(self):
         for key in ROWS:

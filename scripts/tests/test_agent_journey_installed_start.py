@@ -25,14 +25,17 @@ class InstalledStart(unittest.TestCase):
             self.assertFalse(ci.runs_as_installed(launched, None))
 
     def test_an_agents_environment_joins_the_daemons_and_a_conflicting_value_is_refused(self):
-        runtime = SimpleNamespace(env={"PATH": "controlled"},
-                                  daemon_env={"PATH": "controlled", "HOME": "/h", "CLAUDE_CONFIG_DIR": "/c"})
+        runtime = SimpleNamespace(env={"PATH": "controlled", "XDG_CONFIG_HOME": "/h/config"},
+                                  daemon_env={"PATH": "controlled", "HOME": "/h", "CLAUDE_CONFIG_DIR": "/c",
+                                              "XDG_CONFIG_HOME": "/h/config"})
         ci.share_with_daemon(runtime, {"PATH": "agents", "HOME": "/h", "CODEX_HOME": "/h/.codex"})
         # A second agent with the same values joins as well.
         ci.share_with_daemon(runtime, {"PATH": "agents", "HOME": "/h", "GROK_HOME": "/h/.grok"})
+        # The probe's own XDG folder gives way to where an agent has its account.
+        ci.share_with_daemon(runtime, {"XDG_CONFIG_HOME": "/h/.config"})
         self.assertEqual(runtime.daemon_env, {"PATH": "agents", "HOME": "/h", "CODEX_HOME": "/h/.codex",
-                                              "GROK_HOME": "/h/.grok"})
-        for name, value in (("HOME", "/other"), ("PATH", "another")):
+                                              "GROK_HOME": "/h/.grok", "XDG_CONFIG_HOME": "/h/.config"})
+        for name, value in (("HOME", "/other"), ("PATH", "another"), ("XDG_CONFIG_HOME", "/h/config")):
             with self.subTest(name=name), self.assertRaises(ProtectionError) as refused:
                 ci.share_with_daemon(runtime, {name: value})
             self.assertEqual(str(refused.exception), f"agent_environment_conflict_{name}")

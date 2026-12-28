@@ -48,6 +48,10 @@ CODEX_LOGIN_DAYS = 7
 # always, whose access token lasts one hour.
 REFRESH_LEAD_SECONDS = 10 * 60
 
+# The folders OpenCode keeps an account in, moved together, by the variable of
+# each: its default ones under a home.
+OPENCODE_FOLDERS = {"XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"}
+
 ROUTES = {
     "claude": {
         "args": lambda home: [],
@@ -176,6 +180,20 @@ ROUTES = {
         "copies": [],
         "login": None,
     },
+    "opencode": {
+        "args": lambda home: [],
+        "env": lambda home: {name: str(home / folder) for name, folder in OPENCODE_FOLDERS.items()},
+        "unset": ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"],
+        "sessions": lambda operator, home: home,
+        # Nothing of the operator's own OpenCode is read, copied or linked.
+        "known": [],
+        "shared": {},
+        "roots": [],
+        "untrusted": None,
+        "config": ".config/opencode",
+        "copies": [],
+        "login": None,
+    },
 }
 
 # The agents no run on a person's machine or on the journey account starts,
@@ -186,6 +204,8 @@ ROUTES = {
 UNSTARTED = {
     "hermes": "never started outside CI: its sign-in is one of many providers', kept in places the journey does not "
               "know, and a start in another home changes the installed program; CI's fake model lane measures it",
+    "opencode": "never started outside CI: its sign-in is one of many providers', kept in the database that holds the "
+                "person's conversations; CI's fake model lane measures it",
 }
 
 # Hermes's own folder in a home, as its adapter declares it for this system.
@@ -233,10 +253,10 @@ def update_check(kind, home, update):
         return {}, reason
     if update["kind"] == "config" and not update_policy.config_file(update, home).exists():
         # A file of the run's own that nothing has written yet: Codex's private config.toml,
-        # which holds only what the run puts there.
+        # which holds only what the run puts there. An empty JSON file is none.
         path = update_policy.config_file(update, home)
         private_directory(path.parent)
-        write_private(path, b"")
+        write_private(path, b"{}" if path.suffix == ".json" else b"")
     return update_policy.apply(update, home), None
 
 

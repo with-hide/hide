@@ -1115,14 +1115,15 @@ AGENT_FILES = (
     ("hide-agent-hooks/src/pi_extension*", ("omp",)),
     ("hide-session/src/pi.rs", ("omp",)),
     ("hide-session/src/thread/pi.rs", ("omp",)),
-    # The read of a session database, agy's index and Hermes's.
-    ("hide-session/src/sqlite.rs", ("antigravity", "hermes")),
-    # A session kept as rows of a database, Hermes's.
-    ("hide-session/src/rows.rs", ("hermes",)),
-    # Hermes alone keeps its plugins in a list of its settings, runs every
-    # conversation in one process and is counted from its hook's words.
+    # The read of a session database: agy's index, Hermes's and OpenCode's.
+    ("hide-session/src/sqlite.rs", ("antigravity", "hermes", "opencode")),
+    # A session kept as rows of a database, and one process that runs every
+    # conversation: Hermes's and OpenCode's.
+    ("hide-session/src/rows.rs", ("hermes", "opencode")),
+    ("hide-host/src/shared_process*", ("hermes", "opencode")),
+    # Hermes alone keeps its plugins in a list of its settings and is counted
+    # from its hook's words.
     ("hide-agent-hooks/src/yaml_list.rs", ("hermes",)),
-    ("hide-host/src/shared_process*", ("hermes",)),
     ("hide-session/src/usage/kept.rs", ("hermes",)),
     ("hide-session/src/pasted.rs", ("claude-code",)),
 )
@@ -1268,6 +1269,7 @@ NAMED_LANES = (
     ("scripts/holder-restart-spawn.mjs", HOLDER_RESTART_LANES),
     # Asked of the installed Hermes by the installer alone.
     ("scripts/agent_journey/hermes_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
+    ("scripts/agent_journey/opencode_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
     ("scripts/agent_journey/*", JOURNEY_LANES),
     ("scripts/agent-journey-check.py", JOURNEY_LANES),
     ("scripts/agent-journey-lane.py", JOURNEY_LANES),

@@ -92,6 +92,7 @@
     "hide-agent-adapter/agents/letta.toml": {"max": 4, "reason": "attribution"},
     "hide-agent-adapter/agents/maki.toml": {"max": 4, "reason": "attribution"},
     "hide-agent-adapter/agents/muse.toml": {"max": 4, "reason": "attribution"},
+    "hide-agent-adapter/agents/opencode.toml": {"max": 4, "reason": "attribution"},
     "hide-agent-adapter/agents/pi.toml": {"max": 4, "reason": "attribution"},
     "hide-agent-adapter/agents/qodercli.toml": {"max": 4, "reason": "attribution"},
     "hide-agent-adapter/agents/qwen.toml": {"max": 4, "reason": "attribution"},

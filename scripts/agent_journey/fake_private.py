@@ -23,7 +23,8 @@ def on_windows_too(names, rows):
 
 
 ROWS = load_contract(Path(__file__).resolve().parents[2])
-WATCH = on_windows_too((".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi"), ROWS)
+WATCH = on_windows_too((".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi", ".config/opencode",
+                         ".local/share/opencode"), ROWS)
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.
@@ -36,6 +37,8 @@ CONFIGURATION = on_windows_too((
     ".omp/agent/config.yml", ".omp/agent/config.yaml", ".omp/agent/models.yml",
     ".omp/agent/settings.json", ".omp/agent/secrets.yml", ".omp/agent/secret-placeholder.key",
     ".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json",
+    ".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", ".config/opencode/cli.json",
+    ".config/opencode/service.json", ".local/share/opencode/auth.json",
 ), ROWS)
 
 

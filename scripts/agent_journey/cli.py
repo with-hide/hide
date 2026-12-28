@@ -399,7 +399,7 @@ def first_run(runtime, key, kind, launch, environment):
     (fake_lane.FIRST_RUN), and what ends its background process after its cells
     (`last_run`), kept for the agents that have one."""
     if kind in fake_lane.LAST_RUN:
-        runtime.last_runs[key] = ([str(launch), *fake_lane.LAST_RUN[kind]], environment)
+        runtime.last_runs[key] = (kind, [str(launch), *fake_lane.LAST_RUN[kind]], environment)
     if kind in fake_lane.FIRST_RUN:
         runtime.owner.run([str(launch), *fake_lane.FIRST_RUN[kind]], env=environment, tree_write=True)
 
@@ -409,8 +409,8 @@ def last_run(runtime, key, account=None):
     and in the profile's `account` when it had one."""
     if key not in runtime.last_runs:
         return
-    argv, environment = runtime.last_runs.pop(key)
-    homes = [{}] + ([{"HERMES_HOME": account["folder"]}] if account else [])
+    kind, argv, environment = runtime.last_runs.pop(key)
+    homes = [{}] + ([fake_lane.LAST_RUN_ACCOUNT[kind](account["folder"])] if account else [])
     for home in homes:
         runtime.owner.run(argv, env={**environment, **home}, check=False)
 
@@ -601,6 +601,9 @@ def main(argv=None):
                 or not next(row for row in contract if row["id"] == key)["model_flag"]):
             refuse("invalid_model_override")
         models[key] = model
+    if fake:
+        models = {**{row["id"]: fake_lane.MODELS[row["agent_cli"]] for row in contract
+                     if row["agent_cli"] in fake_lane.MODELS}, **models}
     unmeasured = {}
     if fixture_bin:
         # The stand-ins imitate Claude Code and Codex only (web/e2e/shims/live-check.h).
