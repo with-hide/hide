@@ -6865,7 +6865,7 @@ fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgmen
     ] {
         turns.extend([("user", message), ("assistant", reply)]);
         let path = later_session(&harness, &turns);
-        harness.backend.answer("릴리스 준비", "done", "");
+        harness.backend.answer("릴리스 준비와 확인", "done", "");
         observe(&mut worker, &agent(&path, "idle", seq));
         settle(&mut worker, &woken);
         assert_eq!(told(&harness), !named.is_empty(), "{message}");
