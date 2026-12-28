@@ -31,25 +31,21 @@ import rust_scan  # noqa: E402
 
 ROOT = pathlib.Path(sys.argv[2]).resolve()
 
-# The folders the seven agents keep an account in, as a path names them:
-# Claude Code's, Codex's, pi's, omp's, Grok's, agy's and Hermes's folders. A retired
-# agent's folders (`.gemini` alone, `.cursor`, OpenCode's `.config/opencode`)
-# are not an account's.
+# The checkout this script is in, whose definition files name each agent's
+# folders on every system and what its own module is named after. A retired
+# agent's folders (`.gemini` alone, `.cursor`) are not an account's.
+DEFINITIONS = pathlib.Path(sys.argv[1]).parent
+NAMES = rust_scan.agent_names(DEFINITIONS)
+# A path in Rust source has `/`, `\` in a raw string or `\\` in another.
+SEPARATOR = r"[/\\]+"
 FOLDER = re.compile(
-    r"(?:^|[/\\])(?:"
-    r"\.claude(?:$|[/\\.])"
-    r"|\.codex(?:$|[/\\])"
-    r"|\.pi(?:$|[/\\])"
-    r"|\.omp(?:$|[/\\])"
-    r"|\.grok(?:$|[/\\])"
-    r"|\.gemini[/\\](?:config|antigravity-cli)"
-    r"|\.hermes(?:$|[/\\])"
-    r"|AppData[/\\]Local[/\\]hermes(?:$|[/\\])"
-    r")"
+    rf"(?:^|{SEPARATOR})(?:"
+    + "|".join(
+        SEPARATOR.join(re.escape(part) for part in folder.split("/"))
+        for folder in sorted(rust_scan.agent_folders(DEFINITIONS))
+    )
+    + rf")(?:$|{SEPARATOR})"
 )
-
-# What an agent's own module is named after, from the definition files.
-NAMES = rust_scan.agent_names(pathlib.Path(sys.argv[1]).parent)
 
 # Files that may name an agent's folder, each with why.
 ALLOWED = {
