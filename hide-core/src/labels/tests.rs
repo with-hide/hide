@@ -6863,6 +6863,9 @@ fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgmen
             vec!["합칠까요?", "올릴까요?"],
         ),
     ] {
+        // Each message is one the operator sent from the pane.
+        let sent_at = LATER + turns.len() as u64 * 1_000 - 300;
+        harness.input.record("w1:p1", sent_at, false);
         turns.extend([("user", message), ("assistant", reply)]);
         let path = later_session(&harness, &turns);
         harness.backend.answer("릴리스 준비와 확인", "done", "");
