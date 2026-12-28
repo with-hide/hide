@@ -43,6 +43,7 @@ import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
 import { drawnItems } from "./keptTalk";
 import { firstNewItem } from "./newWords";
+import { bringsResult } from "../talkLines";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { TALK, TALK_SHARE } from "./TalkRoom";
@@ -163,21 +164,23 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const { t } = useInterfaceTranslation();
   const dim = useDimmed();
   const agents = usePhone((s) => s.bots?.agents);
-  const items = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
+  const paged = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
+  // The main conversation draws no line for the letter a thread's result came by, as the desktop's.
+  const items = useMemo(() => (lasting ? paged.filter((item) => !bringsResult(item)) : paged), [paged, lasting]);
   const desk = useMemo(() => deskItemsOf(items), [items]);
   const held = page?.page ?? null;
   const olderMore = page?.olderMore ?? held?.more ?? false;
   const first = useMemo(() => (held ? firstPostOf(held, olderMore, lasting) : null), [held, olderMore, lasting]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useConversationFoot(scroller, scrollKey, drawn, true);
-  const firstItem = items[0]?.id ?? null;
+  const firstItem = paged[0]?.id ?? null;
   // A copy goes on from the computer's own page once that is here.
   const copy = page?.copy === true;
   const earlier = useCallback(() => { if (thread !== null && firstItem !== null && !copy) readThread(thread, firstItem); }, [thread, firstItem, copy]);
   const newWords = useMemo(() => firstNewItem(items, page?.fresh, olderMore), [items, page?.fresh, olderMore]);
-  const lastItem = items.at(-1)?.id;
+  const lastItem = paged.at(-1)?.id;
   const later = useCallback(() => { if (thread !== null && lastItem !== undefined) readLater(thread, lastItem); }, [thread, lastItem]);
-  useThreadEdges(scroller, stick, items, olderMore, held?.newer, earlier, later);
+  useThreadEdges(scroller, stick, paged, olderMore, held?.newer, earlier, later);
 
   const leave = () => { scroller.current?.dispatchEvent(new Event(CONVERSATION_NAVIGATE)); };
 

@@ -972,6 +972,7 @@ impl Runtime {
                     super::Answering {
                         ask: None,
                         way: None,
+                        from_conversation: false,
                         surface: None,
                         author: handed.author,
                         intent: handed.intent,
@@ -1237,6 +1238,7 @@ impl Runtime {
                     super::Answering {
                         ask: None,
                         way: None,
+                        from_conversation: false,
                         surface: None,
                         author: handed.author,
                         intent: handed.intent,

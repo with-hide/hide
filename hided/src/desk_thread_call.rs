@@ -931,6 +931,7 @@ mod tests {
                 "bot",
                 "context",
                 "continue_with",
+                "from_conversation",
                 "intent",
                 "kept",
                 "mentions",
@@ -964,6 +965,7 @@ mod tests {
         for fields in [
             json!({"source":"conversation", "continue_with":"codex"}),
             json!({"start":"new"}),
+            json!({"thread": 2, "from_conversation": true}),
             json!({"start":{"conversation":3,"item":7}}),
             json!({"source":"hotkey","context":"notes","open":true,
                 "picked":{"app":"Notes","pid":1,"window_id":"a","title":"Note"},

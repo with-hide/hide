@@ -533,6 +533,12 @@ impl Runtime {
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
+        self.desk_result_follows(
+            thread,
+            &answering.author,
+            answering.from_conversation,
+            asked.is_some(),
+        );
         let body = self
             .desk
             .threads

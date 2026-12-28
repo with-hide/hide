@@ -375,6 +375,7 @@ impl Runtime {
             files: words.files,
             intent: Some(format!("answer:{room}:{}:{item}", words.item)),
             way: Some(DeskAnswerWay::Direct),
+            from_conversation: true,
             ..DeskThreadSend::default()
         };
         if self.desk_sent_before(&send).is_none() {
@@ -628,6 +629,7 @@ impl Runtime {
                 let answering = super::Answering {
                     ask: None,
                     way: None,
+                    from_conversation: false,
                     surface,
                     author: send.author,
                     intent: send.intent,

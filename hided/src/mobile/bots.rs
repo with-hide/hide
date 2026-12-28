@@ -199,6 +199,11 @@ struct Send {
     /// hello says `bot_talk`.
     #[serde(default)]
     to: Vec<String>,
+    /// A thread's question answered in its bot's main conversation
+    /// (`DeskThreadSend::from_conversation`); a phone sends it only to a
+    /// computer whose hello says `from_conversation`.
+    #[serde(default)]
+    from_conversation: bool,
 }
 
 /// What a phone's call asks the core: the call, or a send with the files
@@ -282,6 +287,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
                 "source": send.source, "start":send.start,"continue_with":send.continue_with,
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
                 "spoken": send.spoken, "to": send.to,
+                "from_conversation": send.from_conversation,
             }})
         }
     };

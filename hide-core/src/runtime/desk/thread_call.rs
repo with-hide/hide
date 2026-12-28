@@ -635,6 +635,7 @@ impl Runtime {
                 let answering = super::Answering {
                     ask: send.ask,
                     way: send.way,
+                    from_conversation: send.from_conversation,
                     surface,
                     author: send.author,
                     intent: send.intent,

@@ -47,7 +47,7 @@ export function bindBotThreads(send: Send, newRequestId: () => string, tap: () =
  * `post` is a new thread in the room of a computer whose bots keep no conversation.
  */
 type StartBox = { kind: "start"; bot: string; start: ThreadStart };
-export type BotBox = { kind: "talk"; bot: string } | StartBox | { kind: "post"; bot: string } | { kind: "reply"; thread: number } | { kind: "answer"; thread: number; ask: number; way: "choice" | "direct" };
+export type BotBox = { kind: "talk"; bot: string } | StartBox | { kind: "post"; bot: string } | { kind: "reply"; thread: number } | { kind: "answer"; thread: number; ask: number; way: "choice" | "direct"; /** Pressed over its bot's main box, not in the thread. */ main?: boolean };
 
 export function boxKey(box: BotBox): string {
   switch (box.kind) {
@@ -275,9 +275,10 @@ function knownCall(box: BotBox, intent: string | null): BotThreadCall {
 /** The refusals that say so. */
 const NEVER_CAME: ReadonlySet<string | undefined> = new Set(["not_known", "message_size"]);
 
-/** `sent` naming the card its box's question has, so of several standing over the box its words answer that one alone. */
-function answering(sent: BotThreadCall, quote: DeskQuote | undefined): BotThreadCall {
-  return quote?.card !== undefined && "send" in sent ? { send: { ...sent.send, ask: quote.card, way: "direct" } } : sent;
+/** `sent` naming the card its box's question has, so of several standing over the box its words answer that one alone, and, `main`, that it was answered in the bot's main conversation. */
+function answering(sent: BotThreadCall, quote: DeskQuote | undefined, main: boolean): BotThreadCall {
+  if (!("send" in sent)) return sent;
+  return { send: { ...sent.send, ...(quote?.card !== undefined ? { ask: quote.card, way: "direct" as const } : {}), ...(main ? { from_conversation: true as const } : {}) } };
 }
 
 /** Whether `text` from `box`, with `files` files, fits one message hided reads (`MAX_FRAME_BYTES`). */
@@ -524,7 +525,9 @@ function press(box: BotBox, key: string, filesBox: string, text: string, { draft
   const to = state.botTalks ? pickedBots(pressed.draft?.bots, pressed.text) : [];
   // An answer to another thread's question goes to that thread, from whichever box it was written in.
   const answers = spoken ? null : answeredThread(draft?.quote);
-  const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote);
+  // Said in the main conversation, to a computer that takes the word: an older one refuses a send field it does not know.
+  const main = state.answersFromConversation && (answers !== null || (box.kind === "answer" && box.main === true));
+  const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote, main);
   const went = call(id, send, { kind: "send", from: box, box: key, sent: pressed, unanswered: kept }, tap);
   patch(went ? { botSending: { requestId: id, box: key, sent }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return went;
@@ -630,10 +633,10 @@ export function clearStart(start: ThreadStart): void {
 /**
  * Answers the bot's question card `ask` of `thread` (B46), as the desktop's card does: true once the core took the answer,
  * false when it refused it or the send could not go, so the card can be answered again; why stays under the thread
- * (`botRefusal`, the card's box).
+ * (`botRefusal`, the card's box). `main`: over the bot's main box, which is told what comes of it.
  */
-export function answerBot(thread: number, ask: number, text: string, way: "choice" | "direct"): Promise<boolean> {
-  const box: BotBox = { kind: "answer", thread, ask, way };
+export function answerBot(thread: number, ask: number, text: string, way: "choice" | "direct", main = false): Promise<boolean> {
+  const box: BotBox = { kind: "answer", thread, ask, way, main };
   if (!sendBot(box, text)) return Promise.resolve(false);
   const id = usePhone.getState().botSending?.requestId;
   return new Promise((resolve) => {

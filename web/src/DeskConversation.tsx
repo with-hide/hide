@@ -252,11 +252,11 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
   };
 }
 
-/** `choice` of check `check` sent to the thread that asks, as its own card's choice is. */
+/** `choice` of check `check` sent to the thread that asks, as its own card's choice is, but said here, so what it leads to is told here. */
 function answerCheck(check: Check, choice: string) {
   if (check.thread === undefined || check.what.kind !== "question") throw new Error(`check ${check.id} takes no choice`);
   const { item } = check.what;
-  return callDeskThreads({ send: { thread: check.thread, text: choice, mentions: [], ...(item !== undefined ? { ask: item, way: "choice" as const } : {}) } });
+  return callDeskThreads({ send: { thread: check.thread, text: choice, mentions: [], from_conversation: true, ...(item !== undefined ? { ask: item, way: "choice" as const } : {}) } });
 }
 
 /** A draft card registered (round-3 카드): one `add` naming the card, which a second press answers with the same automation. */

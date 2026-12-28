@@ -16,6 +16,7 @@ import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import type { AskLine } from "./components/open-asks";
 import { answeredThread, questionQuote } from "./deskQuote";
+import { bringsResult } from "./talkLines";
 import { boxWords, seatBot, type MentionPlace } from "./botTalk";
 import { deviceLine, deviceStops, seatAway, waitsForAnswer, workUnheard } from "./deviceBots";
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
@@ -344,8 +345,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const items = page?.items ?? NO_ITEMS;
   // A kept page drawn before its read answered (`keptThreads.ts`): nothing on it is news, and a place asked for waits.
   const confirmed = page !== null && read.state !== "reading";
-  // A card past what the page and the snapshot carry is not drawn; its line goes with it.
-  const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
+  // A card past what the page and the snapshot carry is not drawn; its line goes with it. Nor is, in the main conversation, the letter a result came by.
+  const shown = useMemo(() => items.filter((item) => (item.kind !== "job" || cards[item.job_id] !== undefined) && !(centre && bringsResult(item))), [items, cards, centre]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
   // What ↑ calls back into the box: the operator's messages the page holds.
   const sentWords = useMemo(() => threadSent(page, items), [page, items]);

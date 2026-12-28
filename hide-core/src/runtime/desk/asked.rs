@@ -652,6 +652,7 @@ impl Runtime {
             super::Answering {
                 ask: None,
                 way: None,
+                from_conversation: false,
                 surface: None,
                 author: writer_of(said),
                 // Kept with its words, in one write.
