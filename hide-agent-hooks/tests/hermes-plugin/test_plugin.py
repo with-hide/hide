@@ -27,6 +27,11 @@ GATEWAY = {"HIDE_PANE_ID": "w1:pFIRST", "HIDE_CAP_REF": "/first.json", "HIDE_INS
 PATIENCE = 60
 
 
+def read(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
 class Context:
     """What Hermes hands `register`."""
 
@@ -52,9 +57,9 @@ class Context:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        for name in ("answers.json", "deaf"):
+        for name in ("answers.json", "deaf", "let-go"):
             if os.path.exists(os.path.join(FOLDER, name)):
-                os.remove(os.path.join(FOLDER, name))
+                self.when_free(lambda name=name: os.remove(os.path.join(FOLDER, name)))
         shutil.rmtree(CALLS, ignore_errors=True)
         self.policy()
         self.answer({})
@@ -108,16 +113,21 @@ class Case(unittest.TestCase):
         kept.setdefault("usage", said({"counted": True}))
         with open(os.path.join(FOLDER, "answers.new"), "w", encoding="utf-8") as file:
             json.dump(kept, file)
-        self.wait("the end of a helper's reading", self.swap_answers)
+        self.when_free(lambda: os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json")))
 
-    @staticmethod
-    def swap_answers():
-        """Windows replaces no file while a helper of an earlier report still reads it."""
-        try:
-            os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))
-        except PermissionError:
-            return False
-        return True
+    def when_free(self, use):
+        """What `use` gives of a file a helper may be reading or naming just then, for which Windows refuses it."""
+        given = []
+
+        def used():
+            try:
+                given.append(use())
+            except PermissionError:
+                return False
+            return True
+
+        self.wait("the file a helper had", used)
+        return given[0]
 
     def policy(self, **rules):
         """The guardrails policy the core writes, with `rules` on one project; none on, as at its start."""
@@ -134,8 +144,7 @@ class Case(unittest.TestCase):
         calls = []
         for name in sorted(os.listdir(CALLS)) if os.path.isdir(CALLS) else []:
             if name.endswith(".json"):
-                with open(os.path.join(CALLS, name), encoding="utf-8") as file:
-                    calls.append(json.load(file))
+                calls.append(self.when_free(lambda name=name: read(os.path.join(CALLS, name))))
         return [call for call in calls if operation in (None, call["operation"])]
 
     def wait(self, what, ready):
@@ -888,6 +897,8 @@ class Failing(Case):
                 self.goes_on(what)
 
     def test_a_helper_that_hangs_is_given_up_on_in_its_limit(self):
+        # Windows ends the stand-in's `.cmd` and not the Python under it, which would hold its output to the end.
+        self.addCleanup(lambda: open(os.path.join(FOLDER, "let-go"), "w", encoding="utf-8").close())
         self.answer(dict.fromkeys(("session", "start", "prompt", "tool", "letters", "turn"), {"said": "{}", "hold": 25}))
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, 0.3)
