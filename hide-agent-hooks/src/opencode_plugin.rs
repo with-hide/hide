@@ -87,7 +87,7 @@ mod tests {
         for (half, pinned) in [
             (
                 SERVER,
-                "a916d84683d68bca911b4774e14e1c35ffa4152b789fa70dc1e5d2f0419e8b1f",
+                "61aafa01a354479fb91542974a7b5ed5d06b7d6c920bc2ea4f40857f67f60393",
             ),
             (
                 TERMINAL,

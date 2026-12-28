@@ -207,14 +207,11 @@ export class Reports {
     this.waiting.set(operation, { input, how });
     // Something newer does not sit out the wait of what failed before it.
     this.wake();
-    if (this.sending) return;
-    this.sending = true;
-    void this.send().finally(() => {
-      this.sending = false;
-    });
+    if (!this.sending) void this.send();
   }
 
   async send() {
+    this.sending = true;
     let failed = 0;
     while (this.waiting.size > 0 && !this.asker.closed) {
       const [operation, report] = this.waiting.entries().next().value;
@@ -235,6 +232,8 @@ export class Reports {
       if (!this.waiting.has(operation)) this.waiting = new Map([[operation, report], ...this.waiting]);
       await withBudget(new Promise((resolve) => (this.wake = resolve)), wait);
     }
+    // In the same step as the last look at what waits, so nothing told after it is left lying.
+    this.sending = false;
   }
 }
 
