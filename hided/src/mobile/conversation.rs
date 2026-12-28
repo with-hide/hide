@@ -356,6 +356,8 @@ impl Reader {
             read,
             ..self.request.clone()
         };
+        #[cfg(test)]
+        tests::READS.set(tests::READS.get() + 1);
         read_pane_thread(&self.accounts, &request).map_err(refused)
     }
 }
@@ -971,7 +973,7 @@ impl Transcript {
             }
             Err(error) => return Err(error),
         };
-        if probe.updates.is_empty() && !probe.more {
+        if (probe.updates.is_empty() && !probe.more) || self.still_open(&probe) == Some(true) {
             self.end = probe.end;
             return Ok(Tail::Entries(Page::default()));
         }
@@ -1061,6 +1063,25 @@ impl Transcript {
         Ok(Tail::Reset)
     }
 
+    /// Whether `probe`, read from the end of what the phone holds, is the one
+    /// message its agent still writes into (an agent that keeps its session as
+    /// rows of a database: such a message is read at every look, and the end
+    /// stays before it), and if so whether the phone holds it as it is now.
+    fn still_open(&self, probe: &hide_session::thread::ThreadPage) -> Option<bool> {
+        if probe.more || probe.updates.is_empty() || probe.end != self.end {
+            return None;
+        }
+        let sent = &self.live.sent;
+        Some(
+            !sent.is_empty()
+                && sent
+                    .iter()
+                    .rev()
+                    .zip(updates_of(probe).iter().rev())
+                    .all(|(entry, update)| entry.update == *update),
+        )
+    }
+
     /// What an older phone holds read on from where it ends.
     fn poll_on(&mut self) -> Result<Tail, ReadError> {
         let mut updates = Vec::new();
@@ -1075,6 +1096,18 @@ impl Transcript {
                 }
                 Err(error) => return Err(error),
             };
+            // An older phone cannot be told to drop what it was sent, so a
+            // message that changed while its agent writes it is read anew
+            // with the newest page.
+            if updates.is_empty()
+                && let Some(held) = self.still_open(&page)
+            {
+                return Ok(if held {
+                    Tail::Entries(Page::default())
+                } else {
+                    Tail::Reset
+                });
+            }
             let read = updates_of(&page);
             let found = hide_core::thread_page_parts(&read, &parts);
             parts.extend(found);
@@ -2005,7 +2038,13 @@ pub fn messages(entries: &[Entry]) -> Vec<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::path::PathBuf;
+
+    thread_local! {
+        /// How often this test's reader read the record.
+        pub(super) static READS: Cell<usize> = const { Cell::new(0) };
+    }
 
     const ID: &str = "b92ea92e-9a98-4f83-b0cd-566cf1cdc37a";
     /// The thread sample's checkout, replaced by the real folder.
@@ -2238,6 +2277,66 @@ mod tests {
 
         fn assistant(&self, text: &str, second: u32) -> String {
             self.record("assistant", json!([{"type": "text", "text": text}]), second)
+        }
+    }
+
+    /// An answer its agent still writes into is read at every look. One that
+    /// stands as the phone has it, a question that waits, brings nothing and
+    /// not the whole page again; one that changed brings the change, or the
+    /// newest page to a phone that cannot drop what it holds.
+    #[test]
+    fn a_message_still_being_written_is_sent_again_only_when_it_changed() {
+        const ASKING: &str = "ses_d4578a6f1ffep5LanZrQFv10Ip";
+        for form in [Form::ThreadTurnEnds, Form::Messages] {
+            let session = Session::new(&[]);
+            let database = hide_agent_adapter::SessionFormat::OpenCode
+                .adapter()
+                .place_in(&session.home, hide_agent_adapter::AccountPath::Sessions);
+            std::fs::create_dir_all(database.parent().unwrap()).unwrap();
+            let sql = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../hide-session/tests/fixtures/adapters/opencode-2.6.7/asking.sql"),
+            )
+            .unwrap();
+            let server = rusqlite::Connection::open(&database).unwrap();
+            let cwd = hide_platform::path::to_wire(&session.cwd).unwrap();
+            server.execute_batch(&sql.replace(CHECKOUT, &cwd)).unwrap();
+            let session = Session {
+                agent: Agent::OpenCode,
+                id: Some(ASKING.to_owned()),
+                ..session
+            };
+            let (mut open, page) = session.open(form);
+            let asked = |entry: &Entry| entry.update["toolCallId"] == "call_04070";
+            assert!(page.entries.iter().any(asked), "the open question");
+            for _ in 0..3 {
+                READS.set(0);
+                assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
+                assert_eq!(READS.get(), 1);
+            }
+            server
+                .execute_batch(
+                    "UPDATE session_part SET data = \
+                     json_set(data, '$.state.input.questions[0].question', '무슨 색?')",
+                )
+                .unwrap();
+            let changed = open.poll().unwrap();
+            if form == Form::Messages {
+                assert_eq!(changed, Tail::Reset);
+                continue;
+            }
+            let Tail::Entries(sent) = changed else {
+                panic!("read anew")
+            };
+            assert!(sent.drop_from.is_some());
+            assert!(
+                json!(sent.entries[0].update)
+                    .to_string()
+                    .contains("무슨 색?")
+            );
+            READS.set(0);
+            assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
+            assert_eq!(READS.get(), 1);
         }
     }
 
