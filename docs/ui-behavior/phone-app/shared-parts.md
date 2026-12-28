@@ -39,7 +39,8 @@ A page's head (`PageHead`) is two lines beside the back button, the title over o
 On a page that scrolls as one, a mission's, it is `large`: a low bar with back and the action that stays, blurred over a line once something passes under it, and under it the title in large with its line, which go up with the page; the bar then says the title small, with a turn mark that goes back up while the page asks something there.
 
 A reply field (`Composer`) lights its send in lime while there is something to send, and a press on send, ■, 🎤 or anything else in its frame leaves the cursor in the words and the phone's keyboard up.
-It grows to four lines and then scrolls by whole lines, its buttons staying beside the last one.
+Its words run the whole width of the frame, at the size a conversation reads, and grow to six lines, or to a quarter of what the keyboard leaves of the screen where that is less, before they scroll by whole lines; its controls stand in one row under them: `+`, a bot's agent chip, whose effort leaves where the row has no room for it beside the model's whole name, then 🎤, ■ and send at the right (operator 2026-12-28).
+While it listens, the words heard and their bar take that same shape.
 
 With the phone's reduced-motion setting none of this moves: a press lights and goes out, a sheet and a screen open and close, and a head changes at once; what a finger holds still follows it.
 

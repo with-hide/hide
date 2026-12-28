@@ -26,7 +26,8 @@ export function Chosen() {
 }
 
 /**
- * The agent, its model and its effort as one chip: the logo, the model's words, cut first where room is short, and `· effort` kept whole.
+ * The agent, its model and its effort as one chip: the logo, the model's words and `· effort`, which leaves where both do not fit, so the
+ * model is read whole before anything (a phone's box with ■ beside it).
  * `label` is its name read aloud, and `sheet` says a press opens a sheet of its own rather than the page of the sheet it stands in.
  * With no `onOpen` it only says them, with no chevron, where nothing can be changed here.
  */
@@ -34,8 +35,10 @@ export function AgentChip({ kind, profile, model, effort, label, sheet = false, 
   const face = (
     <>
       {kind ? <AgentMark kind={kind} profile={profile} className="size-(--size-icon)" /> : null}
-      <span className="min-w-0 truncate">{model}</span>
-      {effort ? <span className="shrink-0 text-muted-foreground">{`· ${effort}`}</span> : null}
+      <span className="flex h-[1.5em] min-w-0 flex-wrap gap-x-xs overflow-hidden leading-normal">
+        <span className="max-w-full truncate">{model}</span>
+        {effort ? <span className="text-muted-foreground">{`· ${effort}`}</span> : null}
+      </span>
     </>
   );
   if (!onOpen) return <span role="note" aria-label={label} className={cn(CHIP, "inline-flex items-center bg-secondary")} {...data}>{face}</span>;
