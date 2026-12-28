@@ -147,7 +147,9 @@ pub enum Region {
     /// anything above the composer: with either, no composer is there to type
     /// into, though its empty prompt is still drawn. Those borders begin with
     /// one of `covers`; a box a command printed last ends so too, and the
-    /// composer then reads the same until something else is printed.
+    /// composer then reads the same until something else is printed. The box
+    /// of a resumed conversation's earlier turns, which it prints last, has a
+    /// dim border, which none of its panels has, and covers nothing.
     AboveStatus {
         status: &'static str,
         covers: &'static [char],
@@ -664,7 +666,12 @@ impl Composer {
                     .filter(|&row| !lines[row..end].iter().any(rule))
                     .ok_or(Miss::NoRegion)?;
                 let above = lines[..top - 1].iter().rev().find(|line| shows(line));
-                if above.is_some_and(|line| covers.iter().any(|&cover| starts_with(line, cover))) {
+                let covering = |line: &Cells| {
+                    line.iter()
+                        .find(|(c, _)| !c.is_whitespace())
+                        .is_some_and(|(c, pen)| covers.contains(c) && !pen.dim)
+                };
+                if above.is_some_and(covering) {
                     return Err(Miss::OpenAbove);
                 }
                 Ok((lines[top..end].to_vec(), lines.len()))
