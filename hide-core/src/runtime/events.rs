@@ -2025,6 +2025,8 @@ pub(super) enum Event {
     SessionThreadClose,
     SessionThreadInput(super::session_thread::ThreadInputPayload),
     SessionThreadSwitch(super::session_thread::ThreadSwitchPayload),
+    /// `session_asks_answer`: `보내기` on the sheet of a pane that asks.
+    SessionAsksAnswer(super::asks_answer::AsksAnswerPayload),
     SessionWorkSearch(super::links::RecordSearchPayload),
     SessionMissedStatus(super::links::MissedStatusPayload),
     BacklogAdd(super::backlog::BacklogAddPayload),
@@ -2123,6 +2125,9 @@ pub(super) enum Event {
     /// `turn_answer_read`: the operator opened the whole answer on a turn
     /// card.
     TurnAnswerRead(super::turn_answer::TurnAnswerReadPayload),
+    /// `ask_context_read`: the operator opened a question a session put to
+    /// them, to read why it was asked.
+    AskContextRead(super::turn_answer::AskContextReadPayload),
     /// `mission_shown`: the mission the page's mission screen shows in its
     /// detail, or none (PRD mission-screen D-16).
     MissionShown(super::mission_events::MissionShownPayload),
@@ -2403,6 +2408,9 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 SessionThreadSwitch
             )
         }
+        "session_asks_answer" => {
+            decode!(super::asks_answer::AsksAnswerPayload, SessionAsksAnswer)
+        }
         // Made by hided from a screen's `thread_input`; hided refuses a
         // client that sends it.
         "session_thread_input" => {
@@ -2569,6 +2577,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_brief_read" => decode!(super::mission_brief::BriefReadPayload, MissionBriefRead),
         "turn_answer_read" => decode!(super::turn_answer::TurnAnswerReadPayload, TurnAnswerRead),
+        "ask_context_read" => decode!(super::turn_answer::AskContextReadPayload, AskContextRead),
         "mission_shown" => decode!(super::mission_events::MissionShownPayload, MissionShown),
         "mission_reopen" => decode!(MissionEndPayload, MissionReopen),
         "mission_handover" => decode!(MissionHandoverPayload, MissionHandover),
@@ -2789,6 +2798,7 @@ impl Runtime {
             Event::SessionThreadClose => self.close_session_thread(),
             Event::SessionThreadInput(payload) => self.send_session_thread_input(payload),
             Event::SessionThreadSwitch(payload) => self.switch_session_thread(payload),
+            Event::SessionAsksAnswer(payload) => self.answer_session_asks(payload),
             Event::SessionWorkSearch(payload) => self.search_work_sessions(payload),
             Event::SessionMissedStatus(payload) => self.set_missed_status(payload),
             Event::BacklogAdd(payload) => self.add_backlog(payload),
@@ -4826,6 +4836,7 @@ impl Runtime {
             Event::MissionAttention(payload) => self.mission_attention_event(payload),
             Event::MissionBriefRead(payload) => self.mission_brief_read(payload),
             Event::TurnAnswerRead(payload) => self.turn_answer_read(payload),
+            Event::AskContextRead(payload) => self.ask_context_read(payload),
             Event::MissionShown(payload) => self.mission_shown(payload),
             Event::MissionReopen(payload) => self.mission_reopen_event(&payload.mission),
             Event::MissionHandover(payload) => {

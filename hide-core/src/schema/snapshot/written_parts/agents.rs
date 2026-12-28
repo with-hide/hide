@@ -29,7 +29,7 @@ use crate::model::{
     AgentStatusCode, AgentTurnSnapshot, AgentWait, AskSubject, BotOwner, DeclaredHumanTurn,
     Derived, HideAiSnapshot, HomeTurn, HumanTurnLead, OpenAskSnapshot, OpenAsksSnapshot,
     PullRequestBadge, PullRequestChecks, ReadPhase, ReviewDecision, SidebarAgentSnapshot,
-    ThreadCapability, TurnAsk, TurnEnd, TurnPhase, TurnWait, WorkLeft,
+    ThreadCapability, TurnAsk, TurnEnd, TurnPhase, TurnWait, WaitingAnswersSnapshot, WorkLeft,
 };
 use crate::request_view::{
     AgentPullRequestSnapshot, AgentRequestSnapshot, RequestLineSnapshot, RequestSender,
@@ -273,6 +273,11 @@ fn open_asks_snapshot() -> OpenAsksSnapshot {
     OpenAsksSnapshot {
         session: session_identity(),
         items: vec![open_ask_snapshot()],
+        waiting: vec![WaitingAnswersSnapshot {
+            line: 1,
+            text: text("text"),
+            paused: true,
+        }],
     }
 }
 
@@ -545,6 +550,7 @@ fn turn_answer_read_snapshot() -> TurnAnswerReadSnapshot {
     TurnAnswerReadSnapshot {
         pane_id: Some(text("pane_id")),
         offset: Some(1),
+        ask: Some(text("ask")),
         phase: Some(ReadPhase::Reading),
         text: Some(text("text")),
     }

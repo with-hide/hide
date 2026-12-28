@@ -4253,6 +4253,7 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
         changed.witness = hide_session::label_transcript::WorkTurn {
             request: "another turn".into(),
             assistant: original.assistant,
+            messages: Vec::new(),
         }
         .witness();
         assert_eq!(

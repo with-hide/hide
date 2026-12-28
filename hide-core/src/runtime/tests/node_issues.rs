@@ -609,10 +609,12 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
     let a_turn = hide_session::label_transcript::WorkTurn {
         request: "Private original request on A".into(),
         assistant: "Private original answer on A".into(),
+        messages: Vec::new(),
     };
     let b_turn = hide_session::label_transcript::WorkTurn {
         request: "Private original request on B".into(),
         assistant: "Private original answer on B".into(),
+        messages: Vec::new(),
     };
     let readers = serde_json::from_value::<hide_node_link::sessions::ReaderFeatures>(
         serde_json::json!([{"provider": "codex", "features": ["labels"]}]),
@@ -3377,4 +3379,80 @@ fn a_windowless_device_spawn_is_answered_by_the_remote_coordinator() {
         spawn(&mut shared.lock().unwrap()),
         FolderRead::Id("R_3".into())
     );
+}
+
+/// Row 8 of the sheet's checks: why a question was asked is read by the turn
+/// the session's record keeps for it, so one the row no longer remembers the
+/// turn of is read; one the record does not hold leaves no words and says it
+/// failed.
+#[test]
+fn why_an_old_question_was_asked_is_read_by_the_turn_its_record_keeps() {
+    let repo = repo(None, "feature");
+    let turn = hide_session::label_transcript::WorkTurn {
+        request: "Private original request".into(),
+        assistant: "I read both documents.\nToss takes a day. Which one first?".into(),
+        messages: vec![0, 23],
+    };
+    let readers = serde_json::from_value::<hide_node_link::sessions::ReaderFeatures>(
+        serde_json::json!([{"provider": "codex", "features": ["labels"]}]),
+    )
+    .unwrap();
+    let origin = |expected_session| {
+        Arc::new(OriginNode {
+            inner: FakeDevice::new(),
+            turn: turn.clone(),
+            readers: readers.clone(),
+            expected_session,
+        })
+    };
+    let shared = node_runtime(
+        &repo,
+        origin("none"),
+        origin("asks"),
+        crate::local_issues::LocalIssueStore::default(),
+    );
+    let session = crate::links::ledger::SessionIdentity {
+        device_id: crate::node::TEST_NODE.into(),
+        agent: "codex".into(),
+        session_id: "asks".into(),
+    };
+    let asked = {
+        let mut runtime = shared.lock().unwrap();
+        let id = super::backlog::seed_missed_turn(
+            &runtime,
+            &session,
+            &repo.root,
+            &turn.request,
+            "Which one first?",
+            Some(turn.witness()),
+        );
+        let mut row = super::open_asks::row("idle");
+        row.open_asks = Some(crate::model::OpenAsksSnapshot {
+            session: session.clone(),
+            items: Vec::new(),
+            waiting: Vec::new(),
+        });
+        runtime.snapshot.navigator.agents = vec![row];
+        id
+    };
+    let _worker = super::super::links::spawn_worker(&shared, ChangeNotifier::noop()).unwrap();
+    let read = |id: &str| {
+        shared.lock().unwrap().ask_context_read(
+            serde_json::from_value(serde_json::json!({"pane_id": "lead", "id": id})).unwrap(),
+        );
+        wait(&shared, "the question's answer", |runtime| {
+            runtime.snapshot.turn_answer.phase != Some(ReadPhase::Reading)
+        });
+        let shown = shared.lock().unwrap().snapshot.turn_answer.clone();
+        assert_eq!(shown.ask.as_deref(), Some(id));
+        (shown.phase, shown.text)
+    };
+    assert_eq!(
+        read(&asked),
+        (
+            Some(ReadPhase::Ready),
+            Some("Toss takes a day. Which one first?".to_owned())
+        )
+    );
+    assert_eq!(read("unknown"), (Some(ReadPhase::Failed), None));
 }

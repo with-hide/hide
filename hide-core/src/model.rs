@@ -2506,6 +2506,22 @@ impl AskSubject {
 pub struct OpenAsksSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub items: Vec<OpenAskSnapshot>,
+    /// The operator's answers to them that wait for the agent's rest, first
+    /// to go first; absent while none does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingAnswersSnapshot>,
+}
+
+/// Answers to a session's questions in the pane's waiting line, one message
+/// that names each question it answers (`crate::session_answer`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WaitingAnswers"))]
+pub struct WaitingAnswersSnapshot {
+    /// The line's id, which `input_queue_remove` names.
+    pub line: u64,
+    pub text: String,
+    /// The line stopped and goes only once the operator sends it on.
+    pub paused: bool,
 }
 
 /// What every id of a question a session put to the operator starts with

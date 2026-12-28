@@ -25907,6 +25907,13 @@
           "items": {
             "$ref": "#/$defs/OpenAsk"
           }
+        },
+        "waiting": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WaitingAnswers"
+          },
+          "description": "The operator's answers to them that wait for the agent's rest, first\nto go first; absent while none does."
         }
       },
       "required": [
@@ -40589,7 +40596,11 @@
           ],
           "format": "uint64",
           "minimum": 0,
-          "description": "The offset of the request whose turn it answers."
+          "description": "The offset of the request whose turn it answers, for a turn card."
+        },
+        "ask": {
+          "type": "string",
+          "description": "The question it asks, by its id on the row, for a pane's sheet."
         },
         "phase": {
           "anyOf": [
@@ -40615,7 +40626,7 @@
         "phase",
         "text"
       ],
-      "description": "The answer the operator opened, for one card at a time."
+      "description": "The answer the operator opened, for one card or one question at a time."
     },
     "TurnAsk": {
       "oneOf": [
@@ -42282,6 +42293,30 @@
         "first",
         "second"
       ]
+    },
+    "WaitingAnswers": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The line's id, which `input_queue_remove` names."
+        },
+        "text": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean",
+          "description": "The line stopped and goes only once the operator sends it on."
+        }
+      },
+      "required": [
+        "line",
+        "text",
+        "paused"
+      ],
+      "description": "Answers to a session's questions in the pane's waiting line, one message\nthat names each question it answers (`crate::session_answer`)."
     },
     "WindowKind": {
       "type": "string",

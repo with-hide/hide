@@ -10,12 +10,18 @@
 //! that one turn (`Call::SessionWorkTurn`), checked against the witness the
 //! turn's judged end kept, on a worker thread off the lock. One read runs at a
 //! time and only the newest asked waits behind it.
+//!
+//! The sheet of a pane that asks reads its open question's answer the same
+//! way (`ask_context_read`): the session's record keeps the turn each question
+//! was asked in, so one asked many turns ago is read too, and the message
+//! that holds the question's sentence is why it was asked.
 
 #[cfg(test)]
 use schemars::JsonSchema;
 use std::sync::Arc;
 
 use hide_node_link::protocol::Call;
+use hide_session::label_transcript::WorkTurn;
 use serde::{Deserialize, Serialize};
 
 use super::Runtime;
@@ -27,13 +33,16 @@ use crate::node_access::NodeLink;
 /// How long the session's node is given to answer.
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The answer the operator opened, for one card at a time.
+/// The answer the operator opened, for one card or one question at a time.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "TurnAnswerRead"))]
 pub struct TurnAnswerReadSnapshot {
     pub pane_id: Option<String>,
-    /// The offset of the request whose turn it answers.
+    /// The offset of the request whose turn it answers, for a turn card.
     pub offset: Option<u64>,
+    /// The question it asks, by its id on the row, for a pane's sheet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
     /// Absent while nothing was asked.
     pub phase: Option<ReadPhase>,
     pub text: Option<String>,
@@ -46,13 +55,31 @@ pub(super) struct TurnAnswerReadPayload {
     pub offset: u64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AskContextReadPayload {
+    pub pane_id: String,
+    /// The question's id, as the row's `open_asks` lists it.
+    pub id: String,
+}
+
 /// What one read needs, taken under the lock.
 struct Asked {
     pane_id: String,
-    offset: u64,
     session: SessionIdentity,
-    witness: String,
-    reply_bytes: u64,
+    message: Message,
+}
+
+/// Which message of which turn a read answers.
+enum Message {
+    /// The last one of the turn at `offset`, `reply_bytes` long.
+    Last {
+        offset: u64,
+        witness: String,
+        reply_bytes: u64,
+    },
+    /// The one the record's question `id` was asked in.
+    Asking { id: String },
 }
 
 #[derive(Default)]
@@ -73,18 +100,64 @@ impl Runtime {
             return false;
         }
         let asked = self.asked_answer(&payload);
+        self.read_shown_answer(
+            TurnAnswerReadSnapshot {
+                pane_id: Some(payload.pane_id),
+                offset: Some(payload.offset),
+                ..Default::default()
+            },
+            asked,
+        )
+    }
+
+    /// `ask_context_read`: the sheet opened a question, to say why it was
+    /// asked.
+    pub(super) fn ask_context_read(&mut self, payload: AskContextReadPayload) -> bool {
+        let shown = &self.snapshot.turn_answer;
+        if shown.pane_id.as_deref() == Some(payload.pane_id.as_str())
+            && shown.ask.as_deref() == Some(payload.id.as_str())
+            && shown.phase != Some(ReadPhase::Failed)
+        {
+            return false;
+        }
+        let asked = self
+            .agent_row(&payload.pane_id)
+            .ok_or("ask_context_row_gone")
+            .and_then(|row| row.open_asks.as_ref().ok_or("ask_context_settled"))
+            .map(|asks| Asked {
+                pane_id: payload.pane_id.clone(),
+                session: asks.session.clone(),
+                message: Message::Asking {
+                    id: payload.id.clone(),
+                },
+            });
+        self.read_shown_answer(
+            TurnAnswerReadSnapshot {
+                pane_id: Some(payload.pane_id),
+                ask: Some(payload.id),
+                ..Default::default()
+            },
+            asked,
+        )
+    }
+
+    /// Shows `shown` as being read and reads what it `asked`.
+    fn read_shown_answer(
+        &mut self,
+        shown: TurnAnswerReadSnapshot,
+        asked: Result<Asked, &'static str>,
+    ) -> bool {
         self.turn_answer_work.generation = self.turn_answer_work.generation.wrapping_add(1);
         let generation = self.turn_answer_work.generation;
+        let pane_id = shown.pane_id.clone().unwrap_or_default();
         self.snapshot.turn_answer = TurnAnswerReadSnapshot {
-            pane_id: Some(payload.pane_id.clone()),
-            offset: Some(payload.offset),
             phase: Some(ReadPhase::Reading),
-            text: None,
+            ..shown
         };
         let asked = match asked {
             Ok(asked) => asked,
             Err(code) => {
-                self.fail_turn_answer(&payload.pane_id, code);
+                self.fail_turn_answer(&pane_id, code);
                 return true;
             }
         };
@@ -136,10 +209,12 @@ impl Runtime {
         };
         Ok(Asked {
             pane_id: payload.pane_id.clone(),
-            offset: payload.offset,
             session,
-            witness,
-            reply_bytes: reply.bytes,
+            message: Message::Last {
+                offset: payload.offset,
+                witness,
+                reply_bytes: reply.bytes,
+            },
         })
     }
 
@@ -239,9 +314,7 @@ impl Runtime {
     }
 }
 
-/// Reads the turn on the session's node and keeps its last message: the
-/// turn's text is its messages joined by line breaks, so the last
-/// `reply_bytes` of it are the message the card's head was taken from.
+/// Reads the turn on the session's node and keeps the one message asked for.
 fn read_answer(
     client: &LinkClient,
     node: Arc<dyn NodeLink>,
@@ -254,7 +327,33 @@ fn read_answer(
     let cwd = record.cwd.clone().ok_or("turn_answer_record_unplaced")?;
     let agent =
         hide_session::Agent::from_kind(&asked.session.agent).ok_or("turn_answer_unreadable")?;
-    let turn = crate::node_access::call_as::<hide_session::label_transcript::WorkTurn>(
+    let missed = match &asked.message {
+        Message::Last { .. } => None,
+        Message::Asking { id } => Some(
+            record
+                .missed
+                .iter()
+                .find(|missed| missed.id == *id)
+                .ok_or("ask_context_unrecorded")?,
+        ),
+    };
+    let (offset, witness) = match (&asked.message, missed) {
+        (
+            Message::Last {
+                offset, witness, ..
+            },
+            _,
+        ) => (*offset, witness.clone()),
+        (Message::Asking { .. }, missed) => {
+            let missed = missed.ok_or("ask_context_unrecorded")?;
+            let witness = missed.turn_witness.clone();
+            (
+                missed.turn_offset,
+                witness.ok_or("ask_context_unwitnessed")?,
+            )
+        }
+    };
+    let turn = crate::node_access::call_as::<WorkTurn>(
         node.as_ref(),
         Call::SessionWorkTurn {
             request: hide_session::label_transcript::WorkTurnRequest {
@@ -262,14 +361,37 @@ fn read_answer(
                 session_id: asked.session.session_id.clone(),
                 path: record.path.clone(),
                 cwd,
-                offset: asked.offset,
-                witness: asked.witness.clone(),
+                offset,
+                witness,
             },
         },
         READ_TIMEOUT,
     )
     .map_err(|error| error.to_string())?;
-    Ok(last_message(&turn.assistant, asked.reply_bytes).to_owned())
+    Ok(match &asked.message {
+        // The turn's text is its messages joined by line breaks, so its last
+        // `reply_bytes` are the message the card's head was taken from.
+        Message::Last { reply_bytes, .. } => last_message(&turn.assistant, *reply_bytes),
+        Message::Asking { .. } => {
+            let quote = missed.and_then(|missed| missed.quote.as_deref());
+            asking_message(&turn, quote).ok_or("ask_context_empty")?
+        }
+    }
+    .to_owned())
+}
+
+/// The newest of the turn's messages that holds the question's sentence, read
+/// as Hide AI's quote check reads it, or the turn's last one for a question
+/// kept without its sentence.
+fn asking_message<'a>(turn: &'a WorkTurn, quote: Option<&str>) -> Option<&'a str> {
+    let quote = quote.map(crate::labels::quote_form);
+    let said = || turn.said().filter(|said| !said.trim().is_empty());
+    quote
+        .filter(|quote| !quote.is_empty())
+        .and_then(|quote| {
+            said().rfind(|said| crate::labels::quote_form(said).contains(quote.as_str()))
+        })
+        .or_else(|| said().next_back())
 }
 
 /// The last `bytes` of `text` with its trailing line breaks left out, or the
@@ -285,7 +407,33 @@ fn last_message(text: &str, bytes: u64) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::last_message;
+    use super::{asking_message, last_message};
+    use hide_session::label_transcript::WorkTurn;
+
+    /// The message a question was asked in, not the notes the agent wrote on
+    /// the way to it or after it; a node that does not say where each message
+    /// begins gives the whole turn.
+    #[test]
+    fn why_a_question_was_asked_is_the_message_that_holds_its_sentence() {
+        let (note, asking, after) = (
+            "문서를 읽어 볼게요.",
+            "토스가 하루 빨라요.\n\n**어느 쪽을** 먼저 할까요?",
+            "목록은 다 됐어요.",
+        );
+        let assistant = [note, asking, after].join("\n");
+        let mut turn = WorkTurn {
+            request: "결제를 붙여줘".into(),
+            messages: vec![0, note.len() + 1, note.len() + asking.len() + 2],
+            assistant: assistant.clone(),
+        };
+        let quote = Some("어느 쪽을 먼저 할까요?");
+        assert_eq!(asking_message(&turn, quote), Some(asking));
+        assert_eq!(asking_message(&turn, None), Some(after));
+        turn.messages.clear();
+        assert_eq!(asking_message(&turn, quote), Some(assistant.as_str()));
+        turn.assistant.clear();
+        assert_eq!(asking_message(&turn, quote), None);
+    }
 
     #[test]
     fn the_last_message_is_cut_from_the_turns_text_by_its_length() {

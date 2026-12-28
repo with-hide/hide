@@ -1174,6 +1174,8 @@ impl Runtime {
                 })
                 .filter(|ask| {
                     open_ask_stands(agent, &ask.subject, ask.since)
+                        && !matches!(&ask.subject, AskSubject::OpenAsk { line, .. }
+                            if self.asks_answer.settles(&agent.pane_id, session.as_ref(), line, ask.since))
                         && !(matches!(ask.subject, AskSubject::OpenAsk { .. })
                             && self.row_in_background(device, agent))
                 })
@@ -1195,6 +1197,7 @@ impl Runtime {
                 (!items.is_empty()).then(|| OpenAsksSnapshot {
                     session: session.clone(),
                     items,
+                    waiting: self.waiting_answers(&agent.pane_id),
                 })
             });
             // A working row, or one its own demand leads, carries its

@@ -751,6 +751,7 @@ fn only_a_question_of_the_turn_that_took_the_words_holds_the_rest() {
                     quote: None,
                     operator_only: None,
                 }],
+                waiting: Vec::new(),
             });
         });
         team.tick(0);

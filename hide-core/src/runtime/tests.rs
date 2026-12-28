@@ -40,6 +40,7 @@ mod agents_settings_remote;
 #[path = "tests/appearance.rs"]
 mod appearance;
 #[path = "tests/automations.rs"]
+mod asks_answer;
 mod automations;
 #[path = "tests/awaited_letters.rs"]
 mod awaited_letters;

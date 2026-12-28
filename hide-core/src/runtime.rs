@@ -24,6 +24,7 @@ pub(crate) mod agent_show;
 mod agent_sleep;
 mod agents;
 mod appearance;
+mod asks_answer;
 mod attachments;
 mod backlog;
 mod base_push;
@@ -35,6 +36,7 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
+pub(crate) use asks_answer::AsksAnswerPayload;
 pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
@@ -1878,7 +1880,10 @@ pub struct Runtime {
     archive_detail_load_generation: u64,
     /// What the link worker was last handed, and its panel reads.
     links_work: links::LinksWork,
-    /// The turn card's whole-answer read (`turn_answer.rs`).
+    /// The answers sent from a pane's own sheet (`asks_answer.rs`).
+    asks_answer: asks_answer::AsksAnswerWork,
+    /// The read of one whole answer, a turn card's or the one a question was
+    /// asked in (`turn_answer.rs`).
     turn_answer_work: turn_answer::TurnAnswerWork,
     /// The one session thread a screen has open (`runtime/session_thread.rs`).
     session_thread: session_thread::ThreadWork,
@@ -2884,6 +2889,7 @@ impl Runtime {
             memory_sessions_load_generation: 0,
             archive_detail_load_generation: 0,
             links_work: links::LinksWork::default(),
+            asks_answer: Default::default(),
             turn_answer_work: Default::default(),
             session_thread: session_thread::ThreadWork::default(),
             thread_cards: desk::thread_cards::ThreadCards::default(),

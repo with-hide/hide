@@ -4679,6 +4679,7 @@ export interface SnapshotTypes {
   ViewRect?: ViewRect;
   ViewReopen?: ViewReopen;
   ViewSplitSnapshot?: ViewSplitSnapshot;
+  WaitingAnswers?: WaitingAnswers;
   WindowKind?: WindowKind;
   WorkAuthor?: WorkAuthor;
   WorkFlow?: WorkFlow;
@@ -6252,6 +6253,11 @@ export interface UserTurnContent {
 export interface OpenAsks {
   session: WorkSession;
   items: OpenAsk[];
+  /**
+   * The operator's answers to them that wait for the agent's rest, first
+   * to go first; absent while none does.
+   */
+  waiting?: WaitingAnswers[];
 }
 export interface WorkSession {
   device_id: string;
@@ -6280,6 +6286,21 @@ export interface OpenAsk {
    * to the agent; absent on one recorded before Hide kept it.
    */
   operator_only?: boolean;
+}
+/**
+ * Answers to a session's questions in the pane's waiting line, one message
+ * that names each question it answers (`crate::session_answer`).
+ */
+export interface WaitingAnswers {
+  /**
+   * The line's id, which `input_queue_remove` names.
+   */
+  line: number;
+  text: string;
+  /**
+   * The line stopped and goes only once the operator sends it on.
+   */
+  paused: boolean;
 }
 /**
  * How many live descendants of a row are in each state the badge draws.
@@ -17870,14 +17891,18 @@ export interface RestSections {
   status: StatusSections;
 }
 /**
- * The answer the operator opened, for one card at a time.
+ * The answer the operator opened, for one card or one question at a time.
  */
 export interface TurnAnswerRead {
   pane_id: string | null;
   /**
-   * The offset of the request whose turn it answers.
+   * The offset of the request whose turn it answers, for a turn card.
    */
   offset: number | null;
+  /**
+   * The question it asks, by its id on the row, for a pane's sheet.
+   */
+  ask?: string;
   /**
    * Absent while nothing was asked.
    */

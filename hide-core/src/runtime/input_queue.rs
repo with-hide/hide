@@ -153,10 +153,13 @@ impl Runtime {
         }
     }
 
-    /// The lines changed: saved, and the open thread's section redrawn.
+    /// The lines changed: saved, the open thread's section redrawn, and the
+    /// panes' questions laid again beside the answers that wait for them.
     fn input_queue_changed(&mut self) -> bool {
         self.save_input_queue();
         self.show_input_queue();
+        // Answers waiting here are drawn beside the questions they answer.
+        self.relay_open_asks();
         true
     }
 
@@ -254,6 +257,7 @@ impl Runtime {
 
     /// A closed pane's line goes with it (B27).
     pub(super) fn input_queue_follow_panes(&mut self, keep: &impl Fn(&str) -> bool) {
+        self.asks_answer.follow_panes(keep);
         if self.input_queue.queues.follow_panes(keep) {
             self.input_queue.not_before.retain(|pane, _| keep(pane));
             self.input_queue.not_now.retain(|pane, _| keep(pane));
@@ -265,7 +269,7 @@ impl Runtime {
     /// What the agent in `pane` does now, as far as where new words go, with
     /// the engine's state sequence: at work by the core's turn, asking by a
     /// question or permission of its own or the engine's blocked prompt.
-    fn queue_agent(&self, pane: &str) -> (Agent, Option<u64>) {
+    pub(super) fn queue_agent(&self, pane: &str) -> (Agent, Option<u64>) {
         let Some(observation) = self.delivery_observations.get(pane) else {
             return (Agent::AtRest, None);
         };
@@ -1019,12 +1023,22 @@ impl Runtime {
         } else {
             sent
         };
+        let taken = (sent == Sent::Taken)
+            .then(|| {
+                self.waiting_answers(pane)
+                    .into_iter()
+                    .find(|answers| answers.line == id)
+            })
+            .flatten();
         if !self
             .input_queue
             .queues
             .settle(pane, id, sent, seq, observed)
         {
             return false;
+        }
+        if let Some(answers) = taken {
+            self.note_answers_typed(pane, &answers.text);
         }
         if tries == 0 {
             self.input_queue.not_now.remove(pane);
