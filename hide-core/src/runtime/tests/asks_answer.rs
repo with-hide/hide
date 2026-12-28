@@ -228,6 +228,31 @@ fn answers_are_not_typed_over_words_left_in_the_terminal() {
     assert_eq!((open(&runtime).len(), waiting(&runtime)), (3, vec![]));
 }
 
+/// Row 16 on an agent version Hide has not seen empty yet, as each daily
+/// update is: keys nobody submitted and words on the screen hold the answers,
+/// words typed and erased do not, and a screen alone, which that version may
+/// draw otherwise, does not either.
+#[test]
+fn words_left_in_a_version_not_proven_yet_hold_the_answers_too() {
+    const TYPED: &str =
+        include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+    const ERASED: &str =
+        include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-2-erased.ansi");
+    let sent = Ok(ThreadInputState::Sent);
+    for (screen, keys, answer) in [
+        (TYPED, true, Err("terminal_holds")),
+        (ERASED, true, sent),
+        (TYPED, false, sent),
+    ] {
+        let (mut runtime, fake) = pane("idle", screen, Box::new(takes));
+        let observation = runtime.delivery_observations.get_mut("lead").unwrap();
+        observation.last_input_at_unix_ms = if keys { unix_milliseconds() } else { 0 };
+        assert_eq!(observation.unsent_draft(), keys);
+        assert_eq!(send(&mut runtime, payload(TWO)), answer);
+        assert_eq!(received(&fake).len(), usize::from(answer.is_ok()));
+    }
+}
+
 /// Row 17: a second press while the first one's words are on their way.
 #[test]
 fn a_second_press_while_the_answers_are_on_their_way_types_nothing() {
