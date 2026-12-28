@@ -401,10 +401,10 @@ impl Runtime {
     /// next is told in its bot's conversation. They are answered where they
     /// said them: in that conversation (`from_conversation`) it is, and in
     /// the thread, once its result went back, the talk goes on there alone,
-    /// whether they answer its question or not. An automation set to keep
-    /// its runs in their thread keeps what follows an answer there too,
-    /// wherever they gave it (`Notify::speaks`). Judged once, as they come
-    /// in, never as they are handed on to a bot of the thread; the thread it
+    /// whether they answer its question or not. A thread an automation runs
+    /// in owes that conversation only what its run did (`Notify::speaks`),
+    /// so an answer there owes nothing new. Judged once, as they come in,
+    /// never as they are handed on to a bot of the thread; the thread it
     /// moved and what stood there before, for words that are refused.
     pub(super) fn desk_result_follows(
         &mut self,
@@ -416,13 +416,16 @@ impl Runtime {
         let host = self.desk.threads.line(thread)?.host_here();
         let thread = host.unwrap_or(thread);
         let line = self.desk.threads.line(thread)?;
-        let was = line.reporting;
+        let owed = line.reporting;
         // The conversation's own questions are answered in it.
-        if line.is_conversation() || !was && (!from_conversation || line.run.is_some()) {
+        if line.is_conversation() || !owed && (!from_conversation || line.run.is_some()) {
             return None;
         }
-        let went = was && self.desk_result_went(thread).is_some();
-        self.desk.threads.line_mut(thread)?.reporting = from_conversation || !went;
+        let went = owed && self.desk_result_went(thread).is_some();
+        let line = self.desk.threads.line_mut(thread)?;
+        // What went back as the words came is owed no more, refused or not.
+        let was = line.reporting;
+        line.reporting = from_conversation || was && !went;
         Some((thread, was))
     }
 
