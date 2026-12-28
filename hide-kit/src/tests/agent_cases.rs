@@ -1024,6 +1024,115 @@ fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it
     assert!(status(&fixture.target).added_off.is_empty());
 }
 
+/// An agent of the catalog may have been only such an agent before Hide
+/// started it in panes, as Hermes was: a switch off kept from then stays
+/// until its own row is switched on, which forgets it, so it never holds back
+/// what the operator turned on since.
+#[test]
+fn a_switch_off_kept_from_before_an_agent_had_a_row_ends_when_the_row_is_switched_on() {
+    let fixture = Fixture::new();
+    let mut record = crate::record::load(&fixture.target.home, &fixture.target.install).unwrap();
+    for row in ADAPTERS {
+        record.set_added_off(row.id, true);
+    }
+    crate::record::save(&fixture.target.home, &record).unwrap();
+    assert_eq!(status(&fixture.target).added_off.len(), ADAPTERS.len());
+
+    let on = apply(
+        &fixture.target,
+        &Scope::agents(ADAPTERS.iter().map(|row| row.id), []),
+    );
+    assert!(on.added_off.is_empty(), "{:?}", on.added_off);
+    assert!(on.agents.iter().all(|agent| agent.enabled));
+}
+
+/// Every agent Hide offers, switched on where it is installed, is on and has
+/// its hook after the passes that follow, each of which takes out what Hide
+/// put down for the agents it stopped supporting. One that came back while its
+/// retired row stayed would lose its switch and its hook at the next start,
+/// with nothing said.
+#[test]
+fn an_agent_switched_on_keeps_its_switch_and_its_hook_through_the_passes_after_it() {
+    let fixture = Fixture::new();
+    for row in ADAPTERS {
+        installed(&fixture.programs(), row.executables[0]);
+        let folder = hide_agent_adapter::adapter(row.id)
+            .unwrap()
+            .place_in(fixture.home(), hide_agent_adapter::AccountPath::State);
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    // The settings an agent keeps its list of plugins in, which its first run
+    // leaves and Hide never makes.
+    for hook in status(&fixture.target)
+        .agents
+        .iter()
+        .filter_map(|agent| agent.hook.as_ref())
+    {
+        if let Some(settings) = &hook.settings {
+            std::fs::write(settings, "# the operator's own\n").unwrap();
+        }
+    }
+    let on = apply(
+        &fixture.target,
+        &Scope::agents(ADAPTERS.iter().map(|row| row.id), []),
+    );
+    apply(&fixture.target, &Scope::automatic());
+    let after = apply(&fixture.target, &Scope::automatic());
+
+    let hook =
+        |report: &KitReport, id: &str| agent(report, id).hook.as_ref().map(|hook| hook.state);
+    let mut lost = Vec::new();
+    for row in ADAPTERS {
+        assert_eq!(
+            hook(&on, row.id),
+            Some(ComponentState::Installed),
+            "{}: switched on, its hook did not go in, so nothing after it is proven; the report \
+             says why, and what the agent's first run leaves is made above: {:?}",
+            row.id,
+            agent(&on, row.id)
+        );
+        let now = agent(&after, row.id);
+        if !(now.enabled && now.chosen) || hook(&after, row.id) != Some(ComponentState::Installed) {
+            lost.push(format!(
+                "{}: on is {}, chosen is {}, its hook is {:?}. When Hide once stopped supporting \
+                 it, take its row, and what only that row uses, out of `RETIRED` \
+                 (hide-kit/src/retired_agents.rs)",
+                row.id,
+                now.enabled,
+                now.chosen,
+                hook(&after, row.id)
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+/// Hermes loads only the plugins its settings list, so the report names both
+/// files Hide writes, before anything is written too: the first run says
+/// what will change.
+#[test]
+fn hermess_hook_names_the_settings_that_turn_its_plugin_on() {
+    let fixture = Fixture::new();
+    installed(&fixture.home().join(".local/bin"), "hermes");
+    let account = adapter_place(
+        &fixture,
+        hide_agent_adapter::AgentId::Hermes,
+        hide_agent_adapter::AccountPath::State,
+    );
+    std::fs::create_dir_all(&account).unwrap();
+
+    let hook = agent(&status(&fixture.target), "hermes")
+        .hook
+        .clone()
+        .unwrap();
+
+    assert_eq!(hook.state, ComponentState::Off);
+    assert_eq!(
+        hook.settings.as_deref().map(Path::new),
+        Some(&*account.join("config.yaml"))
+    );
+}
+
 #[test]
 fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
     let fixture = Fixture::new();
@@ -1411,50 +1520,44 @@ fn grok_gets_the_guidance_hook_with_the_switch_and_loses_it_with_it() {
     assert!(!fixture.home().join(file).exists());
 }
 
+/// What Hide does for each agent, from the matrix kept beside the
+/// declarations and written apart from them.
 #[test]
-fn claude_code_and_codex_do_everything_pi_omp_and_antigravity_collaborate_and_grok_is_partial() {
-    use crate::agents::Feature::{self, *};
-    // The expected rows come from the PRDs and the hook research, not from
-    // the table: what Hide does for each agent in this build (D-10, B18;
-    // grok-grok-hooks: Grok gets the opener guard and the subagent count from
-    // its official hooks (they never fire for a Task subagent, issue 911),
-    // takes no letters and stays Basic, and discards a session-start hook's
-    // output). The session-reader common contract B1/B6 enables starts for
-    // the agents besides Claude Code and Codex without enabling their future
-    // reader/sleep/fork features. The complete Pi and OMP slices add native
-    // title and exact sleep/fork beside the accepted extension's
-    // collaboration features (reader B1/B2/B3/B14, D13); the Grok slice adds
-    // the same to its hook features and Grok stays Basic.
-    // pi-omp-extension D-08, D-09, D-10: Pi and omp take letters and Memory
-    // and are refused a launch through Hide's extension; only omp runs
-    // subagents. Their session readers add sleep, fork and titles. They and
-    // agy (with-hide/hide#2580) are rung at rest, once the screen read shows
-    // their empty prompt.
-    let rung = [
-        Skill, Guidance, Letters, Bell, Memory, Sleep, Fork, Start, Titles,
-    ];
-    let expected: [(&str, &[Feature], bool); 6] = [
-        ("claude-code", &Feature::ALL, false),
-        ("codex", &Feature::ALL, false),
-        ("grok", &[Skill, Bell, Sleep, Fork, Start, Titles], true),
-        ("pi", &rung, false),
-        ("omp", &rung, false),
-        ("antigravity", &rung, false),
-    ];
+fn every_offered_agent_does_what_the_support_matrix_says_and_grok_alone_is_partial() {
+    use crate::agents::Feature;
+    #[derive(serde::Deserialize)]
+    struct Sample {
+        id: String,
+        features: Vec<Feature>,
+    }
+    let samples: Vec<Sample> = serde_json::from_str(include_str!(
+        "../../../hide-agent-adapter/tests/fixtures/support.json"
+    ))
+    .unwrap();
+    // One Hide does not start yet is not offered.
+    let offered: Vec<_> = samples
+        .iter()
+        .filter(|sample| sample.features.contains(&Feature::Start))
+        .collect();
     assert_eq!(
         ADAPTERS.iter().map(|row| row.id).collect::<Vec<_>>(),
-        expected.map(|(id, _, _)| id)
+        offered
+            .iter()
+            .map(|sample| sample.id.as_str())
+            .collect::<Vec<_>>()
     );
-    for (id, supported, partial) in expected {
-        let row = crate::agents::adapter(id).unwrap();
+    for (row, sample) in ADAPTERS.iter().zip(offered) {
         for feature in Feature::ALL {
             assert_eq!(
                 row.supports(feature),
-                supported.contains(&feature),
-                "{id}: {feature:?}"
+                sample.features.contains(&feature),
+                "{}: {feature:?}",
+                row.id
             );
         }
-        assert_eq!(row.partial(), partial, "{id}");
+        // Grok's hook takes no letters into a prompt and discards what a
+        // session start prints.
+        assert_eq!(row.partial(), row.id == "grok", "{}", row.id);
     }
 }
 

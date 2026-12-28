@@ -24,12 +24,13 @@ test("each kind is one table whose cells show state, a row unfolds below itself,
     const machine = await openStore(page, fixture.daemon);
 
     // Skills have a cell per folder, 공용 naming the installed agents that read it; MCP one per agent.
-    await expect(machine.locator('[data-store-table="skill"] [data-store-column]')).toHaveCount(3);
+    await expect(machine.locator('[data-store-table="skill"] [data-store-column]')).toHaveCount(4);
     // 공용 names its readers in its hint, not in the head.
     const shared = machine.locator('[data-store-shared-hint="agents"]');
     await expect(shared).toHaveText("Shared");
     await shared.hover();
     await expect(page.getByRole("tooltip")).toContainText("Codex · Grok · Pi · omp read this one folder. Grok · omp also read the Claude folder.");
+    // Hermes takes no MCP server of Hide's.
     await expect(machine.locator('[data-store-table="mcp"] [data-store-column]')).toHaveCount(6);
     // Hide's own skills never stand in the table (B35).
     await expect(machine.locator('[data-store-row="skill:hide"]')).toHaveCount(0);
@@ -135,7 +136,7 @@ test("a skill is added from a git address and from a folder, picked and confirme
     await expect(confirm.locator("[data-store-confirm-skills]")).toContainText("archify");
     await expect(confirm).not.toContainText("▲");
     await expect(confirm).not.toContainText("render.py");
-    await expect(confirm.locator("[data-store-agent-chip]")).toHaveCount(6);
+    await expect(confirm.locator("[data-store-agent-chip]")).toHaveCount(7);
     await expect(confirm).toContainText("Every profile included");
     await screenshot(page, "store-add-confirm");
     await confirm.locator("[data-store-install]").click();

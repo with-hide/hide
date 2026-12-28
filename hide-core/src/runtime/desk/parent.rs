@@ -5444,6 +5444,7 @@ pub(super) mod tests {
                     creating: false,
                     reason: None,
                     reopened: false,
+                    operator_only: None,
                     given: false,
                     quote: None,
                 })

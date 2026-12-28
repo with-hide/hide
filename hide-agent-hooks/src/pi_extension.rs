@@ -9,15 +9,15 @@
 //! file, so both hosts load it
 //! from their user extension folder without a build step. Each prompt and
 //! shell call asks the helper (`hide-agent-hooks pi|omp <operation>`,
-//! `src/plugin/helper.rs`), and it tells the helper its version, so a file
-//! another build wrote does nothing (B13).
+//! `src/plugin/helper.rs`), and it tells the helper its version, so a script
+//! the helper cannot answer does nothing (B13).
 //!
 //! It goes into the default agent folders, the ones the agents read their
 //! extensions from, and into each Hide profile's account
 //! (`docs/agent-hooks/installing.md`, Profile accounts); an omp profile or a
 //! `PI_CODING_AGENT_DIR` folder no Hide profile names gets none (PRD non-goal).
 
-use hide_agent_adapter::AgentId;
+use hide_agent_adapter::{AgentId, PluginDialect};
 
 use crate::plugin::{Language, Plugin, PluginFile};
 
@@ -26,6 +26,16 @@ use crate::plugin::{Language, Plugin, PluginFile};
 pub const VERSION: u32 = 20;
 const VERSION_TEXT: &str = "20";
 
+/// The oldest extension the helper still answers. An agent runs the one it
+/// loaded until it is started again, so an update of Hide finds older ones at
+/// work. Raise this only when a request such a script sends, or an answer it
+/// reads, means something else now; a word added beside them does not, since a
+/// script that does not send it is taken as not saying it.
+/// `tests/it/kept_open.rs` runs the released bytes of this version against the
+/// helper. 15 (Hide 1.2.0) is the first released one that runs in a pane of
+/// Hide's own.
+pub const OLDEST_ANSWERED: u32 = 15;
+
 /// The marker's name, one for both files: they differ only in the agent's name.
 pub const SOURCE_NAME: &str = "hide-extension";
 
@@ -33,11 +43,12 @@ const TEMPLATE: &str = include_str!("pi_extension/extension.js");
 
 pub const PI: PluginFile = PluginFile {
     agent: "Pi",
-    noun: "extension",
+    noun: PluginDialect::Pi.noun(),
     language: Language::JavaScript,
     own_folder: None,
     source_name: SOURCE_NAME,
     version: VERSION,
+    oldest_answered: OLDEST_ANSWERED,
     config: AgentId::Pi,
     file_name: "hide.ts",
     template: TEMPLATE,
@@ -49,11 +60,12 @@ pub const PI: PluginFile = PluginFile {
 
 pub const OMP: PluginFile = PluginFile {
     agent: "omp",
-    noun: "extension",
+    noun: PluginDialect::Omp.noun(),
     language: Language::JavaScript,
     own_folder: None,
     source_name: SOURCE_NAME,
     version: VERSION,
+    oldest_answered: OLDEST_ANSWERED,
     config: AgentId::Omp,
     file_name: "hide.ts",
     template: TEMPLATE,

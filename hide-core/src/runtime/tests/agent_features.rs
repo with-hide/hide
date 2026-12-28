@@ -125,6 +125,7 @@ fn the_snapshot_row_carries_the_chip_and_the_table_in_order() {
         reason: None,
         why: None,
         location: None,
+        settings: None,
     };
     let row = |id: &str| hide_kit::AgentReport {
         id: id.to_owned(),
@@ -143,66 +144,35 @@ fn the_snapshot_row_carries_the_chip_and_the_table_in_order() {
     };
     let kit = crate::model::KitSnapshot::from_report(&report);
 
-    let claude = &kit.agents[0];
-    assert!(!claude.partial);
-    assert!(claude.features.iter().all(|feature| feature.supported));
-    let grok = &kit.agents[1];
-    assert!(
-        grok.partial,
+    assert_eq!(
+        kit.agents
+            .iter()
+            .map(|agent| (agent.id.as_str(), agent.partial))
+            .collect::<Vec<_>>(),
+        [("claude-code", false), ("grok", true), ("omp", false)],
         "the chip shows whether or not the agent is on"
     );
-    assert_eq!(
-        grok.features
-            .iter()
-            .filter(|feature| feature.supported)
-            .map(|feature| feature.id)
-            .collect::<Vec<_>>(),
-        [
-            Feature::Skill,
-            Feature::Bell,
-            Feature::Sleep,
-            Feature::Fork,
-            Feature::Start,
-            Feature::Titles
-        ],
-        "grok takes resting letters, guards and counts through its own hook, and its reader adds titles and the exact lifecycle"
-    );
-    assert_eq!(
-        grok.features
-            .iter()
-            .map(|feature| feature.id)
-            .collect::<Vec<_>>(),
-        Feature::ALL
-    );
-    // OMP reader B1/B2/B3/B14 and pi-omp-extension D-08/D-09/D-10 are
-    // independent contracts: the snapshot must expose their union.
-    let omp = &kit.agents[2];
-    assert!(!omp.partial, "OMP has the accepted collaboration extension");
-    assert_eq!(
-        omp.features
-            .iter()
-            .filter(|feature| feature.supported)
-            .map(|feature| feature.id)
-            .collect::<Vec<_>>(),
-        [
-            Feature::Skill,
-            Feature::Guidance,
-            Feature::Letters,
-            Feature::Bell,
-            Feature::Memory,
-            Feature::Sleep,
-            Feature::Fork,
-            Feature::Start,
-            Feature::Titles,
-        ]
-    );
-    assert_eq!(
-        omp.features
-            .iter()
-            .map(|feature| feature.id)
-            .collect::<Vec<_>>(),
-        Feature::ALL
-    );
+    for agent in &kit.agents {
+        assert_eq!(
+            agent
+                .features
+                .iter()
+                .map(|feature| feature.id)
+                .collect::<Vec<_>>(),
+            Feature::ALL
+        );
+        assert_eq!(
+            agent
+                .features
+                .iter()
+                .filter(|feature| feature.supported)
+                .map(|feature| feature.id)
+                .collect::<Vec<_>>(),
+            crate::agent_adapter_contract_tests::supported_features(&agent.id),
+            "{}",
+            agent.id
+        );
+    }
 }
 
 /// A device's helper sends its report as JSON and the shell reads the

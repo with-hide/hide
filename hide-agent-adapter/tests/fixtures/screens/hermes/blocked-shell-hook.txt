@@ -1,0 +1,26 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+⚠ Hermes is about to register a shell hook that will run a
+  command on your behalf.
+
+    Event:   pre_tool_call
+    Command: /usr/bin/true
+
+  Commands run with your full user credentials.  Only approve
+  commands you trust.
+Allow this hook to run? [y/N]:

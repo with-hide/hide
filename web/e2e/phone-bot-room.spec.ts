@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
-import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, fromEnd, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { openHead, pressHeadRow } from "./phone-head";
 
@@ -205,14 +205,14 @@ test.describe("a short screen", () => {
     const scroller = room.locator(":scope > div.overflow-auto");
     await expect.poll(() => scroller.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(100);
     await expect(room.locator('[data-desk-line="48"]')).toBeInViewport();
-    const foot = () => scroller.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
+    const foot = () => fromEnd(scroller);
     await expect.poll(foot).toBe(0);
     await page.setViewportSize({ width: 402, height: 360 });
     await expect.poll(foot).toBe(0);
     await page.setViewportSize({ width: 402, height: 420 });
     await expect.poll(foot).toBe(0);
     // Actually leave the end with a finger gesture. scrollIntoView alone is layout/programmatic movement,
-    // so it cannot stand in for the operator's scroll that releases useConversationFoot's hold.
+    // so it cannot stand in for the operator's own.
     const bounds = await scroller.boundingBox();
     expect(bounds).not.toBeNull();
     const start = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + 24 };
@@ -239,7 +239,7 @@ test.describe("a short screen", () => {
     await room.locator('[data-desk-line="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
     await room.locator('[data-desk-line="42"] [data-desk-line-open]').scrollIntoViewIfNeeded();
     const read = await scroller.evaluate((box) => box.scrollTop);
-    expect(read).toBeLessThan(await scroller.evaluate((box) => box.scrollHeight - box.clientHeight) - 48);
+    expect(await foot()).toBeGreaterThan(48);
     await room.locator('[data-desk-line="42"] [data-desk-line-open]').tap();
     await expect(page.locator('[data-phone-bot-page="ok"]')).toBeVisible();
     await page.locator('[data-phone-back="thread"]').tap();

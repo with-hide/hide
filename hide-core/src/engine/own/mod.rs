@@ -2498,7 +2498,9 @@ impl<'g> Engine for OwnEngine<'g> {
     /// The agent's status, `unknown` while it takes no input yet: a screen
     /// no rule matches reads idle as soon as the program shows, before it
     /// draws or reads keys, and agy's fork typed its `/fork` on that idle
-    /// into a program that dropped it (journey 871294628).
+    /// into a program that dropped it (journey 871294628). A question on its
+    /// screen shows as it is, `blocked`: nothing typed is meant for it, and
+    /// whoever waits to type waits for the person.
     fn pane_agent_status(
         &self,
         _wait: Wait,
@@ -2512,7 +2514,7 @@ impl<'g> Engine for OwnEngine<'g> {
             .agent
             .as_ref()
             .filter(|agent| agent.listed(now))
-            .filter(|agent| agent.takes_input(now))
+            .filter(|agent| agent.takes_input(now) || agent.live.status == agents::Status::Blocked)
             .map_or(agents::Status::Unknown, |agent| agent.live.status)
             .screen())
     }
@@ -5809,6 +5811,12 @@ mod tests {
         assert_eq!(
             engine.pane_agent_status(WAIT, &pane).unwrap().to_string(),
             "unknown"
+        );
+        // A question before its chat is told while the start is pending.
+        holders.say(&pane, &running("claude", ScreenState::Blocked));
+        assert_eq!(
+            engine.pane_agent_status(WAIT, &pane).unwrap().to_string(),
+            "blocked"
         );
         holders.say(&pane, &running("claude", ScreenState::Working));
 

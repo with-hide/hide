@@ -48,7 +48,7 @@ fn main() {
         let constant = parsed.id.to_uppercase().replace('-', "_");
         writeln!(
             out,
-            "pub(crate) const {constant}: Builtin = Builtin {{ id: {id:?}, name: {display:?}, executables: &{executables:?}, aliases: &{aliases:?}, home: {home}, hooks: Hooks::{hooks:?}, title_command: {title:?}, price_provider: {price:?}, launch: {launch}, find: {find}, input: {input}, session: {session}, start_args: &{start:?}, resume_session: {resume}, resume_last: {last}, text: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/agents/{name}\")) }};",
+            "pub(crate) const {constant}: Builtin = Builtin {{ id: {id:?}, name: {display:?}, executables: &{executables:?}, aliases: &{aliases:?}, home: {home}, hooks: Hooks::{hooks:?}, title_command: {title:?}, price_provider: {price:?}, launch: {launch}, find: {find}, input: {input}, session: {session}, shared: {shared}, start_args: &{start:?}, resume_session: {resume}, resume_last: {last}, text: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/agents/{name}\")) }};",
             id = parsed.id,
             aliases = parsed.aliases.unwrap_or_default(),
             home = option(parsed.home),
@@ -59,6 +59,7 @@ fn main() {
             find = find(parsed.find),
             input = input(parsed.input),
             session = session(parsed.session),
+            shared = shared(parsed.shared),
             start = parsed.start_args.unwrap_or_default(),
             resume = option(parsed.resume_session),
             last = option(parsed.resume_last),
@@ -111,7 +112,7 @@ fn launch(
         None => "None".to_owned(),
     };
     Ok(format!(
-        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
+        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, fork_typed: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
         launch.model,
         launch.effort,
         if launch.effort.is_empty() {
@@ -121,6 +122,7 @@ fn launch(
         },
         launch.prompt,
         launch.fork,
+        launch.fork_typed,
         launch.sleeps_without_session,
         launch.resume_reports_session,
         launch.brief_after_session,
@@ -178,6 +180,15 @@ fn session(session: Option<file::Session>) -> String {
     format!(
         "Some(Session {{ jsonl: {jsonl}, turns: {turns}, tool_failures: {tool_failures}, native_proof: {native_proof}, proof_reference: ProofReference::{proof_reference:?}, reports_path: {reports_path}, waits_while_working: {waits_while_working}, goal_command: {goal_command}, wake_devices: {wake_devices}, background_ends: {background_ends}, background_known: {background_known} }})"
     )
+}
+
+fn shared(shared: Option<file::SharedFile>) -> String {
+    match shared {
+        Some(file::SharedFile { process, module }) => {
+            format!("Some(Shared {{ process: {process:?}, module: {module:?} }})")
+        }
+        None => "None".to_owned(),
+    }
 }
 
 fn option(words: Option<Vec<String>>) -> String {

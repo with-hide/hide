@@ -1886,7 +1886,8 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     assert_eq!(ask["choices"], json!(["Done", "Again in 30 minutes"]));
     thread_call(
         &mut runtime,
-        json!({"send": {"thread": 1, "text": "Again in 30 minutes", "ask": ask["item"], "way": "choice"}}),
+        json!({"send": {"thread": 1, "text": "Again in 30 minutes", "ask": ask["item"], "way": "choice",
+            "from_conversation": true}}),
     )
     .unwrap();
     assert!(
@@ -1895,6 +1896,10 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
             super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
         )),
         "no agent wakes"
+    );
+    assert!(
+        !runtime.desk.threads.line(1).unwrap().reporting,
+        "answered over the main box, its own setting still keeps it quiet there"
     );
     let again = show(&mut runtime, &id)["again_at_unix_ms"]
         .as_u64()

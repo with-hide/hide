@@ -5,6 +5,7 @@ and the module each file of a crate's targets belongs to, for
 `check-agent-seam.py` and `scripts/ci-repeat.py`; and which files are one
 agent's own, for the two checks that let such a file name its agent.
 """
+import json
 import pathlib
 import re
 import tomllib
@@ -68,6 +69,58 @@ def agent_names(root: pathlib.Path) -> set:
         definition = tomllib.loads(path.read_text(encoding="utf-8"))
         names.update([definition["id"], *definition.get("aliases", []), *definition.get("executables", [])])
     return names
+
+
+# Folders below a home that programs share, where an agent's own is the one
+# below: the systems' own places for settings and data, and `.gemini`, which
+# Antigravity's two folders share with the retired Gemini CLI's settings.
+SHARED_FOLDERS = (
+    ".config", ".local/share", ".local/state", ".cache", "AppData/Local", "AppData/Roaming",
+    "Library/Application Support", ".gemini",
+)
+
+
+def agent_folders(root: pathlib.Path) -> dict:
+    """Each folder below a home that an agent Hide supports
+    (`contracts/agent-adapters.json`) keeps an account in, on every system,
+    with the agent's id, as its definition file says (`[account.paths]` with
+    the defaults of `[account.vars]`), so an agent added there is known with no
+    edit here. `hide_agent_adapter::resolve` is the reader the product asks;
+    `test_check_agent_folders.py` holds this one to what it answers."""
+    listed = {row["id"] for row in json.loads((root / "contracts/agent-adapters.json").read_text(encoding="utf-8"))}
+    folders, read = {}, set()
+    for path in sorted((root / "hide-agent-adapter/agents").glob("*.toml")):
+        definition = tomllib.loads(path.read_text(encoding="utf-8"))
+        if definition["id"] not in listed:
+            continue
+        read.add(definition["id"])
+        account = definition.get("account", {})
+        places = [place for value in account.get("paths", {}).values()
+                  for place in (value.values() if isinstance(value, dict) else [value])
+                  if isinstance(place, str)]
+        for system in ("default", "windows_default"):
+            for place in places:
+                for name, variable in account.get("vars", {}).items():
+                    folder = variable.get(system) or variable.get("default")
+                    if folder:
+                        place = place.replace(f"{{{name}}}", folder)
+                if place.startswith("~/"):
+                    folders[_own_folder(place[2:])] = definition["id"]
+    if read != listed:
+        raise SystemExit(f"no definition file in hide-agent-adapter/agents for {sorted(listed - read)}")
+    if nowhere := sorted(listed - set(folders.values())):
+        raise SystemExit(f"[account.paths] names no place below the home for {nowhere} "
+                         "(hide-agent-adapter/agents/<id>.toml)")
+    return folders
+
+
+def _own_folder(place: str) -> str:
+    """The folder at the top of a place below a home, or the one below a
+    folder that programs share."""
+    for shared in SHARED_FOLDERS:
+        if place.startswith(shared + "/"):
+            return f"{shared}/{place[len(shared) + 1:].split('/')[0]}"
+    return place.split("/")[0]
 
 
 def agent_module(relative: str, names: set) -> bool:

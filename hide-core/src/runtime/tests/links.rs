@@ -325,7 +325,7 @@ fn native_lineage_reaches_the_ledger_on_remote_and_cross_device_sessions() {
             at_unix_ms: CREATED + 1,
             end: crate::labels::analysis::LabelEnd::Done,
             work_author: true,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+            answers: vec![crate::links::ledger::AsksAnswer::plain(1)],
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment {

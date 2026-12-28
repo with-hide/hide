@@ -28,7 +28,7 @@ Whether the pane takes input now is apart from the turn, and a row shown at rest
   The agent takes input when its turn begins and when it goes on after the operator answered its ask or after its wait, which is how an answered menu or a custom slash command that starts a turn clears the hold; a pass the engine could not read (`unknown`) between two working ones takes nothing, so a refused screen never clears a real draft's hold.
   A key after both is an unsent draft, an Esc-restored prompt or a recalled input; a pane held by one stays held until the next real prompt, or until its composer is read empty ([Reading the composer](bell-and-composer.md#reading-the-composer)).
 - The pane still hosts the native session the letter was written for, and the agent kind is one the bell targets.
-- For Claude Code, Codex, Grok, Pi, omp and Antigravity, whose session readers report turns (`SessionFormat::reports_turns`) on a node that advertises that reader (`agent_turn::record_reports_turns`), a read made for the engine's current state says no native question or plan approval waits for the operator (see [A menu the engine reads as a stop](bell-and-composer.md#a-menu-the-engine-reads-as-a-stop)).
+- For Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes, whose session readers report turns (`SessionFormat::reports_turns`) on a node that advertises that reader (`agent_turn::record_reports_turns`), a read made for the engine's current state says no native question or plan approval waits for the operator (see [A menu the engine reads as a stop](bell-and-composer.md#a-menu-the-engine-reads-as-a-stop)).
 - The engine does not report the agent as starting or not ready.
   It reports readiness for every agent it lists: launching (`launch_pending`) while a start it typed settles or is blocked, not ready while the program takes no input (it has not shown, its holder could not say what holds the terminal, the terminal is editing lines, or the 3 s since it took the keys or had its question answered have not passed), and ready otherwise (`PaneAgent::readiness`, `PaneAgent::takes_input`).
   An agent the operator started by typing its program in a shell, the usual way a lead is started, has no start of its own, so only whether its program takes input decides it.
@@ -42,7 +42,7 @@ A letter's own verdict, its working-turn bell and a `--now` letter are otherwise
 
 The engine's `blocked` status holds every permission or selection menu it reports that way.
 For a menu it reports as idle or done, a bell target also needs Hide's draft record or a native session wait to hold the bell.
-Claude Code and Codex can be rung at rest and while working; Grok can be rung only at rest, with Hide's draft guard and the native-session wait guard below; Antigravity, Pi and omp can be rung only at rest, and only when the composer read right before the bell shows their empty prompt (below).
+Claude Code and Codex can be rung at rest and while working; Grok can be rung only at rest, with Hide's draft guard and the native-session wait guard below; Antigravity, Pi, omp and Hermes can be rung only at rest, and only when the composer read right before the bell shows their empty prompt (below).
 Enabling another target needs its menus measured on the pinned CLI, with the unsafe and unknown cells named in its pull request.
 Every screen a bell can meet is a scene each agent declares, with the door the journey opens it through and the finding a survey recorded ([VERIFICATION.md](../VERIFICATION.md#agent-scenes)); every finding is unknown until a survey closes it, and `bell` is still declared by hand, so no declaration changes until a finding does.
 The adapter declaration is a reviewed product decision, never changed by a measurement.
@@ -131,7 +131,7 @@ The word names no agent, so another agent's plugin can say it too; an agent whos
 Pi's extension says it always, and omp's from omp 19.2.0, the version it reads from omp itself.
 It is not said on a device whose kit is from before the word, nor by an omp that names no version.
 In such a pane letters ride whatever prompt comes next, whoever typed it, as those of an agent with no bell do.
-An agent kept open through an update of Hide still runs the extension it loaded, which the new helper answers with nothing, a prompt too: its letters wait until it is started again.
+An agent kept open through an update of Hide still runs the extension it loaded, whose letters go on by the same rule: one from before the word is not rung ([An agent kept open through an update](../agent-hooks/pi-omp.md#an-agent-kept-open-through-an-update)).
 The word is kept in memory only: after Hide restarts or a device's link is lost, a resting Pi, omo or omp is not rung until its next turn, since a panel that opened meanwhile could not be told.
 
 A prediction omp 19 draws in its empty prompt is typed over while nobody touched the pane ([Reading the composer](bell-and-composer.md#reading-the-composer)).

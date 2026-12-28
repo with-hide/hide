@@ -77,7 +77,7 @@ impl Language {
 pub struct PluginFile {
     /// The agent's name in a sentence.
     pub agent: &'static str,
-    /// What the agent calls the file: a plugin or an extension.
+    /// What the agent calls the file (`PluginDialect::noun`).
     pub noun: &'static str,
     pub language: Language,
     /// Hide's own folder inside the agent's that holds the file, for an agent
@@ -88,6 +88,9 @@ pub struct PluginFile {
     pub source_name: &'static str,
     /// Raised when the file's text changes.
     pub version: u32,
+    /// The oldest version the helper still answers: an agent runs the script
+    /// it loaded until it is started again.
+    pub oldest_answered: u32,
     /// The agent whose own folder holds the file: its default account's
     /// (`AccountPath::State`), which Hide never creates, and the folder in
     /// it the agent loads scripts from (`AccountPath::Plugins`), which Hide
@@ -226,6 +229,13 @@ impl Plugin {
             }
             (Ok(Some(_)), files) => files,
         }
+    }
+
+    /// The agent's settings file that turns the plugin on, for an agent that
+    /// loads only the ones its settings list.
+    pub fn settings<'h>(&self, at: impl Into<AccountAt<'h>>) -> Option<PathBuf> {
+        let listing = self.listing?;
+        Some(self.config_directory(at).join(listing.file))
     }
 
     /// The name the agent knows the plugin of installation `install` by.

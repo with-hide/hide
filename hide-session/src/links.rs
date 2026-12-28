@@ -14,6 +14,7 @@
 //! address) leave this module.
 
 use crate::account::Accounts;
+use crate::store::SessionFiles;
 use crate::{EventKind, PrSighting, call_shell};
 use hide_agent_adapter::HookDialect;
 use hide_shell::Syntax;
@@ -848,49 +849,117 @@ pub struct ReadAnswer {
     pub error: Option<String>,
 }
 
+/// Where a listing for links finds a store's sessions.
+pub(crate) enum Links {
+    /// In the session files of folders at most `depth` below the place.
+    Files { depth: usize, files: SessionFiles },
+    /// In the rows of a database.
+    Rows(Changed),
+    /// Nowhere: its history has no link reader (`ReaderFeature::Links`).
+    Unread,
+}
+
+/// The sessions in a database written from one time to another, the newest at
+/// most so many, each as its path, its stamp and when it was last written.
+pub(crate) type Changed = fn(
+    database: &std::path::Path,
+    since: u64,
+    until: u64,
+    limit: i64,
+) -> Result<Vec<(std::path::PathBuf, String, u64)>, crate::ReadRefusal>;
+
+/// A database of sessions one listing could not read, as it is while its agent
+/// writes. It rides the node's answer as a row of its own, which every core
+/// reads as a file its reader refused, changed at that time: the listing's time
+/// moves on for the others, and this one is listed from there again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RefusedStore {
+    pub agent: crate::Agent,
+    #[serde(rename = "store_refused")]
+    pub reason: String,
+    /// Where the listing began, since what changed in the store is unknown.
+    pub modified_unix_ms: u64,
+}
+
+/// What one listing found.
+#[derive(Debug, Default)]
+pub struct Candidates {
+    pub files: Vec<Candidate>,
+    pub refused: Vec<RefusedStore>,
+}
+
+/// How often one listing asks a database again that its agent is writing, and
+/// the wait before each: a write takes milliseconds.
+const STORE_WAITS: [std::time::Duration; 3] = [std::time::Duration::from_millis(40); 3];
+
+/// One account's sessions in a database, asked again while the agent writes.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code: bounded by `STORE_WAITS`
+fn stored(
+    changed: Changed,
+    database: &std::path::Path,
+    window: Window,
+) -> Result<Vec<(std::path::PathBuf, String, u64)>, crate::ReadRefusal> {
+    let read = || changed(database, window.since, window.until, CANDIDATE_LIMIT as i64);
+    for wait in STORE_WAITS {
+        match read() {
+            Err(crate::ReadRefusal::InMotion(_)) => std::thread::sleep(wait),
+            answer => return answer,
+        }
+    }
+    read()
+}
+
 /// The session files of every account the node registered (`accounts`)
 /// modified at or after `since_unix_ms` and, with `until_unix_ms`, at or
-/// before it, newest first, at most [`CANDIDATE_LIMIT`]. A full page may
-/// hide older files: the caller asks again with `until_unix_ms` at the
-/// page's oldest time.
+/// before it, newest first, at most [`CANDIDATE_LIMIT`], the databases that
+/// could not be read among them. A full page may hide older files: the caller
+/// asks again with `until_unix_ms` at the page's oldest time.
 pub fn candidates(
     accounts: &Accounts,
     since_unix_ms: u64,
     until_unix_ms: Option<u64>,
-) -> Result<Vec<Candidate>, String> {
+) -> Result<Candidates, String> {
     let window = Window {
         since: since_unix_ms,
         until: until_unix_ms.unwrap_or(u64::MAX),
     };
     let mut found = Vec::new();
+    let mut refused = Vec::new();
     let mut visited = 0_usize;
-    // Every format Hide reads is named here, so a format added to them is
-    // listed, or left out with its reason, by decision: agy's transcripts
-    // once had a link reader that no listing handed a file.
     for agent in crate::Agent::supported() {
-        let depth = match agent {
-            crate::Agent::Claude => 3,
-            crate::Agent::Codex => 4,
-            crate::Agent::Pi | crate::Agent::Omp => 1,
-            crate::Agent::Grok => 2,
-            // The conversations folder's own entries, each taken as its
-            // transcript (`antigravity::listed`).
-            crate::Agent::Antigravity => 0,
-            // Its sessions are rows of one database, whose refusal must not
-            // end this listing of every agent's: they are listed with the
-            // change that lists Hermes among the agents (`declarations::HERMES`),
-            // and until then no listing reaches here. A named one is read.
-            crate::Agent::Hermes => continue,
-            // Its history has no link reader (`ReaderFeature::Links`).
-            crate::Agent::Cursor => continue,
+        let (depth, files) = match crate::store::of(agent).links {
+            Links::Files { depth, files } => (depth, files),
+            // The refusal of one database ends neither this listing nor
+            // another account's.
+            Links::Rows(changed) => {
+                for (_, root) in accounts.roots(agent) {
+                    match stored(changed, &root.place, window) {
+                        Ok(sessions) => {
+                            found.extend(sessions.into_iter().map(|(path, stamp, modified)| {
+                                Candidate {
+                                    agent,
+                                    path: path.to_string_lossy().into_owned(),
+                                    stamp,
+                                    modified_unix_ms: modified,
+                                }
+                            }))
+                        }
+                        // Listing it again meets the same form, and the
+                        // session catalog says why its sessions are absent.
+                        Err(refusal) if refusal.is_unread_form() => {}
+                        Err(refusal) => refused.push(RefusedStore {
+                            agent,
+                            reason: String::from(refusal),
+                            modified_unix_ms: window.since,
+                        }),
+                    }
+                }
+                continue;
+            }
+            Links::Unread => continue,
         };
-        let roots = if agent.requires_native_file_proof() {
-            crate::native_file::roots(accounts, agent)
-        } else {
-            crate::session_roots(accounts, agent)
-        };
-        for root in roots {
-            walk(&root, agent, depth, window, &mut found, &mut visited)?;
+        for root in crate::catalog::stores(accounts, agent) {
+            walk(&root, agent, depth, files, window, &mut found, &mut visited)?;
         }
     }
     found.sort_by(|left, right| {
@@ -899,8 +968,11 @@ pub fn candidates(
             .cmp(&left.modified_unix_ms)
             .then_with(|| left.path.cmp(&right.path))
     });
-    found.truncate(CANDIDATE_LIMIT);
-    Ok(found)
+    found.truncate(CANDIDATE_LIMIT.saturating_sub(refused.len()));
+    Ok(Candidates {
+        files: found,
+        refused,
+    })
 }
 
 /// The modification times one listing takes, both ends included.
@@ -917,6 +989,7 @@ fn walk(
     root: &std::path::Path,
     agent: crate::Agent,
     depth: usize,
+    files: SessionFiles,
     window: Window,
     found: &mut Vec<Candidate>,
     visited: &mut usize,
@@ -932,31 +1005,29 @@ fn walk(
             return Err("links_listing_capacity".to_owned());
         }
         let Ok(entry) = entry else { continue };
-        if agent == crate::Agent::Antigravity {
-            if let Some(transcript) = crate::antigravity::listed(&entry.path())
-                && let Ok(metadata) = std::fs::symlink_metadata(&transcript)
-                && metadata.is_file()
-            {
-                take(agent, &transcript, &metadata, window, found);
+        let is_session = match files {
+            SessionFiles::Named(is_session) => is_session,
+            SessionFiles::InEach(file) => {
+                if let Some(file) = file(&entry.path())
+                    && let Ok(metadata) = std::fs::symlink_metadata(&file)
+                    && metadata.is_file()
+                {
+                    take(agent, &file, &metadata, window, found);
+                }
+                continue;
             }
-            continue;
-        }
+        };
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         let path = entry.path();
         if kind.is_dir() {
             if depth > 0 {
-                walk(&path, agent, depth - 1, window, found, visited)?;
+                walk(&path, agent, depth - 1, files, window, found, visited)?;
             }
             continue;
         }
-        if !kind.is_file()
-            || path
-                .extension()
-                .is_none_or(|extension| extension != "jsonl")
-            || (agent == crate::Agent::Grok && crate::grok::group_of(&path).is_none())
-        {
+        if !kind.is_file() || !is_session(&path) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
@@ -1032,8 +1103,8 @@ fn read_one(accounts: &Accounts, request: &ReadRequest) -> ReadAnswer {
         crate::ConversationCursor::new,
         crate::ConversationCursor::restore,
     );
-    let pi_before = if request.agent.requires_native_file_proof() {
-        match crate::source::facts::header(request.agent, &path).and_then(|header| {
+    let pi_before = if let Some(header) = crate::store::of(request.agent).header {
+        match header(accounts, &path).and_then(|header| {
             crate::confirm_session_file(
                 accounts,
                 request.agent,

@@ -1646,6 +1646,7 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
         reason: None,
         why: None,
         location: None,
+        settings: None,
     };
     runtime.ingest_kit_report(
         &node,

@@ -243,7 +243,7 @@ jobs:
     # Seven agents of eleven cells each, about 4 to 7 minutes an agent on
     # macOS and up to 9 on Windows (2026-10-18), inside the journey step's 85;
     # the job's cap is its steps' caps summed.
-    timeout-minutes: 193
+    timeout-minutes: 198
     strategy:
       fail-fast: false
       matrix:
@@ -313,7 +313,8 @@ jobs:
           printf '%s\n' "$TABLE" > "$RUNNER_TEMP/agent-clis.json"
           echo "HIDE_AGENT_CLIS_TABLE=$RUNNER_TEMP/agent-clis.json" >> "$GITHUB_ENV"
       - name: Install the pinned agent CLIs
-        timeout-minutes: 10
+        # Hermes's own installer takes 2 to 6 minutes (Windows, 2026-12-27).
+        timeout-minutes: 15
         run: '"$PYTHON" scripts/install-agent-clis.py --all'
       - name: Build hided, hide, the hooks, Hide's conversation reader and the composer judge
         timeout-minutes: 25

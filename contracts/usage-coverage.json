@@ -462,5 +462,88 @@
         }
       }
     }
+  },
+  {
+    "agent": "hermes",
+    "cells": {
+      "cost": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "Hermes's hook gives no cost, and the price table lists models by one provider an agent, while Hermes goes through any, most often a router.",
+          "would_change": "Hermes gives a call's price with its hook, or the price table knows the routers and a call is priced by the provider it names."
+        }
+      },
+      "five_hour": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "models": {
+        "support": "supported",
+        "detail": {
+          "type": "models",
+          "source": "usage_record"
+        }
+      },
+      "monthly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "project": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "scoped": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "session": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": {
+          "type": "tokens",
+          "source": "hermes_hook"
+        }
+      },
+      "weekly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      }
+    }
   }
 ]

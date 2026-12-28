@@ -354,7 +354,8 @@ export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode: 
       view.destroy();
     };
   }, [size]);
-  // A changed text is one edit of the stretch that changed; changed parts or a changed lit stretch go in the same transaction.
+  // A changed text is one edit of the stretch that changed. Changed parts or a changed lit stretch come after it: made in one
+  // transaction with it they would be placed in the text before, and go with the letters it takes out.
   useLayoutEffect(() => {
     const now = drawn.current;
     if (!now) return;
@@ -364,7 +365,8 @@ export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode: 
     if (kept !== now.chips || now.copyCode !== copyCode) effects.push(now.parts.reconfigure(partsOf(kept, copyCode, now.files)));
     if (now.mark !== mark) effects.push(now.marked.reconfigure(markDecorations(mark, text.length)));
     if (!changes && !effects.length) return;
-    now.view.dispatch({ changes, effects });
+    if (changes) now.view.dispatch({ changes });
+    if (effects.length) now.view.dispatch({ effects });
     drawn.current = { ...now, text, chips: kept, copyCode, mark };
   }, [text, chips, copyCode, mark]);
   return <div ref={host} className="min-w-0" data-markdown-text="true" />;

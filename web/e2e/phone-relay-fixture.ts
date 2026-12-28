@@ -1,6 +1,6 @@
 // A real Noise responder behind a local byte-forwarding relay. The device's
 // application is a fixture; every browser crypto byte goes through the shared Rust crate.
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
@@ -37,6 +37,9 @@ const TRAY_VIEWS = (): LookRow[] => [
   { id: "v-notes", kind: "doc", name: "release-notes.md", unseen: true, at: Date.now() - 60_000 },
   { id: "v-shot", kind: "image", name: "shortcut-sheet.png", unseen: true, at: Date.now() - 2 * 60_000 },
 ];
+
+/** How far a phone's conversation stands from its end, which its box counts from (`EndScroller`). */
+export const fromEnd = (scroller: Locator) => scroller.evaluate((element) => Math.round(0 - element.scrollTop));
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 type Reply = { qr?: string; frames: string[]; text: string | null };
@@ -498,6 +501,12 @@ export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof sta
 
 /** Once the screen a press opened, or went back to, has come to rest: until then it takes no press and stands beside its place (`PageStack.tsx`). */
 export const atRest = (page: Page) => expect(page.locator("[data-phone-moving]")).toHaveCount(0);
+
+/**
+ * The words of the message that begins with `begin`. A message's row reads its time first, whose last digit runs into a number its words
+ * begin with (`14:23` and `6번째`), so words looked for anywhere in it are found in another message's at some minutes of the hour.
+ */
+export const saying = (page: Page, begin: string) => page.getByText(new RegExp(`^${begin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 
 /** What the phone keeps on its disk (`keptStore.ts`): how many records its Views and its last lists take, and every word of them, so one left in the clear anywhere is found. */
 export const keptOnDisk = (page: Page) => page.evaluate(async () => {

@@ -206,6 +206,13 @@ fn a_hermes_call_whose_prompt_was_not_said_is_incomplete_and_never_zero() {
     let unsaid = usage_with("prompt_reported", false.into()).unwrap();
     assert!(unsaid.incomplete);
     assert_eq!(unsaid.tokens.input, 800);
+    // 0.23.4 has no such word: the plugin hands on null.
+    let older = usage_with("prompt_reported", serde_json::Value::Null).unwrap();
+    assert!(!older.incomplete);
+    let nothing = usage::hermes::event(hermes_call(serde_json::json!({"usage": {
+        "input_tokens": 0, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "cache_write_by_ttl": [], "reasoning_tokens": 0, "prompt_reported": null}})));
+    assert!(nothing.unwrap().incomplete);
     let none = usage::hermes::event(hermes_call(serde_json::json!({"usage": null}))).unwrap();
     assert!(none.incomplete);
     // The whole of what Hermes 1.1.1 told of a provider that names no
@@ -337,6 +344,7 @@ fn pi_or_omp_usage(agent: Agent) {
     fs::create_dir_all(&root).unwrap();
     let file = root.join("session.jsonl");
     fs::write(&file, concat!(
+        // A header without a time tells no copy apart: every call counts.
         "{\"type\":\"session\",\"id\":\"native-session\",\"cwd\":\"/work/app\"}\n",
         "{\"type\":\"message\",\"id\":\"native-message\",\"timestamp\":\"2026-10-01T12:00:00Z\",\"message\":{\"role\":\"assistant\",\"model\":\"native-model\",\"provider\":\"openai-codex\",\"usage\":{\"input\":10,\"output\":20,\"cacheRead\":900,\"cacheWrite\":30,\"cost\":{\"total\":0.25}}}}\n"
     )).unwrap();
@@ -354,6 +362,12 @@ fn pi_or_omp_usage(agent: Agent) {
     );
     assert_eq!(event.recorded_cost_micro_usd, Some(250_000));
     assert_eq!(event.provider.as_deref(), Some("openai-codex"));
+    // The key ledgers already hold: another one counts a call again as soon
+    // as its agent rewrites the file, which reads it from its start.
+    assert_eq!(
+        event.key,
+        "d982c4312639337b64099f1d69afb757e7d0c4d5a540890f04a5efe9e943a048"
+    );
     let copy = root.join("copy.jsonl");
     fs::copy(&file, &copy).unwrap();
     assert_eq!(
@@ -371,6 +385,66 @@ fn pi_or_omp_usage(agent: Agent) {
         .events
         .is_empty()
     );
+}
+
+/// Pi 1.9.1 and omp 19.4.11 fork by writing the source's records, ids and
+/// times kept, below a header of the fork's own, and a fork of that fork
+/// copies them again (real files, 2026-12-27). Three calls were made here.
+#[test]
+fn a_pi_or_omp_fork_counts_only_the_calls_made_in_it() {
+    let header = |id: &str, at: &str| {
+        format!(
+            "{{\"type\":\"session\",\"id\":\"{id}\",\"timestamp\":\"{at}\",\"cwd\":\"/work/app\"}}\n"
+        )
+    };
+    let call = |id: &str, at: &str| {
+        format!(
+            "{{\"type\":\"message\",\"id\":\"{id}\",\"timestamp\":\"{at}\",\"message\":{{\"role\":\"assistant\",\"model\":\"native-model\",\"usage\":{{\"input\":10,\"output\":20}}}}}}\n"
+        )
+    };
+    // The fork was made in the same second as the source's last call, and its
+    // own first call in the very millisecond its header names: a tie is the
+    // fork's, so no call is ever lost to it.
+    let first = call("aaaaaaaa", "2026-10-01T12:00:01.100Z");
+    let second = call("bbbbbbbb", "2026-10-01T12:00:01.900Z");
+    let third = call("cccccccc", "2026-10-01T12:00:03.300Z");
+    let files = [
+        (
+            "source",
+            header("source", "2026-10-01T12:00:00.000Z") + &first,
+        ),
+        (
+            "fork",
+            header("fork", "2026-10-01T12:00:01.900Z") + &first + &second,
+        ),
+        (
+            "fork-of-fork",
+            header("fork-of-fork", "2026-10-01T12:00:03.000Z") + &first + &second + &third,
+        ),
+    ];
+    for agent in [Agent::Pi, Agent::Omp] {
+        let home = tempfile::tempdir().unwrap();
+        let root =
+            hide_session::session_root(&hide_session::Accounts::new(home.path()), agent).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let mut counted = Vec::new();
+        for (name, text) in &files {
+            let path = root.join(format!("{name}.jsonl"));
+            fs::write(&path, text).unwrap();
+            for event in usage_drain(home.path(), agent, &path, None).0 {
+                counted.push((event.session, event.at_ms));
+            }
+        }
+        assert_eq!(
+            counted,
+            [
+                ("source".to_owned(), 1_790_856_001_000),
+                ("fork".to_owned(), 1_790_856_001_000),
+                ("fork-of-fork".to_owned(), 1_790_856_003_000),
+            ],
+            "{agent:?}"
+        );
+    }
 }
 
 #[test]

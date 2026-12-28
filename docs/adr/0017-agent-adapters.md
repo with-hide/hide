@@ -28,6 +28,7 @@ It keeps three lists of agents: `AgentId`, the rows' key; `HookDialect`, which c
 A list that would only name an agent's values is not one of them: a value goes into the definition file, and `start` on the row (`Launch`, the file's `[launch]`) is present for an agent Hide starts, puts to sleep, wakes and forks, all four or none.
 Common code asks the row, never which agent it has; code only one agent needs sits in a file named after it, and `scripts/check-agent-seam.py` fails on a name anywhere else but its listed exceptions.
 `hide-agent-hooks` still owns installed hook bytes and command arguments, input/output formats and the only writes to operator hook files.
+`hide-session` asks an agent's store of sessions for every fact of where a session is, whose it is and what it did through one row per agent (`hide-session/src/store.rs`), so an agent with a store of its own answers in its own file and one that leaves an answer out does not compile.
 `hide-session` owns session location and parsing, including whether a format reports user turns; the delivery gate conservatively holds a letter when such a reader cannot establish the current turn.
 `hide-session::thread` reads a session as the ACP session updates an editor would receive (PRD session-thread-acp): message and thought chunks, tool calls with their kind, input, diffs and output, and plans, in the official `agent-client-protocol-schema` types it re-exports.
 It reads the agent's own records and never an ACP server's `session/load`, which writes to the session it loads ([agent-hooks.md: ACP servers](../agent-hooks.md#acp-servers)), and it writes nothing.
@@ -45,7 +46,7 @@ Desk requests typed ACP notices and leaves those, along with provenance-tagged n
 A screen reads one through the core ([Session threads](0026-session-threads.md#session-threads)); `hide-session/examples/thread.rs` is the development reader.
 `hide-kit` projects the shared rows into pieces and owns installation policy, while core feature gates read the relevant independent capability.
 Pi's and omp's letters, Memory and opener guard, and omp's subagent count and `ask` guard, come the same way from Hide's extension ([agent-hooks.md: Pi and omp: Hide's extension](../agent-hooks.md#pi-and-omp-hides-extension)).
-Pi 1.0.4 and omp 18.7.0 extend the shared file reader through `hide-session::native_file`: the first version3 session header proves the native ID and exact cwd under the respective default `.pi/agent/sessions` or `.omp/agent/sessions` root.
+Pi 1.0.4 and omp 18.7.0 extend the shared file reader through `hide-session/src/pi.rs`: the first version3 session header proves the native ID and exact cwd under the respective default `.pi/agent/sessions` or `.omp/agent/sessions` root.
 The native default cwd directory is additionally required because Pi's ID lookup outside it prompts to fork instead of resuming the same session; lossy folder encoding still never proves ownership.
 Filename suffixes never supply an ID, and links below home and custom session directories confer no read authority.
 Native IDs ending in `.jsonl` are refused locally because this CLI treats that argument as a path.
@@ -115,7 +116,7 @@ A session shows the messages in use and the ones a compaction archived, each onc
 The session's own row proves its checkout, and one that names none (a conversation `/new` opened, 1.1.1) is proven by its id alone, which only its own pane reports; no file is its own, so none is watched.
 The shape of the database is told by the columns the reads need and never by `schema_version`, which Hermes raises for changes of data alone and leaves when it adds a column: a newer number with those columns reads, and a database without one of them is refused as `hermes_db_schema_unknown`, which a node answers as unsupported.
 The gateway quits when it is idle and takes its WAL with it, which the guarded read below meets as it meets agy's.
-Its row stands outside `ADAPTERS`, as retired Cursor's does, until Hide can start Hermes: every listing walks `SessionFormat::supported`, which holds no format whose row is not listed, so no screen, search, usage page or reader advertisement names it, while a read that names a session of its own answers.
+Every listing walks `SessionFormat::supported`, which holds no format whose row is not listed, as retired Cursor's is not: no screen, search, usage page or reader advertisement names it, while a read that names a session of its own answers.
 Provider databases are read through one guarded read (`hide_session::sqlite`): agy's conversation index, which alone proves an agy conversation's checkout, Cursor's store and Hermes's.
 Reads of the same canonical database path are serialized from admission through handle destruction, so closing a validation handle cannot release a peer SQLite connection's process locks; contention is refused as busy, and the gate registry retains at most 64 live paths.
 Its private SQLite VFS allows only existing main and WAL files opened read-only, refuses deletion and temporary or journal files, and keeps shared memory read-only; SQLite cannot create a missing WAL even if the provider removes it during admission.

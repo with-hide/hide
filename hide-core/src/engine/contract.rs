@@ -1355,11 +1355,13 @@ fn launched_input_reaches_npms_program(shell: &str) {
     ));
 
     // A local npm install of Codex whose script writes the words it was
-    // given to the file its pane names.
+    // given to the file its pane names, and leaves a program of its own
+    // running after it, as Hermes leaves its account's gateway.
     let install = tempfile::tempdir().unwrap();
     let form = npm_install(
         install.path(),
-        "require('fs').writeFileSync(process.env.HIDE_TEST_ARGV, JSON.stringify(process.argv.slice(2)));",
+        "require('fs').writeFileSync(process.env.HIDE_TEST_ARGV, JSON.stringify(process.argv.slice(2)));\n\
+         require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 90000)'], {detached: true, stdio: 'ignore'}).unref();",
     );
 
     let short = "100% of %PATH% & a ^ b \"quoted\" a\\\"b c:\\dir\\\nnext line";
@@ -1416,6 +1418,15 @@ fn launched_input_reaches_npms_program(shell: &str) {
             Some(input),
             "{shell} did not hand the input over as its last word"
         );
+        // The shell waits for the program alone, never for what it left.
+        engine
+            .submit_text(WAIT, &pane, &computed_echo("back"))
+            .unwrap();
+        until("the shell reads the next line", || {
+            engine
+                .read_pane(WAIT, &pane, "visible", 40)
+                .is_ok_and(|read| read.text.contains("back-42"))
+        });
     }
 }
 

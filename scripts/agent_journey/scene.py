@@ -53,7 +53,7 @@ POLL_SECONDS = 1
 # Repetitions a survey makes of one scene from a clean one.
 SURVEY_REPETITIONS = 3
 
-KEYS = {"enter": b"\r", "esc": b"\x1b", "tab": b"\t", "shift_tab": b"\x1b[Z", "up": b"\x1b[A", "down": b"\x1b[B"}
+KEYS = {"enter": b"\r", "esc": b"\x1b", "ctrl_c": b"\x03", "tab": b"\t", "shift_tab": b"\x1b[Z", "up": b"\x1b[A", "down": b"\x1b[B"}
 # What the core's `doorbell.held` reasons mean for a scene (delivery.md): the
 # guard that held a letter, and whether it is structural. A clock only delays
 # the line, so a cell that only a clock held until the end of the window is

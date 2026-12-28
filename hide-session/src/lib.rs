@@ -2,6 +2,8 @@
 //!
 //! The crate has deliberately separate responsibilities:
 //!
+//! - `store` is the one place that chooses an agent's store of sessions, whose
+//!   answers every reader below asks for.
 //! - `source` is the one layer that opens a session file and cuts it into
 //!   records; every reader below takes its records from it.
 //! - [`SessionLocator`] resolves a reported session identity or a working
@@ -33,7 +35,9 @@ pub mod bell_line;
 pub mod call_shell;
 pub mod calls;
 mod catalog;
+mod claude;
 mod claude_attachment;
+mod codex;
 mod conversation_cursor;
 pub mod cursor;
 mod envelope;
@@ -48,6 +52,7 @@ pub mod links;
 mod named_prs;
 mod native_file;
 pub mod pasted;
+mod pi;
 mod refusal;
 pub mod session_account;
 pub mod session_activity;
@@ -56,6 +61,7 @@ mod sightings;
 mod source;
 mod sqlite;
 pub mod stamp;
+mod store;
 pub mod thread;
 pub mod tools;
 pub mod turns;
@@ -85,11 +91,11 @@ pub use label_owner::{
 pub use conversation_cursor::{
     ConversationCheckpoint, ConversationCursor, ConversationRead, read_conversation,
 };
+use conversation_cursor::{LargeRecord, Over};
 
 pub use catalog::{
     ProjectSession, ProjectSessions, SESSION_DISCOVERY_LIMIT, SESSIONS_CUT, SessionAvailability,
-    SessionCatalog, SessionCatalogError, SessionFilter, SessionStoreRefusal, WorkedFolder,
-    WorkedFolders,
+    SessionCatalog, SessionCatalogError, SessionStoreRefusal, WorkedFolder, WorkedFolders,
 };
 
 /// Number of recent day directories used when the engine has not reported a Codex
@@ -150,16 +156,11 @@ pub const SESSION_INCREMENT_READ_LIMIT_BYTES: u64 = 1024 * 1024;
 /// Largest individual JSONL record retained or parsed by a cursor.
 pub const SESSION_LINE_LIMIT_BYTES: usize = 256 * 1024;
 
-/// The folder that holds `agent`'s session files in the account a read of
-/// it locates in (`Accounts::reading`, the default unless a read named
-/// another), `None` for an agent that keeps no file per session: that
-/// account's `sessions` place ([`account`]). Retired Cursor's is below the
-/// home.
+/// Where `agent`'s sessions lie in the account a read of it locates in
+/// (`Accounts::reading`, the default unless a read named another): that
+/// account's `sessions` place ([`account`]).
 pub fn session_root(accounts: &Accounts, agent: Agent) -> Option<PathBuf> {
-    match agent {
-        Agent::Cursor => Some(accounts.home().join(cursor::SESSIONS)),
-        _ => accounts.root(agent).map(|root| root.place.clone()),
-    }
+    accounts.root(agent).map(|root| root.place.clone())
 }
 
 /// Every folder `agent` keeps its session files in, one per account the node
@@ -168,31 +169,24 @@ pub fn session_root(accounts: &Accounts, agent: Agent) -> Option<PathBuf> {
 /// from the account's folder with no link on the way (D-36); the default
 /// account's is listed as it is, a link followed (B29).
 pub(crate) fn session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
-    match agent {
-        Agent::Cursor => session_root(accounts, agent).into_iter().collect(),
-        _ => accounts
-            .roots(agent)
-            .filter(|(key, root)| {
-                key.is_default()
-                    || native_file::checked_path_under(&root.anchor, root.suffix(), &root.place)
-                        .is_ok()
-            })
-            .map(|(_, root)| root.place.clone())
-            .collect(),
-    }
+    accounts
+        .roots(agent)
+        .filter(|(key, root)| {
+            key.is_default()
+                || native_file::checked_path_under(&root.anchor, root.suffix(), &root.place).is_ok()
+        })
+        .map(|(_, root)| root.place.clone())
+        .collect()
 }
 
 /// The default account's folders of `agent` that [`inside_session_root`]
 /// resolves a path against, every link followed.
 fn default_session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
-    match agent {
-        Agent::Cursor => session_root(accounts, agent).into_iter().collect(),
-        _ => accounts
-            .roots(agent)
-            .filter(|(key, _)| key.is_default())
-            .map(|(_, root)| root.place.clone())
-            .collect(),
-    }
+    accounts
+        .roots(agent)
+        .filter(|(key, _)| key.is_default())
+        .map(|(_, root)| root.place.clone())
+        .collect()
 }
 
 /// Why [`inside_session_root`] refused a path.
@@ -257,7 +251,7 @@ pub fn inside_session_root(
             .innermost(agent, path)
             .filter(|(key, _)| !key.is_default())
         {
-            return native_file::checked_path_under(&root.anchor, root.suffix(), path);
+            return (store::of(agent).checked_path)(root, path);
         }
         roots.extend(default_session_roots(accounts, agent));
     }
@@ -744,14 +738,12 @@ impl SessionLocator {
         cwd: Option<&str>,
     ) -> Result<PathBuf> {
         // Pi's lossy folder and file names are never native ownership proof.
+        let locate = |identity| {
+            let budget = &mut DiscoveryBudget::default();
+            (store::of(agent).locate)(&self.accounts, identity, cwd, budget)
+        };
         if agent.requires_native_file_proof() {
-            return native_file::locate(
-                &self.accounts,
-                agent,
-                identity,
-                cwd,
-                &mut DiscoveryBudget::default(),
-            );
+            return locate(identity);
         }
         // A session the engine reported for this pane is that pane's session, full
         // stop, and a reported session whose file does not exist yet is a
@@ -765,162 +757,15 @@ impl SessionLocator {
         // reported again by the runtime hook, so a switch reaches here as a
         // new id. The cwd search below serves only a pane with no reported
         // session at all.
-        let mut budget = DiscoveryBudget::default();
-        if let Some(identity) = identity {
-            let path = self.reported_path(agent, cwd, identity, &mut budget)?;
-            self.resolved.insert(pane_id.to_owned(), path.clone());
-            return Ok(path);
-        }
-
-        if let Some(path) = self.resolved.get(pane_id)
+        if identity.is_none()
+            && let Some(path) = self.resolved.get(pane_id)
             && path.is_file()
         {
             return Ok(path.clone());
         }
-
-        let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
-        match self.newest_for_cwd(agent, cwd, &mut budget)? {
-            Some(path) => {
-                self.resolved.insert(pane_id.to_owned(), path.clone());
-                Ok(path)
-            }
-            None => match self.resolved.get(pane_id) {
-                Some(path) if path.is_file() => Ok(path.clone()),
-                _ => Err(SessionError::SessionFileMissing),
-            },
-        }
-    }
-
-    fn reported_path(
-        &self,
-        agent: Agent,
-        cwd: Option<&str>,
-        identity: &SessionIdentity,
-        budget: &mut DiscoveryBudget,
-    ) -> Result<PathBuf> {
-        match identity {
-            SessionIdentity::Path(path) => path
-                .is_file()
-                .then_some(path.clone())
-                .ok_or(SessionError::SessionFileMissing),
-            SessionIdentity::Id(id) => match agent {
-                Agent::Claude => self.claude_path_for_id(cwd, id, budget),
-                Agent::Codex => self.codex_path_for_id(id, budget),
-                Agent::Grok
-                | Agent::Pi
-                | Agent::Omp
-                | Agent::Cursor
-                | Agent::Antigravity
-                | Agent::Hermes => {
-                    native_file::locate(&self.accounts, agent, Some(identity), cwd, budget)
-                }
-            },
-        }
-    }
-
-    fn claude_root(&self) -> PathBuf {
-        session_root(&self.accounts, Agent::Claude).expect("Claude keeps a file per session")
-    }
-
-    fn codex_root(&self) -> PathBuf {
-        session_root(&self.accounts, Agent::Codex).expect("Codex keeps a file per session")
-    }
-
-    fn claude_path_for_id(
-        &self,
-        cwd: Option<&str>,
-        id: &str,
-        budget: &mut DiscoveryBudget,
-    ) -> Result<PathBuf> {
-        let name = format!("{id}.jsonl");
-        if let Some(cwd) = cwd {
-            let direct = self.claude_root().join(project_directory(cwd)).join(&name);
-            if direct.is_file() {
-                return Ok(direct);
-            }
-        }
-        let root = self.claude_root();
-        for entry in read_directory(&root, budget)? {
-            let candidate = entry.join(&name);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-        Err(SessionError::SessionFileMissing)
-    }
-
-    fn codex_path_for_id(&self, id: &str, budget: &mut DiscoveryBudget) -> Result<PathBuf> {
-        for directory in self.recent_codex_days(budget)? {
-            for path in jsonl_files(&directory, budget)? {
-                if path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().contains(id))
-                {
-                    return Ok(path);
-                }
-            }
-        }
-        Err(SessionError::SessionFileMissing)
-    }
-
-    fn newest_for_cwd(
-        &self,
-        agent: Agent,
-        cwd: &str,
-        budget: &mut DiscoveryBudget,
-    ) -> Result<Option<PathBuf>> {
-        match agent {
-            Agent::Claude => Ok(newest_by_modified(jsonl_files(
-                &self.claude_root().join(project_directory(cwd)),
-                budget,
-            )?)),
-            Agent::Codex => self.newest_codex_session(cwd, budget),
-            Agent::Grok
-            | Agent::Pi
-            | Agent::Omp
-            | Agent::Cursor
-            | Agent::Antigravity
-            | Agent::Hermes => {
-                native_file::locate(&self.accounts, agent, None, Some(cwd), budget).map(Some)
-            }
-        }
-    }
-
-    fn newest_codex_session(
-        &self,
-        cwd: &str,
-        budget: &mut DiscoveryBudget,
-    ) -> Result<Option<PathBuf>> {
-        let mut candidates = Vec::new();
-        for directory in self.recent_codex_days(budget)? {
-            for path in jsonl_files(&directory, budget)? {
-                let Some(modified) = fs::metadata(&path).and_then(|data| data.modified()).ok()
-                else {
-                    continue;
-                };
-                candidates.push((modified, path));
-            }
-        }
-        candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-        for (_, path) in candidates {
-            if source::facts::codex_cwd(&path)?.as_deref() == Some(cwd) {
-                return Ok(Some(path));
-            }
-        }
-        Ok(None)
-    }
-
-    fn recent_codex_days(&self, budget: &mut DiscoveryBudget) -> Result<Vec<PathBuf>> {
-        let mut days = Vec::new();
-        for year in newest_directories(&self.codex_root(), 2, budget)? {
-            for month in newest_directories(&year, 2, budget)? {
-                days.extend(newest_directories(&month, CODEX_FALLBACK_DAYS, budget)?);
-            }
-        }
-        days.sort();
-        days.reverse();
-        days.truncate(CODEX_FALLBACK_DAYS);
-        Ok(days)
+        let path = locate(identity)?;
+        self.resolved.insert(pane_id.to_owned(), path.clone());
+        Ok(path)
     }
 }
 
@@ -975,51 +820,6 @@ fn newest_by_modified(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBu
         })
         .max_by_key(|(modified, _)| *modified)
         .map(|(_, path)| path)
-}
-
-/// The folder Claude Code keeps a cwd's sessions in, under
-/// `~/.claude/projects`, by its own rule (Claude Code 2.1.319): every UTF-16
-/// unit of the cwd that is not an ASCII letter or digit becomes `-`, so
-/// `/Users/example/.hide/x_y` is `-Users-example--hide-x-y` and
-/// `C:\Users\example` is `C--Users-example`; a name past 200 units keeps its
-/// first 200 and adds `-` and the cwd's string hash in base 36. Replacing `/`
-/// alone missed every cwd with a dot, an underscore or a space, as each
-/// worktree under `~/.hide`.
-fn project_directory(cwd: &str) -> String {
-    const LIMIT: usize = 200;
-    let name: String = cwd
-        .encode_utf16()
-        .map(|unit| match u8::try_from(unit) {
-            Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
-            _ => '-',
-        })
-        .collect();
-    if name.len() <= LIMIT {
-        return name;
-    }
-    // JavaScript's `(hash << 5) - hash + unit | 0` over the cwd's units.
-    let hash = cwd.encode_utf16().fold(0_i32, |hash, unit| {
-        hash.wrapping_shl(5)
-            .wrapping_sub(hash)
-            .wrapping_add(i32::from(unit))
-    });
-    format!(
-        "{}-{}",
-        &name[..LIMIT],
-        base36(i64::from(hash).unsigned_abs())
-    )
-}
-
-fn base36(mut value: u64) -> String {
-    let mut digits = Vec::new();
-    loop {
-        digits.push(char::from_digit((value % 36) as u32, 36).unwrap_or('0'));
-        value /= 36;
-        if value == 0 {
-            break;
-        }
-    }
-    digits.iter().rev().collect()
 }
 
 /// Return the newest Codex JSONL files in the newest YYYY/MM/DD directory.
@@ -1225,7 +1025,7 @@ pub(crate) fn parse_events_into(
                 bytes,
                 ended,
             } => match conversation_cursor::pass_over(
-                agent,
+                &format.over,
                 &mut over,
                 (first, kept, bytes, ended),
                 start,
@@ -1291,6 +1091,8 @@ struct Format {
     extract: fn(&Value, &dyn Fn() -> CommandReply) -> LineResult,
     link: links::LinkLine,
     turns: Turns,
+    /// What a record over the line cap still says.
+    over: Over,
 }
 
 impl Format {
@@ -1309,6 +1111,13 @@ impl Format {
                     human_starts_turn: true,
                     replies: true,
                 },
+                over: Over::Marks {
+                    reset: None,
+                    wake: agent
+                        .reports_wake_devices()
+                        .then_some(LargeRecord::claude_wake_mark as fn(&_) -> _),
+                    marks: LargeRecord::claude,
+                },
             },
             Agent::Codex => Format {
                 extract: |item, _| parse_codex_line(item),
@@ -1319,6 +1128,11 @@ impl Format {
                     tools: Some(tools::codex as tools::Parser),
                     human_starts_turn: false,
                     replies: false,
+                },
+                over: Over::Marks {
+                    reset: Some("compacted"),
+                    wake: None,
+                    marks: LargeRecord::codex,
                 },
             },
             Agent::Grok => Format {
@@ -1331,9 +1145,10 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::Reduced,
             },
             Agent::Pi => Format {
-                extract: |item, _| native_file::parse_line(Agent::Pi, item),
+                extract: |item, _| pi::parse_line(Agent::Pi, item),
                 link: links::pi_line,
                 turns: Turns {
                     parser: Some(turns::native::omp),
@@ -1342,9 +1157,10 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::UNREADABLE,
             },
             Agent::Omp => Format {
-                extract: |item, _| native_file::parse_line(Agent::Omp, item),
+                extract: |item, _| pi::parse_line(Agent::Omp, item),
                 link: links::pi_line,
                 turns: Turns {
                     parser: Some(turns::native::omp),
@@ -1353,6 +1169,7 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::UNREADABLE,
             },
             Agent::Antigravity => Format {
                 extract: |item, _| antigravity::parse_line(item),
@@ -1366,6 +1183,13 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                over: Over::Marks {
+                    reset: None,
+                    wake: agent
+                        .reports_wake_devices()
+                        .then_some(LargeRecord::agy_wake_mark as fn(&_) -> _),
+                    marks: LargeRecord::antigravity,
+                },
             },
             Agent::Hermes => Format {
                 extract: |item, _| hermes::parse_line(item),
@@ -1377,6 +1201,8 @@ impl Format {
                     human_starts_turn: true,
                     replies: false,
                 },
+                // A row says its size before it is read.
+                over: Over::UNREADABLE,
             },
             Agent::Cursor => return None,
         })
@@ -1446,6 +1272,7 @@ fn parse_value(
                 human_starts_turn,
                 replies,
             },
+        ..
     } = *format;
     found.begin_record();
     link(value, line_offset, found);
@@ -2848,35 +2675,6 @@ mod tests {
             EventKind::Human
         );
         assert!(!parse_codex_events(&codex).events[0].is_provider_injected());
-    }
-
-    /// Claude Code's own folder names, worked out with its rule in
-    /// JavaScript: `-` for each unit that is not an ASCII letter or digit,
-    /// and a long name cut at 200 with its hash.
-    #[test]
-    fn a_cwd_names_the_folder_claude_code_names_for_it() {
-        let long = format!(
-            "/Users/example/.hide-dev/vlp/home/work/{}end",
-            "deeply_nested.folder/".repeat(9)
-        );
-        for (cwd, folder) in [
-            (
-                "/Users/example/.hide-dev/vlp/home/work",
-                "-Users-example--hide-dev-vlp-home-work",
-            ),
-            (
-                "/Users/example/.hide/worktrees/herdr_ide/fix device",
-                "-Users-example--hide-worktrees-herdr-ide-fix-device",
-            ),
-            ("C:\\Users\\example\\proj.x", "C--Users-example-proj-x"),
-            ("/tmp/caf\u{e9}/\u{1f600}", "-tmp-caf----"),
-            (
-                long.as_str(),
-                "-Users-example--hide-dev-vlp-home-work-deeply-nested-folder-deeply-nested-folder-deeply-nested-folder-deeply-nested-folder-deeply-nested-folder-deeply-nested-folder-deeply-nested-folder-deeply-nested--33hm68",
-            ),
-        ] {
-            assert_eq!(project_directory(cwd), folder, "{cwd}");
-        }
     }
 
     /// A pane in a worktree under `~/.hide` finds its Claude session, by its

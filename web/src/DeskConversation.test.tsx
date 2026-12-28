@@ -1126,7 +1126,7 @@ describe("a bot's lasting conversation", () => {
     expect(find("[data-desk-talk-foot]"), "no copy at the conversation's foot").toBeNull();
 
     await press("[data-desk-check-act='choice-0']");
-    expect(sends()).toEqual([{ thread: 7, text: "남기기", mentions: [], ask: 24, way: "choice" }]);
+    expect(sends()).toEqual([{ thread: 7, text: "남기기", mentions: [], from_conversation: true, ask: 24, way: "choice" }]);
     await press("[data-desk-check-row='desk:9:26']");
     expect([opened(), ...waiting()]).toEqual(["desk:9:26", "desk:7:24", "desk:8:25"]);
     await press("[data-desk-check-act='retry']");
@@ -1259,7 +1259,7 @@ describe("a bot's lasting conversation", () => {
     await type(CENTRE, "응, 남겨 줘");
     // ⌘↵ opens a new thread for a message, never for an answer.
     await enter(CENTRE, FIELD);
-    expect(sends()).toEqual([{ thread: 7, text: "> [질문에 답함](#item-24)\n> 이슈로 남길까요?\n\n응, 남겨 줘", mentions: [], intent: expect.any(String), ask: 24, way: "direct" }]);
+    expect(sends()).toEqual([{ thread: 7, text: "> [질문에 답함](#item-24)\n> 이슈로 남길까요?\n\n응, 남겨 줘", mentions: [], from_conversation: true, intent: expect.any(String), ask: 24, way: "direct" }]);
     await waits(question(8, 25, "언제 낼까요?"));
     expect(find("[data-answered-here='7']")?.textContent).toContain("#7 질문에 답함");
     expect(box(botBox(BOT))?.quote ?? null).toBeNull();
@@ -1296,8 +1296,10 @@ describe("a bot's lasting conversation", () => {
   // Decisions 11 and 23.
   it("heads a message that tells threads' results with their names, which open them, and keeps the line where one started", async () => {
     rows = [row(7, "모바일 목록"), row(8, "릴리스", { origin: undefined })];
-    talk.push({ ...(bot(3, "둘 다 끝났어요") as Extract<DeskItem, { kind: "reply" }>), automation_threads: [7, 8] });
+    const result = (id: number, thread: number, letter_kind: string): DeskItem => ({ kind: "letter", id, thread, agent_id: "", pane_id: "", name: `#${thread}`, letter_kind, line: "끝냈어요", letter_id: `l${id}`, at_ms: 2, agent_kind: null, mark: null });
+    talk.push(result(4, 7, "report"), result(5, 8, "report"), { ...(bot(3, "둘 다 끝났어요") as Extract<DeskItem, { kind: "reply" }>), automation_threads: [7, 8] }, result(6, 8, "request"));
     await open();
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-item='letter']")].map((one) => one.dataset.deskLetterKind), "what brought a result is not drawn beside it, a bot's call is").toEqual(["request"]);
     const head = find("[data-desk-result-head]")!;
     expect(head.closest("[data-scroll-anchor]")?.getAttribute("data-scroll-anchor")).toBe("3");
     expect([...head.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["모바일 목록#7", "릴리스#8"]);

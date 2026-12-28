@@ -3,13 +3,16 @@ so the nightly's agent canary measures what an operator installing today gets.
 
 Every source is the one the vendor's own installer asks: npm's `latest`
 dist-tag for an npm row, Grok's `stable` channel pointer, omp's latest
-GitHub release, and agy's manifest of each system CI installs it on, whose
-file and sha512 the row records, as the pin does (contracts/README.md). A
+GitHub release, agy's manifest of each system CI installs it on, whose
+file and sha512 the row records, and Hermes's latest GitHub release, whose
+commit and install scripts the row records, as the pin does
+(contracts/README.md). A
 source that does not answer a version fails the whole table rather than
 leaving a row at its pin, which would read as measured, and the failure
 names the source.
 """
 
+import hashlib
 import http.client
 import json
 import os
@@ -23,6 +26,8 @@ from . import clis
 GROK_CHANNEL = "https://x.ai/cli/stable"
 GITHUB_API = "https://api.github.com/"
 OMP_LATEST = f"{GITHUB_API}repos/can1357/oh-my-pi/releases/latest"
+HERMES_REPOSITORY = f"{GITHUB_API}repos/NousResearch/hermes-agent"
+HERMES_SCRIPT = "https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/{name}"
 # The token GitHub's API is asked with. The nightly passes its job's own, so
 # omp's read counts against that token rather than the anonymous limit of 60
 # an hour a hosted runner's address shares with every other job behind it
@@ -35,10 +40,11 @@ AGY_MANIFESTS = {system: f"https://antigravity-cli-auto-updater-974169037036.us-
                  for system, name in zip(clis.AGY_SYSTEMS, ("darwin_arm64", "linux_amd64", "windows_amd64"))}
 VERSION = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$")
 # The fields of a row that name one release, those `latest` answers: its
-# version and, for agy, each system's file and sha512. The canary's record
+# version, for agy each system's file and sha512, and for Hermes its commit
+# and its install scripts' sha256. The canary's record
 # keeps them for the release it measured, so the weekly `agent pins` job
 # writes that same release over a pin (scripts/agent-cli-pins.py).
-RELEASE = ("version", "files")
+RELEASE = ("version", "files", "commit", "scripts")
 
 
 class SourceError(Exception):
@@ -95,6 +101,8 @@ def latest(kind, row, read=fetch, npm=npm_latest):
         return {"version": checked(kind, fetch_json(read, OMP_LATEST).get("tag_name"))}
     if installer == "agy":
         return agy_latest(kind, read)
+    if installer == "hermes":
+        return hermes_latest(kind, read)
     raise SourceError(f"{kind}: no latest source for the installer {installer!r}")
 
 
@@ -110,6 +118,19 @@ def agy_latest(kind, read):
             raise SourceError(f"{kind}: the {system} manifest names no url and sha512")
         files[system] = {"url": manifest["url"], "sha512": manifest["sha512"].lower()}
     return {"version": versions.pop(), "files": files}
+
+
+def hermes_latest(kind, read):
+    """Hermes's version, the commit its release names and the sha256 of each
+    install script there."""
+    tag = fetch_json(read, f"{HERMES_REPOSITORY}/releases/latest").get("tag_name")
+    version = checked(kind, tag)
+    commit = fetch_json(read, f"{HERMES_REPOSITORY}/commits/{tag}").get("sha") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise SourceError(f"{kind}: its release {tag} names no commit")
+    scripts = {name: hashlib.sha256(read(HERMES_SCRIPT.format(commit=commit, name=name)).encode()).hexdigest()
+               for name in clis.HERMES_SCRIPTS}
+    return {"version": version, "commit": commit, "scripts": scripts}
 
 
 def release(row):

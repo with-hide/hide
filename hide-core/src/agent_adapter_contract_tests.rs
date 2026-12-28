@@ -2,6 +2,25 @@
 
 use hide_agent_adapter::{ADAPTERS, Feature};
 
+/// What Hide does for `agent`, from the matrix kept beside the declarations
+/// and written apart from them, in the order a row lists it.
+pub(crate) fn supported_features(agent: &str) -> Vec<Feature> {
+    #[derive(serde::Deserialize)]
+    struct Sample {
+        id: String,
+        features: Vec<Feature>,
+    }
+    let samples: Vec<Sample> = serde_json::from_str(include_str!(
+        "../../hide-agent-adapter/tests/fixtures/support.json"
+    ))
+    .unwrap();
+    samples
+        .into_iter()
+        .find(|sample| sample.id == agent)
+        .unwrap_or_else(|| panic!("{agent} has no support sample"))
+        .features
+}
+
 #[test]
 fn an_unknown_start_kind_keeps_its_arguments_byte_exact() {
     let args = crate::codex_launch::start_arguments(
@@ -88,7 +107,7 @@ fn all_core_gates_accept_the_same_aliases_without_enabling_other_agents() {
     }
     assert_eq!(
         crate::model::AGENT_KINDS,
-        ["claude", "codex", "grok", "pi", "omp", "agy"]
+        ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
     );
     assert_eq!(
         crate::agent_find::agent_find("CLAUDE_CODE").unwrap().open,
@@ -110,6 +129,7 @@ fn a_newer_helpers_unknown_row_is_omitted_while_known_rows_keep_their_features()
             reason: None,
             why: None,
             location: None,
+            settings: None,
         },
         hook: None,
         update: None,
@@ -133,47 +153,16 @@ fn a_newer_helpers_unknown_row_is_omitted_while_known_rows_keep_their_features()
             .collect::<Vec<_>>(),
         ["claude-code", "grok", "omp"]
     );
-    assert!(
-        snapshot.agents[0]
-            .features
-            .iter()
-            .all(|feature| feature.supported)
-    );
-    assert_eq!(
-        snapshot.agents[1]
-            .features
-            .iter()
-            .filter(|feature| feature.supported)
-            .map(|feature| feature.id)
-            .collect::<Vec<_>>(),
-        [
-            Feature::Skill,
-            Feature::Bell,
-            Feature::Sleep,
-            Feature::Fork,
-            Feature::Start,
-            Feature::Titles
-        ]
-    );
-    // The OMP reader contract adds titles and exact lifecycle support to
-    // pi-omp-extension's collaboration contract, Memory included, and the bell.
-    assert_eq!(
-        snapshot.agents[2]
-            .features
-            .iter()
-            .filter(|feature| feature.supported)
-            .map(|feature| feature.id)
-            .collect::<Vec<_>>(),
-        [
-            Feature::Skill,
-            Feature::Guidance,
-            Feature::Letters,
-            Feature::Bell,
-            Feature::Memory,
-            Feature::Sleep,
-            Feature::Fork,
-            Feature::Start,
-            Feature::Titles,
-        ]
-    );
+    for row in &snapshot.agents {
+        assert_eq!(
+            row.features
+                .iter()
+                .filter(|feature| feature.supported)
+                .map(|feature| feature.id)
+                .collect::<Vec<_>>(),
+            supported_features(&row.id),
+            "{}",
+            row.id
+        );
+    }
 }

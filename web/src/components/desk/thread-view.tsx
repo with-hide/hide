@@ -1,5 +1,5 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type ReactNode, type Ref, type RefAttributes, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure, WorkingPhase } from "../../desk";
 import { askPlace, unquotedMentions } from "../../desk";
 import { letterPeerName } from "../letter-mark";
@@ -29,10 +29,10 @@ import { ROW_FACE, ThreadAsks, type BoxFold, type SessionFace } from "./thread-a
 import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
 import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
-import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
+import { goToEnd, goToTop, keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MESSAGE_COLUMN, MessageAside, MINE_BUBBLE, MINE_WIDTH, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
-import { splitSessionAnswer } from "../../deskQuote";
+import { answeringWords, splitSessionAnswers, type SessionAnswer } from "../../deskQuote";
 import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { onItsWay, RING_BESIDE, SendingRing, SentChoiceRow } from "../conversation/sending-ring";
@@ -47,7 +47,9 @@ import { HideNotices } from "../conversation/hide-notice";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
+import { EndScroller } from "../conversation/end-scroller";
 import { LatestButton } from "../conversation/latest-button";
+import { useRowsFromEnd } from "../conversation/rows-from-end";
 import { BackgroundEndLine, LiveCall, ThreadImage } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { AT_END, useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
@@ -190,8 +192,11 @@ function UserLine({ line, mine, found = null, device, pressOf, size }: { line: E
   // this window holds no thumbnail of is read back from the pane's machine.
   const photo = t("desk.thread.image");
   const sent = useMemo(() => lineFiles(line, photo), [line, photo]);
-  const { answers, words } = useMemo(() => splitSessionAnswer(sent.words), [sent.words]);
-  const shown = useMemo(() => unquotedMentions(words), [words]);
+  // One that answers questions reads as each question over its own answer.
+  const said = useMemo<readonly SessionAnswer[] | readonly { head?: undefined; words: string }[]>(() => {
+    const answers = splitSessionAnswers(sent.words);
+    return answers.length > 0 ? answers.map((one) => ({ ...one, words: unquotedMentions(one.words) })) : [{ words: unquotedMentions(sent.words) }];
+  }, [sent.words]);
   const read = useSentPictures(sent.files, device);
   // One the record holds is drawn as the record's own images are once it was read back, and is a file's mark until then.
   const [files, readBack] = useMemo(() => {
@@ -205,10 +210,14 @@ function UserLine({ line, mine, found = null, device, pressOf, size }: { line: E
   return (
     <div className={cn(MESSAGE_COLUMN, size === "phone" && mine ? cn(MINE_WIDTH, "items-end gap-xs") : "gap-xxs", line.sending !== undefined && "relative")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {line.sending === undefined ? null : <SendingRing on={onItsWay(line.sending)} className={RING_BESIDE} />}
-      {answers ? <QuoteBlock quote={answers} /> : null}
-      {shown ? (
-        <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
-      ) : null}
+      {said.map((one, at) => (
+        <Fragment key={at}>
+          {one.head === undefined ? null : <QuoteBlock quote={one} className={at > 0 ? "mt-sm" : undefined} />}
+          {one.words ? (
+            <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={one.words} mark={found === null ? null : foundMark(one.words, found)} pressOf={pressOf} /></p>
+          ) : null}
+        </Fragment>
+      ))}
       <SentAttachments files={files} size={size === "phone" ? "phone" : undefined} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
       {typeof line.sending === "object" ? <SentChoiceRow choice={line.sending} /> : null}
@@ -321,7 +330,7 @@ const COPY_ONLY: readonly PostAction[] = ["copy"];
 
 /** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
 function copiedWords(row: ConversationRow): string | null {
-  if (row.kind === "user") return splitSessionAnswer(sentWords(row.line.text).words).words || null;
+  if (row.kind === "user") return answeringWords(sentWords(row.line.text).words) || null;
   return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 
@@ -382,27 +391,17 @@ function useBrowserSelection(box: RefObject<HTMLDivElement | null>) {
  * conversation comes back to the row the operator was reading (`keptScroll`), held there while the rows around it are
  * measured until the operator scrolls (a wheel, a key, a drag or a touch, never the list's own scrolls) or the list is
  * taken somewhere on purpose (`release`: a find's hit, a lit question, the page before); a row the lines no longer hold
- * leaves it at its end.
+ * leaves it at its end. The phone's conversation, not `on` here, draws every row it holds and scrolls by itself (`EndScroller`).
  */
-function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void, pages?: readonly HeldPage[] | null, hit?: string | null, phone = false) {
+function useThreadList(on: boolean, ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void, pages?: readonly HeldPage[] | null, hit?: string | null) {
   const list = useRef<HTMLOListElement>(null);
   const [kept] = useState(() => (scrollKey === null ? null : keptScroll(scrollKey)));
   const anchor = useRef<ScrollPlace | null>(kept);
   const atEnd = useRef(kept === null);
   const lastTop = useRef(0);
-  /** How tall the box was as its end was last put in view: the phone's keyboard, and what folds over the reply under it, change that. */
-  const viewed = useRef(0);
-  /**
-   * Whether that box showed the conversation's end: as it was last laid out, or as the reader's own scroll or a jump on purpose left it.
-   * The phone's box is then kept at the end as it changes, whatever moved the scroll meanwhile and though a place is held: the first step
-   * of the iPhone's keyboard takes the home bar's room, so the box grows and shrinks by as much in one frame and the browser scrolls it
-   * up by that, and a place come back to can be the end as well.
-   */
-  const endShown = useRef(false);
-  // On a phone, programmatic `scrollTop` writes during an active touch drag or momentum scroll cancel iOS WebKit momentum
-  // and cause visible stutter, so a row's new height moves the scroll only once the gesture settles.
   const touching = useRef(false);
-  const { virtualizer, indexOf, aliasOf } = useDrawnRows({
+  const { virtualizer, indexOf, aliasOf, rowIndex } = useDrawnRows({
+    enabled: on,
     scroller: () => ref.current,
     rows,
     estimate: useCallback((index: number) => rowEstimate(rows[index]), [rows]),
@@ -411,7 +410,6 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     foot: rows.at(-1)?.kind === "foot" ? rows.length - 1 : null,
     pad: LIST_PAD,
     followsEnd: true,
-    still: (scrolling) => phone && (touching.current || scrolling),
   });
   // Which way the reader is reading the record, from their own input only (a wheel, a key, a drag or a touch): the list's
   // own scrolls (following the foot, holding a place as rows join or are measured, bringing a find's hit to the middle)
@@ -449,44 +447,33 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   useLayoutEffect(() => {
     const box = ref.current;
     return () => {
-      if (box && scrollKey !== null) keepScroll(scrollKey, atEnd.current ? null : (anchor.current ?? scrollPlace(box)));
+      if (on && box && scrollKey !== null) keepScroll(scrollKey, atEnd.current ? null : (anchor.current ?? scrollPlace(box)));
     };
-  }, [scrollKey]);
+  }, [on, scrollKey]);
   // To the foot by its offset, never by a row: a row's place moves as rows are measured, and a scroll aimed at a row
   // is aimed again for seconds, which would take back a reader who scrolled up meanwhile.
   const follow = useCallback(() => {
     const box = ref.current;
     if (box) virtualizer.scrollToOffset(box.scrollHeight);
   }, [ref, virtualizer]);
-  const listed = rows.length > 0;
+  const listed = on && rows.length > 0;
   useLayoutEffect(() => {
     const box = ref.current;
     const element = list.current;
     if (!box || !element) return undefined;
     // The held row is drawn at its estimated place, then placed again as the rows around it are measured; at the foot,
     // the rows growing as they are measured or as words stream in are followed, never fighting an active touch drag.
-    const observer = new ResizeObserver((changes) => {
+    const observer = new ResizeObserver(() => {
       if (touching.current) return;
-      viewed.current = box.clientHeight;
-      // A held place is let go only while the rows stand: ones just measured or joined under it are not what the reader saw.
-      const [boxMoved, rowsMoved] = [box, element].map((part) => changes.some((change) => change.target === part));
-      if (endShown.current && boxMoved && !(anchor.current && rowsMoved)) {
-        anchor.current = null;
-        atEnd.current = true;
-      }
       if (anchor.current) placeAt(box, anchor.current);
       else if (atEnd.current) follow();
-      endShown.current = phone && (atEnd.current || box.scrollHeight - box.scrollTop - box.clientHeight < AT_END);
     });
-    viewed.current = box.clientHeight;
     observer.observe(element);
-    // The phone's keyboard takes the lower part of the conversation, whose end stays in view above it.
-    if (phone) observer.observe(box);
     return () => observer.disconnect();
-  }, [listed, ref, follow, phone]);
+  }, [listed, ref, follow]);
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!box || rows.length === 0) return;
+    if (!on || !box || rows.length === 0) return;
     const moved = anchor.current && !indexOf.has(anchor.current.anchor) ? aliasOf.get(anchor.current.anchor) : undefined;
     if (moved !== undefined && anchor.current) anchor.current = { ...anchor.current, anchor: moved };
     const place = anchor.current;
@@ -497,21 +484,13 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
       placeAt(box, place);
     }
     if (!anchor.current && atEnd.current && !touching.current) follow();
-  }, [rows]);
-  // A new row is measured after it was drawn at its estimate: on a phone, where the reader's own words come at the press, the end is
-  // followed in that same frame, before the observer above is told a frame later.
-  const height = virtualizer.getTotalSize();
-  useLayoutEffect(() => {
-    if (phone && !anchor.current && atEnd.current && !touching.current) follow();
-  }, [phone, height, follow]);
+  }, [on, rows]);
   useLayoutEffect(() => {
     heading.current = null;
   }, [hit]);
   const onScroll = () => {
     const box = ref.current;
     if (!box) return;
-    // A box that grew and shrank since is no reader leaving its end: the observer, told after this, puts the end in view again.
-    if (phone && atEnd.current && !touching.current && box.clientHeight !== viewed.current) return;
     // The held place goes with the reader's own scroll only. The list's own (its lines read again and the box emptied
     // for a moment, rows measured, a page joining) can reach here a frame after the layout that made it, when the
     // held row stands anywhere, so the place stays held and the next layout places it again.
@@ -526,9 +505,6 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     if (held && box.scrollTop !== lastTop.current && reading) heading.current = down ? "newer" : "older";
     lastTop.current = box.scrollTop;
     atEnd.current = touching.current && !down ? false : box.scrollHeight - box.scrollTop - box.clientHeight < AT_END || (atEnd.current && down);
-    // A screen reader's scroll tells of no touch: it is the reader's once more stands below the box's top than the whole page could show,
-    // since no box that grew within the page moves its scroll that far.
-    if (atEnd.current || reading || box.scrollHeight - box.scrollTop > window.innerHeight) endShown.current = phone && atEnd.current;
     if (box.scrollTop < AT_END) onReachTop?.();
     if (box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
   };
@@ -569,7 +545,6 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   // The list taken somewhere on purpose (a find's hit, a lit question, the page before): the held place is let go.
   const release = useCallback(() => {
     anchor.current = null;
-    endShown.current = false;
   }, []);
   // `최신으로`: the reader goes to the foot and stays there while the newest page is read in place of the ones held.
   const toEnd = useCallback(() => {
@@ -578,8 +553,11 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     heading.current = null;
     follow();
   }, [follow]);
-  return { list, onScroll, onWheel, onKeyDown: () => steer(), onPointerDown, onTouchStart, onTouchMove, onTouchEnd, virtualizer, toEnd, release };
+  return { list, aliasOf, rowIndex, onScroll, onWheel, onKeyDown: () => steer(), onPointerDown, onTouchStart, onTouchMove, onTouchEnd, virtualizer, toEnd, release };
 }
+
+/** A row of the desktop's conversation, which stands where the rows over it end. */
+const NEAR_ROW = "absolute inset-x-0";
 
 /** How long after a key the scrolls that follow are the reader's own. */
 const STEER_MS = 250;
@@ -594,6 +572,7 @@ const LIT_MS = 2_000;
 
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_ROWS: readonly ConversationRow[] = [];
+const NO_BOX: RefObject<HTMLDivElement | null> = { current: null };
 
 /** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), the row (a question or a piece of running work), and which press it was. */
 type Lit = { id: string; sentence: MarkdownMark | null; ask: string; press: number };
@@ -719,7 +698,9 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const phoneViews = turnViews ?? NO_TURN_VIEWS;
   const box = useRef<HTMLDivElement>(null);
   const hover = useMessageHover();
-  const selected = useSelectedRows(box);
+  const phone = size === "phone";
+  // A row the phone drew stays, a selection's too.
+  const selected = useSelectedRows(phone ? NO_BOX : box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
   // What ↑ calls back into the box: the operator's own messages the record holds.
@@ -775,10 +756,12 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const litId = lit?.id ?? null;
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
-  const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null, size === "phone");
+  const scroller = useThreadList(!phone, box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null);
+  const shown = useRowsFromEnd(phone ? rows : NO_ROWS, scroller.rowIndex, keep, scrollKey === null ? null : (keptScroll(scrollKey)?.anchor ?? null));
+  const toEnd = () => (phone ? goToEnd(box.current) : scroller.toEnd());
   // Words said here bring the conversation to its end, where they stand, wherever the reader was.
   useLayoutEffect(() => {
-    if (said !== null) scroller.toEnd();
+    if (said !== null) toEnd();
   }, [said]);
   // A fold of a turn's one line, a run, a letter or a background end the conversation no longer holds (its page let go)
   // is forgotten with it.
@@ -816,7 +799,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
     if (olderLeft) {
       // At the top, the page before reads in above, where the operator is taken to look.
       scroller.release();
-      if (box.current) box.current.scrollTop = 0;
+      if (box.current) goToTop(box.current);
       onReachTop?.();
     }
   }, [seek, places, olderLeft, onReachTop]);
@@ -857,70 +840,76 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const phoneForm = size === "phone" ? ("phone" as const) : undefined;
   // The one tray over the box (Doop B4, N 2): the questions, the Views to look at and what the session still runs.
   const tray = <ThreadAsks tucked={size === "desktop"} fold={trayFold} asks={asks} onGo={goTo} onSet={onAsk} onAnswer={onAnswer} answering={answering} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
+  const drawRow = (index: number, place?: LiHTMLAttributes<HTMLLIElement> & RefAttributes<HTMLLIElement> & { "data-index": number }) => {
+    const row = rows[index]!;
+    const { writer, grouped, ends, at, head, timed, link } = placed[index]!;
+    // A step that joins the step before keeps its room inside the rail, so the rail runs on unbroken; a
+    // message's first row takes the message's own room, and a row that joins it from a turn of its own the
+    // joined room, each inside the message, so the message lights unbroken.
+    const empty = drawsNothing(row);
+    // The phone's conversations are one chat: my words stand at the right in a bubble, as in a bot's.
+    const mine = phone && writer?.sender.kind === "me";
+    const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} turnViews={phone ? phoneViews : undefined} size={size} />;
+    const copy = copiedWords(row);
+    return (
+      <li key={row.key} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} {...place} className={cn("flex min-w-0 flex-col", place?.className)}>
+        {empty ? null : row.kind === "notices" || row.kind === "new_words" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
+          <ThreadMessage
+            face={writerFace(writer.sender, agent)}
+            name={mine ? null : writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
+            at={at}
+            grouped={grouped}
+            ends={ends}
+            room={messageRoom(row, link)}
+            timed={timed}
+            lit={hover.lit(head)}
+            onHover={(on) => hover.hover(head, on)}
+            // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
+            tools={copy && !phone ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
+            size={phoneForm}
+            mine={mine}
+            data-desk-message={writer.sender.kind}
+          >
+            {body}
+          </ThreadMessage>
+        )}
+      </li>
+    );
+  };
+  const conversation = listed ? (
+    // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
+    phone ? <ol className="mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0 py-md" data-desk-thread-lines={lines.length}>{rows.slice(shown.from).map((_, index) => drawRow(shown.from + index))}</ol> : (
+      // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
+      <ol ref={scroller.list} className={cn("relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0", early && "mt-auto")} style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
+        {scroller.virtualizer.getVirtualItems().map(({ index, start }) => drawRow(index, { ref: scroller.virtualizer.measureElement, "data-index": index, className: NEAR_ROW, style: { top: start } }))}
+      </ol>
+    )
+  ) : (
+    <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 shrink-0 flex-col gap-md py-md", size === "phone" ? "px-lg" : "px-md")}>
+      {failure ? (
+        <p role="alert" className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" data-desk-thread-failure={failure}>
+          <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" />
+          <span className="min-w-0 text-subtle-foreground">{t(failure === "no_record" ? "desk.thread.readFailed.no_record" : "desk.thread.readFailed.refused")}</span>
+          {onTerminal ? <Button variant="text-link" size="inline" onClick={onTerminal}>{t("desk.thread.toTerminal")}</Button> : null}
+        </p>
+      ) : reading ? (
+        <p role="status" className={cn("animate-pulse text-muted-foreground", size === "phone" ? "text-body" : "text-caption")} data-desk-thread-reading="true">{t("desk.thread.reading")}</p>
+      ) : (
+        <p className="text-caption text-muted-foreground" data-desk-thread-empty="true">{t("desk.thread.empty")}</p>
+      )}
+      {working ? <WorkingLine phase={phase} since={workingSince} /> : null}
+      {ask}
+    </div>
+  );
   return (
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""} data-thread-size={size}>
-      <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} onTouchStart={scroller.onTouchStart} onTouchMove={scroller.onTouchMove} onTouchEnd={scroller.onTouchEnd} onTouchCancel={scroller.onTouchEnd} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain [overflow-anchor:none]">
-        {listed ? (
-          // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
-          // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
-          <ol ref={scroller.list} className={cn("relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0", early && "mt-auto")} style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
-            {scroller.virtualizer.getVirtualItems().map((item) => {
-              const row = rows[item.index]!;
-              const { writer, grouped, ends, at, head, timed, link } = placed[item.index]!;
-              // A step that joins the step before keeps its room inside the rail, so the rail runs on unbroken; a
-              // message's first row takes the message's own room, and a row that joins it from a turn of its own the
-              // joined room, each inside the message, so the message lights unbroken.
-              const empty = drawsNothing(row);
-              // The phone's conversations are one chat: my words stand at the right in a bubble, as in a bot's.
-              const mine = size === "phone" && writer?.sender.kind === "me";
-              const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} turnViews={size === "phone" ? phoneViews : undefined} size={size} />;
-              const copy = copiedWords(row);
-              return (
-                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>
-                  {empty ? null : row.kind === "notices" || row.kind === "new_words" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
-                    <ThreadMessage
-                      face={writerFace(writer.sender, agent)}
-                      name={mine ? null : writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
-                      at={at}
-                      grouped={grouped}
-                      ends={ends}
-                      room={messageRoom(row, link)}
-                      timed={timed}
-                      lit={hover.lit(head)}
-                      onHover={(on) => hover.hover(head, on)}
-                      // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
-                      tools={copy && size === "desktop" ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
-                      size={phoneForm}
-                      mine={mine}
-                      data-desk-message={writer.sender.kind}
-                    >
-                      {body}
-                    </ThreadMessage>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        ) : (
-          <div className={cn("mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 shrink-0 flex-col gap-md py-md", size === "phone" ? "px-lg" : "px-md")}>
-            {failure ? (
-              <p role="alert" className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" data-desk-thread-failure={failure}>
-                <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" />
-                <span className="min-w-0 text-subtle-foreground">{t(failure === "no_record" ? "desk.thread.readFailed.no_record" : "desk.thread.readFailed.refused")}</span>
-                {onTerminal ? <Button variant="text-link" size="inline" onClick={onTerminal}>{t("desk.thread.toTerminal")}</Button> : null}
-              </p>
-            ) : reading ? (
-              <p role="status" className={cn("animate-pulse text-muted-foreground", size === "phone" ? "text-body" : "text-caption")} data-desk-thread-reading="true">{t("desk.thread.reading")}</p>
-            ) : (
-              <p className="text-caption text-muted-foreground" data-desk-thread-empty="true">{t("desk.thread.empty")}</p>
-            )}
-            {working ? <WorkingLine phase={phase} since={workingSince} /> : null}
-            {ask}
-          </div>
-        )}
-      </div>
-      {size === "phone" ? <LatestButton box={box} beyond={onLatest !== undefined} onLeave={scroller.release} onLatest={() => { scroller.toEnd(); onLatest?.(); }} /> : onLatest ? (
+      {phone ? (
+        <EndScroller box={box} scrollKey={scrollKey} follows={onLatest === undefined} rowNow={(row) => scroller.aliasOf.get(row)} low={early} onNearTop={(reading) => { if (!shown.more() && reading) onReachTop?.(); }} data-desk-thread-conversation="true" className="min-h-0 flex-1">{conversation}</EndScroller>
+      ) : (
+        <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} onTouchStart={scroller.onTouchStart} onTouchMove={scroller.onTouchMove} onTouchEnd={scroller.onTouchEnd} onTouchCancel={scroller.onTouchEnd} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain [overflow-anchor:none]">{conversation}</div>
+      )}
+      {phone ? <LatestButton box={box} beyond={onLatest !== undefined} onLatest={onLatest} /> : onLatest ? (
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-center pb-xs">
           <Button variant="outline" size="sm" className="rounded-full shadow-overlay" onClick={() => { scroller.toEnd(); onLatest(); }} data-thread-latest="true">
             <ArrowDownIcon aria-hidden="true" />

@@ -33,6 +33,7 @@ from agent_live_check.protection import KEYCHAINS, ProtectionError, private_dire
 from agent_live_check.system import WINDOWS
 
 from . import update_policy
+from .contract import home_folder, load_contract
 
 # A Codex login copy older than this is not used: a refresh inside the copy
 # would rotate the operator's token (PRD D-32; Codex was seen refreshing every
@@ -160,7 +161,36 @@ ROUTES = {
         "copies": [],
         "login": lambda root, status, margin: agy_login_refusal(*status(["models"])),
     },
+    "hermes": {
+        "args": lambda home: [],
+        # Hermes keeps everything of an account in one folder, HERMES_HOME.
+        "env": lambda home: {"HERMES_HOME": str(home / ".hermes")},
+        "unset": [],
+        "sessions": lambda operator, home: home,
+        # Nothing of the operator's own Hermes is read, copied or linked.
+        "known": [],
+        "shared": {},
+        "roots": [],
+        "untrusted": None,
+        "config": ".hermes",
+        "copies": [],
+        "login": None,
+    },
 }
+
+# The agents no run on a person's machine or on the journey account starts,
+# each with why; the fake model lane on CI measures them. Hermes signs in to
+# whichever of many model providers its operator chose and keeps that sign-in
+# in places the journey does not know, and its program, started for another
+# home, rewrites its own launcher for that home (macOS, 1.1.1, 2026-12-26).
+UNSTARTED = {
+    "hermes": "never started outside CI: its sign-in is one of many providers', kept in places the journey does not "
+              "know, and a start in another home changes the installed program; CI's fake model lane measures it",
+}
+
+# Hermes's own folder in a home, as its adapter declares it for this system.
+HERMES_FOLDER = "/".join(next(home_folder(row) for row in load_contract(Path(__file__).resolve().parents[2])
+                              if row["agent_cli"] == "hermes"))
 
 # Telemetry stays off in every measured agent. An agent's own update check is
 # not here: its adapter declares that switch (update_policy.py, `update_check`).
@@ -172,6 +202,14 @@ QUIET = {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
 # from elsewhere under HOME (the daemon's own XDG folders) would point the
 # agent at a configuration the run never wrote.
 PROFILE_ROOT = ".journey-profile"
+
+
+def profile_root(kind):
+    """The folder under the run's HOME that holds `kind`'s profile account.
+    Hermes's is one of its own profiles: a folder anywhere else is another
+    installation to it, whose packages it puts in at the first start (1.2 GB
+    and 20 to 35 s on macOS, 1.1.1, 2026-12-27)."""
+    return HERMES_FOLDER + "/profiles" if kind == "hermes" else PROFILE_ROOT
 
 
 def route(kind, home):
@@ -193,10 +231,12 @@ def update_check(kind, home, update):
     reason = ROUTES[kind].get("update_check")
     if reason:
         return {}, reason
-    if update["kind"] == "config" and not (home / update["path"]).exists():
+    if update["kind"] == "config" and not update_policy.config_file(update, home).exists():
         # A file of the run's own that nothing has written yet: Codex's private config.toml,
         # which holds only what the run puts there.
-        write_private(home / update["path"], b"")
+        path = update_policy.config_file(update, home)
+        private_directory(path.parent)
+        write_private(path, b"")
     return update_policy.apply(update, home), None
 
 
@@ -206,7 +246,7 @@ def wrapper(directory, executable, operator, state, kind, home, sandbox, path, e
     its route, inside the write sandbox. A spawned pane has the private
     Herdr's environment, whose PATH reaches neither node nor the account's tools.
     An account variable a start with a profile set to an account under `home`'s
-    PROFILE_ROOT keeps the start's value over the route's (the `profile`
+    `profile_root` keeps the start's value over the route's (the `profile`
     cell)."""
     private_directory(directory)
     target = directory / Path(executable).name
@@ -221,7 +261,7 @@ def wrapper(directory, executable, operator, state, kind, home, sandbox, path, e
     lines.extend(f'hide_kept_{name}="${{{name}-}}"' for name in account_vars)
     lines.extend("unset " + name for name in route(kind, home)["unset"])
     lines.append("export " + " ".join(f"{key}={shlex.quote(value)}" for key, value in environment.items()))
-    prefix = shlex.quote(str(home / PROFILE_ROOT) + "/")
+    prefix = shlex.quote(str(home / profile_root(kind)) + "/")
     lines.extend(f'case "$hide_kept_{name}" in {prefix}*) {name}="$hide_kept_{name}"; export {name};; esac'
                  for name in account_vars)
     lines.append("exec " + " ".join(shlex.quote(value) for value in command) + ' "$@"')

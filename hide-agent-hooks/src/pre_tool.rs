@@ -81,10 +81,14 @@ pub fn read_call(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
     if truncated {
         return None;
     }
-    let (tool, input, cwd) = match dialect {
-        // Pi's and omp's extension and Hermes's plugin hand their helper the
-        // command itself; no hook payload of theirs reaches this reader.
-        HookDialect::Pi | HookDialect::Omp | HookDialect::Hermes => return None,
+    let snake_case = |shell: &'static [&'static str]| {
+        let payload: Payload = serde_json::from_slice(payload).ok()?;
+        Some((shell, payload.tool_name, payload.tool_input, payload.cwd))
+    };
+    let (shell, tool, input, cwd) = match dialect {
+        HookDialect::ClaudeCode => snake_case(&["Bash", "PowerShell"])?,
+        HookDialect::Codex => snake_case(&["Bash"])?,
+        HookDialect::Cursor => snake_case(&["Shell"])?,
         HookDialect::Antigravity => {
             let call = serde_json::from_slice::<AntigravityPayload>(payload)
                 .ok()?
@@ -104,20 +108,16 @@ pub fn read_call(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
         }
         HookDialect::Grok => {
             let payload: GrokPayload = serde_json::from_slice(payload).ok()?;
-            (payload.tool_name, payload.tool_input, payload.cwd)
+            (
+                &["run_terminal_command", "Bash"][..],
+                payload.tool_name,
+                payload.tool_input,
+                payload.cwd,
+            )
         }
-        HookDialect::ClaudeCode | HookDialect::Codex | HookDialect::Cursor => {
-            let payload: Payload = serde_json::from_slice(payload).ok()?;
-            (payload.tool_name, payload.tool_input, payload.cwd)
-        }
-    };
-    let shell = match dialect {
-        HookDialect::ClaudeCode => &["Bash", "PowerShell"][..],
-        HookDialect::Codex | HookDialect::Pi | HookDialect::Omp => &["Bash"][..],
-        HookDialect::Hermes => &["terminal"][..],
-        HookDialect::Grok => &["run_terminal_command", "Bash"][..],
-        HookDialect::Cursor => &["Shell"][..],
-        HookDialect::Antigravity => &["run_command"][..],
+        // Every other agent's script hands its helper the command itself; no
+        // hook payload of its reaches this reader.
+        _ => return None,
     };
     let tool = tool.filter(|tool| shell.contains(&tool.as_str()))?;
     let input = input?;
@@ -192,6 +192,7 @@ pub fn registration(deadline: Instant) -> Registration {
                 | "pane_unavailable"
                 | "pane_changed"
                 | "caller_not_in_pane"
+                | crate::hook_request::PANE_OPENING
         )
     ) {
         Registration::NotRegistered
@@ -315,6 +316,27 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// `read_call` takes an agent it has no shape for as one with a script, so
+    /// an agent with a command hook and no shape here would have no guard.
+    #[test]
+    fn a_shell_call_of_every_agent_with_a_command_hook_is_read_and_of_no_other() {
+        let sent = [
+            &br#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#[..],
+            br#"{"toolName":"Bash","toolInput":{"command":"ls"}}"#,
+            br#"{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}"#,
+        ];
+        for row in hide_agent_adapter::declared() {
+            let Some(dialect) = row.guard else { continue };
+            assert_eq!(
+                sent.iter()
+                    .any(|payload| read_call(payload, false, dialect).is_some()),
+                !matches!(row.hook, hide_agent_adapter::HookInstall::Plugin(_)),
+                "{}: its hook's shell call has a shape in `read_call`",
+                row.id
+            );
+        }
     }
 
     #[test]

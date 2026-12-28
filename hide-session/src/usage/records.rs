@@ -4,8 +4,10 @@ use super::{Event, Tokens, key};
 use crate::Agent;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Context {
+pub(crate) struct Context {
     session: Option<String>,
+    /// When the session began, by its own header (Pi, omp).
+    started_ms: Option<u64>,
     cwd: Option<String>,
     model: Option<String>,
     origin: Option<String>,
@@ -216,6 +218,10 @@ pub(super) fn parse(
         Agent::Pi | Agent::Omp => {
             if record.kind == "session" {
                 context.session = Some(required(record.id, 128)?);
+                context.started_ms = record
+                    .timestamp
+                    .as_deref()
+                    .and_then(crate::parse_rfc3339_unix_ms);
                 context.cwd = bounded(record.cwd, 4096)?;
                 return Ok(None);
             }
@@ -226,6 +232,19 @@ pub(super) fn parse(
                 return Err("record_invalid");
             };
             if message.role.as_deref() != Some("assistant") {
+                return Ok(None);
+            }
+            // A fork copies its source's records, ids and times kept, below a
+            // header of its own: a call made before this session began is the
+            // source's, counted there under that session.
+            let made_ms = record
+                .timestamp
+                .as_deref()
+                .and_then(crate::parse_rfc3339_unix_ms);
+            if made_ms
+                .zip(context.started_ms)
+                .is_some_and(|(made, started)| made < started)
+            {
                 return Ok(None);
             }
             let usage = message.usage.ok_or("usage_missing")?;
@@ -369,15 +388,17 @@ pub(super) fn parse(
     }
 }
 
-/// Names the conversation an agy transcript belongs to, and the checkout
-/// its index row gives it, before the transcript's steps are read.
-/// A checkout the index gives only later (agy writes the row about a second
-/// after the first prompt) is taken then.
-pub(super) fn antigravity_context(context: &mut Context, session: &str, cwd: Option<String>) {
-    if context.session.is_none() {
-        context.session = Some(session.to_owned());
-    }
-    if context.cwd.is_none() {
-        context.cwd = cwd;
+impl Context {
+    /// Names the session a transcript belongs to, and the checkout its agent
+    /// gives it beside the records, before they are read (agy's index row).
+    /// A checkout given only later (agy writes the row about a second after
+    /// the first prompt) is taken then.
+    pub(crate) fn of_session(&mut self, session: &str, cwd: Option<String>) {
+        if self.session.is_none() {
+            self.session = Some(session.to_owned());
+        }
+        if self.cwd.is_none() {
+            self.cwd = cwd;
+        }
     }
 }

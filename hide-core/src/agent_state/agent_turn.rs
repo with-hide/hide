@@ -231,7 +231,8 @@ pub(crate) fn screen_shows_work(screen: &Screen) -> bool {
 }
 
 /// Whether a fresh look at the screen finds a prompt holding the pane, for a
-/// start's answer that says what its screen asks.
+/// start's answer that says what its screen asks, and for a fork that types
+/// nothing into it and waits for the person's answer.
 pub(crate) fn screen_holds_prompt(screen: &Screen) -> bool {
     screen.blocked()
 }

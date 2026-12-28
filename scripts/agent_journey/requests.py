@@ -2,7 +2,10 @@
 compares with the agent's request budget (PRD agent-journey-check B29).
 """
 
+import contextlib
 import json
+from pathlib import Path
+import sqlite3
 
 
 def records(path):
@@ -32,7 +35,8 @@ def model_requests(kind, paths):
     count event per response, and a forked rollout repeats none of its
     source's; Grok counts its model calls on each prompt's `turn_completed`
     usage, each prompt once across `paths`; Pi and omp write one assistant
-    message per response; agy one `PLANNER_RESPONSE` step."""
+    message per response, which a fork copies under its id; agy one `PLANNER_RESPONSE` step;
+    Hermes counts each session's calls itself, in the database its path lies below."""
     if kind == "grok":
         calls = {}
         for path in paths:
@@ -45,8 +49,8 @@ def model_requests(kind, paths):
                         calls[update.get("prompt_id")] = usage["modelCalls"]
         return sum(calls.values())
     if kind in ("pi", "omp"):
-        return sum(1 for path in paths for record in records(path) if record.get("type") == "message"
-                   and isinstance(record.get("message"), dict) and record["message"].get("role") == "assistant")
+        return len({record.get("id") for path in paths for record in records(path) if record.get("type") == "message"
+                    and isinstance(record.get("message"), dict) and record["message"].get("role") == "assistant"})
     if kind == "agy":
         return sum(1 for path in paths for record in records(path) if record.get("type") == "PLANNER_RESPONSE")
     if kind == "claude":
@@ -60,4 +64,18 @@ def model_requests(kind, paths):
     if kind == "codex":
         return sum(1 for path in paths for record in records(path) if record.get("type") == "event_msg"
                    and isinstance(record.get("payload"), dict) and record["payload"].get("type") == "token_count")
+    if kind == "hermes":
+        return sum(hermes_calls(Path(path)) for path in dict.fromkeys(paths))
     raise ValueError("no_request_count_for:" + kind)
+
+
+def hermes_calls(path):
+    """The model calls Hermes counted for the session `path` names: the
+    database, then the session's id. None written yet is none."""
+    try:
+        with contextlib.closing(sqlite3.connect(path.parent.as_uri() + "?mode=ro", uri=True)) as connection:
+            found = connection.execute("SELECT sum(api_call_count) FROM session_model_usage WHERE session_id = ?",
+                                       [path.name]).fetchone()
+    except sqlite3.Error:
+        return 0
+    return found[0] or 0

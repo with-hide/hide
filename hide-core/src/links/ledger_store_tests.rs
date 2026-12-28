@@ -962,7 +962,7 @@ fn end(store: &mut LinkStore, offset: u64, judgment: TurnJudgment) {
             at_unix_ms: offset * 1_000 + 500,
             end: LabelEnd::Done,
             work_author: true,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+            answers: vec![crate::links::ledger::AsksAnswer::plain(offset)],
             line: String::new(),
             turn_witness: None,
             judgment,
@@ -1618,7 +1618,7 @@ fn a_mixed_device_tree_groups_descendant_prs_under_the_direct_child() {
                 at_unix_ms: 1_400,
                 end: LabelEnd::Done,
                 work_author: true,
-                asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+                answers: vec![crate::links::ledger::AsksAnswer::plain(1)],
                 line: String::new(),
                 turn_witness: None,
                 judgment: TurnJudgment {
@@ -1760,7 +1760,7 @@ fn late_parent_retracts_judgments_and_refuses_in_flight_operator_work() {
             at_unix_ms: 2500,
             end: LabelEnd::Blocked,
             work_author: true,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+            answers: vec![crate::links::ledger::AsksAnswer::plain(2)],
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment {
@@ -2307,7 +2307,7 @@ fn turn(store: &mut LinkStore, offset: u64, end: LabelEnd, line: &str) {
             at_unix_ms: offset * 1_000 + 500,
             end,
             work_author: true,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+            answers: vec![crate::links::ledger::AsksAnswer::plain(offset)],
             line: line.into(),
             turn_witness: None,
             judgment: TurnJudgment::default(),
@@ -2752,7 +2752,7 @@ fn a_summary_carries_the_last_turn_line_and_the_last_commit() {
                 at_unix_ms: offset * 1_000 + 500,
                 end: LabelEnd::Done,
                 work_author: true,
-                asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+                answers: vec![crate::links::ledger::AsksAnswer::plain(offset)],
                 line: line.into(),
                 turn_witness: None,
                 judgment: TurnJudgment::default(),
@@ -2836,7 +2836,7 @@ fn the_operators_reply_closes_earlier_asks_and_a_repeated_ask_is_one_line() {
             at_unix_ms: 2_500,
             end: LabelEnd::Question,
             work_author: false,
-            asks_answered: None,
+            answers: Vec::new(),
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment {
@@ -2865,7 +2865,11 @@ fn the_operators_reply_closes_earlier_asks_and_a_repeated_ask_is_one_line() {
             at_unix_ms: 4_500,
             end: LabelEnd::Done,
             work_author: false,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Parent),
+            answers: vec![crate::links::ledger::AsksAnswer {
+                offset: 4,
+                by: crate::links::ledger::AsksAnswered::Parent,
+                named: Vec::new(),
+            }],
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment::default(),
@@ -2910,7 +2914,7 @@ fn a_put_away_ask_listed_again_by_a_letter_turn_stays_away() {
             at_unix_ms: 2_500,
             end: LabelEnd::Question,
             work_author: false,
-            asks_answered: None,
+            answers: Vec::new(),
             line: String::new(),
             turn_witness: None,
             judgment: ask(),
@@ -2984,6 +2988,156 @@ fn a_parents_answer_leaves_the_operators_own_step_open_and_the_operators_answer_
         ))
         .unwrap();
     assert!(open_ask_texts(&store).is_empty());
+}
+
+/// The operator's message at `offset` that answers `questions` by name.
+fn naming(offset: u64, questions: &[&str]) -> crate::links::ledger::AsksAnswer {
+    crate::links::ledger::AsksAnswer {
+        offset,
+        by: crate::links::ledger::AsksAnswered::Operator,
+        named: questions.iter().map(|one| (*one).to_owned()).collect(),
+    }
+}
+
+/// A turn end at `offset` that the operator's `answers`, all read so far,
+/// came before.
+fn answered_end(
+    offset: u64,
+    answers: Vec<crate::links::ledger::AsksAnswer>,
+    judgment: TurnJudgment,
+) -> LedgerUpdate {
+    let mut update = turn_end(offset, None, judgment);
+    if let LedgerUpdate::TurnEnd { answers: said, .. } = &mut update {
+        *said = answers;
+    }
+    update
+}
+
+/// A message that names the questions it answers closes those alone, the
+/// operator's own step and a line of an old record included: the rest stay
+/// open as the turn is recorded and once the store is opened again, and a
+/// message that names none closes them (docs/status-model.md, A question
+/// still waiting).
+#[test]
+fn an_answer_that_names_its_questions_leaves_the_others_open_until_a_plain_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.sqlite3");
+    let (mut store, _) = LinkStore::open(&path).unwrap();
+    request(&mut store, 1, "모바일 출시 맡아줘");
+    chapter(&mut store);
+    store
+        .apply_ledger_update(&turn_end(1, None, three_asks()))
+        .unwrap();
+    let named = naming(
+        2,
+        &[
+            "App Store Connect에 전화번호를 넣어 주세요",
+            "체험 행을 설정 탭에 둘까요?",
+        ],
+    );
+    store
+        .apply_ledger_update(&answered_end(
+            2,
+            vec![named.clone()],
+            TurnJudgment::default(),
+        ))
+        .unwrap();
+    assert_eq!(open_ask_texts(&store), ["설정 변경을 이 PR에 넣을까요?"]);
+    drop(store);
+    let (mut store, _) = LinkStore::open(&path).unwrap();
+    assert_eq!(open_ask_texts(&store), ["설정 변경을 이 PR에 넣을까요?"]);
+    store
+        .apply_ledger_update(&answered_end(
+            3,
+            vec![named, crate::links::ledger::AsksAnswer::plain(3)],
+            TurnJudgment::default(),
+        ))
+        .unwrap();
+    assert!(open_ask_texts(&store).is_empty());
+}
+
+/// A turn stopped or never judged records no end, so what its message
+/// answered is taken by the next one that is; an answer a recorded turn took
+/// closes nothing again, a question the operator brought back since included.
+#[test]
+fn an_answer_counts_once_in_the_next_turn_recorded_after_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    request(&mut store, 1, "모바일 출시 맡아줘");
+    chapter(&mut store);
+    store
+        .apply_ledger_update(&turn_end(1, None, three_asks()))
+        .unwrap();
+    let asked = store.ledger_record(&session()).unwrap().asks;
+    let mark = |store: &mut LinkStore, status: MissedStatus| {
+        store
+            .apply_ledger_update(&LedgerUpdate::MissedStatus {
+                session: session(),
+                id: asked[1].id.clone(),
+                status,
+            })
+            .unwrap();
+    };
+    mark(&mut store, MissedStatus::Dismissed);
+    // The turn of the message at 2 was stopped: only the one at 3 is recorded.
+    let said = vec![
+        naming(2, &[&asked[0].text]),
+        naming(3, &[&asked[1].text, &asked[2].text]),
+    ];
+    store
+        .apply_ledger_update(&answered_end(3, said.clone(), TurnJudgment::default()))
+        .unwrap();
+    assert!(open_ask_texts(&store).is_empty(), "both answers were taken");
+    mark(&mut store, MissedStatus::Open);
+    store
+        .apply_ledger_update(&answered_end(4, said, TurnJudgment::default()))
+        .unwrap();
+    assert_eq!(open_ask_texts(&store), [asked[1].text.clone()]);
+}
+
+/// A question the message did not name, which the turn settled in passing,
+/// is folded with Hide AI's reason as in a turn no answer came in; without a
+/// reason it stays open.
+#[test]
+fn a_question_settled_beside_a_named_answer_folds_with_its_reason_and_never_closes() {
+    use crate::links::ledger::ResolvedMissedWork;
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    request(&mut store, 1, "모바일 출시 맡아줘");
+    chapter(&mut store);
+    store
+        .apply_ledger_update(&turn_end(1, None, three_asks()))
+        .unwrap();
+    let asked = store.ledger_record(&session()).unwrap().asks;
+    let settled =
+        |ask: &crate::links::ledger::MissedWork, reason: Option<&str>| ResolvedMissedWork {
+            id: ask.id.clone(),
+            issue_number: None,
+            reason: reason.map(str::to_owned),
+        };
+    store
+        .apply_ledger_update(&answered_end(
+            2,
+            vec![naming(2, &[&asked[0].text])],
+            TurnJudgment {
+                resolved: vec![
+                    settled(&asked[0], None),
+                    settled(&asked[1], None),
+                    settled(&asked[2], Some("답하면서 함께 정함")),
+                ],
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    assert_eq!(open_ask_texts(&store), [asked[1].text.clone()]);
+    let folded = store.ledger_record(&session()).unwrap().folded_asks;
+    assert_eq!(
+        folded
+            .iter()
+            .map(|ask| (ask.text.clone(), ask.reason.clone()))
+            .collect::<Vec<_>>(),
+        [(asked[2].text.clone(), Some("답하면서 함께 정함".to_owned()))]
+    );
 }
 
 /// A question Hide AI reads as settled in a turn no answer came in is
@@ -3357,10 +3511,10 @@ fn a_question_for_the_parent_waits_folded_and_one_press_opens_it() {
 }
 
 /// The turn-end update of a turn at `offset`, woken by a letter
-/// (`asks_answered` none) or by an answer.
+/// (`answered` none) or by a message that names no question.
 fn turn_end(
     offset: u64,
-    asks_answered: Option<crate::links::ledger::AsksAnswered>,
+    answered: Option<crate::links::ledger::AsksAnswered>,
     judgment: TurnJudgment,
 ) -> LedgerUpdate {
     LedgerUpdate::TurnEnd {
@@ -3370,7 +3524,14 @@ fn turn_end(
         at_unix_ms: offset * 1_000 + 500,
         end: LabelEnd::Question,
         work_author: false,
-        asks_answered,
+        answers: answered
+            .map(|by| crate::links::ledger::AsksAnswer {
+                offset,
+                by,
+                named: Vec::new(),
+            })
+            .into_iter()
+            .collect(),
         line: String::new(),
         turn_witness: None,
         judgment,
@@ -3594,7 +3755,7 @@ fn a_label_cannot_resolve_an_ask_in_a_turn_no_answer_came_in() {
             at_unix_ms: 2_500,
             end: LabelEnd::Done,
             work_author: false,
-            asks_answered: None,
+            answers: Vec::new(),
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment {
@@ -3705,7 +3866,7 @@ fn stopped(store: &mut LinkStore, offset: u64, end: LabelEnd, line: &str, asks: 
             at_unix_ms: offset * 1_000 + 500,
             end,
             work_author: true,
-            asks_answered: None,
+            answers: Vec::new(),
             line: line.into(),
             turn_witness: None,
             judgment: TurnJudgment {
@@ -4031,7 +4192,7 @@ fn the_top_state_places_its_turn_by_when_it_began() {
             at_unix_ms: 2_500,
             end: LabelEnd::Waiting,
             work_author: true,
-            asks_answered: None,
+            answers: Vec::new(),
             line: "CI 기다림".into(),
             turn_witness: None,
             judgment: TurnJudgment::default(),
@@ -4635,7 +4796,7 @@ fn a_thread_is_in_each_project_it_worked_in_and_its_open_lines_leave_with_it() {
                 at_unix_ms: 4_500,
                 end: LabelEnd::Done,
                 work_author: true,
-                asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+                answers: vec![crate::links::ledger::AsksAnswer::plain(4)],
                 line: "준비했어요".into(),
                 turn_witness: None,
                 judgment: TurnJudgment {

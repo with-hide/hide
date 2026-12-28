@@ -1,0 +1,26 @@
+╚════════════════════════════════════════════════╝
+
+  ○ journey-model · 16 tools · toolsets: clarify,
+code_execution, cronjob, delegation, file, memory,
+mobile_device, session_search, skills, terminal,
+todo, vision · provider: custom
+
+Welcome to Hermes Agent! Type your message or
+/help for commands.
+✦ Tip: hermes curator pin <skill> hard-fences a
+skill against both auto-archival and the agent's
+skill_manage tool.
+
+
+
+────────────────────────────────────────
+❯ PLAIN typed
+────────────────────────────────────────
+
+────────────────────────────────────────
+☤ Hermes
+REPLY ok
+────────────────────────────────────────
+────────────────────────── 로그인 카드 만들기 #4 ─
+❯ Explain this error and how to fix it
+ ☤ journey-model · 8s · …ojects/measured (main)

@@ -1106,16 +1106,22 @@ AGENT_PINS = "contracts/agent-clis.json"
 AGENT_CONTRACT = "contracts/agent-journey.json"
 AGENTS_SHARED_CRATE = "hide-agent-adapter"
 AGENT_CODE_CRATES = ("hide-agent-hooks", "hide-kit", "hide-session")
-# The files there that are for an agent their name does not say, by its id.
+# The files, there and elsewhere, that are for an agent their name does not
+# say, by its id.
 AGENT_FILES = (
     # Grok's hook events, beside the retired Cursor's.
     ("hide-agent-hooks/src/basic.rs", ("grok",)),
     # omp loads Pi's extension and keeps Pi's session records.
     ("hide-agent-hooks/src/pi_extension*", ("omp",)),
+    ("hide-session/src/pi.rs", ("omp",)),
     ("hide-session/src/thread/pi.rs", ("omp",)),
-    # The read of a session database, which of the agents the journey measures
-    # only agy's index takes.
-    ("hide-session/src/sqlite.rs", ("antigravity",)),
+    # The read of a session database, agy's index and Hermes's.
+    ("hide-session/src/sqlite.rs", ("antigravity", "hermes")),
+    # Hermes alone keeps its plugins in a list of its settings, runs every
+    # conversation in one process and is counted from its hook's words.
+    ("hide-agent-hooks/src/yaml_list.rs", ("hermes",)),
+    ("hide-host/src/shared_process*", ("hermes",)),
+    ("hide-session/src/usage/kept.rs", ("hermes",)),
     ("hide-session/src/pasted.rs", ("claude-code",)),
 )
 # The reader of the agents whose definition file proves a session by its own
@@ -1151,7 +1157,9 @@ def journey_agents(entries, change, root=ROOT):
     for _, name in entries:
         path = PurePosixPath(name)
         definition = fnmatchcase(name, AGENT_DEFINITIONS)
-        code = path.parts[0] in (AGENTS_SHARED_CRATE, *AGENT_CODE_CRATES) and is_journey_product(path)
+        code = is_journey_product(path) and (
+            path.parts[0] in (AGENTS_SHARED_CRATE, *AGENT_CODE_CRATES)
+            or any(fnmatchcase(name, pattern) for pattern, _ in AGENT_FILES))
         if not (definition or code or name == AGENT_PINS):
             continue
         agents = read_agents(root) if agents is None else agents
@@ -1256,6 +1264,8 @@ NAMED_LANES = (
     ("scripts/holder-restart-check.py", HOLDER_RESTART_LANES),
     ("scripts/holder_owned.py", HOLDER_RESTART_LANES),
     ("scripts/holder-restart-spawn.mjs", HOLDER_RESTART_LANES),
+    # Asked of the installed Hermes by the installer alone.
+    ("scripts/agent_journey/hermes_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
     ("scripts/agent_journey/*", JOURNEY_LANES),
     ("scripts/agent-journey-check.py", JOURNEY_LANES),
     ("scripts/agent-journey-lane.py", JOURNEY_LANES),
