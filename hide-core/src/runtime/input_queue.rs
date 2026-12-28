@@ -68,21 +68,11 @@ pub(crate) struct ThreadInterruptPayload {
     pub request_id: String,
 }
 
-/// `취소` on the answers a pane's sheet left waiting: the lines they stand in.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct LinesPayload {
-    pub pane_id: String,
-    pub ids: Vec<u64>,
-}
-
 /// What a screen does with a pane's waiting words.
 #[derive(Debug)]
 pub(super) enum QueueEvent {
     /// ✕ on a line.
     Remove(LinePayload),
-    /// `취소` on a pane's waiting answers, one press for every line of them.
-    TakeBack(LinesPayload),
     /// `보내기` on a paused line, while the agent rests.
     Send(LinePayload),
     /// `▶ 이어 보내기`.
@@ -96,9 +86,8 @@ pub(super) enum QueueEvent {
 }
 
 impl QueueEvent {
-    pub(super) const KINDS: [&'static str; 7] = [
+    pub(super) const KINDS: [&'static str; 6] = [
         "input_queue_remove",
-        "input_queue_take_back",
         "input_queue_send",
         "input_queue_resume",
         "input_queue_clear",
@@ -116,7 +105,6 @@ impl QueueEvent {
             "input_queue_resume" => Self::Resume(parse(payload)?),
             "input_queue_clear" => Self::Clear(parse(payload)?),
             "input_queue_restore" => Self::Restore(parse(payload)?),
-            "input_queue_take_back" => Self::TakeBack(parse(payload)?),
             "session_thread_interrupt" => Self::Interrupt(parse(payload)?),
             _ => return None,
         })
@@ -225,7 +213,7 @@ impl Runtime {
 
     /// Forgets the tries `pane`'s head line made, which a ✕ or a clear
     /// took out of the line.
-    fn forget_tries(&mut self, pane: &str) {
+    pub(super) fn forget_tries(&mut self, pane: &str) {
         self.input_queue.not_before.remove(pane);
         self.input_queue.not_now.remove(pane);
     }
@@ -411,14 +399,6 @@ impl Runtime {
                 self.forget_tries(&line.pane_id);
                 let changed = self.input_queue.queues.remove(&line.pane_id, line.id);
                 (line.pane_id, Some(line.id), changed, "removed")
-            }
-            QueueEvent::TakeBack(lines) => {
-                self.forget_tries(&lines.pane_id);
-                let mut changed = false;
-                for id in lines.ids {
-                    changed |= self.input_queue.queues.remove(&lines.pane_id, id);
-                }
-                (lines.pane_id, None, changed, "taken_back")
             }
             QueueEvent::Send(line) => {
                 // Only a paused line's own `보내기`, while the agent rests:

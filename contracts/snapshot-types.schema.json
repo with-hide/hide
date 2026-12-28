@@ -25877,6 +25877,10 @@
           "type": "string",
           "description": "The record's id for it, which 무시하기 names."
         },
+        "first_id": {
+          "type": "string",
+          "description": "The id it was first asked under, for one a plain message closed and\nthe turn it began listed again: what is written for it stays with it."
+        },
         "text": {
           "type": "string"
         },
@@ -40201,6 +40205,11 @@
           "type": "string",
           "const": "queued",
           "description": "The agent was at work, so the words wait in the pane's line\n(`queue`), typed at a later rest (PRD desk-queue B1)."
+        },
+        {
+          "type": "string",
+          "const": "taken_back",
+          "description": "The answers a pane's sheet left waiting are out of the pane's line\nand will never be typed."
         },
         {
           "type": "string",

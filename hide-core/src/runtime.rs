@@ -36,7 +36,7 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
-pub(crate) use asks_answer::AsksAnswerPayload;
+pub(crate) use asks_answer::{AsksAnswerPayload, AsksTakeBackPayload};
 pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;

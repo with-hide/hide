@@ -413,6 +413,22 @@ impl Queues {
         removed
     }
 
+    /// `취소` on the answers a pane's sheet left waiting: every one of `ids`
+    /// leaves the line, or none does when one is gone or on its way.
+    pub fn take_back(&mut self, pane: &str, ids: &[u64]) -> bool {
+        let Some(queue) = self.panes.get_mut(pane) else {
+            return false;
+        };
+        let waits =
+            |id: &u64| queue.typing != Some(*id) && queue.lines.iter().any(|line| line.id == *id);
+        if ids.is_empty() || !ids.iter().all(waits) {
+            return false;
+        }
+        queue.lines.retain(|line| !ids.contains(&line.id));
+        self.forget_empty();
+        true
+    }
+
     /// The line stops going (■, a turn interrupted in the terminal, another
     /// agent in the pane). Whether it changed.
     pub fn pause(&mut self, pane: &str) -> bool {

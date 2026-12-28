@@ -40,6 +40,7 @@ pub(super) fn ask(id: &str, text: &str, at: u64) -> MissedWork {
         operator_only: None,
         given: false,
         quote: None,
+        first: None,
     }
 }
 

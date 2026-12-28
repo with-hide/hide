@@ -3471,10 +3471,14 @@ fn why_an_old_question_was_asked_is_read_by_the_turn_its_record_keeps() {
         let runtime = shared.lock().unwrap();
         let path = hide_kit::layout::links_store(runtime.state_path.parent().unwrap());
         let (mut store, _) = crate::links::store::LinkStore::open(&path).unwrap();
-        for (offset, quote) in [(2, Some("Which one first?")), (3, None)] {
+        for (offset, quote) in [
+            (2, Some("Which one first?")),
+            (3, Some("I will do the rest after you answer.")),
+        ] {
             super::backlog::seed_turn_end(&mut store, &session, offset, turn.witness(), ask(quote));
         }
         let record = store.ledger_record(&session).unwrap();
+        assert_eq!(record.asks[0].first.as_deref(), Some("missed-2-0"));
         record.asks[0].id.clone()
     };
     assert!(again.starts_with("missed-3-"), "{again}");

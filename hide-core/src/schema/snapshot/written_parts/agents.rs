@@ -262,6 +262,7 @@ fn hook_asked() -> HookAsked {
 fn open_ask_snapshot() -> OpenAskSnapshot {
     OpenAskSnapshot {
         id: text("id"),
+        first_id: Some(text("first_id")),
         text: text("text"),
         at_unix_ms: 1,
         quote: Some(text("quote")),

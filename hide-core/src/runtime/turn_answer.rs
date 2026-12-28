@@ -324,23 +324,14 @@ struct Read {
     quote: Option<String>,
 }
 
-/// The line that says where `asked` was put to the operator. A question a
-/// message closed and the turn after listed again is a new line in the same
-/// words with no sentence of its own, so the newest line before it that has
-/// one says so.
+/// The line `asked` was first asked in ([`MissedWork::first`]): the message
+/// there is the one that says why, and its sentence the one asked by, while a
+/// turn that only lists the question again may quote words about it.
 fn asked_first<'a>(missed: &'a [MissedWork], asked: &'a MissedWork) -> &'a MissedWork {
-    if asked.quote.is_some() {
-        return asked;
-    }
-    missed
-        .iter()
-        .filter(|before| {
-            before.kind == asked.kind
-                && before.quote.is_some()
-                && before.turn_offset < asked.turn_offset
-                && before.text.trim() == asked.text.trim()
-        })
-        .max_by_key(|before| before.turn_offset)
+    asked
+        .first
+        .as_ref()
+        .and_then(|first| missed.iter().find(|line| line.id == *first))
         .unwrap_or(asked)
 }
 

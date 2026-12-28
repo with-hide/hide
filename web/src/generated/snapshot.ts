@@ -3649,7 +3649,7 @@ export type ThreadViewKind = "browser" | "file" | "diff";
 /**
  * What became of the words the thread's input box sent.
  */
-export type ThreadInputState = "sending" | "sent" | "queued" | "refused";
+export type ThreadInputState = "sending" | "sent" | "queued" | "taken_back" | "refused";
 /**
  * Where the read of the page before the oldest one stands
  * (`session_thread_older`).
@@ -6272,6 +6272,11 @@ export interface OpenAsk {
    * The record's id for it, which 무시하기 names.
    */
   id: string;
+  /**
+   * The id it was first asked under, for one a plain message closed and
+   * the turn it began listed again: what is written for it stays with it.
+   */
+  first_id?: string;
   text: string;
   at_unix_ms: number;
   /**

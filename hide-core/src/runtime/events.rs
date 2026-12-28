@@ -2027,6 +2027,8 @@ pub(super) enum Event {
     SessionThreadSwitch(super::session_thread::ThreadSwitchPayload),
     /// `session_asks_answer`: `보내기` on the sheet of a pane that asks.
     SessionAsksAnswer(super::asks_answer::AsksAnswerPayload),
+    /// `session_asks_take_back`: `취소` on its answers that wait.
+    SessionAsksTakeBack(super::asks_answer::AsksTakeBackPayload),
     SessionWorkSearch(super::links::RecordSearchPayload),
     SessionMissedStatus(super::links::MissedStatusPayload),
     BacklogAdd(super::backlog::BacklogAddPayload),
@@ -2410,6 +2412,9 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         }
         "session_asks_answer" => {
             decode!(super::asks_answer::AsksAnswerPayload, SessionAsksAnswer)
+        }
+        "session_asks_take_back" => {
+            decode!(super::asks_answer::AsksTakeBackPayload, SessionAsksTakeBack)
         }
         // Made by hided from a screen's `thread_input`; hided refuses a
         // client that sends it.
@@ -2799,6 +2804,7 @@ impl Runtime {
             Event::SessionThreadInput(payload) => self.send_session_thread_input(payload),
             Event::SessionThreadSwitch(payload) => self.switch_session_thread(payload),
             Event::SessionAsksAnswer(payload) => self.answer_session_asks(payload),
+            Event::SessionAsksTakeBack(payload) => self.take_back_asks_answers(payload, None),
             Event::SessionWorkSearch(payload) => self.search_work_sessions(payload),
             Event::SessionMissedStatus(payload) => self.set_missed_status(payload),
             Event::BacklogAdd(payload) => self.add_backlog(payload),

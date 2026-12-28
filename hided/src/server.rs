@@ -3776,6 +3776,7 @@ fn handle_client_text(
         Some(
             "thread_input"
             | "session_asks_answer"
+            | "session_asks_take_back"
             | "session_thread_switch"
             | "session_thread_interrupt",
         ) => {
@@ -5098,7 +5099,10 @@ fn handle_thread_input(
         return refuse("invalid_request_id");
     }
     if let Some(
-        kind @ ("session_asks_answer" | "session_thread_switch" | "session_thread_interrupt"),
+        kind @ ("session_asks_answer"
+        | "session_asks_take_back"
+        | "session_thread_switch"
+        | "session_thread_interrupt"),
     ) = event.get("kind").and_then(Value::as_str)
     {
         if let Err(error) =

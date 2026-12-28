@@ -329,6 +329,20 @@ fn waiting_answers_say_they_stopped_at_words_left_in_the_terminal() {
     assert!(!waiting(&runtime)[0].over_words);
 }
 
+fn take_back(runtime: &mut Runtime, ids: &[u64]) -> Answer {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reply: crate::runtime::ThreadInputReply = Arc::new(move |answer| tx.send(answer).unwrap());
+    runtime.take_back_asks_answers(
+        crate::runtime::AsksTakeBackPayload {
+            pane_id: "lead".into(),
+            request_id: "take-back".into(),
+            ids: ids.to_vec(),
+        },
+        Some(&reply),
+    );
+    rx.try_recv().expect("the press is answered")
+}
+
 /// Row 14: `취소` takes the waiting answers out of the line, so nothing is
 /// typed, and their questions can be answered again.
 #[test]
@@ -336,9 +350,29 @@ fn waiting_answers_taken_back_never_go_and_can_be_sent_again() {
     let (mut runtime, fake) = pane("working", "", Box::new(takes));
     send(&mut runtime, payload(TWO)).unwrap();
     let line = waiting(&runtime)[0].line;
-    let event = json!({"schema_version": SCHEMA_VERSION, "kind": "input_queue_take_back",
-        "payload": {"pane_id": "lead", "ids": [line]}});
-    runtime.dispatch_json(&serde_json::to_vec(&event).unwrap());
+    // One on its way into the terminal, or gone, takes nothing back: the
+    // sheet would otherwise send the same words twice.
+    runtime
+        .input_queue
+        .queues
+        .panes
+        .get_mut("lead")
+        .unwrap()
+        .typing = Some(line);
+    assert_eq!(take_back(&mut runtime, &[line]), Err("in_flight"));
+    runtime
+        .input_queue
+        .queues
+        .panes
+        .get_mut("lead")
+        .unwrap()
+        .typing = None;
+    assert_eq!(take_back(&mut runtime, &[line, line + 1]), Err("in_flight"));
+    assert_eq!(waiting(&runtime).len(), 1);
+    assert_eq!(
+        take_back(&mut runtime, &[line]),
+        Ok(ThreadInputState::TakenBack)
+    );
     assert_eq!(waiting(&runtime), []);
 
     observe(&mut runtime, "idle", 2);

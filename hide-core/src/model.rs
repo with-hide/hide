@@ -2563,6 +2563,10 @@ pub(crate) fn open_ask_id(session: &crate::links::ledger::SessionIdentity, id: &
 pub struct OpenAskSnapshot {
     /// The record's id for it, which 무시하기 names.
     pub id: String,
+    /// The id it was first asked under, for one a plain message closed and
+    /// the turn it began listed again: what is written for it stays with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_id: Option<String>,
     pub text: String,
     pub at_unix_ms: u64,
     /// The sentence of the agent's answer that asks it, which the thread's

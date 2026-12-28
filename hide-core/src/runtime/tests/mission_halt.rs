@@ -746,6 +746,7 @@ fn only_a_question_of_the_turn_that_took_the_words_holds_the_rest() {
                 .unwrap(),
                 items: vec![OpenAskSnapshot {
                     id: "ask-1".into(),
+                    first_id: None,
                     text: "Which key?".into(),
                     at_unix_ms,
                     quote: None,

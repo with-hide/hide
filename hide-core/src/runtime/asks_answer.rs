@@ -43,6 +43,15 @@ pub(crate) struct AsksAnswerPayload {
     pub text: String,
 }
 
+/// `취소` on the answers a pane's sheet left waiting: the lines they stand in.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AsksTakeBackPayload {
+    pub pane_id: String,
+    pub request_id: String,
+    pub ids: Vec<u64>,
+}
+
 #[derive(Default)]
 pub(super) struct AsksAnswerWork {
     /// The panes a write of answers is under way in.
@@ -114,6 +123,40 @@ impl Runtime {
                 false
             }
         }
+    }
+
+    /// `session_asks_take_back`: the sheet has its answers back only once this
+    /// says they left the line, since one on its way into the terminal does
+    /// not and would be sent twice.
+    pub(crate) fn take_back_asks_answers(
+        &mut self,
+        payload: AsksTakeBackPayload,
+        reply: Option<&ThreadInputReply>,
+    ) -> bool {
+        let AsksTakeBackPayload {
+            pane_id,
+            request_id,
+            ids,
+        } = payload;
+        if !self.input_queue.queues.take_back(&pane_id, &ids) {
+            self.refuse_asks_answer(
+                &pane_id,
+                &request_id,
+                crate::operator_input::IN_FLIGHT,
+                reply,
+            );
+            return false;
+        }
+        self.forget_tries(&pane_id);
+        crate::diagnostic!(serde_json::json!({
+            "component": "asks_answer", "kind": "asks_answer.taken_back",
+            "pane_id": pane_id, "request_id": request_id, "lines": ids,
+        }));
+        self.input_queue_changed();
+        if let Some(reply) = reply {
+            reply(Ok(ThreadInputState::TakenBack));
+        }
+        true
     }
 
     fn refuse_asks_answer(
