@@ -133,7 +133,8 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       const came = line?.isConnected ? over(line, "top") - lineOver : over(row!, "bottom") - rowOver;
       const under = came - (scroller.clientHeight - tall);
       if (Math.abs(under) < 1) return;
-      read = { line, lineOver: lineOver + came, row: read.row, rowOver: rowOver + came, tall: scroller.clientHeight };
+      // A line that left may come back for other words.
+      read = { line: line?.isConnected ? line : null, lineOver: lineOver + came, row: read.row, rowOver: rowOver + came, tall: scroller.clientHeight };
       if (moving) tuck(tucked + under);
       else scroller.scrollTop -= under;
     };

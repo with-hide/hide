@@ -17,9 +17,9 @@ export function useRowsFromEnd(rows: readonly { key: string }[], rowIndex: (key:
   /** The rows drawn last, by key, which say where they start among rows that joined over and under them. */
   const drawn = useRef<readonly string[]>([]);
   const redraw = useReducer((times: number) => times + 1, 0)[1];
-  // A page that joins can name the first of them anew (a turn's one line, by the step it begins with now): it stands over the next.
-  const known = drawn.current.findIndex((key) => rowIndex(key) !== undefined);
-  const start = known < 0 ? rows.length : rowIndex(drawn.current[known]!)! - known;
+  // A page that joins can name the first of them anew (a turn's one line, by the step it begins with now), and one can move down past
+  // words that come (a turn's Views): the others say where they started.
+  const start = Math.min(rows.length, ...drawn.current.flatMap((key, at) => { const now = rowIndex(key); return now === undefined ? [] : now - at; }));
   const reached = [kept, ...keep.map(([first]) => first)].flatMap((key) => (key === null ? [] : (rowIndex(key) ?? [])));
   const from = Math.max(0, Math.min(rows.length - FIRST_ROWS, start, ...reached));
   useLayoutEffect(() => {

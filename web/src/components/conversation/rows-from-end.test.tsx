@@ -50,6 +50,12 @@ it("keeps every row drawn as the page before names the first of them anew", asyn
   expect(await draw([{ key: "u1" }, { key: "1~trail" }, ...named(14, 60)])).toBe("1~trail");
 });
 
+it("keeps every row drawn as the first of them moves down under words that came", async () => {
+  const { draw } = shown();
+  expect(await draw(named(0, 40))).toBe("r16");
+  expect(await draw([...named(0, 16), ...named(17, 40), { key: "r16" }, { key: "r40" }])).toBe("r15"); // r17 was the second: none is lost, one more is drawn.
+});
+
 it("draws down from a message brought into view, which stays once it is lit no more, and from the place come back to", async () => {
   const { draw } = shown();
   expect(await draw(named(0, 100), [["r40", "r40"]])).toBe("r40");
