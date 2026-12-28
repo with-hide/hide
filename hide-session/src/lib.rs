@@ -1271,6 +1271,7 @@ fn parse_value(
                 human_starts_turn,
                 replies,
             },
+        ..
     } = *format;
     found.begin_record();
     link(value, line_offset, found);
