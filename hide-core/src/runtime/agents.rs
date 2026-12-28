@@ -3947,6 +3947,19 @@ impl Runtime {
         self.discard_input_request(&origin, "unconfirmed");
     }
 
+    /// The person answered what the fork's agent asked: what they type next
+    /// waits for its chat again, so none of it joins or loses to the commands
+    /// the fork types there.
+    pub(crate) fn hold_fork_input_again(&mut self, parent_pane_id: &str, pane_id: &str) {
+        let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
+        self.input_requests.open(
+            &format!("fork-answered-{}", unix_milliseconds()),
+            origin.clone(),
+            std::time::Instant::now(),
+        );
+        self.hold_input_request_for(&origin, pane_id);
+    }
+
     pub fn ingest_fork_result(
         &mut self,
         parent_pane_id: &str,
