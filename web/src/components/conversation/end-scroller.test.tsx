@@ -12,6 +12,8 @@ const KEY = "test:conversation";
 let rows: [string, number][], room: number, top: number;
 let root: Root, host: HTMLElement, ref: RefObject<HTMLDivElement | null>;
 let writes: number;
+/** The words of a row that spans the view, in lines of 20 px that stand at its foot: what is over them is not laid out yet. */
+let long: { row: string; lines: number; drawn: number };
 let watched: (() => void)[];
 const near = { top: vi.fn(), end: vi.fn() };
 
@@ -33,12 +35,13 @@ const rests = () => act(async () => { vi.advanceTimersByTime(200); });
 
 function Conversation({ follows }: { follows: boolean }) {
   ref = useRef<HTMLDivElement>(null);
-  return <EndScroller box={ref} scrollKey={KEY} follows={follows} onNearTop={near.top} onNearEnd={near.end}><ol>{rows.map(([key]) => <li key={key} data-scroll-anchor={key} />)}</ol></EndScroller>;
+  return <EndScroller box={ref} scrollKey={KEY} follows={follows} onNearTop={near.top} onNearEnd={near.end}><ol>{rows.map(([key]) => <li key={key} data-scroll-anchor={key}>{key === long.row ? Array.from({ length: long.lines }, (_, at) => <p key={`${long.drawn} ${at}`} data-line={at} />) : null}</li>)}</ol></EndScroller>;
 }
 const draw = async (follows = true) => {
   await act(async () => root.render(<Conversation follows={follows} />));
   await laidOut();
 };
+const line = (at: number) => words().querySelector<HTMLElement>(`[data-line="${at}"]`)!.getBoundingClientRect().top;
 /** Reads twenty rows of 100 px in a room of 400, `up` above the end, with the scroll at rest. */
 const reading = async (up: number) => {
   await draw();
@@ -51,7 +54,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   rows = Array.from({ length: 20 }, (_, at) => [`r${at}`, 100]);
-  [room, top, writes, watched] = [400, 0, 0, []];
+  [room, top, writes, watched, long] = [400, 0, 0, [], { row: "", lines: 0, drawn: 0 }];
   vi.stubGlobal("ResizeObserver", class {
     constructor(readonly tell: () => void) { watched.push(tell); }
     observe() {}
@@ -63,11 +66,21 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top);
   vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((to: number) => { writes += 1; top = Math.min(0, Math.max(to, room - high())); });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (isBox(this)) return { top: 0, bottom: room } as DOMRect;
-    const key = (this as HTMLElement).dataset.scrollAnchor;
+    if (isBox(this)) return { top: 0, bottom: room, height: room } as DOMRect;
+    const { scrollAnchor: key, line } = (this as HTMLElement).dataset;
+    if (line !== undefined) {
+      const foot = seen(long.row) + rows.find(([one]) => one === long.row)![1];
+      const at = foot - (long.lines - Number(line)) * 20;
+      return { top: at, bottom: at + 20, height: 20 } as DOMRect;
+    }
     if (key === undefined) return { top: room - top + tucked() - total(), bottom: room - top + tucked() } as DOMRect;
-    return { top: seen(key), bottom: seen(key) + rows.find(([one]) => one === key)![1] } as DOMRect;
+    const tall = rows.find(([one]) => one === key)![1];
+    return { top: seen(key), bottom: seen(key) + tall, height: tall } as DOMRect;
   });
+  document.elementFromPoint = (_, y) => {
+    const at = [...words().querySelectorAll("[data-line], [data-scroll-anchor]")].filter((one) => { const { top, bottom } = one.getBoundingClientRect(); return top <= y && bottom > y; });
+    return at.at(-1) ?? null;
+  };
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -116,6 +129,35 @@ it("keeps the row being read where it stands over words that come and a keyboard
   rows.unshift(["older", 500]);
   await draw();
   expect([seen("r10"), writes]).toEqual([at, 0]);
+});
+
+// Operator report 2026-12-28: pulled up to where a long answer began, the words sprang back by what the answer's first lines were laid out to.
+it("moves nothing as a long message lays out the lines over the one being read, under a finger or at rest", async () => {
+  rows[10] = ["r10", 1_000];
+  long = { row: "r10", lines: 40, drawn: 0 };
+  await reading(1_000);
+  await finger("touchstart");
+  await scroll(-1_040);
+  const at = line(12);
+  rows[10]![1] = 1_284;
+  await laidOut();
+  expect([line(12), writes, tucked()]).toEqual([at, 0, 0]);
+  await finger("touchend");
+  await rests();
+  rows[10]![1] = 1_300;
+  await laidOut();
+  expect([line(12), writes]).toEqual([at, 0]);
+});
+
+it("holds the foot of the message being read where its lines are drawn anew as words come under it", async () => {
+  rows[10] = ["r10", 1_000];
+  long = { row: "r10", lines: 40, drawn: 0 };
+  await reading(1_000);
+  const at = line(12);
+  long.drawn = 1;
+  rows.push(["new", 80]);
+  await draw();
+  expect(line(12)).toBe(at);
 });
 
 it("tucks what comes under a throw away until it rests, writing no scroll before that", async () => {

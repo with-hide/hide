@@ -17,6 +17,8 @@ const AT_END = 24;
 const RESTS_MS = 150;
 /** Where what is held ends before the conversation does, the page after is asked for this near its end. */
 const NEXT_PX = 80;
+/** Where a line being read is looked for, in pixels under the top edge: past a gap between messages, a picture's top, a card's edge. */
+const LINES_AT = [1, 24, 56, 104, 168];
 /** The page before is asked for this many views of the conversation ahead of its top, so a throw goes on into it. */
 const AHEAD_VIEWS = 2;
 
@@ -56,8 +58,12 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     let atEnd = back === null;
     /** Its end was asked for, which is stayed at though what is held ends there only until the newest is read. */
     let asked = false;
-    /** The row read at the top while the end is away, and how far over the end it stood in a box of that height: only what comes under it changes that. */
-    let read: { row: string; over: number; tall: number } | null = null;
+    /**
+     * What is read at the top while the end is away, and how far over the end it stood in a box of that height, which only what comes
+     * under it changes: the very line, since a long message lays the lines over it out only as they come into view, and the foot of its
+     * row for where that line is drawn anew.
+     */
+    let read: { line: Element | null; lineOver: number; row: string; rowOver: number; tall: number } | null = null;
     let tucked = 0;
     /** The fingers that came down on the conversation and did not leave yet. */
     const fingers = new Set<number>();
@@ -66,7 +72,15 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
     let last = 0;
     let rests: ReturnType<typeof setTimeout> | undefined;
 
-    const over = (row: HTMLElement) => content.getBoundingClientRect().bottom - row.getBoundingClientRect().top;
+    const over = (one: Element, edge: "top" | "bottom") => content.getBoundingClientRect().bottom - one.getBoundingClientRect()[edge];
+    const lineRead = (): Element | null => {
+      const { left, top, width, height } = scroller.getBoundingClientRect();
+      for (const under of LINES_AT) {
+        const line = document.elementFromPoint(left + width / 2, top + under);
+        if (line && content.contains(line) && line.getBoundingClientRect().height < height / 2) return line;
+      }
+      return null;
+    };
     const tuck = (by: number) => {
       tucked = by;
       content.style.marginBottom = by === 0 ? "" : `${-by}px`;
@@ -78,7 +92,12 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       atEnd = near && (latest.current.follows || asked);
       const place = atEnd ? null : scrollPlace(scroller);
       const row = place && scrollAnchor(scroller, place.anchor);
-      read = place && row ? { row: place.anchor, over: over(row), tall: scroller.clientHeight } : null;
+      if (!row) {
+        read = null;
+        return;
+      }
+      const line = lineRead();
+      read = { line, lineOver: line ? over(line, "top") : 0, row: place.anchor, rowOver: over(row, "bottom"), tall: scroller.clientHeight };
     };
     const comeBack = (): { tall: number; held: number } | void => {
       if (!back) return;
@@ -95,7 +114,7 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       back = null;
       note();
     };
-    /** Keeps the row being read where it stands over what changed under it. */
+    /** Keeps the line being read where it stands over what changed under it. */
     const hold = () => {
       if (scroller.clientHeight === 0) return;
       // Too short to scroll, it is read on by itself.
@@ -108,11 +127,13 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
         return;
       }
       if (!read) return;
+      const { line, lineOver, rowOver, tall } = read;
       const row = scrollAnchor(scroller, read.row);
-      if (!row) return note();
-      const under = over(row) - read.over - (scroller.clientHeight - read.tall);
+      if (!line?.isConnected && !row) return note();
+      const came = line?.isConnected ? over(line, "top") - lineOver : over(row!, "bottom") - rowOver;
+      const under = came - (scroller.clientHeight - tall);
       if (Math.abs(under) < 1) return;
-      read = { row: read.row, over: over(row), tall: scroller.clientHeight };
+      read = { line, lineOver: lineOver + came, row: read.row, rowOver: rowOver + came, tall: scroller.clientHeight };
       if (moving) tuck(tucked + under);
       else scroller.scrollTop -= under;
     };
