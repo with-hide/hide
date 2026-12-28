@@ -67,6 +67,14 @@ class Guides:
         self.agents_row = listed[0] if len(listed) == 1 else ""
         self.letters = {cell.rsplit("one row per agent: ", 1)[-1] for cell in systems
                         if cell.startswith("Letters to an agent while it works")} | set(systems)
+        self.site = re.findall(r"<li>([^<]+)</li>", (ROOT / "site/public/index.html").read_text())
+        # What the page says of a started agent, once in each language.
+        self.privacy = re.findall(r'<tr data-event="hide_agent_started">.*?</tr>',
+                                  (ROOT / "site/public/privacy.html").read_text(), re.S)
+
+
+def named(label, text):
+    return re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", text) is not None
 
 
 def watched(home):
@@ -111,11 +119,15 @@ class Registration(unittest.TestCase):
                  "hide-agent-adapter/src/declarations.rs (updates)"),
                 (label in guides.updates,
                  f"rows for {label} in docs/agent-hooks.md, Updating an agent that is too old"),
-                (re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", guides.agents_row) is not None,
+                (named(label, guides.agents_row),
                  f"{label} in the agents row of docs/INSTALL.md, What each system supports"),
                 (label in guides.letters,
                  f"a row for {label} under Letters to an agent while it works in docs/INSTALL.md, "
                  "What each system supports"),
+                (label in guides.site, f"<li>{label}</li> in the agent list of site/public/index.html"),
+                (len(guides.privacy) == 2 and all(named(label, row) for row in guides.privacy),
+                 f"{label} in both hide_agent_started rows of site/public/privacy.html, whose effective date "
+                 "moves with it"),
             ]
             lacking = [piece for present, piece in checks if not present]
             if lacking:
