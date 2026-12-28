@@ -3038,16 +3038,10 @@ fn an_answer_that_names_its_questions_leaves_the_others_open_until_a_plain_one()
             TurnJudgment::default(),
         ))
         .unwrap();
-    assert_eq!(
-        open_ask_texts(&store),
-        ["설정 변경을 이 PR에 넣을까요?"]
-    );
+    assert_eq!(open_ask_texts(&store), ["설정 변경을 이 PR에 넣을까요?"]);
     drop(store);
     let (mut store, _) = LinkStore::open(&path).unwrap();
-    assert_eq!(
-        open_ask_texts(&store),
-        ["설정 변경을 이 PR에 넣을까요?"]
-    );
+    assert_eq!(open_ask_texts(&store), ["설정 변경을 이 PR에 넣을까요?"]);
     store
         .apply_ledger_update(&answered_end(
             3,
@@ -3111,11 +3105,12 @@ fn a_question_settled_beside_a_named_answer_folds_with_its_reason_and_never_clos
         .apply_ledger_update(&turn_end(1, None, three_asks()))
         .unwrap();
     let asked = store.ledger_record(&session()).unwrap().asks;
-    let settled = |ask: &crate::links::ledger::MissedWork, reason: Option<&str>| ResolvedMissedWork {
-        id: ask.id.clone(),
-        issue_number: None,
-        reason: reason.map(str::to_owned),
-    };
+    let settled =
+        |ask: &crate::links::ledger::MissedWork, reason: Option<&str>| ResolvedMissedWork {
+            id: ask.id.clone(),
+            issue_number: None,
+            reason: reason.map(str::to_owned),
+        };
     store
         .apply_ledger_update(&answered_end(
             2,

@@ -241,8 +241,16 @@ fn an_answer_that_names_its_questions_leaves_the_others_on_the_row() {
         ["m2"]
     );
     assert!(stands(&[(two, ASKED + 1), (last, ASKED + 2)]).0.is_empty());
-    assert!(stands(&[(two, ASKED + 1), ("다 알아서 해", ASKED + 2)]).0.is_empty());
-    assert!(stands(&[("다 알아서 해", ASKED + 1), (last, ASKED + 2)]).0.is_empty());
+    assert!(
+        stands(&[(two, ASKED + 1), ("다 알아서 해", ASKED + 2)])
+            .0
+            .is_empty()
+    );
+    assert!(
+        stands(&[("다 알아서 해", ASKED + 1), (last, ASKED + 2)])
+            .0
+            .is_empty()
+    );
     // An answer from before the question was asked again does not answer it.
     assert_eq!(stands(&[(last, ASKED - 1)]).0.len(), 3);
 }
