@@ -28,6 +28,7 @@ use crate::{
 };
 
 /// One agent's answers; each agent's `STORE`.
+#[allow(clippy::type_complexity)] // a question reads best with its whole signature
 pub(crate) struct Store {
     /// Where its sessions lie below the home, for a retired agent whose
     /// definition names no account; the accounts of every other name their
@@ -35,41 +36,43 @@ pub(crate) struct Store {
     pub(crate) below_home: Option<&'static str>,
     /// May this path, spelled below the account's place, be read: resolved
     /// when it names a session of the account with no link on the way.
-    pub(crate) checked_path: fn(&Root, &Path) -> Result<PathBuf, RootRefusal>,
+    pub(crate) checked_path: fn(root: &Root, path: &Path) -> Result<PathBuf, RootRefusal>,
     /// Find the session an engine reported, or with none reported the newest
     /// one the operator started in the folder.
     pub(crate) locate: fn(
-        &Accounts,
-        Option<&SessionIdentity>,
-        Option<&str>,
-        &mut DiscoveryBudget,
+        accounts: &Accounts,
+        reported: Option<&SessionIdentity>,
+        cwd: Option<&str>,
+        budget: &mut DiscoveryBudget,
     ) -> crate::Result<PathBuf>,
     /// Whose session is it: its owner, proven from the agent's own records,
     /// refused for another id than the one reported and, where the records
     /// name the folder it ran in, for another folder.
     pub(crate) proof: fn(
-        Option<&Accounts>,
-        &Path,
-        Option<&str>,
-        Option<&str>,
+        accounts: Option<&Accounts>,
+        path: &Path,
+        reported_id: Option<&str>,
+        cwd: Option<&str>,
     ) -> anyhow::Result<ConfirmedLabelSession>,
     /// The id and folder it names beside its records, `None` for an agent
     /// whose records name them (Claude Code, Codex).
-    pub(crate) header: Option<fn(&Accounts, &Path) -> anyhow::Result<Header>>,
+    pub(crate) header: Option<fn(accounts: &Accounts, path: &Path) -> anyhow::Result<Header>>,
     /// Prove that the agent's own resume of this id opens this session in
     /// this folder, before an effect; `None` for an agent Hide resumes by the
     /// id alone (Claude Code, Codex).
-    pub(crate) route: Option<fn(&Accounts, &Path, &str, &Path) -> anyhow::Result<()>>,
+    pub(crate) route:
+        Option<fn(accounts: &Accounts, path: &Path, id: &str, cwd: &Path) -> anyhow::Result<()>>,
     /// When the session last changed, how far it reaches and its write mark,
     /// of the session an earlier proof names, with the incarnation they are of.
     pub(crate) activity: fn(
-        &Accounts,
-        &SessionActivityRequest,
-        &Path,
-        ConfirmedLabelSession,
+        accounts: &Accounts,
+        request: &SessionActivityRequest,
+        path: &Path,
+        before: ConfirmedLabelSession,
     ) -> Result<(SessionActivity, String), ReadRefusal>,
     /// Which account holds the session a resume names by its proof reference.
-    pub(crate) account: fn(&Accounts, Agent, &str) -> Result<AccountKey, ReadRefusal>,
+    pub(crate) account:
+        fn(accounts: &Accounts, agent: Agent, reference: &str) -> Result<AccountKey, ReadRefusal>,
     /// How its records are kept, which says how a reader goes on reading them.
     pub(crate) records: Records,
     /// The sessions a catalog read lists and the folders they worked in.
@@ -81,14 +84,20 @@ pub(crate) struct Store {
     pub(crate) usage: Option<Counted>,
     /// The session's title as its label takes it, from what a read of its
     /// records gave or from where else the agent keeps it.
-    pub(crate) title:
-        fn(&Accounts, &LabelTranscriptRequest, &Path, &ParsedSession) -> Option<String>,
+    pub(crate) title: fn(
+        accounts: &Accounts,
+        request: &LabelTranscriptRequest,
+        path: &Path,
+        parsed: &ParsedSession,
+    ) -> Option<String>,
     /// What says how the session stands now outside the records appended to
     /// its file, read on every poll within its budget and counted in the bytes
     /// it read; `None` for an agent whose records say it all.
-    pub(crate) standing: Option<fn(&Path, &File, u64, &mut u64) -> crate::Result<Standing>>,
+    pub(crate) standing: Option<
+        fn(path: &Path, file: &File, budget: u64, read_bytes: &mut u64) -> crate::Result<Standing>,
+    >,
     /// The folder a session's subagents keep files of their own in.
-    pub(crate) subagents: Option<fn(&Path) -> Option<PathBuf>>,
+    pub(crate) subagents: Option<fn(session: &Path) -> Option<PathBuf>>,
 }
 
 /// How a session stands now, replaced whole by its agent.

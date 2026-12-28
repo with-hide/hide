@@ -202,7 +202,12 @@ pub(crate) struct Counted {
     pub(crate) files: SessionFiles,
     /// Begins one step's read of a file, with what the agent keeps of its
     /// session beside it.
-    pub(crate) begin: fn(&Accounts, Agent, &Path, &mut Context) -> Result<Calls, Refusal>,
+    pub(crate) begin: fn(
+        accounts: &Accounts,
+        agent: Agent,
+        path: &Path,
+        context: &mut Context,
+    ) -> Result<Calls, Refusal>,
 }
 
 impl Counted {

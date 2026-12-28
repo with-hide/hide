@@ -37,6 +37,7 @@ const SESSION_WALK_LIMIT: usize = 10 * SESSION_DISCOVERY_LIMIT;
 
 /// How an agent's sessions reach a catalog read, as its store answers
 /// (`crate::store::Store::catalog`).
+#[allow(clippy::type_complexity)] // a question reads best with its whole signature
 pub(crate) enum Catalog {
     /// A file per session, walked and read into the project's sessions and
     /// the folders agents worked in.
@@ -44,22 +45,32 @@ pub(crate) enum Catalog {
     /// No file per session (agy's index, Hermes's database): the folders its
     /// sessions in one account worked in since a time, each with when, and no
     /// project's sessions.
-    Folders(fn(&Root, u64) -> Result<Vec<(PathBuf, u64)>, String>),
+    Folders(fn(root: &Root, since_unix_ms: u64) -> Result<Vec<(PathBuf, u64)>, String>),
 }
 
 /// The session files a catalog read walks.
+#[allow(clippy::type_complexity)] // a question reads best with its whole signature
 pub(crate) struct Files {
     /// The session files below one account's place.
-    pub(crate) walk: fn(&Path, &mut Vec<PathBuf>, &mut Walk) -> Result<(), SessionCatalogError>,
+    pub(crate) walk: fn(
+        place: &Path,
+        found: &mut Vec<PathBuf>,
+        walk: &mut Walk,
+    ) -> Result<(), SessionCatalogError>,
     /// The folder a session file names, or why it names none.
-    pub(crate) folder: fn(&Accounts, &Path) -> Result<Option<PathBuf>, HeaderError>,
+    pub(crate) folder: fn(accounts: &Accounts, path: &Path) -> Result<Option<PathBuf>, HeaderError>,
     /// One session's row, read on from what its last listing kept.
-    pub(crate) row:
-        fn(&Accounts, &Path, &Path, Option<file_cache::Listed>) -> Option<file_cache::Listed>,
+    pub(crate) row: fn(
+        accounts: &Accounts,
+        path: &Path,
+        cwd: &Path,
+        kept: Option<file_cache::Listed>,
+    ) -> Option<file_cache::Listed>,
     /// Whether a row kept of a file whose stamp holds may still answer for
     /// it, for an agent whose facts come from that file alone; `None` for one
     /// that keeps some beside it, whose files are read each time.
-    pub(crate) kept: Option<fn(&Accounts, &ProjectSession, Option<&str>) -> bool>,
+    pub(crate) kept:
+        Option<fn(accounts: &Accounts, kept: &ProjectSession, stamp: Option<&str>) -> bool>,
 }
 
 /// The agents that keep a file per session, in the order the walk reads them.
