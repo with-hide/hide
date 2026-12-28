@@ -548,6 +548,9 @@ function useThreadList(on: boolean, ref: RefObject<HTMLDivElement | null>, rows:
   return { list, aliasOf, onScroll, onWheel, onKeyDown: () => steer(), onPointerDown, onTouchStart, onTouchMove, onTouchEnd, virtualizer, toEnd, release };
 }
 
+/** A row of the desktop's conversation, which stands where the rows over it end. */
+const NEAR_ROW = "absolute inset-x-0";
+
 /** What a phone's screen shows of a conversation's end, and some over it. */
 const FIRST_ROWS = 24;
 
@@ -879,7 +882,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
     phone ? <ol className="mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0 py-md" data-desk-thread-lines={lines.length}><EveryRow count={rows.length} at={scrollKey === null ? null : keptScroll(scrollKey)} draw={drawRow} /></ol> : (
       // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
       <ol ref={scroller.list} className={cn("relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0", early && "mt-auto")} style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
-        {scroller.virtualizer.getVirtualItems().map(({ index, start }) => drawRow(index, { ref: scroller.virtualizer.measureElement, "data-index": index, className: "absolute inset-x-0", style: { top: start } }))}
+        {scroller.virtualizer.getVirtualItems().map(({ index, start }) => drawRow(index, { ref: scroller.virtualizer.measureElement, "data-index": index, className: NEAR_ROW, style: { top: start } }))}
       </ol>
     )
   ) : (

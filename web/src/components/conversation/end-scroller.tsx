@@ -8,7 +8,7 @@
 // tucked under the end, out of the layout the reader sees.
 
 import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from "react";
-import { CONVERSATION_NAVIGATE, CONVERSATION_TO_END, END_FIRST, fromEnd, fromTop, keepScroll, keptScroll, placeAt, scrollAnchor, scrollPlace } from "../../conversationScroll";
+import { CONVERSATION_NAVIGATE, CONVERSATION_TO_END, END_FIRST, fromEnd, fromTop, keepScroll, keptScroll, placeAt, scrollAnchor, scrollPlace, stillAt } from "../../conversationScroll";
 import { cn } from "../../lib/utils";
 
 /** How near the end still counts as at it, in pixels. */
@@ -42,8 +42,16 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
   useLayoutEffect(() => {
     const scroller = box.current!;
     const content = words.current!;
-    /** The place come back to, until the conversation holds its row. */
+    /**
+     * The place come back to, until its row stands there with the end away: its words can come late, too few at first to scroll that
+     * far, and what stands over the box later still. A place that shows the end as well is the end once the box alone changes, as the
+     * keyboard takes room from it.
+     */
     let back = scrollKey === null ? null : keptScroll(scrollKey);
+    /** Where the last try to come back put the scroll. */
+    let put = 0;
+    /** How tall the box was as that place was last seen, and how much it held; null until a frame of it was drawn. */
+    let shown: { tall: number; held: number } | null = null;
     let atEnd = back === null;
     /** Its end was asked for, which is stayed at though what is held ends there only until the newest is read. */
     let asked = false;
@@ -69,12 +77,18 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       const row = place && scrollAnchor(scroller, place.anchor);
       read = place && row ? { row: place.anchor, over: over(row), tall: scroller.clientHeight } : null;
     };
-    const comeBack = () => {
+    const comeBack = (): { tall: number; held: number } | void => {
       if (!back) return;
-      const row = scrollAnchor(scroller, back.anchor) ? back.anchor : latest.current.rowNow?.(back.anchor);
-      const found = row !== undefined && placeAt(scroller, { ...back, anchor: row });
+      const tall = scroller.clientHeight;
+      const held = (content.lastElementChild?.getBoundingClientRect().bottom ?? 0) - (content.firstElementChild?.getBoundingClientRect().top ?? 0);
+      if (shown !== null && shown.tall !== tall && Math.abs(shown.held - held) < 1) return toEnd();
+      const anchor = scrollAnchor(scroller, back.anchor) ? back.anchor : latest.current.rowNow?.(back.anchor);
+      const place = anchor === undefined ? null : { ...back, anchor };
+      const found = place !== null && placeAt(scroller, place);
       // Read anew and still empty, it may yet hold the row; with rows and not that one, it opens at its end.
-      if (!found && scroller.querySelector("[data-scroll-anchor]") === null) return;
+      const waits = found ? !stillAt(scroller, place) || fromEnd(scroller) < AT_END : scroller.querySelector("[data-scroll-anchor]") === null;
+      put = scroller.scrollTop;
+      if (waits) return { tall, held };
       back = null;
       note();
     };
@@ -83,7 +97,10 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       if (scroller.clientHeight === 0) return;
       // Too short to scroll, it is read on by itself.
       if (scroller.scrollHeight <= scroller.clientHeight) latest.current.onNearEnd?.();
-      if (back) return comeBack();
+      if (back) {
+        shown = comeBack() ?? null;
+        return;
+      }
       if (!read) return;
       const row = scrollAnchor(scroller, read.row);
       if (!row) return note();
@@ -112,10 +129,12 @@ export function EndScroller({ box, scrollKey, follows = true, rowNow, low = fals
       rests = setTimeout(rest, RESTS_MS);
     };
     const scrolled = () => {
+      // The scroll its own try to come back made is not the reader's.
+      if (back && scroller.scrollTop === put) return;
+      back = null;
       moving = true;
       wait();
       hold();
-      if (back) return;
       note();
       if (fromTop(scroller) < AHEAD_VIEWS * scroller.clientHeight) latest.current.onNearTop?.();
       if (fromEnd(scroller) < NEXT_PX) latest.current.onNearEnd?.();

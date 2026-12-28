@@ -176,6 +176,39 @@ it("comes back to the row it was left at once the conversation holds it, and to 
   root = createRoot(host);
 });
 
+it("comes back to its row as words that come late make it reachable, and takes the end once the keyboard takes room from a place that shows it as well", async () => {
+  const all = rows;
+  keepScroll(KEY, { anchor: "r3", offset: 0 });
+  rows = all.slice(3, 6);
+  await draw();
+  rows = all.slice(3, 12);
+  await draw();
+  expect(seen("r3")).toBe(0);
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  keepScroll(KEY, { anchor: "r3", offset: -250 });
+  [rows, top] = [all.slice(3, 9), 0];
+  await draw();
+  expect(top).toBe(0);
+  room = 200;
+  await laidOut();
+  expect(top).toBe(0);
+  rows.push(["new", 80]);
+  await draw();
+  expect(top).toBe(0);
+});
+
+it("holds a place come back to near the end as what stands over the box comes with its words", async () => {
+  keepScroll(KEY, { anchor: "r15", offset: -90 });
+  await draw();
+  const at = seen("r15");
+  expect([at, top]).toEqual([-90, -10]);
+  rows.at(-1)![1] = 101;
+  room = 350;
+  await laidOut();
+  expect(seen("r15")).toBe(at);
+});
+
 it("opens at the end where the row it was left at is gone", async () => {
   keepScroll(KEY, { anchor: "gone", offset: 0 });
   await draw();

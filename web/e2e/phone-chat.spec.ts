@@ -4,7 +4,7 @@
 // comes while older ones are read.
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, fromEnd, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { openHead } from "./phone-head";
 
@@ -18,7 +18,6 @@ const spoken = () => Array.from({ length: 40 }, (_, index) => ({
 }));
 
 const box = async (part: Locator) => (await part.boundingBox())!;
-const left = (scroller: Locator) => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
 
 /** Opens a screen from its row and waits until it has slid in, so what is measured on it stands in its place. */
 async function enter(page: Page, row: string) {
@@ -32,7 +31,7 @@ async function readUp(scroller: Locator, by: number) {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -distance, bubbles: true }));
     element.scrollTop -= distance;
   }, by);
-  await expect.poll(() => left(scroller)).toBeGreaterThan(300);
+  await expect.poll(() => fromEnd(scroller)).toBeGreaterThan(300);
 }
 
 /** The way back to the end shows once the end is out of sight, takes the reader there, and goes. */
@@ -42,7 +41,7 @@ async function comesBack(page: Page, scroller: Locator) {
   const at = await box(down);
   expect([at.width, at.height]).toEqual([44, 44]);
   await down.tap();
-  await expect.poll(() => left(scroller)).toBeLessThanOrEqual(1);
+  await expect.poll(() => fromEnd(scroller)).toBeLessThanOrEqual(1);
   await expect(down).toHaveCount(0);
 }
 
@@ -89,7 +88,8 @@ test("reading further up a session keeps its place as a message comes, and one p
   await relay.tell({ type: "conversation", device_id: "test-device", pane_id: "pane-one", state: "ok", mode: "append", before: null, messages: [{ id: 41, who: "agent", text: "41번째 답이에요. 방금 왔어요.", truncated: false, at_ms: Date.now() }] } as never);
   await expect.poll(() => scroller.evaluate((element) => element.scrollHeight)).toBeGreaterThan(0);
   await expect(page.locator("[data-phone-conversation]")).toHaveAttribute("data-phone-conversation", "41");
-  expect((await box(scroller.locator("[data-thread-row]").filter({ hasText: words! }))).y).toBeCloseTo(before.y, 0);
+  // Within the half pixel a browser rounds a scroll to.
+  await expect.poll(async () => Math.abs((await box(scroller.locator("[data-thread-row]").filter({ hasText: words! }))).y - before.y)).toBeLessThan(1);
   await screenshot(page, "phone-chat-reading-up");
   await comesBack(page, scroller);
   await expect(page.getByText("41번째 답이에요.")).toBeInViewport();
@@ -216,12 +216,15 @@ for (const width of [393, 360]) {
     await field.fill("");
     await page.locator("[data-tray-unfold]").tap();
     await readUp(scroller, 700);
-    const place = () => scroller.evaluate((element) => element.scrollTop);
+    const place = () => scroller.evaluate((element) => {
+      const top = element.getBoundingClientRect().top;
+      return Math.round([...element.querySelectorAll("[data-scroll-anchor]")].map((row) => row.getBoundingClientRect()).find((row) => row.bottom > top)!.top - top);
+    });
     const read = await place();
     await write.scrollIntoViewIfNeeded();
     await write.tap();
     await field.fill(LONG);
-    expect(await place()).toBe(read);
+    await expect.poll(async () => Math.abs((await place()) - read)).toBeLessThanOrEqual(1);
   });
 
   test(`at ${width} by 480 a long answer to a session's or a thread's question keeps the last line and the box in view (c3)`, async ({ page, relay }) => {
