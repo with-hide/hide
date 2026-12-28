@@ -1068,7 +1068,8 @@ fn an_agent_switched_on_keeps_its_switch_and_its_hook_through_the_passes_after_i
     apply(&fixture.target, &Scope::automatic());
     let after = apply(&fixture.target, &Scope::automatic());
 
-    let hook = |report: &KitReport, id: &str| agent(report, id).hook.as_ref().map(|hook| hook.state);
+    let hook =
+        |report: &KitReport, id: &str| agent(report, id).hook.as_ref().map(|hook| hook.state);
     let mut lost = Vec::new();
     for row in ADAPTERS {
         assert_eq!(

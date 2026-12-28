@@ -7577,7 +7577,8 @@ mod tests {
             .iter()
             .map(|row| row.id)
             .filter(|id| {
-                hide_agent_adapter::definition::builtin(id).is_some_and(|file| file.acp_run.is_some())
+                hide_agent_adapter::definition::builtin(id)
+                    .is_some_and(|file| file.acp_run.is_some())
             })
             .collect();
         assert!(rows.contains(&"hermes"), "{rows:?}");
