@@ -213,10 +213,7 @@ impl Runtime {
                     .get(&line.number)
                     .copied()
                     .unwrap_or_default();
-                if facts.owed
-                    || self.desk_owes(line)
-                    || !result_returns(line, &facts)
-                {
+                if facts.owed || self.desk_owes(line) || !result_returns(line, &facts) {
                     return None;
                 }
                 Some((room, line.number, reply, at))
