@@ -453,14 +453,15 @@ it("offers 사용 한도 무시 on the agents whose weekly usage Hide reads, nam
 });
 
 it("offers no 사용 한도 무시 on a device, whose accounts Hide reads no usage of, nor where Hide attaches to nothing yet", async () => {
-  const { q, click, unmount } = await mount(state([
-    device("local", { kit: kit([agent("claude-code", { availability: "unsupported_system" })]) }),
-    device("studio", { kit: kit([agent("claude-code")]) }),
+  const { q, all, click, unmount } = await mount(state([
+    device("local", { kit: kit([agent("claude-code", { availability: "unsupported_system" }), agent("codex")]) }),
+    device("studio", { kit: kit([agent("claude-code"), agent("codex")]) }),
   ]));
-  expect(q("[data-agent-usage-limit]")).toBeNull();
+  const offered = () => all("[role=switch]").map((control) => control.getAttribute("aria-label")).filter((name) => name?.includes("Ignore usage limit"));
+  expect(offered()).toEqual(["Codex: Ignore usage limit"]);
   await click(q('[data-agents-machine="studio"]'));
-  expect(q('[data-agent-row="studio:claude-code:on"]')).not.toBeNull();
-  expect(q("[data-agent-usage-limit]")).toBeNull();
+  expect(q('[data-agent-row="studio:codex:on"]')).not.toBeNull();
+  expect(offered()).toEqual([]);
   await unmount();
 });
 

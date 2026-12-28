@@ -22,7 +22,7 @@ mod agent_hook_status;
 mod agent_permission;
 pub(crate) mod agent_show;
 mod agent_sleep;
-mod agent_usage_limit;
+pub(crate) mod agent_usage_limit;
 mod agents;
 mod appearance;
 mod attachments;
@@ -2532,6 +2532,10 @@ impl Runtime {
                     persistence::UnrecognizedField::AgentPermissions => (
                         "ui_state.agent_permissions_unknown",
                         "An agent's stored permission choice was not recognized; it asks each time",
+                    ),
+                    persistence::UnrecognizedField::AgentUsageLimitIgnored => (
+                        "ui_state.agent_usage_limit_ignored_unknown",
+                        "A stored choice to ignore an agent's usage limit was not recognized; that limit holds",
                     ),
                 })
                 .collect(),

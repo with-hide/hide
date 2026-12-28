@@ -3,6 +3,7 @@
 
 use super::agent_profiles::{listed, weekly_reading};
 use super::agent_sleep::restarted_on;
+use super::appearance::ui_state_update;
 use super::remote_views::event;
 use super::*;
 use serde_json::{Value, json};
@@ -120,6 +121,9 @@ fn an_ignored_limit_is_kept_per_agent_across_a_restart_and_refused_where_no_usag
             .clone()
     };
     assert_eq!(kept(&runtime), json!([]));
+    // A window's save made before the choice, which knows nothing of it.
+    let stale = ui_state_update(&runtime, json!({"left_sidebar_visible": false}));
+    assert!(runtime.snapshot().ui_state.left_sidebar_visible);
 
     assert!(set(&mut runtime, "codex", true));
     // An agent is found by any of its spellings, and the same choice again
@@ -142,12 +146,15 @@ fn an_ignored_limit_is_kept_per_agent_across_a_restart_and_refused_where_no_usag
             "{unread}"
         );
     }
-    assert!(runtime.dispatch_json(&event(
-        "ui_state_update",
-        json!({"accent_hex": "#7DD3FC", "font_size": 14})
-    )));
+    assert!(runtime.dispatch_json(&stale));
+    assert!(
+        !runtime.snapshot().ui_state.left_sidebar_visible,
+        "the shared save was taken"
+    );
     assert_eq!(kept(&runtime), json!(["claude-code"]));
     drop(runtime);
 
-    assert_eq!(kept(&restarted_on(&path)), json!(["claude-code"]));
+    let restarted = restarted_on(&path);
+    assert!(!restarted.snapshot().ui_state.left_sidebar_visible);
+    assert_eq!(kept(&restarted), json!(["claude-code"]));
 }

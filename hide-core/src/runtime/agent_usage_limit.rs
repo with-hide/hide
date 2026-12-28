@@ -20,6 +20,13 @@ pub(super) struct AgentUsageLimitSetPayload {
     ignored: bool,
 }
 
+/// The built-in agent `agent` names by any of its spellings, when Hide reads
+/// its weekly usage: the agents whose limit can be ignored, for the event and
+/// for a stored choice alike.
+pub(crate) fn weekly_usage_agent(agent: &str) -> Option<&'static hide_agent_adapter::AgentAdapter> {
+    hide_agent_adapter::builtin_adapter(agent).filter(|row| row.usage.limits.weekly.is_some())
+}
+
 impl Runtime {
     /// Whether the operator ignores the usage limit of the built-in agent
     /// `id` on this core's machine.
@@ -33,9 +40,7 @@ impl Runtime {
     /// Records the choice, saving only the agents whose limit is ignored;
     /// the same choice again changes nothing (engineering rule 11).
     pub(super) fn set_agent_usage_limit(&mut self, payload: AgentUsageLimitSetPayload) -> bool {
-        let Some(row) = hide_agent_adapter::builtin_adapter(&payload.agent)
-            .filter(|row| row.usage.limits.weekly.is_some())
-        else {
+        let Some(row) = weekly_usage_agent(&payload.agent) else {
             self.set_error(
                 "agent_usage_limit.unknown_agent",
                 format!("Hide reads no weekly usage of {}", payload.agent),

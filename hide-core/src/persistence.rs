@@ -283,10 +283,16 @@ struct StoredUiState {
     agent_permissions: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_agent_permissions: Option<serde_json::Value>,
-    /// Settings › Agents › 사용 한도 무시, by adapter id. Absent while no
-    /// agent's is on, and in a store written before it existed.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    agent_usage_limit_ignored: BTreeSet<String>,
+    /// Settings › Agents › 사용 한도 무시, a list of adapter ids kept as a
+    /// value: an entry this build cannot read is left out and the rest loads
+    /// (`stored_ignored_limits`). Absent while no agent's is on, and in a
+    /// store written before it existed; a `null` is a value, not an absence.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    agent_usage_limit_ignored: Option<serde_json::Value>,
     /// The agent kind and per-kind model last started with. Absent in a
     /// store written before it existed, which seeds it once from the removed
     /// `issue_settings.default_agent` (PRD home-device-rail D-18).
@@ -498,6 +504,44 @@ pub enum UnrecognizedField {
     ConductorSettings,
     /// An agent's 권한 in Settings › Agents; 매번 물어보기 was used for it.
     AgentPermissions,
+    /// An agent's 사용 한도 무시 in Settings › Agents; its limit holds, and
+    /// the entries that read loaded.
+    AgentUsageLimitIgnored,
+}
+
+/// A stored value as it is, `null` included, so only an absent field is
+/// `None`.
+fn present<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(value).map(Some)
+}
+
+/// The agents whose usage limit the stored `value` ignores. Only the id the
+/// core writes for an agent whose weekly usage Hide reads is one; anything
+/// else is left out, so that agent is held to its limit, and `unread` says so.
+fn stored_ignored_limits(value: Option<serde_json::Value>, unread: &mut bool) -> BTreeSet<String> {
+    let entries = match value {
+        None => return BTreeSet::new(),
+        Some(serde_json::Value::Array(entries)) => entries,
+        Some(_) => {
+            *unread = true;
+            return BTreeSet::new();
+        }
+    };
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let kept = entry.as_str().filter(|id| {
+                crate::runtime::agent_usage_limit::weekly_usage_agent(id)
+                    .is_some_and(|row| row.id == *id)
+            });
+            if kept.is_none() {
+                *unread = true;
+            }
+            kept.map(str::to_owned)
+        })
+        .collect()
 }
 
 /// One machine's stored 권한 by agent. An entry this build cannot read is
@@ -846,6 +890,12 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
     if permissions_unread {
         unrecognized.push(UnrecognizedField::AgentPermissions);
     }
+    let mut limits_unread = false;
+    let agent_usage_limit_ignored =
+        stored_ignored_limits(stored.agent_usage_limit_ignored, &mut limits_unread);
+    if limits_unread {
+        unrecognized.push(UnrecognizedField::AgentUsageLimitIgnored);
+    }
     let conductor_settings = match stored.conductor_settings {
         None => crate::missions::ConductorSettings::default(),
         Some(value) => crate::missions::ConductorSettings::from_stored(value)
@@ -968,7 +1018,7 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
             conductor_settings,
             agent_permissions,
             device_agent_permissions,
-            agent_usage_limit_ignored: stored.agent_usage_limit_ignored,
+            agent_usage_limit_ignored,
             agent_sleep: {
                 let mut store = stored.agent_sleep;
                 store.after_load();
@@ -1189,7 +1239,10 @@ pub fn save(
             serde_json::to_value(&state.device_agent_permissions)
                 .expect("agent permissions serialize")
         }),
-        agent_usage_limit_ignored: state.agent_usage_limit_ignored.clone(),
+        agent_usage_limit_ignored: (!state.agent_usage_limit_ignored.is_empty()).then(|| {
+            serde_json::to_value(&state.agent_usage_limit_ignored)
+                .expect("ignored usage limits serialize")
+        }),
         agent_sleep: state.agent_sleep.clone(),
         session_archive: state.session_archive.clone(),
         waits: (!state.waits.is_empty())
@@ -2423,6 +2476,74 @@ mod tests {
                 .unwrap()
                 .contains("agent_usage_limit_ignored")
         );
+    }
+
+    /// A stored 사용 한도 무시 this build cannot read costs that entry alone:
+    /// the agent is held to its limit, and the readable entry and the
+    /// operator's other choices, a 권한 to be asked above all, load and are
+    /// saved as they were.
+    #[test]
+    fn an_ignored_usage_limit_this_build_cannot_read_is_left_out_and_the_rest_loads() {
+        use crate::agent_permission::AgentPermission;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        let load_with = |ignored: serde_json::Value| {
+            let stored = serde_json::json!({
+                "schema_version": UI_STATE_SCHEMA_VERSION,
+                "expanded_paths": [],
+                "selected_path": null,
+                "selected_pane_id": null,
+                "sidebar_lens": "tasks",
+                "agent_permissions": {"claude-code": {"mode": "ask"}},
+                "agent_usage_limit_ignored": ignored,
+            });
+            fs::write(&path, stored.to_string()).unwrap();
+            let (state, _sizes, disposition) = load(&path);
+            assert_eq!(state.agent_permissions["claude-code"], AgentPermission::Ask);
+            assert_eq!(state.sidebar_lens, SidebarLens::Tasks);
+            (state, disposition)
+        };
+        let unread =
+            || LoadDisposition::Unrecognized(vec![UnrecognizedField::AgentUsageLimitIgnored]);
+
+        let (state, disposition) = load_with(serde_json::json!(["codex"]));
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert_eq!(state.agent_usage_limit_ignored, ["codex".to_owned()].into());
+
+        // Beside it: no text, an agent whose weekly usage Hide does not read,
+        // one it does not know, and a spelling the core never writes.
+        for bad in [
+            serde_json::json!(null),
+            serde_json::json!({"codex": true}),
+            serde_json::json!("omp"),
+            serde_json::json!("gemini-cli"),
+            serde_json::json!("claude"),
+        ] {
+            let (state, disposition) = load_with(serde_json::json!(["codex", bad]));
+            assert_eq!(disposition, unread(), "{bad}");
+            assert_eq!(state.agent_usage_limit_ignored, ["codex".to_owned()].into());
+            save(&path, &state, &PaneTerminalSizes::new()).expect("persist what loaded");
+            let saved: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(
+                saved["agent_usage_limit_ignored"],
+                serde_json::json!(["codex"])
+            );
+            assert_eq!(
+                saved["agent_permissions"],
+                serde_json::json!({"claude-code": {"mode": "ask"}})
+            );
+        }
+
+        for bad in [
+            serde_json::json!(null),
+            serde_json::json!("codex"),
+            serde_json::json!({"codex": true}),
+        ] {
+            let (state, disposition) = load_with(bad.clone());
+            assert_eq!(disposition, unread(), "{bad}");
+            assert!(state.agent_usage_limit_ignored.is_empty());
+        }
     }
 
     #[test]

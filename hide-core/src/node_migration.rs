@@ -2737,6 +2737,7 @@ mod tests {
         "issue_settings",
         "conductor_settings",
         "agent_start",
+        "agent_usage_limit_ignored",
     ];
 
     /// A core state gains a field often, and a field that names a machine
@@ -2760,6 +2761,7 @@ mod tests {
                 }],
                 shown: true,
             }],
+            agent_usage_limit_ignored: ["claude-code".to_owned()].into(),
             ..Default::default()
         };
         crate::persistence::save(&path, &state, &Default::default()).unwrap();
