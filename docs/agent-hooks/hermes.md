@@ -31,7 +31,7 @@ A switch-off takes the name out and then the two files; with an edited file both
 A name `hide` with none of Hide's files stays as well: it is another plugin's.
 
 A running gateway reads its plugins once, when it starts, and an edit of the file reaches it at its next start.
-The chat in a pane loads the plugin itself, so it says for the pane when its gateway was there first: the hook's failure in Settings and `hide doctor` names `hermes gateway restart`, until the next report that reaches Hide.
+The chat in a pane loads the plugin itself, so it says for the pane when its gateway was there first: the hook's failure in Settings and `hide-agent-hooks doctor` names `hermes gateway restart`, until the next report that reaches Hide.
 Hide never ends a gateway of the operator's, which may run other conversations and jobs.
 A gateway ends itself when no conversation is open for a while, `hermes gateway restart` ends it at once, and Hermes's own `hermes plugins enable` or `disable` makes it read them again.
 A switch-off reaches a running gateway at once: the module asks before each callback whether its own file and its helper are still there, and does nothing when either is gone.
