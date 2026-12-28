@@ -196,7 +196,7 @@ export class OpenCode {
         rpc: () => ({
           shows: async (input, options) => {
             const instance = this.instances.get(options?.location?.directory);
-            if (!instance?.handlers) {
+            if (this.deaf || !instance?.handlers) {
               this.unheard += 1;
               throw new Error("no plugin at that location");
             }

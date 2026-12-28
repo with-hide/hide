@@ -250,7 +250,9 @@ async function ask(state, of, operation, input, budgetMs) {
     if (pane) {
       const [at, terminal] = last(of, (each) => each.pane === pane) ?? [pane, of.terminals.get(pane)];
       of.terminals.delete(at);
-      change(of, at, { guidance: "", ...terminal, pane });
+      // Hide can hear a terminal before this half does, which a server that just started takes a second to: its guidance
+      // is on its way then, and not none.
+      change(of, at, { guidance: null, ...terminal, pane });
     } else forget(of, before, (each) => each.pane !== null);
   }
   // Where Hide keeps the plan of the conversation's pane, read before a write or a command; none while no answer said.
@@ -317,7 +319,12 @@ async function give(state, of, event, deadline) {
   const before = [...of.terminals];
   const answer = await ask(state, of, "prompt", question, deadline - Date.now());
   // A terminal that opens with a prompt sends it while its guidance is still being read.
-  if (answer?.pane) await terminalsAre(of, () => guidanceNow() !== null, deadline - Date.now());
+  if (answer?.pane) {
+    await terminalsAre(of, () => guidanceNow() !== null, deadline - Date.now());
+    // Waited for once, or a terminal this half never hears would hold up every prompt. Its own word brings it still.
+    const [at, terminal] = speaker(of) ?? [];
+    if (terminal?.guidance === null) change(of, at, { ...terminal, guidance: "" });
+  }
   // The guidance came with the terminal's own word, so a Hide that is late to take that word or to answer costs a first
   // prompt its letters, which come with a tool's result, and never its guidance.
   let guidance = guidanceNow();

@@ -50,6 +50,18 @@ test("a second pane's first prompt waits for its pane's word, however late Hide 
   assert.equal(calls("prompt").at(-1).question.first, true, "what Hide gives a first prompt goes by this word");
 });
 
+test("a first prompt waits for the guidance of a terminal that Hide heard before the server half did", async (t) => {
+  const { host } = await two(t);
+  // A server that has just started loads its half a moment after a terminal opened.
+  host.deaf = true;
+  const view = await host.terminal("w1:p3");
+  view.sessionID = "ses_new";
+  host.create("ses_new");
+  await shows("w1:p3", "ses_new");
+  setTimeout(() => (host.deaf = false), 400);
+  assert.match(await host.prompt("ses_new"), /HIDE-GUIDANCE/);
+});
+
 test("a first prompt has its pane's guidance when Hide takes too long, and its letter with the first tool's result", async (t) => {
   const { host } = await two(t, 5000);
   answers({ session: { hold: 30 }, prompt: { hold: 30 } });
