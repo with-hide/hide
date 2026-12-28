@@ -1127,6 +1127,14 @@ impl Runtime {
         before != agents
     }
 
+    /// Lays the sessions' questions on the rows again: what was typed or
+    /// waits in line moved, which the record's own edit does not say.
+    pub(super) fn relay_open_asks(&mut self) -> bool {
+        self.plans.asked = None;
+        self.plans.asks_edit += 1;
+        self.refresh_plan_reviews()
+    }
+
     /// Lays on each resting row the core's questions for its session: its
     /// plan waiting for review and the questions it put to the operator
     /// that still wait. One question holds the row, the one asked

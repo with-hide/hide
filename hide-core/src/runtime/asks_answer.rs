@@ -368,12 +368,4 @@ impl Runtime {
             })
             .collect()
     }
-
-    /// Lays the sessions' questions on the rows again: what was typed or
-    /// waits in line moved, which the record's own edit does not say.
-    pub(super) fn relay_open_asks(&mut self) -> bool {
-        self.plans.asked = None;
-        self.plans.asks_edit += 1;
-        self.refresh_plan_reviews()
-    }
 }
