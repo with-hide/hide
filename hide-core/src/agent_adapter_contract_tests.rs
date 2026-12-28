@@ -107,7 +107,7 @@ fn all_core_gates_accept_the_same_aliases_without_enabling_other_agents() {
     }
     assert_eq!(
         crate::model::AGENT_KINDS,
-        ["claude", "codex", "grok", "pi", "omp", "agy"]
+        ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
     );
     assert_eq!(
         crate::agent_find::agent_find("CLAUDE_CODE").unwrap().open,
@@ -129,6 +129,7 @@ fn a_newer_helpers_unknown_row_is_omitted_while_known_rows_keep_their_features()
             reason: None,
             why: None,
             location: None,
+            settings: None,
         },
         hook: None,
         update: None,

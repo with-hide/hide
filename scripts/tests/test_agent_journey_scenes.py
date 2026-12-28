@@ -16,6 +16,8 @@ from agent_journey.contract import load_contract  # noqa: E402
 from agent_live_check.protection import ProtectionError  # noqa: E402
 
 ROWS = {row["id"]: row for row in load_contract(ROOT)}
+# The scenes the ordinary run opens on every system (`has_checked`, scene_declarations.rs).
+CHECKED = [("codex", "model_picker"), ("hermes", "model_picker")]
 
 
 def case(row, name):
@@ -56,8 +58,7 @@ class Planning(unittest.TestCase):
     def test_the_ordinary_run_checks_the_release_of_the_scenes_that_carry_one_and_nothing_else(self):
         checked = [(key, name) for key in ROWS for name, found in ((n, case(key, n)) for n in scene.SCENES)
                    if found["door"] and scene.plan(found, scene.CHECK)[0] == "release"]
-        self.assertEqual(checked, [("codex", "model_picker")],
-                         "the measured Codex picker is the one scene the ordinary run keeps checking")
+        self.assertEqual(checked, CHECKED, "the measured pickers are the scenes the ordinary run keeps checking")
 
     def test_a_scene_opened_by_keys_is_watched_by_a_survey_whatever_its_finding(self):
         for key in ROWS:
@@ -91,7 +92,7 @@ class Planning(unittest.TestCase):
     def test_the_lane_requires_a_pass_exactly_where_the_ordinary_run_opens_the_scene(self):
         required = [(key, name) for key, row in ROWS.items() for name in scene.SCENES
                     if scene.lane_status(row, scene.cell_name(name)) == cells.PASS]
-        self.assertEqual(required, [("codex", "model_picker")])
+        self.assertEqual(required, CHECKED)
         found = copy.deepcopy(ROWS["claude-code"])
         for case_ in found["scenes"]:
             if case_["scene"] == "popup":
@@ -242,17 +243,19 @@ class Settling(unittest.TestCase):
             scene.release, scene.watch = original
         return journey, calls
 
-    def test_the_ordinary_run_opens_only_codex_s_model_picker(self):
-        journey, calls = self.measured("codex", scene.CHECK)
-        self.assertEqual(calls, [("release", "model_picker")])
-        settled = journey.table["codex"]
-        self.assertEqual(settled["scene_popup"]["status"], cells.NOT_MEASURED)
-        self.assertEqual(settled["scene_tool_approval"]["status"], cells.NOT_MEASURED)
-        self.assertEqual(settled["scene_model_picker"]["status"], cells.PENDING, "the probe settles it")
+    def test_the_ordinary_run_opens_only_the_checked_model_pickers(self):
+        for key, _ in CHECKED:
+            with self.subTest(agent=key):
+                journey, calls = self.measured(key, scene.CHECK)
+                self.assertEqual(calls, [("release", "model_picker")])
+                settled = journey.table[key]
+                self.assertEqual(settled["scene_popup"]["status"], cells.NOT_MEASURED)
+                self.assertEqual(settled["scene_tool_approval"]["status"], cells.NOT_MEASURED)
+                self.assertEqual(settled["scene_model_picker"]["status"], cells.PENDING, "the probe settles it")
 
     def test_an_agent_with_no_release_check_opens_nothing_in_the_ordinary_run(self):
         for key in ROWS:
-            if key == "codex":
+            if key in dict(CHECKED):
                 continue
             journey, calls = self.measured(key, scene.CHECK)
             self.assertEqual(calls, [], key)

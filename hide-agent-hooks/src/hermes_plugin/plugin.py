@@ -37,15 +37,27 @@ TOOL_BUDGET = 2.5
 LETTERS_BUDGET = 1.5
 START_BUDGET = 8.0
 REPORT_BUDGET = 2.0
+# How long a report no helper answered waits before it is told again, each time; past the last it is given up.
+REPORT_WAITS = (0.5, 2.0, 5.0, 10.0)
 # How often a client looks whether it shows another conversation: well inside the waits below.
 LOOK_EVERY = 0.25
 # While Hide does not take what a pane shows, as when it is not running, the wait doubles up to this.
 SAY_AGAIN = 15.0
 # How far a program's start as the system tells it can lie from its real one: Linux keeps the boot in whole seconds.
 START_SLACK = 1.0
-ONE_QUESTION = {"-q", "--query", "-z", "--oneshot"}
+# The options of a run that answers one question and ends. A first prompt alone (`--query`) opens an ordinary chat in a
+# terminal, which stays open after it.
+ONE_QUESTION = {"-z", "--oneshot", "-Q", "--quiet", "--format"}
 # When the guidance is read ahead for a conversation that opened: the pane's chat comes to it just after Hermes says so.
 OPEN_WAITS = (0.5, 1.5)
+# How long a prompt waits, in all, for the chat of a pane that just opened to tell Hide what the pane shows, which it
+# does tenths of a second after it sent the first prompt it was opened with. Only Hide's word that there is such a pane
+# makes one wait, so a chat outside its panes waits for nothing.
+OPENING_WAIT = 6.0
+# What starts the account's gateway again, which reads its plugins only as it starts, and how long a chat gives the
+# plugin a gateway older than this file may have to ask for its conversation: past `OPEN_WAITS`.
+START_AGAIN = "hermes gateway restart"
+GATEWAY_WAIT = 6.0
 OUTPUT_LIMIT = 64 * 1024
 # Far inside the helper's 256 KiB input, so a pasted log never costs a prompt its letters.
 PROMPT_LIMIT = 32 * 1024
@@ -233,6 +245,11 @@ class Handover:
         self.at = time.monotonic()
 
 
+def opening(answer):
+    """Whether Hide says that a pane which just opened may still turn out to show the conversation."""
+    return answer is not None and not answer.get("pane") and answer.get("opening") is True
+
+
 class Conversation:
     def __init__(self, key):
         self.key = key
@@ -243,6 +260,9 @@ class Conversation:
         self.outside = False
         self.terminal = False
         self.asked_again = None
+        # Its prompt was answered while no pane showed it: Hide is still to be told of the turn, and the turn to be given
+        # the guidance.
+        self.late = self.owed = False
         self.guidance = None
         self.reading = None
         # Hide gave its Memory's start and the Project has no card yet, so no receipt of it stands in the history.
@@ -360,7 +380,7 @@ class Plugin:
 
     def placed(self, conversation, operation, answer):
         """Keeps the pane Hide found, for the commands the conversation runs, and says once when it found none."""
-        if "pane" not in answer:
+        if "pane" not in answer or answer.get("opening") is True:
             return
         pane = answer["pane"] if isinstance(answer["pane"], str) and answer["pane"] else None
         # The guidance read ahead can be answered after the prompt that found the pane.
@@ -483,6 +503,20 @@ class Plugin:
         question = {"prompt": words(user_message), "cwd": folder, "first": not held(), "memory_first": memory_first}
         # Asked while the guidance is read, so a slow read costs the prompt no letter.
         answer = self.ask("prompt", conversation, question, deadline - time.monotonic())
+        if conversation.terminal and opening(answer):
+            until = time.monotonic() + OPENING_WAIT
+            while opening(answer) and time.monotonic() < until:
+                time.sleep(LOOK_EVERY)
+                answer = self.ask("prompt", conversation, question, PROMPT_BUDGET)
+            # The guidance read before the pane was known is none, and a read under way is that one.
+            if reading is not None:
+                reading.join(PROMPT_BUDGET)
+            deadline = time.monotonic() + PROMPT_BUDGET
+            reading = self.reading(conversation, folder) if conversation.guidance is None else None
+        if opening(answer):
+            answer = {"pane": None}
+            self.placed(conversation, "prompt", answer)
+        conversation.late = conversation.owed = conversation.terminal and answer is not None and not answer.get("pane")
         # An answer of no pane says nothing of a plan, and the pane can be found later in the turn.
         self.place(conversation, answer)
         if answer is None:
@@ -531,6 +565,7 @@ class Plugin:
             "cwd": folder if isinstance(folder, str) and folder else self.cwd(),
         }
         answer = self.ask("tool", conversation, question, TOOL_BUDGET)
+        self.arrived(conversation)
         # A conversation no prompt's answer placed is placed by its first call's.
         if answer is not None and "plan_record" in answer:
             self.place(conversation, answer)
@@ -551,15 +586,18 @@ class Plugin:
         named = "\n".join(value if isinstance(value, str) else "\n".join(value) for value in given.values())
         if names_global(named):
             return True
-        inside = not conversation.outside
+        # One of a terminal can have come to its pane since its prompt: a call to open a result asks, and one in a while.
+        inside = not conversation.outside or self.asks_again(conversation)
         on = self.policy.now()
         # A policy that cannot be read is asked about in a pane, where the helper records why.
         if on or (on is None and inside):
             return True
-        if not inside:
+        if not inside and not conversation.terminal:
             return False
         if does in ("shell", "input") and OPENER_WORD.search(named) and VIEWABLE.search(named):
             return True
+        if not inside or conversation.outside:
+            return inside
         bound = GUARDED[does].get("bound")
         if bound is None:
             return False
@@ -572,8 +610,7 @@ class Plugin:
         conversation = self.own(session_id)
         if conversation is None or not isinstance(result, str):
             return None
-        outside = conversation.outside
-        if outside and not self.asks_again(conversation):
+        if conversation.outside and not self.asks_again(conversation):
             return None
         with conversation.lock:
             # Letters handed over and not yet answered to are not added twice, nor asked for by a parallel tool.
@@ -583,27 +620,40 @@ class Plugin:
             conversation.asking = True
         try:
             answer = self.ask("letters", conversation, {}, LETTERS_BUDGET)
-            if outside and not conversation.outside:
-                # The pane's chat told Hide after the prompt had been answered: the turn is the pane's from here.
-                self.report(conversation, "turn", {"turn": "working"})
-                self.count(conversation)
-            if answer is None or not isinstance(answer.get("context"), str) or not answer["context"]:
-                return None
-            letters = strings(answer.get("letters"))
+            self.arrived(conversation)
+            context, letters = "", []
+            if answer is not None and isinstance(answer.get("context"), str):
+                context, letters = answer["context"], strings(answer.get("letters"))
             with conversation.lock:
                 if any(letter in conversation.confirmed for letter in letters):
-                    return None
-            text = reminder(answer["context"])
+                    context, letters = "", []
+            guidance = None
+            if conversation.owed and conversation.pane is not None:
+                conversation.owed = False
+                guidance = conversation.guidance or self.guide(conversation, self.cwd())
+            sections = [text for text in (guidance, context) if text]
+            if not sections:
+                return None
+            text = reminder("\n\n".join(sections))
             self.hand(conversation, Handover(text, letters))
             return result + "\n" + text
         finally:
             with conversation.lock:
                 conversation.asking = False
 
+    def arrived(self, conversation):
+        """The pane's chat told Hide after the prompt had been answered: the turn is the pane's from here."""
+        with conversation.lock:
+            if not conversation.late or conversation.pane is None:
+                return
+            conversation.late = False
+        self.report(conversation, "turn", {"turn": "working"})
+        self.count(conversation)
+
     @staticmethod
     def asks_again(conversation):
-        """Whether a terminal's conversation no pane showed at its prompt asks once more: at the turn's first result, and
-        then at one result in `SAY_AGAIN` seconds at most."""
+        """Whether a terminal's conversation no pane showed at its prompt asks once more: at the turn's first call or
+        result, and then at one in `SAY_AGAIN` seconds at most."""
         now = time.monotonic()
         with conversation.lock:
             before = conversation.asked_again
@@ -817,6 +867,9 @@ class Plugin:
             raise
 
     def send(self, conversation):
+        """A report no helper answered is told again: a turn's end is told once, and a pane that missed it reads at
+        work until the next turn."""
+        failed = 0
         while True:
             with conversation.lock:
                 if not conversation.reports:
@@ -824,6 +877,19 @@ class Plugin:
                     return
                 operation, question = conversation.reports.popitem(last=False)
             answer = self.ask(operation, conversation, question, REPORT_BUDGET)
+            if answer is None and failed < len(REPORT_WAITS) and present():
+                with conversation.lock:
+                    # What was reported meanwhile is newer.
+                    newer = conversation.reports.get(operation)
+                    if operation == "confirm" and newer is not None:
+                        question = {"letters": question["letters"] + newer["letters"]}
+                    if operation == "confirm" or newer is None:
+                        conversation.reports[operation] = question
+                    conversation.reports.move_to_end(operation, last=False)
+                time.sleep(REPORT_WAITS[failed])
+                failed += 1
+                continue
+            failed = 0
             if operation == "confirm" and answer is not None:
                 with conversation.lock:
                     # Only a confirmation Hide answered counts: a letter it did not take comes again.
@@ -876,13 +942,30 @@ def opened_with():
     return record.get("session_id") if isinstance(written, (int, float)) and written >= started - START_SLACK else None
 
 
+def gateway_before_this():
+    """When the account's gateway started, if that was before this file was written, else None. Until it starts again it
+    runs the plugin an update replaced, or none: Hide knows which, since the plugin asks for each conversation it opens."""
+    import psutil
+
+    account = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(account, "gateway.lock"), encoding="utf-8") as file:
+        gateway = psutil.Process(json.load(file)["pid"])
+    began = gateway.create_time()
+    return began if began < os.path.getmtime(__file__) else None
+
+
 def say_what_it_shows(plugin):
     """Runs in a pane's chat for as long as it does, and tells Hide from inside the pane which conversation the pane
     shows, each time the chat comes to one: the gateway runs them all and does not know the pane, and Hermes tells no
     plugin. The chat's own process names the one it went to by /new, /resume and /branch in `HERMES_SESSION_ID`, the
     variable Hermes gives the commands of a conversation. Hide's answer names the pane once it took the word."""
-    told, wait, blind = None, LOOK_EVERY, False
+    told, wait, blind, due = None, LOOK_EVERY, False, None
     while True:
+        if due is not None and time.monotonic() >= due:
+            due = None
+            if (began := quiet(gateway_before_this)()) is not None:
+                again = {"start_again": START_AGAIN, "process_started": began}
+                plugin.ask("session", Conversation(""), again, REPORT_BUDGET)
         shown = os.environ.get("HERMES_SESSION_ID")
         if not shown and told is None and not blind:
             try:
@@ -899,6 +982,8 @@ def say_what_it_shows(plugin):
         else:
             answer = plugin.ask("session", plugin.conversation(shown), {}, REPORT_BUDGET, shows=True)
             if answer is not None and answer.get("pane"):
+                if told is None:
+                    due = time.monotonic() + GATEWAY_WAIT
                 told, wait = shown, LOOK_EVERY
             else:
                 wait = min(wait * 2, SAY_AGAIN)

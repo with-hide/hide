@@ -20,6 +20,9 @@ const EXTENSIONS_WITHOUT: &[(u32, &str)] = &[
     (19, "never released"),
 ];
 
+/// The versions of Hermes's plugin kept without a copy, and why.
+const PLUGINS_WITHOUT: &[(u32, &str)] = &[(3, "never released, and asks as 2 does")];
+
 fn tests() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
@@ -242,7 +245,7 @@ fn an_earlier_extension_still_gets_its_guards_letters_and_guidance() {
 #[test]
 fn an_earlier_hermes_plugin_still_gets_its_guards_letters_and_guidance() {
     let versions = hermes_plugin::OLDEST_ANSWERED..hermes_plugin::VERSION;
-    for (version, script) in kept("hermes-plugin", "py", versions, &[]) {
+    for (version, script) in kept("hermes-plugin", "py", versions, PLUGINS_WITHOUT) {
         let turn = play(
             &["python3", "-c", "import sys; print(sys.executable)"],
             "hermes-plugin/kept_open.py",

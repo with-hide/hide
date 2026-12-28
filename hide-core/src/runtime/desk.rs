@@ -5532,7 +5532,9 @@ impl Runtime {
                 };
                 // The agent that asks is the one the seat runs, which a
                 // switch can leave apart from the line's (mission-163): its
-                // own permission answers, never another agent's.
+                // own permission answers, never another agent's. One a
+                // definition file adds is asked for each time, whether or not
+                // the catalog has a row for its panes.
                 let running = self.desk.seats.get(seat).and_then(|held| {
                     held.turn
                         .as_ref()
@@ -5542,6 +5544,7 @@ impl Runtime {
                 let answered = hide_line
                     || running
                         .or_else(|| self.desk.threads.line(thread).and_then(|line| line.agent))
+                        .filter(|agent| agent.key().is_some())
                         .is_some_and(|agent| {
                             self.agent_permission(self.node.as_str(), agent.definition_id())
                                 == crate::agent_permission::AgentPermission::Full
@@ -7084,6 +7087,7 @@ mod tests {
                     state: hide_kit::ComponentState::Installed,
                     why: None,
                     location: None,
+                    settings: None,
                     repairs: false,
                 },
                 hook: None,
@@ -7560,6 +7564,47 @@ mod tests {
         assert_eq!(answers(&received), Vec::<Value>::new());
         assert_eq!(request(&mut runtime, "hide agent list"), None);
         assert_eq!(answers(&received), [selected("allow-once")]);
+    }
+
+    /// A bot that ran on Hermes while Hide started it in no pane goes on as
+    /// it was, with nothing for anyone to do: it is read from the file 1.5.4
+    /// kept it in, Hermes's new row in Settings is one nobody answered, and
+    /// each request is still asked. The operator's own switch off ends it.
+    #[test]
+    fn a_bot_that_ran_on_hermes_before_it_had_a_row_goes_on_until_it_is_switched_off() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        let state = root.path().join("state");
+        let file = hide_kit::layout::desk_bots_store(&state);
+        hide_platform::fs::private::create_dir_all(file.parent().unwrap()).unwrap();
+        let kept = json!({"schema_version": 1, "next_id": 2, "bots": [
+            {"id": "b1", "name": "Courier", "agent": "hermes",
+                "selection": {"agent": "hermes"}, "memory": true},
+        ]});
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        runtime.install_desk_store(crate::desk::restore(&state));
+        runtime.desk.stored.settings.enabled = true;
+        // Every agent of the catalog reads off, Hermes among them, and no
+        // choice of anyone's is on record.
+        kit_on(&mut runtime, &["claude-code"]);
+        let hermes = AdapterId::named("hermes").unwrap();
+
+        assert!(send(
+            &mut runtime,
+            None,
+            json!({"bot": "b1", "text": "where were we?"})
+        ));
+        assert_eq!(sent(&received).adapter, hermes);
+        opened(&mut runtime, hermes);
+        assert!(request(&mut runtime, "touch notes.md").is_some(), "asked");
+
+        let node = runtime.node.as_str().to_owned();
+        assert!(runtime.added_agent_on("hermes"));
+        let mut kit = runtime.kit_state(&node);
+        let row = kit.agents.iter_mut().find(|row| row.id == "hermes");
+        row.unwrap().chosen = true;
+        runtime.set_kit_state(&node, kit);
+        assert!(!runtime.added_agent_on("hermes"));
     }
 
     /// A definition file that adds `echo` under `name`, started as

@@ -3,6 +3,7 @@
 import json
 
 from agent_live_check.protection import ProtectionError
+from agent_live_check.system import WINDOWS
 
 from .cells import ALL_SCENES, CELLS, EXCLUDED_AGENTS
 
@@ -30,6 +31,11 @@ def load_contract(checkout):
     except (OSError, ValueError):
         pass
     raise ProtectionError("journey_contract_unreadable: regenerate contracts/agent-journey.json with export_journey_contract")
+
+
+def home_folder(row):
+    """The folders below a HOME that lead to the agent's own on this system."""
+    return (row.get("windows_home_folder") if WINDOWS else None) or row["home_folder"]
 
 
 def active_rows(rows):

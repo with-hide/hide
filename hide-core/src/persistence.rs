@@ -2439,9 +2439,9 @@ mod tests {
             LoadDisposition::Unrecognized(vec![UnrecognizedField::AgentPermissions])
         );
         let asks = |permissions: &crate::agent_permission::AgentPermissions| {
-            ["claude-code", "codex", "grok", "omp", "antigravity", "pi"]
-                .into_iter()
-                .all(|agent| permissions.get(agent) == Some(&AgentPermission::Ask))
+            hide_agent_adapter::ADAPTERS
+                .iter()
+                .all(|row| permissions.get(row.id) == Some(&AgentPermission::Ask))
         };
         assert!(
             asks(&state.agent_permissions),

@@ -103,17 +103,22 @@ pub(crate) fn read<T>(
                 left.min(SESSION_TIMEOUT)
             }
         };
-        let page: hide_session::ConversationRead = hide_node_link::link::call_as_reader(
-            node,
-            located.agent,
-            hide_node_link::sessions::ReaderFeature::Conversation,
-            Call::SessionConversation {
-                agent: located.agent,
-                path: located.path.clone(),
-                scope: located.scope.clone(),
-                checkpoint: checkpoint.clone(),
+        let page: hide_session::ConversationRead = crate::fork::worker::past_writes(
+            || {
+                hide_node_link::link::call_as_reader(
+                    node,
+                    located.agent,
+                    hide_node_link::sessions::ReaderFeature::Conversation,
+                    Call::SessionConversation {
+                        agent: located.agent,
+                        path: located.path.clone(),
+                        scope: located.scope.clone(),
+                        checkpoint: checkpoint.clone(),
+                    },
+                    timeout,
+                )
             },
-            timeout,
+            Instant::now() + timeout,
         )?;
         consumed = consumed.saturating_add(page.read_bytes);
         for event in &page.events {

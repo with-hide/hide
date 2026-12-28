@@ -2067,7 +2067,14 @@ pub fn handle_with_progress(
             let accounts = accounts(env, "links_home_unavailable")?;
             let listed = hide_session::links::candidates(&accounts, since_unix_ms, until_unix_ms)
                 .map_err(|code| HostError::new(ErrorCode::Io, code))?;
-            to_value(listed)
+            let mut rows = Vec::with_capacity(listed.files.len() + listed.refused.len());
+            for file in listed.files {
+                rows.push(to_value(file)?);
+            }
+            for store in listed.refused {
+                rows.push(to_value(store)?);
+            }
+            Ok(Value::Array(rows))
         }
         Call::UsageFiles {
             agent,
@@ -2148,9 +2155,16 @@ pub fn handle_with_progress(
                         &scope,
                         checkpoint,
                     )
-                    .map_err(|_| "session_conversation_read_failed".to_owned())
+                    .map_err(|error| {
+                        match hide_session::ReadRefusal::from(error) {
+                            motion @ hide_session::ReadRefusal::InMotion(_) => motion,
+                            hide_session::ReadRefusal::Refused(_) => {
+                                "session_conversation_read_failed".into()
+                            }
+                        }
+                    })
                 })
-                .map_err(|reason| HostError::new(ErrorCode::Io, reason))?;
+                .map_err(session_refusal)?;
             to_value(page)
         }
         Call::LinkRead { requests } => {

@@ -6,7 +6,7 @@
 Hermes Agent runs every conversation of an account in one background gateway, whichever terminal shows it, and its Python plugins run there too.
 So Hide's plugin is one module for all of the account's panes, and each thing it does names the conversation it does it for.
 Every fact here was measured on Hermes Agent 1.1.1 on macOS on 2026-12-26 unless it says otherwise.
-The kit offers Hermes nowhere yet: its row stands outside `ADAPTERS` until Hide can start it ([Adding an agent](other-agents.md#adding-an-agent)), so no pass writes any of this.
+Hide starts `hermes chat`, whatever `display.interface` says, since `hermes --tui` loads no plugin.
 
 ## What is written
 
@@ -31,6 +31,10 @@ A switch-off takes the name out and then the two files; with an edited file both
 A name `hide` with none of Hide's files stays as well: it is another plugin's.
 
 A running gateway reads its plugins once, when it starts, and an edit of the file reaches it at its next start.
+The chat in a pane loads the plugin itself, so it asks the helper about a gateway older than the plugin's file, six seconds after the chat opened.
+After an update of Hide that gateway still answers with the plugin before it, which asks for each conversation it opens; the helper keeps when one last did (`hermes-shared-process.heard` in the hooks' records), so nothing is said then.
+Where none did since the gateway started, the hook's failure in Settings and `hide-agent-hooks doctor` names `hermes gateway restart`; it stands through other reports, whichever agent's, until a plugin asks from the gateway.
+Hide never ends a gateway of the operator's, which may run other conversations and jobs.
 A gateway ends itself when no conversation is open for a while, `hermes gateway restart` ends it at once, and Hermes's own `hermes plugins enable` or `disable` makes it read them again.
 A switch-off reaches a running gateway at once: the module asks before each callback whether its own file and its helper are still there, and does nothing when either is gone.
 
@@ -48,19 +52,24 @@ After `/new`, `/resume` and `/branch` the chat's process names the one it went t
 It tells Hide once for each, with the pane's own environment and that conversation's id, and again until Hide took it.
 Hide keeps the word in a record of its own, so nothing of Hermes's is written; the pane's session is right by it before the conversation's next turn.
 For at most a quarter of a second and that call after a move, Hide still takes the pane for the one it left.
-A gateway, a run for one question (`-q`, `-z`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing.
+
+A chat opened with a first prompt sends it before it has loaded the plugin, so a gateway that already runs, for another pane, has the prompt tenths of a second before the pane's word.
+Hide then answers `opening` in place of no pane, while a Hermes that started in one of its panes within the last minute has said nothing yet (`Caller::Opening`), and the plugin asks for the same prompt again until the word is there, 6 seconds at most (`OPENING_WAIT`).
+A chat outside Hide's panes waits for nothing unless such a pane opens at that very moment.
+A gateway, a run for one question (`-z`, `--oneshot`, `-Q`, `--format`), a Hermes a conversation's own command started and a chat outside Hide's panes say nothing; a chat opened with a first prompt (`--query`) is an ordinary one.
 
 Hermes promises a plugin neither its record's reader nor that variable.
 When the reader is gone the chat says so once in Hermes's log and to Hide, which shows it in Settings and `doctor` as the hook's failure, and what the chat moves to is still told.
 A chat that opened before Hide was turned on for Hermes never loads the plugin, so its pane is given nothing until it is opened again.
-On a loaded machine Hermes can load the plugin in the chat well after the chat takes prompts (34 seconds, seen once): a prompt sent before that goes as typed, and the next one brings the guidance and the letters that waited, so they are late and never lost.
+On a loaded machine Hermes can load the plugin in the chat well after the chat takes prompts (34 seconds, seen once): a prompt sent before that goes as typed once the wait is over, and the turn's first tool result, else the next prompt, brings the guidance and the letters that waited, so they are late and never lost.
 A chat that ends or is killed says nothing; Hide sees that its program is no longer in front, so the word it left counts for nothing and the pane's row has no agent.
 A conversation the chat runs itself, with no gateway, is the pane's by the chat's own place under the pane's shell, and nothing of the above is asked for it.
 
 A conversation no pane shows gets nothing, and Hermes's log says once that Hide found no pane for it; it is asked again at its next event.
 That holds for a conversation of Hermes outside Hide, one of the gateway's own (a chat platform, a scheduled job), one whose pane went on to another, one shown by `hermes --tui`, which loads no plugin, and one whose chat loaded none.
 With `session.terminal_continue: false` Hermes keeps no record, so a chat says nothing until its first `/new`, `/resume` or `/branch`.
-Its next prompt asks again, and a conversation of a terminal, whose chat may not have told Hide yet, at its turn's first tool result and then once in 15 seconds at most; nothing else of it starts a program meanwhile.
+Its next prompt asks again, and a conversation of a terminal, whose chat may not have told Hide yet, at its turn's first guarded call or tool result, then once in 15 seconds at most, and at every call that would open a result; nothing else of it starts a program meanwhile.
+A pane found that way has its guards from that call on, and the guidance its prompt went without with the next tool result.
 The project guardrails and the guard of the Hide global instruction are the exception: they hold in every session, so they judge every conversation's tools.
 What a model call spent is the other: it belongs to the account and is counted for every conversation ([What its model calls spent](#what-its-model-calls-spent)).
 
@@ -89,7 +98,9 @@ Hermes takes a variable's name from one plugin alone, so where two installations
 - The guidance and the Memory index are given while the conversation's history does not hold them, so a compaction that dropped them or a message taken back brings them again, and a plain next prompt, a resume in another pane or a gateway that started anew does not.
 - A subagent is a conversation of its own that belongs to the pane of the one that asked for it: its tools are judged and its end is counted there, and it is given no letters.
   Work Hermes runs beside a turn (`fork_origin`) is given nothing.
-- No bell rings: Hermes's menus are not measured, so a letter to a resting Hermes waits for its next prompt ([Letters while the agent works](../delivery/letters-while-working.md)).
+- A bell rings at the empty prompt alone, which the screen read right before it tells by four marks together: the `❯`, an italic hint or nothing after it, the status line under it, and no panel's border above it.
+  The model picker, the command palette, the list Esc Esc opens and the one of set-aside drafts take the keys while that prompt stays on show, and nothing in Hermes says so, so the plugin does not claim to (`tells_cover`); each lacks one of the four, and a letter waits for the next prompt under them.
+  With the status line switched off (`display.status_bar`) or another prompt mark (a skin's `prompt_symbol`) no bell rings, and letters come with the next prompt.
 
 ## The tools the guards judge
 
@@ -127,7 +138,7 @@ Usage is therefore counted from the day the plugin is on, and nothing before it,
 - It has no price: the hook gives none, and the public price table is read for one provider an agent, while Hermes goes through any, most often a router whose prices the table does not have.
   Hermes estimates a call's price for a plugin written with its SDK, and not for this kind; that estimate can ask the network and wait for it, so Hide does not take it from inside a turn.
   The line keeps the provider, so a price by it can be added later without another format.
-- A call whose provider did not say the whole prompt (`prompt_reported` false, or no usage at all) is marked incomplete, never as zero.
+- A call whose provider did not say the whole prompt (`prompt_reported` false, or no usage at all) is marked incomplete, never as zero; 0.23.4 has no such word, and there a call with no prompt tokens at all is.
   A cache counter unsaid beside a prompt that was said is zero, as for every agent: the whole is right, and most providers name no cache-write counter.
 - A day's file goes on in another past 4 MiB, a file stays for 45 whole days, as long as the ledger still takes a call, and all of them take 64 MiB at most: past it whole files go, the oldest first, and one that cannot be removed then gives way to the next oldest and is tried again at the next write.
   A file that goes before its 45 days is recorded (cause `usage_capacity`), and calls in it are lost only if Hide had not read them by then.
@@ -137,7 +148,7 @@ Not counted, since no hook tells it: the one summary Hermes asks for after a tur
 ## When something fails
 
 Hermes takes an exception in `pre_tool_call` for a refusal, and one that outlives 30 seconds for a refusal too, after which it refuses every tool of every conversation for a minute.
-So nothing the module does raises, and each question has a limit of its own, far inside Hermes's: 1.85 seconds for a prompt, 2.5 for a tool, 1.5 for a result's letters, 8 for the guidance and 2 for a report, which runs on a thread of its own.
+So nothing the module does raises, and each question has a limit of its own, far inside Hermes's: 1.85 seconds for a prompt, 2.5 for a tool, 1.5 for a result's letters, 8 for the guidance and 2 for a report, which runs on a thread of its own and is told again up to four times, after half a second to ten, unless a newer one of its kind took its place: a turn's end is told once, and a pane that missed it would read as at work until the next turn.
 Past it the helper is killed and the turn goes on as if Hide were not there.
 A helper that is missing, cannot run, crashed, exits with a failure, answers something else than an object or answers too much is the same: the tool runs, the prompt goes as typed, and the next question tells Hide how many were lost (cause `plugin` of the private delivery diagnostic).
 At most 16 helpers run at once, for every conversation together; a question past that is dropped and counted as lost, and a tool call then runs without being judged.

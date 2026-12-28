@@ -1,0 +1,26 @@
+❯ HOLD again
+────────────────────────────────────────
+
+────────────────────────────────────────
+☤ Hermes
+DONE hold
+────────────────────────────────────────
+
+─ 25.8s · 3:11 PM
+
+
+────────────────────────────────────────
+❯ HOLD three
+────────────────────────────────────────
+⚡ Interrupted during API call.
+
+────────────────────────────────────────
+☤ Hermes
+Operation interrupted: waiting for model
+response (4.1s elapsed).
+────────────────────────────────────────
+
+─ 4.5s · 3:11 PM
+────────────────────────── 로그인 카드 만들기 #4 ─
+❯ Explain this error and how to fix it
+ ☤ journey-model · 5m · …ojects/measured (main)

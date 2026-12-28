@@ -11,6 +11,7 @@ import { AgentMark } from "../AgentMark";
 import { AgentChip as ChipFace, ChoiceHead, ChoiceRow, EffortStrip } from "../components/agent-chip";
 import { agentItemName, itemLeftWord } from "../components/agent-picker";
 import { useMinuteClock } from "../components/elapsed";
+import { ModelNameField, noListReason } from "../components/model-name";
 import { Button } from "../components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { defaultEffort, defaultModel, defaultModelId, modelLabel, pickedChoice, type ProviderKind } from "../agentPicker";
@@ -105,9 +106,11 @@ export function AgentPage({ selection, choice, onChange, onBack, name }: { selec
           ))}
         </ToggleGroup>
         {catalog ? (
-          <div className="shrink-0" role="radiogroup" aria-label={t("common.model")}>
+          <div className="shrink-0" role={catalog.state === "unavailable" ? undefined : "radiogroup"} aria-label={catalog.state === "unavailable" ? undefined : t("common.model")}>
             <ChoiceHead>{t("common.model")}</ChoiceHead>
-            {models.map((id) => <ChoiceRow key={id} chosen={id === (model ?? modelDefault)} byDefault={id === modelDefault} onPick={() => onChange({ ...choice, model: pickedChoice(id, model, modelDefault) ?? "" })} {...mark("model", id)}>{modelLabel(catalog, id)}</ChoiceRow>)}
+            {catalog.state === "unavailable" ? (
+              <ModelNameField key={kind} size="phone" model={model} reason={noListReason(catalog, t)} onChange={(next) => onChange({ ...choice, model: next ?? "" })} />
+            ) : models.map((id) => <ChoiceRow key={id} chosen={id === (model ?? modelDefault)} byDefault={id === modelDefault} onPick={() => onChange({ ...choice, model: pickedChoice(id, model, modelDefault) ?? "" })} {...mark("model", id)}>{modelLabel(catalog, id)}</ChoiceRow>)}
           </div>
         ) : null}
         {efforts.length > 0 ? (

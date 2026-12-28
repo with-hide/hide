@@ -15,6 +15,7 @@ The local fake runner installs only the selected CLIs from `contracts/agent-clis
 Each entry is keyed by the CLI pin, installer specification, operating system and architecture; later runs reuse its receipt and verify the executable digest and answered version.
 The cap includes in-progress installations and cached downloads; crossing it fails with exit 2 and asks the operator to remove unused pins, never silently evicts another run's CLI or increases the cap.
 A lease holds the cache until the run's children have ended, so another local fake run refuses a busy cache.
+Hermes alone takes about 3 GB of the cap, its source and its Python packages.
 An unconfirmed child cleanup leaves a cache marker that refuses reuse until that run has been inspected and the marker cleared.
 A failed installation removes its incomplete pin after confirming its children have ended.
 An uncatchable kill can leave an incomplete pin that must be removed before retrying.

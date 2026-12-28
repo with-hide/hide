@@ -17,6 +17,9 @@ PINNED = Path(__file__).resolve().parents[2] / "contracts/agent-clis.json"
 # file and sha512 of the pinned release for each, because agy's installer
 # serves only the latest release.
 AGY_SYSTEMS = ("darwin-arm64", "linux-x64", "windows-x64")
+# Hermes's install scripts, one for macOS and Linux and one for Windows: its
+# row names the commit it installs and the sha256 of each script there.
+HERMES_SCRIPTS = ("install.sh", "install.ps1")
 TABLE = Path(os.environ.get("HIDE_AGENT_CLIS_TABLE") or PINNED)
 
 

@@ -135,6 +135,7 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
         Agent::Pi,
         Agent::Omp,
         Agent::Antigravity,
+        Agent::Hermes,
         Agent::Cursor,
     ];
     assert_eq!(readers.len(), expected.len());
@@ -2640,7 +2641,8 @@ pub(crate) mod grok {
             0,
             None,
         )
-        .unwrap();
+        .unwrap()
+        .files;
         let grok: Vec<_> = candidates
             .iter()
             .filter(|candidate| candidate.agent == Agent::Grok)
@@ -3081,6 +3083,7 @@ pub(crate) mod pi {
                 None
             )
             .unwrap()
+            .files
             .iter()
             .any(|candidate| candidate.agent == Agent::Pi)
         );
@@ -3485,6 +3488,7 @@ pub(crate) mod pi {
                 None
             )
             .unwrap()
+            .files
             .is_empty()
         );
     }
@@ -4487,6 +4491,7 @@ pub(crate) mod antigravity {
 
         let listed: Vec<_> = hide_session::links::candidates(&accounts, 0, None)
             .unwrap()
+            .files
             .into_iter()
             .filter(|candidate| candidate.agent == Agent::Antigravity)
             .collect();
@@ -4523,6 +4528,7 @@ pub(crate) mod antigravity {
         let listed = || {
             let links = hide_session::links::candidates(&accounts, 0, None)
                 .unwrap()
+                .files
                 .into_iter()
                 .filter(|candidate| candidate.agent == Agent::Antigravity)
                 .count();

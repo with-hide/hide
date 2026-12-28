@@ -496,22 +496,20 @@ impl SessionCatalog {
             }
             Err(reason) => refuse(Agent::Antigravity, reason),
         }
-        if Agent::supported().any(|agent| agent == Agent::Hermes) {
-            for (_, root) in self.accounts.roots(Agent::Hermes) {
-                let rows = if late() {
-                    Err(LATE.to_owned())
-                } else {
-                    crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
-                };
-                match rows {
-                    Ok(rows) => {
-                        for (cwd, at) in rows {
-                            let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
-                            *entry = (*entry).max(at);
-                        }
+        for (_, root) in self.accounts.roots(Agent::Hermes) {
+            let rows = if late() {
+                Err(LATE.to_owned())
+            } else {
+                crate::hermes::worked_folders(&root.place, since_unix_ms).map_err(String::from)
+            };
+            match rows {
+                Ok(rows) => {
+                    for (cwd, at) in rows {
+                        let entry = newest.entry((Agent::Hermes, cwd)).or_insert(at);
+                        *entry = (*entry).max(at);
                     }
-                    Err(reason) => refuse(Agent::Hermes, reason),
                 }
+                Err(reason) => refuse(Agent::Hermes, reason),
             }
         }
         let mut folders = newest
@@ -1270,8 +1268,9 @@ mod tests {
         let late = catalog.worked_folders(0, Instant::now());
         assert!(late.folders.is_empty());
         assert!(late.refusals.iter().all(|refusal| refusal.reason == LATE));
-        // Antigravity's index is searched beside the agents' files.
-        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 1);
+        // Antigravity's index and Hermes's database are searched beside the
+        // agents' files.
+        assert_eq!(late.refusals.len(), FILE_AGENTS.len() + 2);
     }
 
     /// A Claude session of `cwd` named `name`, written at `minute` past

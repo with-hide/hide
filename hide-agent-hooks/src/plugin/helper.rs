@@ -17,7 +17,8 @@
 //! it was started for (`HIDE_SESSION`) and speaks for that one, and its
 //! answer names it (`pane`). A conversation no pane shows gets the guards of
 //! its project and nothing else, and what its model calls spent is kept as any
-//! other's (`usage`).
+//! other's (`usage`); `opening` says that a pane which just opened may still
+//! turn out to show it.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use hide_agent_adapter::{
     AgentAdapter, HookDialect, HookInstall, PluginDialect, SessionFormat, declared,
 };
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
-use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
+use hide_agent_hooks::hook_request::{HookCommand, PANE_OPENING, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::turn_letters::Turn;
@@ -78,6 +79,13 @@ struct Input {
     /// (the `session` operation), so the pane gets nothing: kept as the
     /// hook's failure, which Settings and `doctor` show.
     unnamed: Option<String>,
+    /// The command that starts the agent's shared process again, from a pane
+    /// whose shared process started before this script's file was written (the
+    /// `session` operation), and when it started, in seconds since 1970. Unless
+    /// an earlier script answers there, it runs without one: kept as the
+    /// hook's failure until one does.
+    start_again: Option<String>,
+    process_started: f64,
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
@@ -166,18 +174,35 @@ impl Agent {
     }
 }
 
-/// The pane that shows the conversation this helper was started for, taken as
-/// the one it speaks for; `None` when the daemon names none.
-fn placed(home: &Path, deadline: Instant) -> Option<String> {
-    let answer = delivery::answer_of(HookCommand::Registration {}, deadline)
-        .0
-        .map_err(|failure| delivery::diagnose_failure(home, &failure))
-        .ok()?;
-    let pane = answer["result"]["pane_id"]
+/// Where the conversation this helper was started for stands.
+#[derive(PartialEq)]
+enum Placed {
+    /// The pane that shows it, which the helper speaks for.
+    In(String),
+    /// In none yet, while a pane that just opened may still say it shows it.
+    Opening,
+    Nowhere,
+}
+
+/// Asks the daemon for the pane, and takes it as the one the helper speaks
+/// for.
+fn placed(home: &Path, deadline: Instant) -> Placed {
+    let answer = match delivery::answer_of(HookCommand::Registration {}, deadline).0 {
+        Ok(answer) if answer["reason"] == PANE_OPENING => return Placed::Opening,
+        Ok(answer) => answer,
+        Err(failure) => {
+            delivery::diagnose_failure(home, &failure);
+            return Placed::Nowhere;
+        }
+    };
+    let Some(pane) = answer["result"]["pane_id"]
         .as_str()
-        .filter(|pane| !pane.is_empty())?;
+        .filter(|pane| !pane.is_empty())
+    else {
+        return Placed::Nowhere;
+    };
     hide_agent_hooks::pane::speak_for(pane.to_owned());
-    Some(pane.to_owned())
+    Placed::In(pane.to_owned())
 }
 
 /// Answers one operation of `agent`'s script.
@@ -224,8 +249,23 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
     let shown = agent
         .shares_a_process()
         .then(|| placed(&home, started + LETTERS_BUDGET));
-    if shown == Some(None) && operation != Some("tool") {
-        answer(&json!({ "pane": null }));
+    // The shared process asks these for each conversation it opens or runs.
+    if shown.is_some()
+        && matches!(operation, Some("start" | "prompt"))
+        && report::shared_process_answers(&home, agent.runtime()).is_err()
+    {
+        delivery::diagnose(&home, "shared_process_record");
+    }
+    let nowhere = match shown {
+        Some(Placed::Nowhere) => Some(json!({ "pane": null })),
+        // The script asks a prompt again in a moment.
+        Some(Placed::Opening) => Some(json!({ "pane": null, "opening": true })),
+        _ => None,
+    };
+    if let Some(nowhere) = &nowhere
+        && operation != Some("tool")
+    {
+        answer(nowhere);
         return;
     }
     let mut output = match operation {
@@ -252,8 +292,10 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
         Some("session") => session_start(&home, agent, input, started),
         _ => json!({}),
     };
-    if let Some(shown) = shown {
-        output["pane"] = json!(shown);
+    match shown {
+        Some(Placed::In(pane)) => output["pane"] = json!(pane),
+        Some(_) => output["pane"] = Value::Null,
+        None => {}
     }
     answer(&output);
 }
@@ -712,6 +754,36 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
     if let Some(why) = &input.unnamed {
         let outcome = report::outcome(Ok(()), Err(format!("the conversation it shows: {why}")));
         report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
+        return json!({ "reported": false });
+    }
+    if let Some(command) = &input.start_again {
+        let since = Duration::try_from_secs_f64(input.process_started)
+            .ok()
+            .and_then(|started| UNIX_EPOCH.checked_add(started))
+            .unwrap_or(UNIX_EPOCH);
+        match report::shared_process_answered_since(home, agent.runtime(), since) {
+            Ok(true) => return json!({ "reported": true }),
+            Ok(false) => {}
+            Err(_) => {
+                delivery::diagnose(home, "shared_process_record");
+                return json!({ "reported": false });
+            }
+        }
+        let outcome = report::outcome(
+            Ok(()),
+            Err(format!(
+                "{} was running before Hide's {} was put in: guidance, letters and guards begin once `{command}` was run, or once it ended by itself",
+                agent.adapter.label,
+                agent.dialect.noun().to_lowercase(),
+            )),
+        );
+        report::record_and_say(
+            home,
+            &pane,
+            agent.runtime(),
+            report::SHARED_PROCESS,
+            &outcome,
+        );
         return json!({ "reported": false });
     }
     let who = reporter(agent, &input);

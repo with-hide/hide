@@ -47,7 +47,11 @@ fn sessions() -> &'static Path {
         adapter
             .account_rule()
             .and_then(|rule| {
-                hide_agent_adapter::default_folder(rule, hide_agent_adapter::AccountPath::Sessions)
+                hide_agent_adapter::default_folder(
+                    rule,
+                    hide_agent_adapter::AccountPath::Sessions,
+                    hide_agent_adapter::Os::current(),
+                )
             })
             .expect("agy's definition keeps its sessions below the home")
             .iter()

@@ -248,3 +248,28 @@ it("says what is left of the account each agent starts in where the machine list
   expect((await at({ ...target("c1", "hide", "main", true), profiles: { claude: "same" } }))[0]).toBe("Claude Code · same90% left");
   expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Grok—"]);
 });
+
+it("types the model of an agent the computer lists none for, and an empty line is the agent's own", async () => {
+  await open({ ...catalog(TARGETS), kinds: [{ id: "claude", models: ["opus"] }, { id: "hermes", models: [] }], agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus"], profile_models: [] }], remembered: { kind: "hermes", models: {} } } as unknown as ServerFrame);
+  const type = async (name: string) => {
+    await press("[data-phone-start-agent]");
+    const line = find("[data-agent-model-name]") as HTMLInputElement;
+    expect(line.placeholder).toBe("Default model");
+    expect(find("[data-agent-model-reason]")!.textContent).toBe("There is no model list to choose from.");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(line, name);
+      line.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("[data-phone-sheet-back]");
+    return who().dataset.model;
+  };
+  expect(who().dataset.model).toBe("");
+  expect(await type(" vendor/model ")).toBe("vendor/model");
+  expect(who().textContent).toContain("vendor/model");
+  expect(await type("")).toBe("");
+  // An agent with a list keeps its rows and has no line.
+  await press("[data-phone-start-agent]");
+  await press('[data-phone-start-kind-option="claude"]');
+  expect(find("[data-agent-model-name]")).toBeNull();
+  expect(all("[data-phone-start-model-option]")).toHaveLength(1);
+});

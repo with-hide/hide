@@ -2029,6 +2029,9 @@ pub struct KitPieceSnapshot {
     /// As [`KitComponentSnapshot::why`].
     pub why: Option<hide_kit::PartWhy>,
     pub location: Option<String>,
+    /// The agent's own settings file the piece adds a line to as well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
     /// Whether Reinstall repairs this piece ([`reinstall_repairs`]).
     pub repairs: bool,
 }
@@ -2040,6 +2043,7 @@ impl KitPieceSnapshot {
             state: piece.state,
             why: piece.why.clone(),
             location: piece.location.clone(),
+            settings: piece.settings.clone(),
             repairs: reinstall_repairs(piece.state, piece.why.as_ref(), agent_on),
         }
     }

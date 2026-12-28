@@ -123,13 +123,13 @@ it.each(["grok", "pi", "omp"])("enables the completed exact resume reader of %s"
   expect(resumeProvider(` ${kind.toUpperCase()} `)).toBe(kind);
 });
 
-it("derives all six supported phone starts and the existing default from the generated projection", () => {
+it("derives every supported phone start and the existing default from the generated projection", () => {
   const offered = startChoices(null);
   expect(offered).toEqual([
     { id: "claude", label: "Claude" }, { id: "codex", label: "Codex" },
     { id: "grok", label: "Grok" },
     { id: "pi", label: "Pi" }, { id: "omp", label: "omp" },
-    { id: "agy", label: "Antigravity" },
+    { id: "agy", label: "Antigravity" }, { id: "hermes", label: "Hermes" },
   ]);
   expect(offered.map((row) => row.id)).toEqual(PROVIDER_KINDS);
   expect(offered).toEqual(AGENT_ADAPTERS.filter((row) => row.can_start).map((row) => ({ id: row.agent_cli, label: row.picker_label })));
@@ -137,7 +137,7 @@ it("derives all six supported phone starts and the existing default from the gen
   expect(agentAdapter("future-agent")).toBeUndefined();
 });
 
-it.each([[" CLAUDE_CODE ", "claude", "Claude Code"], [" CODEX ", "codex", "Codex"], [" GROK ", "grok", "Grok"], [" PI ", "pi", "Pi"], [" OMP ", "omp", "omp"], [" AGY ", "agy", "Antigravity"]])("dispatches a canonical resume from the actual %s session button", async (kind, canonical, product) => {
+it.each([[" CLAUDE_CODE ", "claude", "Claude Code"], [" CODEX ", "codex", "Codex"], [" GROK ", "grok", "Grok"], [" PI ", "pi", "Pi"], [" OMP ", "omp", "omp"], [" AGY ", "agy", "Antigravity"], [" HERMES ", "hermes", "Hermes"]])("dispatches a canonical resume from the actual %s session button", async (kind, canonical, product) => {
   const saved = useShellStore.getState();
   const checkout = { id: "checkout", workspace_id: "project", path: "/project/task", branch: "task", exists: true } as Checkout;
   const project = { id: "project", device_id: "local", path: "/project", label: "Project", checkouts: [checkout] } as Workspace;

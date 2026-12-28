@@ -354,7 +354,10 @@ fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
     account.served_by(server.root.id());
     let (a, b) = (account.client("w1:p1"), account.client("w1:p2"));
     let judge = |conversation| account.judge(caller, conversation, &[&a, &b]);
-    assert_eq!(judge("one"), Caller::Nowhere, "neither said anything yet");
+    // Both just opened, and either may come to say it.
+    assert_eq!(judge("one"), Caller::Opening);
+    a.shows("two", 1);
+    assert_eq!(judge("one"), Caller::Opening);
     a.shows("one", 1);
     b.shows("two", 1);
     assert_eq!(judge("one"), speaks_for("w1:p1"));
@@ -406,7 +409,8 @@ fn a_word_of_a_program_that_is_no_longer_in_front_says_nothing() {
         (said.pid, account.judge(caller, "one", &[&pane])),
         (pane.front, speaks_for("w1:p1"))
     );
-    // Another client since, in this pane or under a pid used again.
+    // Another client since, in this pane or under a pid used again, which has
+    // said nothing itself.
     for since in [
         Shown {
             pid: pane.under,
@@ -418,7 +422,7 @@ fn a_word_of_a_program_that_is_no_longer_in_front_says_nothing() {
         },
     ] {
         *pane.shown.borrow_mut() = Some(since);
-        assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Nowhere);
+        assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Opening);
     }
     *pane.shown.borrow_mut() = Some(said);
     pane.tree.end();
@@ -450,6 +454,9 @@ fn only_the_agents_client_in_a_pane_says_what_it_shows() {
         pid: another.front,
         started: process::start_time(another.front).unwrap(),
     });
+    assert_eq!(account.judge(caller, "one", &[&another]), Caller::Nowhere);
+    // Nor is one waited for, before it said anything.
+    *another.shown.borrow_mut() = None;
     assert_eq!(account.judge(caller, "one", &[&another]), Caller::Nowhere);
 }
 
@@ -505,12 +512,12 @@ fn the_daemon_and_a_node_place_a_caller_by_what_they_kept() {
     };
     let refused = Err("caller_not_in_pane");
     assert_eq!(place(pane.under, None, Ok("w1:p1")), Ok("w1:p1"));
-    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), refused);
+    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Err(PANE_OPENING));
     // A word that could not be kept is not taken for one that was.
     full.set(true);
     let unkept = Err("pane_unavailable");
     assert_eq!(place(pane.under, Some("one"), Ok("w1:p1")), unkept);
-    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), refused);
+    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Err(PANE_OPENING));
     full.set(false);
     assert_eq!(place(pane.under, Some("one"), Ok("w1:p1")), Ok("w1:p1"));
     assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Ok("found"));

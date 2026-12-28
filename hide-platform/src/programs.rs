@@ -739,12 +739,14 @@ fn interpreter(path: &Path) -> Option<Interpreter> {
 }
 
 /// The folders installers put a CLI in that a daemon's `PATH` may not reach.
-fn usual_install_folders(home: &Path) -> [PathBuf; 9] {
+fn usual_install_folders(home: &Path) -> [PathBuf; 10] {
     [
         home.join(".local/bin"),
         // agy's Windows installer: `%LOCALAPPDATA%\agy\bin`, whose default is
         // under the profile folder.
         home.join("AppData").join("Local").join("agy").join("bin"),
+        // Hermes's Windows installer, its command beside the checkout there.
+        home.join("AppData/Local/hermes/bin"),
         // pnpm's global bin folder: `$PNPM_HOME` up to pnpm 10 and
         // `$PNPM_HOME/bin` from pnpm 11, with `$PNPM_HOME` defaulting to
         // `~/Library/pnpm` on macOS and `~/.local/share/pnpm` on Linux.

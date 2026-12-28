@@ -125,6 +125,7 @@ fn the_snapshot_row_carries_the_chip_and_the_table_in_order() {
         reason: None,
         why: None,
         location: None,
+        settings: None,
     };
     let row = |id: &str| hide_kit::AgentReport {
         id: id.to_owned(),

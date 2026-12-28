@@ -98,9 +98,9 @@ const LANGUAGES: [&BellWords; 4] = [
 /// word of one interface language, an optional summary of at most
 /// [`BELL_SUMMARY_CHARS`] characters after `: `, and only the tails the line
 /// adds. Codex CLI on Windows can record the line with every character above
-/// U+FFFF dropped, the mark among them; a line Codex is rung with always
-/// names the inbox, so the same shape without the mark counts only with
-/// [`BELL_INBOX`] at its end.
+/// U+FFFF dropped, the mark among them, and Hermes 1.1.1 there with U+FFFD for
+/// each half of one; a line either is rung with always names the inbox, so the
+/// same shape without the mark counts only with [`BELL_INBOX`] at its end.
 ///
 /// A person who types that exact shape is read as a letter; an instruction
 /// that only begins with the mark or ends with the inbox tail is not.
@@ -136,7 +136,11 @@ pub fn bell_line(text: &str) -> Option<BellLine<'_>> {
     }
     let (rest, inbox_required) = match text.strip_prefix(BELL_MARK) {
         Some(rest) => (rest.strip_prefix(' ')?, false),
-        None => (text, true),
+        None => (
+            text.trim_start_matches(char::REPLACEMENT_CHARACTER)
+                .trim_start(),
+            true,
+        ),
     };
     let rest = match rest.strip_suffix(BELL_INBOX) {
         Some(rest) => rest,
@@ -359,6 +363,8 @@ mod tests {
             // Codex CLI on Windows dropped the owl and the summary's cat.
             "Codex 보고: Readthe letter · hide inbox",
             "Codex report · and 1 more · hide inbox",
+            // Hermes on Windows recorded the owl's two halves.
+            "\u{fffd}\u{fffd} ci-lead 보고: PR #881 · 외 2통 · hide inbox",
         ] {
             assert!(is_bell_line(line), "{line}");
         }

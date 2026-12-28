@@ -3699,7 +3699,13 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     for item in items {
         if item["takes_model"] == true {
             assert!(item["models"].is_null(), "{item}");
-            assert_eq!(item["models_unavailable_reason"], "models_unread", "{item}");
+            // Hide AI reads no list of an agent it does not run, on any machine.
+            let row = hide_agent_adapter::adapter(item["id"].as_str().unwrap()).unwrap();
+            let reason = match row.ai.is_some() {
+                true => "models_unread",
+                false => "models_not_read_by_hide_ai",
+            };
+            assert_eq!(item["models_unavailable_reason"], reason, "{item}");
         }
     }
     assert!(items.iter().any(|item| item["takes_model"] == true));

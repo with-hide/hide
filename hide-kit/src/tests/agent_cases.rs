@@ -1024,6 +1024,48 @@ fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it
     assert!(status(&fixture.target).added_off.is_empty());
 }
 
+/// Hermes was only such an agent before Hide started it in panes: a switch
+/// off kept from then stays until its own row is switched on, which forgets
+/// it, so it never holds back what the operator turned on since.
+#[test]
+fn a_switch_off_kept_from_before_an_agent_had_a_row_ends_when_the_row_is_switched_on() {
+    let fixture = Fixture::new();
+    let mut record = crate::record::load(&fixture.target.home, &fixture.target.install).unwrap();
+    record.set_added_off("hermes", true);
+    crate::record::save(&fixture.target.home, &record).unwrap();
+    assert_eq!(status(&fixture.target).added_off, ["hermes"]);
+
+    let on = apply(&fixture.target, &Scope::agents(["hermes"], []));
+    assert!(on.added_off.is_empty());
+    assert!(agent(&on, "hermes").enabled);
+}
+
+/// Hermes loads only the plugins its settings list, so the report names both
+/// files Hide writes, before anything is written too: the first run says
+/// what will change.
+#[test]
+fn hermess_hook_names_the_settings_that_turn_its_plugin_on() {
+    let fixture = Fixture::new();
+    installed(&fixture.home().join(".local/bin"), "hermes");
+    let account = adapter_place(
+        &fixture,
+        hide_agent_adapter::AgentId::Hermes,
+        hide_agent_adapter::AccountPath::State,
+    );
+    std::fs::create_dir_all(&account).unwrap();
+
+    let hook = agent(&status(&fixture.target), "hermes")
+        .hook
+        .clone()
+        .unwrap();
+
+    assert_eq!(hook.state, ComponentState::Off);
+    assert_eq!(
+        hook.settings.as_deref().map(Path::new),
+        Some(&*account.join("config.yaml"))
+    );
+}
+
 #[test]
 fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
     let fixture = Fixture::new();

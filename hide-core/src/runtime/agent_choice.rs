@@ -22,11 +22,12 @@ use hide_agent_adapter::{AccountKey, ProfileId};
 /// CLI's own default, with the words they become on the agent's command
 /// line. They are checked by the adapter's one rule: a kind that starts no
 /// agent (`terminal`) or whose CLI declares no model or effort takes none, a
-/// model must be one `hide_agent_adapter::valid_model` admits and an effort
+/// model must be one `hide_agent_adapter::model_refusal` takes and an effort
 /// one the agent lists. The CLI itself judges whether it knows the model and
 /// the model takes the effort (D-18: a choice the CLI refuses fails on its
 /// pane, never silently swapped). A refusal names what was refused,
-/// `unknown_model` or `unknown_effort`, and why.
+/// `unknown_effort`, `unknown_model`, or what is wrong with the model's name,
+/// `model_characters` or `model_too_long`, and why.
 pub(crate) fn chosen_launch(
     agent_kind: Option<&str>,
     model: Option<&str>,
@@ -52,7 +53,16 @@ pub(crate) fn chosen_launch(
         effort: None,
         ..choice.clone()
     };
-    words(&model_alone).map_err(|reason| ("unknown_model", reason))?;
+    words(&model_alone).map_err(|reason| {
+        use hide_agent_adapter::ModelRefusal;
+        let named = choice.model.as_deref();
+        let code = match named.and_then(hide_agent_adapter::model_refusal) {
+            Some(ModelRefusal::Characters) => "model_characters",
+            Some(ModelRefusal::Length) => "model_too_long",
+            None => "unknown_model",
+        };
+        (code, reason)
+    })?;
     let words = words(&choice).map_err(|reason| ("unknown_effort", reason))?;
     Ok((choice, words))
 }

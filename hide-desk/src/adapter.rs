@@ -114,12 +114,17 @@ pub struct Added {
 }
 
 /// The agents `definitions` add to Desk's, in their order: each definition
-/// that names `[acp] run` and is not one of the catalog's agents, whose
-/// route is declared here and never read from a file.
+/// that names `[acp] run` and is not one of the catalog's agents whose route
+/// is declared here, which is never read from a file. An agent Desk spoke with
+/// by its file before the catalog had it (Hermes) stays one of these, so a bot
+/// that was on it is on the same agent, asks as it did and needs no switch.
 fn added_of(definitions: &[Definition]) -> Arc<[Added]> {
     definitions
         .iter()
-        .filter(|definition| hide_agent_adapter::builtin_adapter(&definition.id).is_none())
+        .filter(|definition| {
+            hide_agent_adapter::builtin_adapter(&definition.id)
+                .is_none_or(|row| route(row.key).is_none())
+        })
         .filter_map(|definition| {
             let (program, args) = definition.acp_run.as_deref()?.split_first()?;
             Some(Added {
@@ -705,7 +710,7 @@ fn route(key: AgentId) -> Option<Route> {
         AgentId::Grok => native(&["agent", "--no-leader", "stdio"]),
         // Retired: Hide starts no Cursor.
         AgentId::Cursor => return None,
-        // An agent added by its definition file's `[acp]`, not the catalog's.
+        // Its definition file's `[acp]` adds it ([`added_of`]).
         AgentId::Hermes => return None,
     })
 }

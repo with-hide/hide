@@ -848,21 +848,63 @@ pub struct ReadAnswer {
     pub error: Option<String>,
 }
 
+/// A database of sessions one listing could not read, as it is while its agent
+/// writes. It rides the node's answer as a row of its own, which every core
+/// reads as a file its reader refused, changed at that time: the listing's time
+/// moves on for the others, and this one is listed from there again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RefusedStore {
+    pub agent: crate::Agent,
+    #[serde(rename = "store_refused")]
+    pub reason: String,
+    /// Where the listing began, since what changed in the store is unknown.
+    pub modified_unix_ms: u64,
+}
+
+/// What one listing found.
+#[derive(Debug, Default)]
+pub struct Candidates {
+    pub files: Vec<Candidate>,
+    pub refused: Vec<RefusedStore>,
+}
+
+/// How often one listing asks a database again that its agent is writing, and
+/// the wait before each: a write takes milliseconds.
+const STORE_WAITS: [std::time::Duration; 3] = [std::time::Duration::from_millis(40); 3];
+
+/// One account's sessions in a database, asked again while the agent writes.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code: bounded by `STORE_WAITS`
+fn stored(
+    database: &std::path::Path,
+    window: Window,
+) -> Result<Vec<(std::path::PathBuf, String, u64)>, crate::ReadRefusal> {
+    let read =
+        || crate::hermes::changed(database, window.since, window.until, CANDIDATE_LIMIT as i64);
+    for wait in STORE_WAITS {
+        match read() {
+            Err(crate::ReadRefusal::InMotion(_)) => std::thread::sleep(wait),
+            answer => return answer,
+        }
+    }
+    read()
+}
+
 /// The session files of every account the node registered (`accounts`)
 /// modified at or after `since_unix_ms` and, with `until_unix_ms`, at or
-/// before it, newest first, at most [`CANDIDATE_LIMIT`]. A full page may
-/// hide older files: the caller asks again with `until_unix_ms` at the
-/// page's oldest time.
+/// before it, newest first, at most [`CANDIDATE_LIMIT`], the databases that
+/// could not be read among them. A full page may hide older files: the caller
+/// asks again with `until_unix_ms` at the page's oldest time.
 pub fn candidates(
     accounts: &Accounts,
     since_unix_ms: u64,
     until_unix_ms: Option<u64>,
-) -> Result<Vec<Candidate>, String> {
+) -> Result<Candidates, String> {
     let window = Window {
         since: since_unix_ms,
         until: until_unix_ms.unwrap_or(u64::MAX),
     };
     let mut found = Vec::new();
+    let mut refused = Vec::new();
     let mut visited = 0_usize;
     // Every format Hide reads is named here, so a format added to them is
     // listed, or left out with its reason, by decision: agy's transcripts
@@ -876,11 +918,34 @@ pub fn candidates(
             // The conversations folder's own entries, each taken as its
             // transcript (`antigravity::listed`).
             crate::Agent::Antigravity => 0,
-            // Its sessions are rows of one database, whose refusal must not
-            // end this listing of every agent's: they are listed with the
-            // change that lists Hermes among the agents (`declarations::HERMES`),
-            // and until then no listing reaches here. A named one is read.
-            crate::Agent::Hermes => continue,
+            // Its sessions are rows of one database, whose refusal ends
+            // neither this listing nor another account's.
+            crate::Agent::Hermes => {
+                for (_, root) in accounts.roots(agent) {
+                    match stored(&root.place, window) {
+                        Ok(sessions) => {
+                            found.extend(sessions.into_iter().map(|(path, stamp, modified)| {
+                                Candidate {
+                                    agent,
+                                    path: path.to_string_lossy().into_owned(),
+                                    stamp,
+                                    modified_unix_ms: modified,
+                                }
+                            }))
+                        }
+                        // Of a release whose columns Hide does not read:
+                        // listing it again meets the same ones, and the
+                        // session catalog says why its sessions are absent.
+                        Err(refusal) if refusal.reason() == crate::hermes::SCHEMA_UNKNOWN => {}
+                        Err(refusal) => refused.push(RefusedStore {
+                            agent,
+                            reason: String::from(refusal),
+                            modified_unix_ms: window.since,
+                        }),
+                    }
+                }
+                continue;
+            }
             // Its history has no link reader (`ReaderFeature::Links`).
             crate::Agent::Cursor => continue,
         };
@@ -899,8 +964,11 @@ pub fn candidates(
             .cmp(&left.modified_unix_ms)
             .then_with(|| left.path.cmp(&right.path))
     });
-    found.truncate(CANDIDATE_LIMIT);
-    Ok(found)
+    found.truncate(CANDIDATE_LIMIT.saturating_sub(refused.len()));
+    Ok(Candidates {
+        files: found,
+        refused,
+    })
 }
 
 /// The modification times one listing takes, both ends included.
