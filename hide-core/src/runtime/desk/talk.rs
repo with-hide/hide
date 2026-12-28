@@ -3523,6 +3523,7 @@ mod tests {
         call(&mut runtime, press).unwrap();
         runtime.desk_dispatch();
         let on = sent(&received);
+        assert_eq!(on.thread, seat_line, "{}", on.text);
         said(&mut runtime, guest_seat, on.tag, "①로 냈어요.");
         runtime.tick_desk_results(u64::MAX);
         let told = sent(&received);
