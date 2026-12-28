@@ -66,14 +66,15 @@ pub(super) fn resume_command(argv: &[String], agent: &str, shell: Syntax) -> Opt
             posix_quote(&agent)
         ),
         // `Start-Process` itself succeeds whatever its program's exit code,
-        // so the code is read from the process it hands back.
+        // so the code is read from the process it hands back, which keeps it
+        // only for a caller that took its handle while it ran.
         Syntax::PowerShell => {
             let (script, process) = powershell_parts(program, args);
             format!(
                 // The name is a string literal here, never a bare word,
                 // which an expression would run as a command; the filter
                 // above leaves no apostrophe in it.
-                "if({script}){{& {program} {powershell_args}; $hideExit = $LASTEXITCODE}}else{{$hideExit = ({process} -PassThru).ExitCode}}; if ($hideExit) {{ Write-Host 'hide: {agent} ended with a failure after its resume; this pane is a shell now.' }}",
+                "if({script}){{& {program} {powershell_args}; $hideExit = $LASTEXITCODE}}else{{$hideAgent = {process}; $null = $hideAgent.Handle; $hideAgent.WaitForExit(); $hideExit = $hideAgent.ExitCode}}; if ($hideExit) {{ Write-Host 'hide: {agent} ended with a failure after its resume; this pane is a shell now.' }}",
                 program = powershell_quote(program),
                 powershell_args = powershell_args(args),
             )
@@ -123,14 +124,17 @@ fn powershell_quote(value: &str) -> String {
 /// The PowerShell start: a script the program names runs in the shell,
 /// anything else as one process on the pane's console, its arguments handed
 /// over as one Windows command line, which PowerShell 5.1's own passing of
-/// native arguments would mangle.
+/// native arguments would mangle. The shell waits for that process alone:
+/// `Start-Process -Wait` waits for what it left running too, so a Hermes that
+/// had started its account's gateway gave its pane no shell back while another
+/// pane used that gateway (2026-12-28).
 fn powershell_script(program: &str, args: &[String]) -> String {
     if args.is_empty() {
         return format!("& {}", powershell_quote(program));
     }
     let (script, process) = powershell_parts(program, args);
     format!(
-        "if({script}){{& {} {}}}else{{{process}}}",
+        "if({script}){{& {} {}}}else{{({process}).WaitForExit()}}",
         powershell_quote(program),
         powershell_args(args),
     )
@@ -146,10 +150,10 @@ fn powershell_parts(program: &str, args: &[String]) -> (String, String) {
         .join(" ");
     let program = powershell_quote(program);
     let process = if args.is_empty() {
-        format!("Start-Process -FilePath {program} -NoNewWindow -Wait")
+        format!("Start-Process -FilePath {program} -NoNewWindow -PassThru")
     } else {
         format!(
-            "Start-Process -FilePath {program} -ArgumentList {} -NoNewWindow -Wait",
+            "Start-Process -FilePath {program} -ArgumentList {} -NoNewWindow -PassThru",
             powershell_quote(&command_line)
         )
     };
@@ -250,7 +254,7 @@ mod tests {
         );
         assert_eq!(
             command(&argv, Syntax::PowerShell).unwrap(),
-            "if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '' 'two words' 'a''b' '$HOME' 'semi;colon' '@options'}else{Start-Process -FilePath pi -ArgumentList '\"\" \"two words\" a''b $HOME semi;colon @options' -NoNewWindow -Wait}"
+            "if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '' 'two words' 'a''b' '$HOME' 'semi;colon' '@options'}else{(Start-Process -FilePath pi -ArgumentList '\"\" \"two words\" a''b $HOME semi;colon @options' -NoNewWindow -PassThru).WaitForExit()}"
         );
         assert_eq!(
             command(&words(&["claude"]), Syntax::PowerShell).unwrap(),
@@ -305,7 +309,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             line,
-            "if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' abc; $hideExit = $LASTEXITCODE}else{$hideExit = (Start-Process -FilePath claude -ArgumentList '--resume abc' -NoNewWindow -Wait -PassThru).ExitCode}; if ($hideExit) { Write-Host 'hide: its ended with a failure after its resume; this pane is a shell now.' }"
+            "if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' abc; $hideExit = $LASTEXITCODE}else{$hideAgent = Start-Process -FilePath claude -ArgumentList '--resume abc' -NoNewWindow -PassThru; $null = $hideAgent.Handle; $hideAgent.WaitForExit(); $hideExit = $hideAgent.ExitCode}; if ($hideExit) { Write-Host 'hide: its ended with a failure after its resume; this pane is a shell now.' }"
         );
     }
 
