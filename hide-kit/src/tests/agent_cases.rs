@@ -1047,9 +1047,11 @@ fn a_switch_off_kept_from_before_an_agent_had_a_row_ends_when_the_row_is_switche
 fn hermess_hook_names_the_settings_that_turn_its_plugin_on() {
     let fixture = Fixture::new();
     installed(&fixture.home().join(".local/bin"), "hermes");
-    let account = hide_agent_adapter::AgentId::Hermes
-        .adapter()
-        .place_in(fixture.home(), hide_agent_adapter::AccountPath::State);
+    let account = adapter_place(
+        &fixture,
+        hide_agent_adapter::AgentId::Hermes,
+        hide_agent_adapter::AccountPath::State,
+    );
     std::fs::create_dir_all(&account).unwrap();
 
     let hook = agent(&status(&fixture.target), "hermes")

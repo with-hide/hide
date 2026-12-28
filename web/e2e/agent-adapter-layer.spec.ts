@@ -27,7 +27,7 @@ test("Basic chips expose three accessible groups in all four languages and retur
     await page.locator("[data-open-settings]").click();
     await page.locator('[data-settings-tab="agents"]').click();
     const list = page.locator(`[data-agents-machine-list="${daemon.node}"]`);
-    await expect(list.locator("[data-agent-row]")).toHaveCount(6, { timeout: 60_000 });
+    await expect(list.locator("[data-agent-row]")).toHaveCount(7, { timeout: 60_000 });
     await expect(list.locator(`[data-agent-row^="${daemon.node}:opencode"]`)).toHaveCount(0);
     // Pi and omp take letters through Hide's extension, and Antigravity through Hide's hook block, and are
     // refused a launch, so they are not Basic (PRD pi-omp-extension, antigravity-first-class).
