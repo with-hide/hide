@@ -5,7 +5,7 @@
 
 OpenCode 2 runs every conversation of an account in one background server, whichever terminal shows it, and loads a plugin in two halves: `server.js` in that server, once for each project folder, and `tui.js` in every terminal.
 The server half has the variables of the pane that started the server first, which say nothing of a conversation; the terminal half always has its own pane's.
-Hide does not offer OpenCode yet: its row waits outside the supported agents ([Adding an agent](other-agents.md#adding-an-agent)), so the kit writes this plugin for nobody until Hide can start OpenCode.
+Hide supports OpenCode 2 from 2.1.0 on and no OpenCode 1 ([ADR 0076](../adr/0076-opencode-2-alone.md)).
 Every fact here was measured on OpenCode 2.6.7 on macOS on 2026-12-28 unless it says otherwise.
 
 ## What is written
@@ -50,6 +50,27 @@ OpenCode's shell hook does not say whose command it starts, so the server half r
 A command the person types with `!` keeps the terminal's own variables, and proves its pane only where the server runs under it.
 The server's own `HIDE_` variables are taken out of its process, so nothing it starts for no terminal carries the first pane's.
 
+## A start with a model, and a fork
+
+OpenCode 2 takes a model and an effort neither on its command line nor in a variable of its own, so a start with either is the terminal half's to make.
+The definition file says so in place of an option: `[launch] model = ["HIDE_OPENCODE_MODEL={}"]`, and the same for the effort.
+The start line then goes through `hide agent exec`, as a profile's does, which hands the two variables to OpenCode's process alone: no shell, no history and no later `opencode` in the pane has them ([ARCHITECTURE.md, Starting an agent with a profile](../ARCHITECTURE.md#starting-an-agent-with-a-profile)).
+The terminal half takes them out of its environment as it loads, and the server half out of the server's and out of every command's, since OpenCode keeps the variables a terminal started with for its conversations.
+
+- **OpenCode shows nothing and sends nothing before each plugin is set up** ("Loading plugins…", 2.1.0 and 2.6.7), so in that time the terminal half makes the conversation with the model and the effort, goes to it, and sends the start line's prompt itself.
+  No prompt can reach another model first, however slow the machine.
+- With no first prompt the pane opens on an empty conversation that already names the model under its prompt; closed unused, it stays in OpenCode's list.
+- An effort alone goes with OpenCode's default model, which a server that just started learns within a second.
+- A model or an effort OpenCode does not have is said by the pane, at once under the prompt (`nope (unavailable)`) and as the first turn's error (`Model unavailable: …`, `Variant unavailable for …`), and nothing goes to another model.
+  A name with no provider, or a server that does not answer for 20 seconds, ends the program with the reason in the pane, and nothing was sent.
+- A prompt sent this way is words: one that begins with `/` is no command, as it is when the start names no model.
+- A resume hands nothing over, and a fork hands over only the conversation: OpenCode keeps the model and the effort with it.
+- A start with a model or an effort, and a fork, is refused where the plugin is not in place, by the codes a spawn without its hook has (`runtime::start_hook`), since it would run on another model or open an empty conversation and say nothing.
+
+A fork goes the same way: `[launch] fork = ["HIDE_OPENCODE_FORK={session}"]`, and in that same moment before the first screen the terminal half copies the whole conversation (`session.fork`) and opens the pane on the copy.
+Nothing is typed, the pane never shows the original, and the original is not written to, also while it works: a fork made then holds the words so far and not the answer under way (2.6.7, 2026-12-28).
+OpenCode's own `/fork` opens a list and waits for a second choice, so it is not used.
+
 ## What each half does
 
 | Half | OpenCode calls | The helper is asked | What comes of it |
@@ -79,7 +100,9 @@ It asks for that text and never for a class name, which differs from build to bu
 
 - A draft is on the screen to read, so it is no cover, and neither is the list under a `/` or `@` being typed; a draft of blanks alone, which the screen does not show, is one.
 - A question and a permission OpenCode asks, a subagent's too, are a waiting turn at any time, until each is answered or withdrawn.
-- Shell mode (`!` on an empty prompt) looks free to the plugin and says `Shell` on the screen, which only the screen's own reading can tell.
+- Shell mode (`!` on an empty prompt) looks free to the plugin and says `Shell` on the screen, so the read of the screen finds no prompt there (`Region::Bar`, `elsewhere`).
+- An editor the person opened with `/editor` or `ctrl+x e` takes the whole terminal and OpenCode says nothing of it: the prompt is not on the screen, so none is found.
+- `ctrl+x` waits up to 2 seconds for its second key, and OpenCode names it as pending for as long.
 - Where OpenCode does not say one of these, the plugin claims nothing (`tells_cover` false), and letters come with the next prompt instead of a bell.
 
 ## The tools the guards judge
@@ -114,3 +137,21 @@ Past it the helper is ended and the turn goes on as if Hide were not there.
 - At most 16 helpers run at once in each half, and a question past them goes unasked and is counted as lost; the server half keeps 256 conversations, 16 terminals of each, 256 calls and the last 512 letters each had confirmed, and past each the oldest goes, one with letters on their way last.
 
 `hide-agent-hooks/tests/it/opencode_plugin.rs` runs both halves in Node on a stand-in for the server and its terminals (`tests/opencode-plugin/`), each failure above among them, and once on macOS, Linux and Windows with the real helper.
+
+## When OpenCode's new screen becomes the default
+
+OpenCode ships previews of another terminal program for the same server and database (`opencode-native`, 0.1.0-preview.10 of 2026-12-26), which its own page says does not ship yet.
+Measured on macOS on 2026-12-28 with a probe of the terminal half in two panes; what has to change here before Hide starts it:
+
+| What Hide leans on | There | What to do |
+| --- | --- | --- |
+| The terminal half has its pane's variables (`HIDE_PANE_ID`) | no: it runs in a program beside the screen that is given a fixed list, and only names that begin with `OPENCODE_` pass | hand the pane's id over under such a name beside `HIDE_PANE_ID`, and read either in `managed` (`tui.js`) |
+| The three variables of a start reach the terminal half | unmeasured, and `HIDE_` names do not pass | give them a name that passes in `[launch]`, and see that the server and the commands still have none |
+| OpenCode sends nothing before the plugin is set up | unmeasured | measure it again: without it a first prompt can go to another model |
+| `api.keymap.mode`, `pending` and the focused element say what covers the prompt | no: the mode stayed `base` with the model list open, and the focused element is always empty | the terminal half then reads the prompt as covered, so no bell rings and letters come with the next prompt: a loss, no fault. It needs another way to know |
+| The screen's prompt (`┃`, `╹`, `Shell`) and the rules of its definition file | unmeasured | capture the fourteen scenes and the six composer steps again |
+| `session.fork` in the terminal half's setup | unmeasured | run the journey's `fork` cell on it |
+| A plugin in the person's own folder loads unasked | yes; one inside a project asks the person first | nothing |
+| The server half, the database, the state words (OSC 7501) | the same | nothing |
+
+Until then a pane that runs it shows OpenCode's own state words and no conversation, guidance or letters ([What each system supports](../install/systems.md)).

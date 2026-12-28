@@ -134,7 +134,7 @@ A saved old `off` becomes `app_closed`; whether a phone receives notifications b
 ### Usage settings
 
 Usage follows Notifications in the App group, with a gauge mark and the localized Usage title.
-The page walks the shared adapter declaration so all seven agents appear even before a read.
+The page walks the shared adapter declaration so all eight agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
 A window that could not be read keeps its row with `Unavailable`: a pin already on it can be switched off, and with no pin its switch is disabled.

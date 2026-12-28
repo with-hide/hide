@@ -145,6 +145,7 @@ Regression owners: `hide-core/src/runtime/tests/human_turn.rs`, the escalation t
 
 The raw `agent_status` is the core's own engine's; the core derives its axes in `agent_state/axes.rs`.
 A program's OSC 7501 lifecycle report takes priority over screen inference when its `app` matches the pane's recognized agent: `working`, `blocked` and `done` say those states, `idle` says ready without inventing a completion, and `error` says a failed turn finished.
+A report that names a conversation (`id=`) is passed over: OpenCode sends one for each conversation it runs, and the pane's own word stands beside them without it (`hide-holder/src/osc.rs`).
 A screen-read blocker takes priority over the report, so a visible setup or selection menu keeps its input gate even if the program reports ready.
 An explicit `done` or `error` keeps its completion through a later `idle` until new work begins, since the program acknowledging its result does not mark Hide's result read.
 Codex reports startup activity as `working` followed by `idle`, which is not a completed user turn.

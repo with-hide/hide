@@ -1,7 +1,7 @@
 # Background AI providers
 
 `hide-ai/` is the one boundary through which a Hide feature asks a language model for something in the background.
-Every supported agent but Hermes can answer it; [Providers](ai-providers/providers.md#providers) says why not Hermes.
+Every supported agent but Hermes and OpenCode can answer it; [Providers](ai-providers/providers.md#providers) says why not those two.
 Its consumers are the core's agent label analyzer (`hide-core/src/labels/analyzer.rs`), Project Memory extraction under `hide-memory/`, the Start dialog's worktree name, and the suggestion investigation (`hide-core/src/suggestions/investigation/`); later features reuse the same boundary rather than a provider client of their own.
 This guide owns the boundary's rules; the code under `hide-ai/src/` and the tests under `hide-ai/tests/` are its executable authority.
 

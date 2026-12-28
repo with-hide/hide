@@ -46,10 +46,20 @@ So a person who moves to OpenCode 2 finds their older conversations in Hide too.
 A database that holds 1's tables alone is refused as `opencode_db_version_1` and lists no session; one without a column the reads need is refused as `opencode_db_schema_unknown`.
 A node answers both as a record it does not support, on this machine and on a connected device alike.
 
-Support returns over two pull requests, and the row stands outside `ADAPTERS` until the second ([Adding an agent](../agent-hooks/other-agents.md#adding-an-agent)): until then an `opencode` in a pane is a plain terminal program as [ADR 0065](0065-opencode-support-dropped.md) left it, and one a person described in a definition file of their own is what that file says.
+Hide starts, resumes and forks it, gives it guidance, letters, a bell, Memory and the guards through a plugin of its own, reads its conversations and counts what they spent ([opencode.md](../agent-hooks/opencode.md)).
+It takes no model on its command line, so the start hands a chosen model to that plugin as a variable of its own process, by the way a profile's variables take.
+The alternative, a second command before the start that makes the conversation (`opencode api POST /api/session`), was measured too and left out: two programs in one typed line, JSON quoted for three shells, and up to three seconds of a stopped pane.
+
+What a person had of an earlier Hide:
+
+- A machine that updates from before 1.3.0 in one step keeps its switch, and the first pass puts today's plugin in the place of the one that build wrote, in every account (`Plugin::replaces`).
+  One that ran 1.3.0 or later has neither left, and OpenCode is off there until it is switched on.
+- A definition file a person wrote for OpenCode meanwhile (`~/.hide/agents/opencode.toml`) gives way to Hide's own: it may change `[screen]` alone, and one that says more is refused with that reason in Settings › Agents.
+  A bot that ran on it goes on, by the `[acp]` of Hide's file.
+- The MCP servers a build before 1.3.0 wrote into `opencode.json` stay the person's.
 
 ## Consequences
 
 Four of five npm downloads are still of a version Hide does not support, so many who try Hide with OpenCode meet the update first.
 What an OpenCode 1 that a person goes back to after the move writes is not seen.
-A second look at this is due if the vendor releases 1.x again; [ADR 0065](0065-opencode-support-dropped.md) keeps what its retirement does to files an earlier Hide left, until the pull request that lists OpenCode takes that out.
+A second look at this is due if the vendor releases 1.x again, and when its new terminal program becomes the default ([what has to change then](../agent-hooks/opencode.md#when-opencodes-new-screen-becomes-the-default)).

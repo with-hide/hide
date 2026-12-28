@@ -58,7 +58,7 @@ The built-in tools of Pi 1.9.1 and omp 19.4.11; what being judged means and what
 ### An agent kept open through an update
 
 An agent runs the script it loaded until it is started again, and Hermes's background process longer than any pane, so an update of Hide finds older scripts at work.
-The helper answers every version from the oldest answered to its own (`PluginFile::oldest_answered`: 15 for Pi and omp, the extension of Hide 1.2.0, and 2 for Hermes): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
+The helper answers every version from the oldest answered to its own (`PluginFile::oldest_answered`: 15 for Pi and omp, the extension of Hide 1.2.0, 2 for Hermes and 1 for OpenCode, which loads a changed plugin again by itself): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
 
 - What an older script does not say is taken as not said, so some things come only once the agent is started again (19 was never released):
 

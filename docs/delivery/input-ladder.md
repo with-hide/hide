@@ -60,6 +60,7 @@ Each send logs `input.rung` with its route and pane identity, never the text.
 | Codex | launch prompt, typed | running input is typed so it reaches the current turn after the running tool | yes | yes | yes |
 | Antigravity | typed | none Hide can address: its language server takes a message only with a start flag of its own and a port read from its log | yes | yes | yes |
 | Hermes | launch prompt, typed | `--query=<prompt>`, one word: after `-q` a prompt that begins with an option of Hermes's own is read as that option; held through the questions Hermes asks before its chat and sent once they are answered (0.23.4 and 1.1.1, 2026-12-27) | yes | yes | yes |
+| OpenCode | launch prompt, typed | `--prompt=<prompt>`, one word: after `--prompt` one that begins with `-` is refused as an option; held until its models are there and sent as typed (2.1.0 and 2.6.7, 2026-12-28). A prompt typed after the start is lost under the notice of a new version. With a model or an effort chosen, Hide's plugin sends it into the conversation it made with them ([opencode.md](../agent-hooks/opencode.md#a-start-with-a-model-and-a-fork)) | yes | yes | yes |
 | Grok | launch prompt, typed | none declared | yes | yes | yes |
 | omp | launch prompt, typed | none declared | yes | yes | yes |
 | Pi | typed | none: Pi 1.0.4 holds a start prompt, but reads one that starts with `@` as a file to attach, `--` or not, and exits 1 when there is none, so its brief is typed rather than changed or split by its first character | yes | yes | yes |
