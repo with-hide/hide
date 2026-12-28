@@ -50,7 +50,7 @@ type PaneLayerState = {
  * except a press on what the operator writes in (`writes`): that one's content takes it (`trigger.pinned`), and closing
  * gives it back to where the press found it. `startsOpen` opens it as if pressed.
  */
-export function usePaneLayer({ writes = false, startsOpen = false }: { writes?: boolean; startsOpen?: boolean } = {}): PaneLayerState {
+export function usePaneLayer({ writes, startsOpen = false }: { /** Gives the keyboard back to where it was before the press. */ writes?: (from: HTMLElement) => void; startsOpen?: boolean } = {}): PaneLayerState {
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(startsOpen);
   // Closed from inside with the keyboard sent back to the trigger: the
@@ -83,7 +83,7 @@ export function usePaneLayer({ writes = false, startsOpen = false }: { writes?: 
     close();
     if (!returns) return;
     if (writes && from instanceof HTMLElement && from !== document.body && from.isConnected && !anchor.current?.contains(from)) {
-      from.focus();
+      writes(from);
       return;
     }
     setDismissed(true);

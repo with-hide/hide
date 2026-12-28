@@ -57,7 +57,7 @@ describe("the answer sheet scene", () => {
       beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-pane-ask-current]")?.dataset.paneAskLine ?? null, scene.querySelector<HTMLInputElement>("[data-pane-answer-field]")?.value ?? null, scene.querySelector("[data-pane-answer-send]")?.textContent ?? null]);
     }
     expect(beats).toEqual([
-      ["asked", null, null, null], ["open", "1", "", "Send"], ["open", "1", "Toss first", "Send"], ["open", "2", "", "Send 1"],
+      ["asked", null, null, null], ["open", "1", "", "Send"], ["open", "1", "Toss first", "Send 1"], ["open", "2", "", "Send 1"],
       ["open", null, null, "Send 2"], ["sent", null, null, null], ["moved", null, null, null],
     ]);
     expect(document.querySelector("[data-scene-message]")?.textContent).toBe("> [Replied to a question] Toss or KakaoPay first?\n\nToss first\n\n> [Replied to a question] Fill the missing photos with placeholders?\n\nPlease decide this yourself");

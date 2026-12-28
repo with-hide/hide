@@ -9,7 +9,7 @@
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { dropTrayFiles, letGoTrays, sessionTrayKey, sessionTrayPane } from "./deskComposer";
-import { answersLeft, loseAnswers, settleAnswers } from "./paneAnswers";
+import { loseAnswers, settleAnswers } from "./paneAnswers";
 import { sessionPaneLeft, uncertainSessionSends } from "./sessionDrafts";
 import type { SessionThreadSection } from "./snapshot";
 
@@ -58,7 +58,6 @@ useShellStore.subscribe((state, previous) => {
   // A pane's words go once the pane's own machine, connected, no longer lists it (`sessionDraftsLeft`).
   if (state.connection === "live" && (state.agents !== previous.agents || state.rest?.status?.remote !== previous.rest?.status?.remote || state.connection !== previous.connection)) {
     useUiStore.getState().keepSessionDraftsOf(state.agents, state.rest?.status?.remote);
-    useUiStore.setState((local) => ({ paneAnswers: answersLeft(local.paneAnswers, state.agents, state.rest?.status?.remote) }));
     // The files in a pane's box go with the pane, as its words do, though a box with files and no words has no draft.
     letGoTrays((key, device) => {
       const pane = sessionTrayPane(key);

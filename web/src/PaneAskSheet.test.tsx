@@ -37,7 +37,12 @@ const PAY: Ask = { id: "pay", text: "Toss or KakaoPay first?", at_unix_ms: 1_000
 const PICTURE: Ask = { id: "picture", text: "Fill in placeholder pictures?", at_unix_ms: 1_000 };
 const PUBLISH: Ask = { id: "publish", text: "Publish the first screen?", at_unix_ms: 2_000, operator_only: true };
 const QUESTION: PaneBand = { kind: "answer", reason: PAY.text, since_unix_ms: 1_000, action: null, more: 0, subject: { cause: "open_ask", id: "pay", line: PAY.text } } as PaneBand;
+const LOGIN = { kind: "answer", reason: "Toss shop admin", since_unix_ms: 1_000, action: null, more: 0, subject: { cause: "human_turn", id: "login", kind: "auth", place: "Toss shop admin", line: "Toss shop admin" } } as unknown as PaneBand;
 const APPROVAL = { kind: "approval", reason: "Run npm install", since_unix_ms: 1_000, action: null, more: 0 } as PaneBand;
+
+type Waits = NonNullable<NonNullable<AgentRow["open_asks"]>["waiting"]>[number];
+/** `Toss first` for the first question, waiting in the pane's line as the sheet left it. */
+const waits = (more: Partial<Waits>): Waits => ({ line: 7, session_id: "s1", text: sessionAnswers([{ question: PAY.text, words: "Toss first" }], "Answered"), paused: false, ...more });
 
 /** The pane `solo` over a terminal that holds the keyboard, and what the core receives. */
 async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {}, progress = "Wiring the payment screen" }: { band?: PaneBand | null; mode?: string; row?: Partial<AgentRow>; /** What a working turn says beyond its request. */ progress?: string | null } = {}) {
@@ -53,14 +58,16 @@ async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {},
   const container = document.createElement("div");
   document.body.append(terminal, container);
   const root = createRoot(container);
-  const draw = async (next: { asks?: Ask[]; band?: PaneBand | null; waiting?: NonNullable<AgentRow["open_asks"]>["waiting"]; answer?: { ask: string; text: string | null; phase?: "failed" | "ready" } }) => {
+  let session: string | null = "s1";
+  const draw = async (next: { /** The session the pane runs now, null once it closed. */ session?: string | null; asks?: Ask[]; band?: PaneBand | null; waiting?: NonNullable<AgentRow["open_asks"]>["waiting"]; answer?: { ask: string; text: string | null; quote?: string; phase?: "failed" | "ready" } }) => {
     if (next.asks) asks = next.asks;
     if (next.band !== undefined) band = next.band;
+    if (next.session !== undefined) session = next.session;
     const header = { working: band === null, notice: null, band, request: { text: "Build the shop", images: 0 }, progress: band ? null : progress } as PaneHeader;
-    const read = next.answer ? { pane_id: "solo", offset: null, ask: next.answer.ask, phase: next.answer.phase ?? "ready", text: next.answer.text } : useShellStore.getState().rest?.turn_answer;
+    const read = next.answer ? { pane_id: "solo", offset: null, ask: next.answer.ask, phase: next.answer.phase ?? "ready", text: next.answer.text, quote: next.answer.quote } : useShellStore.getState().rest?.turn_answer;
     const rest = { status: { pane_focus_request: null }, terminal: { headers: { solo: header } }, ui_state: { pane_turn_row_mode: mode }, turn_answer: read } as unknown as SnapshotRest;
-    const agent = legacyAgentRow({ id: "solo", pane_id: "solo", identity_label: "Shop", agent_kind: "claude", device_id: localDeviceId(rest), session_id: "s1", ...row });
-    agent.open_asks = asks.length ? { session: { device_id: "local", agent: "claude", session_id: "s1" }, items: asks, ...(next.waiting ? { waiting: next.waiting } : {}) } : undefined;
+    const agent = legacyAgentRow({ id: "solo", pane_id: "solo", identity_label: "Shop", agent_kind: "claude", device_id: localDeviceId(rest), session_id: session ?? undefined, ...row });
+    agent.open_asks = session !== null && (asks.length || next.waiting) ? { session: { device_id: "local", agent: "claude", session_id: session }, items: asks, ...(next.waiting ? { waiting: next.waiting } : {}) } : undefined;
     await act(async () => {
       useShellStore.setState({ agents: [agent], rest, connection: "live" });
       root.render(<TooltipProvider><header><PaneAskMark paneId="solo" header={header} actions={actions} /></header><PaneHeaderBand paneId="solo" header={header} actions={actions} /></TooltipProvider>);
@@ -265,11 +272,11 @@ it("shows answers sent at work as waiting, and gives them back on Cancel (13, 14
   await at.key("Enter");
   const text = at.sent()[0]!.text as string;
   await at.settle("queued");
-  await at.draw({ waiting: [{ line: 7, text, paused: false }] });
+  await at.draw({ waiting: [{ line: 7, session_id: "s1", text, paused: false }] });
   const chip = () => at.container.querySelector<HTMLElement>("[data-pane-answers-waiting]");
   expect([at.sheet(), chip()?.textContent, at.container.querySelector("[data-pane-open-asks]")]).toEqual([null, "Answers waiting: 2Cancel", null]);
   await at.click(chip()!.querySelector("[data-pane-answers-cancel]"));
-  expect(at.payloads("input_queue_remove")).toEqual([{ pane_id: "solo", id: 7 }]);
+  expect(at.payloads("input_queue_take_back")).toEqual([{ pane_id: "solo", ids: [7] }]);
   await at.draw({});
   expect(chip()).toBeNull();
   expect([at.words("pay"), at.words("picture")], "the sheet is open again with them").toEqual(["Toss first", "Yes"]);
@@ -277,8 +284,129 @@ it("shows answers sent at work as waiting, and gives them back on Cancel (13, 14
 
 it("ends a turn that says nothing but its request with the questions left and the answers waiting, after no arrow (13)", async () => {
   const at = await pane([PAY, PICTURE], { band: null, progress: null });
-  await at.draw({ waiting: [{ line: 7, text: sessionAnswers([{ question: PAY.text, words: "Toss first" }], "Answered"), paused: false }] });
+  await at.draw({ waiting: [waits({})] });
   expect(at.container.querySelector("[data-pane-header-band]")?.textContent).toBe("Build the shop· To check 1Answers waiting: 1Cancel");
+});
+
+it.each([
+  ["an approval", APPROVAL],
+  ["another question", { ...QUESTION, reason: PICTURE.text, subject: { cause: "open_ask", id: "picture", line: PICTURE.text } } as PaneBand],
+])("keeps the waiting answers and their Cancel in sight over %s, on the row and on the sheet (13, 14)", async (_, band) => {
+  const at = await pane([PAY, PICTURE], { band });
+  await at.draw({ waiting: [waits({})] });
+  const chip = () => at.container.querySelector("[data-pane-header-band] [data-pane-answers-waiting]");
+  expect(chip()?.textContent).toBe("Answers waiting: 1Cancel");
+  if (band !== APPROVAL) {
+    await at.open();
+    expect(at.line("waiting")?.textContent).toBe("Toss or KakaoPay first?Toss firstAnswers waiting: 1Cancel");
+    await at.key("Escape");
+  }
+  await at.click(chip()!.querySelector("[data-pane-answers-cancel]"));
+  await at.draw({});
+  expect(at.words("pay") ?? at.field().value).toBe("Toss first");
+});
+
+it.each([
+  ["on its way", { typing: true }, "Sending answers: 1"],
+  ["maybe sent", { paused: true, failure: "uncertain" }, "Answers that may have been sent: 1Go to terminalCancel"],
+  ["settled elsewhere", { paused: true, failure: "asks_settled" }, "Not sent: one of these was already answeredCancel"],
+  ["stopped at words", { paused: true, over_words: true }, "Not sent: the terminal holds words you were writingResume sendingGo to terminalCancel"],
+  ["written in the conversation", { session_id: undefined }, "Answers waiting: 1"],
+] as [string, Partial<Waits>, string][])("offers for a waiting line %s only what can still be done with it (14)", async (_, how, words) => {
+  const at = await pane([PAY, PICTURE], { band: null });
+  await at.draw({ waiting: [waits(how)] });
+  expect(at.container.querySelector("[data-pane-answers-waiting]")?.textContent).toBe(words);
+});
+
+it("holds answers taken back from a send nobody saw land until the terminal was looked at (14, 18)", async () => {
+  const at = await pane([PAY, PICTURE], { band: null });
+  await at.draw({ waiting: [waits({ paused: true, failure: "uncertain" })] });
+  await at.click(at.container.querySelector("[data-pane-answers-cancel]"));
+  await at.draw({});
+  await at.click(at.send());
+  expect([at.words("pay"), at.note(), at.sent()]).toEqual(["Toss first", "uncertain", []]);
+});
+
+it("sends the words still in the open field with the rest, a letter being composed once (12)", async () => {
+  const at = await pane([PAY, PICTURE, PUBLISH]);
+  await at.open();
+  await at.type("토스 먼저요");
+  await at.key("Enter");
+  expect(at.send().textContent).toBe("Send 1");
+  await at.type("   ");
+  expect(at.send().textContent, "a blank field is no answer").toBe("Send 1");
+  const field = at.field();
+  await act(async () => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  await at.type("네 그렇게 해 주세");
+  expect([at.send().textContent, at.find("[data-pane-answer-left]")?.textContent]).toEqual(["Send 2", "1 left"]);
+  // The input method gives its last letter as the field lets go.
+  field.addEventListener("blur", () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "네 그렇게 해 주세요");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  }, { once: true });
+  await at.click(at.send());
+  expect(at.sent().map((one) => one.text)).toEqual(["> [Replied to a question] Toss or KakaoPay first?\n\n토스 먼저요\n\n> [Replied to a question] Fill in placeholder pictures?\n\n네 그렇게 해 주세요"]);
+  await at.settle("refused", "terminal_holds");
+  expect([at.words("pay"), at.current(), at.field().value]).toEqual(["토스 먼저요", "picture", "네 그렇게 해 주세요"]);
+});
+
+it("takes no words while a send is on its way, which its answer would take along (19)", async () => {
+  const at = await pane([PAY, PICTURE]);
+  await at.open();
+  await at.type("Toss first");
+  await at.click(at.send());
+  await at.type("Toss first, and");
+  expect(at.field().value).toBe("Toss first");
+  await at.settle("refused", "asleep");
+  await at.type("Toss first, and");
+  expect(at.field().value).toBe("Toss first, and");
+});
+
+it("brings back the words `You decide` took the place of (5, 6)", async () => {
+  const at = await pane([PAY, PICTURE]);
+  await at.open();
+  await at.type("Toss, since most pay with it");
+  await at.click(at.find("[data-pane-answer-leave]"));
+  expect(at.words("pay")).toBe("Please decide this yourself");
+  await at.click(at.line("pay")!.querySelector<HTMLButtonElement>("[data-pane-answer-mend]"));
+  expect(at.field().value).toBe("Toss, since most pay with it");
+  await at.draw({ asks: [PAY] });
+  await at.click(at.find("[data-pane-answer-leave]"));
+  expect(at.field().value).toBe("Please decide this yourself");
+  await at.click(at.find("[data-pane-answer-leave]"));
+  expect(at.field().value, "one question alone undoes it in place").toBe("Toss, since most pay with it");
+});
+
+it("keeps the words of a question Hide lists anew under another id (20)", async () => {
+  const at = await pane([PAY, PICTURE]);
+  await at.open();
+  await at.type("Toss first");
+  await at.draw({ asks: [], band: null });
+  await at.draw({ asks: [{ ...PAY, id: "pay-again" }, { ...PICTURE, id: "picture-again" }], band: { ...QUESTION, subject: { cause: "open_ask", id: "pay-again", line: PAY.text } } as PaneBand });
+  if (!at.sheet()) await at.open();
+  expect([at.current(), at.field().value]).toEqual(["pay-again", "Toss first"]);
+});
+
+it("says the session closed over the answers not sent, and has them again once it is opened again (18)", async () => {
+  const at = await pane([PAY, PICTURE]);
+  await at.open();
+  await at.type("Toss first");
+  await at.draw({ session: null, band: null });
+  expect(at.line("closed")?.textContent).toBe("Toss or KakaoPay first?Toss first");
+  expect(at.find("[data-pane-answer-closed]")?.textContent).toContain("was closed, so nothing was sent");
+  expect(at.find("[data-pane-answer-send]")).toBeNull();
+  await at.key("Escape");
+  await at.draw({ session: "s1", band: QUESTION });
+  if (!at.sheet()) await at.open();
+  expect(at.field().value).toBe("Toss first");
+});
+
+it("counts on the sheet what the row counts, the pane's own thing to do among them", async () => {
+  const at = await pane([PAY, PICTURE], { band: LOGIN });
+  const row = at.container.querySelector("[data-pane-ask-lead]")?.textContent;
+  await at.open();
+  expect([row, at.find("h3")?.textContent]).toEqual(["To check 3", "To check 3"]);
 });
 
 it.each([
@@ -308,7 +436,7 @@ it("holds the next send after a lost connection until the terminal was looked at
   await at.key("Enter");
   await act(async () => useShellStore.setState({ connection: "reconnecting" as never }));
   await at.click(at.send());
-  expect([at.sent(), at.note()]).toEqual([[], "forward_failed"]);
+  expect([at.sent(), at.note()]).toEqual([[], "unavailable"]);
   await act(async () => useShellStore.setState({ connection: "live" }));
   await at.click(at.send());
   await act(async () => loseThreadInputConnection());

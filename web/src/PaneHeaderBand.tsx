@@ -107,7 +107,7 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
   // The questions still waiting are the turn's tail, `· 질문 N`, and draw the row when nothing else would.
   const questions = usePaneQuestions(paneId);
   const openAsks = questions.asks;
-  const takeBack = useTakenBack(questions, () => setKept("press"));
+  const takeBack = useTakenBack(questions.waiting, questions.asks.length, () => setKept("press"));
   // Closed from the keyboard, the sheet's row gives its place back to the turn's: the keyboard stays on `확인할 것 N`,
   // where it opened the sheet, rather than nowhere.
   const place = useRef<HTMLDivElement>(null);
@@ -171,7 +171,7 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
       {asks(true)}
     </>}
   </>;
-  const answersWaiting = questions.waiting.length > 0 ? <AnswersWaiting paneId={paneId} asks={questions} actions={actions} onTakeBack={takeBack} /> : null;
+  const answersWaiting = questions.waiting.length > 0 ? <AnswersWaiting paneId={paneId} waiting={questions.waiting} actions={actions} onTakeBack={takeBack} /> : null;
   const kind = band?.kind ?? (finished ? "finished" : ownProgress ? "progress" : waiting || background ? "waiting" : request ? "request" : below ? "children" : questions.waiting.length > 0 ? "answers" : openAsks.length > 0 ? "open_asks" : "thread");
   // A working turn with no word beyond its request, or a parent with no turn
   // to show, draws no answer at all, so two lines never add an empty one.

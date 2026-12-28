@@ -22,6 +22,7 @@ import { PaneLayer, PaneTurnCard, requestWords, usePaneLayer, type TurnCardTrigg
 import { askingSession } from "./sessionWork";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
 import { useShellStore } from "./store";
+import { restoreFocus } from "./terminals";
 import { useUiStore } from "./ui";
 
 /** Who a raised ask comes from: the agent's title, how it stands to this pane, and where it is. */
@@ -54,7 +55,13 @@ function usePaneAsks(paneId: string, band: PaneBand | null, actions: Actions) {
   const { t } = useInterfaceTranslation();
   const agents = usePaneRows();
   const self = agents.get(paneId);
-  const { asks: kept, session: asking } = usePaneQuestions(paneId);
+  const { asks: kept, waiting, session: asking } = usePaneQuestions(paneId);
+  // The session that asked left the pane, closed or cleared, while answers to it were being written: they are its own
+  // still, for when it is opened again, and the sheet that held them says so rather than vanish with them.
+  const [asked, setAsked] = useState(asking);
+  if (asking !== null && asking !== asked) setAsked(asking);
+  const written = useUiStore((state) => Boolean(answersOf(state.paneAnswers, asked)?.drafts.some((draft) => draft.words.trim() !== "")));
+  const closed = asking === null && asked !== null && self?.session_id !== asked && written;
   const session = self ? askingSession(self) : null;
   const hold = useAwayAsks(kept, (ids, status) => { if (session) ids.forEach((id) => actions.setMissedStatus(session, id, status)); });
   const laid = laidAsk(kept, band);
@@ -75,12 +82,17 @@ function usePaneAsks(paneId: string, band: PaneBand | null, actions: Actions) {
     lead: own && !ownQuestion(own) ? bandWord(t, own) : word,
     /** The kept questions behind an ask that is not one of them. */
     behind: own && !ownQuestion(own) ? others : null,
-    /** The session that asks, whose answers the sheet keeps. */
-    session: asking,
+    /** How many questions wait, the pane's own that is not one Hide keeps, a person's turn, among them; an approval is none. */
+    questions,
+    /** Answers to others of them that wait for the agent's rest. */
+    waiting,
+    /** The session that asks, whose answers the sheet keeps; one that left the pane with answers unsent still is. */
+    session: asking ?? (closed ? asked : null),
+    closed,
     /** Whether the sheet's answers are on their way into the session. */
-    sending: useUiStore((state) => answersOf(state.paneAnswers, paneId, asking)?.sending !== undefined),
+    sending: useUiStore((state) => answersOf(state.paneAnswers, asking)?.sending !== undefined),
     /** The pane's own ask that is settled in the terminal, with nothing the sheet could take an answer to. */
-    inTerminal: own !== null && !own.raised && !laid && open.length === 0,
+    inTerminal: own !== null && !own.raised && !laid && open.length === 0 && waiting.length === 0,
   };
 }
 
@@ -109,7 +121,7 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
   const { t } = useInterfaceTranslation();
   const asks = usePaneAsks(paneId, asked, actions);
   const { band, laid, hold } = asks;
-  const layer = usePaneLayer({ writes: true, startsOpen });
+  const layer = usePaneLayer({ writes: restoreFocus, startsOpen });
   const agent = usePaneRows().get(paneId);
   const twoLines = usePaneTurnRowMode() === "two_lines";
   const relation = useUiStore((state) => state.relation);
@@ -122,8 +134,9 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
     return () => window.clearTimeout(timer);
   }, [undo]);
   const away = hold.lines.filter((ask) => hold.isAway(ask.id));
-  const kept = (away.length > 0 && (undo !== null || layer.open)) || (layer.open && (asks.open.length > 0 || asks.sending));
+  const kept = (away.length > 0 && (undo !== null || layer.open)) || (layer.open && (asks.open.length > 0 || asks.sending || asks.closed));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
+  const takeBack = useTakenBack(asks.waiting, asks.open.length, () => { if (!layer.trigger.pinned) layer.trigger.onToggle(); });
 
   const next = band ? null : asks.open[0] ?? null;
   const gone = band || next ? null : undo ?? away.at(-1) ?? null;
@@ -173,6 +186,7 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
         {unreachable && !opening ? <span className="max-w-1/4 min-w-0 shrink truncate text-muted-foreground" title={unreachable} data-pane-band-unreachable="true">{unreachable}</span> : null}
         {band?.raised?.unreceived_by && minutes !== null ? <span className="max-w-1/4 min-w-0 shrink truncate text-muted-foreground" data-pane-band-unreceived="true">{t("agentSessions.unreceived", { name: band.raised.unreceived_by, minutes })}</span> : null}
         {more}
+        <AnswersWaiting paneId={paneId} waiting={asks.waiting} actions={actions} onTakeBack={takeBack} />
         {gone ? <BringBack onBack={() => { hold.bringBack(gone.id); setUndo(null); }} />
           : <AskEnd at={band ? band.since_unix_ms : next?.at_unix_ms ?? null} onAway={folds ? () => putAway(folds) : null} />}
         {!gone && (band ? laid : next) ? <span aria-hidden="true" className="shrink-0 text-subtle-foreground group-hover/ask:text-foreground" data-pane-ask-answer="true">{t("desk.asks.answer")}</span> : null}
@@ -219,7 +233,7 @@ export function PaneAskMark({ paneId, header, actions }: { paneId: string; heade
   const questions = usePaneQuestions(paneId);
   // Answers taken back open their sheet anew: a mark already drawn gives way to one that starts open.
   const [opens, setOpens] = useState(0);
-  const takeBack = useTakenBack(questions, () => { setOpens((now) => now + 1); setKept("press"); });
+  const takeBack = useTakenBack(questions.waiting, questions.asks.length, () => { setOpens((now) => now + 1); setKept("press"); });
   if (mode !== "off") return null;
   const band = header?.band ?? null;
   const left = band && unfinished(band) ? band : null;
@@ -228,7 +242,7 @@ export function PaneAskMark({ paneId, header, actions }: { paneId: string; heade
   return <>
     {left ? <PaneTurnCard paneId={paneId} actions={actions} trigger={(state) => <AskMark paneId={paneId} state={state} word={word} label={left.reason ? `${word}: ${left.reason}` : word} className="text-foreground hover:text-foreground" />} /> : null}
     {kept || own || questions.asks.length > 0 ? <HeadAsk key={opens} paneId={paneId} band={own} actions={actions} startsOpen={kept === "press"} onKept={setKept} /> : null}
-    <AnswersWaiting paneId={paneId} asks={questions} actions={actions} onTakeBack={takeBack} />
+    <AnswersWaiting paneId={paneId} waiting={questions.waiting} actions={actions} onTakeBack={takeBack} />
   </>;
 }
 
@@ -237,8 +251,8 @@ function HeadAsk({ paneId, band, actions, startsOpen, onKept }: { paneId: string
   const { t } = useInterfaceTranslation();
   const asks = usePaneAsks(paneId, band, actions);
   const agent = usePaneRows().get(paneId);
-  const layer = usePaneLayer({ writes: true, startsOpen });
-  const kept = layer.open && (asks.sending || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
+  const layer = usePaneLayer({ writes: restoreFocus, startsOpen });
+  const kept = layer.open && (asks.sending || asks.closed || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
   const text = asks.band ? bandText(t, asks.band) : asks.open[0]?.text;
   const state = asks.inTerminal ? { ...layer.trigger, open: false, onToggle: () => actions.goToPaneTerminal(paneId), onFocus: () => {} } : layer.trigger;

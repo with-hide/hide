@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { statusText } from "./agentStatus";
 import { askWhat } from "./components/agent-tree";
 import type { HumanTurnTarget } from "./components/human-turn";
-import { waitingAnswers, type WaitingAnswers } from "./paneAnswers";
+import { questionName, waitingAnswers, type WaitingAnswers } from "./paneAnswers";
 import { allAgents } from "./paneAgents";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
 import { useShellStore } from "./store";
@@ -26,30 +26,32 @@ export function usePaneQuestions(paneId: string): PaneQuestions {
   const open = useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote).find((agent) => agent.pane_id === paneId)?.open_asks ?? null);
   return useMemo(() => {
     const waiting = waitingAnswers(open);
-    const answered = new Set(waiting.flatMap(({ answers }) => answers.map(({ id }) => id)));
-    return { asks: (open?.items ?? []).filter((ask) => !answered.has(ask.id)), waiting, session: open?.session.session_id ?? null };
+    const answered = answeredIn(waiting);
+    return { asks: (open?.items ?? []).filter((ask) => !answered.has(questionName(ask.text))), waiting, session: open?.session.session_id ?? null };
   }, [open]);
 }
 
 /**
- * `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when the last of them left the
- * waiting line after the press it answers.
+ * `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when the last a press can take
+ * back left the waiting line after the press it answers, with `asks` questions open.
  */
-export function useTakenBack({ waiting, asks }: PaneQuestions, onBack: () => void): () => void {
+export function useTakenBack(waiting: readonly WaitingAnswers[], asks: number, onBack: () => void): () => void {
   const [pressed, setPressed] = useState(false);
-  const back = pressed && waiting.length === 0;
+  const back = pressed && waiting.every((line) => line.typing || !line.own);
   useEffect(() => {
     if (!back) return;
     setPressed(false);
-    if (asks.length > 0) onBack();
+    if (asks > 0) onBack();
   }, [back]);
   return () => setPressed(true);
 }
 
+const answeredIn = (waiting: readonly WaitingAnswers[]) => new Set(waiting.flatMap(({ answers }) => answers.map(({ question }) => question)));
+
 /** Whether what a band asks is answered already, the answer waiting for the agent's rest. */
 export function answerWaits(band: PaneBand | null, waiting: readonly WaitingAnswers[]): boolean {
   const subject = ownQuestion(band) ? band.subject : null;
-  return subject?.cause === "open_ask" && waiting.some(({ answers }) => answers.some(({ id }) => id === subject.id));
+  return subject?.cause === "open_ask" && answeredIn(waiting).has(questionName(subject.line));
 }
 
 /** The pane's own work left: not the operator's to answer, so it is drawn as a turn and not as an ask. */

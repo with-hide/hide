@@ -2760,17 +2760,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     readAskContext(paneId: string, id: string) {
       dispatch({ schema_version: 2, kind: "ask_context_read", payload: { pane_id: paneId, id } });
     },
-    /** `보내기` on a pane's sheet: `text` answers the questions `ids`, which stay on the sheet until the pane took it (`sessionDraftSends.ts`). */
-    sendPaneAnswers(owner: AnswersOwner, ids: readonly string[], text: string) {
+    /** `보내기` on a pane's sheet: `text` answers `questions`, which stay on the sheet until the pane took it (`sessionDraftSends.ts`). */
+    sendPaneAnswers(owner: AnswersOwner, questions: readonly string[], text: string) {
       const request = useShellStore.getState().connection === "live" ? submitPaneAnswers(owner.pane, owner.session, text) : null;
-      useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "forward_failed") : sendAnswers(s.paneAnswers, owner, request, ids) }));
+      useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "unavailable") : sendAnswers(s.paneAnswers, owner, request, questions) }));
     },
     /** `취소` on answers that wait for the agent's rest: they leave the pane's waiting line and are the sheet's again. */
-    takeBackPaneAnswers(paneId: string, session: string | null, waiting: readonly WaitingAnswers[]) {
-      if (session === null) return;
-      const owner = { pane: paneId, session, device: remoteTargetOfPane(rest(), paneId) };
-      useUiStore.setState((s) => ({ paneAnswers: waiting.reduce((book, line) => takeBackAnswers(book, owner, line), s.paneAnswers) }));
-      for (const { line } of waiting) this.inputQueue(paneId, "remove", line);
+    takeBackPaneAnswers(paneId: string, waiting: readonly WaitingAnswers[]) {
+      useUiStore.setState((s) => ({ paneAnswers: waiting.reduce((book, line) => takeBackAnswers(book, paneId, line), s.paneAnswers) }));
+      dispatch({ schema_version: 2, kind: "input_queue_take_back", payload: { pane_id: paneId, ids: waiting.map(({ line }) => line) } });
     },
     /** Shows a pane's terminal with the keyboard in it, over its conversation too. */
     goToPaneTerminal(paneId: string) {

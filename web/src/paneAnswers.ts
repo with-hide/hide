@@ -1,26 +1,28 @@
-// What the operator answered on a pane's sheet and has not sent (docs/ui-behavior/pane-asks.md), kept per pane while
-// the sheet is folded, the pane turns to its conversation or the agent works on. The window's memory alone, for the
-// app's life, as a session's draft is (`sessionDrafts.ts`). A question's answer stays under the question's id whether
-// or not the question is on screen, so one put away brings its answer back with it; only what stands open is sent.
+// What the operator answered on a pane's sheet and has not sent (docs/ui-behavior/pane-asks.md), kept per session while
+// the sheet is folded, the pane turns to its conversation, the agent works on or the session is closed and opened again.
+// The window's memory alone, for the app's life, as a session's draft is (`sessionDrafts.ts`). An answer stays under its
+// question's words, the name its message gives the question too: a question put away or settled brings its answer back
+// when it stands again, the one Hide lists anew under another id included. Only what stands open is sent.
 
 import { splitSessionAnswers, sessionAnswers } from "./deskQuote";
-import { sessionPaneLeft } from "./sessionDrafts";
-import type { AgentRow, RemoteStatus } from "./snapshot";
+import type { AgentRow } from "./snapshot";
+
+/** A question as the message that answers it names it, which is what the core knows it by there. */
+export const questionName = (text: string): string => splitSessionAnswers(sessionAnswers([{ question: text, words: "" }], "·"))[0]?.line ?? text;
 
 /** The words written for one question; `done` once Enter, `알아서 해 줘` or a press on another question took them as its answer. */
-export type AnswerDraft = { id: string; words: string; done: boolean };
+export type AnswerDraft = { question: string; words: string; done: boolean; /** What was written before `알아서 해 줘` took its place, which `고치기` brings back. */ typed?: string };
 
 export type PaneAnswers = {
+  /** The pane they were written in last, whose terminal they go to. */
   pane: string;
-  /** The device the pane is on, null for this machine's: only that machine says the pane is gone. */
-  device: string | null;
   /** The session that asked: another session in the same pane starts with none of these. */
   session: string;
   drafts: readonly AnswerDraft[];
   /** The question that stands open, null when none does. */
   current: string | null;
   /** The send the pane has not answered yet, and the questions it carried. */
-  sending?: { request: string; ids: readonly string[] };
+  sending?: { request: string; questions: readonly string[] };
   /** Why the last send typed nothing; an edit or the next send takes it away. */
   refused?: string;
   /** The answers may have reached the terminal: nothing is sent again until the operator has looked there. */
@@ -29,46 +31,47 @@ export type PaneAnswers = {
 
 export type PaneAnswerBook = readonly PaneAnswers[];
 /** Whose answers these are. */
-export type AnswersOwner = Pick<PaneAnswers, "pane" | "device" | "session">;
+export type AnswersOwner = Pick<PaneAnswers, "pane" | "session">;
 
 export const NO_PANE_ANSWERS: PaneAnswerBook = [];
 
-/** At most this many panes keep answers; a new one past it lets the one written in longest ago go. */
-export const PANE_ANSWERS_KEPT = 32;
+/** At most this many sessions keep answers; a new one past it lets the one written in longest ago go. */
+export const SESSION_ANSWERS_KEPT = 32;
 
-/** At most this many questions of one pane keep their words, the ones written last. */
-export const ANSWERS_KEPT_IN_PANE = 64;
+/** At most this many questions of one session keep their words, the ones written last. */
+export const ANSWERS_KEPT_IN_SESSION = 64;
 
-export function answersOf(book: PaneAnswerBook, pane: string, session: string | null): PaneAnswers | null {
-  return book.find((one) => one.pane === pane && one.session === session) ?? null;
+export function answersOf(book: PaneAnswerBook, session: string | null): PaneAnswers | null {
+  return book.find((one) => one.session === session) ?? null;
 }
 
 function changed(book: PaneAnswerBook, owner: AnswersOwner, change: (held: PaneAnswers) => PaneAnswers): PaneAnswerBook {
-  const held = answersOf(book, owner.pane, owner.session) ?? { ...owner, drafts: [], current: null };
-  return [...book.filter((one) => one.pane !== owner.pane), change(held)].slice(-PANE_ANSWERS_KEPT);
+  const held = { drafts: [], current: null, ...answersOf(book, owner.session), ...owner };
+  return [...book.filter((one) => one.session !== owner.session), change(held)].slice(-SESSION_ANSWERS_KEPT);
 }
 
 function withDraft(drafts: readonly AnswerDraft[], draft: AnswerDraft): AnswerDraft[] {
-  const others = drafts.filter((one) => one.id !== draft.id);
-  return (draft.words === "" ? others : [...others, draft]).slice(-ANSWERS_KEPT_IN_PANE);
+  const others = drafts.filter((one) => one.question !== draft.question);
+  return (draft.words === "" ? others : [...others, draft]).slice(-ANSWERS_KEPT_IN_SESSION);
 }
 
-/** Question `id` now holds `words`; an answer sent and not settled yet is not touched. */
-export function writeAnswer(book: PaneAnswerBook, owner: AnswersOwner, id: string, words: string, done = false): PaneAnswerBook {
-  return changed(book, owner, (held) => ({ ...held, refused: undefined, drafts: withDraft(held.drafts, { id, words, done }) }));
+/** `question` now holds `words`, in the place of `typed` when `알아서 해 줘` put them there. */
+export function writeAnswer(book: PaneAnswerBook, owner: AnswersOwner, question: string, words: string, done = false, typed?: string): PaneAnswerBook {
+  // Words written while a send is on its way would be lost with its answer: the fields take none until it is known.
+  return answersOf(book, owner.session)?.sending ? book : changed(book, owner, (held) => ({ ...held, refused: undefined, drafts: withDraft(held.drafts, { question, words, done, ...(typed ? { typed } : {}) }) }));
 }
 
-/** Question `id` opens, or none: words left in the one that stood open are its answer, and the one opened is written again. */
-export function openQuestion(book: PaneAnswerBook, owner: AnswersOwner, id: string | null): PaneAnswerBook {
+/** `question` opens, or none: words left in the one that stood open are its answer, and the one opened is written again. */
+export function openQuestion(book: PaneAnswerBook, owner: AnswersOwner, question: string | null): PaneAnswerBook {
   return changed(book, owner, (held) => ({
     ...held,
-    current: id,
-    drafts: held.drafts.map((draft) => (draft.id === id ? { ...draft, done: false } : draft.id === held.current && draft.words.trim() !== "" ? { ...draft, done: true } : draft)),
+    current: question,
+    drafts: held.drafts.map((draft) => (draft.question === question ? { question, words: draft.typed ?? draft.words, done: false } : draft.question === held.current && draft.words.trim() !== "" ? { ...draft, done: true } : draft)),
   }));
 }
 
-export function sendAnswers(book: PaneAnswerBook, owner: AnswersOwner, request: string, ids: readonly string[]): PaneAnswerBook {
-  return changed(book, owner, (held) => ({ ...held, refused: undefined, sending: { request, ids } }));
+export function sendAnswers(book: PaneAnswerBook, owner: AnswersOwner, request: string, questions: readonly string[]): PaneAnswerBook {
+  return changed(book, owner, (held) => ({ ...held, refused: undefined, sending: { request, questions } }));
 }
 
 /** The last press sent nothing, for a reason the page itself knows. */
@@ -84,7 +87,7 @@ export function settleAnswers(book: PaneAnswerBook, request: string, refused: st
     const { sending, ...held } = one;
     if (refused === "uncertain") return [{ ...held, uncertain: true as const }];
     if (refused !== null) return [{ ...held, refused }];
-    const drafts = held.drafts.filter((draft) => !sending.ids.includes(draft.id));
+    const drafts = held.drafts.filter((draft) => !sending.questions.includes(draft.question));
     return drafts.length > 0 ? [{ ...held, drafts, current: null }] : [];
   });
 }
@@ -100,28 +103,30 @@ export function visitAnswersTerminal(book: PaneAnswerBook, pane: string): PaneAn
   return book.map((one) => (one.pane === pane ? { ...one, uncertain: undefined, refused: undefined } : one));
 }
 
-/** The answers whose pane its own machine still lists. */
-export function answersLeft(book: PaneAnswerBook, local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined): PaneAnswerBook {
-  const left = book.filter((one) => !sessionPaneLeft(one, local, remote));
-  return left.length === book.length ? book : left;
-}
-
 type Asks = NonNullable<AgentRow["open_asks"]>;
-/** Answers sent while the agent works, waiting for its rest: the waiting line they stand in and the questions they answer. */
-export type WaitingAnswers = { line: number; paused: boolean; answers: { id: string; words: string }[] };
-
-/** One question as its message names it, which is how a waiting message's questions are found again. */
-const nameOf = (question: string) => splitSessionAnswers(sessionAnswers([{ question, words: "" }], "·"))[0]?.line;
+type Waiting = NonNullable<Asks["waiting"]>[number];
+/** Answers sent while the agent works, waiting for its rest: the waiting line they stand in, how it stands and the questions they answer. */
+export type WaitingAnswers = Pick<Waiting, "line" | "paused" | "typing" | "over_words" | "failure"> & { /** A pane's sheet sent it: one written in the conversation is the conversation's to take back, with its files. */ own: boolean; session: string; answers: { question: string; words: string }[] };
 
 export function waitingAnswers(asks: Asks | null | undefined): WaitingAnswers[] {
-  return (asks?.waiting ?? []).map(({ line, paused, text }) => ({
+  return (asks?.waiting ?? []).map(({ line, paused, typing, over_words, failure, session_id, text }) => ({
     line,
     paused,
-    answers: splitSessionAnswers(text).flatMap((answer) => asks!.items.filter((ask) => nameOf(ask.text) === answer.line).map((ask) => ({ id: ask.id, words: answer.words }))),
+    typing,
+    over_words,
+    failure,
+    own: session_id !== undefined,
+    session: session_id ?? asks!.session.session_id,
+    answers: splitSessionAnswers(text).map((answer) => ({ question: answer.line, words: answer.words })),
   }));
 }
 
-/** The answers of a waiting message are the sheet's again, to be mended or sent anew. */
-export function takeBackAnswers(book: PaneAnswerBook, owner: AnswersOwner, waiting: WaitingAnswers): PaneAnswerBook {
-  return waiting.answers.reduce((next, { id, words }) => writeAnswer(next, owner, id, words, true), book);
+/** The answers of a waiting message are the sheet's again, to be mended or sent anew; ones that may have landed go nowhere before the terminal was looked at. */
+export function takeBackAnswers(book: PaneAnswerBook, pane: string, waiting: WaitingAnswers): PaneAnswerBook {
+  const owner = { pane, session: waiting.session };
+  return changed(book, owner, (held) => ({
+    ...held,
+    drafts: waiting.answers.reduce((drafts, { question, words }) => withDraft(drafts, { question, words, done: true }), [...held.drafts]),
+    ...(waiting.failure === "uncertain" ? { uncertain: true as const } : {}),
+  }));
 }

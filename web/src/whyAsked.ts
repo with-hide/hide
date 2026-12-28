@@ -25,7 +25,8 @@ export function whyAsked(message: string, question: { text: string; quote?: stri
   const sentences = [question.quote, question.text].filter((one): one is string => Boolean(one)).flatMap((one) => [one, markdownPlainText(one)]);
   const holding = (text: string) => sentences.map((sentence) => sentenceIn(text, sentence)).find((found) => found !== null) ?? null;
   const at = parts.findIndex((part) => holding(part.text) ?? holding(markdownPlainText(part.text)));
-  const part = parts[at < 0 ? parts.length - 1 : at];
+  const part = parts[at];
+  // A message without the sentence says nothing of this question: its other paragraphs are about others.
   if (!part) return null;
   const words = markdownPlainText(part.text);
   const asks = holding(words);

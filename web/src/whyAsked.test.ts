@@ -16,8 +16,7 @@ it("adds the paragraph before when the question stands alone, and no table or he
   expect([table?.lead, saysMore(table!)]).toEqual([null, true]);
 });
 
-it("falls back to the end of a message that does not hold the sentence, and to nothing for an empty one", () => {
-  const why = whyAsked("문서를 읽었어요.\n\n정해 주시면 붙일게요.", question);
-  expect([why?.words, why?.asks]).toEqual(["정해 주시면 붙일게요.", null]);
+it("says nothing for a message that does not hold the sentence, whose paragraphs are about something else, or an empty one", () => {
+  expect(whyAsked("문서를 읽었어요.\n\n첫 화면을 공개할까요?", question)).toBeNull();
   expect(whyAsked(" \n\n---\n", question)).toBeNull();
 });
