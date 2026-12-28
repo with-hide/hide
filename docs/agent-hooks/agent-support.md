@@ -161,5 +161,5 @@ A file the operator wrote or edited stays, and a file that does not parse is lef
 Each piece leaves the record once it is out and an agent with nothing left in the record is not looked at again, so a second pass asks and rescans nothing.
 The shared skill stub stays while a supported agent that reads it is on and installed, or was switched on by the operator and has lost its program.
 Its record entry is what is retried, so a stub that could not be removed (a folder the account cannot write to) is removed by a later pass even after the retired agents that owned it have left the record.
-`hide-agent-hooks` keeps the layouts of the seven retired guidance hooks and OpenCode's plugin files (`hide_agent_hooks::plugin::RETIRED_OPENCODE`) only so this removal can find them, and a hook entry that an earlier build left behind prints nothing and writes nothing when it runs.
-This is a transition path: it goes with the release after 1.3.0, which ships OpenCode's retirement.
+`hide-agent-hooks` keeps the layouts of the seven retired guidance hooks and OpenCode's plugin files (`hide_agent_hooks::plugin::RETIRED_OPENCODE`) so this removal can find them and so that Hide's plugin for OpenCode 2 can take their place ([opencode.md](opencode.md#what-is-written)), and a hook entry that an earlier build left behind prints nothing and writes nothing when it runs.
+This is a transition path: OpenCode's part of it goes with the change that lists OpenCode again, and its plugin then takes the old files out alone.

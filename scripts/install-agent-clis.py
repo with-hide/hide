@@ -49,6 +49,7 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
 from agent_journey import account  # noqa: E402
 from agent_journey import hermes_words  # noqa: E402
+from agent_journey import opencode_words  # noqa: E402
 from agent_journey.clis import AGY_SYSTEMS, HERMES_SCRIPTS, TABLE, matches, table as pins  # noqa: E402
 from agent_live_check.system import home_env  # noqa: E402
 
@@ -437,6 +438,8 @@ def main(argv=None):
         if rows[kind]["installer"] == "hermes":
             folder = prefix / "hermes" / ("AppData/Local/hermes" if WINDOWS else ".hermes")
             mismatches.extend(f"{kind} {version}: {line}" for line in hermes_words.check(folder, env))
+        if kind == "opencode":
+            mismatches.extend(f"{kind} {version}: {line}" for line in opencode_words.check(program, env))
         flags = access.get(kind, [])
         if kind in FULL_ACCESS_PROOF:
             lacking = unproved(kind, program)
