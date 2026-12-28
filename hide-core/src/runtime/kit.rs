@@ -2090,6 +2090,7 @@ mod tests {
                 reason: None,
                 why: None,
                 location: None,
+                settings: None,
             },
             hook: None,
             update: None,
@@ -2113,6 +2114,7 @@ mod tests {
             reason: None,
             why: None,
             location: None,
+            settings: None,
         };
         let agent = |id: &str, label: &str, hook: ComponentState| hide_kit::AgentReport {
             id: id.to_owned(),
@@ -2191,6 +2193,7 @@ mod tests {
             reason: None,
             why: None,
             location: None,
+            settings: None,
         };
         let report = |profile_hook: ComponentState| KitReport {
             components: vec![hide_kit::ComponentReport {

@@ -1892,6 +1892,10 @@ async fn run(
     // It takes a person's `@` of bots and `3번 더` (`to`, `talk_more`; PRD
     // bot-to-bot-talk), which a computer before it refuses.
     hello["bot_talk"] = json!(true);
+    // It is told that a thread's question was answered in its bot's main
+    // conversation (`bot_thread` `send.from_conversation`), which a computer
+    // before it refuses; there the answer goes without it.
+    hello["from_conversation"] = json!(true);
     // It answers a Hide Bot thread's approval card from the phone
     // (`bot_thread` `approval`) and sends a waiting card's options with it;
     // from an older one the phone shows the card alone.

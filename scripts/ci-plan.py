@@ -1266,6 +1266,8 @@ NAMED_LANES = (
     ("scripts/holder-restart-check.py", HOLDER_RESTART_LANES),
     ("scripts/holder_owned.py", HOLDER_RESTART_LANES),
     ("scripts/holder-restart-spawn.mjs", HOLDER_RESTART_LANES),
+    # Asked of the installed Hermes by the installer alone.
+    ("scripts/agent_journey/hermes_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
     ("scripts/agent_journey/*", JOURNEY_LANES),
     ("scripts/agent-journey-check.py", JOURNEY_LANES),
     ("scripts/agent-journey-lane.py", JOURNEY_LANES),

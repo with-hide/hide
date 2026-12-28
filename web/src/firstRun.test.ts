@@ -60,15 +60,19 @@ describe("What changes (B11)", () => {
       agent("codex", { skill: shared, hook: { state: "off", why: null, location: "/home/me/.codex/hooks.json", repairs: false } }),
       agent("omp", { label: "Oh My Pi", skill: shared, hook: { state: "off", why: null, location: "/home/me/.omp/agent/extensions/hide.ts", repairs: false } }),
       agent("pi", { skill: shared }),
+      agent("hermes", { label: "Hermes", skill: { state: "off", why: null, location: "/home/me/.hermes/skills/hide/SKILL.md", repairs: false }, hook: { state: "off", why: null, location: "/home/me/.hermes/plugins/hide/__init__.py", settings: "/home/me/.hermes/config.yaml", repairs: false } }),
       agent("grok", { skill: { state: "absent", why: { cause: "agent_absent" }, location: null, repairs: false } }),
     ];
-    expect(whatChanges(agents, new Set(["claude-code", "codex", "omp", "grok"]), kit)).toEqual({
+    expect(whatChanges(agents, new Set(["claude-code", "codex", "omp", "hermes", "grok"]), kit)).toEqual({
       rows: [
         { path: "~/.claude/settings.json", labels: ["claude-code"] },
         { path: "~/.claude-code/skills/hide", labels: ["claude-code"] },
         { path: "~/.codex/hooks.json", labels: ["codex"] },
         { path: "~/.agents/skills/hide/SKILL.md", labels: ["codex", "Oh My Pi"] },
         { path: "~/.omp/agent/extensions/hide.ts", labels: ["Oh My Pi"] },
+        { path: "~/.hermes/plugins/hide/__init__.py", labels: ["Hermes"] },
+        { path: "~/.hermes/config.yaml", labels: ["Hermes"] },
+        { path: "~/.hermes/skills/hide/SKILL.md", labels: ["Hermes"] },
       ],
       cli: "~/.local/bin/hide",
     });

@@ -6,13 +6,28 @@ import stat
 
 from agent_live_check.protection import MAX_CONFIG_FILES, ProtectionError, shared_configuration_bytes
 from . import claude_watch, database_watch
+from .contract import load_contract
 from .watch_markers import MAX_SCAN_BYTES, Markers
 
-WATCH = (".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi")
+
+def on_windows_too(names, rows):
+    """`names`, folders and files of the agents below a HOME, and each one of an
+    agent that keeps its folder elsewhere on Windows at its place there too: the
+    journey contract says where, so nobody writes it here."""
+    found = list(names)
+    for row in rows:
+        unix, windows = "/".join(row["home_folder"]), "/".join(row["windows_home_folder"])
+        if windows != unix:
+            found += [windows + name[len(unix):] for name in names if name == unix or name.startswith(unix + "/")]
+    return tuple(found)
+
+
+ROWS = load_contract(Path(__file__).resolve().parents[2])
+WATCH = on_windows_too((".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi"), ROWS)
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.
-CONFIGURATION = (
+CONFIGURATION = on_windows_too((
     ".claude/settings.json", ".claude/settings.local.json", ".claude/.credentials.json",
     ".codex/config.toml", ".codex/auth.json", ".codex/hooks.json", ".codex/.credentials.json",
     ".grok/config.toml", ".grok/auth.json", ".grok/trusted_folders.toml", ".grok/mcp_credentials.json",
@@ -21,7 +36,7 @@ CONFIGURATION = (
     ".omp/agent/config.yml", ".omp/agent/config.yaml", ".omp/agent/models.yml",
     ".omp/agent/settings.json", ".omp/agent/secrets.yml", ".omp/agent/secret-placeholder.key",
     ".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json",
-)
+), ROWS)
 
 
 class OperatorWatch:

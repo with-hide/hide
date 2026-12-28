@@ -199,6 +199,14 @@ struct Send {
     /// hello says `bot_talk`.
     #[serde(default)]
     to: Vec<String>,
+    /// Whether a thread's question was answered in its bot's main
+    /// conversation (`DeskThreadSend::from_conversation`); a phone sends it
+    /// only to a computer whose hello says `from_conversation`. A bundle
+    /// from before it names no place, and its answer to a card counts as
+    /// given there: a result told once too often costs less than one the
+    /// operator waits for and never hears.
+    #[serde(default)]
+    from_conversation: Option<bool>,
 }
 
 /// What a phone's call asks the core: the call, or a send with the files
@@ -282,6 +290,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
                 "source": send.source, "start":send.start,"continue_with":send.continue_with,
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
                 "spoken": send.spoken, "to": send.to,
+                "from_conversation": send.from_conversation.unwrap_or(send.ask.is_some()),
             }})
         }
     };
@@ -761,6 +770,37 @@ mod tests {
         assert!(sent(json!({"thread": 3, "text": "들려?", "spoken": true})));
         assert!(!sent(json!({"thread": 3, "text": "typed"})));
         assert!(call(json!({"send": {"thread": 3, "text": "x", "spoken": "yes"}})).is_err());
+    }
+
+    /// Where a phone answered a thread's card reaches the core as it says it
+    /// (2026-12-28), and an older bundle's answer, which says no place, as
+    /// one given in the main conversation; its words that answer no card
+    /// stay the thread's.
+    #[test]
+    fn a_phone_s_answer_says_where_it_was_given() {
+        let main = |send: Value| match core_call(
+            &call(json!({ "send": send })).unwrap(),
+            &bots(&["hide"]),
+        )
+        .unwrap()
+        {
+            CoreCall::Call(call) => match *call {
+                hide_core::DeskThreadCall::Send(send) => send.from_conversation,
+                _ => panic!("a send"),
+            },
+            CoreCall::Files(_) => panic!("no files"),
+        };
+        let card = |place: Value| {
+            let mut send = json!({"thread": 3, "text": "①", "ask": 7, "way": "choice"});
+            if !place.is_null() {
+                send["from_conversation"] = place;
+            }
+            send
+        };
+        assert!(main(card(json!(true))));
+        assert!(!main(card(json!(false))));
+        assert!(main(card(Value::Null)), "an older bundle's");
+        assert!(!main(json!({"thread": 3, "text": "그리고 메뉴도"})));
     }
 
     /// PRD bot-other-device 6: a phone's answer to an approval card reaches

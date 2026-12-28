@@ -104,7 +104,7 @@ An explicit start still validates its chosen profile when it starts.
 A profile agent keeps the title its agent has on the built-in default; its row carries the profile's name (`SidebarAgentSnapshot::profile`, absent for the default profile), which the screens show as a mark beside its logo, and `hide agent list` and `show` name it after its agent, `Claude · a` (`AgentView::profile`, `null` for the default profile, `launch::shown`).
 agy's module keeps only what lies inside its default account's `sessions` place and beside it, the transcript's form and the index's name.
 
-`scripts/check-agent-folders.sh` keeps it that way: production Rust that names an agent's account folder (`.claude`, `.codex`, `.pi/agent`, `.omp`, `.grok`, agy's `.gemini` folders) outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
+`scripts/check-agent-folders.sh` keeps it that way: production Rust that names an account folder of a supported agent, as the definition files give it for each system, outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
 `hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the seven agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
 
 Decided in #2271.

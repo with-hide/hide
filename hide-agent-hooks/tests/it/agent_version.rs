@@ -14,21 +14,26 @@ const NAME: &str = "hide-fixture-agent";
 
 /// The program `name` in `folder`, answering `answer` to `--version` at once.
 fn agent(folder: &Path, name: &str, answer: &str) -> PathBuf {
-    agent_after(folder, name, answer, false)
+    let path = agent_after(folder, name, answer, 0);
+    // Started once, so the system's first-start check of a new file does not
+    // count against the version probe's bound.
+    assert!(Command::new(&path).output().unwrap().status.success());
+    path
 }
 
-/// The program `name` in `folder`, answering `answer` to `--version`, about a
-/// second late when `slow` as a CLI whose interpreter starts cold does, and
-/// adding a line to `runs.log` beside it each time it runs, started once so
-/// the system's first-start check of a new file does not count against the
-/// version probe's bound.
-fn agent_after(folder: &Path, name: &str, answer: &str, slow: bool) -> PathBuf {
+/// The program `name` in `folder`, answering `answer` to `--version` after
+/// `seconds`, as a CLI whose interpreter starts cold or that hangs does, and
+/// adding a line to `runs.log` beside it each time it runs.
+fn agent_after(folder: &Path, name: &str, answer: &str, seconds: u32) -> PathBuf {
     #[cfg(windows)]
     let path = {
-        let wait = if slow {
-            "\"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n"
-        } else {
-            ""
+        let wait = match seconds {
+            0 => String::new(),
+            // One echo a second, the first at once.
+            _ => format!(
+                "\"%SystemRoot%\\System32\\ping.exe\" -n {} 127.0.0.1 >nul\r\n",
+                seconds + 1
+            ),
         };
         let path = folder.join(format!("{name}.cmd"));
         std::fs::write(
@@ -42,7 +47,10 @@ fn agent_after(folder: &Path, name: &str, answer: &str, slow: bool) -> PathBuf {
     let path = {
         use std::os::unix::fs::PermissionsExt;
         let path = folder.join(name);
-        let wait = if slow { "/bin/sleep 1\n" } else { "" };
+        let wait = match seconds {
+            0 => String::new(),
+            _ => format!("/bin/sleep {seconds}\n"),
+        };
         std::fs::write(
             &path,
             // No program by its name alone: the probe runs it with the search
@@ -53,7 +61,7 @@ fn agent_after(folder: &Path, name: &str, answer: &str, slow: bool) -> PathBuf {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     };
-    assert!(Command::new(&path).output().unwrap().status.success());
+    assert!(path.is_file());
     path
 }
 
@@ -87,7 +95,7 @@ fn an_agent_cli_is_asked_its_version_once_per_version_of_its_file_on_every_syste
 #[test]
 fn a_cli_that_takes_a_second_to_answer_is_still_read_on_every_system() {
     let folder = tempfile::tempdir().unwrap();
-    agent_after(folder.path(), NAME, "Hermes Agent v1.1.1 (2026.9.24)", true);
+    agent_after(folder.path(), NAME, "Hermes Agent v1.1.1 (2026.9.24)", 1);
     let program = Program::find(folder.path().as_os_str(), NAME).unwrap();
     assert_eq!(program_version(&program).as_deref(), Some("1.1.1"));
 }
@@ -126,4 +134,27 @@ fn the_diagnosis_carries_the_version_every_rung_agent_answers_on_every_system() 
         "{versions:?}"
     );
     assert!(read(home.path()).is_empty(), "no program, no version");
+}
+
+/// One program that hangs costs only its own version. Asked one after the
+/// other, four of them outlast the 10 s the core gives the whole diagnosis,
+/// and every agent's version on the machine went with it.
+#[test]
+fn programs_that_never_answer_leave_the_others_versions_and_the_diagnosis_in_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    for hangs in ["claude", "codex", "grok", "agy"] {
+        agent_after(folder.path(), hangs, "9.9.9", 30);
+    }
+    agent(folder.path(), "pi", "1.9.1");
+    let begun = std::time::Instant::now();
+    let records = Ok(home.path().join("records"));
+    let diagnosis =
+        hide_agent_hooks::Diagnosis::read_at(home.path(), folder.path().as_os_str(), records);
+    let took = begun.elapsed();
+    assert_eq!(
+        diagnosis.versions,
+        [("pi".to_owned(), "1.9.1".to_owned())].into()
+    );
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
 }

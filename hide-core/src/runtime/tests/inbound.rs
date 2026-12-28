@@ -1099,6 +1099,7 @@ fn machine_kit(cli: hide_kit::ComponentState) -> hide_kit::KitReport {
             reason: None,
             why: None,
             location: None,
+            settings: None,
         },
         hook: None,
         update: None,

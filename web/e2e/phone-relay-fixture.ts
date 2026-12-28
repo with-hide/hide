@@ -1,6 +1,6 @@
 // A real Noise responder behind a local byte-forwarding relay. The device's
 // application is a fixture; every browser crypto byte goes through the shared Rust crate.
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
@@ -37,6 +37,9 @@ const TRAY_VIEWS = (): LookRow[] => [
   { id: "v-notes", kind: "doc", name: "release-notes.md", unseen: true, at: Date.now() - 60_000 },
   { id: "v-shot", kind: "image", name: "shortcut-sheet.png", unseen: true, at: Date.now() - 2 * 60_000 },
 ];
+
+/** How far a phone's conversation stands from its end, which its box counts from (`EndScroller`). */
+export const fromEnd = (scroller: Locator) => scroller.evaluate((element) => Math.round(0 - element.scrollTop));
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 type Reply = { qr?: string; frames: string[]; text: string | null };

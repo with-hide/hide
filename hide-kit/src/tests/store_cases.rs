@@ -11,7 +11,7 @@ use crate::store::{
     Carried, CellState, ItemKind, Source, SourceSpec, StoreChange, StoreRefusalCause, StoreReport,
     TrashCause, UNDO_LIMIT, Version,
 };
-use hide_agent_adapter::{AccountRef, Profile, ProfileId};
+use hide_agent_adapter::{AccountPath, AccountRef, AgentId, Profile, ProfileId};
 use std::collections::BTreeMap;
 
 /// Every supported agent, installed and switched on, with the folders the
@@ -24,8 +24,11 @@ fn every_agent() -> Fixture {
         record.set_agent_choice(adapter.id, true);
     }
     record::save(fixture.home(), &record).unwrap();
-    for folder in [".gemini/config", ".hermes"] {
-        std::fs::create_dir_all(fixture.home().join(folder)).unwrap();
+    for folder in [
+        fixture.home().join(".gemini/config"),
+        adapter_place(&fixture, AgentId::Hermes, AccountPath::State),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
     }
     with_git(&fixture);
     fixture
@@ -165,7 +168,7 @@ fn folders(fixture: &Fixture) -> [PathBuf; 4] {
         home.join(".claude/skills"),
         home.join(".agents/skills"),
         home.join(".gemini/config/skills"),
-        home.join(".hermes/skills"),
+        adapter_place(fixture, AgentId::Hermes, AccountPath::Skills),
     ]
 }
 

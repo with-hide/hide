@@ -33,6 +33,7 @@ from agent_live_check.protection import KEYCHAINS, ProtectionError, private_dire
 from agent_live_check.system import WINDOWS
 
 from . import update_policy
+from .contract import home_folder, load_contract
 
 # A Codex login copy older than this is not used: a refresh inside the copy
 # would rotate the operator's token (PRD D-32; Codex was seen refreshing every
@@ -173,18 +174,23 @@ ROUTES = {
         "untrusted": None,
         "config": ".hermes",
         "copies": [],
-        "login": lambda root, status, margin: HERMES_NO_LOGIN,
+        "login": None,
     },
 }
 
-# Hermes signs in to whichever of many model providers its operator chose, and
-# keeps that sign-in in several places which are not measured, so a signed-in
-# run does not measure it; the fake model lane does.
-HERMES_NO_LOGIN = ("no signed-in Hermes is measured: its sign-in is one of many providers', kept in places "
-                   "the journey does not know; the fake model lane measures this agent")
+# The agents no run on a person's machine or on the journey account starts,
+# each with why; the fake model lane on CI measures them. Hermes signs in to
+# whichever of many model providers its operator chose and keeps that sign-in
+# in places the journey does not know, and its program, started for another
+# home, rewrites its own launcher for that home (macOS, 1.1.1, 2026-12-26).
+UNSTARTED = {
+    "hermes": "never started outside CI: its sign-in is one of many providers', kept in places the journey does not "
+              "know, and a start in another home changes the installed program; CI's fake model lane measures it",
+}
 
-# Hermes's own folder in a home, which Windows keeps in the local application data.
-HERMES_FOLDER = "AppData/Local/hermes" if WINDOWS else ".hermes"
+# Hermes's own folder in a home, as its adapter declares it for this system.
+HERMES_FOLDER = "/".join(next(home_folder(row) for row in load_contract(Path(__file__).resolve().parents[2])
+                              if row["agent_cli"] == "hermes"))
 
 # Telemetry stays off in every measured agent. An agent's own update check is
 # not here: its adapter declares that switch (update_policy.py, `update_check`).
@@ -225,10 +231,12 @@ def update_check(kind, home, update):
     reason = ROUTES[kind].get("update_check")
     if reason:
         return {}, reason
-    if update["kind"] == "config" and not (home / update["path"]).exists():
+    if update["kind"] == "config" and not update_policy.config_file(update, home).exists():
         # A file of the run's own that nothing has written yet: Codex's private config.toml,
         # which holds only what the run puts there.
-        write_private(home / update["path"], b"")
+        path = update_policy.config_file(update, home)
+        private_directory(path.parent)
+        write_private(path, b"")
     return update_policy.apply(update, home), None
 
 

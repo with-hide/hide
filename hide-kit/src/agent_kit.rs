@@ -57,6 +57,7 @@ pub(crate) fn piece_report(
         reason,
         why,
         location,
+        settings: None,
     }
 }
 
@@ -517,7 +518,12 @@ fn plugin_piece(
             (&target.home).into(),
         )
     };
-    piece_report(state, reason, location)
+    PieceReport {
+        settings: file
+            .settings(&target.home)
+            .map(|path| path.display().to_string()),
+        ..piece_report(state, reason, location)
+    }
 }
 
 // --- One pass ------------------------------------------------------------------
@@ -719,6 +725,7 @@ fn report_agent(
                     reason: reason.clone(),
                     why: why.clone(),
                     location: location.clone(),
+                    settings: None,
                 },
                 None => piece_report(ComponentState::Absent, None, None),
             })

@@ -1026,9 +1026,8 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
         hide_session::ReadRefusal::Refused(reason) => match reason.as_str() {
             "session_file_missing" => ErrorCode::NotFound,
             hide_session::account::ACCOUNT_UNREGISTERED => ErrorCode::OutsideRoot,
-            "session_kind_unsupported"
-            | "thread_unsupported"
-            | hide_session::hermes::SCHEMA_UNKNOWN => ErrorCode::Unsupported,
+            "session_kind_unsupported" | "thread_unsupported" => ErrorCode::Unsupported,
+            _ if refusal.is_unread_form() => ErrorCode::Unsupported,
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },
@@ -2481,6 +2480,24 @@ mod tests {
             session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap_err();
         assert_eq!(error.code, ErrorCode::Unsupported);
         assert_eq!(error.message, "session_kind_unsupported");
+    }
+
+    /// A database of a form no read knows is a record Hide does not support,
+    /// which the window says in those words; one it could not open is a read
+    /// that failed, and one its agent is writing is asked again.
+    #[test]
+    fn a_database_of_an_unknown_form_is_an_unsupported_record() {
+        for (reason, code) in [
+            ("hermes_db_schema_unknown", ErrorCode::Unsupported),
+            ("opencode_db_schema_unknown", ErrorCode::Unsupported),
+            ("opencode_db_version_1", ErrorCode::Unsupported),
+            ("opencode_db_unreadable", ErrorCode::Io),
+        ] {
+            let error = session_refusal(hide_session::ReadRefusal::from(reason));
+            assert_eq!((error.code, error.message.as_str()), (code, reason));
+        }
+        let writing = hide_session::ReadRefusal::InMotion("opencode_db_busy");
+        assert_eq!(session_refusal(writing).code, ErrorCode::Busy);
     }
 
     /// A session read names a file the core found in the agents' session

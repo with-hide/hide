@@ -96,6 +96,7 @@ pub(crate) static STORE: Store = Store {
         begin: |accounts, _, path, _| crate::usage::grok::begin(accounts, path),
     })),
     title: |_, _, _, parsed| parsed.title.clone(),
+    unread_forms: &[],
     standing: Some(standing),
     subagents: None,
 };

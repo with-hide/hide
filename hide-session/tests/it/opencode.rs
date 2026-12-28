@@ -708,6 +708,9 @@ fn a_database_of_another_form_is_refused_by_its_name() {
         }
         let listed = usage::list(&laid.accounts(), Agent::OpenCode, 0).unwrap();
         assert_eq!(listed.skipped, 1, "{change}");
+        // No file to list again: the next listing meets the same form.
+        let linked = hide_session::links::candidates(&laid.accounts(), 0, None).unwrap();
+        assert_eq!((linked.files.len(), linked.refused), (0, Vec::new()));
     }
     let laid = Laid::new("opencode-2.6.7/asking.sql");
     laid.server()

@@ -15,10 +15,8 @@ pub struct JourneyAdapter {
     /// The agent's own folder in its HOME, whose presence tells the kit the
     /// agent is set up there, as a CLI that has run once leaves it.
     pub home_folder: Vec<String>,
-    /// The same on Windows, for an agent that keeps its folder in another
-    /// place there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub windows_home_folder: Option<Vec<String>>,
+    /// The same on Windows, where an agent may keep it in another place.
+    pub windows_home_folder: Vec<String>,
     /// The words after the program's name on every start (`[start] args`).
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub start_args: &'static [&'static str],
@@ -109,6 +107,10 @@ pub enum AutoUpdate {
     },
     Config {
         path: &'static str,
+        /// The same on Windows, for an agent that keeps its folder in
+        /// another place there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        windows_path: Option<&'static str>,
         key: &'static str,
         value: &'static str,
     },
@@ -429,8 +431,7 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
             fake_home: row.fake_home,
             engine_kind: row.engine_kind,
             home_folder: home(crate::Os::Unix),
-            windows_home_folder: Some(home(crate::Os::Windows))
-                .filter(|folder| *folder != home(crate::Os::Unix)),
+            windows_home_folder: home(crate::Os::Windows),
             start_args: row.definition.start_args,
             prompt_form: row.start.map(|start| start.prompt_form()),
             model_flag: row.start.map_or(&[], |start| start.model),

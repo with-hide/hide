@@ -31,11 +31,13 @@ full_access = [["--yolo"]]
 # One word with the prompt: after `-q` a prompt that begins with an option of
 # its own (`-m ...`, `-p`) is read as that option.
 prompt = ["--query=", "--query", "-q", "--query-file"]
-# It forks only by its `/branch`, typed once the resumed conversation is up.
-# `--resume <id> --query=/branch` makes the branch and leaves the pane on the
-# old conversation, which then answers nothing (1.1.1).
-fork = ["--resume", "{session}"]
-fork_typed = "/branch"
+# It forks only by its `/branch`, in a chat that shows the conversation. A
+# chat opened with `--resume <id>`, as a wake opens one, holds that id, and a
+# second one is refused ("This chat is open in another Hermes window"); one
+# that went there by `/resume` holds none and is refused by none (1.1.1,
+# 2026-12-28). So the fork opens an empty chat and types both.
+fork = []
+fork_typed = ["/resume {session}", "/branch"]
 # At its empty prompt the first press quits; while a turn runs it stops the
 # turn and says this.
 quit = { key = "ctrl+c", again = "press Ctrl+C again to force exit" }

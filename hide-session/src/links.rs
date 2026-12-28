@@ -973,6 +973,9 @@ pub fn candidates(
                                 }
                             }))
                         }
+                        // Listing it again meets the same form, and the
+                        // session catalog says why its sessions are absent.
+                        Err(refusal) if refusal.is_unread_form() => {}
                         Err(refusal) => refused.push(RefusedStore {
                             agent,
                             reason: String::from(refusal),

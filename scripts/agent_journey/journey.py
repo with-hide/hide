@@ -94,8 +94,8 @@ COMPOSER_CHECK_SECONDS = 60
 MEASURES = {module.CELL: module.measure for module in (kit, memory, composer, fork, title, usage, scene)}
 # The steps of one agent's journey in order, each from the state the last
 # left: the cells that only read what Hide shows come where that state is,
-# the fork before Sleep so its source still runs the session it copies.
-STEPS = ("start", "integration", "guidance_memory", "letter", "letter_busy", scene.CELL, "composer", "fork", "sleep_wake", "resume", "title", "usage")
+# the fork after Sleep and Wake, whose source is the harder one to copy (docs/verifying/journey.md).
+STEPS = ("start", "integration", "guidance_memory", "letter", "letter_busy", scene.CELL, "composer", "sleep_wake", "resume", "fork", "title", "usage")
 
 
 def created_branch(runtime, repository, branch, worktree):
@@ -225,7 +225,9 @@ def at_brief(value):
 class Journey:
     def __init__(self, runtime, daemon, controller, table, contract_row, repository, record, reader, *,
                  branch, created, sessions, route, composer_judge, failure_logs, model=None,
-                 brief_start=True, profile=None, scene_mode=scene.CHECK, scene_repetitions=None):
+                 brief_start=True, profile=None, scene_mode=scene.CHECK, scene_repetitions=None, asked=None):
+        # The fake model's log of what it was asked, in a run on it.
+        self.asked = asked
         self.runtime, self.daemon, self.controller = runtime, daemon, controller
         # The real CLIs start on Hide's brief, which their own record has to
         # confirm; the stand-ins imitate only the agent's prompt argument.
@@ -698,6 +700,12 @@ class Journey:
         """Whether the agent's start carries a brief (its ladder's first rung)."""
         return (self.row.get("input") or [None])[0] == "launch_prompt"
 
+    def first_guidance(self, value):
+        """A start beside the agent's own open pane, whose first prompt asked
+        for `value`, had Hide's guidance with it."""
+        rows = [json.loads(line) for line in self.asked.read_text().splitlines()] if self.asked else None
+        return cells.guidance_verdict(self.row, rows, value)
+
     def launch_brief(self, repository):
         """A brief that starts with `@` naming a missing file, in a start of
         its own in a worktree of a repository the account never trusted: the
@@ -727,7 +735,7 @@ class Journey:
             record["brief_input"], record["read"] = (spawn_record or {}).get("brief_input"), read
             # A launched brief is the agent's own record line for line.
             checks = [spawned, turn, cells.brief_verdict(spawn_record, True),
-                      cells.record_verdict(read, sent, value)]
+                      cells.record_verdict(read, sent, value), self.first_guidance(value)]
             self.settle("launch_brief", cells.start_verdict(*checks),
                         self.evidence("launch-brief", record))
         finally:
@@ -956,8 +964,13 @@ class Journey:
     def sleep_wake(self):
         if not cells.measurable(self.table, self.id, "sleep_wake"):
             return
-        record = {"form": self.row["wake"], "asleep": [], "awake": []}
-        self.record["sleep_wake"] = record
+        record = self.record["sleep_wake"] = {}
+        verdict = self.sleep_and_wake(record)
+        self.settle("sleep_wake", verdict, self.evidence("sleep-wake", record))
+
+    def sleep_and_wake(self, record):
+        """Sleep, then Wake, of the agent's own pane; the verdict of both."""
+        record.update(form=self.row["wake"], asleep=[], awake=[])
         before = (self.engine_agent() or {}).get("agent_session") or {}
         record["session_before"] = before
         # Hide ends an agent only while the engine reads it idle or done, and
@@ -969,8 +982,7 @@ class Journey:
         self.daemon.dispatch("place_visit", {"place": {"kind": "pane", "pane_id": self.pane}})
         self.daemon.dispatch("agent_sleep", {"pane_id": self.pane})
         if record["form"] == "sleeping_session":
-            self.wake_session(record)
-            return
+            return self.wake_session(record)
 
         def asleep(_rest):
             row = self.daemon.row(self.pane) or {}
@@ -983,8 +995,7 @@ class Journey:
         except ProcessError as error:
             record["sleep_wait"] = str(error)
             record["errors"] = list(self.daemon.errors)
-            self.settle("sleep_wake", cells.sleep_verdict(record["asleep"], False), self.evidence("sleep-wake", record))
-            return
+            return cells.sleep_verdict(record["asleep"], False)
         self.daemon.dispatch("agent_wake", {"pane_id": self.pane, "fresh": False})
 
         # Running again: the row is no longer asleep and the agent reports a
@@ -1002,7 +1013,7 @@ class Journey:
         except ProcessError as error:
             woke = False
             record["wake_wait"] = str(error)
-        self.settle("sleep_wake", cells.sleep_verdict(record["asleep"], woke), self.evidence("sleep-wake", record))
+        return cells.sleep_verdict(record["asleep"], woke)
 
     def wake_session(self, record):
         """Sleep closed the pane and left a sleeping session in its checkout,
@@ -1029,8 +1040,7 @@ class Journey:
         except ProcessError as error:
             record["sleep_wait"] = str(error)
             record["errors"] = list(self.daemon.errors)
-            self.settle("sleep_wake", cells.sleep_verdict(record["asleep"], False), self.evidence("sleep-wake", record))
-            return
+            return cells.sleep_verdict(record["asleep"], False)
         record["sleep_id"], record["wake_available"] = found["sleep_id"], found.get("wake_available")
         old, before = self.pane, found.get("reason")
         self.daemon.dispatch("wake_sleeping_session", {"sleep_id": found["sleep_id"]})
@@ -1089,18 +1099,14 @@ class Journey:
         except ProcessError as error:
             record["wake_wait"] = str(error)
             record["errors"] = list(self.daemon.errors)
-            self.settle("sleep_wake", cells.sleep_verdict(record["asleep"], False, str(error)),
-                        self.evidence("sleep-wake", record))
-            return
+            return cells.sleep_verdict(record["asleep"], False, str(error))
         if "failed" in woke:
-            self.settle("sleep_wake", cells.sleep_verdict(record["asleep"], False, "wake failed: " + woke["failed"]),
-                        self.evidence("sleep-wake", record))
-            return
+            return cells.sleep_verdict(record["asleep"], False, "wake failed: " + woke["failed"])
         self.record.setdefault("panes", []).append(old)
         self.pane = record["woken_pane"] = woke["pane_id"]
         # A pane Wake opened is the journey's to close, as a spawn's is.
         self.opened.append(self.pane)
-        self.settle("sleep_wake", cells.sleep_verdict(record["asleep"], True), self.evidence("sleep-wake", record))
+        return cells.sleep_verdict(record["asleep"], True)
 
     def resume(self):
         """The woken agent answers a typed prompt in the session it slept in.
@@ -1112,27 +1118,30 @@ class Journey:
         if not cells.measurable(self.table, self.id, "resume"):
             return
         before = self.record["sleep_wake"]["session_before"].get("value")
-        record = {"session_before": before}
-        self.record["resume"] = record
+        record = self.record["resume"] = {}
+        self.settle("resume", self.resumed(record, before), self.evidence("resume", record))
+
+    def resumed(self, record, before):
+        """The verdict of one typed prompt in the woken pane, which held the
+        session `before` when it slept."""
+        record["session_before"] = before
         events = len(self.conversation().get("events", []))
         value = token()
         record["token"] = value
         since = self.daemon.mark(self.pane)
         if not self.type_prompt(record, prompt(value)):
-            self.settle("resume", (cells.FAIL, "the pane's terminal never took this screen's keys (transport "
-                                   + " -> ".join(map(str, record["terminal"])) + ")"), self.evidence("resume", record))
-            return
+            return (cells.FAIL, "the pane's terminal never took this screen's keys (transport "
+                    + " -> ".join(map(str, record["terminal"])) + ")")
         turn, read, record["activities"] = self.wait_turn(since, value, lambda _events: events)
         record["turn"] = turn
         native = self.engine_agent() or {}
         after = (native.get("agent_session") or {}).get("value")
         record["session_after"] = after
         if not before or before != after:
-            self.settle("resume", cells.resume_verdict(before, after, (cells.FAIL, "")), self.evidence("resume", record))
-            return
+            return cells.resume_verdict(before, after, (cells.FAIL, ""))
         record["read"] = read
         reply = cells.with_turn(cells.reply_verdict(read, self.session, value, events), turn)
-        self.settle("resume", cells.resume_verdict(before, after, reply), self.evidence("resume", record))
+        return cells.resume_verdict(before, after, reply)
 
     def profile_cell(self, account):
         """profile: the agent started with the profile `account` names
@@ -1308,7 +1317,8 @@ class Journey:
             record["engine_agent"], record["turn"], record["read"] = native, turn, read
             self.settle("start_untrusted", cells.start_verdict(spawned, turn,
                                                                cells.emitter_verdict(native.get("agent_session")),
-                                                               cells.reply_verdict(read, self.session, value)),
+                                                               cells.reply_verdict(read, self.session, value),
+                                                               self.first_guidance(value)),
                         self.evidence("start-untrusted", record))
         finally:
             self.pane = saved_pane

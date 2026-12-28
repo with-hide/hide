@@ -12,11 +12,18 @@ none writes a switch of its own.
 import json
 
 from agent_live_check.protection import ProtectionError, write_private
+from agent_live_check.system import WINDOWS
 
 
 def environment(update):
     """The variables that turn the check off, for a declaration that is one."""
     return {update["name"]: update["value"]} if update["kind"] == "environment" else {}
+
+
+def config_file(update, home):
+    """The file of the default account under `home` that holds the switch, for
+    a declaration that is a key in one."""
+    return home / (update.get("windows_path") if WINDOWS and update.get("windows_path") else update["path"])
 
 
 def apply(update, home, path=None):
@@ -28,7 +35,7 @@ def apply(update, home, path=None):
     wrote fails here, not at a start that still asks."""
     if update["kind"] == "environment":
         return environment(update)
-    path = path or home / update["path"]
+    path = path or config_file(update, home)
     text = path.read_text()
     replacement = path.with_suffix(path.suffix + ".next")
     if path.suffix == ".toml":

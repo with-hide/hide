@@ -4048,6 +4048,13 @@ pub struct DeskThreadSend {
     /// (B52). A window that does not say is read by the words.
     #[serde(default)]
     pub way: Option<DeskAnswerWay>,
+    /// The operator answered thread `thread` in its bot's main conversation,
+    /// over its box or in its words, so what comes of it is told there; left
+    /// out, they said it in the thread, which keeps it. A phone
+    /// sends it only to a computer whose hello says `from_conversation`,
+    /// since an older one refuses a field it does not know.
+    #[serde(default)]
+    pub from_conversation: bool,
     /// A new thread's key from its window: a post sent again with it,
     /// before or after a restart, answers the thread the first one made
     /// (B52).

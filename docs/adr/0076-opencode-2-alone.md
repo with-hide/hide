@@ -44,6 +44,7 @@ The parts moved out of the message between the two; the reader asks each databas
 
 So a person who moves to OpenCode 2 finds their older conversations in Hide too.
 A database that holds 1's tables alone is refused as `opencode_db_version_1` and lists no session; one without a column the reads need is refused as `opencode_db_schema_unknown`.
+A node answers both as a record it does not support, on this machine and on a connected device alike.
 
 Support returns over two pull requests, and the row stands outside `ADAPTERS` until the second ([Adding an agent](../agent-hooks/other-agents.md#adding-an-agent)): until then an `opencode` in a pane is a plain terminal program as [ADR 0065](0065-opencode-support-dropped.md) left it, and one a person described in a definition file of their own is what that file says.
 

@@ -3939,10 +3939,25 @@ impl Runtime {
     }
 
     /// Readiness affects held keys only. A slow or unreadable agent keeps
-    /// its successful fork and pane; the node reports actual lost bytes.
+    /// its successful fork and pane; the node reports actual lost bytes. A
+    /// fork whose agent asks the person something lets them go too: they were
+    /// typed for the chat, and the answer goes to the pane as it is typed.
     pub(crate) fn discard_fork_input(&mut self, parent_pane_id: &str) {
         let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
         self.discard_input_request(&origin, "unconfirmed");
+    }
+
+    /// The person answered what the fork's agent asked: what they type next
+    /// waits for its chat again, so none of it joins or loses to the commands
+    /// the fork types there.
+    pub(crate) fn hold_fork_input_again(&mut self, parent_pane_id: &str, pane_id: &str) {
+        let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
+        self.input_requests.open(
+            &format!("fork-answered-{}", unix_milliseconds()),
+            origin.clone(),
+            std::time::Instant::now(),
+        );
+        self.hold_input_request_for(&origin, pane_id);
     }
 
     pub fn ingest_fork_result(

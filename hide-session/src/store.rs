@@ -90,13 +90,19 @@ pub(crate) struct Store {
         path: &Path,
         parsed: &ParsedSession,
     ) -> Option<String>,
+    /// Why a read refuses records of a form Hide does not read: the same read
+    /// gives it until the agent or Hide is another release, so nothing asks
+    /// again (`ReadRefusal::is_unread_form`). Each word is one agent's own.
+    pub(crate) unread_forms: &'static [&'static str],
     /// What says how the session stands now outside the records appended to
     /// its file, read on every poll within its budget and counted in the bytes
-    /// it read; `None` for an agent whose records say it all.
+    /// it read; `None` for an agent whose records say it all. Asked of
+    /// [`Records::Lines`] alone.
     pub(crate) standing: Option<
         fn(path: &Path, file: &File, budget: u64, read_bytes: &mut u64) -> crate::Result<Standing>,
     >,
-    /// The folder a session's subagents keep files of their own in.
+    /// The folder a session's subagents keep files of their own in, read as
+    /// [`Records::Lines`].
     pub(crate) subagents: Option<fn(session: &Path) -> Option<PathBuf>>,
 }
 

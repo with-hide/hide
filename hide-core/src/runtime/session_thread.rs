@@ -4312,6 +4312,8 @@ mod tests {
             (None, Some("turbo"), "invalid_effort"),
             (Some("opus"), Some("high"), "invalid_request"),
             (Some("opus; rm"), None, "invalid_model"),
+            // One a start takes, and a composer reads as a file to name.
+            (Some("opus@1"), None, "invalid_model"),
         ] {
             runtime.switch_session_thread(ThreadSwitchPayload {
                 generation,

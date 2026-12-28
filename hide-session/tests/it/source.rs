@@ -33,7 +33,8 @@ use serde_json::{Value, json};
 
 use crate::adapters::{self, home, request};
 
-/// The agents whose sessions are files of records.
+/// The agents whose sessions are files of records, by hand: no check asks for
+/// one that is left out.
 const FILE_AGENTS: [Agent; 6] = [
     Agent::Claude,
     Agent::Codex,
@@ -568,8 +569,9 @@ fn the_whole_text_parse_and_the_cursor_hold_an_unfinished_record_and_count_a_bro
 }
 
 /// Usage reads its records through the same cut: the broken line is
-/// skipped, the unfinished record is left for the next step, which reads
-/// it once.
+/// skipped, the unfinished record is left for the read after it is finished,
+/// which reads it once. A step may end between two records when its time is
+/// up, so a read here goes on until a step says nothing is left.
 #[test]
 fn usage_holds_an_unfinished_record_and_counts_a_broken_one() {
     use hide_session::usage;
@@ -587,28 +589,34 @@ fn usage_holds_an_unfinished_record_and_counts_a_broken_one() {
             .join("-work-app/session-a.jsonl");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, &bytes).unwrap();
-        let step = usage::read(
-            &hide_session::Accounts::new(home.path()),
-            Agent::Claude,
-            &path,
-            None,
-        )
-        .unwrap();
-        assert_eq!(step.events.len(), 1);
-        assert_eq!(step.checkpoint.offset, unfinished as u64);
-        assert_eq!(step.skipped.values().sum::<u64>(), 1, "{:?}", step.skipped);
+        let accounts = hide_session::Accounts::new(home.path());
+        let read = |mut saved: Option<usage::Checkpoint>| {
+            let (mut events, mut skipped) = (0, 0);
+            // Three records at most, and a step reads one at least.
+            for _ in 0..4 {
+                let step = usage::read(&accounts, Agent::Claude, &path, saved).unwrap();
+                events += step.events.len();
+                skipped += step.skipped.values().sum::<u64>();
+                if !step.has_more {
+                    return (events, skipped, step.checkpoint);
+                }
+                saved = Some(step.checkpoint);
+            }
+            panic!("three records were not read in four steps");
+        };
+        let (events, skipped, checkpoint) = read(None);
+        assert_eq!((events, skipped), (1, 1));
+        assert_eq!(checkpoint.offset, unfinished as u64);
         assert_eq!(unfinished, first.len() + broken.len());
         fs::write(&path, format!("{first}{broken}{second}")).unwrap();
-        let next = usage::read(
-            &hide_session::Accounts::new(home.path()),
-            Agent::Claude,
-            &path,
-            Some(step.checkpoint),
-        )
-        .unwrap();
-        assert_eq!(next.events.len(), 1, "the finished record is read once");
+        let (events, skipped, checkpoint) = read(Some(checkpoint));
         assert_eq!(
-            next.checkpoint.offset,
+            (events, skipped),
+            (1, 0),
+            "the finished record is read once"
+        );
+        assert_eq!(
+            checkpoint.offset,
             (first.len() + broken.len() + second.len()) as u64
         );
     }

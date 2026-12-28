@@ -77,6 +77,7 @@ class Case(unittest.TestCase):
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, PATIENCE)
         self.module.REPORT_WAITS = (0.02, 0.02)
+        self.module.GATEWAY_WAIT = 0.02
         for name, value in {"POLICY": os.path.join(FOLDER, "guardrails.json"), **constants}.items():
             setattr(self.module, name, value)
         made, plugin = [], self.module.Plugin
@@ -393,8 +394,11 @@ class Showing(Case):
                 )
                 self.said(1 + said)
                 self.looked()
-                asked = [call["question"].get("start_again") for call in self.calls("session")]
-                self.assertEqual(asked, [None] + ["hermes gateway restart"] * said)
+                asked = [
+                    (call["question"].get("start_again"), call["question"].get("process_started"))
+                    for call in self.calls("session")
+                ]
+                self.assertEqual(asked, [(None, None)] + [("hermes gateway restart", began)] * said)
                 self.module.present = lambda: False
 
     def test_no_other_process_says_what_a_pane_shows(self):
@@ -682,7 +686,7 @@ class Guarding(Case):
             self.assertTrue(asked(*write), text)
         # Outside every pane only the guards of any session are asked, and one protection anywhere asks for each call.
         self.answer({"prompt": {"pane": None}, "tool": {"pane": None, "deny": "NOT HERE"}})
-        self.prompt(turn="t3")
+        self.prompt(turn="t3", platform="telegram")
         self.assertFalse(asked("terminal", opening))
         self.assertTrue(asked("write_file", {"path": name}))
         self.policy(git_commands=True)
@@ -760,6 +764,52 @@ class Reporting(Case):
         self.fire("subagent_stop", parent_session_id=ONE, child_session_id="child-b", child_status="completed")
         self.last("subagents", lambda question: (question["working"], question["done"]) == (0, 3))
 
+
+    def test_the_first_prompt_waits_for_the_chat_of_a_pane_that_just_opened(self):
+        # A gateway that runs already has the prompt before the chat has loaded the plugin and said what it shows.
+        opening = {"pane": None, "opening": True}
+        self.answer({"prompt": opening, "start": opening})
+        self.module.LOOK_EVERY, given = 0.02, []
+        prompt = threading.Thread(target=lambda: given.append(self.prompt()), daemon=True)
+        with self.assertNoLogs(self.module.log, "INFO"):
+            prompt.start()
+            self.wait("it asks again", lambda: len(self.calls("prompt")) > 2)
+            self.answer({"prompt": {"pane": "w1:p2", "context": "MEMORY"}, "start": {"pane": "w1:p2", "context": "GUIDE"}})
+            prompt.join(PATIENCE)
+        self.assertIn("GUIDE", given[0]["context"])
+        self.assertIn("MEMORY", given[0]["context"])
+        self.assertEqual(self.variables(ONE), ("w1:p2", ONE))
+
+    def test_a_first_prompt_waits_only_as_long_as_a_pane_may_still_open_on_it(self):
+        self.answer({"prompt": {"pane": None}, "start": {"pane": None}})
+        self.assertIsNone(self.prompt())
+        self.assertEqual(len(self.calls("prompt")), 1)
+        self.module.LOOK_EVERY, self.module.OPENING_WAIT = 0.02, 0.1
+        self.answer({"prompt": {"pane": None, "opening": True}, "start": {"pane": None, "opening": True}})
+        # One of no terminal stands in no pane, whatever opens.
+        self.assertIsNone(self.prompt(TWO, platform="telegram"))
+        self.assertEqual(len(self.calls("prompt")), 2)
+        with self.assertLogs(self.module.log, "INFO") as said:
+            self.assertIsNone(self.prompt("local-three"))
+        self.assertEqual(len(said.records), 1)
+
+    def test_a_pane_found_late_in_the_turn_has_its_guidance_and_its_guards_from_the_first_call(self):
+        self.answer({"prompt": {"pane": None}, "start": {"pane": None}, "tool": {"pane": None}})
+        self.prompt()
+        found = {"start": {"pane": "w1:p1", "context": "GUIDE"}, "letters": {"pane": "w1:p1"}}
+        self.answer({**found, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        self.assertEqual(self.tool("terminal", {"command": "open report.html"}), Guarding.BLOCKED)
+        told = self.wait("the turn", lambda: self.calls("turn"))
+        self.assertEqual([call["question"]["turn"] for call in told], ["working"])
+        self.assertIn("GUIDE", self.result())
+        self.assertIsNone(self.result(call="call_2"))
+        # A chat in a terminal outside Hide asks at one call in a while, and at one that opens a result.
+        self.answer({"prompt": {"pane": None}, "tool": {"pane": None}})
+        self.prompt(TWO)
+        for command in ("ls", "ls -l", "open report.html"):
+            self.assertIsNone(self.tool("terminal", {"command": command}, TWO))
+        asked = [call["question"]["args"]["command"] for call in self.calls("tool") if call["question"]["session_id"] == TWO]
+        self.assertEqual(asked, ["ls", "open report.html"])
 
     def test_a_chat_that_told_hide_after_its_prompt_has_the_turn_from_the_next_result(self):
         self.answer({"prompt": {"pane": None}, "start": {"pane": None}, "letters": {"pane": None}})

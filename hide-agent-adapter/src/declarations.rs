@@ -17,7 +17,7 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
 /// its tools from the account's settings.
 const HERMES_NO_READ_ONLY_RUN: CapabilityAbsence = CapabilityAbsence {
     reason: "Hermes answers one question (`chat -Q`) through its background process, with the account's own tools, plugins and memory, and keeps the question as a conversation of the person's; no option gives it no tools and keeps nothing.",
-    evidence: "docs/AI_PROVIDERS.md",
+    evidence: "docs/ai-providers/providers.md#providers",
     would_change: "A Hermes option that answers one question with no tool, no plugin and no conversation kept, proven on every system as the other providers' is.",
 };
 
@@ -398,6 +398,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             key_env: "JOURNEY_FAKE_KEY",
             auto_update: journey::AutoUpdate::Config {
                 path: ".codex/config.toml",
+                windows_path: None,
                 key: "check_for_update_on_startup",
                 value: "false",
             },
@@ -731,6 +732,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             key_env: "JOURNEY_FAKE_KEY",
             auto_update: journey::AutoUpdate::Config {
                 path: ".omp/agent/config.yml",
+                windows_path: None,
                 key: "startup",
                 value: "{\"checkUpdate\":false}",
             },
@@ -982,6 +984,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         fake_home: journey::FakeHome::Exception {
             auto_update: Some(journey::AutoUpdate::Config {
                 path: ".hermes/config.yaml",
+                windows_path: Some("AppData/Local/hermes/config.yaml"),
                 key: "updates",
                 value: "{\"check\":false}",
             }),
