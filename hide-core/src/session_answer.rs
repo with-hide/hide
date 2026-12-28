@@ -81,7 +81,11 @@ impl Answered {
         if lines.is_empty() {
             self.every_unix_ms = self.every_unix_ms.max(Some(at_unix_ms));
         }
-        for line in lines {
+        // A longer line is no question's, so it answers none.
+        for line in lines
+            .into_iter()
+            .filter(|line| line.chars().count() <= QUESTION_LINE_CHARS)
+        {
             let known = self.named.iter().position(|kept| kept.line == line);
             let at_unix_ms = known
                 .and_then(|at| self.named.remove(at))

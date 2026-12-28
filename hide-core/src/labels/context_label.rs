@@ -316,7 +316,7 @@ const RELAY_INSTRUCTION: &str = " The open questions whose IDs start with child-
 /// questions by name (`session_answer`): the others stay open unless the
 /// turn settled them too, which then needs its reason, since Hide folds such
 /// a one rather than closing it.
-const NAMED_ANSWER_INSTRUCTION: &str = " The operator's requests in this turn quote each question they answer ('> [...] question', then the answer) and close only those. Every other <open-missed> ask stays open by itself, so leave it out of resolved. The one exception: this turn, the operator's words included, plainly settled it too; then list it in resolved with a reason naming what settled it, never an empty string.";
+const NAMED_ANSWER_INSTRUCTION: &str = " In this turn the rule that every earlier open ask closes does not hold: the operator's requests quote each question they answer ('> [...] question', then the answer) and close only those. Every other <open-missed> ask stays open by itself: do not list it again in missed, and leave it out of resolved. The one exception: this turn, the operator's words included, plainly settled it too; then list it in resolved, here with a reason naming what settled it, never an empty string.";
 
 /// Tells the turn end `request` that this turn's answers name their questions.
 pub(crate) fn named_answers(request: &mut AiRequest) {
