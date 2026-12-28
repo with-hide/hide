@@ -913,7 +913,7 @@ class Failing(Case):
 
     def test_a_helper_that_is_gone_or_cannot_run_costs_nothing(self):
         aside = HELPER + ".aside"
-        os.rename(HELPER, aside)
+        self.when_free(lambda: os.rename(HELPER, aside))
         try:
             self.goes_on("no helper")
             # A gateway started without it registers nothing, and a later one works again.
@@ -926,8 +926,8 @@ class Failing(Case):
         finally:
             if os.path.exists(HELPER):
                 os.chmod(HELPER, stat.S_IRUSR | stat.S_IWUSR)
-                os.remove(HELPER)
-            os.rename(aside, HELPER)
+                self.when_free(lambda: os.remove(HELPER))
+            self.when_free(lambda: os.rename(aside, HELPER))
         self.answer({"prompt": {"pane": "w1:p1", "context": "LETTER"}})
         self.assertIsNotNone(self.prompt(turn="t9"))
 
