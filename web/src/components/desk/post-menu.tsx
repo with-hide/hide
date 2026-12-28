@@ -113,7 +113,7 @@ export function PostTools({ actions = POST_ACTIONS, starts = false, over = "mess
 }
 
 /** A post's quote over its words (B14): the quoted post's head and line; a press finds that post, or opens its thread. */
-export function QuoteBlock({ quote, onFind }: { quote: Pick<SentQuote, "head" | "line"> & { item?: number }; onFind?: () => void }) {
+export function QuoteBlock({ quote, onFind, className: room }: { quote: Pick<SentQuote, "head" | "line"> & { item?: number }; onFind?: () => void; className?: string }) {
   const { t } = useInterfaceTranslation();
   const body = (
     <>
@@ -121,7 +121,7 @@ export function QuoteBlock({ quote, onFind }: { quote: Pick<SentQuote, "head" | 
       <span className="line-clamp-2 text-caption text-subtle-foreground">{quote.line}</span>
     </>
   );
-  const className = "mb-xs block w-full min-w-0 border-l-2 border-border pl-sm text-left whitespace-normal";
+  const className = cn("mb-xs block w-full min-w-0 border-l-2 border-border pl-sm text-left whitespace-normal", room);
   return onFind ? (
     <Button variant="text" size="inline" className={`${className} h-auto justify-start`} aria-label={t("deskBots.quote.find", { head: quote.head })} onClick={onFind} data-desk-quote={quote.item}>{body}</Button>
   ) : <span className={className} data-desk-quote={quote.item ?? "answer"}>{body}</span>;

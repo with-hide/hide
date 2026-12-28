@@ -25883,6 +25883,10 @@
         "quote": {
           "type": "string",
           "description": "The sentence of the agent's answer that asks it, which the thread's\nquestion line shows and lights in the message it was asked in; none\non one recorded before Hide kept it, whose line shows `text`."
+        },
+        "operator_only": {
+          "type": "boolean",
+          "description": "Whether only a person can settle it (a sign-in, an approval, a\npermission, information to type in), so no surface offers to leave it\nto the agent; absent on one recorded before Hide kept it."
         }
       },
       "required": [
