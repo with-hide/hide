@@ -107,6 +107,9 @@ Failures produce one structured event containing only provider, HTTP status wher
 It opens agent files and agy's conversation index read-only, does not invoke an agent, and does not reuse conversation parsing.
 Candidates are confined to the selected agent's native root, including Claude subagent files and Codex archived sessions; Cursor is unsupported.
 Hermes Agent's database keeps one running total per session and model with no day, so its calls are read from the files Hide itself writes them to as Hermes makes them, `~/.hide/usage/hermes/` (`hide_session::usage::kept`), from the day its plugin is on ([Hermes Agent](../agent-hooks/hermes.md#what-its-model-calls-spent)).
+OpenCode keeps every session in one database, so each session is one candidate, read on from the message after the last one counted: a step of the agent is one call and a compaction one more, each with its tokens, its cost where OpenCode knows a price, and its time (`hide_session::usage::opencode`).
+The request that names an OpenCode session stands in no message, only in the session's running total, and is not counted.
+Its reader is counted from once Hide lists OpenCode ([ADR 0076](../adr/0076-opencode-2-alone.md)).
 Discovery reports its 10,000-candidate cap and unreadable entries.
 One read returns at most 1 MiB of source data, a bounded checkpoint, normalized events and skip counts; a checkpoint never contains a partial JSON line or conversation content.
 JSONL parsing yields after 20 ms and caps the event batch; the read budget includes the prefix and consumed-tail hashes that fence a rewritten checkpoint.
@@ -120,6 +123,7 @@ Claude streaming updates retain their message/request identity, while its subage
 Pi and omp use session/message identities and retain their provider metadata and recorded cost.
 A fork of theirs copies its source's records, ids and times kept, below a session header of its own, so a call made before its file's session began is left to the source, where it was made and counted.
 Such a call is not counted when its source was deleted before Hide read it, or was made on another machine.
+A fork of OpenCode's copies its source's messages in the same way, into the same database, under new ids; a message that stands under an older id in another conversation, written at the same time and saying the same, is a copy and is left to that one, which also tells the copies of OpenCode 1, whose forks have no mark.
 Codex prefers native per-response `TokenUsageRecord` items, excluding inherited records by thread identity, and ignores subsequent duplicate `TokenCount` notifications.
 Older rollouts use the last response's usage, with cumulative counters only as the repeated-notification identity; compaction estimates and context-window-full synthetic totals never count.
 A copied fork prefix without a native boundary is reported as skipped.

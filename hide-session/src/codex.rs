@@ -16,7 +16,7 @@ use crate::label_transcript::LabelTranscriptRequest;
 use crate::links::Links;
 use crate::source::facts;
 use crate::store::{Records, SessionFiles, Store};
-use crate::usage::Counted;
+use crate::usage::{Counted, CountedFiles};
 use crate::{
     Agent, CODEX_FALLBACK_DAYS, DiscoveryBudget, Result, SessionError, SessionIdentity,
     jsonl_files, newest_directories, session_account, session_activity,
@@ -62,7 +62,7 @@ pub(crate) static STORE: Store = Store {
         depth: 4,
         files: SessionFiles::Named(is_jsonl),
     },
-    usage: Some(Counted {
+    usage: Some(Counted::Files(CountedFiles {
         // Codex moves a session it archives out of its sessions folder.
         folders: |accounts, agent| {
             let archived = accounts.places(agent, AccountPath::Usage);
@@ -72,8 +72,8 @@ pub(crate) static STORE: Store = Store {
                 .chain(archived.map(Path::to_path_buf))
                 .collect()
         },
-        ..Counted::RECORDS
-    }),
+        ..CountedFiles::RECORDS
+    })),
     title: |accounts, request, path, _| thread_name(accounts, request, path),
     unread_forms: &[],
     standing: None,

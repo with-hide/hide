@@ -1642,6 +1642,7 @@ class JourneyAgents(unittest.TestCase):
             "hide-session/src/pi.rs": ["omp", "pi"],
             "hide-session/src/thread/pi.rs": ["omp", "pi"],
             "hide-session/src/sqlite.rs": ["antigravity", "hermes"],
+            "hide-session/src/rows.rs": ["hermes"],
             "hide-agent-hooks/src/yaml_list.rs": ["hermes"],
             "hide-agent-hooks/src/hermes_plugin/plugin.py": ["hermes"],
             "hide-host/src/shared_process.rs": ["hermes"],

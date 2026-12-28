@@ -29,10 +29,16 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         HookDialect::Pi | HookDialect::Omp if tool == "powershell" => Syntax::PowerShell,
         HookDialect::ClaudeCode => Syntax::Posix,
         // Codex runs every command in the session's shell, PowerShell on
-        // Windows (codex-rs shell_detect `default_user_shell`); Grok in pwsh or
-        // Windows PowerShell; Cursor and agy are read the same way on
-        // Windows, unconfirmed by a capture (docs/INSTALL.md).
-        HookDialect::Codex | HookDialect::Grok | HookDialect::Cursor | HookDialect::Antigravity
+        // Windows (codex-rs shell_detect `default_user_shell`); Grok and
+        // OpenCode in pwsh or Windows PowerShell (OpenCode 2.6.7 on a Windows
+        // runner, 2026-12-28; it takes another only from its settings or
+        // `SHELL`); Cursor and agy are read the same way on Windows,
+        // unconfirmed by a capture (docs/INSTALL.md).
+        HookDialect::Codex
+        | HookDialect::Grok
+        | HookDialect::OpenCode
+        | HookDialect::Cursor
+        | HookDialect::Antigravity
             if windows =>
         {
             Syntax::PowerShell
@@ -45,7 +51,8 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         | HookDialect::Antigravity
         | HookDialect::Pi
         | HookDialect::Omp
-        | HookDialect::Hermes => Syntax::Posix,
+        | HookDialect::Hermes
+        | HookDialect::OpenCode => Syntax::Posix,
     }
 }
 
@@ -106,6 +113,7 @@ mod tests {
             (Pi, "powershell", Syntax::PowerShell, Syntax::PowerShell),
             (Omp, "bash", Syntax::Posix, Syntax::Posix),
             (Hermes, "terminal", Syntax::Posix, Syntax::Posix),
+            (OpenCode, "shell", Syntax::Posix, Syntax::PowerShell),
         ];
         for (dialect, tool, elsewhere, windows) in table {
             assert_eq!(

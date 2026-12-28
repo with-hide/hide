@@ -1093,6 +1093,145 @@ pub const ADAPTERS: &[AgentAdapter] = &[
     },
 ];
 
+/// What Hide does not do with OpenCode yet: it starts none and has nothing of
+/// its own in it.
+const OPENCODE_READ_ONLY: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hide reads OpenCode's conversations, and starts none and installs nothing in it yet.",
+    evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
+    would_change: "OpenCode's plugin, start and scenes are built and proven on the real agent.",
+};
+
+/// "OpenCode 1 now offers the upgrade to OpenCode 2.0"; its option is in
+/// `opencode upgrade --help` (1.19.6): "upgrade to OpenCode 2 and remove
+/// OpenCode 1".
+const OPENCODE_MAJOR: &str = "https://github.com/anomalyco/opencode/releases/tag/v1.19.6";
+/// The page names no update beside `opencode upgrade`'s own help, so each way
+/// of installing is run again.
+const OPENCODE_INSTALL: &str = "https://opencode.ai/v2/docs/";
+const OPENCODE_UPDATES: &[UpdateRoute] = &[
+    // The package of OpenCode 1 alone.
+    UpdateRoute {
+        method: InstallMethod::Npm("opencode-ai"),
+        systems: Systems::Every,
+        command: "opencode upgrade --major",
+        source: OPENCODE_MAJOR,
+    },
+    UpdateRoute {
+        method: InstallMethod::Bun("opencode-ai"),
+        systems: Systems::Every,
+        command: "opencode upgrade --major",
+        source: OPENCODE_MAJOR,
+    },
+    UpdateRoute {
+        method: InstallMethod::Npm("@opencode/cli"),
+        systems: Systems::Every,
+        command: "npm install -g @opencode/cli",
+        source: OPENCODE_INSTALL,
+    },
+    UpdateRoute {
+        method: InstallMethod::Bun("@opencode/cli"),
+        systems: Systems::Every,
+        command: "bun install -g @opencode/cli",
+        source: OPENCODE_INSTALL,
+    },
+    // Both versions' installers put the program here, and the one that installs
+    // 2 is the update of either.
+    UpdateRoute {
+        method: InstallMethod::Installer(&[".opencode/bin/opencode"]),
+        systems: Systems::MacOsAndLinux,
+        command: "curl -fsSL https://opencode.ai/v2/install | bash",
+        source: OPENCODE_INSTALL,
+    },
+    UpdateRoute {
+        method: InstallMethod::Homebrew("opencode-v2"),
+        systems: Systems::MacOsAndLinux,
+        command: "brew upgrade anomalyco/tap/opencode-v2",
+        source: "https://opencode.ai/v2/docs/ https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
+    },
+    // Homebrew's own formula, which installs 2 since 2.5.1.
+    UpdateRoute {
+        method: InstallMethod::Homebrew("opencode"),
+        systems: Systems::MacOsAndLinux,
+        command: "brew upgrade opencode",
+        source: "https://formulae.brew.sh/formula/opencode https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
+    },
+];
+
+/// OpenCode 2, whose conversations Hide reads and which it does not start yet.
+/// The row stays out of `ADAPTERS`, so no listing, picker or setting names it
+/// and its definition file is not among the built-in ones until Hide can start
+/// it; the change that gives it its start moves it there, in the place its
+/// `AgentId` has.
+pub(super) const OPENCODE: AgentAdapter = {
+    const NO_LIMITS: Support<LimitSource> = absent(
+        AbsenceKind::NoSuchData,
+        "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+        "The agent exposes its own subscription limits.",
+    );
+    AgentAdapter {
+        key: AgentId::OpenCode,
+        fake_home: journey::FakeHome::Exception {
+            auto_update: None,
+            reason: "The agent journey does not run OpenCode yet.",
+        },
+        id: defs::OPENCODE.id,
+        definition: &defs::OPENCODE,
+        label: defs::OPENCODE.name,
+        picker_label: "OpenCode",
+        sidebar_label: Some("OpenCode"),
+        aliases: defs::OPENCODE.aliases,
+        executables: defs::OPENCODE.executables,
+        minimum: Some(MinimumVersion {
+            version: "2.1.0",
+            evidence: "docs/adr/0076-opencode-2-alone.md",
+        }),
+        skill_location: SkillLocation::Shared,
+        skill_also_reads: &[],
+        hook: HookInstall::None,
+        guidance: Support::Unsupported(OPENCODE_READ_ONLY),
+        engine_kind: "opencode",
+        ai: Support::Unsupported(OPENCODE_READ_ONLY),
+        default_on: false,
+        prompt_hook: None,
+        guard: None,
+        subagent_counts: None,
+        memory: Support::Unsupported(OPENCODE_READ_ONLY),
+        bell: None,
+        scenes: no_scenes(OPENCODE_READ_ONLY),
+        turn_end_letters: None,
+        tool_letters: None,
+        session: Some(SessionFormat::OpenCode),
+        conversation: Some(SessionFormat::OpenCode),
+        titles: Support::Supported(SessionFormat::OpenCode),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::OpenCode,
+            absent: &[],
+        }),
+        composer: Support::Unsupported(OPENCODE_READ_ONLY),
+        input: TYPED_ONLY,
+        start: None,
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: NO_LIMITS,
+                weekly: NO_LIMITS,
+                scoped: NO_LIMITS,
+                monthly: NO_LIMITS,
+            },
+            tokens: Support::Supported(TokenSource::OpenCodeMessages),
+            cost: Support::Supported(CostBasis::Recorded),
+            models: Support::Supported(ModelFrom::UsageRecord),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://opencode.ai/v2/docs/skills/",
+        install_url: "https://opencode.ai/v2/docs/",
+        updates: OPENCODE_UPDATES,
+        logo_id: "opencode",
+    }
+};
+
 /// Historical descriptor retained for stored Cursor conversations and retirement only.
 /// Active support and installation always iterate `ADAPTERS`.
 pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {

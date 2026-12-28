@@ -33801,9 +33801,10 @@
         "omp",
         "cursor",
         "antigravity",
-        "hermes"
+        "hermes",
+        "opencode"
       ],
-      "description": "The local agent session formats Hide reads, each a file per session but\nHermes's, one database of every session."
+      "description": "The local agent session formats Hide reads, each a file per session but\nHermes's and OpenCode's, one database of every session."
     },
     "SessionGroup": {
       "type": "string",

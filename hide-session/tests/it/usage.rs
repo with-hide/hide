@@ -13,7 +13,7 @@ pub(crate) const CLAUDE: &str = concat!(
 #[test]
 fn declared_usage_sources_have_native_accounting_contracts() {
     use hide_agent_adapter::usage::{Support, TokenSource};
-    for agent in Agent::supported() {
+    for agent in Agent::ALL {
         let row = agent.adapter();
         let Support::Supported(source) = row.usage.tokens else {
             continue;
@@ -38,6 +38,7 @@ fn declared_usage_sources_have_native_accounting_contracts() {
             TokenSource::PiSession | TokenSource::OmpSession => pi_or_omp_usage(agent),
             TokenSource::AntigravityTranscript => antigravity_usage(),
             TokenSource::HermesHook => hermes_calls_are_read_as_its_hook_told_them(),
+            TokenSource::OpenCodeMessages => crate::opencode::usage_of_every_step(),
         }
     }
 }

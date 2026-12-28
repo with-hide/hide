@@ -2489,12 +2489,14 @@ mod tests {
     fn a_database_of_an_unknown_form_is_an_unsupported_record() {
         for (reason, code) in [
             ("hermes_db_schema_unknown", ErrorCode::Unsupported),
-            ("hermes_db_unreadable", ErrorCode::Io),
+            ("opencode_db_schema_unknown", ErrorCode::Unsupported),
+            ("opencode_db_version_1", ErrorCode::Unsupported),
+            ("opencode_db_unreadable", ErrorCode::Io),
         ] {
             let error = session_refusal(hide_session::ReadRefusal::from(reason));
             assert_eq!((error.code, error.message.as_str()), (code, reason));
         }
-        let writing = hide_session::ReadRefusal::InMotion("hermes_db_busy");
+        let writing = hide_session::ReadRefusal::InMotion("opencode_db_busy");
         assert_eq!(session_refusal(writing).code, ErrorCode::Busy);
     }
 

@@ -138,7 +138,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
     // A graph has no offset to start from, so its turn is found from the
     // start, by the session's id.
     let reads_on = match crate::store::of(turn.agent).records {
-        Records::Lines | Records::Rows => true,
+        Records::Lines | Records::Rows(_) => true,
         Records::Graph => false,
     };
     let (kind, value) = match turn.path.as_deref() {
@@ -402,7 +402,7 @@ pub fn read(
         .map(ConversationCursor::restore)
         .unwrap_or_default();
     let read = match crate::store::of(request.agent).records {
-        Records::Lines | Records::Rows => cursor.read(request.agent, &path),
+        Records::Lines | Records::Rows(_) => cursor.read(request.agent, &path),
         Records::Graph => cursor.read_confirmed(
             accounts.home(),
             request.agent,
@@ -493,6 +493,9 @@ pub fn read(
         // and never reach the message that ends it.
         for (offset, mark) in &parsed.turn_marks {
             turns.fold(*offset, mark);
+        }
+        if let Some((offset, mark)) = &parsed.open_mark {
+            turns.fold_open(*offset, mark);
         }
         turns.set_plan_hold(parsed.plan_hold.clone());
         turns

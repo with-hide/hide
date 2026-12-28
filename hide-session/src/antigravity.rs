@@ -21,7 +21,7 @@ use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
 use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
-use crate::usage::{Calls, Counted, Refusal};
+use crate::usage::{Calls, Counted, CountedFiles, Refusal};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
     SkipReason,
@@ -71,7 +71,7 @@ pub(crate) static STORE: Store = Store {
         depth: 0,
         files: SessionFiles::InEach(listed),
     },
-    usage: Some(Counted {
+    usage: Some(Counted::Files(CountedFiles {
         folders: crate::session_roots,
         files: SessionFiles::InEach(listed),
         begin: |accounts, agent, path, context| {
@@ -84,7 +84,7 @@ pub(crate) static STORE: Store = Store {
             context.of_session(id, cwd.and_then(|cwd| cwd.to_str().map(str::to_owned)));
             Ok(Calls::in_records(agent))
         },
-    }),
+    })),
     // agy keeps a conversation's title in its index, not its transcript.
     title: |_, _, path, _| title(path),
     unread_forms: &[],

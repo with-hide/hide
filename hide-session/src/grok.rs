@@ -23,7 +23,7 @@ use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
 use crate::store::{Records, SessionFiles, Standing, Store};
 use crate::turns::{TurnMark, UserTurnContent};
-use crate::usage::Counted;
+use crate::usage::{Counted, CountedFiles};
 use crate::{
     Agent, ConversationEvent, EventKind, LineResult, SkipReason, session_account, session_activity,
 };
@@ -90,11 +90,11 @@ pub(crate) static STORE: Store = Store {
         depth: 2,
         files: SessionFiles::Named(is_conversation),
     },
-    usage: Some(Counted {
+    usage: Some(Counted::Files(CountedFiles {
         folders: crate::session_roots,
         files: SessionFiles::Named(is_conversation),
         begin: |accounts, _, path, _| crate::usage::grok::begin(accounts, path),
-    }),
+    })),
     title: |_, _, _, parsed| parsed.title.clone(),
     unread_forms: &[],
     standing: Some(standing),

@@ -1,0 +1,50 @@
+# OpenCode 2, whose conversations Hide reads and nothing more yet: its row
+# stands outside `ADAPTERS` (`src/declarations.rs`), so no pane is known by this
+# file, and one of an operator's own named `opencode` is read as before.
+schema = 1
+id = "opencode"
+name = "OpenCode"
+# The package puts both names down for one program.
+executables = ["opencode", "opencode2"]
+packages = ["@opencode/cli"]
+home = "~/.config/opencode"
+hooks = "none"
+
+# How Hide reads its conversations and what they prove
+# (docs/adr/0018-agent-definition-files.md), measured on OpenCode 2.1.0 and
+# 2.6.7 (2026-12-28): one SQLite database, `opencode.db`, of every session.
+[session]
+jsonl = false
+turns = true
+tool_failures = true
+native_proof = true
+proof_reference = "id"
+reports_path = false
+# A subagent and a command left running end in a message OpenCode writes itself.
+background_ends = true
+
+# Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
+# accounts), the same under the home on every system (2.6.7): OpenCode moves
+# only with its three XDG folders together.
+[account]
+by = "folder"
+
+[account.vars]
+XDG_CONFIG_HOME = { default = "~/.config", profile = "{account}/config" }
+XDG_DATA_HOME = { default = "~/.local/share", profile = "{account}/data" }
+XDG_STATE_HOME = { default = "~/.local/state", profile = "{account}/state" }
+
+[account.paths]
+hooks = false
+hook_trust = false
+plugins = "{XDG_CONFIG_HOME}/opencode/plugins"
+skills = "shared"
+folder_trust = false
+sessions = "{XDG_DATA_HOME}/opencode/opencode.db"
+login = false
+state = "{XDG_CONFIG_HOME}/opencode"
+usage = false
+mcp = false
+
+[account.forbid]
+vars = ["OPENCODE_CONFIG_DIR", "OPENCODE_DB"]
