@@ -47,11 +47,17 @@ import time
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
-from agent_journey import account, fake_lane, hermes_words  # noqa: E402
+from agent_journey import account, fake_lane, hermes_words, opencode_words  # noqa: E402
 from agent_journey.clis import AGY_SYSTEMS, HERMES_SCRIPTS, TABLE, matches, table as pins  # noqa: E402
 from agent_live_check.system import home_env  # noqa: E402
 
 WINDOWS = os.name == "nt"
+# What the script Hide puts inside an agent leans on, asked of the installed program: each answers with what moved.
+WORDS = {
+    "hermes": lambda prefix, _program, env: hermes_words.check(
+        prefix / "hermes" / ("AppData/Local/hermes" if WINDOWS else ".hermes"), env),
+    "opencode": lambda _prefix, program, env: opencode_words.check(program, env),
+}
 # Where each pinned release comes from: the vendor's installer, or its release files.
 GROK_INSTALLER = "https://x.ai/cli/install.sh"
 OMP_RELEASES = "https://github.com/can1357/oh-my-pi/releases/download"
@@ -437,9 +443,8 @@ def main(argv=None):
         notes.append(f"{kind} {version}")
         if not matches(rows[kind]["version"], version):
             mismatches.append(f"{kind} answered {version!r}, {TABLE.name} pins {rows[kind]['version']}")
-        if rows[kind]["installer"] == "hermes":
-            folder = prefix / "hermes" / ("AppData/Local/hermes" if WINDOWS else ".hermes")
-            mismatches.extend(f"{kind} {version}: {line}" for line in hermes_words.check(folder, env))
+        if kind in WORDS:
+            mismatches.extend(f"{kind} {version}: {line}" for line in WORDS[kind](prefix, program, env))
         flags = access.get(kind, [])
         if kind in FULL_ACCESS_PROOF:
             lacking = unproved(kind, program)

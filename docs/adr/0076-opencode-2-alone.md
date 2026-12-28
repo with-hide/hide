@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-28
-- Code: `hide-session/src/opencode.rs`, `hide-session/src/rows.rs`, `hide-session/src/thread/opencode.rs`, `hide-session/src/usage/opencode.rs`, `hide-agent-adapter/agents/opencode.toml`, `hide-agent-adapter/src/declarations.rs`
+- Code: `hide-session/src/opencode.rs`, `hide-session/src/rows.rs`, `hide-session/src/thread/opencode.rs`, `hide-session/src/usage/opencode.rs`, `hide-agent-hooks/src/opencode_plugin.rs`, `hide-agent-adapter/agents/opencode.toml`, `hide-agent-adapter/src/declarations.rs`
 
 ## Context
 

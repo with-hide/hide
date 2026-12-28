@@ -1093,12 +1093,11 @@ pub const ADAPTERS: &[AgentAdapter] = &[
     },
 ];
 
-/// What Hide does not do with OpenCode yet: it starts none and has nothing of
-/// its own in it.
-const OPENCODE_READ_ONLY: CapabilityAbsence = CapabilityAbsence {
-    reason: "Hide reads OpenCode's conversations, and starts none and installs nothing in it yet.",
+/// What Hide does not do with OpenCode yet: it starts none.
+const OPENCODE_NOT_STARTED: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hide reads OpenCode's conversations and starts none yet.",
     evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
-    would_change: "OpenCode's plugin, start and scenes are built and proven on the real agent.",
+    would_change: "OpenCode's start and scenes are built and proven on the real agent.",
 };
 
 /// "OpenCode 1 now offers the upgrade to OpenCode 2.0"; its option is in
@@ -1187,19 +1186,22 @@ pub(super) const OPENCODE: AgentAdapter = {
         }),
         skill_location: SkillLocation::Shared,
         skill_also_reads: &[],
-        hook: HookInstall::None,
-        guidance: Support::Unsupported(OPENCODE_READ_ONLY),
+        hook: HookInstall::Plugin(PluginDialect::OpenCode),
+        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
         engine_kind: "opencode",
-        ai: Support::Unsupported(OPENCODE_READ_ONLY),
+        ai: Support::Unsupported(OPENCODE_NOT_STARTED),
         default_on: false,
-        prompt_hook: None,
-        guard: None,
-        subagent_counts: None,
-        memory: Support::Unsupported(OPENCODE_READ_ONLY),
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::OpenCode,
+            context: true,
+        }),
+        guard: Some(HookDialect::OpenCode),
+        subagent_counts: Some(HookDialect::OpenCode),
+        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
         bell: None,
-        scenes: no_scenes(OPENCODE_READ_ONLY),
+        scenes: no_scenes(OPENCODE_NOT_STARTED),
         turn_end_letters: None,
-        tool_letters: None,
+        tool_letters: Some(HookDialect::OpenCode),
         session: Some(SessionFormat::OpenCode),
         conversation: Some(SessionFormat::OpenCode),
         titles: Support::Supported(SessionFormat::OpenCode),
@@ -1207,7 +1209,7 @@ pub(super) const OPENCODE: AgentAdapter = {
             format: SessionFormat::OpenCode,
             absent: &[],
         }),
-        composer: Support::Unsupported(OPENCODE_READ_ONLY),
+        composer: Support::Unsupported(OPENCODE_NOT_STARTED),
         input: TYPED_ONLY,
         start: None,
         usage: UsageDeclaration {

@@ -60,10 +60,9 @@ impl AgentId {
 /// The input and output protocol of an agent's own hook: how its payload
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
-/// own folder (Pi's and omp's extension and Hermes's plugin), which calls the
-/// same helper, and Grok's own hook file. Cursor's dialect remains for legacy
-/// cleanup, and OpenCode's names the shell its session records were run in: Hide
-/// installs nothing in it yet.
+/// own folder (Pi's and omp's extension, Hermes's and OpenCode's plugins), which
+/// calls the same helper, and Grok's own hook file. Cursor's dialect remains for
+/// legacy cleanup.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
     ClaudeCode,
@@ -134,6 +133,8 @@ pub enum PluginDialect {
     Omp,
     /// Hermes's plugin: a folder of Hide's own.
     Hermes,
+    /// OpenCode's plugin: a folder of Hide's own with two halves.
+    OpenCode,
 }
 
 impl PluginDialect {
@@ -141,7 +142,7 @@ impl PluginDialect {
     pub const fn noun(self) -> &'static str {
         match self {
             Self::Pi | Self::Omp => "extension",
-            Self::Hermes => "plugin",
+            Self::Hermes | Self::OpenCode => "plugin",
         }
     }
 }
