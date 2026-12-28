@@ -4236,6 +4236,16 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
             .find(|event| event.kind == LabelEventKind::Human)
             .unwrap();
         let original = work_turn(&transcript.events, first.offset).unwrap();
+        let said: Vec<_> = transcript
+            .events
+            .iter()
+            .skip_while(|event| event.offset <= first.offset)
+            .take_while(|event| event.kind != LabelEventKind::Human)
+            .filter(|event| event.kind == LabelEventKind::Assistant)
+            .map(|event| event.text.trim_end_matches('\n'))
+            .collect();
+        assert!(!said.is_empty(), "{agent:?}");
+        assert_eq!(original.said().collect::<Vec<_>>(), said, "{agent:?}");
         let request = WorkTurnRequest {
             agent,
             session_id: request(agent).reference_value,
