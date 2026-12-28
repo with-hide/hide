@@ -37,7 +37,7 @@ A definition's `[account]` table says how its accounts are told apart and where 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
 An operator's file for a new agent may carry its own `[account]`; a `based_on` copy keeps the copied agent's, whose folder its `home` may move ([A copy's own account](#a-copys-own-account)), and a file that replaces a built-in agent's screen rules cannot set one.
 
-The seven agents' accounts (Cursor is retired and keeps none):
+The seven agents' accounts, and OpenCode's, which Hide reads and does not offer yet (Cursor is retired and keeps none):
 
 | Agent | by | Variables, default to profile | Forbidden |
 | --- | --- | --- | --- |
@@ -47,6 +47,7 @@ The seven agents' accounts (Cursor is retired and keeps none):
 | omp | name | `OMP_PROFILE`: unset to the name; its places move from `~/.omp/agent` to `~/.omp/profiles/<name>/agent` | `PI_CODING_AGENT_DIR`, `PI_PROFILE`, `PI_CONFIG_DIR` |
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
 | Hermes | folder | `HERMES_HOME`: `~/.hermes` (`~/AppData/Local/hermes` on Windows) to `{account}`; best a folder below its own `profiles/`, since any other holds a copy of Hermes's packages | none |
+| OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` together: `~/.config`, `~/.local/share` and `~/.local/state` on every system to `config`, `data` and `state` in `{account}` | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
 | agy | none | none: only a different `HOME` moves its folders | none |
 
 An optional `[account.login]` names the account path (`at = "login"` or `"usage"`) and `any`, 1 to 16 JSON pointers to nonblank credential strings.

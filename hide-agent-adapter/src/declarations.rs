@@ -1098,33 +1098,38 @@ const OPENCODE_READ_ONLY: CapabilityAbsence = CapabilityAbsence {
     would_change: "OpenCode's plugin, start and scenes are built and proven on the real agent.",
 };
 
-const OPENCODE_UPGRADE: &str = "https://opencode.ai/v2/docs/";
+/// "OpenCode 1 now offers the upgrade to OpenCode 2.0"; its option is in
+/// `opencode upgrade --help` (1.19.6): "upgrade to OpenCode 2 and remove
+/// OpenCode 1".
+const OPENCODE_MAJOR: &str = "https://github.com/anomalyco/opencode/releases/tag/v1.19.6";
+/// The page names no update beside `opencode upgrade`'s own help, so each way
+/// of installing is run again.
+const OPENCODE_INSTALL: &str = "https://opencode.ai/v2/docs/";
 const OPENCODE_UPDATES: &[UpdateRoute] = &[
-    // The package of OpenCode 1 alone. "upgrade to OpenCode 2 and remove
-    // OpenCode 1" (`opencode upgrade --help`, 1.19.6).
+    // The package of OpenCode 1 alone.
     UpdateRoute {
         method: InstallMethod::Npm("opencode-ai"),
         systems: Systems::Every,
         command: "opencode upgrade --major",
-        source: OPENCODE_UPGRADE,
+        source: OPENCODE_MAJOR,
     },
     UpdateRoute {
         method: InstallMethod::Bun("opencode-ai"),
         systems: Systems::Every,
         command: "opencode upgrade --major",
-        source: OPENCODE_UPGRADE,
+        source: OPENCODE_MAJOR,
     },
     UpdateRoute {
         method: InstallMethod::Npm("@opencode/cli"),
         systems: Systems::Every,
-        command: "opencode upgrade",
-        source: OPENCODE_UPGRADE,
+        command: "npm install -g @opencode/cli",
+        source: OPENCODE_INSTALL,
     },
     UpdateRoute {
         method: InstallMethod::Bun("@opencode/cli"),
         systems: Systems::Every,
-        command: "opencode upgrade",
-        source: OPENCODE_UPGRADE,
+        command: "bun install -g @opencode/cli",
+        source: OPENCODE_INSTALL,
     },
     // Both versions' installers put the program here, and the one that installs
     // 2 is the update of either.
@@ -1132,13 +1137,20 @@ const OPENCODE_UPDATES: &[UpdateRoute] = &[
         method: InstallMethod::Installer(&[".opencode/bin/opencode"]),
         systems: Systems::MacOsAndLinux,
         command: "curl -fsSL https://opencode.ai/v2/install | bash",
-        source: "https://opencode.ai/v2/install",
+        source: OPENCODE_INSTALL,
     },
+    UpdateRoute {
+        method: InstallMethod::Homebrew("opencode-v2"),
+        systems: Systems::MacOsAndLinux,
+        command: "brew upgrade anomalyco/tap/opencode-v2",
+        source: "https://opencode.ai/v2/docs/ https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
+    },
+    // Homebrew's own formula, which installs 2 since 2.5.1.
     UpdateRoute {
         method: InstallMethod::Homebrew("opencode"),
         systems: Systems::MacOsAndLinux,
         command: "brew upgrade opencode",
-        source: "https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
+        source: "https://formulae.brew.sh/formula/opencode https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
     },
 ];
 

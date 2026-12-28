@@ -92,6 +92,8 @@ The program asked is the one the operator's login shell runs ([Installed means t
 | Antigravity | 1.4.2 | Windows: agy 1.4.2 starts a hook through `cmd /c` with Go's argument escaping, which broke the earlier guard, and Hide's encoded PowerShell guard was proven on it ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)); the journey passes on 1.4.2 on macOS, Linux and Windows (run 39152230964); the block and skill folder were first measured live on 1.4.0 on macOS |
 | Hermes | 0.23.4 | The first release with the hooks Hide's plugin reads its state from (`on_session_prompt`, `on_session_prompt_settled`): 0.23.1 to 0.23.3 lack them, and 0.23.0 also the ones that name a pane's conversation. The start, resume, fork, first-run questions and scenes ran on 0.23.4 on macOS, Linux and Windows (run 52190225593, 2026-12-28) |
 
+OpenCode's is 2.1.0, declared on its row, which waits outside the supported agents: OpenCode 1 is too old for Hide, though most of its downloads are still of it, and [ADR 0076](../adr/0076-opencode-2-alone.md) says why, with the numbers, and what a person on it sees.
+
 A minimum moves only with new proof: a feature that needs a newer CLI raises it in the same change, with the fixture or measurement that shows the older one fails, and a lower one needs the integration proven on that version.
 
 ## Updating an agent that is too old
@@ -153,7 +155,7 @@ Earlier builds supported sixteen more agents: Cursor, GitHub Copilot CLI, Amp, F
 Gemini CLI left later than the others, when the support list became the agents Herdr shipped an integration for; its retirement takes Hide's `hide-guidance` group out of `~/.gemini/settings.json` and leaves the operator's hooks, settings, sign-in and sessions there as they are.
 OpenCode left in 1.3.0 (operator decision, 2026-12-01; [adr/0065](../adr/0065-opencode-support-dropped.md)): its retirement takes Hide's own plugin files out of `~/.config/opencode/plugins/` (`hide.js`, and `server.js` and `tui.js` in `hide-opencode/`, which goes once empty) and out of the same folder of each profile account the record names (`<account>/config/opencode/plugins/`), and leaves OpenCode's configuration, sign-in, sessions and the operator's own plugins as they are.
 The MCP servers Hide's store wrote into OpenCode's `opencode.json` stay there as the operator's, and the store's record lets go of them once ([MCP servers](folder-trust-and-mcp.md#mcp-servers)).
-An `opencode` started in a pane is a plain terminal program, with no status, conversation, letters or Memory.
+An `opencode` started in a pane is a plain terminal program, with no status, conversation, letters or Memory, until Hide supports OpenCode 2 again ([adr/0076](../adr/0076-opencode-2-alone.md)).
 The kit takes out what it put on a machine for them, once, by ownership (`hide-kit/src/retired_agents.rs`): only a piece the record names is looked at, and then only what carries Hide's own marker, the skill stub's marker line, the hook entry's `hide-guidance` source and a plugin file's marker line over an unedited body; one edited plugin file keeps all three.
 A file the operator wrote or edited stays, and a file that does not parse is left as it is and reported on the machine's retirement line; its record entry stays too, so the next pass tries again.
 Each piece leaves the record once it is out and an agent with nothing left in the record is not looked at again, so a second pass asks and rescans nothing.
