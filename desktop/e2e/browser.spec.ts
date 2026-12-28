@@ -32,6 +32,8 @@ let run: Isolated;
 let app: ElectronApplication | null = null;
 let server: http.Server;
 let origin: string;
+/** The headers of the last request the fixture's server answered, by its path. */
+const received = new Map<string, http.IncomingHttpHeaders>();
 let cliSequence = 0;
 let nativeModifiers = new Set<string>();
 
@@ -44,6 +46,8 @@ const PAGES: Record<string, string> = {
   "/signin.html": '<!doctype html><meta charset="utf-8"><title>Sign in</title><body style="background:aliceblue"><h1>Sign in</h1>',
   // A sign-in popup reports to the page that opened it and closes itself.
   "/popup.html": '<!doctype html><meta charset="utf-8"><title>Popup</title><script>window.opener.postMessage("signed-in", "*"); window.close();</script>',
+  // A sign-in popup that tells its opener the user agent its own script reads.
+  "/identity.html": '<!doctype html><meta charset="utf-8"><title>Identity</title><script>window.opener.postMessage(navigator.userAgent, "*"); window.close();</script>',
   "/stay.html": '<!doctype html><meta charset="utf-8"><title>Stay</title><h1>Stay</h1>',
   // A title long enough that a tab's hint wraps over several lines.
   "/long.html": '<!doctype html><meta charset="utf-8"><title>Quarterly report draft with every section, appendix and reviewer note the team asked for</title><body style="background:lavender"><h1>Long</h1>',
@@ -58,6 +62,7 @@ const APP_REDIRECT = "/to-app";
 
 test.beforeAll(async () => {
   server = http.createServer((request, response) => {
+    received.set(request.url ?? "", request.headers);
     if (request.url === APP_REDIRECT) {
       response.writeHead(302, { location: "hide-e2e-app://redirected" });
       response.end();
@@ -76,6 +81,7 @@ test.afterAll(async () => {
 });
 
 test.beforeEach(async () => {
+  received.clear();
   stack = await startStack(test.info().title.split(":")[0]!, { agents: false });
   fixture = stack.fixture;
   run = stack.run;
@@ -867,6 +873,29 @@ test("browser: a sign-in popup keeps its opener, belongs to its page, and a link
   await expect.poll(() => events("browser.app_link_refused", "hidden").length).toBe(1);
   expect(await windows()).toBe(1);
   expect((await probe()).asked).toHaveLength(3);
+});
+
+test("browser: a page and its sign-in popup say Hide's user agent without the Electron token, and the shell says it whole", { tag: "@platform" }, async () => {
+  ({ app } = await launchShell(run.env));
+  const page = await shellPage(app);
+  await fitWindow(app, WINDOW);
+  await enterWorkspaceWithLane(page, "fixture");
+  // Hide's own page says Electron's whole user agent; a web page says the same words less `Electron/<version>`.
+  const own = await page.evaluate(() => navigator.userAgent);
+  expect(own).toMatch(/ Electron\/\S+ /);
+  const said = own.replace(/ Electron\/\S+(?= )/, "");
+  expect(said).toMatch(/ Chrome\/[\d.]+ Safari\/537\.36$/);
+  const signin = `${origin}/signin.html`;
+  expect(await openFromCli(signin, ["--wait"])).toMatchObject({ status: 0, ok: true });
+  await viewOf(signin);
+  // The contents' empty first document reads the process's user agent; the page is the document the address commits.
+  await expect.poll(() => inPage<string>(signin, "location.href")).toBe(signin);
+  expect({ script: await inPage<string>(signin, "navigator.userAgent"), request: received.get("/signin.html")?.["user-agent"] }).toEqual({ script: said, request: said });
+
+  // A sign-in popup is a window of its own, with contents Chromium made for it, and says the same.
+  await inPage(signin, `window.addEventListener("message", (event) => { window.identity = event.data; }); void window.open(${JSON.stringify(`${origin}/identity.html`)}, "signin", "width=420,height=520")`);
+  await expect.poll(() => inPage<string | undefined>(signin, "window.identity"), { timeout: 20_000 }).toBeDefined(); // wait-ok: the popup opens, loads and posts its user agent to its opener
+  expect({ script: await inPage<string>(signin, "window.identity"), request: received.get("/identity.html")?.["user-agent"] }).toEqual({ script: said, request: said });
 });
 
 test("browser: Open in default browser hands a web page's address to the system once, and a file page offers none", async () => {

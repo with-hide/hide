@@ -93,6 +93,8 @@ export type RemoteScreensDeps = {
   /** The language this window is in, which a screen's page says its words in while its own machine chose none. */
   language: () => InterfaceLanguage;
   log: HostLog;
+  /** Electron's whole user agent, which a screen's page says as this window's shell does, while web pages leave its `Electron/` token out (`pageIdentity.ts`). */
+  ownAgent: string;
   /** The clock an ask's wait is read on; `Date.now` unless a test sets it. */
   now?: () => number;
   /** The system whose window frame a screen sits in; `process.platform` unless a test sets it. */
@@ -624,6 +626,7 @@ export class RemoteScreens {
     const pageSession = session.fromPartition(partition);
     if (this.sessions.has(partition)) return pageSession;
     this.sessions.add(partition);
+    pageSession.setUserAgent(this.deps.ownAgent);
     pageSession.protocol.handle(REMOTE_SCHEME, (request) => this.fetchPage(request.url, device, key));
     // Another machine's screen is Hide's own page too, so it may dictate: its sound goes to this computer's daemon,
     // which transcribes it here (`hided/src/voice.rs`). Nothing else is granted, and nothing to any other page.
