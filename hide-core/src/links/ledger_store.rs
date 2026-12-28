@@ -1306,7 +1306,7 @@ impl LinkStore {
                 end,
                 line,
                 work_author,
-                asks_answered,
+                answers,
                 turn_witness,
                 judgment,
             } => {
@@ -1346,6 +1346,22 @@ impl LinkStore {
                     );
                     return Ok(());
                 }
+                // The answers since the turn recorded last; a conversation
+                // written anew counts its offsets from its start again.
+                let recorded: Option<u64> = tx
+                    .query_row(
+                        "SELECT offset FROM ledger_turns WHERE device=?1 AND agent=?2 AND id=?3 \
+                        ORDER BY end_at DESC,rowid DESC LIMIT 1",
+                        params![session.device_id, session.agent, session.session_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(failed)?
+                    .filter(|recorded| recorded < offset);
+                let answers: Vec<_> = answers
+                    .iter()
+                    .filter(|answer| recorded.is_none_or(|recorded| recorded < answer.offset))
+                    .collect();
                 // A turn with no request of its own starts at the input that
                 // woke it (D-03).
                 let start_at = start.unwrap_or(*started_at_unix_ms).min(*at_unix_ms);
@@ -1378,30 +1394,45 @@ impl LinkStore {
                     ],
                 )
                 .map_err(failed)?;
-                // A reply answers what was asked before it (B12): an ask the
-                // agent still waits on is listed again by this turn. A
-                // parent's letter cannot take the operator's own step, nor
-                // answer a question the operator opened again, so only the
-                // operator's answer settles one of those.
-                let operator_answered = *asks_answered == Some(AsksAnswered::Operator);
-                if asks_answered.is_some() {
-                    tx.execute(
-                        "UPDATE ledger_missed SET status=?4,resolved_turn_offset=?5 \
-                        WHERE device=?1 AND agent=?2 AND id=?3 AND kind=?6 AND status=?7 AND turn_offset<?5 \
-                        AND (?8 OR (COALESCE(operator_only,0)=0 AND reopened=0))",
-                        params![
-                            session.device_id,
-                            session.agent,
-                            session.session_id,
-                            encoded(&MissedStatus::Resolved)?,
-                            *offset as i64,
-                            encoded(&MissedKind::Ask)?,
-                            encoded(&MissedStatus::Open)?,
-                            operator_answered
-                        ],
-                    )
-                    .map_err(failed)?;
+                // A reply answers what was asked before it (B12), or of it
+                // the questions it names: an ask the agent still waits on is
+                // listed again by this turn. A parent's letter cannot take
+                // the operator's own step, nor answer a question the operator
+                // opened again, so only the operator's answer settles one of
+                // those.
+                let open: Vec<_> = ledger_missed_rows(&tx, session)?
+                    .into_iter()
+                    .filter(|ask| ask.kind == MissedKind::Ask && ask.status == MissedStatus::Open)
+                    .collect();
+                for ask in open {
+                    let answered = answers.iter().any(|answer| {
+                        ask.turn_offset < answer.offset
+                            && (answer.by == AsksAnswered::Operator
+                                || (ask.operator_only != Some(true) && !ask.reopened))
+                            && crate::session_answer::settles(&answer.named, &ask.text)
+                    });
+                    if answered {
+                        tx.execute(
+                            "UPDATE ledger_missed SET status=?5,resolved_turn_offset=?6 \
+                            WHERE device=?1 AND agent=?2 AND id=?3 AND missed=?4",
+                            params![
+                                session.device_id,
+                                session.agent,
+                                session.session_id,
+                                ask.id,
+                                encoded(&MissedStatus::Resolved)?,
+                                *offset as i64
+                            ],
+                        )
+                        .map_err(failed)?;
+                    }
                 }
+                // For a question no message named, a turn that answered only
+                // named ones is one no answer came in.
+                let answered = answers.iter().any(|answer| answer.named.is_empty());
+                let operator_answered = answers
+                    .iter()
+                    .any(|answer| answer.named.is_empty() && answer.by == AsksAnswered::Operator);
                 for (index, missed) in judgment.missed.iter().enumerate() {
                     if missed.text.trim().is_empty() || missed.text.chars().count() > MISSED_CHARS {
                         return Err("ledger_missed_invalid".to_owned());
@@ -1534,7 +1565,7 @@ impl LinkStore {
                             *offset as i64,
                             encoded(&MissedKind::Ask)?,
                             operator_answered,
-                            asks_answered.is_some()
+                            answered
                         ],
                     )
                     .map_err(failed)?;
@@ -1550,7 +1581,7 @@ impl LinkStore {
                         .filter(|reason| !reason.is_empty());
                     if let Some(reason) = reason
                         && closed == 0
-                        && asks_answered.is_none()
+                        && !answered
                     {
                         if reason.chars().count() > MISSED_CHARS {
                             return Err("ledger_missed_invalid".to_owned());

@@ -405,7 +405,7 @@ mod tests {
                     at_unix_ms: at,
                     end: LabelEnd::Done,
                     work_author: true,
-                    asks_answered: None,
+                    answers: Vec::new(),
                     line: line.into(),
                     turn_witness: None,
                     judgment: TurnJudgment::default(),

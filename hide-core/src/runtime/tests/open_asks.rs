@@ -110,9 +110,20 @@ fn laid(runtime: &mut Runtime, row: SidebarAgentSnapshot) -> SidebarAgentSnapsho
 }
 
 fn operator_request(at: u64) -> crate::request_view::RowFacts {
+    operator_said(&[("응 스테이징 먼저", at)])
+}
+
+/// The facts of a row whose operator sent `messages`, oldest first.
+fn operator_said(messages: &[(&str, u64)]) -> crate::request_view::RowFacts {
+    let mut answered = crate::session_answer::Answered::default();
+    for (text, at) in messages {
+        answered.note(text, *at);
+    }
+    let (text, at) = *messages.last().unwrap();
     crate::request_view::RowFacts {
+        answered,
         operator_request: Some(Request {
-            text: "응 스테이징 먼저".into(),
+            text: text.into(),
             offset: None,
             cut: false,
             images: 0,
@@ -201,6 +212,39 @@ fn what_the_operator_sends_after_a_question_takes_it_off_the_row_until_hide_ai_r
     let mut earlier = row("idle");
     earlier.row_facts = Some(operator_request(ASKED - 1));
     assert_eq!(ids(&laid(&mut runtime, earlier)), ["m1"]);
+}
+
+/// A message that names the questions it answers takes those alone off the
+/// row at once; one sent after it, before Hide AI read either, leaves them
+/// answered, and a message that names none takes the rest.
+#[test]
+fn an_answer_that_names_its_questions_leaves_the_others_on_the_row() {
+    let mut runtime = asking(vec![
+        ask("m1", "합칠까요?", ASKED),
+        ask("m2", "옛 가지를 지울까요?", ASKED),
+        ask("m3", "이름은 무엇으로 할까요?", ASKED),
+    ]);
+    let mut stands = |messages: &[(&str, u64)]| {
+        let mut answered = row("idle");
+        answered.row_facts = Some(operator_said(messages));
+        let shown = laid(&mut runtime, answered);
+        (ids(&shown), shown.group)
+    };
+    let two = "> [질문에 답함] 합칠까요?\n\n응\n\n> [질문에 답함] 이름은 무엇으로 할까요?\n\n> [x] 처럼\n\n짧게";
+    let last = "> [Replied to a question] 옛 가지를 지울까요?\n\n아니";
+    assert_eq!(
+        stands(&[(two, ASKED + 1)]),
+        (vec!["m2".to_owned()], "needs_you".to_owned())
+    );
+    assert_eq!(
+        stands(&[("먼저 볼게", ASKED - 1), (two, ASKED + 1)]).0,
+        ["m2"]
+    );
+    assert!(stands(&[(two, ASKED + 1), (last, ASKED + 2)]).0.is_empty());
+    assert!(stands(&[(two, ASKED + 1), ("다 알아서 해", ASKED + 2)]).0.is_empty());
+    assert!(stands(&[("다 알아서 해", ASKED + 1), (last, ASKED + 2)]).0.is_empty());
+    // An answer from before the question was asked again does not answer it.
+    assert_eq!(stands(&[(last, ASKED - 1)]).0.len(), 3);
 }
 
 #[test]

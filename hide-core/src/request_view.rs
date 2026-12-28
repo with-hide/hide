@@ -47,6 +47,9 @@ pub struct RowFacts {
     /// again.
     pub(crate) native_custom_title_settled: crate::session_names::Settled,
     pub(crate) operator_request: Option<Request>,
+    /// Which of the session's questions the operator's requests answered
+    /// (`labels::facts::SessionFacts::answered`).
+    pub(crate) answered: crate::session_answer::Answered,
     pub(crate) other_request: Option<Request>,
     pub(crate) last_reply_at_unix_ms: Option<u64>,
     /// The head of the agent's last message after the operator's last

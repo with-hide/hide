@@ -202,18 +202,18 @@ fn row_session(device: &str, agent: &SidebarAgentSnapshot) -> Option<SessionIden
 /// Whether a core question still stands on `agent`'s row: a question the
 /// session put to the operator stands only on a row the operator owns (a
 /// delegated row's questions are its parent's to answer) and only until the
-/// operator sends the agent something, which Hide AI then reads again at the
-/// turn's end (docs/status-model.md, A question still waiting).
+/// operator answers it: a message that names questions answers those, any
+/// other every one before it, and Hide AI reads the turn it starts
+/// (docs/status-model.md, A question still waiting).
 fn open_ask_stands(agent: &SidebarAgentSnapshot, subject: &AskSubject, since: u64) -> bool {
-    if !matches!(subject, AskSubject::OpenAsk { .. }) {
+    let AskSubject::OpenAsk { line, .. } = subject else {
         return true;
-    }
+    };
     !agent.delegated
         && agent
             .row_facts
             .as_ref()
-            .and_then(|facts| facts.operator_request.as_ref())
-            .is_none_or(|request| request.at_unix_ms < since)
+            .is_none_or(|facts| !facts.answered.settles(line, since))
 }
 
 /// Whether the question Hide AI read `agent`'s turn to end on is one the

@@ -8,6 +8,9 @@
 //! this reader and the web's writer equal. The word in the brackets is in the
 //! sender's language, so nothing is decided by it.
 
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
 /// The longest question a line carries, in characters; longer, it ends in `…`.
 const QUESTION_LINE_CHARS: usize = 200;
 
@@ -41,6 +44,63 @@ pub(crate) fn named_questions(message: &str) -> Vec<String> {
         return Vec::new();
     }
     (0..lines.len()).filter_map(named).collect()
+}
+
+/// Whether a message that names `named` answers `question`: one that names
+/// none answers every question asked before it.
+pub(crate) fn settles(named: &[String], question: &str) -> bool {
+    named.is_empty() || named.contains(&question_line(question))
+}
+
+/// What the operator's messages to a session answered, as its row reads it
+/// until the record does: a later answer to one question leaves the ones
+/// before it answered.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Answered {
+    /// When the newest message that named no question came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    every_unix_ms: Option<u64>,
+    /// The questions the messages after it named, oldest first, at most as
+    /// many as a session's record holds.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    named: VecDeque<Named>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Named {
+    line: String,
+    at_unix_ms: u64,
+}
+
+impl Answered {
+    /// Takes in one message of the operator; one read again changes nothing.
+    pub(crate) fn note(&mut self, message: &str, at_unix_ms: u64) {
+        let lines = named_questions(message);
+        if lines.is_empty() {
+            self.every_unix_ms = self.every_unix_ms.max(Some(at_unix_ms));
+        }
+        for line in lines {
+            let known = self.named.iter().position(|kept| kept.line == line);
+            let at_unix_ms = known
+                .and_then(|at| self.named.remove(at))
+                .map_or(at_unix_ms, |kept| kept.at_unix_ms.max(at_unix_ms));
+            self.named.push_back(Named { line, at_unix_ms });
+        }
+        let every = self.every_unix_ms;
+        self.named.retain(|kept| Some(kept.at_unix_ms) > every);
+        while self.named.len() > crate::links::ledger::MISSED_LIMIT {
+            self.named.pop_front();
+        }
+    }
+
+    /// Whether one of them answered `question`, asked at `asked_unix_ms`.
+    pub(crate) fn settles(&self, question: &str, asked_unix_ms: u64) -> bool {
+        self.every_unix_ms.is_some_and(|at| at >= asked_unix_ms)
+            || self.named.iter().any(|kept| {
+                kept.at_unix_ms >= asked_unix_ms
+                    && settles(std::slice::from_ref(&kept.line), question)
+            })
+    }
 }
 
 #[cfg(test)]
