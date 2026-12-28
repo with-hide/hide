@@ -26,7 +26,7 @@ connection closed, so no unread byte becomes the next request.
 
 Run as a program it serves on 127.0.0.1, writes its port to `--port-file` and
 logs each request (path, model, whether it was streamed, the token it
-answered, whether it carried Hide's guidance) to `--log` as JSON lines.
+answered, whether it offered tools and carried Hide's guidance) to `--log` as JSON lines.
 """
 
 import argparse
@@ -295,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
         streamed = bool(request.get("stream")) or "streamGenerateContent" in path or "alt=sse" in self.path
         self.record(kind=path.rsplit("/", 1)[-1], model=request.get("model"), stream=streamed, generation=generation,
                     answered=token if token != "OK" else None, schema=text != token,
-                    guidance=GUIDANCE in "\n".join(strings([request])))
+                    tools=bool(request.get("tools")), guidance=GUIDANCE in "\n".join(strings([request])))
         if path.endswith("/chat/completions"):
             self.chat(request, text, streamed)
         elif path.endswith("/responses"):

@@ -667,7 +667,8 @@ class FirstGuidance(unittest.TestCase):
     ROW = {"cells": {"guidance_memory": True}}
 
     def asked(self, *carried):
-        return [{"kind": "models"}, *({"generation": True, "answered": "JOURNEY-1", "guidance": each} for each in carried)]
+        title = {"answered": "JOURNEY-1", "tools": False, "guidance": False}
+        return [{"kind": "models"}, title, *({**title, "tools": True, "guidance": each} for each in carried)]
 
     def test_the_request_that_asked_first_has_it(self):
         self.assertEqual(cells.guidance_verdict(self.ROW, self.asked(True), "JOURNEY-1")[0], cells.PASS)
