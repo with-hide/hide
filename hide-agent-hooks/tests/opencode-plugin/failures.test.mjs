@@ -103,8 +103,11 @@ test("OpenCode goes on while Hide is closed, and the pane says what it shows unt
   await host.terminal("w1:p1", "ses_a");
   await until("the first word", () => calls("session").length > 0);
   assert.equal(await goesOn(host), null);
-  answers({});
+  // Hide is there again, and the prompt goes while the guidance it missed is still being read.
+  const read = calls("start").length;
+  answers({ start: { hold: 0.5 } });
   await until("the word Hide heard", () => calls("session").at(-1).pane === "w1:p1");
+  await until("the guidance being read", () => calls("start").length > read);
   letters({ "w1:p1": ["9"] });
   assert.match(await host.prompt("ses_a"), /HIDE-GUIDANCE[^]*LETTER-9\./);
 });

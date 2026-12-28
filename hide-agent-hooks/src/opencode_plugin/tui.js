@@ -142,7 +142,8 @@ function setup(api) {
   const leave = () => {
     if (state.root) void say({ left: true });
   };
-  // The session guidance, read once for the terminal; a read that failed is made again with the next conversation.
+  // The session guidance, read once for the terminal; a read that failed is made again with the next conversation, and
+  // once Hide took the pane's word. It begins before the pane says so, or the word would be that there is none.
   const guide = async () => {
     if (state.guidance !== null || state.reading) return;
     state.reading = true;
@@ -155,8 +156,8 @@ function setup(api) {
     leave();
     Object.assign(state, { root, pane: null, counted: null, turn: "idle", rest: "idle", ran: 0, ended: null });
     state.children.clear();
-    introduce();
     void guide();
+    introduce();
     // What was to be told of the conversation before is nobody's now.
     reports.waiting.clear();
     reports.tell("session", { session_id: root, tells_cover: covered(api) !== undefined }, {
@@ -165,8 +166,8 @@ function setup(api) {
       then: (answer) => {
         if (state.root !== root) return;
         state.pane = answer.pane;
-        introduce();
         void guide();
+        introduce();
       },
     });
   };
@@ -214,8 +215,8 @@ function setup(api) {
       if (details?.type === "session.created") look();
     }),
   );
-  introduce();
   void guide();
+  introduce();
   quiet(look)();
   const timer = setInterval(quiet(look), LOOK_EVERY_MS);
   return () => {
