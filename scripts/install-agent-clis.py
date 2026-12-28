@@ -304,6 +304,9 @@ def hermes(row, prefix):
             raise SystemExit(f"hermes: {name} at {row['commit']} does not match the sha256 {TABLE.name} records")
         text = body.decode("utf-8", "replace")
         flags = [flag for flag in HERMES_FLAGS[name] if ("$" + flag[1:] if WINDOWS else flag) in text]
+        left = [flag for flag in HERMES_FLAGS[name] if flag not in flags]
+        if left:
+            print(f"hermes: the {name} at {row['commit']} reads no {', '.join(left)}; it runs without", file=sys.stderr)
         command = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Commit"]
                    if WINDOWS else [bash(), str(script), "--commit"])
         fake_lane.hermes_quiet(home)

@@ -58,9 +58,15 @@ pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Resul
                                     }
                                 })
                         },
-                        asks: &|| {
+                        asks: &|pane, asking| {
                             let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
-                            lock(&runtime).discard_fork_input(&request.parent_pane_id);
+                            let mut runtime = lock(&runtime);
+                            if asking {
+                                runtime.discard_fork_input(&request.parent_pane_id);
+                            } else {
+                                runtime.hold_fork_input_again(&request.parent_pane_id, pane);
+                            }
+                            drop(runtime);
                             context.notifier.notify();
                             Ok(())
                         },
@@ -185,12 +191,13 @@ fn fork_execution_current(context: &LiveContext, request: &ForkRequest) -> Resul
 /// working fork into a failure.
 /// What the runtime grants a fork before it starts: the hold on its agent's
 /// profile (`launch::holds`), and, for a fork to the side, the tab's turn for
-/// its split (`BesideTurn`); and what lets the person type into its pane when
-/// its agent asks them something before the fork is made.
+/// its split (`BesideTurn`); and what lets the person type into its pane, by
+/// its id, while its agent asks them something before the fork is made, and
+/// holds their keys again once it no longer does.
 struct ForkGrants<'a> {
     profile: &'a dyn Fn(crate::launch::Request) -> Result<crate::launch::Request, String>,
     turn: &'a dyn Fn() -> Result<crate::runtime::BesideTurn, String>,
-    asks: &'a dyn Fn() -> Result<(), String>,
+    asks: &'a dyn Fn(&str, bool) -> Result<(), String>,
 }
 
 fn run_agent_fork_with_registration(
@@ -597,7 +604,7 @@ mod tests {
                 ForkGrants {
                     profile: &Ok,
                     turn: &|| Ok(crate::runtime::BesideTurn::detached()),
-                    asks: &|| Ok(()),
+                    asks: &|_, _| Ok(()),
                 },
                 &|| {
                     if changed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -775,7 +782,7 @@ mod tests {
                 ForkGrants {
                     profile: &Ok,
                     turn: &|| Ok(crate::runtime::BesideTurn::detached()),
-                    asks: &|| Ok(()),
+                    asks: &|_, _| Ok(()),
                 },
                 &|| {
                     if changed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -983,7 +990,7 @@ mod tests {
                 &node,
                 &request,
                 "child-pane",
-                &|| Ok(()),
+                &|_, _| Ok(()),
             );
             // Eight erases of eight reach the limit of 64.
             let mut stuck = vec!["pane_agent_status", "pane_agent_status", "read_screen"];
@@ -1156,21 +1163,22 @@ mod tests {
             permission: Default::default(),
         };
         let node = hide_node::Local::new(None);
-        // The person may type from the first look at the question, before any
-        // command is, and is told once.
+        // The person may type from the first look at the question until the
+        // first one without it, before any command is typed.
         let asked = std::cell::RefCell::new(Vec::new());
         let result = crate::fork::typed::fork_typed(
             fake.engine().as_ref(),
             &node,
             &request,
             "child-pane",
-            &|| {
-                asked.borrow_mut().push(fake.methods().len());
+            &|pane, asking| {
+                assert_eq!(pane, "child-pane");
+                asked.borrow_mut().push((asking, fake.methods().len()));
                 Ok(())
             },
         );
         assert_eq!(result, Ok(()));
-        assert_eq!(*asked.borrow(), [1]);
+        assert_eq!(*asked.borrow(), [(true, 1), (false, 3)]);
         assert_eq!(*typed.lock().unwrap(), ["/resume local-source", "/branch"]);
         let shown = ["pane_agent_status", "pane_session"];
         let types = ["read_screen", "pane_agent_status", "submit_text"];
@@ -1323,7 +1331,7 @@ mod tests {
             ForkGrants {
                 profile: &Ok,
                 turn: &|| Ok(crate::runtime::BesideTurn::detached()),
-                asks: &|| Ok(()),
+                asks: &|_, _| Ok(()),
             },
             &|| Ok(()),
             |_, _, _| {},

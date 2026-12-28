@@ -1114,7 +1114,10 @@ fn an_agent_switched_on_keeps_its_switch_and_its_hook_through_the_passes_after_i
 fn hermess_hook_names_the_settings_that_turn_its_plugin_on() {
     let fixture = Fixture::new();
     installed(&fixture.home().join(".local/bin"), "hermes");
-    std::fs::create_dir_all(fixture.home().join(".hermes")).unwrap();
+    let account = hide_agent_adapter::AgentId::Hermes
+        .adapter()
+        .place_in(fixture.home(), hide_agent_adapter::AccountPath::State);
+    std::fs::create_dir_all(&account).unwrap();
 
     let hook = agent(&status(&fixture.target), "hermes")
         .hook
@@ -1124,7 +1127,7 @@ fn hermess_hook_names_the_settings_that_turn_its_plugin_on() {
     assert_eq!(hook.state, ComponentState::Off);
     assert_eq!(
         hook.settings.as_deref().map(Path::new),
-        Some(&*fixture.home().join(".hermes/config.yaml"))
+        Some(&*account.join("config.yaml"))
     );
 }
 

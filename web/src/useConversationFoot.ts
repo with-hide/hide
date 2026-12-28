@@ -1,4 +1,4 @@
-// A conversation's foot (Hide Bot's room and thread, on the desktop and the phone alike): it opens at its newest line,
+// A conversation's foot (Hide Bot's room and thread on the desktop; the phone's is `EndScroller`): it opens at its newest line,
 // follows what arrives while the operator reads there, and comes back where they left it (`conversationScroll.ts`).
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
@@ -13,10 +13,9 @@ const STICK_PX = 48;
  * conversation `scrollKey` names stands in `scroller` and `drawn` says that box is in the page (a screen that draws
  * nothing until its data comes, or that another page covers, says so): lines read again, replaced or added while it
  * stays are followed by their size and never taken for leaving it and coming back, which would hold the place the
- * reader scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it. On the `phone` a place come back to
- * that shows the end as well is the end once the box alone changes: its keyboard takes the lower part of the box.
+ * reader scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it.
  */
-export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: boolean, phone = false): RefObject<boolean> {
+export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: boolean): RefObject<boolean> {
   const stick = useRef(true);
   // A conversation replaced while its room stays open never comes back to its old place.
   const followed = useRef<string | null>(null);
@@ -31,8 +30,6 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     let last = box.scrollTop;
     const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
     let lastLeft = left();
-    /** Whether the box showed its end as it was last laid out; what the browser scrolls as the box changes says nothing of that. */
-    let endShown = false;
     let pressed = false;
     let pointer: { x: number; y: number } | null = null;
     let touchY: number | null = null;
@@ -46,10 +43,6 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
       lastLeft = left();
-    };
-    const laidOut = () => {
-      pin();
-      endShown = left() < STICK_PX;
     };
     // One quick gesture can reach the top before its event is told, so what stood above is read from where the box last
     // stood too, not only from where the gesture left it.
@@ -107,7 +100,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     box.addEventListener("wheel", wheel, { passive: true });
     box.addEventListener("keydown", key);
     box.addEventListener(CONVERSATION_NAVIGATE, navigate);
-    box.addEventListener(CONVERSATION_RESIZED, laidOut);
+    box.addEventListener(CONVERSATION_RESIZED, pin);
     box.addEventListener("focusin", focus);
     box.addEventListener("pointerdown", pointerDown);
     window.addEventListener("pointermove", pointerMove);
@@ -117,11 +110,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     box.addEventListener("touchmove", touchMove, { passive: true });
     box.addEventListener("touchend", touchEnd);
     box.addEventListener("touchcancel", touchEnd);
-    const resized = new ResizeObserver((changes) => {
-      // Words that joined or were measured in the same layout are not what was seen there, so the place is held.
-      if (phone && anchor && endShown && changes.every((change) => change.target === box)) stick.current = true;
-      laidOut();
-    });
+    const resized = new ResizeObserver(pin);
     resized.observe(box);
     for (const child of box.children) resized.observe(child);
     // A waiting list can join after the effect starts, without resizing the original list or its scroll box.
@@ -130,17 +119,17 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
         for (const child of record.removedNodes) if (child instanceof Element) resized.unobserve(child);
         for (const child of record.addedNodes) if (child instanceof Element) resized.observe(child);
       }
-      laidOut();
+      pin();
     });
     changed.observe(box, { childList: true });
-    laidOut();
+    pin();
     return () => {
       keepScroll(scrollKey, stick.current ? null : (anchor ?? scrollPlace(box)));
       box.removeEventListener("scroll", follow);
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("keydown", key);
       box.removeEventListener(CONVERSATION_NAVIGATE, navigate);
-      box.removeEventListener(CONVERSATION_RESIZED, laidOut);
+      box.removeEventListener(CONVERSATION_RESIZED, pin);
       box.removeEventListener("focusin", focus);
       box.removeEventListener("pointerdown", pointerDown);
       window.removeEventListener("pointermove", pointerMove);
@@ -153,6 +142,6 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       changed.disconnect();
       resized.disconnect();
     };
-  }, [scroller, scrollKey, drawn, phone]);
+  }, [scroller, scrollKey, drawn]);
   return stick;
 }

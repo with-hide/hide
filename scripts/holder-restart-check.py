@@ -622,9 +622,13 @@ def clean(node, pane, owned, background=None):
         node.quit()
     if background:
         argv, environment = background
-        ended = subprocess.run(argv, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
-        if ended.returncode:
-            left.append("the agent's background process did not end: " + ended.stderr.decode(errors="replace")[-200:])
+        try:
+            ended = subprocess.run(argv, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+            why = ended.stderr.decode(errors="replace")[-200:] if ended.returncode else None
+        except (OSError, subprocess.TimeoutExpired) as error:
+            why = str(error)
+        if why is not None:
+            left.append("the agent's background process did not end: " + why)
     left.extend(owned.close())
     return {"left": left}
 

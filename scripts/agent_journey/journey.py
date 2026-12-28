@@ -94,7 +94,7 @@ COMPOSER_CHECK_SECONDS = 60
 MEASURES = {module.CELL: module.measure for module in (kit, memory, composer, fork, title, usage, scene)}
 # The steps of one agent's journey in order, each from the state the last
 # left: the cells that only read what Hide shows come where that state is,
-# the fork before Sleep so its source still runs the session it copies.
+# the fork after Sleep and Wake, whose source is the harder one to copy (docs/verifying/journey.md).
 STEPS = ("start", "integration", "guidance_memory", "letter", "letter_busy", scene.CELL, "composer", "sleep_wake", "resume", "fork", "title", "usage")
 
 
@@ -225,7 +225,9 @@ def at_brief(value):
 class Journey:
     def __init__(self, runtime, daemon, controller, table, contract_row, repository, record, reader, *,
                  branch, created, sessions, route, composer_judge, failure_logs, model=None,
-                 brief_start=True, profile=None, scene_mode=scene.CHECK, scene_repetitions=None):
+                 brief_start=True, profile=None, scene_mode=scene.CHECK, scene_repetitions=None, asked=None):
+        # The fake model's log of what it was asked, in a run on it.
+        self.asked = asked
         self.runtime, self.daemon, self.controller = runtime, daemon, controller
         # The real CLIs start on Hide's brief, which their own record has to
         # confirm; the stand-ins imitate only the agent's prompt argument.
@@ -698,6 +700,12 @@ class Journey:
         """Whether the agent's start carries a brief (its ladder's first rung)."""
         return (self.row.get("input") or [None])[0] == "launch_prompt"
 
+    def first_guidance(self, value):
+        """A start beside the agent's own open pane, whose first prompt asked
+        for `value`, had Hide's guidance with it."""
+        rows = [json.loads(line) for line in self.asked.read_text().splitlines()] if self.asked else None
+        return cells.guidance_verdict(self.row, rows, value)
+
     def launch_brief(self, repository):
         """A brief that starts with `@` naming a missing file, in a start of
         its own in a worktree of a repository the account never trusted: the
@@ -727,7 +735,7 @@ class Journey:
             record["brief_input"], record["read"] = (spawn_record or {}).get("brief_input"), read
             # A launched brief is the agent's own record line for line.
             checks = [spawned, turn, cells.brief_verdict(spawn_record, True),
-                      cells.record_verdict(read, sent, value)]
+                      cells.record_verdict(read, sent, value), self.first_guidance(value)]
             self.settle("launch_brief", cells.start_verdict(*checks),
                         self.evidence("launch-brief", record))
         finally:
@@ -1309,7 +1317,8 @@ class Journey:
             record["engine_agent"], record["turn"], record["read"] = native, turn, read
             self.settle("start_untrusted", cells.start_verdict(spawned, turn,
                                                                cells.emitter_verdict(native.get("agent_session")),
-                                                               cells.reply_verdict(read, self.session, value)),
+                                                               cells.reply_verdict(read, self.session, value),
+                                                               self.first_guidance(value)),
                         self.evidence("start-untrusted", record))
         finally:
             self.pane = saved_pane

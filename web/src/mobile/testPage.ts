@@ -51,6 +51,8 @@ export function importAppFirst(load: () => Promise<unknown> = () => import("./Ap
       };
       return { ...zustand, create: <T>(init?: StateCreator<T>) => (init ? made(init) : made) };
     });
+    // jsdom has none, and a conversation and a sheet watch what they hold.
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
     await load();
     for (const target of [window, document]) {
       const add = target.addEventListener.bind(target);
@@ -79,8 +81,6 @@ export function importPhoneApp(load?: () => Promise<unknown>): void {
 
 /** Presses the title of the conversation's page in `page`, and gives the sheet it opens, whose rows a test presses (`TalkHead`). */
 export async function openHead(page: ParentNode = document): Promise<HTMLElement> {
-  // jsdom has none, and the sheet measures the side it shows.
-  if (!("ResizeObserver" in globalThis)) vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   await act(async () => page.querySelector<HTMLElement>("[data-phone-head-press]")!.click());
   return document.querySelector<HTMLElement>('[data-phone-head-sheet][data-state="open"]')!;
 }

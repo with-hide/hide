@@ -76,8 +76,8 @@ fn poll<T>(
 /// index ([`super::antigravity`]) and told to the engine from here.
 ///
 /// A question the agent asks before its chat is the person's: `asks` lets
-/// them type into the pane, and the wait for the chat begins again once the
-/// question is answered. It ends with the pane.
+/// them type into the pane while it stands and holds their keys again after,
+/// and the wait for the chat begins again. It ends with the pane.
 ///
 /// A failure leaves the source conversation as it was, and the caller closes
 /// the pane.
@@ -87,7 +87,7 @@ pub(super) fn fork_typed(
     node: &dyn crate::node_access::NodeLink,
     request: &ForkRequest,
     pane_id: &str,
-    asks: &dyn Fn() -> Result<(), String>,
+    asks: &dyn Fn(&str, bool) -> Result<(), String>,
 ) -> Result<(), String> {
     let row = forkable(&request.agent).ok_or("this agent has no fork")?;
     let Some(start) = row.start else {
@@ -109,6 +109,9 @@ pub(super) fn fork_typed(
                     if screen_holds_prompt(&screen) {
                         return Ok(Some(true));
                     }
+                    if std::mem::take(&mut asked) {
+                        asks(pane_id, false)?;
+                    }
                     let opened = screen_at_rest(&screen)
                         && (!tells
                             || reported(engine, pane_id)?
@@ -120,7 +123,13 @@ pub(super) fn fork_typed(
                 return Ok::<(), String>(());
             }
             if !asked {
-                asks()?;
+                crate::diagnostic!(serde_json::json!({
+                    "component": "pane_fork",
+                    "kind": "fork.waits_for_answer",
+                    "pane_id": pane_id,
+                    "agent": row.engine_kind,
+                }));
+                asks(pane_id, true)?;
                 asked = true;
             }
             thread::sleep(FORK_POLL);
