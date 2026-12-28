@@ -18,6 +18,7 @@ import type { NumberedFamily } from "./shortcuts";
 import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
 import { DESK_ROOM_CLOSED, leaveRoom, type DeskFind, type DeskRoomWindow } from "./deskRoom";
+import { NO_PANE_ANSWERS, type PaneAnswerBook } from "./paneAnswers";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
 import type { RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
@@ -368,6 +369,8 @@ type UiStore = {
   setBotCreate: (open: boolean) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
+  /** What each pane's sheet holds answered and not sent (`paneAnswers.ts`). */
+  paneAnswers: PaneAnswerBook;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
   setSessionDraft: (pane: string, device: string | null, text: string) => boolean;
   /** `pane`'s box sent its words, and the tray files `files`, as `request`; they wait beside the draft for the pane's answer (`sessionDraftSends.ts`). */
@@ -386,6 +389,8 @@ type UiStore = {
   deskFind: DeskFind | null;
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
+  /** The question whose place a pane's conversation goes to once it is read (`대화에서 보기`); none once it took it. */
+  askSought: { paneId: string; id: string } | null;
   /** The session's tab on a desk ⌘F opened its bar in (`keyboardSession`); null while the bar is the focused pane's. */
   findBeside: string | null;
   threadLease: ThreadLease | null;
@@ -689,6 +694,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   botCreate: false,
   setBotCreate: (botCreate) => set({ botCreate }),
   sessionDrafts: NO_SESSION_DRAFTS,
+  paneAnswers: NO_PANE_ANSWERS,
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;
     set((state) => ({ sessionDrafts: keepSessionDraft(state.sessionDrafts, pane, device, text) }));
@@ -711,6 +717,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
   deskFind: null,
   paneConversation: null,
+  askSought: null,
   findBeside: null,
   threadLease: null,
   noticeFloor: 0,

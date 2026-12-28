@@ -2,9 +2,11 @@
 // to answer, the word it leads with, whose it is, and which of the session's kept questions it already says.
 
 import type { TFunction } from "i18next";
+import { useEffect, useMemo, useState } from "react";
 import { statusText } from "./agentStatus";
 import { askWhat } from "./components/agent-tree";
 import type { HumanTurnTarget } from "./components/human-turn";
+import { waitingAnswers, type WaitingAnswers } from "./paneAnswers";
 import { allAgents } from "./paneAgents";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
 import { useShellStore } from "./store";
@@ -14,11 +16,40 @@ type T = TFunction<"translation">;
 /** A question the pane's agent put to the operator that still waits. */
 export type OpenAsk = NonNullable<AgentRow["open_asks"]>["items"][number];
 
-const NO_ASKS: OpenAsk[] = [];
+export type PaneQuestions = { asks: OpenAsk[]; waiting: WaitingAnswers[]; /** The session that asks, none while it asks nothing. */ session: string | null };
 
-/** The questions the pane's agent put to the operator that still wait, oldest first (status-model.md, A question still waiting). */
-export function useOpenAsks(paneId: string): OpenAsk[] {
-  return useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote).find((agent) => agent.pane_id === paneId)?.open_asks?.items ?? NO_ASKS);
+/**
+ * The questions the pane's agent put to the operator that still wait, oldest first (status-model.md, A question still
+ * waiting), and the answers to others of them that wait for the agent's rest: a question answered so is asked no more.
+ */
+export function usePaneQuestions(paneId: string): PaneQuestions {
+  const open = useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote).find((agent) => agent.pane_id === paneId)?.open_asks ?? null);
+  return useMemo(() => {
+    const waiting = waitingAnswers(open);
+    const answered = new Set(waiting.flatMap(({ answers }) => answers.map(({ id }) => id)));
+    return { asks: (open?.items ?? []).filter((ask) => !answered.has(ask.id)), waiting, session: open?.session.session_id ?? null };
+  }, [open]);
+}
+
+/**
+ * `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when the last of them left the
+ * waiting line after the press it answers.
+ */
+export function useTakenBack({ waiting, asks }: PaneQuestions, onBack: () => void): () => void {
+  const [pressed, setPressed] = useState(false);
+  const back = pressed && waiting.length === 0;
+  useEffect(() => {
+    if (!back) return;
+    setPressed(false);
+    if (asks.length > 0) onBack();
+  }, [back]);
+  return () => setPressed(true);
+}
+
+/** Whether what a band asks is answered already, the answer waiting for the agent's rest. */
+export function answerWaits(band: PaneBand | null, waiting: readonly WaitingAnswers[]): boolean {
+  const subject = ownQuestion(band) ? band.subject : null;
+  return subject?.cause === "open_ask" && waiting.some(({ answers }) => answers.some(({ id }) => id === subject.id));
 }
 
 /** The pane's own work left: not the operator's to answer, so it is drawn as a turn and not as an ask. */

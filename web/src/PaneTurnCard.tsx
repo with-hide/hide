@@ -9,6 +9,7 @@ import { waitWord } from "./agentRow";
 import { formatDateTime } from "./i18n/format";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
+import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { renderMarkdown } from "./mobile/markdown";
 import { agentsByPane, allAgents } from "./paneAgents";
@@ -38,22 +39,27 @@ type PaneLayerState = {
   trigger: TurnCardTrigger;
   anchor: RefObject<HTMLSpanElement | null>;
   content: Pick<ComponentProps<typeof PopoverContent>, "onFocus" | "onBlur" | "onKeyDown" | "onInteractOutside" | "onEscapeKeyDown"> & { ref: RefObject<HTMLDivElement | null> };
+  /** Closes it and hands the keyboard back when it was inside. */
   dismiss: () => void;
 };
 
 /**
  * How what opens from the pane's second row opens and closes, the turn card and the questions' sheet alike. A press or
  * the keyboard's focus on the row opens it, never the pointer passing over, which kept raising it in the way of the
- * terminal; a second press, a press outside or Esc closes it. Opening never takes the keyboard from the terminal.
+ * terminal; a second press, a press outside or Esc closes it. Opening never takes the keyboard from the terminal,
+ * except a press on what the operator writes in (`writes`): that one's content takes it (`trigger.pinned`), and closing
+ * gives it back to where the press found it. `startsOpen` opens it as if pressed.
  */
-export function usePaneLayer(): PaneLayerState {
+export function usePaneLayer({ writes = false, startsOpen = false }: { writes?: boolean; startsOpen?: boolean } = {}): PaneLayerState {
   const [focused, setFocused] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState(startsOpen);
   // Closed from inside with the keyboard sent back to the trigger: the
   // trigger's focus does not reopen it until the pointer or focus comes anew.
   const [dismissed, setDismissed] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  // Where the keyboard was as the press opened it.
+  const [from, setFrom] = useState<Element | null>(() => (startsOpen ? document.activeElement : null));
   const open = !dismissed && (pinned || focused);
   const close = () => {
     setPinned(false);
@@ -68,7 +74,7 @@ export function usePaneLayer(): PaneLayerState {
     setFocused(false);
     setDismissed(false);
   };
-  const focusable = () => [...(content.current?.querySelectorAll<HTMLElement>("button, a[href]") ?? [])];
+  const focusable = () => [...(content.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), a[href]") ?? [])];
   const toTrigger = () => anchor.current?.querySelector<HTMLElement>("button")?.focus();
   // Closing with the keyboard in the card hands it back to the trigger, which
   // keeps the card closed; any other close leaves the keyboard where it is.
@@ -76,6 +82,10 @@ export function usePaneLayer(): PaneLayerState {
     const returns = content.current?.contains(document.activeElement) === true;
     close();
     if (!returns) return;
+    if (writes && from instanceof HTMLElement && from !== document.body && from.isConnected && !anchor.current?.contains(from)) {
+      from.focus();
+      return;
+    }
     setDismissed(true);
     toTrigger();
   };
@@ -97,8 +107,12 @@ export function usePaneLayer(): PaneLayerState {
       },
       onToggle: () => {
         setDismissed(false);
-        if (pinned) close();
-        else setPinned(true);
+        if (pinned) {
+          close();
+          return;
+        }
+        setFrom(document.activeElement);
+        setPinned(true);
       },
     },
     content: {
@@ -126,6 +140,11 @@ export function usePaneLayer(): PaneLayerState {
         if (event.target instanceof Node && anchor.current?.contains(event.target)) event.preventDefault();
       },
       onEscapeKeyDown: (event) => {
+        // An Escape that ends an input method's composition is the field's.
+        if (composingKey(event)) {
+          event.preventDefault();
+          return;
+        }
         // Esc closes the card and stops there, so an agent CLI in the
         // focused terminal is not interrupted by it.
         event.stopPropagation();

@@ -15,7 +15,8 @@ import { PRESS_DIM, PRESS_FADE } from "./press";
 // practice reads as one place apart from Hide's lime. `tint` is a primary
 // action in a small surface that is not a screen or a dialog, such as a
 // corner notice: the accent's light fill and the accent as its words, so it
-// stands out without the full lime a screen's one primary action has. `ask`
+// stands out without the full lime a screen's one primary action has. `strong`
+// is the send of a sheet the terminal lies under: the text colour as its fill, the one filled button there and no lime. `ask`
 // is the primary action of a card on the ask surface (`border-warning/50
 // bg-warning/10`), in the colour the sidebar's 내 차례 rows ask with. Under a finger every variant answers at once (`press.ts`).
 const buttonVariants = cva(
@@ -34,6 +35,7 @@ const buttonVariants = cva(
         "row-action": "font-normal text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary press:bg-secondary press:text-foreground",
         practice: `font-semibold bg-practice-accent text-practice-ink hover:bg-practice-accent-strong ${PRESS_DIM}`,
         tint: `bg-selected text-primary hover:bg-primary/20 ${PRESS_DIM}`,
+        strong: `bg-foreground text-background hover:bg-foreground/90 ${PRESS_DIM}`,
         ask: `bg-warning text-status-foreground hover:bg-warning/90 ${PRESS_DIM}`,
       },
       size: {

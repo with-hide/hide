@@ -4,6 +4,7 @@
 
 import { CONVERSATION_LOOP_MS, CONVERSATION_STILL_MS, ConversationScene } from "./conversation";
 import { ANSWER_LOOP_MS, ANSWER_STILL_MS, AnswerScene } from "./answer";
+import { ANSWER_SHEET_LOOP_MS, ANSWER_SHEET_STILL_MS, AnswerSheetScene } from "./answer-sheet";
 import { ATTACHMENTS_LOOP_MS, ATTACHMENTS_STILL_MS, AttachmentsScene } from "./attachments";
 import { AUTOMATION_LOOP_MS, AutomationScene } from "./automation";
 import { BOT_AUTOMATION_LOOP_MS, BOT_AUTOMATION_STILL_MS, BotAutomationScene } from "./bot-automation";
@@ -27,6 +28,7 @@ import type { Scene } from "./scene";
 export const SCENES = {
   conversation: { Draw: ConversationScene, loopMs: CONVERSATION_LOOP_MS, stillAt: CONVERSATION_STILL_MS },
   answer: { Draw: AnswerScene, loopMs: ANSWER_LOOP_MS, stillAt: ANSWER_STILL_MS },
+  "answer-sheet": { Draw: AnswerSheetScene, loopMs: ANSWER_SHEET_LOOP_MS, stillAt: ANSWER_SHEET_STILL_MS },
   attachments: { Draw: AttachmentsScene, loopMs: ATTACHMENTS_LOOP_MS, stillAt: ATTACHMENTS_STILL_MS },
   automation: { Draw: AutomationScene, loopMs: AUTOMATION_LOOP_MS, stillAt: 9_000 },
   "bot-automation": { Draw: BotAutomationScene, loopMs: BOT_AUTOMATION_LOOP_MS, stillAt: BOT_AUTOMATION_STILL_MS },
