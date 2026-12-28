@@ -1638,6 +1638,7 @@ class JourneyAgents(unittest.TestCase):
             # What an agent's file is named for is not all it is for.
             "hide-agent-hooks/src/basic.rs": ["grok"],
             "hide-agent-hooks/src/pi_extension/extension.js": ["omp", "pi"],
+            "hide-session/src/pi.rs": ["omp", "pi"],
             "hide-session/src/thread/pi.rs": ["omp", "pi"],
             "hide-session/src/sqlite.rs": ["antigravity", "hermes"],
             "hide-agent-hooks/src/yaml_list.rs": ["hermes"],

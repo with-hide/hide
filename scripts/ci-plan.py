@@ -1113,6 +1113,7 @@ AGENT_FILES = (
     ("hide-agent-hooks/src/basic.rs", ("grok",)),
     # omp loads Pi's extension and keeps Pi's session records.
     ("hide-agent-hooks/src/pi_extension*", ("omp",)),
+    ("hide-session/src/pi.rs", ("omp",)),
     ("hide-session/src/thread/pi.rs", ("omp",)),
     # The read of a session database, agy's index and Hermes's.
     ("hide-session/src/sqlite.rs", ("antigravity", "hermes")),

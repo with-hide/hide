@@ -2,6 +2,8 @@
 //!
 //! The crate has deliberately separate responsibilities:
 //!
+//! - `store` is the one place that chooses an agent's store of sessions, whose
+//!   answers every reader below asks for.
 //! - `source` is the one layer that opens a session file and cuts it into
 //!   records; every reader below takes its records from it.
 //! - [`SessionLocator`] resolves a reported session identity or a working

@@ -147,3 +147,31 @@ pub(crate) fn reported_file(path: &Path) -> crate::Result<PathBuf> {
         .then(|| path.to_path_buf())
         .ok_or(SessionError::SessionFileMissing)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a definition file says of an agent's records and its store's own
+    /// answers are one fact each, asked on the two sides of the node: a file
+    /// that said otherwise would have a session listed here and refused there.
+    #[test]
+    fn a_definition_file_and_its_store_say_the_same_of_the_records() {
+        for agent in Agent::ALL {
+            let store = of(agent);
+            assert_eq!(
+                matches!(store.records, Records::Lines),
+                agent.is_jsonl(),
+                "{agent:?}: [session] jsonl"
+            );
+            assert_eq!(
+                !matches!(store.records, Records::Graph),
+                agent.reads_on(),
+                "{agent:?}: SessionFormat::reads_on"
+            );
+            let proven = agent.requires_native_file_proof();
+            assert_eq!(store.header.is_some(), proven, "{agent:?}: native_proof");
+            assert_eq!(store.route.is_some(), proven, "{agent:?}: native_proof");
+        }
+    }
+}
