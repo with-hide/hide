@@ -158,6 +158,12 @@ describe("what a row says (B13, B14, B16, B19, B20)", () => {
     expect(agentProblems(agent("omp", { hook: piece("removed") })).map(({ part }) => part)).toEqual(["extension"]);
   });
 
+  it("has a name of its own for every hook piece the contract names (mission-187)", () => {
+    for (const { id, hook_kind } of AGENT_ADAPTERS) {
+      expect(agentProblems(agent(id, { hook: piece("removed") })).map(({ part }) => part), id).toEqual([hook_kind]);
+    }
+  });
+
   it("calls a script file by the word the agent's contract gives it (mission-187)", () => {
     const row = AGENT_ADAPTERS.find(({ id }) => id === "omp")!;
     const word = row.hook_kind;

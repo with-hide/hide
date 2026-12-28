@@ -110,7 +110,8 @@ How it fails (D-27):
 
 ### What the guards judge
 
-One set of rules reads every agent's tool calls (`hide_agent_hooks::guardrails::payload`): the project guardrails, the pane's plan, the Hide global instruction's guard and the opener guard each judge what it reads a call as.
+The project guardrails, the pane's plan, the Hide global instruction's guard and the opener guard judge a call by what it is read as, by one rule for every agent.
+`hide_agent_hooks::guardrails::payload` reads it for all of them but one: the opener guard of an agent with a command hook reads the shell call through `pre_tool::read_call`.
 
 - A shell tool's command, by its words, in [the syntax of the shell that runs it](#which-shell-reads-a-call).
 - Code a call carries as text, run inline (`python3 -c`, `node -e`) or by a tool for it (Hermes's `execute_code` and `browser_exec`, the `eval` of omp and omo), as the shell command that runs the same text inline.
