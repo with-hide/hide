@@ -12,9 +12,9 @@ let height: number, client: number, top: number, elastic: boolean;
 let root: Root, host: HTMLDivElement, box: HTMLDivElement;
 let resize: (...targets: Element[]) => void;
 let held: { current: boolean };
-function Conversation({ queue = false, lines = ["one"], drawn = true, phone = false }: { queue?: boolean; lines?: string[]; drawn?: boolean; phone?: boolean }) {
+function Conversation({ queue = false, lines = ["one"], drawn = true }: { queue?: boolean; lines?: string[]; drawn?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  held = useConversationFoot(ref, "test:conversation", drawn, phone);
+  held = useConversationFoot(ref, "test:conversation", drawn);
   if (!drawn) return null;
   return <div ref={(node) => {
     ref.current = node;
@@ -144,30 +144,6 @@ it("holds a remembered item through automatic movement until the operator scroll
   box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(500);
   box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
   box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(300);
-});
-
-// A bot's room on the phone left a little above its end under the keyboard and opened again with all the room (mission-186). In the short
-// one the words fit the box until the keyboard comes, so how far it scrolls changes with the box and says nothing of new words.
-it.each([["long", true, 1000, 200], ["short", true, 200, 200], ["long", false, 1000, 200]])("a place come back to that shows the end of a %s conversation as well goes to the end as the box alone gets shorter, on the phone %s", async (_, phone, words, room) => {
-  const all = words - room;
-  [height, client] = [words, room];
-  keepScroll("test:conversation", { anchor: "one", offset: 0 });
-  await act(async () => root.render(<Conversation phone={phone} />));
-  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: all - 20 - top, bottom: words - top } as DOMRect);
-  resize(box.firstElementChild!);
-  const held = top;
-  // Words that join in the layout that takes the room are not what was seen there: the place is held.
-  height += 200; client -= 60; resize(box, box.firstElementChild!); expect(top).toBe(Math.max(0, all - 20));
-  height -= 200; client += 60; resize(box, box.firstElementChild!); expect(top).toBe(held);
-  client -= 60; resize(box); expect(top).toBe(phone ? words - client : held);
-});
-
-it("holds a place further up on the phone as the box alone gets shorter", async () => {
-  keepScroll("test:conversation", { anchor: "one", offset: 0 });
-  await act(async () => root.render(<Conversation phone />));
-  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: 500 - top, bottom: 600 - top } as DOMRect);
-  resize(box.firstElementChild!); expect(top).toBe(500);
-  client = 100; resize(box); expect(top).toBe(500);
 });
 
 it("does not take editing or composition keys as conversation scrolling", async () => {

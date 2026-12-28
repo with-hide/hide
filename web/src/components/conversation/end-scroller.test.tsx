@@ -1,0 +1,217 @@
+// @vitest-environment jsdom
+import { act, useRef, type RefObject } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forgetScrolls, goToEnd, keepScroll, keptScroll, scrollToItem } from "../../conversationScroll";
+import { EndScroller } from "./end-scroller";
+
+// jsdom lays nothing out. This models what a browser does with a box laid out from its end up: its `scrollTop` is 0 at the end, below 0
+// above it and, on the iPhone, over 0 while a finger pulls past the end; words that come move no `scrollTop`, and a margin under them
+// takes their end out of what scrolls. Expectations come from docs/ui-behavior/phone-app/conversation.md, Scrolling a conversation.
+const KEY = "test:conversation";
+let rows: [string, number][], room: number, top: number;
+let root: Root, host: HTMLElement, ref: RefObject<HTMLDivElement | null>;
+let writes: number;
+let watched: (() => void)[];
+const near = { top: vi.fn(), end: vi.fn() };
+
+const box = () => ref.current!;
+const words = () => box().firstElementChild as HTMLElement;
+const tucked = () => 0 - (Number.parseFloat(words().style.marginBottom) || 0);
+const total = () => rows.reduce((sum, [, tall]) => sum + tall, 0);
+const high = () => Math.max(room, total() - tucked());
+/** Where a row's top stands under the box's top edge, which is what a reader sees. */
+const seen = (key: string) => {
+  const under = rows.slice(rows.findIndex(([one]) => one === key)).reduce((sum, [, tall]) => sum + tall, 0);
+  return room - top + tucked() - under;
+};
+const laidOut = () => act(async () => watched.forEach((tell) => tell()));
+const scroll = (to: number) => act(async () => { top = to; box().dispatchEvent(new Event("scroll")); });
+const finger = (type: "touchstart" | "touchend") => act(async () => { box().dispatchEvent(new Event(type)); });
+const rests = () => act(async () => { vi.advanceTimersByTime(200); });
+
+function Conversation({ follows }: { follows: boolean }) {
+  ref = useRef<HTMLDivElement>(null);
+  return <EndScroller box={ref} scrollKey={KEY} follows={follows} onNearTop={near.top} onNearEnd={near.end}><ol>{rows.map(([key]) => <li key={key} data-scroll-anchor={key} />)}</ol></EndScroller>;
+}
+const draw = async (follows = true) => {
+  await act(async () => root.render(<Conversation follows={follows} />));
+  await laidOut();
+};
+/** Reads twenty rows of 100 px in a room of 400, `up` above the end, with the scroll at rest. */
+const reading = async (up: number) => {
+  await draw();
+  await scroll(-up);
+  await rests();
+  writes = 0;
+};
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  rows = Array.from({ length: 20 }, (_, at) => [`r${at}`, 100]);
+  [room, top, writes, watched] = [400, 0, 0, []];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(readonly tell: () => void) { watched.push(tell); }
+    observe() {}
+    disconnect() { watched = watched.filter((one) => one !== this.tell); }
+  });
+  const isBox = (element: Element) => (element as HTMLElement).dataset.endFirst !== undefined;
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) { return isBox(this) ? room : 0; });
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return isBox(this) ? high() : 0; });
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top);
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((to: number) => { writes += 1; top = Math.min(0, Math.max(to, room - high())); });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (isBox(this)) return { top: 0, bottom: room } as DOMRect;
+    const key = (this as HTMLElement).dataset.scrollAnchor;
+    if (key === undefined) return { top: room - top + tucked() - total(), bottom: room - top + tucked() } as DOMRect;
+    return { top: seen(key), bottom: seen(key) + rows.find(([one]) => one === key)![1] } as DOMRect;
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  forgetScrolls();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+// Operator report 2026-12-28: an iPhone drew a frame of nothing and stood the words elsewhere each time a page wrote the scroll under a bounce.
+it("writes no scroll at the end, whatever comes: under a bounce, as words grow and as the keyboard takes room", async () => {
+  await draw();
+  await finger("touchstart");
+  await scroll(60);
+  rows.push(["new", 80]);
+  await draw();
+  await finger("touchend");
+  for (const back of [40, 12, 0]) {
+    await scroll(back);
+    await laidOut();
+  }
+  await rests();
+  room = 180;
+  await laidOut();
+  rows.at(-1)![1] = 160;
+  await laidOut();
+  expect([writes, top, tucked()]).toEqual([0, 0, 0]);
+});
+
+it("keeps the row being read where it stands over words that come and a keyboard that rises, and is moved by nothing above it", async () => {
+  await reading(700);
+  const at = seen("r10");
+  rows.push(["new", 80]);
+  await draw();
+  expect(seen("r10")).toBe(at);
+  room = 150;
+  await laidOut();
+  expect(seen("r10")).toBe(at);
+  writes = 0;
+  rows[2]![1] = 340;
+  rows.unshift(["older", 500]);
+  await draw();
+  expect([seen("r10"), writes]).toEqual([at, 0]);
+});
+
+it("tucks what comes under a throw away until it rests, writing no scroll before that", async () => {
+  await reading(700);
+  await finger("touchstart");
+  await scroll(-800);
+  const down = seen("r9");
+  rows.push(["one", 80]);
+  await draw();
+  expect(seen("r9")).toBe(down);
+  await finger("touchend");
+  await scroll(-900);
+  const coasting = seen("r8");
+  rows.push(["two", 50]);
+  await draw();
+  expect([seen("r8"), writes]).toEqual([coasting, 0]);
+  await rests();
+  expect([seen("r8"), tucked(), top]).toEqual([coasting, 0, -1030]);
+});
+
+it("shows what was tucked away once a throw that reached the end rests there", async () => {
+  await reading(300);
+  await finger("touchstart");
+  await scroll(-100);
+  rows.push(["one", 80]);
+  await draw();
+  await finger("touchend");
+  await scroll(0);
+  await rests();
+  expect([top, tucked()]).toEqual([0, 0]);
+});
+
+it("goes to the end at once when asked, from a throw too, and stays there", async () => {
+  await reading(700);
+  await scroll(-900);
+  await act(async () => { goToEnd(ref.current); });
+  expect(top).toBe(0);
+  rows.push(["new", 80]);
+  await draw();
+  expect(top).toBe(0);
+});
+
+it("comes back to the row it was left at once the conversation holds it, and to the end when it was left there", async () => {
+  await reading(700);
+  await act(async () => root.unmount());
+  const place = keptScroll(KEY);
+  expect(place).toEqual({ anchor: "r9", offset: 0 });
+  root = createRoot(host);
+  top = 0;
+  const held = rows;
+  rows = [];
+  await draw();
+  rows = held;
+  await draw();
+  expect(top).toBe(-700);
+  await act(async () => { goToEnd(ref.current); });
+  await act(async () => root.unmount());
+  expect(keptScroll(KEY)).toBeNull();
+  root = createRoot(host);
+});
+
+it("opens at the end where the row it was left at is gone", async () => {
+  keepScroll(KEY, { anchor: "gone", offset: 0 });
+  await draw();
+  expect(top).toBe(0);
+});
+
+it("holds the place where what is held ends before the conversation does, as the page after joins, and stays at an end that was asked for", async () => {
+  await draw(false);
+  await scroll(0);
+  await rests();
+  expect(near.end).toHaveBeenCalled();
+  const at = seen("r18");
+  rows.push(["after", 300]);
+  await draw(false);
+  expect(seen("r18")).toBe(at);
+  await act(async () => { goToEnd(ref.current); });
+  rows.push(["newest", 300]);
+  await draw();
+  expect(top).toBe(0);
+});
+
+it("reads the page before ahead of the top, so a throw goes on into it", async () => {
+  await reading(500);
+  expect(near.top).not.toHaveBeenCalled();
+  await scroll(-900);
+  expect(near.top).toHaveBeenCalled();
+});
+
+it("stays at a row brought into view on purpose", async () => {
+  await draw();
+  const row = words().querySelector<HTMLElement>('[data-scroll-anchor="r8"]')!;
+  row.scrollIntoView = () => { top = -700; box().dispatchEvent(new Event("scroll")); };
+  await act(async () => scrollToItem(row, { block: "center" }));
+  await rests();
+  const at = seen("r8");
+  rows.push(["new", 80]);
+  await draw();
+  expect(seen("r8")).toBe(at);
+});
