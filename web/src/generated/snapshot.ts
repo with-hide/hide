@@ -6279,6 +6279,12 @@ export interface OpenAsk {
    * on one recorded before Hide kept it, whose line shows `text`.
    */
   quote?: string;
+  /**
+   * Whether only a person can settle it (a sign-in, an approval, a
+   * permission, information to type in), so no surface offers to leave it
+   * to the agent; absent on one recorded before Hide kept it.
+   */
+  operator_only?: boolean;
 }
 /**
  * How many live descendants of a row are in each state the badge draws.

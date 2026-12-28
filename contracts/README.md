@@ -143,6 +143,12 @@ The usage sentences other than local network, microphone and speech recognition 
 The core reads it in `a_steps_card_facts_are_the_ones_the_desktop_decides` (`hide-core/src/agent_state/tally/phone/missions.rs`), which builds the phone frame from each case, and the web shell in `web/src/missionCard.test.ts`, which runs the desktop's own `nodeRun` and `nodeSteps` on it; both compare with the same expected values, so a rule changed on one side fails the other's test.
 Add a case when either side's rule gains a branch; the expected values are the card's, written by hand, never copied from either side's output.
 
+# Answers to a session's questions
+
+`fixtures/session-answer.json` holds the form a message that answers a session's questions by name takes ([Questions, A question still waiting](../docs/status-model/questions.md#a-question-still-waiting)): `written` is what the web types for each set of answers and how it is read back, and `read` is messages that came another way, with the answers they hold or none.
+`web/src/deskQuote.test.ts` writes and reads the cases (`sessionAnswers`, `splitSessionAnswers`), and `hide-core/src/session_answer.rs` reads the questions they name (`named_questions`), so neither side moves the form alone.
+Add a case when either side's rule gains a branch; the expected text is written by hand, never copied from either side's output.
+
 # Changed rows
 
 `fixtures/rest-patch.json` holds the core's writer of changed rows and the window's reader equal ([ADR 0009](../docs/adr/0009-hided-websocket-boundary.md), Changed rows): `states` is one chain of states, each a few random edits after the last (rows added, removed, moved and changed at every depth, fields that come and go, a list that loses its row ids), and `steps` is the patch from each to the next.

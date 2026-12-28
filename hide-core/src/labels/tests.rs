@@ -37,6 +37,8 @@ mod thread_tests;
 struct Scripted {
     answers: Mutex<VecDeque<Value>>,
     inputs: Mutex<Vec<String>>,
+    /// The instructions each request carried.
+    systems: Mutex<Vec<String>>,
     /// The language each request was asked in.
     languages: Mutex<Vec<Option<hide_ai::OutputLanguage>>>,
     calls: AtomicUsize,
@@ -52,6 +54,7 @@ impl Scripted {
         Arc::new(Self {
             answers: Mutex::new(VecDeque::new()),
             inputs: Mutex::new(Vec::new()),
+            systems: Mutex::new(Vec::new()),
             languages: Mutex::new(Vec::new()),
             calls: AtomicUsize::new(0),
             timeouts: AtomicUsize::new(0),
@@ -112,6 +115,7 @@ impl AiBackend for Scripted {
     }
     fn execute(&self, request: &AiRequest, cancel: &CancelToken) -> Result<AiResponse, AiError> {
         self.inputs.lock().unwrap().push(request.input.clone());
+        self.systems.lock().unwrap().push(request.system.clone());
         self.languages.lock().unwrap().push(request.output_language);
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self
@@ -6803,6 +6807,92 @@ fn a_delegated_turn_end_keeps_only_questions_its_own_answer_asks() {
     );
 }
 
+/// The operator's message that answers questions by name reaches the record
+/// with those names, one typed behind a file included, and the row at once;
+/// Hide AI is told the others stay open. A plain message names none.
+#[test]
+fn an_answer_that_names_its_questions_reaches_the_record_the_row_and_the_judgment() {
+    use crate::links::ledger::LedgerUpdate;
+    const LATER: u64 = 4_094_496_000_000;
+    let harness = Harness::new();
+    let store = harness.store();
+    let client = crate::links::worker::LinkClient::open_mailbox_for_test();
+    let node: Arc<dyn crate::node_access::NodeLink> = Arc::new(hide_node::Local::new(Some(
+        harness.home.path().to_path_buf(),
+    )));
+    let (mut worker, woken) = harness.spawn_with_ledger(
+        Arc::clone(&store),
+        LOCAL_TARGET,
+        "local.sock",
+        Arc::new(NodeTranscripts::new(Box::new(move || {
+            Ok(Arc::clone(&node))
+        }))),
+        Arc::new(Mutex::new(Some(client.clone()))),
+    );
+    client.prime_context_for_test(
+        crate::links::ledger::SessionIdentity {
+            device_id: LOCAL_TARGET.into(),
+            agent: "claude".into(),
+            session_id: "native-a".into(),
+        },
+        Default::default(),
+    );
+    let mut turns = Vec::new();
+    let told = |harness: &Harness| {
+        harness
+            .backend
+            .systems
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("quote each question they answer")
+    };
+    for (seq, message, reply, named) in [
+        (
+            1,
+            "릴리스 준비해줘",
+            "합칠까요? 지울까요? 올릴까요?",
+            Vec::new(),
+        ),
+        (2, "계획부터 다시 보여줘", "알겠습니다", Vec::new()),
+        (
+            3,
+            "\"/tmp/a.png\" > [질문에 답함] 합칠까요?\n\n응\n\n> [질문에 답함] 올릴까요?\n\n아니",
+            "알겠습니다",
+            vec!["합칠까요?", "올릴까요?"],
+        ),
+    ] {
+        // Each message is one the operator sent from the pane.
+        let sent_at = LATER + turns.len() as u64 * 1_000 - 300;
+        harness.input.record("w1:p1", sent_at, false);
+        turns.extend([("user", message), ("assistant", reply)]);
+        let path = later_session(&harness, &turns);
+        harness.backend.answer("릴리스 준비와 확인", "done", "");
+        observe(&mut worker, &agent(&path, "idle", seq));
+        settle(&mut worker, &woken);
+        assert_eq!(told(&harness), !named.is_empty(), "{message}");
+        let answers = client
+            .ledger_updates_for_test()
+            .into_iter()
+            .rev()
+            .find_map(|update| match update {
+                LedgerUpdate::TurnEnd { answers, .. } => Some(answers),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(answers.last().unwrap().named, named, "{message}");
+    }
+    // Asked between the plain message (at second 2) and the answer (at 4).
+    let path = later_session(&harness, &turns);
+    let answered = shown_facts(&worker, &agent(&path, "idle", 3))
+        .unwrap()
+        .answered;
+    let settled = ["합칠까요?", "지울까요?", "올릴까요?"]
+        .map(|question| answered.settles(question, LATER + 3_000));
+    assert_eq!(settled, [true, false, true]);
+}
+
 /// B12: a parent's reply or request letter answers what its delegated
 /// session asked, and so does any letter the doorbell rang as the answer the
 /// session waited on from it (`Ledger::awaited`); another progress letter of
@@ -6938,7 +7028,14 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
         .ledger_updates_for_test()
         .into_iter()
         .filter_map(|update| match update {
-            LedgerUpdate::TurnEnd { asks_answered, .. } => Some(asks_answered),
+            LedgerUpdate::TurnEnd {
+                offset, answers, ..
+            } => Some(
+                answers
+                    .iter()
+                    .find(|answer| answer.offset == offset)
+                    .map(|answer| answer.by),
+            ),
             _ => None,
         })
         .collect();
