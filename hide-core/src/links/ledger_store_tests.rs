@@ -2865,7 +2865,11 @@ fn the_operators_reply_closes_earlier_asks_and_a_repeated_ask_is_one_line() {
             at_unix_ms: 4_500,
             end: LabelEnd::Done,
             work_author: false,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Parent),
+            answers: vec![crate::links::ledger::AsksAnswer {
+                offset: 4,
+                by: crate::links::ledger::AsksAnswered::Parent,
+                named: Vec::new(),
+            }],
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment::default(),
