@@ -90,7 +90,7 @@ The program asked is the one the operator's login shell runs ([Installed means t
 | Pi | 1.0.4 | The extension's event and context shapes captured from 1.0.4 (`hide-agent-hooks/tests/fixtures/pi-extension/pi-1.0.4.json`), loaded on Windows on 1.0.4, and the journey on 1.0.4 |
 | omp | 18.7.0 | The same for omp 18.7.0 (`hide-agent-hooks/tests/fixtures/pi-extension/omp-18.7.0.json`) |
 | Antigravity | 1.4.2 | Windows: agy 1.4.2 starts a hook through `cmd /c` with Go's argument escaping, which broke the earlier guard, and Hide's encoded PowerShell guard was proven on it ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)); the journey passes on 1.4.2 on macOS, Linux and Windows (run 39152230964); the block and skill folder were first measured live on 1.4.0 on macOS |
-| Hermes | 0.23.4 | The first release with the hooks Hide's plugin reads its state from (`on_session_prompt`, `on_session_prompt_settled`): 0.23.1 to 0.23.3 lack them, and 0.23.0 also the ones that name a pane's conversation. The start, resume, fork, first-run questions and scenes ran on 0.23.4 on macOS, Linux and Windows (2026-12-27); @@OLDRUN@@ |
+| Hermes | 0.23.4 | The first release with the hooks Hide's plugin reads its state from (`on_session_prompt`, `on_session_prompt_settled`): 0.23.1 to 0.23.3 lack them, and 0.23.0 also the ones that name a pane's conversation. The start, resume, fork, first-run questions and scenes ran on 0.23.4 on macOS, Linux and Windows (run 52190225593, 2026-12-28) |
 
 A minimum moves only with new proof: a feature that needs a newer CLI raises it in the same change, with the fixture or measurement that shows the older one fails, and a lower one needs the integration proven on that version.
 

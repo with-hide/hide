@@ -44,7 +44,9 @@ A device target lists that device's items, with no figure, since its usage is no
 A model remembered for the agent that the chosen item's list does not have opens as nothing chosen, and the model menu lists the item's own models by the names the agent shows for them, sending the model itself (PRD agent-profiles-phase2 B5, B8).
 The new-worktree dialog, Start from an issue, 맡기기 and an empty tab's start keep the agent menu without items and name no profile, so the core picks, and their model and effort menus are those of the profile it would pick for the project.
 A start on a connected device lists that device's own models and defaults once they are read, and this machine's model names alone until then.
-While the catalog is being read or cannot be read, the model menu shows the remembered model or `모델`, is disabled, and gives the reason in its tooltip; starting is never held back by it.
+While the catalog is being read the model menu shows the remembered model or `모델`, is disabled, and gives the reason in its tooltip; starting is never held back by it.
+Once the reading is over and there is no list to open, whatever the agent (Hermes has none Hide can read; a list that failed to read, a signed-out agent's too), the box opens to one line to type a model's name in, with why there is no list and `모델 이름을 적으세요. 비워 두면 기본 모델을 써요.` under it (`ModelNameSelect`, `web/src/components/model-name.tsx`).
+It shows the name typed, or `기본 모델` while the line is empty, which sends none; the name goes to the agent as one argument, less the spaces around it, and a name the agent does not know is said by the agent in its pane, never swapped by Hide.
 Every supported agent start, here or in a dialog, is remembered by the core with its model and effort, nothing chosen included, so the next open preselects that kind with both and no `recent` mark; the target is not remembered and follows what is in front on every open.
 Resuming a session is no choice of what to start next and leaves what is remembered as it was.
 Escape or a press outside closes the panel and keeps the text for the next open; a start that goes clears it.

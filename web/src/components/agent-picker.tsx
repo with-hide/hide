@@ -10,6 +10,7 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { cn } from "../lib/utils";
 import { DefaultMark } from "./default-mark";
+import { ModelNameSelect, noListReason } from "./model-name";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./ui/select";
 import { Hint } from "./ui/tooltip";
 
@@ -58,13 +59,6 @@ export function agentItemName(kind: ProviderKind, showLeft: boolean): string {
 /** What an item's line ends in while its menu shows each account's usage (D-11): the weekly percent left, `—` where it is not known. */
 export function itemLeftWord(t: TFunction<"translation">, left: number | null): string {
   return left === null ? "—" : t("agentProfiles.state.left", { percent: left });
-}
-
-/** Why the model menu has no list to open, for its tooltip; null while there is one. */
-function catalogReason(catalog: ModelCatalog, t: TFunction<"translation">): string | null {
-  if (catalog.state === "loading") return t("agentPicker.catalogLoading");
-  if (catalog.state === "unavailable") return t("agentPicker.catalogUnavailable", { reason: catalog.reason ?? t("agentPicker.catalogEmpty") });
-  return null;
 }
 
 /** Observes the catalog while the caller shows a picker, again after a reconnect drops hided's side of it. */
@@ -309,7 +303,11 @@ function ModelSelect({
   variant?: "default" | "ghost";
 }) {
   const { t } = useInterfaceTranslation();
-  const reason = catalogReason(catalog, t);
+  // With no list to open, the menu opens to one line to type a name.
+  if (catalog.state === "unavailable") {
+    return <ModelNameSelect key={kind} label={t("common.model")} model={shown} reason={noListReason(catalog, t)} disabled={disabled} onChange={onChange} variant={variant} data-agent-model={shown ?? ""} data-agent-model-kind={kind} />;
+  }
+  const loading = catalog.state === "loading";
   const listed = catalog.state === "ready" ? catalog.models : [];
   // A remembered model the list does not have stays a selectable value, so the trigger names what a start sends.
   const models = shown !== null && !listed.includes(shown) ? [...listed, shown] : listed;
@@ -320,16 +318,16 @@ function ModelSelect({
       value={shown}
       byDefault={defaultModelId(catalog)}
       options={models.map((id) => ({ id, label: modelLabel(catalog, id) }))}
-      disabled={disabled || reason !== null}
+      disabled={disabled || loading}
       onChange={onChange}
       variant={variant}
       data-agent-model-kind={kind}
     />
   );
-  if (reason === null) return select;
+  if (!loading) return select;
   // A disabled control takes no pointer events; its wrapper carries the tooltip.
   return (
-    <Hint label={reason} reveals>
+    <Hint label={t("agentPicker.catalogLoading")} reveals>
       <span className="flex min-w-0" data-agent-model-reason="true" tabIndex={0}>
         {select}
       </span>
