@@ -125,6 +125,7 @@ const KEYS = new Map<string, MessageKey>([
   // A pane asked for by an open (a row, 터미널로 이동) that closed or never was.
   ["pane.focus_target_unavailable", "coreError.pane.gone"],
   ["pane.control_unavailable", "coreError.engineNotConnected"],
+  ["pane.fork_hook_not_ready", "coreError.startReason.agent_hook_not_ready"],
   ["pane.too_narrow", "panes.menu.splitTooNarrow"],
   ["pane.unmeasured", "panes.menu.splitUnmeasured"],
   ["agent_group.start_pending", "coreError.group.startPending"],

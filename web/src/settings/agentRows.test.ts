@@ -36,8 +36,8 @@ const device = (patch: Partial<Device> & { agents?: KitAgent[]; unavailable?: Ki
 describe("the agents of a machine (B8, B9, D-06)", () => {
   it("lists the supported agents in their order and nothing a machine still reports from before", () => {
     const reported = ["cursor", "kiro", "gemini-cli", "omp", "opencode", "claude-code", "amp", "pi", "codex"].map((id) => agent(id));
-    expect(supportedAgents(reported).map((row) => row.id)).toEqual(["claude-code", "codex", "pi", "omp"]);
-    expect(SUPPORTED_AGENTS).toEqual(["claude-code", "codex", "grok", "pi", "omp", "antigravity", "hermes"]);
+    expect(supportedAgents(reported).map((row) => row.id)).toEqual(["claude-code", "codex", "pi", "omp", "opencode"]);
+    expect(SUPPORTED_AGENTS).toEqual(["claude-code", "codex", "grok", "pi", "omp", "antigravity", "hermes", "opencode"]);
   });
 
   it("calls an agent installed only when its program was found; an agent the operator switched on keeps its switch after its program goes (B9)", () => {

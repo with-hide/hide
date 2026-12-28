@@ -1,5 +1,5 @@
 // A machine whose skills and MCP servers Settings › 스킬·MCP shows (PRD
-// skill-mcp-manager): an isolated HOME where the seven supported agents are
+// skill-mcp-manager): an isolated HOME where the eight supported agents are
 // installed and set up, local git repositories a skill installs from over
 // `file://`, and a hided that runs the install kit, so every store pass is the
 // real kit's on that HOME and nothing reaches the operator's own folders.
@@ -16,11 +16,11 @@ import { copyFixtureShim } from "./shims/build";
 import { fixtureExecutable } from "./platform-fixture";
 import { enterWorkspace } from "./wire";
 
-/** The seven agents the store reaches, by id. */
-export const AGENTS = ["claude-code", "codex", "grok", "pi", "omp", "antigravity", "hermes"] as const;
+/** The eight agents the store reaches, by id. */
+export const AGENTS = ["claude-code", "codex", "grok", "pi", "omp", "antigravity", "hermes", "opencode"] as const;
 type Agent = (typeof AGENTS)[number];
 /** The programs that make each agent installed (Claude Code's is the fixture's shim, always there). */
-const PROGRAMS: Record<Exclude<Agent, "claude-code">, string[]> = { codex: ["codex"], grok: ["grok"], pi: ["pi"], omp: ["omp"], antigravity: ["agy", "antigravity", "gemini"], hermes: ["hermes"] };
+const PROGRAMS: Record<Exclude<Agent, "claude-code">, string[]> = { codex: ["codex"], grok: ["grok"], pi: ["pi"], omp: ["omp"], antigravity: ["agy", "antigravity", "gemini"], hermes: ["hermes"], opencode: ["opencode"] };
 /** Hermes's own folder in the HOME, which it keeps elsewhere on Windows. */
 const HERMES_FOLDER = process.platform === "win32" ? "AppData/Local/hermes" : ".hermes";
 
@@ -82,7 +82,7 @@ export async function startStore(label: string, { ssh = false, family = false, a
   }
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(engine.root, "st-")));
   const home = path.join(root, "home");
-  for (const folder of [".claude", ".agents", ".codex", ".grok", ".pi/agent", ".omp/agent", ".gemini/config", HERMES_FOLDER, ".local/bin", ".hide/kit"]) fs.mkdirSync(path.join(home, folder), { recursive: true });
+  for (const folder of [".claude", ".agents", ".codex", ".grok", ".pi/agent", ".omp/agent", ".gemini/config", HERMES_FOLDER, ".config/opencode", ".local/bin", ".hide/kit"]) fs.mkdirSync(path.join(home, folder), { recursive: true });
   // Only the agents asked for are installed: their programs are on the PATH.
   for (const agent of agents.filter((id) => id !== "claude-code")) for (const program of PROGRAMS[agent]) write(path.join(home, ".local", "bin", program), "#!/bin/sh\n", 0o755);
   copyFixtureShim("claude-shim", path.join(home, ".local", "bin", "claude"));

@@ -21,7 +21,7 @@ When you uninstall, these pieces stay and do nothing; the [install guide](https:
 
 ## Which agents work with it?
 
-Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes, and [omo](#can-i-use-omo) from a file you add.
+Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and OpenCode, and [omo](#can-i-use-omo) from a file you add.
 Install the agent's CLI and sign in to it first; hide starts it, it does not sign in for you.
 Cursor is retired: you can still read its existing conversations, but hide does not start it.
 
@@ -37,6 +37,13 @@ Hermes has four things to know:
 - Hermes runs all your conversations in one background process. If it was already running when you turned Hermes on in hide, run `hermes gateway restart` once, so guidance, letters and guards begin.
 - A first instruction that begins with `/` runs as a Hermes command.
 - For a second account, give hide a folder inside `~/.hermes/profiles/`, such as `~/.hermes/profiles/work`. Any other folder makes Hermes install about 1 GB of its own again.
+
+OpenCode has four things to know:
+
+- hide works with OpenCode 2, from 2.1.0 on. If you have OpenCode 1, hide shows it as too old: run `opencode upgrade --major` first. Your older conversations come along.
+- To start it with a model, type the model as OpenCode names it, with its provider first, such as `anthropic/claude-sonnet-5.6`. hide has no list of OpenCode's models.
+- A first instruction that begins with `/` runs as an OpenCode command.
+- To use two accounts at the same time, give the second one a port of its own: run `opencode service set port 49400` in that account. OpenCode's background server takes one port and says so when another has it.
 
 ## Can I use omo?
 
