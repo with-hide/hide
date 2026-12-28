@@ -161,7 +161,7 @@ def hermes(home, url, root, local, key=KEY):
 
 
 # What no Hermes a check starts does: tell its maker anything, or update the
-# plugins beside it by itself once a day. JSON is YAML.
+# plugins beside it by itself once a day.
 HERMES_QUIET = {
     "telemetry": {"shared_metrics": {"enabled": False, "send": False, "offer_version": 2}},
     "plugins": {"auto_apply": False, "auto_update_check_hours": 0},
@@ -169,10 +169,14 @@ HERMES_QUIET = {
 
 
 def hermes_settings(folder, settings):
-    """Writes the settings file of the account `folder` (HERMES_HOME)."""
+    """Writes the settings file of the account `folder` (HERMES_HOME). Each
+    section stands on lines of its own, as Hermes writes them: Hide adds its
+    plugin's name to `plugins` by line and leaves a section on one line for
+    the person to edit. JSON is YAML."""
     private_directory(folder)
-    write_private(folder / "config.yaml",
-                  "".join(f"{name}: {json.dumps(value)}\n" for name, value in settings.items()).encode())
+    write_private(folder / "config.yaml", "".join(
+        f"{section}:\n" + "".join(f"  {name}: {json.dumps(value)}\n" for name, value in values.items())
+        for section, values in settings.items()).encode())
 
 
 def hermes_quiet(home):

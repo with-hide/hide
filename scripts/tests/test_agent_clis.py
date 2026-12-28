@@ -360,7 +360,7 @@ class Download(unittest.TestCase):
         script = " ".join("$" + flag[1:] if install.WINDOWS else flag for flag in flags[:-1]).encode()
         ran, home, asked = self.install_hermes(script, hashlib.sha256(script).hexdigest())
         ((argv, env, settings),) = ran
-        for quiet in ('updates: {"check":false}', '"auto_apply": false', '"send": false'):
+        for quiet in ('updates: {"check":false}', "plugins:\n  auto_apply: false\n", '"send": false'):
             self.assertIn(quiet, settings)
         # The last is one an older release's script does not know.
         self.assertEqual(argv[-len(flags):], ["c0" * 20, *flags[:-1]])
