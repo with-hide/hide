@@ -95,7 +95,7 @@ MEASURES = {module.CELL: module.measure for module in (kit, memory, composer, fo
 # The steps of one agent's journey in order, each from the state the last
 # left: the cells that only read what Hide shows come where that state is,
 # the fork before Sleep so its source still runs the session it copies.
-STEPS = ("start", "integration", "guidance_memory", "letter", "letter_busy", scene.CELL, "composer", "fork", "sleep_wake", "resume", "title", "usage")
+STEPS = ("start", "integration", "guidance_memory", "letter", "letter_busy", scene.CELL, "composer", "sleep_wake", "resume", "fork", "title", "usage")
 
 
 def created_branch(runtime, repository, branch, worktree):

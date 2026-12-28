@@ -1062,24 +1062,34 @@ mod tests {
         }
     }
 
-    /// An agent that tells Hide which conversation its pane shows (Hermes) is
-    /// waited on until it named the one resumed, and its fork is the next one
-    /// it names: nothing is read or told for it. One that names no other
-    /// within the wait made none, which its caller closes the pane on.
+    /// A Hermes the pane woke holds its conversation, and opening it in a
+    /// second chat is refused, so the fork's chat opens empty and is told
+    /// where to go. Hermes tells Hide which conversation its pane shows: it is
+    /// waited on until it named the empty one, then the source, and its fork
+    /// is the next one it names; nothing is read or told for it. One that
+    /// names no other within the wait made none, which its caller closes the
+    /// pane on.
     #[test]
     fn a_fork_of_an_agent_that_names_its_conversation_is_the_next_one_it_names() {
         const EMPTY: &str = include_str!(
             "../../../hide-agent-adapter/tests/fixtures/composer/hermes-1.1.1-0-empty.ansi"
         );
         let (source, fork) = ("local-source", "local-fork");
-        // What the pane's agent names, look by look: none yet, the source,
-        // and once `/branch` was typed the source again before the fork.
+        let words = hide_agent_adapter::AgentId::Hermes.adapter().start.unwrap();
+        assert!(words.fork_arguments(source).is_empty());
+        // What the pane's agent names, look by look: none yet, the empty
+        // conversation, and once `/resume` was typed that one again before the
+        // source, and once `/branch` was typed the source before the fork.
         let named = Arc::new(Mutex::new(vec![
             None,
+            Some("local-empty"),
+            Some("local-empty"),
             Some(source),
             Some(source),
             Some(fork),
         ]));
+        let typed = Arc::new(Mutex::new(Vec::new()));
+        let line = typed.clone();
         let fake = FakeEngine::start(move |method, params| match method {
             "pane_agent_status" => reply(crate::agent_state::agent_turn::Screen::from("idle")),
             "pane_session" => {
@@ -1101,7 +1111,7 @@ mod tests {
                 truncated: false,
             }),
             "submit_text" => {
-                assert_eq!(params["text"], "/branch");
+                line.lock().unwrap().push(params["text"].clone());
                 reply(())
             }
             other => panic!("unexpected {other}"),
@@ -1125,19 +1135,21 @@ mod tests {
         let result =
             crate::fork::typed::fork_typed(fake.engine().as_ref(), &node, &request, "child-pane");
         assert_eq!(result, Ok(()));
+        assert_eq!(*typed.lock().unwrap(), ["/resume local-source", "/branch"]);
+        let shown = ["pane_agent_status", "pane_session"];
+        let types = ["read_screen", "pane_agent_status", "submit_text"];
         assert_eq!(
             fake.methods(),
             [
-                "pane_agent_status",
-                "pane_session",
-                "pane_agent_status",
-                "pane_session",
-                "read_screen",
-                "pane_agent_status",
-                "submit_text",
-                "pane_session",
-                "pane_session",
+                &shown[..],
+                &shown,
+                &types,
+                &shown,
+                &shown,
+                &types,
+                &["pane_session", "pane_session"],
             ]
+            .concat()
         );
     }
 

@@ -385,9 +385,10 @@ pub struct Launch {
     pub prompt: &'static [&'static str],
     pub resume: &'static [&'static str; 2],
     pub fork: &'static [&'static str],
-    /// The command typed into the conversation `fork` resumed, for an agent
-    /// that forks by no option.
-    pub fork_typed: Option<&'static str>,
+    /// The commands typed into the fork's pane, for an agent that forks by no
+    /// option: the last makes the fork, and one before it takes the
+    /// conversation, which `fork` did not open.
+    pub fork_typed: &'static [&'static str],
     /// `None` for an agent whose pane a sleep closes.
     pub quit: Option<Quit>,
     pub sleeps_without_session: bool,
@@ -455,6 +456,11 @@ impl Launch {
     /// The words that open `session` as a new conversation.
     pub fn fork_arguments(&self, session: &str) -> Vec<String> {
         with_session(self.fork, session)
+    }
+
+    /// The commands then typed to make the fork of `session`.
+    pub fn fork_commands(&self, session: &str) -> Vec<String> {
+        with_session(self.fork_typed, session)
     }
 }
 

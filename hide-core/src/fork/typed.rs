@@ -1,6 +1,6 @@
 //! A fork of an agent that has no option to open a conversation as a new one,
 //! only a command of its own typed into the one resumed (`[launch]
-//! fork_typed`): Antigravity's `/fork` and Hermes's `/branch`.
+//! fork_typed`): Antigravity's `/fork`, and Hermes's `/resume` and `/branch`.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -61,11 +61,12 @@ fn poll<T>(
     }
 }
 
-/// Types the command into the fork's pane, whose agent resumed the source
-/// conversation, once that agent rests, and leaves the pane with the new one.
+/// Types the commands into the fork's pane, each once its agent rests, and
+/// leaves the pane with the new conversation. The pane was opened on the
+/// source conversation, or on none where the first command takes it there.
 ///
 /// Which conversation that is, an agent that tells Hide what its pane shows
-/// says itself (`[launch] resume_reports_session`), here too: the command
+/// says itself (`[launch] resume_reports_session`), here too: the last command
 /// waits until it named the source, and the fork is the next one it names.
 /// agy names none before its next prompt, so its fork is found in its own
 /// index ([`super::antigravity`]) and told to the engine from here.
@@ -82,34 +83,40 @@ pub(super) fn fork_typed(
     let Some(start) = row.start else {
         return Err("this agent has no fork".into());
     };
-    let Some(command) = start.fork_typed else {
+    let commands = start.fork_commands(&request.session_id);
+    let Some((command, opening)) = commands.split_last() else {
         return Ok(());
     };
     let (agent, tells) = (row.label, start.resume_reports_session);
-    poll(
-        Instant::now() + FORK_WAIT,
-        || format!("{agent} did not open the conversation to fork in time"),
-        || {
-            let opened = at_rest(engine, pane_id)?
-                && (!tells || reported(engine, pane_id)?.as_ref() == Some(&request.session_id));
-            Ok(opened.then_some(()))
-        },
-    )?;
+    let shows = |wanted: Option<&String>| {
+        poll(
+            Instant::now() + FORK_WAIT,
+            || format!("{agent} did not open the conversation to fork in time"),
+            || {
+                let opened = at_rest(engine, pane_id)?
+                    && (!tells
+                        || reported(engine, pane_id)?
+                            .is_some_and(|now| wanted.is_none_or(|wanted| now == *wanted)));
+                Ok(opened.then_some(()))
+            },
+        )
+    };
+    for open in opening {
+        // An id with a blank in it would be more than the one word.
+        if !hide_agent_adapter::definition::is_typable_word(&request.session_id)
+            || request.session_id.contains(char::is_whitespace)
+        {
+            return Err(format!("{agent}'s conversation has no id to type"));
+        }
+        // Its chat is up once it named the empty conversation it opened with.
+        shows(None)?;
+        type_command(engine, row, open, pane_id)?;
+    }
+    shows(Some(&request.session_id))?;
     let index = (!tells)
         .then(|| super::antigravity::Index::before(node, request))
         .transpose()?;
-    clear_composer(engine, row, command, pane_id, Instant::now() + CLEAR_WAIT)?;
-    // The read of what is there already may have waited on the agent writing
-    // it, and the composer's clearing on the agent redrawing: the command is
-    // typed only into a pane still at rest, never into a turn that began since.
-    if !at_rest(engine, pane_id)? {
-        return Err(format!(
-            "{agent} started working before {command} could be typed"
-        ));
-    }
-    engine
-        .submit_text(CONTROL_WAIT, pane_id, command)
-        .map_err(failed("pane.send_input"))?;
+    type_command(engine, row, command, pane_id)?;
     let deadline = Instant::now() + FORK_WAIT;
     let forked = poll(
         deadline,
@@ -130,6 +137,28 @@ pub(super) fn fork_typed(
     engine
         .report_agent_session(CONTROL_WAIT, pane_id, &request.agent, &forked, seq)
         .map_err(failed("pane.report_agent_session"))
+}
+
+/// Types `command` into the agent's emptied composer.
+fn type_command(
+    engine: &dyn Engine,
+    row: &hide_agent_adapter::AgentAdapter,
+    command: &str,
+    pane_id: &str,
+) -> Result<(), String> {
+    clear_composer(engine, row, command, pane_id, Instant::now() + CLEAR_WAIT)?;
+    // The read of what is there already may have waited on the agent writing
+    // it, and the composer's clearing on the agent redrawing: the command is
+    // typed only into a pane still at rest, never into a turn that began since.
+    if !at_rest(engine, pane_id)? {
+        return Err(format!(
+            "{} started working before {command} could be typed",
+            row.label
+        ));
+    }
+    engine
+        .submit_text(CONTROL_WAIT, pane_id, command)
+        .map_err(failed("pane.send_input"))
 }
 
 /// Empties the agent's composer in the fork's pane before `command` is typed.
