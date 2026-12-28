@@ -81,9 +81,9 @@ fn an_agent_cli_is_asked_its_version_once_per_version_of_its_file_on_every_syste
     assert_eq!(runs(folder.path()), 4);
 }
 
-/// Hermes on Windows took longer than the 750 ms the probe once allowed
-/// (2026-12-28), so Hide knew no version of it and held every letter on a
-/// draft until the next prompt.
+/// Hermes on Windows answers in 0.7 to 1.4 s (2026-12-28), often past the
+/// 750 ms the probe once allowed, so Hide knew no version of it and held a
+/// letter on a draft until the next prompt.
 #[test]
 fn a_cli_that_takes_a_second_to_answer_is_still_read_on_every_system() {
     let folder = tempfile::tempdir().unwrap();
