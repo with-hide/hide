@@ -109,7 +109,8 @@ class Registration(unittest.TestCase):
                  "scripts/agent_journey/fake_private.py (WATCH or CONFIGURATION)"),
                 (watched(row["windows_home_folder"]),
                  f"its folder on Windows, {'/'.join(row['windows_home_folder'])}, in the operator watch of "
-                 "scripts/agent_journey/fake_private.py (on_windows_too moves the names below its folder there)"),
+                 "scripts/agent_journey/fake_private.py: name its own folder there, not one above it, since "
+                 "on_windows_too moves only the names at or below it"),
                 (label in guides.support, f"a row for {label} in docs/agent-hooks.md, Support table"),
                 (label in guides.features, f"a column for {label} in docs/agent-hooks.md, Support table's features"),
                 (guides.minimums.get(label) == minimum,

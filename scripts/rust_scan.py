@@ -80,20 +80,22 @@ SHARED_FOLDERS = (
 )
 
 
-def agent_folders(root: pathlib.Path) -> set:
-    """The folders below a home that the agents Hide supports
-    (`contracts/agent-adapters.json`) keep an account in, on every system, as
-    each one's definition file says (`[account.paths]` with the defaults of
-    `[account.vars]`), so an agent added there is known with no edit here."""
+def agent_folders(root: pathlib.Path) -> dict:
+    """Each folder below a home that an agent Hide supports
+    (`contracts/agent-adapters.json`) keeps an account in, on every system,
+    with the agent's id, as its definition file says (`[account.paths]` with
+    the defaults of `[account.vars]`), so an agent added there is known with no
+    edit here. `hide_agent_adapter::resolve` is the reader the product asks;
+    `test_check_agent_folders.py` holds this one to what it answers."""
     listed = {row["id"] for row in json.loads((root / "contracts/agent-adapters.json").read_text(encoding="utf-8"))}
-    folders, read = set(), set()
+    folders, read = {}, set()
     for path in sorted((root / "hide-agent-adapter/agents").glob("*.toml")):
         definition = tomllib.loads(path.read_text(encoding="utf-8"))
         if definition["id"] not in listed:
             continue
         read.add(definition["id"])
-        account = definition["account"]
-        places = [place for value in account["paths"].values()
+        account = definition.get("account", {})
+        places = [place for value in account.get("paths", {}).values()
                   for place in (value.values() if isinstance(value, dict) else [value])
                   if isinstance(place, str)]
         for system in ("default", "windows_default"):
@@ -103,9 +105,12 @@ def agent_folders(root: pathlib.Path) -> set:
                     if folder:
                         place = place.replace(f"{{{name}}}", folder)
                 if place.startswith("~/"):
-                    folders.add(_own_folder(place[2:]))
+                    folders[_own_folder(place[2:])] = definition["id"]
     if read != listed:
         raise SystemExit(f"no definition file in hide-agent-adapter/agents for {sorted(listed - read)}")
+    if nowhere := sorted(listed - set(folders.values())):
+        raise SystemExit(f"[account.paths] names no place below the home for {nowhere} "
+                         "(hide-agent-adapter/agents/<id>.toml)")
     return folders
 
 

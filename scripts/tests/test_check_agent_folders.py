@@ -11,7 +11,8 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import rust_scan  # noqa: E402
 
-SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "check-agent-folders.sh"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/check-agent-folders.sh"
 
 
 def check(files: dict) -> subprocess.CompletedProcess:
@@ -36,7 +37,7 @@ class CheckAgentFolders(unittest.TestCase):
                         '"D:\\\\home\\\\AppData\\\\Local\\\\hermes\\\\plugins"']:
             result = check({"crate/src/lib.rs": f"fn f() {{}}\nconst X: &str = {literal};\n"})
             self.assertEqual(result.returncode, 1, literal)
-            self.assertIn("crate/src/lib.rs:2: names an agent's folder", result.stderr)
+            self.assertRegex(result.stderr, r"crate/src/lib\.rs:2: names [a-z-]+'s folder ~/")
 
     def test_a_folder_built_from_several_literals_fails(self):
         for built in ['home.join(".gemini").join("antigravity-cli")',
@@ -45,7 +46,7 @@ class CheckAgentFolders(unittest.TestCase):
                       '[".gemini", "config"].iter().collect::<PathBuf>()']:
             result = check({"crate/src/lib.rs": f"fn f(home: &Path) -> PathBuf {{\n    {built}\n}}\n"})
             self.assertEqual(result.returncode, 1, built)
-            self.assertIn("crate/src/lib.rs:2: names an agent's folder", result.stderr)
+            self.assertRegex(result.stderr, r"crate/src/lib\.rs:2: names [a-z-]+'s folder ~/")
 
     def test_an_agent_is_known_by_its_definition_once_hide_lists_it(self):
         """A new agent's folders come from its file, on every system, with no
@@ -63,13 +64,33 @@ class CheckAgentFolders(unittest.TestCase):
                 'login = { default = "~/.new.json", profile = "{NEW_HOME}/.new.json" }\n')
             listing = root / "contracts/agent-adapters.json"
             listing.write_text("[]")
-            self.assertEqual(rust_scan.agent_folders(root), set())
+            self.assertEqual(rust_scan.agent_folders(root), {})
             listing.write_text(json.dumps([{"id": "new"}]))
             self.assertEqual(rust_scan.agent_folders(root),
-                             {".new", "AppData/Local/new", ".local/share/new-data", ".new.json"})
+                             dict.fromkeys((".new", "AppData/Local/new", ".local/share/new-data", ".new.json"), "new"))
             listing.write_text(json.dumps([{"id": "new"}, {"id": "newer"}]))
             with self.assertRaisesRegex(SystemExit, r"no definition file in hide-agent-adapter/agents for \['newer'\]"):
                 rust_scan.agent_folders(root)
+            (root / "hide-agent-adapter/agents/newer.toml").write_text('id = "newer"\n')
+            with self.assertRaisesRegex(SystemExit, r"names no place below the home for \['newer'\]"):
+                rust_scan.agent_folders(root)
+
+    def test_the_folders_hold_every_one_the_product_reads(self):
+        """The journey contract's folders are `hide_agent_adapter::resolve`'s
+        answer, so a form of a definition file that only it reads shows here."""
+        folders = rust_scan.agent_folders(ROOT)
+        for row in json.loads((ROOT / "contracts/agent-journey.json").read_text()):
+            for system in ("home_folder", "windows_home_folder"):
+                place = "/".join(row[system])
+                known = [folder for folder, agent in folders.items()
+                         if agent == row["id"] and f"{place}/".startswith(f"{folder}/")]
+                self.assertTrue(known, f"{row['id']}'s {system} ~/{place} is below none of the folders "
+                                "scripts/rust_scan.py (agent_folders) reads from its definition file")
+
+    def test_a_failure_says_whose_folder_it_is_and_where_a_shared_one_goes(self):
+        result = check({"crate/src/lib.rs": 'const X: &str = "AppData\\\\Local\\\\hermes\\\\plugins";\n'})
+        self.assertIn("crate/src/lib.rs:1: names hermes's folder ~/AppData/Local/hermes", result.stderr)
+        self.assertIn("SHARED_FOLDERS (scripts/rust_scan.py)", result.stderr)
 
     def test_only_the_root_agents_folder_is_left_out(self):
         result = check({"crate/src/agents/config.rs": NAMES_CODEX})
