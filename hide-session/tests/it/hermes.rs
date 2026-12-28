@@ -207,7 +207,8 @@ fn write(connection: &Connection, session: &str, role: &str, content: &str, extr
                 text("tool_call_id"),
                 text("tool_name"),
                 text("finish_reason"),
-                (role == "user").then_some(r#"{"presentation": "user"}"#),
+                text("display_metadata")
+                    .or_else(|| (role == "user").then(|| r#"{"presentation": "user"}"#.to_owned())),
                 text("display_kind"),
                 text("api_content"),
             ],
@@ -949,6 +950,37 @@ fn a_switched_model_is_named_and_not_proven_and_a_failed_turn_ends_in_an_error()
         ["OK", "OK"],
         "the line Hermes wrote about the failure is not the agent's"
     );
+}
+
+/// A refusal for the account's money or a rate reads as a limit, by the words
+/// Hermes keeps beside the turn, and any other as an error.
+#[test]
+fn a_turn_refused_for_a_limit_ends_in_one() {
+    for (layer, code, reason) in [
+        ("billing", "billing", "limit"),
+        ("billing", "usage_window", "limit"),
+        ("provider", "rate_limit", "limit"),
+        ("provider", "overloaded", "error"),
+    ] {
+        let laid = Laid::new("state.sql");
+        write(&laid.gateway(), PLAYED, "user", "해 줘", json!({}));
+        write(
+            &laid.gateway(),
+            PLAYED,
+            "assistant",
+            "Your request was not processed.",
+            json!({
+                "display_kind": "failed_turn",
+                "display_metadata": {"error": "HTTP 402", "error_surface": {"layer": layer, "code": code}},
+            }),
+        );
+        let updates = json_of(&laid.page(PLAYED).unwrap());
+        assert_eq!(
+            updates.last().unwrap()["_meta"]["hide"]["turn_end"]["reason"],
+            reason,
+            "{code}"
+        );
+    }
 }
 
 /// What a session looks like to a screen that asks once a second.
