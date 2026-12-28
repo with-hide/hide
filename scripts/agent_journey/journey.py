@@ -94,7 +94,7 @@ COMPOSER_CHECK_SECONDS = 60
 MEASURES = {module.CELL: module.measure for module in (kit, memory, composer, fork, title, usage, scene)}
 # The steps of one agent's journey in order, each from the state the last
 # left: the cells that only read what Hide shows come where that state is,
-# the fork before Sleep so its source still runs the session it copies.
+# the fork after Sleep and Wake, whose source is the harder one to copy (docs/verifying/journey.md).
 STEPS = ("start", "integration", "guidance_memory", "letter", "letter_busy", scene.CELL, "composer", "sleep_wake", "resume", "fork", "title", "usage")
 
 
