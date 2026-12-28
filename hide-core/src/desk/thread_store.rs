@@ -294,10 +294,11 @@ pub(crate) struct ThreadLine {
     pub continued: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::model::DeskThreadOrigin>,
-    /// Only new work requested in the conversation owes it a result: the
-    /// next finished reply, and the one after it while that work asks what
-    /// the operator has not answered. Old posts and later requests within
-    /// the thread never acquire this.
+    /// The conversation is owed what the thread does next: for work
+    /// requested there, its next finished reply, and the one after it while
+    /// that work asks what the operator has not answered; and for what they
+    /// answered there (`Runtime::desk_result_follows`). Old posts and what
+    /// the operator says in the thread never acquire this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reporting: bool,
     /// Kept beside the origin, even when an older host rewrites the post.

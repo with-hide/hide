@@ -25,6 +25,14 @@ export type StartedThreads = ReadonlyMap<number, readonly DeskThreadRow[]>;
 /** The row of two with the greater `rev`: a page's copy never takes the place of a newer one the section sent. */
 const newer = (a: DeskThreadRow | undefined, b: DeskThreadRow): DeskThreadRow => (a && a.rev >= b.rev ? a : b);
 
+/**
+ * Whether `item` of a bot's main conversation is the letter that brought a thread's result. The bot's message about it is
+ * headed by that thread (`ResultHead`), so the letter has no line of its own; a bot's call from a thread, a request, has one.
+ */
+export function bringsResult(item: { kind: string; thread?: number; letter_kind?: string }): boolean {
+  return item.kind === "letter" && item.thread !== undefined && item.letter_kind === "report";
+}
+
 /** The threads whose results the main bot's replies among `items` tell, whose names head those replies (`ResultHead`). */
 export type ToldThreads = ReadonlySet<number>;
 
