@@ -139,6 +139,44 @@ fn answers_at_rest_are_typed_once_and_leave_the_question_not_answered() {
     assert_eq!(received(&fake), once(TWO));
 }
 
+/// Row 19: the question the turn ended on, which Hide AI's reading of that end
+/// holds on its own, leaves with the answers and the one left leads the row;
+/// what the next turn ends on is asked anew.
+#[test]
+fn the_question_a_turn_ended_on_leaves_with_its_answer() {
+    let (mut runtime, _fake) = pane("idle", "", Box::new(takes));
+    let end_on_question = |runtime: &mut Runtime, turn: u64| {
+        let mut ended = row("idle");
+        ended.demand = "question".into();
+        ended.turn.number = turn;
+        crate::agent_state::derive_from_axes(&mut ended);
+        runtime.snapshot.navigator.agents = vec![ended];
+        runtime.relay_open_asks();
+    };
+    let lead = |runtime: &Runtime| {
+        let row = &runtime.snapshot.navigator.agents[0];
+        let kept = match &row.ask_subject {
+            Some(crate::model::AskSubject::OpenAsk { id, .. }) => Some(id.clone()),
+            _ => None,
+        };
+        (row.demand.clone(), kept)
+    };
+    end_on_question(&mut runtime, 7);
+    assert_eq!(lead(&runtime), ("question".into(), None));
+
+    assert_eq!(send(&mut runtime, payload(TWO)), Ok(ThreadInputState::Sent));
+    assert_eq!(lead(&runtime), ("question".into(), Some("m3".into())));
+    end_on_question(&mut runtime, 7);
+    assert_eq!(
+        lead(&runtime),
+        ("question".into(), Some("m3".into())),
+        "the engine sending the same turn again asks nothing new"
+    );
+
+    end_on_question(&mut runtime, 8);
+    assert_eq!(lead(&runtime), ("question".into(), None));
+}
+
 /// Row 13: at work the answers wait in the pane's line, drawn beside their
 /// questions, and go once at the agent's rest.
 #[test]

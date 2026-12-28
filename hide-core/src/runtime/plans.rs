@@ -144,7 +144,8 @@ struct CoreAsks {
 
 /// What laying the core's questions changed on a row: the question it put
 /// there and what it asks, none where it only took away the turn's own
-/// question the operator put away, and the demand the row had before.
+/// question the operator put away or answered on the pane's sheet, and the
+/// demand the row had before.
 #[derive(Clone)]
 struct Laid {
     question: Option<(hide_session::turns::UserTurnFact, AskSubject)>,
@@ -216,6 +217,14 @@ fn open_ask_stands(agent: &SidebarAgentSnapshot, subject: &AskSubject, since: u6
             .is_none_or(|facts| !facts.answered.settles(line, since))
 }
 
+/// Whether Hide AI read `agent`'s turn to end on a question to the operator:
+/// none its own screen holds open, and none of a delegated child's.
+fn ends_on_question(agent: &SidebarAgentSnapshot) -> bool {
+    !agent.delegated
+        && agent.user_turn.is_none()
+        && crate::agent_state::demand_of(agent) == crate::agent_state::AgentDemand::Question
+}
+
 /// Whether the question Hide AI read `agent`'s turn to end on is one the
 /// operator put away (무시하기), asked `at`: it asks the operator nothing any
 /// more, on every surface that reads the row, until they bring it back. Any
@@ -223,9 +232,7 @@ fn open_ask_stands(agent: &SidebarAgentSnapshot, subject: &AskSubject, since: u6
 /// the agent holds open on its own screen ends only with its answer; and a
 /// delegated child's is its parent's.
 fn put_away(agent: &SidebarAgentSnapshot, at: u64) -> bool {
-    !agent.delegated
-        && agent.user_turn.is_none()
-        && crate::agent_state::demand_of(agent) == crate::agent_state::AgentDemand::Question
+    ends_on_question(agent)
         && agent.row_facts.as_ref().is_none_or(|facts| {
             [&facts.operator_request, &facts.other_request]
                 .into_iter()
@@ -1142,8 +1149,9 @@ impl Runtime {
     /// are also carried on the row whatever it does, for its `?N`. A session
     /// whose conversation went on in its agent's background asks nothing
     /// here: the operator answers it there, and only a turn of this session
-    /// would close its question. A turn's own question the operator put away
-    /// leaves the row first, so the next one that still waits takes its place.
+    /// would close its question. A turn's own question the operator put away,
+    /// or typed answers after, leaves the row first, so the next one that still
+    /// waits takes its place.
     fn lay_reviews_on(
         &mut self,
         device: &str,
@@ -1162,6 +1170,7 @@ impl Runtime {
             if away
                 .iter()
                 .any(|(asked, at)| session.as_ref() == Some(asked) && put_away(agent, *at))
+                || (ends_on_question(agent) && self.asks_answer.follow(agent, session.as_ref()))
             {
                 agent.demand = crate::agent_state::AgentDemand::None.name().to_owned();
                 self.plans.laid.insert(

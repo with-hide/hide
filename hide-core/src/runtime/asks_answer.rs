@@ -17,7 +17,7 @@
 use super::*;
 use crate::input_queue::{Agent, Route};
 use crate::links::ledger::SessionIdentity;
-use crate::model::{ThreadInputState, WaitingAnswersSnapshot};
+use crate::model::{ThreadInputState, TurnPhase, WaitingAnswersSnapshot};
 use crate::operator_input::Unwritten;
 use crate::recover::lock;
 use crate::session_answer::{self, Answered};
@@ -51,7 +51,15 @@ pub(super) struct AsksAnswerWork {
     /// record says so itself (`SessionFacts::answered`), so an answered
     /// question leaves the row with the Enter and is not sent again
     /// meanwhile. One a pane, of the session it runs, gone with the pane.
-    typed: HashMap<String, (SessionIdentity, Answered)>,
+    typed: HashMap<String, TypedAnswers>,
+}
+
+struct TypedAnswers {
+    session: SessionIdentity,
+    answered: Answered,
+    /// The number of the turn the newest of them came after, none for one
+    /// already past or that carries no number.
+    turn: Option<u64>,
 }
 
 impl AsksAnswerWork {
@@ -63,8 +71,21 @@ impl AsksAnswerWork {
         question: &str,
         asked_unix_ms: u64,
     ) -> bool {
-        self.typed.get(pane).is_some_and(|(typed, answered)| {
-            session == Some(typed) && answered.settles(question, asked_unix_ms)
+        self.typed.get(pane).is_some_and(|typed| {
+            session == Some(&typed.session) && typed.answered.settles(question, asked_unix_ms)
+        })
+    }
+
+    /// Whether answers were typed into `agent`'s `session` after the turn its
+    /// row still shows: they begin the next one, so what that turn ended on
+    /// asks no more, and the questions left are the session's list alone.
+    pub(super) fn follow(
+        &self,
+        agent: &SidebarAgentSnapshot,
+        session: Option<&SessionIdentity>,
+    ) -> bool {
+        self.typed.get(&agent.pane_id).is_some_and(|typed| {
+            session == Some(&typed.session) && typed.turn == Some(agent.turn.number)
         })
     }
 
@@ -334,22 +355,28 @@ impl Runtime {
         if session_answer::named_questions(text).is_empty() {
             return;
         }
-        let Some(session) = self
-            .agent_row(pane)
-            .and_then(|row| row.open_asks.as_ref())
-            .map(|asks| asks.session.clone())
-        else {
+        let Some((session, turn)) = self.agent_row(pane).and_then(|row| {
+            let over = row.turn.phase != TurnPhase::Working && row.turn.number != 0;
+            let session = row.open_asks.as_ref()?.session.clone();
+            Some((session, over.then_some(row.turn.number)))
+        }) else {
             return;
         };
         let typed = self
             .asks_answer
             .typed
             .entry(pane.to_owned())
-            .or_insert_with(|| (session.clone(), Answered::default()));
-        if typed.0 != session {
-            *typed = (session, Answered::default());
+            .or_insert_with(|| TypedAnswers {
+                session: session.clone(),
+                answered: Answered::default(),
+                turn,
+            });
+        if typed.session != session {
+            typed.session = session;
+            typed.answered = Answered::default();
         }
-        typed.1.note(text, unix_milliseconds());
+        typed.turn = turn;
+        typed.answered.note(text, unix_milliseconds());
     }
 
     /// The answers to a session's questions that wait in `pane`'s line.

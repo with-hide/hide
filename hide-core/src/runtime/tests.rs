@@ -39,8 +39,9 @@ mod agent_update;
 mod agents_settings_remote;
 #[path = "tests/appearance.rs"]
 mod appearance;
-#[path = "tests/automations.rs"]
+#[path = "tests/asks_answer.rs"]
 mod asks_answer;
+#[path = "tests/automations.rs"]
 mod automations;
 #[path = "tests/awaited_letters.rs"]
 mod awaited_letters;
