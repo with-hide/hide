@@ -106,10 +106,11 @@ impl Runtime {
         reply: Option<ThreadInputReply>,
     ) -> bool {
         let pane = payload.pane_id.clone();
+        let request = payload.request_id.clone();
         match self.start_asks_answer(payload, reply.clone()) {
             Ok(changed) => changed,
             Err(reason) => {
-                self.refuse_asks_answer(&pane, reason, reply.as_ref());
+                self.refuse_asks_answer(&pane, &request, reason, reply.as_ref());
                 false
             }
         }
@@ -118,12 +119,13 @@ impl Runtime {
     fn refuse_asks_answer(
         &self,
         pane: &str,
+        request: &str,
         reason: &'static str,
         reply: Option<&ThreadInputReply>,
     ) {
         crate::diagnostic!(serde_json::json!({
             "component": "asks_answer", "kind": "asks_answer.refused",
-            "pane_id": pane, "reason": reason,
+            "pane_id": pane, "request_id": request, "reason": reason,
         }));
         if let Some(reply) = reply {
             reply(Err(reason));
@@ -200,7 +202,7 @@ impl Runtime {
         }
         self.asks_answerable(&pane_id, &session_id, &text)?;
         if self.input_route(&pane_id) == Route::Queue {
-            self.queue_asks_answer(&pane_id, text, request_id)?;
+            self.queue_asks_answer(&pane_id, session_id, text, request_id)?;
             if let Some(reply) = reply {
                 reply(Ok(ThreadInputState::Queued));
             }
@@ -249,7 +251,14 @@ impl Runtime {
         let Some(context) = self.worker_context.clone() else {
             // Nothing moves between here and the write without a worker.
             let written = write(&|| Ok(()));
-            self.finish_asks_answer(&pane_id, text, request_id, written, reply.as_ref());
+            self.finish_asks_answer(
+                &pane_id,
+                session_id,
+                text,
+                request_id,
+                written,
+                reply.as_ref(),
+            );
             return Ok(true);
         };
         let spawned = thread::Builder::new()
@@ -274,6 +283,7 @@ impl Runtime {
                     };
                     lock(&runtime).finish_asks_answer(
                         &pane_id,
+                        session_id,
                         text,
                         request_id,
                         written,
@@ -294,10 +304,13 @@ impl Runtime {
     fn queue_asks_answer(
         &mut self,
         pane: &str,
+        session_id: String,
         text: String,
         request_id: String,
     ) -> Result<(), &'static str> {
-        self.queue_input(pane, text, Vec::new(), 0, request_id)?;
+        let line = self.queue_input(pane, text, Vec::new(), 0, request_id)?;
+        self.input_queue.queues.mark_answers(pane, line, session_id);
+        self.input_queue_changed();
         self.note_feature_used(crate::product_analytics::Feature::PaneAnswer);
         Ok(())
     }
@@ -307,12 +320,14 @@ impl Runtime {
     fn finish_asks_answer(
         &mut self,
         pane: &str,
+        session_id: String,
         text: String,
         request_id: String,
         written: Result<(), Unwritten>,
         reply: Option<&ThreadInputReply>,
     ) {
         self.asks_answer.sending.remove(pane);
+        let request = request_id.clone();
         if written.is_err() && written != Err(Unwritten::Uncertain) {
             self.turns.untyped(pane);
         }
@@ -329,7 +344,7 @@ impl Runtime {
                 Ok(ThreadInputState::Sent)
             }
             Err(Unwritten::Busy("agent_busy")) => self
-                .queue_asks_answer(pane, text, request_id)
+                .queue_asks_answer(pane, session_id, text, request_id)
                 .map(|()| ThreadInputState::Queued),
             Err(unwritten) => {
                 if let Unwritten::Holds(words) = &unwritten {
@@ -344,7 +359,7 @@ impl Runtime {
                     reply(Ok(state));
                 }
             }
-            Err(reason) => self.refuse_asks_answer(pane, reason, reply),
+            Err(reason) => self.refuse_asks_answer(pane, &request, reason, reply),
         }
     }
 
@@ -379,19 +394,74 @@ impl Runtime {
         typed.answered.note(text, unix_milliseconds());
     }
 
+    /// Whether what the line `id` of `pane` answers (its first line with
+    /// none) still waits: the pane runs the session it was written for and
+    /// each question it names is still asked. None while that is not known,
+    /// before the session's record was read; a line that is no sheet's
+    /// answers, and any while nothing keeps the questions, stands.
+    pub(super) fn queued_answers_stand(&self, pane: &str, id: Option<u64>) -> Option<bool> {
+        let Some((session, text)) = self
+            .input_queue
+            .queues
+            .line(pane, id)
+            .and_then(|line| Some((line.answers.as_deref()?, line.text.as_str())))
+        else {
+            return Some(true);
+        };
+        if !super::backlog::summaries_on(self.ai_settings.as_ref()) {
+            return Some(true);
+        }
+        let row = self.agent_row(pane)?;
+        if row.session_id.as_deref()? != session {
+            return Some(false);
+        }
+        self.snapshot
+            .link_summaries
+            .as_ref()?
+            .projects
+            .values()
+            .flat_map(|project| &project.work)
+            .find(|work| work.session.session_id == session)?;
+        let asked = |line: &String| {
+            row.open_asks.as_ref().is_some_and(|asks| {
+                asks.items
+                    .iter()
+                    .any(|ask| session_answer::question_line(&ask.text) == *line)
+            })
+        };
+        Some(session_answer::named_questions(text).iter().all(asked))
+    }
+
+    /// Whether answers wait in any pane's line.
+    pub(super) fn answers_wait(&self) -> bool {
+        self.input_queue
+            .queues
+            .panes
+            .values()
+            .flat_map(|queue| &queue.lines)
+            .any(|line| !session_answer::named_questions(&line.text).is_empty())
+    }
+
     /// The answers to a session's questions that wait in `pane`'s line.
     pub(super) fn waiting_answers(&self, pane: &str) -> Vec<WaitingAnswersSnapshot> {
+        let over_words = self
+            .leftover_snapshot(pane)
+            .is_some_and(|words| words.refused);
         self.input_queue
             .queues
             .panes
             .get(pane)
             .into_iter()
-            .flat_map(|queue| queue.lines.iter().map(|line| (queue.paused, line)))
+            .flat_map(|queue| queue.lines.iter().map(move |line| (queue, line)))
             .filter(|(_, line)| !session_answer::named_questions(&line.text).is_empty())
-            .map(|(paused, line)| WaitingAnswersSnapshot {
+            .map(|(queue, line)| WaitingAnswersSnapshot {
                 line: line.id,
                 text: line.text.clone(),
-                paused,
+                session_id: line.answers.clone(),
+                paused: queue.paused,
+                typing: queue.typing == Some(line.id),
+                over_words: queue.paused && over_words,
+                failure: line.failure,
             })
             .collect()
     }

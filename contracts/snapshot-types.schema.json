@@ -17927,6 +17927,11 @@
           "type": "string",
           "const": "refused",
           "description": "The pane refused the input."
+        },
+        {
+          "type": "string",
+          "const": "asks_settled",
+          "description": "A question it answers waits no more, or its session left the pane\n([`Line::answers`])."
         }
       ],
       "description": "Why a line did not go, drawn under it while the line is paused (B23,\nB24)."
@@ -40618,6 +40623,10 @@
             "string",
             "null"
           ]
+        },
+        "quote": {
+          "type": "string",
+          "description": "The question's sentence in `text`, when the record kept one."
         }
       },
       "required": [
@@ -42306,9 +42315,29 @@
         "text": {
           "type": "string"
         },
+        "session_id": {
+          "type": "string",
+          "description": "The session it was written for, when a pane's sheet sent it."
+        },
         "paused": {
           "type": "boolean",
           "description": "The line stopped and goes only once the operator sends it on."
+        },
+        "typing": {
+          "type": "boolean",
+          "description": "It is on its way into the terminal, where nothing takes it back."
+        },
+        "over_words": {
+          "type": "boolean",
+          "description": "It stopped at words left in the terminal's input, which it is not typed over."
+        },
+        "failure": {
+          "description": "Why it did not go, for one that stopped so.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputQueueFailure"
+            }
+          ]
         }
       },
       "required": [

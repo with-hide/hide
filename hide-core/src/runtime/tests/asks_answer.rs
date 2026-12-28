@@ -209,6 +209,126 @@ fn answers_at_work_wait_and_go_once_when_the_agent_rests() {
     );
 }
 
+/// Rows 13 and 23: the answers in the pane's line are looked at again before
+/// they are typed. A session that took the other's place, or a question
+/// settled meanwhile, stops them with the reason; they stay on the row to be
+/// taken back, with no question left beside them too.
+#[test]
+fn waiting_answers_whose_question_or_session_is_gone_are_never_typed() {
+    type Change = fn(&mut Runtime);
+    let cases: [(&str, Change); 2] = [
+        ("another session", |runtime| {
+            runtime.snapshot.navigator.agents[0].session_id = Some("another".into());
+        }),
+        ("answered elsewhere", |runtime| {
+            runtime.snapshot.link_summaries.as_mut().unwrap().projects =
+                super::open_asks::summaries(Vec::new());
+        }),
+    ];
+    for (case, change) in cases {
+        let (mut runtime, fake) = pane("working", "", Box::new(takes));
+        send(&mut runtime, payload(TWO)).unwrap();
+        observe(&mut runtime, "idle", 2);
+        change(&mut runtime);
+        runtime.relay_open_asks();
+        let now = unix_milliseconds();
+        runtime.send_queued_lines(now);
+        runtime.send_queued_lines(now + 3_000);
+        assert_eq!(received(&fake), [], "{case}");
+        let held = waiting(&runtime);
+        assert_eq!(held.len(), 1, "{case}");
+        assert_eq!(
+            (
+                held[0].paused,
+                held[0].failure,
+                held[0].session_id.as_deref()
+            ),
+            (
+                true,
+                Some(crate::input_queue::Failure::AsksSettled),
+                Some("lead-session")
+            ),
+            "{case}"
+        );
+    }
+}
+
+/// Just after a restart nothing says yet which questions wait, so the
+/// answers wait for the record and go once it is read.
+#[test]
+fn waiting_answers_wait_for_a_record_not_read_yet() {
+    let (mut runtime, fake) = pane("working", "", Box::new(takes));
+    send(&mut runtime, payload(TWO)).unwrap();
+    let read = runtime.snapshot.link_summaries.take();
+    observe(&mut runtime, "idle", 2);
+    let now = unix_milliseconds();
+    runtime.send_queued_lines(now);
+    assert_eq!(received(&fake), []);
+    runtime.snapshot.link_summaries = read;
+    runtime.relay_open_asks();
+    assert_eq!(
+        (waiting(&runtime)[0].paused, waiting(&runtime)[0].failure),
+        (false, None)
+    );
+    runtime.send_queued_lines(now + 3_000);
+    assert_eq!(received(&fake), once(TWO));
+}
+
+/// Row 14: a waiting line on its way into the terminal says so, and one whose
+/// typing was never answered says that nobody knows, so neither is offered
+/// as one that can simply be taken back or sent again.
+#[test]
+fn waiting_answers_say_when_they_are_on_their_way_or_may_have_landed() {
+    let lost = || crate::engine::fake::unanswered("gone");
+    let (mut runtime, fake) = pane("working", "", Box::new(lost));
+    send(&mut runtime, payload(TWO)).unwrap();
+    assert!(!waiting(&runtime)[0].typing);
+
+    let taken = runtime.input_queue.queues.take("lead", None, Some(1));
+    assert!(taken.is_some());
+    runtime.relay_open_asks();
+    assert!(waiting(&runtime)[0].typing);
+    runtime
+        .input_queue
+        .queues
+        .panes
+        .get_mut("lead")
+        .unwrap()
+        .typing = None;
+
+    observe(&mut runtime, "idle", 2);
+    runtime.send_queued_lines(unix_milliseconds());
+    assert_eq!(received(&fake).len(), 1);
+    let held = waiting(&runtime);
+    assert_eq!(
+        (held[0].typing, held[0].paused, held[0].failure),
+        (false, true, Some(crate::input_queue::Failure::Uncertain))
+    );
+}
+
+/// Row 16: waiting answers that meet words left in the terminal stop there
+/// and say so, until a key there may have changed them.
+#[test]
+fn waiting_answers_say_they_stopped_at_words_left_in_the_terminal() {
+    const TYPED: &str =
+        include_str!("../../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+    let (mut runtime, fake) = pane("working", TYPED, Box::new(takes));
+    send(&mut runtime, payload(TWO)).unwrap();
+    observe(&mut runtime, "idle", 2);
+    runtime.send_queued_lines(unix_milliseconds());
+    assert_eq!(received(&fake), []);
+    let held = waiting(&runtime);
+    assert_eq!((held[0].paused, held[0].over_words), (true, true));
+
+    runtime
+        .delivery_observations
+        .get_mut("lead")
+        .unwrap()
+        .input_generation += 1;
+    runtime.follow_leftovers();
+    assert!(!waiting(&runtime)[0].over_words);
+}
+
 /// Row 14: `취소` takes the waiting answers out of the line, so nothing is
 /// typed, and their questions can be answered again.
 #[test]
@@ -216,8 +336,8 @@ fn waiting_answers_taken_back_never_go_and_can_be_sent_again() {
     let (mut runtime, fake) = pane("working", "", Box::new(takes));
     send(&mut runtime, payload(TWO)).unwrap();
     let line = waiting(&runtime)[0].line;
-    let event = json!({"schema_version": SCHEMA_VERSION, "kind": "input_queue_remove",
-        "payload": {"pane_id": "lead", "id": line}});
+    let event = json!({"schema_version": SCHEMA_VERSION, "kind": "input_queue_take_back",
+        "payload": {"pane_id": "lead", "ids": [line]}});
     runtime.dispatch_json(&serde_json::to_vec(&event).unwrap());
     assert_eq!(waiting(&runtime), []);
 

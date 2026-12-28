@@ -25,7 +25,7 @@ use hide_session::label_transcript::WorkTurn;
 use serde::{Deserialize, Serialize};
 
 use super::Runtime;
-use crate::links::ledger::{LedgerAnswer, LedgerCall, SessionIdentity};
+use crate::links::ledger::{LedgerAnswer, LedgerCall, MissedWork, SessionIdentity};
 use crate::links::worker::LinkClient;
 use crate::model::ReadPhase;
 use crate::node_access::NodeLink;
@@ -46,6 +46,9 @@ pub struct TurnAnswerReadSnapshot {
     /// Absent while nothing was asked.
     pub phase: Option<ReadPhase>,
     pub text: Option<String>,
+    /// The question's sentence in `text`, when the record kept one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -237,7 +240,7 @@ impl Runtime {
             .map_err(|_| "turn_answer_device_unavailable")?;
         Ok(move || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                read_answer(&client, node, &asked)
+                read_answer(&client, node, &asked).map(|read| read.text)
             }))
             .unwrap_or_else(|_| Err("turn_answer_reader_stopped".into()))
         })
@@ -276,7 +279,7 @@ impl Runtime {
         }
     }
 
-    fn finish_turn_answer(&mut self, generation: u64, result: Result<String, String>) -> bool {
+    fn finish_turn_answer(&mut self, generation: u64, result: Result<Read, String>) -> bool {
         self.turn_answer_work.running = false;
         let mut changed = false;
         if generation == self.turn_answer_work.generation {
@@ -287,9 +290,10 @@ impl Runtime {
                 .clone()
                 .unwrap_or_default();
             match result {
-                Ok(text) => {
+                Ok(Read { text, quote }) => {
                     self.snapshot.turn_answer.phase = Some(ReadPhase::Ready);
                     self.snapshot.turn_answer.text = Some(text);
+                    self.snapshot.turn_answer.quote = quote;
                 }
                 Err(code) => self.fail_turn_answer(&pane_id, &code),
             }
@@ -314,12 +318,38 @@ impl Runtime {
     }
 }
 
+/// One message, and the sentence in it a question was asked with.
+struct Read {
+    text: String,
+    quote: Option<String>,
+}
+
+/// The line that says where `asked` was put to the operator. A question a
+/// message closed and the turn after listed again is a new line in the same
+/// words with no sentence of its own, so the newest line before it that has
+/// one says so.
+fn asked_first<'a>(missed: &'a [MissedWork], asked: &'a MissedWork) -> &'a MissedWork {
+    if asked.quote.is_some() {
+        return asked;
+    }
+    missed
+        .iter()
+        .filter(|before| {
+            before.kind == asked.kind
+                && before.quote.is_some()
+                && before.turn_offset < asked.turn_offset
+                && before.text.trim() == asked.text.trim()
+        })
+        .max_by_key(|before| before.turn_offset)
+        .unwrap_or(asked)
+}
+
 /// Reads the turn on the session's node and keeps the one message asked for.
 fn read_answer(
     client: &LinkClient,
     node: Arc<dyn NodeLink>,
     asked: &Asked,
-) -> Result<String, String> {
+) -> Result<Read, String> {
     let LedgerAnswer::Record(record) = client.call(LedgerCall::Record(asked.session.clone()))?
     else {
         return Err("turn_answer_record_invalid".into());
@@ -329,13 +359,14 @@ fn read_answer(
         hide_session::Agent::from_kind(&asked.session.agent).ok_or("turn_answer_unreadable")?;
     let missed = match &asked.message {
         Message::Last { .. } => None,
-        Message::Asking { id } => Some(
+        Message::Asking { id } => Some(asked_first(
+            &record.missed,
             record
                 .missed
                 .iter()
                 .find(|missed| missed.id == *id)
                 .ok_or("ask_context_unrecorded")?,
-        ),
+        )),
     };
     let (offset, witness) = match (&asked.message, missed) {
         (
@@ -368,16 +399,17 @@ fn read_answer(
         READ_TIMEOUT,
     )
     .map_err(|error| error.to_string())?;
-    Ok(match &asked.message {
+    let quote = missed.and_then(|missed| missed.quote.as_deref());
+    let text = match &asked.message {
         // The turn's text is its messages joined by line breaks, so its last
         // `reply_bytes` are the message the card's head was taken from.
         Message::Last { reply_bytes, .. } => last_message(&turn.assistant, *reply_bytes),
-        Message::Asking { .. } => {
-            let quote = missed.and_then(|missed| missed.quote.as_deref());
-            asking_message(&turn, quote).ok_or("ask_context_empty")?
-        }
-    }
-    .to_owned())
+        Message::Asking { .. } => asking_message(&turn, quote).ok_or("ask_context_empty")?,
+    };
+    Ok(Read {
+        text: text.to_owned(),
+        quote: quote.map(str::to_owned),
+    })
 }
 
 /// The newest of the turn's messages that holds the question's sentence, read

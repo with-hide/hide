@@ -3455,4 +3455,32 @@ fn why_an_old_question_was_asked_is_read_by_the_turn_its_record_keeps() {
         )
     );
     assert_eq!(read("unknown"), (Some(ReadPhase::Failed), None));
+
+    // A plain message closed it and the turn after listed it again, with no
+    // sentence of its own: it is said where it was first asked.
+    let quoted = |runtime: &Runtime| runtime.snapshot.turn_answer.quote.clone();
+    let ask = |quote: Option<&str>| crate::links::ledger::NewMissedWork {
+        kind: crate::links::ledger::MissedKind::Ask,
+        text: "Toss or Kakao first?".into(),
+        same_as: None,
+        operator_only: None,
+        to_parent: false,
+        quote: quote.map(str::to_owned),
+    };
+    let again = {
+        let runtime = shared.lock().unwrap();
+        let path = hide_kit::layout::links_store(runtime.state_path.parent().unwrap());
+        let (mut store, _) = crate::links::store::LinkStore::open(&path).unwrap();
+        for (offset, quote) in [(2, Some("Which one first?")), (3, None)] {
+            super::backlog::seed_turn_end(&mut store, &session, offset, turn.witness(), ask(quote));
+        }
+        let record = store.ledger_record(&session).unwrap();
+        record.asks[0].id.clone()
+    };
+    assert!(again.starts_with("missed-3-"), "{again}");
+    assert_eq!(read(&again).0, Some(ReadPhase::Ready));
+    assert_eq!(
+        quoted(&shared.lock().unwrap()).as_deref(),
+        Some("Which one first?")
+    );
 }

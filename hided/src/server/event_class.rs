@@ -318,6 +318,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("input_queue_clear", Screen),
     ("input_queue_remove", Screen),
     ("input_queue_restore", Screen),
+    ("input_queue_take_back", Screen),
     ("input_queue_resume", Screen),
     ("input_queue_send", Screen),
     ("interface_language_set", Screen),

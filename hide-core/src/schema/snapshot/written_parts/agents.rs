@@ -276,7 +276,11 @@ fn open_asks_snapshot() -> OpenAsksSnapshot {
         waiting: vec![WaitingAnswersSnapshot {
             line: 1,
             text: text("text"),
+            session_id: Some(text("session_id")),
             paused: true,
+            typing: true,
+            over_words: true,
+            failure: Some(crate::input_queue::Failure::Uncertain),
         }],
     }
 }
@@ -553,5 +557,6 @@ fn turn_answer_read_snapshot() -> TurnAnswerReadSnapshot {
         ask: Some(text("ask")),
         phase: Some(ReadPhase::Reading),
         text: Some(text("text")),
+        quote: Some(text("quote")),
     }
 }

@@ -1161,7 +1161,7 @@ impl Runtime {
             put_away: away,
         }: &CoreAsks,
     ) {
-        if asks.is_empty() && away.is_empty() {
+        if asks.is_empty() && away.is_empty() && !self.answers_wait() {
             return;
         }
         for agent in agents.iter_mut() {
@@ -1211,10 +1211,11 @@ impl Runtime {
                         _ => None,
                     })
                     .collect();
-                (!items.is_empty()).then(|| OpenAsksSnapshot {
+                let waiting = self.waiting_answers(&agent.pane_id);
+                (!items.is_empty() || !waiting.is_empty()).then(|| OpenAsksSnapshot {
                     session: session.clone(),
                     items,
-                    waiting: self.waiting_answers(&agent.pane_id),
+                    waiting,
                 })
             });
             // A working row, or one its own demand leads, carries its

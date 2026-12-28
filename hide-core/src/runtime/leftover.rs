@@ -197,7 +197,8 @@ impl Runtime {
             }
             true
         });
-        let mut shown = false;
+        // Answers that stopped at those words say so no longer.
+        let mut shown = !changed.is_empty() && self.relay_open_asks();
         for pane in changed {
             shown |= self.leftover_changed(&pane);
         }

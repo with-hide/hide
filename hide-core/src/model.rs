@@ -2520,8 +2520,20 @@ pub struct WaitingAnswersSnapshot {
     /// The line's id, which `input_queue_remove` names.
     pub line: u64,
     pub text: String,
+    /// The session it was written for, when a pane's sheet sent it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     /// The line stopped and goes only once the operator sends it on.
     pub paused: bool,
+    /// It is on its way into the terminal, where nothing takes it back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub typing: bool,
+    /// It stopped at words left in the terminal's input, which it is not typed over.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub over_words: bool,
+    /// Why it did not go, for one that stopped so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<crate::input_queue::Failure>,
 }
 
 /// What every id of a question a session put to the operator starts with

@@ -68,11 +68,21 @@ pub(crate) struct ThreadInterruptPayload {
     pub request_id: String,
 }
 
+/// `취소` on the answers a pane's sheet left waiting: the lines they stand in.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LinesPayload {
+    pub pane_id: String,
+    pub ids: Vec<u64>,
+}
+
 /// What a screen does with a pane's waiting words.
 #[derive(Debug)]
 pub(super) enum QueueEvent {
     /// ✕ on a line.
     Remove(LinePayload),
+    /// `취소` on a pane's waiting answers, one press for every line of them.
+    TakeBack(LinesPayload),
     /// `보내기` on a paused line, while the agent rests.
     Send(LinePayload),
     /// `▶ 이어 보내기`.
@@ -86,8 +96,9 @@ pub(super) enum QueueEvent {
 }
 
 impl QueueEvent {
-    pub(super) const KINDS: [&'static str; 6] = [
+    pub(super) const KINDS: [&'static str; 7] = [
         "input_queue_remove",
+        "input_queue_take_back",
         "input_queue_send",
         "input_queue_resume",
         "input_queue_clear",
@@ -105,6 +116,7 @@ impl QueueEvent {
             "input_queue_resume" => Self::Resume(parse(payload)?),
             "input_queue_clear" => Self::Clear(parse(payload)?),
             "input_queue_restore" => Self::Restore(parse(payload)?),
+            "input_queue_take_back" => Self::TakeBack(parse(payload)?),
             "session_thread_interrupt" => Self::Interrupt(parse(payload)?),
             _ => return None,
         })
@@ -155,7 +167,7 @@ impl Runtime {
 
     /// The lines changed: saved, the open thread's section redrawn, and the
     /// panes' questions laid again beside the answers that wait for them.
-    fn input_queue_changed(&mut self) -> bool {
+    pub(super) fn input_queue_changed(&mut self) -> bool {
         self.save_input_queue();
         self.show_input_queue();
         // Answers waiting here are drawn beside the questions they answer.
@@ -399,6 +411,14 @@ impl Runtime {
                 self.forget_tries(&line.pane_id);
                 let changed = self.input_queue.queues.remove(&line.pane_id, line.id);
                 (line.pane_id, Some(line.id), changed, "removed")
+            }
+            QueueEvent::TakeBack(lines) => {
+                self.forget_tries(&lines.pane_id);
+                let mut changed = false;
+                for id in lines.ids {
+                    changed |= self.input_queue.queues.remove(&lines.pane_id, id);
+                }
+                (lines.pane_id, None, changed, "taken_back")
             }
             QueueEvent::Send(line) => {
                 // Only a paused line's own `보내기`, while the agent rests:
@@ -849,9 +869,17 @@ impl Runtime {
             return false;
         };
         let seq = observation.state_change_seq;
+        // Not known yet, just after a restart: the line waits for the record.
+        let Some(stands) = self.queued_answers_stand(pane, id) else {
+            return false;
+        };
         let Some(line) = self.input_queue.queues.take(pane, id, seq) else {
             return false;
         };
+        if !stands {
+            self.ingest_queued_line(pane, line.id, Sent::Failed(Failure::AsksSettled), seq);
+            return true;
+        }
         let saved = self.save_input_queue_written();
         let device = observation.actor.device_id.clone();
         let Some(engine) = self
@@ -934,7 +962,7 @@ impl Runtime {
             .spawn(move || {
                 // The pane may have moved on while the files were staged: the
                 // write looks once more, last, that it still holds the agent
-                // the line was taken for.
+                // the line was taken for, and that what it answers still waits.
                 let still = || {
                     let runtime = context.runtime.upgrade().ok_or("closed")?;
                     let runtime = lock(&runtime);
@@ -942,6 +970,9 @@ impl Runtime {
                         .delivery_observations
                         .get(&pane_key)
                         .filter(|current| current.actor.same_identity(&actor))
+                        .filter(|_| {
+                            runtime.queued_answers_stand(&pane_key, Some(line_id)) == Some(true)
+                        })
                         .map(|_| ())
                         .ok_or("moved")
                 };

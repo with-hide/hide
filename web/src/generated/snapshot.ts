@@ -403,6 +403,11 @@ export type TurnWait = "background" | "children" | "subagents" | "reply";
 export type TurnEnd = "done" | "interrupted" | "never_ran";
 export type UserTurnKind = "plan_approval" | "question";
 /**
+ * Why a line did not go, drawn under it while the line is paused (B23,
+ * B24).
+ */
+export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused" | "asks_settled";
+/**
  * Why a quiet row is waiting rather than finished or stopped.
  */
 export type AgentWait = "children" | "background" | "reply" | "checks" | "subagents";
@@ -1940,11 +1945,6 @@ export type DeskThreadAskKind =
       title: string;
       line?: string;
     };
-/**
- * Why a line did not go, drawn under it while the line is paused (B23,
- * B24).
- */
-export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused";
 /**
  * Why `되돌리기` could not bring a cleared line back: the waiting line would
  * hold too much.
@@ -6298,9 +6298,25 @@ export interface WaitingAnswers {
   line: number;
   text: string;
   /**
+   * The session it was written for, when a pane's sheet sent it.
+   */
+  session_id?: string;
+  /**
    * The line stopped and goes only once the operator sends it on.
    */
   paused: boolean;
+  /**
+   * It is on its way into the terminal, where nothing takes it back.
+   */
+  typing?: boolean;
+  /**
+   * It stopped at words left in the terminal's input, which it is not typed over.
+   */
+  over_words?: boolean;
+  /**
+   * Why it did not go, for one that stopped so.
+   */
+  failure?: InputQueueFailure;
 }
 /**
  * How many live descendants of a row are in each state the badge draws.
@@ -17908,6 +17924,10 @@ export interface TurnAnswerRead {
    */
   phase: ReadPhase | null;
   text: string | null;
+  /**
+   * The question's sentence in `text`, when the record kept one.
+   */
+  quote?: string;
 }
 export interface Sessions {
   project_id: string | null;
