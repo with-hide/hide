@@ -39,7 +39,8 @@ A page's head (`PageHead`) is two lines beside the back button, the title over o
 On a page that scrolls as one, a mission's, it is `large`: a low bar with back and the action that stays, blurred over a line once something passes under it, and under it the title in large with its line, which go up with the page; the bar then says the title small, with a turn mark that goes back up while the page asks something there.
 
 A reply field (`Composer`) lights its send in lime while there is something to send, and a press on send, ■, 🎤 or anything else in its frame leaves the cursor in the words and the phone's keyboard up.
-It grows to four lines and then scrolls by whole lines, its buttons staying beside the last one.
+Its words run the whole width of the frame, at the size a conversation reads, and grow to six lines, or to a quarter of what the keyboard leaves of the screen where that is less, before they scroll by whole lines; its controls stand in one row under them: `+`, a bot's agent chip, whose effort leaves where the row has no room for it beside the model's whole name, then 🎤, ■ and send at the right (operator 2026-12-28).
+While it listens, the words heard and their bar take that same shape.
 
 With the phone's reduced-motion setting none of this moves: a press lights and goes out, a sheet and a screen open and close, and a head changes at once; what a finger holds still follows it.
 
@@ -58,10 +59,11 @@ The screens going back passes stay as they were left, up to three of them (`KEPT
 What was said meanwhile joins it at its end and nothing moves, the older pages read back to included (`rejoined` in `protocol.ts`); only where more was said than one page holds does it start again from its newest page.
 An agent opened from a conversation goes back to that conversation, and one a notification opened goes back to the page under it.
 A reply being written to an agent stays until the computer takes it, under another screen and after the agent is left alike, and leaves its field then whatever stands over it.
+It passes with every word it showed, since the phone draws a message as the page's own elements and never in an editor (`DrawnPlain` in `web/src/MarkdownText.tsx`), which React would end with the screen it hides.
 Until it is on view again such a screen draws nothing, holds no timer, takes no keyboard and asks the computer for nothing, and no screen reader finds it; a sheet or a find left open on it is closed.
 The phone's store alone says where the person is; `PageStack.tsx` follows it, and a screen whose mission, bot, pull request or automation left gives way to its tab's list.
 
-In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, and let go earlier it settles and nothing has changed.
+In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, off at once while the page draws the screen under it anew, and let go earlier it settles and nothing has changed.
 Over an open menu or sheet that swipe closes it instead, and from a View, the start settings and the add-computer page it goes back as the finger is let go, with nothing following it; a swipe starting inside the page, and a finger from the edge that goes up or down or has nothing to go back from, keeps the page's own scrolling or panning.
 Android's system back goes one step in the same order, an open menu, an open sheet, the screen, and on a list with nothing open it is Android's own, which shows what is behind the app and leaves it.
 A phone browser keeps its own back swipe, and nothing on the page follows a finger there.

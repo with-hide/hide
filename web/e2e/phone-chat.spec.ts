@@ -160,7 +160,8 @@ test("a session's cards are one line with the talk at its end over them, with th
   await field.evaluate((element: HTMLElement) => element.blur());
   await page.setViewportSize(PHONE);
   await still(page);
-  expect((await box(tray)).height).toBeCloseTo(whole, 0);
+  // With the room the keyboard had, all of it shows.
+  expect((await box(tray)).height).toBeGreaterThanOrEqual(whole);
   await expect(last).toBeInViewport({ ratio: 1 });
   await screenshot(page, "phone-chat-session-open");
 });

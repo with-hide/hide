@@ -16,7 +16,8 @@ import { AutomationMentionChip, type MentionedAutomation } from "./glance-automa
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import { LIT_CLASS, MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
+import { MarkdownText, type MarkdownChip } from "../../MarkdownText";
+import { LitStretch, type MarkdownMark } from "../lit-stretch";
 import { WebLink, wordsLinks, type WordsLink } from "../../mobile/markdown";
 import type { CopyText } from "../human-turn-copy";
 import { PROJECT_EXAMPLES, START_EXAMPLES } from "../../deskExamples";
@@ -187,19 +188,6 @@ function LinkedStretch({ text, from, links, mark }: { text: string; from: number
 /** This window's machine, whose threads a pane's thread reference names as a chip (`textMentions`). */
 function useHere(): string {
   return useShellStore((s) => localDeviceId(s.rest));
-}
-
-/** Plain words with the stretch `mark` covers lit, as a find lights its term (`MarkedWords`); a stretch outside them lights nothing. */
-export function LitStretch({ text, mark }: { text: string; mark: MarkdownMark | null }) {
-  if (!mark || mark.to <= 0 || mark.from >= text.length) return <>{text}</>;
-  const [start, end] = [Math.max(mark.from, 0), Math.min(mark.to, text.length)];
-  return (
-    <>
-      {text.slice(0, start)}
-      <mark className={cn(LIT_CLASS, "text-inherit")} data-markdown-lit="true">{text.slice(start, end)}</mark>
-      {text.slice(end)}
-    </>
-  );
 }
 
 /**

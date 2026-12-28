@@ -46,8 +46,12 @@ export function PageStack() {
   const stack = useSyncExternalStore(model.subscribe, model.read);
   const box = useRef<HTMLDivElement>(null);
   const dim = useRef<HTMLDivElement>(null);
-  /** The two screens that move, or are held by a finger, now, and what stops them where they are. */
-  const moving = useRef<{ pair: Pair; hide: () => void; stop: () => void } | null>(null);
+  /**
+   * The two screens that move, or are held by a finger, now, and what stops them where they are. `leaves`: a finger let the front one go,
+   * which is on its way off, or `there`, before the store went back; `then` ends it once both are done.
+   */
+  type Moving = { pair: Pair; hide: () => void; stop: () => void; leaves?: { there: boolean; then: (() => void) | null } };
+  const moving = useRef<Moving | null>(null);
   const { top, under, leaving, motion } = stack;
 
   useEffect(() => model.commit());
@@ -55,9 +59,11 @@ export function PageStack() {
   /** The nearest screen of `role`, which is the first the page draws of it. */
   const drawn = (role: Role) => box.current?.querySelector<HTMLElement>(`:scope > [data-phone-page="${role}"]`) ?? null;
 
+  const dimUnder = (front: HTMLElement) => { dim.current!.style.zIndex = String(Number(front.style.zIndex) - 1); };
+
   /** Readies `front` to pass over `back`, `out` of its place; the one of them that React hides is shown as it stood. */
-  const pairUp = (front: HTMLElement, back: HTMLElement, hidden: HTMLElement, out: number) => {
-    dim.current!.style.zIndex = String(Number(front.style.zIndex) - 1);
+  const pairUp = (front: HTMLElement, back: HTMLElement, hidden: HTMLElement, out: number): Moving => {
+    dimUnder(front);
     const hide = show(hidden);
     const pair: Pair = { front, back, dim: dim.current! };
     place(pair, out);
@@ -93,11 +99,21 @@ export function PageStack() {
     }
     const front = motion.kind === "push" ? on : drawn("leaving")!;
     const back = motion.kind === "push" ? drawn("under")! : on;
-    // Turned halfway, or let go by a finger, it goes on from where it stands.
+    const now = moving.current;
+    if (motion.kind === "pop" && now?.leaves && now.pair.front === front) {
+      // Let go by a finger, it is on its way already and goes on, shown as it stood now that React hid it.
+      dimUnder(front);
+      const [hideBack, hideFront] = [now.hide, show(front)];
+      now.hide = () => { hideBack(); hideFront(); };
+      now.leaves.then = () => { rest(); model.settle(motion.id); };
+      if (now.leaves.there) now.leaves.then();
+      return;
+    }
+    // Turned halfway, it goes on from where it stands.
     const from = (moving.current?.pair.front === front ? standsOut(front) : null) ?? (motion.kind === "push" ? 1 : 0);
     rest();
-    const now = pairUp(front, back, motion.kind === "push" ? back : front, from);
-    now.stop = run(now.pair, from, motion.kind === "push" ? 0 : 1, () => { rest(); model.settle(motion.id); });
+    const moves = pairUp(front, back, motion.kind === "push" ? back : front, from);
+    moves.stop = run(moves.pair, from, motion.kind === "push" ? 0 : 1, () => { rest(); model.settle(motion.id); });
   }, [motion?.id]);
 
   // Whatever else changed the screens while two of them moved: a page put in place of another, another computer.
@@ -109,7 +125,7 @@ export function PageStack() {
     if (!appHost()) return;
     const take = (): Dragged | null => {
       const now = model.read();
-      if (layerOpen() || viewerOpen(usePhone.getState()) || now.under.length === 0 || !backShown()) return null;
+      if (layerOpen() || viewerOpen(usePhone.getState()) || now.under.length === 0 || !backShown() || (moving.current?.leaves && !now.motion)) return null;
       const out = now.motion?.kind === "push" ? standsOut(drawn("top")!) ?? 0 : 0;
       rest();
       if (now.motion) model.settle(now.motion.id);
@@ -122,12 +138,34 @@ export function PageStack() {
       return {
         move(by) { at = Math.min(1, out + by / width); if (moving.current === held) place(held.pair, at); },
         stands: () => moving.current === held,
-        // Gone back, the store's change slides it on from here; a page that stayed after all comes back to its place.
-        end(back) { if (back) requestAnimationFrame(() => { if (!model.read().motion) settle(); }); else settle(); },
+        end(goes) {
+          if (!goes) return settle();
+          // It goes off at once and the store goes back a frame later: the page takes longer than a frame to draw the screen under it
+          // anew, which holds up nothing that moves already.
+          const leaves: NonNullable<Moving["leaves"]> = { there: false, then: null };
+          held.leaves = leaves;
+          held.stop = run(held.pair, at, 1, () => { place(held.pair, 1); leaves.there = true; leaves.then?.(); });
+          requestAnimationFrame(() => setTimeout(() => {
+            const went = () => model.read().top.id !== now.top.id;
+            // Something else went back, or on, in that frame.
+            if (moving.current !== held || went() || (goes() && went())) return;
+            // A page that stayed after all comes back to its place.
+            held.stop();
+            at = standsOut(front) ?? at;
+            held.leaves = undefined;
+            settle();
+          }));
+        },
       };
     };
     return followEdge(take);
   }, [model]);
+
+  // The stack that goes in the middle of a motion leaves none of it to come.
+  useEffect(() => () => {
+    moving.current?.stop();
+    moving.current = null;
+  }, []);
 
   useEffect(() => (appHost() ? followAppBack(goesBack, (changed) => usePhone.subscribe(changed)) : undefined), []);
 
