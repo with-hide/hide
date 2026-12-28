@@ -156,7 +156,7 @@ A prompt whose input was dropped names no digest, so the core answers Hide's own
 The inner prompt hook waits for the outer hook's write for as long as the letter intake has, not for the payload wait: the outer hook holds the bytes and always closes.
 Windows has no nonblocking read of a pipe, so there a reader thread collects stdin and the helper stops waiting for it 500 ms after it began to.
 Current Claude Code and Codex `UserPromptSubmit` input and output shapes are fixed by sanitized fixtures in `hide-agent-hooks/tests/fixtures/`.
-The app probes the installed runtime binaries with a 750 ms bounded version check and requires each agent's declared minimum for Memory injection, Claude Code 2.1.278 and Codex 0.155.1 ([The oldest version of each agent](agent-support.md#the-oldest-version-of-each-agent)).
+The app probes the installed runtime binaries with a version check bounded at 3 s, asked once per version of a program's file, and requires each agent's declared minimum for Memory injection, Claude Code 2.1.278 and Codex 0.155.1 ([The oldest version of each agent](agent-support.md#the-oldest-version-of-each-agent)).
 A runtime below that capability is diagnosed as `Update required` without disabling a supported installed runtime or Sessions browsing.
 
 The helper is stateless, as a hook script must be.

@@ -12,17 +12,28 @@ use hide_platform::programs::Program;
 
 const NAME: &str = "hide-fixture-agent";
 
-/// The program `name` in `folder`, answering `answer` to `--version` and
+/// The program `name` in `folder`, answering `answer` to `--version` at once.
+fn agent(folder: &Path, name: &str, answer: &str) -> PathBuf {
+    agent_after(folder, name, answer, false)
+}
+
+/// The program `name` in `folder`, answering `answer` to `--version`, about a
+/// second late when `slow` as a CLI whose interpreter starts cold does, and
 /// adding a line to `runs.log` beside it each time it runs, started once so
 /// the system's first-start check of a new file does not count against the
 /// version probe's bound.
-fn agent(folder: &Path, name: &str, answer: &str) -> PathBuf {
+fn agent_after(folder: &Path, name: &str, answer: &str, slow: bool) -> PathBuf {
     #[cfg(windows)]
     let path = {
+        let wait = if slow {
+            "\"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n"
+        } else {
+            ""
+        };
         let path = folder.join(format!("{name}.cmd"));
         std::fs::write(
             &path,
-            format!("@echo off\r\necho x>>\"%~dp0runs.log\"\r\necho {answer}\r\n"),
+            format!("@echo off\r\necho x>>\"%~dp0runs.log\"\r\n{wait}echo {answer}\r\n"),
         )
         .unwrap();
         path
@@ -31,11 +42,12 @@ fn agent(folder: &Path, name: &str, answer: &str) -> PathBuf {
     let path = {
         use std::os::unix::fs::PermissionsExt;
         let path = folder.join(name);
+        let wait = if slow { "/bin/sleep 1\n" } else { "" };
         std::fs::write(
             &path,
-            // A builtin only: the probe runs it with the search it was found
-            // on, which holds this folder alone.
-            format!("#!/bin/sh\necho x >> \"${{0%/*}}/runs.log\"\necho '{answer}'\n"),
+            // No program by its name alone: the probe runs it with the search
+            // it was found on, which holds this folder alone.
+            format!("#!/bin/sh\necho x >> \"${{0%/*}}/runs.log\"\n{wait}echo '{answer}'\n"),
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -67,6 +79,17 @@ fn an_agent_cli_is_asked_its_version_once_per_version_of_its_file_on_every_syste
     agent(folder.path(), NAME, "pi 1.0.10");
     assert_eq!(program_version(&program).as_deref(), Some("1.0.10"));
     assert_eq!(runs(folder.path()), 4);
+}
+
+/// Hermes on Windows took longer than the 750 ms the probe once allowed
+/// (2026-12-28), so Hide knew no version of it and held every letter on a
+/// draft until the next prompt.
+#[test]
+fn a_cli_that_takes_a_second_to_answer_is_still_read_on_every_system() {
+    let folder = tempfile::tempdir().unwrap();
+    agent_after(folder.path(), NAME, "Hermes Agent v1.1.1 (2026.9.24)", true);
+    let program = Program::find(folder.path().as_os_str(), NAME).unwrap();
+    assert_eq!(program_version(&program).as_deref(), Some("1.1.1"));
 }
 
 /// A letter held on a draft is read for by the version the diagnosis carries

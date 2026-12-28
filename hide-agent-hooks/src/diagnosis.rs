@@ -398,7 +398,13 @@ impl Diagnosis {
     }
 }
 
-const RUNTIME_VERSION_PROBE_TIMEOUT: Duration = Duration::from_millis(750);
+/// How long a program may take to answer its version. A CLI whose interpreter
+/// starts cold needs its time once per version of its file: Hermes 1.1.1 took
+/// 0.83 s on macOS and went past the 750 ms this once was in most runs on
+/// Windows (2026-12-28), and Hide then knew no version of it. One that hangs
+/// costs the kit's worker this long once per [`UNREAD_RETRY`], well inside
+/// the core's bound for the whole diagnosis.
+const RUNTIME_VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// [`Diagnosis::versions`]: each program's `--version`, asked once per version
 /// of its file ([`program_version`]). One that is not found or answers no
