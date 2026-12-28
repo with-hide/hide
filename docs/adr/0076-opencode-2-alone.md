@@ -35,10 +35,12 @@ What Hide reads of the database:
 
 | What wrote the conversation | Where it stands | Read |
 | --- | --- | --- |
-| OpenCode 2.4 and later | `session_v2`, `session_message`, and an answer's parts as rows of `session_part` | yes |
-| OpenCode 2.1 to 2.3 | the same without `session_part`: the parts stand in the message | yes |
+| OpenCode 2 today (2.6.7) | `session_v2`, `session_message`, and an answer's parts as rows of `session_part` | yes |
+| OpenCode 2.1.0 | the same without `session_part`: the parts stand in the message | yes |
 | OpenCode 1, once OpenCode 2 opened it | moved into 2's tables, its parts in the message | yes |
 | OpenCode 1 alone, or 1 again after the move | `session`, `message`, `part` | no |
+
+The parts moved out of the message between the two; the reader asks each database which it has, and takes both from one that holds both, so the version in between that changed it does not matter.
 
 So a person who moves to OpenCode 2 finds their older conversations in Hide too.
 A database that holds 1's tables alone is refused as `opencode_db_version_1` and lists no session; one without a column the reads need is refused as `opencode_db_schema_unknown`.

@@ -17,5 +17,6 @@ What was changed in the rows:
 
 - Only the tables a reader reads and the one their keys name are kept, with OpenCode's own `CREATE` statements and the indexes of `session_message`; OpenCode 1's own tables are left out of `moved.sql`.
 - The checkout is `/work/app` (the test puts its own folder there) and the home `/home/u`.
+- What `cat /etc/shells` printed is cut to two lines.
 - `asking.sql` is one session cut from a database that holds others.
 - Ids, times, places, statuses and every other field are left as written.

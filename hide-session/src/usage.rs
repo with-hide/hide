@@ -212,7 +212,7 @@ pub(crate) struct CountedRows {
         limit: usize,
     ) -> Result<Vec<Candidate>, crate::ReadRefusal>,
     /// One step's read of a session, on from where the last one ended.
-    pub(crate) read: fn(session: &Path, saved: Checkpoint) -> Result<Step, Refusal>,
+    pub(crate) read: fn(session: &Path, saved: Checkpoint) -> Result<Step, crate::ReadRefusal>,
 }
 
 /// Calls counted from files.
@@ -380,6 +380,21 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
     Ok(out)
 }
 
+/// A database that was not read. One that its agent is writing answers a moment
+/// later; why another was refused is told here alone, since the ledger hears
+/// only that it was.
+fn database_refused(agent: Agent, refusal: &crate::ReadRefusal) -> Refusal {
+    if let crate::ReadRefusal::Refused(reason) = refusal {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "session_usage",
+            "kind": "session_usage.database_refused",
+            "agent": agent.as_str(),
+            "reason": reason,
+        }));
+    }
+    Refusal::Database
+}
+
 /// The candidates of every account's database, each asked once. One that
 /// cannot be read now, busy as it routinely is, is counted as passed over, so
 /// the listing is made again and no session of it is taken for gone.
@@ -397,7 +412,10 @@ fn list_rows(
         }
         match (counted.list)(&root.place, since_ms, CANDIDATE_LIMIT + 1) {
             Ok(found) => out.files.extend(found),
-            Err(_) => out.skipped += 1,
+            Err(refusal) => {
+                database_refused(agent, &refusal);
+                out.skipped += 1;
+            }
         }
         asked.push(root.place.clone());
     }
@@ -447,7 +465,8 @@ pub fn read(
         Counted::Rows(counted) => {
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| Refusal::OutsideRoot)?;
-            return (counted.read)(path, saved.unwrap_or_default());
+            return (counted.read)(path, saved.unwrap_or_default())
+                .map_err(|refusal| database_refused(agent, &refusal));
         }
     };
     let file = checked_file(accounts, agent, path)?;

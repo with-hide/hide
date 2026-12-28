@@ -371,10 +371,9 @@ impl Placed {
     /// The file the session is kept in: its own, or the database of every
     /// session, which the session's path lies below.
     fn file(&self) -> &Path {
-        if matches!(self.agent, Agent::Hermes | Agent::OpenCode) {
-            self.path.parent().unwrap()
-        } else {
-            &self.path
+        match self.path.parent() {
+            Some(database) if database.is_file() => database,
+            _ => &self.path,
         }
     }
 
