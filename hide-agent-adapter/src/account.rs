@@ -486,11 +486,11 @@ fn default_of(var: &AccountVar, os: Os) -> Option<&Template> {
     }
 }
 
-/// The folders below the home where `path` is for the default profile of a
-/// node that honours no variable: what a fake home lays out for the agent
+/// The folders below the home where `path` is on `os` for the default profile
+/// of a node that honours no variable: what a fake home lays out for the agent
 /// (`journey::JourneyAdapter::home_folder`). `None` when the agent has no
 /// such place of its own.
-pub fn default_folder(rule: &AccountRule, path: AccountPath) -> Option<Vec<String>> {
+pub fn default_folder(rule: &AccountRule, path: AccountPath, os: Os) -> Option<Vec<String>> {
     let template = match rule.path(path) {
         PathRule::Same(template)
         | PathRule::Split {
@@ -501,7 +501,7 @@ pub fn default_folder(rule: &AccountRule, path: AccountPath) -> Option<Vec<Strin
     let mut parts = match &template.base {
         Base::Home => Vec::new(),
         Base::Var(name) => {
-            let default = default_of(rule.var(name)?, Os::current())?;
+            let default = default_of(rule.var(name)?, os)?;
             debug_assert_eq!(default.base, Base::Home);
             default.parts.clone()
         }

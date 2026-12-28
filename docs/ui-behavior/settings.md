@@ -134,7 +134,7 @@ A saved old `off` becomes `app_closed`; whether a phone receives notifications b
 ### Usage settings
 
 Usage follows Notifications in the App group, with a gauge mark and the localized Usage title.
-The page walks the shared adapter declaration so all six agents appear even before a read.
+The page walks the shared adapter declaration so all seven agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
 A window that could not be read keeps its row with `Unavailable`: a pin already on it can be switched off, and with no pin its switch is disabled.
@@ -181,7 +181,7 @@ Under them, in every window of a computer whose Hide is not built from source, `
 ### Models by purpose
 
 `용도별 모델` (`Models by purpose`) follows `에이전트` in the machine group.
-It opens with `Desk, 미션, 에이전트가 다른 에이전트에게 일을 맡길 때 이 목록을 참고해요.` and holds one group, `일 맡길 에이전트와 모델`: the agent items the operator wants work handed to, at most 16 (kept as `conductor_settings.candidates`): each row's agent item, its model from that item's own list (disabled with why when that list cannot be read; the default marked as in the [Start panel](start-usage.md#start-panel)), its effort automatic or fixed, and what it is for; an agent this machine has not installed is dimmed with `설치 안 됨`.
+It opens with `Desk, 미션, 에이전트가 다른 에이전트에게 일을 맡길 때 이 목록을 참고해요.` and holds one group, `일 맡길 에이전트와 모델`: the agent items the operator wants work handed to, at most 16 (kept as `conductor_settings.candidates`): each row's agent item, its model from that item's own list (the start panel's line to type a name in, kept once it closes, when there is no list to read; the default marked as in the [Start panel](start-usage.md#start-panel)), its effort automatic or fixed, and what it is for; an agent this machine has not installed is dimmed with `설치 안 됨`.
 The agent cell is the start panel's item list for this machine, named the same way (PRD agent-profiles-phase2 D-01, D-06, B7): every agent Hide starts, its built-in item first and then the profiles this machine lists for it (`Claude Code`, `Claude Code · work`, `Claude Code · opengateway`), so the same agent can take several rows that differ by item; with no profile on the machine the cell names the agents as before (B1).
 Picking another item clears the row's model and effort, which were the other item's; the built-in item is kept as a row was before profiles, so an older row reads as the agent's built-in item (B14).
 The model cell lists the picked item's models by the names its agent shows (a gateway profile's `deepseek` or `glm` names), and the agent's own list where the profile's could not be read (B8, B9).

@@ -72,6 +72,7 @@ fn kit_piece_snapshot() -> KitPieceSnapshot {
         state: ComponentState::Installed,
         why: Some(part_why()),
         location: Some(text("location")),
+        settings: Some(text("settings")),
         repairs: true,
     }
 }

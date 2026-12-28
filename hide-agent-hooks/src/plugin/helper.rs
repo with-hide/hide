@@ -78,6 +78,13 @@ struct Input {
     /// (the `session` operation), so the pane gets nothing: kept as the
     /// hook's failure, which Settings and `doctor` show.
     unnamed: Option<String>,
+    /// The command that starts the agent's shared process again, from a pane
+    /// whose shared process started before this script's file was written (the
+    /// `session` operation), and when it started, in seconds since 1970. Unless
+    /// an earlier script answers there, it runs without one: kept as the
+    /// hook's failure until one does.
+    start_again: Option<String>,
+    process_started: f64,
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
@@ -224,6 +231,13 @@ pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
     let shown = agent
         .shares_a_process()
         .then(|| placed(&home, started + LETTERS_BUDGET));
+    // The shared process asks these for each conversation it opens or runs.
+    if shown.is_some()
+        && matches!(operation, Some("start" | "prompt"))
+        && report::shared_process_answers(&home, agent.runtime()).is_err()
+    {
+        delivery::diagnose(&home, "shared_process_record");
+    }
     if shown == Some(None) && operation != Some("tool") {
         answer(&json!({ "pane": null }));
         return;
@@ -712,6 +726,36 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
     if let Some(why) = &input.unnamed {
         let outcome = report::outcome(Ok(()), Err(format!("the conversation it shows: {why}")));
         report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
+        return json!({ "reported": false });
+    }
+    if let Some(command) = &input.start_again {
+        let since = Duration::try_from_secs_f64(input.process_started)
+            .ok()
+            .and_then(|started| UNIX_EPOCH.checked_add(started))
+            .unwrap_or(UNIX_EPOCH);
+        match report::shared_process_answered_since(home, agent.runtime(), since) {
+            Ok(true) => return json!({ "reported": true }),
+            Ok(false) => {}
+            Err(_) => {
+                delivery::diagnose(home, "shared_process_record");
+                return json!({ "reported": false });
+            }
+        }
+        let outcome = report::outcome(
+            Ok(()),
+            Err(format!(
+                "{} was running before Hide's {} was put in: guidance, letters and guards begin once `{command}` was run, or once it ended by itself",
+                agent.adapter.label,
+                agent.dialect.noun().to_lowercase(),
+            )),
+        );
+        report::record_and_say(
+            home,
+            &pane,
+            agent.runtime(),
+            report::SHARED_PROCESS,
+            &outcome,
+        );
         return json!({ "reported": false });
     }
     let who = reporter(agent, &input);

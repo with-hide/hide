@@ -59,6 +59,7 @@ Each send logs `input.rung` with its route and pane identity, never the text.
 | Claude Code | launch prompt, typed | none Hide can use: its messaging socket holds a message for a session Hide starts (below) | yes | yes | yes |
 | Codex | launch prompt, typed | running input is typed so it reaches the current turn after the running tool | yes | yes | yes |
 | Antigravity | typed | none Hide can address: its language server takes a message only with a start flag of its own and a port read from its log | yes | yes | yes |
+| Hermes | launch prompt, typed | `--query=<prompt>`, one word: after `-q` a prompt that begins with an option of Hermes's own is read as that option; held through the questions Hermes asks before its chat and sent once they are answered (0.23.4 and 1.1.1, 2026-12-27) | yes | yes | yes |
 | Grok | launch prompt, typed | none declared | yes | yes | yes |
 | omp | launch prompt, typed | none declared | yes | yes | yes |
 | Pi | typed | none: Pi 1.0.4 holds a start prompt, but reads one that starts with `@` as a file to attach, `--` or not, and exits 1 when there is none, so its brief is typed rather than changed or split by its first character | yes | yes | yes |

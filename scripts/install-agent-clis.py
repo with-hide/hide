@@ -47,13 +47,19 @@ import time
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
-from agent_journey import account  # noqa: E402
-from agent_journey.clis import AGY_SYSTEMS, TABLE, matches, table as pins  # noqa: E402
+from agent_journey import account, fake_lane, hermes_words  # noqa: E402
+from agent_journey.clis import AGY_SYSTEMS, HERMES_SCRIPTS, TABLE, matches, table as pins  # noqa: E402
+from agent_live_check.system import home_env  # noqa: E402
 
 WINDOWS = os.name == "nt"
 # Where each pinned release comes from: the vendor's installer, or its release files.
 GROK_INSTALLER = "https://x.ai/cli/install.sh"
 OMP_RELEASES = "https://github.com/can1357/oh-my-pi/releases/download"
+# Where Hermes's scripts are read from, in this order: GitHub's own file host
+# refused a runner in 3 of the first 20 installs (429 and 503, 2026-12-27), and
+# the row's sha256 says that the mirror's is the same file.
+HERMES_SOURCES = ("https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/{name}",
+                  "https://cdn.jsdelivr.net/gh/NousResearch/hermes-agent@{commit}/scripts/{name}")
 # A download is curl's to make, with the retry it already knows: `--retry`
 # asks again on a timeout and on 408, 429, 500, 502, 503 or 504, and never on a
 # 403, a 404 or a TLS failure.
@@ -74,12 +80,12 @@ CURL_RETRY_FLAGS = ("--fail", "--location", "--silent", "--show-error",
 # 18 a body short of its declared length, 52 an empty reply, 56 a reset or other
 # receive failure while the transfer ran.
 DROPPED_CONNECTION_EXITS = frozenset({18, 52, 56})
-# The install steps that run this give it 10 minutes (.github/workflows/
+# The install steps that run this give it 15 minutes (.github/workflows/
 # agent-clis.yml, holder-restart.yml, agent-journey.yml). One step downloads
 # omp's 282 MB binary and agy's 66 to 207 MB file, so the deadline leaves room
 # for all of them at the ~4 to 11 MB/s the runners have shown (a step measured
 # 25 s on Linux and 67 s on Windows) and for the version checks after them: the
-# whole step's 600 s stays untouched for anything but a download that is hanging.
+# whole step's 900 s stays untouched for anything but a download that is hanging.
 DOWNLOAD_SECONDS = 120
 # Waits between curl runs that ended on a dropped connection, and no run starts
 # once the deadline is spent.
@@ -98,6 +104,11 @@ def table():
                        or not re.fullmatch(r"[0-9a-f]{128}", str((files.get(system) or {}).get("sha512", "")))]
             if missing:
                 raise SystemExit(f"{TABLE}: {kind} needs a url and sha512 for {', '.join(missing)}")
+        if row["installer"] == "hermes":
+            missing = [name for name in HERMES_SCRIPTS
+                       if not re.fullmatch(r"[0-9a-f]{64}", str((row.get("scripts") or {}).get(name, "")))]
+            if missing or not re.fullmatch(r"[0-9a-f]{40}", str(row.get("commit", ""))):
+                raise SystemExit(f"{TABLE}: {kind} needs a commit and the sha256 of {', '.join(HERMES_SCRIPTS)}")
     return rows
 
 
@@ -230,6 +241,16 @@ def fetch(url, dest):
         time.sleep(wait)
 
 
+def fetch_any(urls, dest):
+    """The first of `urls`, each the same file, that can be downloaded."""
+    for url in urls[:-1]:
+        try:
+            return fetch(url, dest)
+        except SystemExit as refused:
+            print(f"{refused}; asking another host", file=sys.stderr)
+    return fetch(urls[-1], dest)
+
+
 def agy(row, prefix):
     """agy's file for this system at the url the row records, checked against
     the row's sha512: the vendor's installer serves only its latest release,
@@ -258,13 +279,51 @@ def agy(row, prefix):
     return program
 
 
-INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy}
+# What keeps Hermes's installer to the program: no question, no browser, no
+# screen control, and no background process registered with the system.
+HERMES_FLAGS = {"install.sh": ("--non-interactive", "--skip-browser", "--skip-computer-use", "--no-gateway-service"),
+                "install.ps1": ("-NonInteractive", "-SkipBrowser", "-SkipComputerUse", "-NoGatewayService")}
 
 
-def answered(program):
+def hermes(row, prefix):
+    """Hermes from its own install script at the pinned commit, checked
+    against the row's sha256, in a home of its own: it puts its source, its
+    Python and its packages in the home's Hermes folder and a launcher beside
+    it, which names that folder by its path. PyPI holds an old release, and
+    the script takes no folder of its own. An older release's script lacks
+    some of the flags, and is given those it reads (0.23.4 has no
+    `--no-gateway-service`)."""
+    name = HERMES_SCRIPTS[1 if WINDOWS else 0]
+    home = prefix / "hermes"
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as temporary:
+        script = fetch_any([source.format(commit=row["commit"], name=name) for source in HERMES_SOURCES],
+                           Path(temporary) / name)
+        body = script.read_bytes()
+        if hashlib.sha256(body).hexdigest() != row["scripts"][name]:
+            raise SystemExit(f"hermes: {name} at {row['commit']} does not match the sha256 {TABLE.name} records")
+        text = body.decode("utf-8", "replace")
+        flags = [flag for flag in HERMES_FLAGS[name] if ("$" + flag[1:] if WINDOWS else flag) in text]
+        command = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Commit"]
+                   if WINDOWS else [bash(), str(script), "--commit"])
+        fake_lane.hermes_quiet(home)
+        run([*command, row["commit"], *flags], home_env(home))
+    return home / ("AppData/Local/hermes/bin/hermes.exe" if WINDOWS else ".local/bin/hermes")
+
+
+INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy, "hermes": hermes}
+
+
+def home_of(kind, prefix):
+    """The variables a check of an installed CLI runs with: Hermes answers
+    nothing in a home its packages were not put in place for."""
+    return {**os.environ, **(home_env(prefix / "hermes") if kind == "hermes" else {})}
+
+
+def answered(program, env=None):
     """What the program says its version is."""
     result = subprocess.run([str(program), "--version"], capture_output=True, text=True, timeout=120,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, env=env)
     return (result.stdout + result.stderr).strip().splitlines()[0][:120] if result.stdout + result.stderr else ""
 
 
@@ -318,10 +377,10 @@ def full_access_flags():
     return {row["agent_cli"]: row.get("full_access_flag") or [] for row in rows}
 
 
-def helped(program):
+def helped(program, env=None):
     """What the program's `--help` prints."""
     result = subprocess.run([str(program), "--help"], capture_output=True, text=True, timeout=120,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, env=env)
     return result.stdout + result.stderr
 
 
@@ -370,10 +429,14 @@ def main(argv=None):
             notes.append(f"{kind}: installed pin; journey must check version")
             lines.append(f"{kind}={program}")
             continue
-        version = answered(program)
+        env = home_of(kind, prefix)
+        version = answered(program, env)
         notes.append(f"{kind} {version}")
         if not matches(rows[kind]["version"], version):
             mismatches.append(f"{kind} answered {version!r}, {TABLE.name} pins {rows[kind]['version']}")
+        if rows[kind]["installer"] == "hermes":
+            folder = prefix / "hermes" / ("AppData/Local/hermes" if WINDOWS else ".hermes")
+            mismatches.extend(f"{kind} {version}: {line}" for line in hermes_words.check(folder, env))
         flags = access.get(kind, [])
         if kind in FULL_ACCESS_PROOF:
             lacking = unproved(kind, program)
@@ -382,7 +445,7 @@ def main(argv=None):
                                   f"{' '.join(full_access_words(kind))} do not give full access: "
                                   f"its {' '.join(FULL_ACCESS_PROOF[kind][0])} lacks {'; '.join(lacking)}")
         else:
-            missing = unknown_flags(flags, helped(program)) if flags else []
+            missing = unknown_flags(flags, helped(program, env)) if flags else []
             if missing:
                 mismatches.append(f"{kind} {version}: --help lists no {', '.join(missing)}, "
                                   "which its adapter declares as full access")

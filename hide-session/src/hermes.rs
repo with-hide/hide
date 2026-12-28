@@ -270,17 +270,6 @@ impl Session {
     pub(crate) fn model(&self) -> Option<&str> {
         self.model.as_deref()
     }
-
-    /// Whether the session ran in `cwd`. One that records no folder says
-    /// nothing against it, and its id, which only its own pane reports, names
-    /// it alone.
-    fn runs_in(&self, cwd: &str) -> bool {
-        let Some(own) = self.cwd.as_deref() else {
-            return true;
-        };
-        let canonical = |path: &str| hide_platform::fs::identity::canonical(Path::new(path)).ok();
-        own == cwd || canonical(own).is_some_and(|own| Some(own) == canonical(cwd))
-    }
 }
 
 fn session(connection: &Connection, id: &str) -> rusqlite::Result<Option<Session>> {
@@ -374,8 +363,11 @@ fn read_session(path: &Path) -> std::result::Result<Session, ReadRefusal> {
     })??)
 }
 
-/// Proves that `path` names a session of the operator's that ran in `cwd`,
-/// from the session's own row. Its reach counts messages by their ids, as
+/// Proves that `path` names a session of the operator's, from the session's
+/// own row. The id a pane reports, which only the chat in it says, proves it
+/// alone, as it resumes it alone: Hermes opens a conversation from any folder,
+/// so the pane that took it over can stand in another one. With no id reported
+/// the session has to have run in `cwd`. Its reach counts messages by their ids, as
 /// its conversation read does. A session has no file of its own to watch, so
 /// none is named.
 pub(crate) fn proof(
@@ -388,13 +380,14 @@ pub(crate) fn proof(
         return Err(anyhow!("label_session_id_mismatch"));
     }
     let session = read_session(path).map_err(anyhow::Error::new)?;
-    let cwd = cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?;
-    // Only the id its own pane reports proves a session that names no folder.
-    if session.cwd.is_none() && reported_id.is_none() {
-        return Err(anyhow!("label_session_cwd_unconfirmed"));
-    }
-    if !session.runs_in(cwd) {
-        return Err(anyhow!("label_session_cwd_mismatch"));
+    if reported_id.is_none() {
+        let unconfirmed = || anyhow!("label_session_cwd_unconfirmed");
+        let cwd = cwd.ok_or_else(unconfirmed)?;
+        let own = session.cwd.as_deref().ok_or_else(unconfirmed)?;
+        let canonical = |path: &str| hide_platform::fs::identity::canonical(Path::new(path)).ok();
+        if own != cwd && canonical(own).is_none_or(|own| Some(own) != canonical(cwd)) {
+            return Err(anyhow!("label_session_cwd_mismatch"));
+        }
     }
     Ok(ConfirmedLabelSession {
         owner: crate::label_owner::reference_token(Agent::Hermes, "id", id)
@@ -456,46 +449,82 @@ struct Listed {
     cwd: Option<String>,
     /// When its newest message was written, else when it began.
     written_ms: u64,
+    /// Its newest message and how often what it wrote before changed.
+    stamp: String,
 }
 
-/// The operator's sessions written since `since`, in milliseconds, newest
-/// first and at most [`crate::sqlite::SEARCH_ROWS`], from the
-/// [`LISTED_ROWS`] a listing looks at.
-fn listed(connection: &Connection, since: u64) -> rusqlite::Result<Vec<Listed>> {
+/// The operator's sessions written from `since` to `until`, in milliseconds,
+/// newest first and at most `limit`, from the [`LISTED_ROWS`] a listing looks
+/// at.
+fn listed(
+    connection: &Connection,
+    since: u64,
+    until: u64,
+    limit: i64,
+) -> rusqlite::Result<Vec<Listed>> {
     connection
         .prepare(&format!(
             "SELECT id, CASE WHEN octet_length(cwd) <= {FOLDER_LIMIT_BYTES} THEN cwd END, \
              coalesce((SELECT max(timestamp) FROM messages WHERE session_id = s.id), started_at) \
-             AS written \
+             AS written, \
+             coalesce((SELECT max(id) FROM messages WHERE session_id = s.id), 0), \
+             transcript_revision, rewind_count \
              FROM (SELECT * FROM {SESSIONS} \
                    ORDER BY coalesce(last_activity_at, started_at) DESC, started_at DESC \
                    LIMIT {LISTED_ROWS}) s \
-             WHERE NOT {DELEGATED} AND written * 1000.0 >= ?1 \
-             ORDER BY written DESC, id LIMIT ?2"
+             WHERE NOT {DELEGATED} AND round(written * 1000.0) BETWEEN ?1 AND ?2 \
+             ORDER BY written DESC, id LIMIT ?3"
         ))?
-        .query_map(params![since as f64, crate::sqlite::SEARCH_ROWS], |row| {
+        .query_map(params![since as f64, until as f64, limit], |row| {
+            let (newest, revision, rewinds): (i64, i64, i64) =
+                (row.get(3)?, row.get(4)?, row.get(5)?);
             Ok(Listed {
                 id: row.get(0)?,
                 cwd: row.get(1)?,
                 written_ms: milliseconds(row.get(2)?),
+                stamp: format!("{newest}:{revision}:{rewinds}"),
             })
         })?
         .collect()
 }
 
+/// The operator's sessions in `database` written from `since` to `until`,
+/// each as its path below it, a stamp that changes with its messages and when
+/// it was last written; none with no database there. One that names no folder
+/// is left out: only the pane that shows it proves whose it is.
+pub(crate) fn changed(
+    database: &Path,
+    since: u64,
+    until: u64,
+    limit: i64,
+) -> std::result::Result<Vec<(PathBuf, String, u64)>, ReadRefusal> {
+    if crate::sqlite::absent(database) {
+        return Ok(Vec::new());
+    }
+    Ok(with_read(database, |connection| {
+        listed(connection, since, until, limit)
+    })?
+    .into_iter()
+    .filter(|session| session.cwd.is_some() && valid_native_id(&session.id))
+    .map(|session| (database.join(session.id), session.stamp, session.written_ms))
+    .collect())
+}
+
 fn newest_in(database: &Path, cwd: &str) -> std::result::Result<Option<String>, ReadRefusal> {
     let expected = hide_platform::fs::identity::canonical(Path::new(cwd))
         .map_err(|_| "session_cwd_unavailable")?;
-    Ok(with_read(database, |connection| listed(connection, 0))?
-        .into_iter()
-        .find(|session| {
-            valid_native_id(&session.id)
-                && session.cwd.as_deref().is_some_and(|own| {
-                    hide_platform::fs::identity::canonical(Path::new(own))
-                        .is_ok_and(|own| own == expected)
-                })
-        })
-        .map(|session| session.id))
+    Ok(with_read(database, |connection| {
+        listed(connection, 0, u64::MAX, crate::sqlite::SEARCH_ROWS)
+    })?
+    .into_iter()
+    .find(|session| {
+        valid_native_id(&session.id)
+            && session.cwd.as_deref().is_some_and(|own| {
+                hide_platform::fs::identity::canonical(Path::new(own))
+                    .is_ok_and(|own| own == expected)
+            })
+    })
+    .map(|session| session.id))
 }
 
 /// Whether the account's database keeps session `id`; `false` with no
@@ -521,11 +550,13 @@ pub(crate) fn worked_folders(
     if crate::sqlite::absent(database) {
         return Ok(Vec::new());
     }
-    Ok(with_read(database, |connection| listed(connection, since))?
-        .into_iter()
-        .filter_map(|session| Some((PathBuf::from(session.cwd?), session.written_ms)))
-        .filter(|(cwd, _)| cwd.is_absolute())
-        .collect())
+    Ok(with_read(database, |connection| {
+        listed(connection, since, u64::MAX, crate::sqlite::SEARCH_ROWS)
+    })?
+    .into_iter()
+    .filter_map(|session| Some((PathBuf::from(session.cwd?), session.written_ms)))
+    .filter(|(cwd, _)| cwd.is_absolute())
+    .collect())
 }
 
 /// How far the session reaches with the changes Hermes made to its messages,

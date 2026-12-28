@@ -49,7 +49,7 @@ import { agentPlace } from "../mobile/sentWords";
 /** Words just sent, which the computer does not show yet (mission-186): to a session at rest, to one at work, and to a bot's thread; then said with no link, and waiting for the person once it is back. */
 const PHONE_SENT_SCENES = ["phone-sent", "phone-sent-waits", "phone-bot-sent", "phone-kept", "phone-kept-asks", "phone-bot-kept-asks"] as const;
 type PhoneSentScene = (typeof PHONE_SENT_SCENES)[number];
-const PHONE_START_SCENES = ["phone-start", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
+const PHONE_START_SCENES = ["phone-start", "phone-start-no-list", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
 type PhoneStartScene = (typeof PHONE_START_SCENES)[number];
 
 export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-room" | "phone-room-asks" | "phone-room-asks-open" | "phone-room-running" | PhoneSentScene | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-conversation-new" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | "phone-bot-model-sheet" | BotToBotPhoneScene | DevicePhoneScene;
@@ -87,6 +87,8 @@ const CATALOG = {
 
 /** The start sheet's (`phone-start`): a project whose machine lists a second Claude account, which its starts run in. */
 const START_CATALOG: StartCatalog = { ...CATALOG, targets: [{ id: "c1", device_id: "local", place: "shop-api · main", project: "shop-api", project_id: "p1", branch: "main", main: true, device_label: null, connected: true, files: true, profiles: { claude: "회사" } }] };
+/** An agent with no model list, whose page takes a typed name. */
+const NO_LIST_CATALOG: StartCatalog = { ...START_CATALOG, kinds: [...START_CATALOG.kinds, { id: "hermes", models: [], efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] }], remembered: { ...START_CATALOG.remembered, kind: "hermes" } };
 /** A machine whose node dials this computer, which takes no file from a phone. */
 const NO_FILES_CATALOG: StartCatalog = { ...START_CATALOG, targets: [{ ...START_CATALOG.targets[0]!, id: "c2", device_id: "studio", device_label: "studio", files: false, profiles: undefined }] };
 const START_TEXT = "이 화면처럼 정산표를 보여 줘. 엑셀 칸 이름은 그대로 써 줘.";
@@ -284,7 +286,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       missionFolds: missionPage ? { [`done:${opened}`]: true } : {}, missionDrafts: {}, missionAnswer: null, missionAnswerError: null,
       prs, prOpen: prKey, prFiles: true, prFile: state.startsWith("phone-pr-file") ? PR_FILE : null, prRead: state.startsWith("phone-pr-file") ? phonePrRead(state) : null, prPending: null, prNotice: null, prDelegated: null,
       prConfirm: state === "phone-pr-merge" && page ? confirmOf(page, prHostOf(page, prs.projects)) : null,
-      startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start-no-files" ? NO_FILES_CATALOG : starting ? START_CATALOG : null,
+      startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start-no-files" ? NO_FILES_CATALOG : state === "phone-start-no-list" ? NO_LIST_CATALOG : starting ? START_CATALOG : null,
       takesFiles: starting || conversation, files: state === "phone-start-files" ? startFiles() : [],
       ...(starting ? { startSheet: { ...before.startSheet, open: true, text: state === "phone-start-files" ? START_TEXT : "" } } : {}),
       prDelegate: state === "phone-pr-delegate" && page

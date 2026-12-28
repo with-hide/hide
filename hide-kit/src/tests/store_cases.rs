@@ -24,7 +24,9 @@ fn every_agent() -> Fixture {
         record.set_agent_choice(adapter.id, true);
     }
     record::save(fixture.home(), &record).unwrap();
-    std::fs::create_dir_all(fixture.home().join(".gemini/config")).unwrap();
+    for folder in [".gemini/config", ".hermes"] {
+        std::fs::create_dir_all(fixture.home().join(folder)).unwrap();
+    }
     with_git(&fixture);
     fixture
 }
@@ -150,19 +152,20 @@ fn cells(report: &StoreReport, id: &str) -> BTreeMap<String, CellState> {
 }
 
 fn all(state: CellState) -> BTreeMap<String, CellState> {
-    ["agents", "antigravity", "claude"]
+    ["agents", "antigravity", "claude", "hermes"]
         .into_iter()
         .map(|column| (column.to_owned(), state))
         .collect()
 }
 
-/// The three skills folders of the default accounts.
-fn folders(fixture: &Fixture) -> [PathBuf; 3] {
+/// The four skills folders of the default accounts.
+fn folders(fixture: &Fixture) -> [PathBuf; 4] {
     let home = fixture.home();
     [
         home.join(".claude/skills"),
         home.join(".agents/skills"),
         home.join(".gemini/config/skills"),
+        home.join(".hermes/skills"),
     ]
 }
 

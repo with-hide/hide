@@ -229,6 +229,7 @@ fn kit_agents(runtime: &mut Runtime, agents: &[(&str, bool, bool)]) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                settings: None,
                 repairs: false,
             },
             hook: None,

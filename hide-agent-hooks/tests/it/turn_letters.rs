@@ -29,7 +29,8 @@ enum Through {
     /// A command hook of the agent's own, one run an event.
     Hook,
     /// Hide's extension in the agent, which asks its helper and confirms what
-    /// the agent stored (`src/pi_extension/extension.js`).
+    /// the agent stored (`src/pi_extension/extension.js`,
+    /// `src/hermes_plugin/plugin.py`).
     Extension,
 }
 
@@ -86,6 +87,7 @@ fn belled_agents() -> Vec<Agent> {
         claude_like("codex"),
         extension("pi"),
         extension("omp"),
+        extension("hermes"),
         Agent {
             id: "grok",
             through: Through::Hook,
@@ -189,6 +191,9 @@ impl Machine {
                         json!({"context": "", "ids": [], "remaining": 0})
                     }
                 }
+                // The pane that shows the conversation of an agent whose
+                // script runs in no pane.
+                "registration" => json!({"pane_id": "w1:p1"}),
                 "letter_confirm" => {
                     core.confirmed += 1;
                     json!({"confirmed": command["ids"]})
@@ -226,8 +231,13 @@ impl Machine {
     /// prompt opens is reported, and letters are confirmed once the agent
     /// stored the message that carries them.
     fn extend(&self, agent: &str, operation: &str, payload: &Value) -> Value {
+        let hook = hide_agent_adapter::adapter(agent).unwrap().hook;
+        let hide_agent_adapter::HookInstall::Plugin(dialect) = hook else {
+            panic!("{agent} has no extension of Hide's");
+        };
+        let version = hide_agent_hooks::plugin::of(dialect).entry().version;
         let ask = |operation: &str, mut payload: Value| {
-            payload["version"] = json!(hide_agent_hooks::pi_extension::VERSION);
+            payload["version"] = json!(version);
             self.ask(&[agent, operation], &payload)
         };
         let answer = ask(operation, payload.clone());

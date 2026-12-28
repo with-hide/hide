@@ -37,7 +37,7 @@ A definition's `[account]` table says how its accounts are told apart and where 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
 An operator's file for a new agent may carry its own `[account]`; a `based_on` copy keeps the copied agent's, whose folder its `home` may move ([A copy's own account](#a-copys-own-account)), and a file that replaces a built-in agent's screen rules cannot set one.
 
-The six agents' accounts (Cursor is retired and keeps none):
+The seven agents' accounts (Cursor is retired and keeps none):
 
 | Agent | by | Variables, default to profile | Forbidden |
 | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ The six agents' accounts (Cursor is retired and keeps none):
 | pi | folder | `PI_CODING_AGENT_DIR`: `~/.pi/agent` to `{account}` | `PI_CODING_AGENT_SESSION_DIR` |
 | omp | name | `OMP_PROFILE`: unset to the name; its places move from `~/.omp/agent` to `~/.omp/profiles/<name>/agent` | `PI_CODING_AGENT_DIR`, `PI_PROFILE`, `PI_CONFIG_DIR` |
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
+| Hermes | folder | `HERMES_HOME`: `~/.hermes` (`~/AppData/Local/hermes` on Windows) to `{account}`; best a folder below its own `profiles/`, since any other holds a copy of Hermes's packages | none |
 | agy | none | none: only a different `HOME` moves its folders | none |
 
 An optional `[account.login]` names the account path (`at = "login"` or `"usage"`) and `any`, 1 to 16 JSON pointers to nonblank credential strings.
@@ -103,7 +104,7 @@ A profile agent keeps the title its agent has on the built-in default; its row c
 agy's module keeps only what lies inside its default account's `sessions` place and beside it, the transcript's form and the index's name.
 
 `scripts/check-agent-folders.sh` keeps it that way: production Rust that names an agent's account folder (`.claude`, `.codex`, `.pi/agent`, `.omp`, `.grok`, agy's `.gemini` folders) outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
-`hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the six agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
+`hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the seven agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
 
 Decided in #2271.
 

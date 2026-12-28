@@ -172,12 +172,20 @@ pub struct LaunchFile {
     pub full_access: OrFalse<Vec<Vec<String>>>,
     /// The option that gives a start its first interactive prompt, every
     /// spelling the CLI takes, the one Hide types first; the prompt is the one
-    /// word after it, so a prompt that starts with `-` is never an option.
+    /// word after it, or the rest of the same word after an option that ends
+    /// with `=`, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
-    /// The words that open a conversation as a new one; the words of the
-    /// file's resume for a CLI that has none, whose fork code of its own makes
-    /// in the conversation resumed.
+    /// The words that open a conversation as a new one; for a CLI that has
+    /// none, the words of the file's resume, or no word where one of
+    /// `fork_typed` takes the conversation.
     pub fork: Vec<String>,
+    /// The CLI's own commands that make the fork, for a CLI with no option
+    /// for one: Hide types them in this order, each once the agent rests
+    /// (`hide-core/src/fork/typed.rs`). The last makes the new conversation;
+    /// one before it takes the source conversation, `{session}`, in a pane
+    /// opened with none, for a CLI that opens one conversation in one place.
+    #[serde(default)]
+    pub fork_typed: Vec<String>,
     /// The key that makes the idle agent quit on its own, as the operator
     /// quits it, or `false` for an agent that is put to sleep by closing its
     /// pane. A sleep in the agent's pane presses it first, so the agent puts
@@ -385,7 +393,35 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     if launch.prompt.is_empty() {
         return Err(format!("{name}: launch.prompt is empty"));
     }
-    check_words(name, "launch.fork", &launch.fork, 1)?;
+    let opens = launch.fork_typed.len() > 1;
+    check_words(name, "launch.fork", &launch.fork, usize::from(!opens))?;
+    match launch.fork_typed.as_slice() {
+        [] => {}
+        [make] => check_command(name, "launch.fork_typed", make)?,
+        [open, make] => {
+            let taken = open
+                .strip_suffix(SESSION)
+                .and_then(|open| open.strip_suffix(' '));
+            check_command(
+                name,
+                "launch.fork_typed",
+                taken.ok_or_else(|| {
+                    format!("{name}: launch.fork_typed {open:?} does not end with {SESSION}")
+                })?,
+            )?;
+            check_command(name, "launch.fork_typed", make)?;
+            if !launch.resume_reports_session {
+                return Err(format!(
+                    "{name}: launch.fork_typed takes a conversation the agent does not report"
+                ));
+            }
+        }
+        _ => {
+            return Err(format!(
+                "{name}: launch.fork_typed holds more than two commands"
+            ));
+        }
+    }
     if let Some(quit) = launch.quit.value()
         && (!QUIT_KEY_NAMES.contains(&quit.key.as_str()) || quit.again.trim().is_empty())
     {
@@ -2356,6 +2392,35 @@ mod tests {
             let text = LAUNCH.replacen(right, wrong, 1);
             assert_ne!(text, LAUNCH, "{right}");
             assert!(builtin(&text).is_err(), "{wrong}");
+        }
+        // A fork by typed commands: one makes it, and one before that takes
+        // the conversation the words did not open.
+        let typed = |fork: &str, commands: &str, reports: bool| {
+            builtin(
+                &LAUNCH
+                    .replace(
+                        "fork = [\"--fork\", \"{session}\"]",
+                        &format!("fork = {fork}\nfork_typed = {commands}"),
+                    )
+                    .replace(
+                        "reports_session = true",
+                        &format!("reports_session = {reports}"),
+                    ),
+            )
+        };
+        let resumed = "[\"--resume\", \"{session}\"]";
+        let takes = "[\"/resume {session}\", \"/branch\"]";
+        typed(resumed, "[\"/fork\"]", false).unwrap();
+        typed("[]", takes, true).unwrap();
+        for (fork, commands, reports) in [
+            ("[]", "[\"/fork\"]", true),
+            (resumed, takes, true),
+            ("[]", takes, false),
+            ("[]", "[\"/resume\", \"/branch\"]", true),
+            ("[]", "[\"/resume {session}\", \"branch\"]", true),
+            ("[]", "[\"/a {session}\", \"/b {session}\", \"/c\"]", true),
+        ] {
+            assert!(typed(fork, commands, reports).is_err(), "{fork} {commands}");
         }
         assert!(builtin(&SESSION.replace("\"id\"", "\"file\"")).is_err());
         assert!(builtin("[input]\narrow_after = \"linux\"\n").is_err());
