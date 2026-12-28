@@ -933,6 +933,10 @@ pub fn candidates(
                                 }
                             }))
                         }
+                        // Of a release whose columns Hide does not read:
+                        // listing it again meets the same ones, and the
+                        // session catalog says why its sessions are absent.
+                        Err(refusal) if refusal.reason() == crate::hermes::SCHEMA_UNKNOWN => {}
                         Err(refusal) => refused.push(RefusedStore {
                             agent,
                             reason: String::from(refusal),

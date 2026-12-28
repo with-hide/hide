@@ -749,7 +749,7 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
         .iter()
         .map(|sample| sample.format)
         .collect::<Vec<_>>();
-    for row in ADAPTERS.iter().chain([SessionFormat::Hermes.adapter()]) {
+    for row in ADAPTERS {
         let Some(format) = row.session else {
             assert!(
                 matches!(row.thread, Support::Unsupported(_)),

@@ -806,6 +806,9 @@ fn a_newer_schema_reads_while_it_keeps_the_columns_and_is_named_when_it_does_not
     let unknown = ReadRefusal::from(hide_session::hermes::SCHEMA_UNKNOWN);
     assert_eq!(laid.label(PLAYED).unwrap_err(), unknown);
     assert_eq!(laid.page(PLAYED).unwrap_err(), unknown);
+    // No file to list again: the next listing meets the same columns.
+    let listed = hide_session::links::candidates(&laid.accounts(), 0, None).unwrap();
+    assert_eq!((listed.files.len(), listed.refused), (0, Vec::new()));
 }
 
 /// Hermes's question holds the agent until the operator answers in its
