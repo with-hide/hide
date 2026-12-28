@@ -373,7 +373,7 @@ fn ledger_missed_rows(
     let mut missed_items = Vec::new();
     let mut statement=connection.prepare("SELECT missed,kind,text,status,at,turn_offset,issue_repo,issue_number, \
         EXISTS(SELECT 1 FROM ledger_issue_attempts a WHERE a.device=m.device AND a.agent=m.agent AND a.id=m.id \
-        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote \
+        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote,operator_only \
         FROM ledger_missed m WHERE device=?1 AND agent=?2 AND id=?3 ORDER BY at DESC").map_err(failed)?;
     let missed = statement
         .query_map(
@@ -395,6 +395,7 @@ fn ledger_missed_rows(
                     r.get::<_, bool>(12)?,
                     r.get::<_, bool>(13)?,
                     r.get::<_, Option<String>>(14)?,
+                    r.get::<_, Option<bool>>(15)?,
                 ))
             },
         )
@@ -416,6 +417,7 @@ fn ledger_missed_rows(
             reopened,
             given,
             quote,
+            operator_only,
         ) = missed.map_err(failed)?;
         missed_items.push(MissedWork {
             id,
@@ -431,6 +433,7 @@ fn ledger_missed_rows(
             creating,
             reason,
             reopened,
+            operator_only,
             given,
             quote,
         });

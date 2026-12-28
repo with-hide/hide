@@ -1,5 +1,5 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure, WorkingPhase } from "../../desk";
 import { askPlace, unquotedMentions } from "../../desk";
 import { letterPeerName } from "../letter-mark";
@@ -32,7 +32,7 @@ import { runningWork, workPlace, type RunningChild, type RunningItem, type Runni
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MESSAGE_COLUMN, MessageAside, MINE_BUBBLE, MINE_WIDTH, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
-import { splitSessionAnswer } from "../../deskQuote";
+import { answeringWords, splitSessionAnswers, type SessionAnswer } from "../../deskQuote";
 import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { onItsWay, RING_BESIDE, SendingRing, SentChoiceRow } from "../conversation/sending-ring";
@@ -190,8 +190,11 @@ function UserLine({ line, mine, found = null, device, pressOf, size }: { line: E
   // this window holds no thumbnail of is read back from the pane's machine.
   const photo = t("desk.thread.image");
   const sent = useMemo(() => lineFiles(line, photo), [line, photo]);
-  const { answers, words } = useMemo(() => splitSessionAnswer(sent.words), [sent.words]);
-  const shown = useMemo(() => unquotedMentions(words), [words]);
+  // One that answers questions reads as each question over its own answer.
+  const said = useMemo<readonly SessionAnswer[] | readonly { head?: undefined; words: string }[]>(() => {
+    const answers = splitSessionAnswers(sent.words);
+    return answers.length > 0 ? answers.map((one) => ({ ...one, words: unquotedMentions(one.words) })) : [{ words: unquotedMentions(sent.words) }];
+  }, [sent.words]);
   const read = useSentPictures(sent.files, device);
   // One the record holds is drawn as the record's own images are once it was read back, and is a file's mark until then.
   const [files, readBack] = useMemo(() => {
@@ -205,10 +208,14 @@ function UserLine({ line, mine, found = null, device, pressOf, size }: { line: E
   return (
     <div className={cn(MESSAGE_COLUMN, size === "phone" && mine ? cn(MINE_WIDTH, "items-end gap-xs") : "gap-xxs", line.sending !== undefined && "relative")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {line.sending === undefined ? null : <SendingRing on={onItsWay(line.sending)} className={RING_BESIDE} />}
-      {answers ? <QuoteBlock quote={answers} /> : null}
-      {shown ? (
-        <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
-      ) : null}
+      {said.map((one, at) => (
+        <Fragment key={at}>
+          {one.head === undefined ? null : <QuoteBlock quote={one} className={at > 0 ? "mt-sm" : undefined} />}
+          {one.words ? (
+            <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={one.words} mark={found === null ? null : foundMark(one.words, found)} pressOf={pressOf} /></p>
+          ) : null}
+        </Fragment>
+      ))}
       <SentAttachments files={files} size={size === "phone" ? "phone" : undefined} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
       {typeof line.sending === "object" ? <SentChoiceRow choice={line.sending} /> : null}
@@ -321,7 +328,7 @@ const COPY_ONLY: readonly PostAction[] = ["copy"];
 
 /** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
 function copiedWords(row: ConversationRow): string | null {
-  if (row.kind === "user") return splitSessionAnswer(sentWords(row.line.text).words).words || null;
+  if (row.kind === "user") return answeringWords(sentWords(row.line.text).words) || null;
   return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 

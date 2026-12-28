@@ -625,6 +625,11 @@ pub struct MissedWork {
     /// letter settles it. Core only.
     #[serde(skip)]
     pub reopened: bool,
+    /// For a question: whether only the operator can take its step
+    /// ([`NewMissedWork::operator_only`]); none on a line recorded before it
+    /// was kept. Core only: the row carries it (`OpenAskSnapshot`).
+    #[serde(skip)]
+    pub operator_only: Option<bool>,
     /// Whether the session's agent was already given the question at a
     /// prompt, which gives each one once. Core only.
     #[serde(skip)]

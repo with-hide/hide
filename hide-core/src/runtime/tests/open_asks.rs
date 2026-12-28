@@ -37,6 +37,7 @@ fn ask(id: &str, text: &str, at: u64) -> MissedWork {
         creating: false,
         reason: None,
         reopened: false,
+        operator_only: None,
         given: false,
         quote: None,
     }
@@ -136,6 +137,7 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
         ask("m2", "영문 사업자명 알려주기", ASKED + 10),
         MissedWork {
             quote: Some("로그를 볼 Google 계정을 알려 주세요.".into()),
+            operator_only: Some(true),
             ..ask("m1", "중계 서버 로그 Google 계정 알려주기", ASKED)
         },
     ]);
@@ -168,6 +170,9 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
     let items = &serde_json::to_value(&row).unwrap()["open_asks"]["items"];
     assert_eq!(items[0]["quote"], "로그를 볼 Google 계정을 알려 주세요.");
     assert!(items[1].get("quote").is_none());
+    // And whether only a person can settle it, where the record says so.
+    assert_eq!(items[0]["operator_only"], true);
+    assert!(items[1].get("operator_only").is_none());
 }
 
 #[test]

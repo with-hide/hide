@@ -265,6 +265,7 @@ fn open_ask_snapshot() -> OpenAskSnapshot {
         text: text("text"),
         at_unix_ms: 1,
         quote: Some(text("quote")),
+        operator_only: Some(true),
     }
 }
 

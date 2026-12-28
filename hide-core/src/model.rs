@@ -2542,6 +2542,11 @@ pub struct OpenAskSnapshot {
     /// on one recorded before Hide kept it, whose line shows `text`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// Whether only a person can settle it (a sign-in, an approval, a
+    /// permission, information to type in), so no surface offers to leave it
+    /// to the agent; absent on one recorded before Hide kept it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator_only: Option<bool>,
 }
 
 /// A person's turn a row's own agent declared, as the row carries it.

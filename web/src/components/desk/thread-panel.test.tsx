@@ -2852,6 +2852,12 @@ it("answers a question of the tray from the box: its band, the question typed be
   const line = container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
   expect(line.querySelector("[data-desk-quote]")?.textContent).toBe("Replied to a question다시 돌릴까요?");
   expect(line.querySelector("[data-desk-thread-words]")?.textContent).toBe("응, 돌려 줘");
+  // Several answered in one message stand each under its own question, in their order.
+  const both = { sessionUpdate: "user_message_chunk", content: { type: "text", text: `${text}\n\n> [Replied to a question] 지울까요?\n\n> 아까 말한\n\n아니` } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [both], parts: {}, sessions: {} } }) }));
+  expect(Array.from(container.querySelectorAll('[data-desk-thread-line="user"] :is([data-desk-quote], [data-desk-thread-words])')).map((one) => one.textContent)).toEqual([
+    "Replied to a question다시 돌릴까요?", "응, 돌려 줘", "Replied to a question지울까요?", "> 아까 말한\n\n아니",
+  ]);
 });
 
 // docs/ui-behavior/voice-input.md: a session's box, beside Desk and over its pane alike, dictates as a bot's does.

@@ -749,6 +749,7 @@ fn only_a_question_of_the_turn_that_took_the_words_holds_the_rest() {
                     text: "Which key?".into(),
                     at_unix_ms,
                     quote: None,
+                    operator_only: None,
                 }],
             });
         });
