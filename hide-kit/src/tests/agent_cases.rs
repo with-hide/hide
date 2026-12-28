@@ -1061,6 +1061,17 @@ fn an_agent_switched_on_keeps_its_switch_and_its_hook_through_the_passes_after_i
             .place_in(fixture.home(), hide_agent_adapter::AccountPath::State);
         std::fs::create_dir_all(folder).unwrap();
     }
+    // The settings an agent keeps its list of plugins in, which its first run
+    // leaves and Hide never makes.
+    for hook in status(&fixture.target)
+        .agents
+        .iter()
+        .filter_map(|agent| agent.hook.as_ref())
+    {
+        if let Some(settings) = &hook.settings {
+            std::fs::write(settings, "# the operator's own\n").unwrap();
+        }
+    }
     let on = apply(
         &fixture.target,
         &Scope::agents(ADAPTERS.iter().map(|row| row.id), []),
