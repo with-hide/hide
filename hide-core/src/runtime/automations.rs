@@ -4452,8 +4452,10 @@ impl Runtime {
 
     /// `hide automation mark-read` from `caller`: both looks a window makes,
     /// the line's ([`Self::see_look`]) and the runs' ([`Self::see_automation`]).
-    /// A question or a stop has a line of its own, which stays. A repeating
-    /// automation has no line in Unread, so there is nothing to clear.
+    /// Only for a run that succeeded: the line of one that failed, was
+    /// stopped or never ran is the operator's only word of it, so only they
+    /// take it away. A question of its agent has a line of its own, which
+    /// stays. A repeating automation has no line in Unread.
     fn mark_automation_read(
         &mut self,
         id: &str,
@@ -4462,6 +4464,14 @@ impl Runtime {
         let automation = self.automations.book.find(id).ok_or("automation_unknown")?;
         if !automation.schedule.is_once() {
             return Err("automation_repeats");
+        }
+        // The run the line tells of, else the last thing on its record.
+        let told = match automation.look_run {
+            Some(number) => automation.runs().find(|run| run.number == number),
+            None => automation.records.last().and_then(Entry::run),
+        };
+        if told.is_none_or(|run| run.state != RunState::Succeeded) {
+            return Err("automation_not_succeeded");
         }
         let (id, look) = (automation.id.clone(), automation.look_run);
         if let Some(run) = look {

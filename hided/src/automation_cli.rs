@@ -886,7 +886,10 @@ pub fn next_action(code: &str) -> &'static str {
             "A run of this automation is going now; wait until it ends (hide automation show <id>) before running it again"
         }
         "automation_repeats" => {
-            "It repeats, so no line of it waits in Unread; only a once automation's ended run is marked read"
+            "It repeats, so no line of it waits in Unread; only a once automation's run is marked read"
+        }
+        "automation_not_succeeded" => {
+            "Its last run failed, was stopped or never ran, and its line in Unread is the operator's only word of it. Leave it to them; hide automation show <id> shows it"
         }
         "automation_changed_unread" => {
             "The change was made, but Hide could not read the automation back; run hide automation list to see where it stands before changing it again"

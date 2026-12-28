@@ -403,7 +403,7 @@
     "example": "hide automation resume 'Morning issues'"
   },
   "automation mark-read": {
-    "line": "Takes a one-time automation whose run ended out of Unread; the automation and its run records stay.",
+    "line": "Takes a one-time automation whose run succeeded out of Unread; the automation and its run records stay. One whose run failed, was stopped or never ran is refused, so you hear of it.",
     "example": "hide automation mark-read 'Check migration'"
   },
   "automation edit": {

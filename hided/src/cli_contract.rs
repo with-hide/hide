@@ -3447,6 +3447,7 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "automation_unknown",
             "automation_repeats",
+            "automation_not_succeeded",
             "automation_changed_unread",
         ],
         options: &[switch("--json")],

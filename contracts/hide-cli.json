@@ -11964,6 +11964,7 @@
             "refusals": [
                 "automation_unknown",
                 "automation_repeats",
+                "automation_not_succeeded",
                 "automation_changed_unread"
             ],
             "repeats_at_most": null,
@@ -15632,7 +15633,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4c932e0c787477a4a41ea6fbb85e4e6d96e7f62ced3ab8e2dcd2f6a11c327acb",
+    "digest": "sha256:76c04203a50e4631d437469591b11805be90c1bc9ab214c8ddd91a23dece2e97",
     "envelopes": {
         "access": {
             "answer": "value",
