@@ -251,18 +251,21 @@
   {
     "id": "opencode",
     "context": {
-      "guidance": "unsupported",
-      "memory": "unsupported",
+      "guidance": "plugin:opencode",
+      "memory": "plugin:opencode",
       "titles": "opencode"
     },
     "hook": {
-      "absent": "Hide installs nothing in OpenCode yet."
+      "sample": "hide-agent-hooks/src/opencode_plugin/server.js"
     },
     "session": {
       "sample": "hide-session/tests/fixtures/adapters/opencode-2.6.7/opencode.sql"
     },
     "features": [
       "skill",
+      "guidance",
+      "letters",
+      "memory",
       "titles"
     ],
     "usage": {

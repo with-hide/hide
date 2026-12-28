@@ -184,8 +184,8 @@ fn session(session: Option<file::Session>) -> String {
 
 fn shared(shared: Option<file::SharedFile>) -> String {
     match shared {
-        Some(file::SharedFile { process, module }) => {
-            format!("Some(Shared {{ process: {process:?}, module: {module:?} }})")
+        Some(file::SharedFile { module }) => {
+            format!("Some(Shared {{ module: {module:?} }})")
         }
         None => "None".to_owned(),
     }

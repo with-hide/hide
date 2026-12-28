@@ -70,11 +70,10 @@ pub struct Builtin {
     pub text: &'static str,
 }
 
-/// The process an agent's conversations share and how its programs are known
+/// How the programs of an agent whose conversations share one process are known
 /// (`[shared]`; `file::SharedFile` says what each field means).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Shared {
-    pub process: &'static str,
     pub module: Option<&'static str>,
 }
 

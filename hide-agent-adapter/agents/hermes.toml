@@ -74,7 +74,6 @@ background_ends = true
 # the client runs code that imports the module, the gateway runs the module;
 # on Windows the client is known by its launcher, `hermes.exe`.
 [shared]
-process = "gateway.lock"
 module = "hermes_cli.main"
 
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
@@ -96,6 +95,7 @@ login = false
 state = "{HERMES_HOME}"
 usage = false
 mcp = false
+process = "{HERMES_HOME}/gateway.lock"
 
 # How a running session changes its model and its effort
 # (docs/ARCHITECTURE.md, A session's model and effort). `--session` keeps the

@@ -75,7 +75,8 @@ struct Agent {
 }
 
 // The order of AccountPath::ALL: hooks, hook_trust, plugins, skills,
-// folder_trust, sessions, login, state, usage, mcp. The MCP files are
+// folder_trust, sessions, login, state, usage, mcp; the file of a process an
+// agent's conversations share comes after them, and none of these has one. The MCP files are
 // each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
 const AGENTS: [Agent; 6] = [
     Agent {
@@ -780,6 +781,12 @@ fn opencode_keeps_its_database_in_its_data_folder_on_every_system() {
             Some(under(&home(), ".local/share/opencode/opencode.db").as_path()),
             "{os:?}"
         );
+        // The server that runs every conversation says which it is here.
+        assert_eq!(
+            account.path(AccountPath::Process),
+            Some(under(&home(), ".local/state/opencode/service.json").as_path()),
+            "{os:?}"
+        );
     }
     let folder = absolute("/accounts/work");
     let spelled = folder.to_string_lossy().into_owned();
@@ -788,6 +795,10 @@ fn opencode_keeps_its_database_in_its_data_folder_on_every_system() {
     assert_eq!(
         account.path(AccountPath::Sessions),
         Some(under(&folder, "data/opencode/opencode.db").as_path())
+    );
+    assert_eq!(
+        account.path(AccountPath::Process),
+        Some(under(&folder, "state/opencode/service.json").as_path())
     );
     let moved: Vec<&str> = account.env.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(

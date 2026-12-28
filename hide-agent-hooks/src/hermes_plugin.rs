@@ -18,8 +18,8 @@ use crate::yaml_list::ListAt;
 
 /// The plugin's version: the markers', the manifest's and the one the module
 /// tells the helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 4;
-const VERSION_TEXT: &str = "4";
+pub const VERSION: u32 = 5;
+const VERSION_TEXT: &str = "5";
 
 /// The oldest plugin the helper still answers, by the rule of
 /// [`crate::pi_extension::OLDEST_ANSWERED`]: Hermes's background process keeps
@@ -63,6 +63,7 @@ pub const PLUGIN: Plugin = Plugin {
             list: "disabled",
         },
     }),
+    replaces: None,
 };
 
 #[cfg(test)]
@@ -76,7 +77,7 @@ mod tests {
         let module = MODULE.text(helper);
         // The module as this version writes it. Another text is another version:
         // raise `VERSION` with it, or a copy this one wrote reads as edited.
-        let pinned = "f9ddd7902b33d0538cdffaa3ddb9e6ddf2f0db6764e1d95d5feeb03b9395f2d8";
+        let pinned = "5c7663a8c6a4cd5c9bbb0aec2a69136c1ac822196cf94e394f9811eccda00b1d";
         assert_eq!(
             module.lines().next(),
             Some(format!("# {SOURCE_NAME}@{VERSION} sha256={pinned}").as_str())
