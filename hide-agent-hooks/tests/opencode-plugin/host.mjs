@@ -4,7 +4,7 @@
 //
 // `tests/it/opencode_plugin.rs` writes the two halves and the stand-in helper and runs the tests with HIDE_TEST_PLUGIN
 // (the halves' folder) and HIDE_TEST_KIT (the helper's), and for the real helper with the project's folder,
-// HIDE_TEST_PROJECT.
+// HIDE_TEST_PROJECT, and the state folder of the Hide that answers, HIDE_TEST_STATE.
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -18,6 +18,7 @@ export const KIT = process.env.HIDE_TEST_KIT;
 export const HELPER = path.join(KIT, "hide-agent-hooks");
 export const PROJECT = process.env.HIDE_TEST_PROJECT ?? "/checkouts/fixture";
 export const HOME = "/server/fixture";
+const STATE = process.env.HIDE_TEST_STATE ?? "/captured-state";
 
 /** Waits for `ready` to give something, for as long as a loaded machine may take. */
 export async function until(what, ready) {
@@ -169,7 +170,7 @@ export class OpenCode {
   /** A terminal in pane `id`, or outside every pane, showing the conversation `sessionID` or its start screen. */
   async terminal(id, sessionID, env = {}) {
     const view = { sessionID, mode: "base", pending: [], focused: { plainText: "" } };
-    const names = { ...(id ? { HIDE_PANE_ID: id, HIDE_STATE_DIR: "/captured-state" } : {}), ...env };
+    const names = { ...(id ? { HIDE_PANE_ID: id, HIDE_STATE_DIR: STATE } : {}), ...env };
     Object.assign(process.env, names);
     const root = (session) => (this.sessions.get(session)?.parentID ? root(this.sessions.get(session).parentID) : session);
     const api = {

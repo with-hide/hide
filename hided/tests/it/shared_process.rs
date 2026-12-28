@@ -129,7 +129,6 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
         .map(|row| row.definition)
         .find(|definition| definition.shared.is_some())
         .unwrap();
-    let shared = agent.shared.as_ref().unwrap();
     // Both programs run under the agent's own name, by which Hide knows them.
     let exe = app.home.join(agent.executables[0]);
     std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &exe).unwrap();

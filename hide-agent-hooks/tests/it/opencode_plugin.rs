@@ -148,6 +148,7 @@ fn both_halves_run_the_real_helper_on_every_system() {
     let mut node = installed
         .node(&[], "real-helper.mjs")
         .env("HIDE_TEST_PROJECT", &project)
+        .env("HIDE_TEST_STATE", daemon.state())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
