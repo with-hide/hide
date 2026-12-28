@@ -17,7 +17,7 @@ const PLUGIN = process.env.HIDE_TEST_PLUGIN;
 export const KIT = process.env.HIDE_TEST_KIT;
 export const HELPER = path.join(KIT, "hide-agent-hooks");
 export const PROJECT = process.env.HIDE_TEST_PROJECT ?? "/checkouts/fixture";
-export const HOME = "/home/fixture";
+export const HOME = "/server/fixture";
 
 /** Waits for `ready` to give something, for as long as a loaded machine may take. */
 export async function until(what, ready) {
