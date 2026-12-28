@@ -15,8 +15,10 @@ use hide_agent_adapter::AccountKey;
 
 use crate::account::{Accounts, Root};
 use crate::catalog::Catalog;
+use crate::links::Links;
 use crate::session_activity::{SessionActivity, SessionActivityRequest};
 use crate::source::facts::Header;
+use crate::usage::Counted;
 use crate::{
     Agent, ConfirmedLabelSession, DiscoveryBudget, ReadRefusal, RootRefusal, SessionError,
     SessionIdentity,
@@ -69,6 +71,22 @@ pub(crate) struct Store {
     pub(crate) records: Records,
     /// The sessions a catalog read lists and the folders they worked in.
     pub(crate) catalog: Catalog,
+    /// The sessions a listing for links names.
+    pub(crate) links: Links,
+    /// The files that hold what its model calls spent, `None` for an agent
+    /// Hide counts nothing of.
+    pub(crate) usage: Option<Counted>,
+}
+
+/// Which files below a store's place are its sessions', for a listing that
+/// walks them.
+#[derive(Clone, Copy)]
+pub(crate) enum SessionFiles {
+    /// The files this takes, in whatever folder.
+    Named(fn(&Path) -> bool),
+    /// Each entry of the place is a session's own folder, which names its one
+    /// file; nothing else in it is looked at.
+    InEach(fn(&Path) -> Option<PathBuf>),
 }
 
 /// How a store keeps the records of one session.

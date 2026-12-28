@@ -12,12 +12,15 @@ use sha2::{Digest, Sha256};
 
 use crate::account::Accounts;
 use crate::source::frame::{Forward, Frame, Framer};
+use crate::store::SessionFiles;
 use crate::{Agent, SESSION_INCREMENT_READ_LIMIT_BYTES, SESSION_LINE_LIMIT_BYTES};
 
-mod grok;
+pub(crate) mod grok;
 pub mod hermes;
 pub mod kept;
 mod records;
+
+pub(crate) use records::Context;
 
 pub const CANDIDATE_LIMIT: usize = 10_000;
 const DISCOVERY_ENTRY_LIMIT: usize = 100_000;
@@ -133,7 +136,7 @@ pub struct Checkpoint {
     identity: Option<String>,
     discarding: bool,
     parser_version: u32,
-    context: records::Context,
+    context: Context,
     #[serde(default)]
     witness: Option<Witness>,
     #[serde(default)]
@@ -190,32 +193,51 @@ pub struct Step {
     pub skipped: BTreeMap<String, u64>,
 }
 
-/// The folders `agent`'s usage is read from, in every account the node
-/// registered: its sessions, and for Codex the archived sessions beside
-/// them.
-fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
-    match agent {
-        Agent::Cursor => Err(Refusal::Unsupported),
-        // Hermes keeps totals with no day; Hide keeps its calls.
-        Agent::Hermes => Ok(vec![kept::folder(accounts.home(), agent)]),
-        // Codex moves a session it archives out of its sessions folder.
-        Agent::Codex => Ok(crate::session_roots(accounts, agent)
-            .into_iter()
-            .chain(
-                accounts
-                    .places(agent, hide_agent_adapter::AccountPath::Usage)
-                    .map(Path::to_path_buf),
-            )
-            .collect()),
-        _ => {
-            let roots = crate::session_roots(accounts, agent);
-            if roots.is_empty() {
-                Err(Refusal::Unsupported)
-            } else {
-                Ok(roots)
-            }
+/// Where an agent's model calls are counted from, as its store answers.
+pub(crate) struct Counted {
+    /// The folders its usage is read from, in every account the node
+    /// registered.
+    pub(crate) folders: fn(&Accounts) -> Vec<PathBuf>,
+    /// The files in them.
+    pub(crate) files: SessionFiles,
+    /// Begins one step's read of a file, with what the agent keeps of its
+    /// session beside it.
+    pub(crate) begin: fn(&Accounts, &Path, &mut Context) -> Result<Calls, Refusal>,
+}
+
+/// How one step reads the calls of a file.
+pub(crate) struct Calls {
+    /// What was read beside the file, out of the step's budget.
+    read_bytes: u64,
+    /// The file holds none to count: its calls are another session's.
+    counted_elsewhere: bool,
+    parse: Parse,
+}
+
+type Parse = Box<dyn Fn(&[u8], &mut Context) -> Result<Vec<Event>, &'static str>>;
+
+impl Calls {
+    /// The calls of `agent`'s own records, which say all that is counted.
+    pub(crate) fn in_records(agent: Agent) -> Self {
+        Self {
+            read_bytes: 0,
+            counted_elsewhere: false,
+            parse: Box::new(move |record, context| {
+                records::parse(agent, record, context).map(|event| event.into_iter().collect())
+            }),
         }
     }
+}
+
+/// Where `agent`'s usage is read from, and its folders.
+fn counted(accounts: &Accounts, agent: Agent) -> Result<(&'static Counted, Vec<PathBuf>), Refusal> {
+    let counted = crate::store::of(agent).usage.as_ref();
+    let counted = counted.ok_or(Refusal::Unsupported)?;
+    let folders = (counted.folders)(accounts);
+    if folders.is_empty() {
+        return Err(Refusal::Unsupported);
+    }
+    Ok((counted, folders))
 }
 
 /// Lists native candidates without reading conversation bodies or following
@@ -223,10 +245,8 @@ fn roots(accounts: &Accounts, agent: Agent) -> Result<Vec<PathBuf>, Refusal> {
 /// independently, including folders containing no session files.
 pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidates, Refusal> {
     let mut out = Candidates::default();
-    let mut pending: Vec<_> = roots(accounts, agent)?
-        .into_iter()
-        .map(|p| (p, 0))
-        .collect();
+    let (counted, folders) = counted(accounts, agent)?;
+    let mut pending: Vec<_> = folders.into_iter().map(|p| (p, 0)).collect();
     let mut visited = 0;
     while let Some((path, depth)) = pending.pop() {
         visited += 1;
@@ -261,23 +281,20 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
                     out.capped = true;
                     break;
                 }
-                match entry {
-                    // agy keeps tool output and artifacts beside each
-                    // transcript; only the transcript is a candidate.
-                    Ok(entry) if agent == Agent::Antigravity && depth == 0 => {
-                        if let Some(transcript) = crate::antigravity::listed(&entry.path()) {
-                            pending.push((transcript, depth + 1));
-                        }
+                match (entry, counted.files) {
+                    (Ok(entry), SessionFiles::Named(_)) => pending.push((entry.path(), depth + 1)),
+                    (Ok(entry), SessionFiles::InEach(file)) => {
+                        pending.extend(file(&entry.path()).map(|file| (file, depth + 1)));
                     }
-                    Ok(entry) => pending.push((entry.path(), depth + 1)),
-                    Err(_) => out.skipped += 1,
+                    (Err(_), _) => out.skipped += 1,
                 }
             }
         } else if metadata.is_file()
-            && ((agent == Agent::Grok && path.file_name().is_some_and(|n| n == "updates.jsonl"))
-                || (agent == Agent::Antigravity && crate::antigravity::id_of(&path).is_some())
-                || (!matches!(agent, Agent::Grok | Agent::Antigravity)
-                    && path.extension().is_some_and(|n| n == "jsonl")))
+            && match counted.files {
+                SessionFiles::Named(is_session) => is_session(&path),
+                // The file its folder named, never the place itself.
+                SessionFiles::InEach(_) => depth > 0,
+            }
         {
             let modified_ms = metadata
                 .modified()
@@ -313,7 +330,8 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
 fn checked_path(accounts: &Accounts, agent: Agent, path: &Path) -> Result<PathBuf, Refusal> {
     let canonical =
         hide_platform::fs::identity::canonical(path).map_err(|_| Refusal::Unreadable)?;
-    let allowed = roots(accounts, agent)?.into_iter().any(|root| {
+    let (_, folders) = counted(accounts, agent)?;
+    let allowed = folders.into_iter().any(|root| {
         hide_platform::fs::identity::canonical(&root)
             .is_ok_and(|root| canonical != root && canonical.starts_with(root))
     });
@@ -345,17 +363,10 @@ pub fn read(
     saved: Option<Checkpoint>,
 ) -> Result<Step, Refusal> {
     let started = Instant::now();
-    if agent == Agent::Cursor {
-        return Err(Refusal::Unsupported);
-    }
+    let (counted, _) = counted(accounts, agent)?;
     let file = checked_file(accounts, agent, path)?;
     let identity = crate::source::file::incarnation(&file).map_err(|_| Refusal::Unreadable)?;
     let size = file.metadata().map_err(|_| Refusal::Unreadable)?.len();
-    let summary = if agent == Agent::Grok {
-        Some(grok::summary(accounts, path)?)
-    } else {
-        None
-    };
     let mut checkpoint = saved.unwrap_or_default();
     if serde_json::to_vec(&checkpoint)
         .map_err(|_| Refusal::InvalidCheckpoint)?
@@ -380,34 +391,23 @@ pub fn read(
     }
     checkpoint.identity = Some(identity);
     checkpoint.parser_version = PARSER_VERSION;
-    if agent == Agent::Antigravity {
-        let id = crate::antigravity::id_of(path).ok_or(Refusal::OutsideRoot)?;
-        // The checkout attributes the calls; a conversation the index does
-        // not place yet is still counted, under no project until it does. An
-        // index that cannot be read now (agy holding it) refuses the read,
-        // which the next pass repeats, rather than losing the project.
-        let cwd = crate::antigravity::checkout(accounts.home(), id)
-            .map_err(|crate::antigravity::IndexBusy| Refusal::Database)?
-            .and_then(|cwd| cwd.to_str().map(str::to_owned));
-        records::antigravity_context(&mut checkpoint.context, id, cwd);
-    }
-    if summary.as_ref().is_some_and(|s| s.is_child()) {
+    let calls = (counted.begin)(accounts, path, &mut checkpoint.context)?;
+    if calls.counted_elsewhere {
         checkpoint.offset = size;
         checkpoint.finished = true;
         return Ok(Step {
             events: Vec::new(),
             checkpoint,
-            read_bytes: summary.as_ref().unwrap().read_bytes,
+            read_bytes: calls.read_bytes,
             has_more: false,
             rescanned,
             skipped: BTreeMap::new(),
         });
     }
-    let metadata_bytes = summary.as_ref().map_or(0, |s| s.read_bytes);
-    // Both witness checks and the summary share the step's one MiB with the
-    // records, which always keep room for one whole record.
+    // Both witness checks and what was read beside the file share the step's
+    // one MiB with the records, which always keep room for one whole record.
     let payload_budget = SESSION_INCREMENT_READ_LIMIT_BYTES
-        .checked_sub(metadata_bytes)
+        .checked_sub(calls.read_bytes)
         .and_then(|left| left.checked_sub(WITNESSES_BYTES))
         .filter(|left| *left >= RECORDS_FLOOR_BYTES)
         .ok_or(Refusal::Capacity)?;
@@ -426,7 +426,7 @@ pub fn read(
     let mut step = Step {
         events: Vec::new(),
         checkpoint,
-        read_bytes: metadata_bytes + witness_bytes,
+        read_bytes: calls.read_bytes + witness_bytes,
         has_more: false,
         rescanned,
         skipped: BTreeMap::new(),
@@ -451,15 +451,7 @@ pub fn read(
                 }
             }
             Some(Frame::Record { bytes: record, .. }) => {
-                let parsed = if let Some(summary) = &summary {
-                    grok::parse(record, summary)
-                } else if agent == Agent::Hermes {
-                    kept::parse(record).map(|event| vec![event])
-                } else {
-                    records::parse(agent, record, &mut step.checkpoint.context)
-                        .map(|event| event.into_iter().collect())
-                };
-                match parsed {
+                match (calls.parse)(record, &mut step.checkpoint.context) {
                     Ok(events) => step.events.extend(events),
                     Err(reason) => *step.skipped.entry(reason.into()).or_default() += 1,
                 }

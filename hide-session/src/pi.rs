@@ -12,9 +12,11 @@ use sha2::{Digest, Sha256};
 use crate::account::{Accounts, Root};
 use crate::catalog::{Catalog, Files, collect, header_folder, is_jsonl, read_whole, still_proven};
 use crate::label_owner::prove_file;
+use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{Header, native_header};
-use crate::store::{Records, Store};
+use crate::store::{Records, SessionFiles, Store};
+use crate::usage::{Calls, Counted};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult,
     SESSION_INCREMENT_READ_LIMIT_BYTES, SessionError, session_account, session_activity,
@@ -45,6 +47,15 @@ pub(crate) static PI: Store = Store {
             })
         },
         kept: Some(still_proven),
+    }),
+    links: Links::Files {
+        depth: 1,
+        files: SessionFiles::Named(is_jsonl),
+    },
+    usage: Some(Counted {
+        folders: |accounts| crate::session_roots(accounts, Agent::Pi),
+        files: SessionFiles::Named(is_jsonl),
+        begin: |_, _, _| Ok(Calls::in_records(Agent::Pi)),
     }),
 };
 
@@ -81,6 +92,15 @@ pub(crate) static OMP: Store = Store {
             })
         },
         kept: Some(still_proven),
+    }),
+    links: Links::Files {
+        depth: 1,
+        files: SessionFiles::Named(is_jsonl),
+    },
+    usage: Some(Counted {
+        folders: |accounts| crate::session_roots(accounts, Agent::Omp),
+        files: SessionFiles::Named(is_jsonl),
+        begin: |_, _, _| Ok(Calls::in_records(Agent::Omp)),
     }),
 };
 

@@ -15,11 +15,13 @@ use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::label_owner::prove_file;
+use crate::links::Links;
 use crate::native_file::owner;
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
-use crate::store::{Records, Store};
+use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
+use crate::usage::{Calls, Counted, Refusal};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
     SkipReason,
@@ -65,6 +67,24 @@ pub(crate) static STORE: Store = Store {
     account: |_, _| Ok(AccountKey::Default),
     records: Records::Lines,
     catalog: Catalog::Folders(|root, since_unix_ms| worked_folders(&root.anchor, since_unix_ms)),
+    links: Links::Files {
+        depth: 0,
+        files: SessionFiles::InEach(listed),
+    },
+    usage: Some(Counted {
+        folders: |accounts| crate::session_roots(accounts, Agent::Antigravity),
+        files: SessionFiles::InEach(listed),
+        begin: |accounts, path, context| {
+            let id = id_of(path).ok_or(Refusal::OutsideRoot)?;
+            // The checkout attributes the calls; a conversation the index does
+            // not place yet is still counted, under no project until it does. An
+            // index that cannot be read now (agy holding it) refuses the read,
+            // which the next pass repeats, rather than losing the project.
+            let cwd = checkout(accounts.home(), id).map_err(|IndexBusy| Refusal::Database)?;
+            context.of_session(id, cwd.and_then(|cwd| cwd.to_str().map(str::to_owned)));
+            Ok(Calls::in_records(Agent::Antigravity))
+        },
+    }),
 };
 
 /// The folder of agy's conversation folders below the home: its account's
@@ -126,7 +146,7 @@ fn transcript_in(folder: PathBuf) -> PathBuf {
 /// no link for any format. The caller checks the transcript itself, as it
 /// checks every file it lists. Every listing that walks agy's folder
 /// (links, usage) takes its files here.
-pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
+fn listed(entry: &Path) -> Option<PathBuf> {
     let id = entry.file_name()?.to_str()?;
     if !valid_id(id) {
         return None;
@@ -147,7 +167,7 @@ pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
 }
 
 /// The conversation id a transcript path names.
-pub(crate) fn id_of(path: &Path) -> Option<&str> {
+fn id_of(path: &Path) -> Option<&str> {
     path.ancestors()
         .nth(TRANSCRIPT.len())?
         .file_name()?
@@ -279,14 +299,14 @@ pub(crate) fn row(home: &Path, id: &str) -> Result<Option<Row>> {
 /// An index read that may succeed on a later pass: agy holds or is
 /// rewriting its index ([`ReadRefusal::InMotion`]).
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct IndexBusy;
+struct IndexBusy;
 
 /// The checkout agy's index places conversation `id` in, for a reader that
 /// goes on without one: `None` while there is no index Hide reads, no row
 /// for `id`, or a row whose workspace Hide cannot place, since none of those
 /// changes by reading again; [`IndexBusy`] only for a read that may succeed
 /// next time.
-pub(crate) fn checkout(home: &Path, id: &str) -> std::result::Result<Option<PathBuf>, IndexBusy> {
+fn checkout(home: &Path, id: &str) -> std::result::Result<Option<PathBuf>, IndexBusy> {
     let found = crate::sqlite::with_read(
         home,
         app(),

@@ -22,6 +22,7 @@ use crate::catalog::{
     first_human,
 };
 use crate::file_cache::Listed;
+use crate::links::Links;
 use crate::store::{Records, Store};
 use crate::{
     Agent, ConversationEvent, EventKind, ParsedSession, ReadRefusal, RescanReason, Result,
@@ -96,6 +97,8 @@ pub(crate) static STORE: Store = Store {
         // Only a read proves its database.
         kept: None,
     }),
+    links: Links::Unread,
+    usage: None,
 };
 
 /// One chat as a project's sessions list it, its whole graph read.

@@ -37,12 +37,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
 use crate::account::{Accounts, Root};
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, is_jsonl};
 use crate::label_owner::valid_native_id;
+use crate::links::Links;
 use crate::source::FileIdentity;
 use crate::source::facts::Header;
-use crate::store::{Records, Store};
+use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
+use crate::usage::{Counted, kept};
 use crate::{
     Agent, ConfirmedLabelSession, ConversationEvent, EventKind, LineResult, ReadRefusal,
     RootRefusal, SessionError, SkipReason,
@@ -75,6 +77,13 @@ pub(crate) static STORE: Store = Store {
     records: Records::Rows,
     catalog: Catalog::Folders(|root, since| {
         worked_folders(&root.place, since).map_err(String::from)
+    }),
+    links: Links::Rows(changed),
+    // Hermes keeps totals with no day; Hide keeps its calls.
+    usage: Some(Counted {
+        folders: |accounts| vec![kept::folder(accounts.home(), Agent::Hermes)],
+        files: SessionFiles::Named(is_jsonl),
+        begin: |_, _, _| Ok(kept::begin()),
     }),
 };
 
@@ -515,7 +524,7 @@ fn listed(
 /// each as its path below it, a stamp that changes with its messages and when
 /// it was last written; none with no database there. One that names no folder
 /// is left out: only the pane that shows it proves whose it is.
-pub(crate) fn changed(
+fn changed(
     database: &Path,
     since: u64,
     until: u64,

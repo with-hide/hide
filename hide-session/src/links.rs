@@ -14,6 +14,7 @@
 //! address) leave this module.
 
 use crate::account::Accounts;
+use crate::store::SessionFiles;
 use crate::{EventKind, PrSighting, call_shell};
 use hide_agent_adapter::HookDialect;
 use hide_shell::Syntax;
@@ -848,6 +849,25 @@ pub struct ReadAnswer {
     pub error: Option<String>,
 }
 
+/// Where a listing for links finds a store's sessions.
+pub(crate) enum Links {
+    /// In the session files of folders at most `depth` below the place.
+    Files { depth: usize, files: SessionFiles },
+    /// In the rows of a database.
+    Rows(Changed),
+    /// Nowhere: its history has no link reader (`ReaderFeature::Links`).
+    Unread,
+}
+
+/// The sessions in a database written from one time to another, the newest at
+/// most so many, each as its path, its stamp and when it was last written.
+pub(crate) type Changed = fn(
+    &std::path::Path,
+    u64,
+    u64,
+    i64,
+) -> Result<Vec<(std::path::PathBuf, String, u64)>, crate::ReadRefusal>;
+
 /// A database of sessions one listing could not read, as it is while its agent
 /// writes. It rides the node's answer as a row of its own, which every core
 /// reads as a file its reader refused, changed at that time: the listing's time
@@ -875,11 +895,11 @@ const STORE_WAITS: [std::time::Duration; 3] = [std::time::Duration::from_millis(
 /// One account's sessions in a database, asked again while the agent writes.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code: bounded by `STORE_WAITS`
 fn stored(
+    changed: Changed,
     database: &std::path::Path,
     window: Window,
 ) -> Result<Vec<(std::path::PathBuf, String, u64)>, crate::ReadRefusal> {
-    let read =
-        || crate::hermes::changed(database, window.since, window.until, CANDIDATE_LIMIT as i64);
+    let read = || changed(database, window.since, window.until, CANDIDATE_LIMIT as i64);
     for wait in STORE_WAITS {
         match read() {
             Err(crate::ReadRefusal::InMotion(_)) => std::thread::sleep(wait),
@@ -906,23 +926,14 @@ pub fn candidates(
     let mut found = Vec::new();
     let mut refused = Vec::new();
     let mut visited = 0_usize;
-    // Every format Hide reads is named here, so a format added to them is
-    // listed, or left out with its reason, by decision: agy's transcripts
-    // once had a link reader that no listing handed a file.
     for agent in crate::Agent::supported() {
-        let depth = match agent {
-            crate::Agent::Claude => 3,
-            crate::Agent::Codex => 4,
-            crate::Agent::Pi | crate::Agent::Omp => 1,
-            crate::Agent::Grok => 2,
-            // The conversations folder's own entries, each taken as its
-            // transcript (`antigravity::listed`).
-            crate::Agent::Antigravity => 0,
-            // Its sessions are rows of one database, whose refusal ends
-            // neither this listing nor another account's.
-            crate::Agent::Hermes => {
+        let (depth, files) = match crate::store::of(agent).links {
+            Links::Files { depth, files } => (depth, files),
+            // The refusal of one database ends neither this listing nor
+            // another account's.
+            Links::Rows(changed) => {
                 for (_, root) in accounts.roots(agent) {
-                    match stored(&root.place, window) {
+                    match stored(changed, &root.place, window) {
                         Ok(sessions) => {
                             found.extend(sessions.into_iter().map(|(path, stamp, modified)| {
                                 Candidate {
@@ -942,11 +953,10 @@ pub fn candidates(
                 }
                 continue;
             }
-            // Its history has no link reader (`ReaderFeature::Links`).
-            crate::Agent::Cursor => continue,
+            Links::Unread => continue,
         };
         for root in crate::catalog::stores(accounts, agent) {
-            walk(&root, agent, depth, window, &mut found, &mut visited)?;
+            walk(&root, agent, depth, files, window, &mut found, &mut visited)?;
         }
     }
     found.sort_by(|left, right| {
@@ -976,6 +986,7 @@ fn walk(
     root: &std::path::Path,
     agent: crate::Agent,
     depth: usize,
+    files: SessionFiles,
     window: Window,
     found: &mut Vec<Candidate>,
     visited: &mut usize,
@@ -991,31 +1002,29 @@ fn walk(
             return Err("links_listing_capacity".to_owned());
         }
         let Ok(entry) = entry else { continue };
-        if agent == crate::Agent::Antigravity {
-            if let Some(transcript) = crate::antigravity::listed(&entry.path())
-                && let Ok(metadata) = std::fs::symlink_metadata(&transcript)
-                && metadata.is_file()
-            {
-                take(agent, &transcript, &metadata, window, found);
+        let is_session = match files {
+            SessionFiles::Named(is_session) => is_session,
+            SessionFiles::InEach(file) => {
+                if let Some(file) = file(&entry.path())
+                    && let Ok(metadata) = std::fs::symlink_metadata(&file)
+                    && metadata.is_file()
+                {
+                    take(agent, &file, &metadata, window, found);
+                }
+                continue;
             }
-            continue;
-        }
+        };
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         let path = entry.path();
         if kind.is_dir() {
             if depth > 0 {
-                walk(&path, agent, depth - 1, window, found, visited)?;
+                walk(&path, agent, depth - 1, files, window, found, visited)?;
             }
             continue;
         }
-        if !kind.is_file()
-            || path
-                .extension()
-                .is_none_or(|extension| extension != "jsonl")
-            || (agent == crate::Agent::Grok && crate::grok::group_of(&path).is_none())
-        {
+        if !kind.is_file() || !is_session(&path) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {

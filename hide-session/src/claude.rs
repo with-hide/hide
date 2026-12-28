@@ -9,8 +9,10 @@ use anyhow::anyhow;
 use crate::account::Accounts;
 use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
 use crate::label_owner::prove_file;
+use crate::links::Links;
 use crate::source::facts::{self, Wanted};
-use crate::store::{Records, Store};
+use crate::store::{Records, SessionFiles, Store};
+use crate::usage::{Calls, Counted};
 use crate::{
     Agent, DiscoveryBudget, Result, SessionError, SessionIdentity, jsonl_files, read_directory,
     session_account, session_activity,
@@ -53,6 +55,16 @@ pub(crate) static STORE: Store = Store {
             }))
         },
         kept: Some(|_, _, _| true),
+    }),
+    // Its subagents' files are a folder below their session's.
+    links: Links::Files {
+        depth: 3,
+        files: SessionFiles::Named(is_jsonl),
+    },
+    usage: Some(Counted {
+        folders: |accounts| crate::session_roots(accounts, Agent::Claude),
+        files: SessionFiles::Named(is_jsonl),
+        begin: |_, _, _| Ok(Calls::in_records(Agent::Claude)),
     }),
 };
 

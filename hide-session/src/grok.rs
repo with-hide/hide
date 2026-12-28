@@ -18,16 +18,18 @@ use serde_json::Value;
 use crate::account::Accounts;
 use crate::catalog::{Catalog, Files, SessionCatalogError, Walk, header_folder, read_whole};
 use crate::label_owner::prove_file;
+use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
-use crate::store::{Records, Store};
+use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{TurnMark, UserTurnContent};
+use crate::usage::Counted;
 use crate::{
     Agent, ConversationEvent, EventKind, LineResult, SkipReason, session_account, session_activity,
 };
 
 /// The conversation file inside a session directory.
-pub(crate) const UPDATES: &str = "updates.jsonl";
+const UPDATES: &str = "updates.jsonl";
 const SUMMARY: &str = "summary.json";
 const PLAN_MODE: &str = "plan_mode.json";
 const PLAN: &str = "plan.md";
@@ -84,6 +86,15 @@ pub(crate) static STORE: Store = Store {
         // Its title and checkout are in a file beside the conversation.
         kept: None,
     }),
+    links: Links::Files {
+        depth: 2,
+        files: SessionFiles::Named(is_conversation),
+    },
+    usage: Some(Counted {
+        folders: |accounts| crate::session_roots(accounts, Agent::Grok),
+        files: SessionFiles::Named(is_conversation),
+        begin: |accounts, path, _| crate::usage::grok::begin(accounts, path),
+    }),
 };
 
 static FOLDERS: Checkouts = Checkouts {
@@ -103,7 +114,7 @@ static FOLDERS: Checkouts = Checkouts {
 };
 
 /// `urlencoding::encode` of the cwd, which Grok uses as the group name.
-pub(crate) fn group_name(cwd: &Path) -> Result<String> {
+fn group_name(cwd: &Path) -> Result<String> {
     let spelling = cwd.to_str().ok_or_else(|| anyhow!(CWD_UNCONFIRMED))?;
     let mut name = String::with_capacity(spelling.len());
     for byte in spelling.bytes() {
@@ -120,11 +131,17 @@ pub(crate) fn group_name(cwd: &Path) -> Result<String> {
 }
 
 /// The group directory of a session's conversation file.
-pub(crate) fn group_of(path: &Path) -> Option<&Path> {
+fn group_of(path: &Path) -> Option<&Path> {
     if path.file_name()? != UPDATES {
         return None;
     }
     path.parent()?.parent()
+}
+
+/// Whether `path` is a session's conversation file, the one file of its
+/// folder that is.
+fn is_conversation(path: &Path) -> bool {
+    group_of(path).is_some()
 }
 
 /// A bounded, nonblocking read of a regular, unlinked sibling of the

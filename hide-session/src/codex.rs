@@ -5,14 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
+use hide_agent_adapter::AccountPath;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::account::Accounts;
 use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
 use crate::label_owner::prove_file;
+use crate::links::Links;
 use crate::source::facts;
-use crate::store::{Records, Store};
+use crate::store::{Records, SessionFiles, Store};
+use crate::usage::{Calls, Counted};
 use crate::{
     Agent, CODEX_FALLBACK_DAYS, DiscoveryBudget, Result, SessionError, SessionIdentity,
     jsonl_files, newest_directories, session_account, session_activity,
@@ -53,6 +56,23 @@ pub(crate) static STORE: Store = Store {
         },
         row: |_, path, cwd, kept| Some(list_transcript(Agent::Codex, path, cwd, kept, listed_id)),
         kept: Some(|_, _, _| true),
+    }),
+    links: Links::Files {
+        depth: 4,
+        files: SessionFiles::Named(is_jsonl),
+    },
+    usage: Some(Counted {
+        // Codex moves a session it archives out of its sessions folder.
+        folders: |accounts| {
+            let archived = accounts.places(Agent::Codex, AccountPath::Usage);
+            let sessions = crate::session_roots(accounts, Agent::Codex);
+            sessions
+                .into_iter()
+                .chain(archived.map(Path::to_path_buf))
+                .collect()
+        },
+        files: SessionFiles::Named(is_jsonl),
+        begin: |_, _, _| Ok(Calls::in_records(Agent::Codex)),
     }),
 };
 
