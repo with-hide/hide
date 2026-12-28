@@ -1024,20 +1024,74 @@ fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it
     assert!(status(&fixture.target).added_off.is_empty());
 }
 
-/// Hermes was only such an agent before Hide started it in panes: a switch
-/// off kept from then stays until its own row is switched on, which forgets
-/// it, so it never holds back what the operator turned on since.
+/// An agent of the catalog may have been only such an agent before Hide
+/// started it in panes, as Hermes was: a switch off kept from then stays
+/// until its own row is switched on, which forgets it, so it never holds back
+/// what the operator turned on since.
 #[test]
 fn a_switch_off_kept_from_before_an_agent_had_a_row_ends_when_the_row_is_switched_on() {
     let fixture = Fixture::new();
     let mut record = crate::record::load(&fixture.target.home, &fixture.target.install).unwrap();
-    record.set_added_off("hermes", true);
+    for row in ADAPTERS {
+        record.set_added_off(row.id, true);
+    }
     crate::record::save(&fixture.target.home, &record).unwrap();
-    assert_eq!(status(&fixture.target).added_off, ["hermes"]);
+    assert_eq!(status(&fixture.target).added_off.len(), ADAPTERS.len());
 
-    let on = apply(&fixture.target, &Scope::agents(["hermes"], []));
-    assert!(on.added_off.is_empty());
-    assert!(agent(&on, "hermes").enabled);
+    let on = apply(
+        &fixture.target,
+        &Scope::agents(ADAPTERS.iter().map(|row| row.id), []),
+    );
+    assert!(on.added_off.is_empty(), "{:?}", on.added_off);
+    assert!(on.agents.iter().all(|agent| agent.enabled));
+}
+
+/// Every agent Hide offers, switched on where it is installed, is on and has
+/// its hook after the passes that follow, each of which takes out what Hide
+/// put down for the agents it stopped supporting. One that came back while its
+/// retired row stayed would lose its switch and its hook at the next start,
+/// with nothing said.
+#[test]
+fn an_agent_switched_on_keeps_its_switch_and_its_hook_through_the_passes_after_it() {
+    let fixture = Fixture::new();
+    for row in ADAPTERS {
+        installed(&fixture.programs(), row.executables[0]);
+        let folder = hide_agent_adapter::adapter(row.id)
+            .unwrap()
+            .place_in(fixture.home(), hide_agent_adapter::AccountPath::State);
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let on = apply(
+        &fixture.target,
+        &Scope::agents(ADAPTERS.iter().map(|row| row.id), []),
+    );
+    apply(&fixture.target, &Scope::automatic());
+    let after = apply(&fixture.target, &Scope::automatic());
+
+    let hook = |report: &KitReport, id: &str| agent(report, id).hook.as_ref().map(|hook| hook.state);
+    let mut lost = Vec::new();
+    for row in ADAPTERS {
+        assert_eq!(
+            hook(&on, row.id),
+            Some(ComponentState::Installed),
+            "{}: {:?}",
+            row.id,
+            agent(&on, row.id)
+        );
+        let now = agent(&after, row.id);
+        if !(now.enabled && now.chosen) || hook(&after, row.id) != Some(ComponentState::Installed) {
+            lost.push(format!(
+                "{}: on is {}, chosen is {}, its hook is {:?}. When Hide once stopped supporting \
+                 it, take its row, and what only that row uses, out of `RETIRED` \
+                 (hide-kit/src/retired_agents.rs)",
+                row.id,
+                now.enabled,
+                now.chosen,
+                hook(&after, row.id)
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
 
 /// Hermes loads only the plugins its settings list, so the report names both
