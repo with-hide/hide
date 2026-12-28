@@ -120,7 +120,7 @@ function setup(api) {
   const introduce = () => {
     const { root, pane, guidance } = state;
     const directory = (root && api.data.session.get(root)?.location?.directory) || api.location?.directory || process.cwd();
-    const words = { ...(root ? { session: root } : {}), ...(pane ? { pane, guidance: guidance ?? undefined } : {}) };
+    const words = { ...(root ? { session: root } : {}), ...(pane ? { pane } : {}), ...(guidance ? { guidance } : {}) };
     state.said = true;
     withBudget(rpc.shows(words, { location: { directory } }), SAY_BUDGET_MS).then((answer) => {
       if (answer === null) state.said = false;
@@ -134,7 +134,7 @@ function setup(api) {
     state.reading = false;
     if (typeof answer?.context !== "string" || !answer.context) return;
     state.guidance = answer.context;
-    if (state.pane) introduce();
+    if (state.root) introduce();
   };
   const show = (root) => {
     Object.assign(state, { root, pane: null, counted: null, turn: "idle", rest: "idle", ran: 0, ended: null });

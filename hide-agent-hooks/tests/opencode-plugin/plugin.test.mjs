@@ -49,6 +49,23 @@ test("a second pane's first prompt waits for its pane's word, however late Hide 
   assert.match(await host.prompt("ses_new"), /HIDE-GUIDANCE[^]*LETTER-3\./);
 });
 
+test("a first prompt has its pane's guidance when Hide takes too long, and its letter with the first tool's result", async (t) => {
+  const { host } = await two(t, 5000);
+  answers({ session: { hold: 30 }, prompt: { hold: 30 } });
+  letters({ "w1:p3": ["3"] });
+  const view = await host.terminal("w1:p3");
+  await until("the guidance read", () => calls("start").some((call) => call.pane === "w1:p3"));
+  view.sessionID = "ses_new";
+  host.create("ses_new");
+  assert.equal(await host.prompt("ses_new"), "<system-reminder>\nHIDE-GUIDANCE\n</system-reminder>");
+  answers({});
+  await until("the word Hide took", () => calls("session").at(-1).question.session_id === "ses_new" && calls("subagents").at(-1).pane === "w1:p3");
+  assert.match((await host.result("ses_new"))[1], /LETTER-3\./);
+  const next = await host.prompt("ses_new", "and the test");
+  assert.match(next, /^<system-reminder>\n<hide-memory-receipt [^\n]*\n<\/system-reminder>$/, "the Memory index is still due");
+  assert.doesNotMatch(next, /GUIDANCE|LETTER/, "and neither of the others comes twice");
+});
+
 test("a letter that comes while the conversation works stands after a tool's result", async (t) => {
   const { host } = await two(t);
   await host.prompt("ses_a");

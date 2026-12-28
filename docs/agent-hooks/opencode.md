@@ -34,7 +34,8 @@ The rule is the one every agent with a shared process has (`hide-host/src/shared
   OpenCode does the same with the variables it hands a command, and nothing says which terminal a prompt was typed in.
   Both panes read as at work while it works, since each shows it.
 - The first prompt of a new conversation can reach the server before Hide took the pane's word.
-  So the terminal half tells the server half at once, on OpenCode's plugin calls (`hide.shows`), that its pane is coming to a conversation, and again once Hide took it, with the guidance it read when the terminal opened; the prompt's hook waits for that, inside its own limit.
+  So the terminal half tells the server half at once, on OpenCode's plugin calls (`hide.shows`), that its pane is coming to a conversation, with the guidance it read when the terminal opened, and again once Hide took it; the prompt's hook waits for that, inside its own limit.
+  Past that limit, on a machine too loaded for Hide to answer, the prompt still carries the guidance; its letters come with the first tool's result, and the Memory index with the next prompt.
   A conversation nothing was said of waits 0.3 seconds, once, and only in a server a pane's terminal ever spoke to; a machine whose OpenCode runs outside Hide waits for nothing.
   Ten panes started one after another with `--prompt=` beside an open one each had their own guidance and letter in the first request.
 

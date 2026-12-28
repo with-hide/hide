@@ -59,7 +59,7 @@ const STATE_DIR = routed("--state-dir-b64");
 export const INSTALL = routed("--install-b64");
 
 // What a terminal says to this half, on OpenCode's own plugin calls: that a pane has one (`shows` with no session), that
-// its pane comes to a conversation, and the pane and the guidance once Hide took that.
+// its pane comes to a conversation, with the guidance it read when it opened, and the pane once Hide took that.
 const OBJECT = { type: "object" };
 export const RPC = { id: NAME, methods: { shows: { input: OBJECT, output: OBJECT } }, events: {} };
 
@@ -247,7 +247,8 @@ function conversation(state, key) {
     pane: null,
     // Whom a question for it is asked as; the installation is said once a pane of it came to the conversation.
     as: { HIDE_SESSION: key },
-    // A terminal of a pane comes to it (`claimed`), and Hide took that (`told`).
+    // A terminal of a pane comes to it (`claimed`), and Hide took that (`told`); `coming` between the two.
+    coming: false,
     claimed: signal(),
     told: signal(),
     guidance: null,
@@ -353,12 +354,14 @@ async function onPrompt(state, event) {
   const memoryFirst = !of.memoryStarted;
   const question = { prompt: clip(prompt.text), cwd: state.folder, first: !of.guided, memory_first: memoryFirst };
   const answer = await ask(state, of, "prompt", question, deadline - Date.now());
-  if (!answer?.pane) return;
+  // The guidance came with the terminal's own word, so a Hide that is late to take that word or to answer costs a first
+  // prompt its letters, which come with a tool's result, and never its guidance.
+  if (!answer?.pane && !of.coming && !(answer === null && of.pane !== null)) return;
   // A terminal that opens with a prompt sends it while its guidance is still being read.
-  if (!of.guided && of.guidance === null && (await of.briefed.within(deadline - Date.now()))) await held(state, of);
+  if (answer?.pane && !of.guided && of.guidance === null && (await of.briefed.within(deadline - Date.now()))) await held(state, of);
   const guidance = of.guided ? null : of.guidance;
-  const context = typeof answer.context === "string" ? answer.context : "";
-  let letters = strings(answer.letters);
+  const context = typeof answer?.context === "string" ? answer.context : "";
+  let letters = strings(answer?.letters);
   // A letter Hide already took is never given twice: what came with it stays Hide's to give again.
   const again = letters.some((letter) => given(of, letter));
   if (again) letters = [];
@@ -366,7 +369,7 @@ async function onPrompt(state, event) {
   if (!text) return;
   const admitted = await state.ctx.session.synthetic({ sessionID, text: reminder(text), delivery: event.delivery, resume: false });
   if (guidance) of.guided = true;
-  if (memoryFirst && answer.memory_start === true && !again) of.memoryStarted = true;
+  if (memoryFirst && answer?.memory_start === true && !again) of.memoryStarted = true;
   const id = (admitted?.data ?? admitted)?.id;
   if (letters.length === 0 || typeof id !== "string") return;
   // OpenCode can take the message in before it answers for it.
@@ -506,26 +509,28 @@ function onEvent(state, event) {
   }
 }
 
-/** A terminal of a pane says that it is there, comes to a conversation, or has told Hide of it. */
+/** A terminal of a pane says that it is there, comes to a conversation, or has told Hide of it: then it names its pane. */
 function onShows(state, input) {
   globalThis[IN_PANES] = true;
   if (typeof input?.session !== "string") return;
   const of = conversation(state, input.session);
   of.outside = false;
   if (INSTALL !== undefined) of.as.HIDE_INSTALL = INSTALL;
-  of.claimed.come();
-  if (typeof input.pane !== "string") {
-    of.pane = null;
-    of.told = signal();
-    return;
-  }
-  of.pane = input.pane;
   if (typeof input.guidance === "string" && input.guidance !== of.guidance) {
     of.guidance = input.guidance;
     of.guided = null;
     of.briefed.come();
   }
-  of.told.come();
+  if (typeof input.pane === "string") {
+    of.pane = input.pane;
+    of.coming = false;
+    of.told.come();
+  } else if (!of.coming) {
+    of.pane = null;
+    of.coming = true;
+    of.told = signal();
+  }
+  of.claimed.come();
 }
 
 async function setup(ctx) {
@@ -555,7 +560,7 @@ async function setup(ctx) {
   await quiet(() => ctx.rpc.register(RPC, { shows: async (input) => (onShows(state, input), {}) }));
   await quiet(() =>
     ctx.session.hook("prompt", async (event) => {
-      await withBudget(onPrompt(state, event), BUDGETS.prompt + 200);
+      await withBudget(onPrompt(state, event), BUDGETS.prompt + 3 * LOOKUP_BUDGET_MS);
     }),
   );
   await quiet(() =>

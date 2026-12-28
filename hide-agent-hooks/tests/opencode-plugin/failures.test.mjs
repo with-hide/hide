@@ -7,19 +7,24 @@ import { renameSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { HELPER, OpenCode, answers, calls, letters, policy, shows, sleep, until } from "./host.mjs";
 
+const GUIDANCE = "<system-reminder>\nHIDE-GUIDANCE\n</system-reminder>";
 const ALL = ["start", "session", "turn", "subagents", "prompt", "tool", "letters", "confirm"];
 const everywhere = (how) => answers(Object.fromEntries(ALL.map((operation) => [operation, how])));
 const lastTurn = (turn) => until(turn, () => calls("turn").at(-1)?.question.turn === turn);
 
-/** One whole turn in which Hide says nothing: the prompt goes as typed, the tools run and their results are their own. */
+/**
+ * One whole turn in which Hide says nothing: the prompt goes as typed, the tools run and their results are their own.
+ * What it gives is what the model read ahead of the prompt.
+ */
 async function goesOn(host, session = "ses_a") {
-  assert.equal(await host.prompt(session), null);
+  const given = await host.prompt(session);
   host.run(session);
   for (const [tool, input] of [["shell", { command: "open report.html" }], ["write", { path: ".env" }]]) {
     assert.equal(await host.call(session, tool, input), null);
   }
   assert.deepEqual(await host.result(session), ["RESULT"]);
   host.rest(session);
+  return given;
 }
 
 /** And Hide is back: the letters come and the guards hold. */
@@ -49,7 +54,8 @@ for (const [what, how] of Object.entries({
   test(`OpenCode goes on when the helper ${what}`, async (t) => {
     const host = await one(t);
     everywhere(how);
-    await goesOn(host);
+    assert.equal(await goesOn(host), GUIDANCE, "the pane's terminal had read it");
+    assert.equal(await goesOn(host), null);
     answers({});
     await isBack(host);
     assert.ok(calls().some((call) => call.question.lost > 0), "what was lost reaches Hide's diagnostic");
@@ -61,6 +67,7 @@ test("OpenCode goes on when the helper hangs, each time after the question's own
   everywhere({ hold: 30 });
   const began = Date.now();
   await goesOn(host);
+  assert.equal(await goesOn(host), null);
   assert.ok(Date.now() - began < 10000, "and not after the helper's own");
 });
 
@@ -68,9 +75,9 @@ test("OpenCode goes on when the helper is gone or cannot run, and Hide's halves 
   const host = await one(t);
   renameSync(HELPER, `${HELPER}.gone`);
   try {
-    await goesOn(host);
+    assert.equal(await goesOn(host), GUIDANCE);
     writeFileSync(HELPER, "", { mode: 0o600 });
-    await goesOn(host);
+    assert.equal(await goesOn(host), null);
   } finally {
     renameSync(`${HELPER}.gone`, HELPER);
   }
@@ -84,7 +91,7 @@ test("OpenCode goes on while Hide is closed, and the pane says what it shows unt
   host.create("ses_a");
   await host.terminal("w1:p1", "ses_a");
   await until("the first word", () => calls("session").length > 0);
-  await goesOn(host);
+  assert.equal(await goesOn(host), null);
   answers({});
   await until("the word Hide heard", () => calls("session").at(-1).pane === "w1:p1");
   letters({ "w1:p1": ["9"] });
