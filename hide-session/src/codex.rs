@@ -51,9 +51,7 @@ pub(crate) static STORE: Store = Store {
                 })
                 .map_err(|error| HeaderError::Refused(error.to_string()))
         },
-        row: |_, path, cwd, kept| {
-            Some(list_transcript(Agent::Codex, path, cwd, kept, listed_id))
-        },
+        row: |_, path, cwd, kept| Some(list_transcript(Agent::Codex, path, cwd, kept, listed_id)),
         kept: Some(|_, _, _| true),
     }),
 };
@@ -83,11 +81,7 @@ fn locate(
     match identity {
         Some(SessionIdentity::Path(path)) => crate::store::reported_file(path),
         Some(SessionIdentity::Id(id)) => path_for_id(&root, id, budget),
-        None => newest_in(
-            &root,
-            cwd.ok_or(SessionError::CwdUnavailable)?,
-            budget,
-        ),
+        None => newest_in(&root, cwd.ok_or(SessionError::CwdUnavailable)?, budget),
     }
 }
 

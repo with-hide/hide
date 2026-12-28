@@ -46,17 +46,17 @@ impl ConversationCheckpoint {
     }
 
     fn for_row(path: &Path, offset: u64) -> Result<Self> {
-            let page = crate::hermes::page(path, 1, 1, |_| crate::hermes::Span::From(offset))
-                .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
-            if page.records.first().map(|record| record.id) != Some(offset) {
-                return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
-            }
-            Ok(crate::CursorCheckpoint {
-                offset,
-                identity: Some(page.session.identity()),
-                pending: Vec::new(),
-            }
-            .into())
+        let page = crate::hermes::page(path, 1, 1, |_| crate::hermes::Span::From(offset))
+            .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
+        if page.records.first().map(|record| record.id) != Some(offset) {
+            return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
+        }
+        Ok(crate::CursorCheckpoint {
+            offset,
+            identity: Some(page.session.identity()),
+            pending: Vec::new(),
+        }
+        .into())
     }
 
     fn for_line(path: &Path, offset: u64) -> Result<Self> {

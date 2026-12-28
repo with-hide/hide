@@ -49,9 +49,13 @@ pub(crate) static STORE: Store = Store {
     // agy finds a conversation by its id alone, in no folder of its cwd.
     proof: |accounts, path, reported_id, cwd| {
         prove_file(Agent::Antigravity, path, reported_id, |_| {
-            owner(header(path)?, cwd, accounts, directory_of(path), |accounts, id, _| {
-                Ok(directory(accounts.home(), id))
-            })
+            owner(
+                header(path)?,
+                cwd,
+                accounts,
+                directory_of(path),
+                |accounts, id, _| Ok(directory(accounts.home(), id)),
+            )
         })
     },
     header: Some(|_, path| header(path)),
@@ -169,10 +173,7 @@ fn home_of(path: &Path) -> Option<&Path> {
 
 /// `path` resolved, refused unless it is exactly a conversation's
 /// transcript under agy's folder with no link anywhere below the home.
-fn checked_path(
-    home: &Path,
-    path: &Path,
-) -> std::result::Result<PathBuf, crate::RootRefusal> {
+fn checked_path(home: &Path, path: &Path) -> std::result::Result<PathBuf, crate::RootRefusal> {
     let checked = crate::native_file::checked_path_under(home, sessions(), path)?;
     let root = hide_platform::fs::identity::canonical(home.join(sessions()))
         .map_err(|_| crate::RootRefusal::Outside)?;
@@ -540,14 +541,8 @@ fn locate(
         }
     };
     let path = transcript(home, &id);
-    crate::confirm_session_file(
-        accounts,
-        Agent::Antigravity,
-        &path,
-        Some(&id),
-        Some(cwd),
-    )
-    .map_err(|error| SessionError::unproven(&error))?;
+    crate::confirm_session_file(accounts, Agent::Antigravity, &path, Some(&id), Some(cwd))
+        .map_err(|error| SessionError::unproven(&error))?;
     Ok(path)
 }
 

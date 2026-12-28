@@ -56,7 +56,8 @@ pub(crate) struct Files {
     /// The folder a session file names, or why it names none.
     pub(crate) folder: fn(&Accounts, &Path) -> Result<Option<PathBuf>, HeaderError>,
     /// One session's row, read on from what its last listing kept.
-    pub(crate) row: fn(&Accounts, &Path, &Path, Option<file_cache::Listed>) -> Option<file_cache::Listed>,
+    pub(crate) row:
+        fn(&Accounts, &Path, &Path, Option<file_cache::Listed>) -> Option<file_cache::Listed>,
     /// Whether a row kept of a file whose stamp holds may still answer for
     /// it, for an agent whose facts come from that file alone; `None` for one
     /// that keeps some beside it, whose files are read each time.
@@ -512,7 +513,8 @@ impl Walk {
 
 /// Whether `path` is named as a session's JSONL file.
 pub(crate) fn is_jsonl(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "jsonl")
+    path.extension()
+        .is_some_and(|extension| extension == "jsonl")
 }
 
 /// The files below `root` that `is_session` takes, in folders at most `depth`
@@ -1479,8 +1481,7 @@ mod tests {
             fs::create_dir_all(&checkout).unwrap();
             let project = hide_project::resolve(&checkout, "local").unwrap();
             let accounts = Accounts::new(&home);
-            let folder =
-                (folders.folder)(accounts.root(agent).unwrap(), &home, &checkout).unwrap();
+            let folder = (folders.folder)(accounts.root(agent).unwrap(), &home, &checkout).unwrap();
             fs::create_dir_all(&folder).unwrap();
             let file = |id: &str| {
                 let path = folder.join(format!("{id}.jsonl"));

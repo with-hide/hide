@@ -10,9 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::account::{Accounts, Root};
-use crate::catalog::{
-    Catalog, Files, collect, header_folder, is_jsonl, read_whole, still_proven,
-};
+use crate::catalog::{Catalog, Files, collect, header_folder, is_jsonl, read_whole, still_proven};
 use crate::label_owner::prove_file;
 use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::facts::{Header, native_header};
@@ -25,9 +23,7 @@ use crate::{
 pub(crate) static PI: Store = Store {
     below_home: None,
     checked_path: crate::native_file::checked_below,
-    locate: |accounts, identity, cwd, budget| {
-        PI_FOLDERS.locate(accounts, identity, cwd, budget)
-    },
+    locate: |accounts, identity, cwd, budget| PI_FOLDERS.locate(accounts, identity, cwd, budget),
     proof: |accounts, path, reported_id, cwd| {
         prove_file(Agent::Pi, path, reported_id, |file| {
             let mut remaining = SESSION_INCREMENT_READ_LIMIT_BYTES;
@@ -63,9 +59,7 @@ pub(crate) static PI_FOLDERS: Checkouts = Checkouts {
 pub(crate) static OMP: Store = Store {
     below_home: None,
     checked_path: crate::native_file::checked_below,
-    locate: |accounts, identity, cwd, budget| {
-        OMP_FOLDERS.locate(accounts, identity, cwd, budget)
-    },
+    locate: |accounts, identity, cwd, budget| OMP_FOLDERS.locate(accounts, identity, cwd, budget),
     proof: |accounts, path, reported_id, cwd| {
         prove_file(Agent::Omp, path, reported_id, |file| {
             let mut remaining = SESSION_INCREMENT_READ_LIMIT_BYTES;
@@ -349,14 +343,13 @@ fn confirm_route(
         }
         // A strict first header is a safe subset of native discovery. Any
         // prefixed, malformed, incomplete or unreadable sibling is uncertain.
-        let header = header(agent, &candidate, &mut remaining)
-            .map_err(|error| {
-                if error.to_string() == "session_discovery_read_capacity" {
-                    anyhow!("session_route_capacity")
-                } else {
-                    anyhow!("session_route_unconfirmed")
-                }
-            })?;
+        let header = header(agent, &candidate, &mut remaining).map_err(|error| {
+            if error.to_string() == "session_discovery_read_capacity" {
+                anyhow!("session_route_capacity")
+            } else {
+                anyhow!("session_route_unconfirmed")
+            }
+        })?;
         let native_match = if agent == Agent::Omp {
             let needle = id.to_ascii_lowercase();
             let stem = candidate

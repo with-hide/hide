@@ -62,7 +62,8 @@ fn locate(
     cwd: Option<&str>,
     budget: &mut DiscoveryBudget,
 ) -> Result<PathBuf> {
-    let root = crate::session_root(accounts, Agent::Claude).expect("Claude keeps a file per session");
+    let root =
+        crate::session_root(accounts, Agent::Claude).expect("Claude keeps a file per session");
     let id = match identity {
         Some(SessionIdentity::Path(path)) => return crate::store::reported_file(path),
         Some(SessionIdentity::Id(id)) => id,

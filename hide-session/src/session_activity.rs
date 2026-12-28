@@ -245,7 +245,8 @@ fn read_found(
             .as_deref()
             .ok_or("session_route_unconfirmed")?;
         let cwd = request.cwd.as_deref().ok_or("session_route_unconfirmed")?;
-        confirm_route(accounts, &path, native_id, Path::new(cwd)).map_err(|error| ReadRefusal::of(&error))?;
+        confirm_route(accounts, &path, native_id, Path::new(cwd))
+            .map_err(|error| ReadRefusal::of(&error))?;
     }
     let (activity, incarnation) =
         (crate::store::of(request.agent).activity)(accounts, request, &path, before)?;

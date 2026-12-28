@@ -26,8 +26,7 @@ pub(crate) struct Checkouts {
     pub(crate) folder_of: fn(&Path) -> Option<&Path>,
     /// The session files in that folder that may be the reported id's, or
     /// all of them with none reported.
-    pub(crate) files:
-        fn(&Path, Option<&str>, &mut DiscoveryBudget) -> crate::Result<Vec<PathBuf>>,
+    pub(crate) files: fn(&Path, Option<&str>, &mut DiscoveryBudget) -> crate::Result<Vec<PathBuf>>,
     /// The header of a session file, charging the bytes it reads.
     pub(crate) header: fn(&Path, &mut u64) -> Result<Header>,
 }
@@ -140,85 +139,87 @@ pub(crate) fn checked_path_under(
 
 impl Checkouts {
     pub(crate) fn locate(
-    &self,
-    accounts: &Accounts,
-    identity: Option<&SessionIdentity>,
-    cwd: Option<&str>,
-    budget: &mut DiscoveryBudget,
-) -> crate::Result<PathBuf> {
-    let agent = self.agent;
-    let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
-    if let Some(SessionIdentity::Path(path)) = identity {
-        crate::confirm_session_file(accounts, agent, path, None, Some(cwd))
-            .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
-        return Ok(path.clone());
-    }
-    let reported_id = match identity {
-        Some(SessionIdentity::Id(id)) if crate::label_owner::valid_native_id(id) => {
-            Some(id.as_str())
+        &self,
+        accounts: &Accounts,
+        identity: Option<&SessionIdentity>,
+        cwd: Option<&str>,
+        budget: &mut DiscoveryBudget,
+    ) -> crate::Result<PathBuf> {
+        let agent = self.agent;
+        let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
+        if let Some(SessionIdentity::Path(path)) = identity {
+            crate::confirm_session_file(accounts, agent, path, None, Some(cwd))
+                .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
+            return Ok(path.clone());
         }
-        Some(_) => return Err(SessionError::SessionFileMissing),
-        None => None,
-    };
-    let root = accounts.root(agent).ok_or(SessionError::SessionFileMissing)?;
-    if checked_below_place(root).is_err() {
-        return Err(SessionError::SessionFileMissing);
-    }
-    let mut candidates = Vec::new();
-    let expected_cwd = hide_platform::fs::identity::canonical(Path::new(cwd))
-        .map_err(|_| SessionError::CwdUnavailable)?;
-    let directory = (self.folder)(root, accounts.home(), &expected_cwd)
-        .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
-    if inside_root(accounts, agent, &directory).is_err() {
-        return Err(SessionError::SessionFileMissing);
-    }
-    let mut remaining = crate::SESSION_INCREMENT_READ_LIMIT_BYTES;
-    let paths = (self.files)(&directory, reported_id, budget)?;
-    // A header over the record cap cannot say whose session its file is.
-    // When no other file is the one asked for, that is the answer, not a
-    // session that is missing.
-    let mut oversized = None;
-    for path in paths {
-        if inside_root(accounts, agent, &path).is_err() {
-            continue;
-        }
-        let header = match (self.header)(&path, &mut remaining) {
-            Ok(header) => header,
-            Err(error) if error.to_string() == "session_discovery_read_capacity" => {
-                return Err(SessionError::Capacity {
-                    resource: "discovery_read_bytes",
-                    limit: crate::SESSION_INCREMENT_READ_LIMIT_BYTES,
-                });
+        let reported_id = match identity {
+            Some(SessionIdentity::Id(id)) if crate::label_owner::valid_native_id(id) => {
+                Some(id.as_str())
             }
-            Err(error) if error.to_string() == "label_session_metadata_line_capacity" => {
-                oversized = Some(SessionError::Capacity {
-                    resource: "line_bytes",
-                    limit: crate::source::facts::NAMING_RECORD_LIMIT_BYTES as u64,
-                });
+            Some(_) => return Err(SessionError::SessionFileMissing),
+            None => None,
+        };
+        let root = accounts
+            .root(agent)
+            .ok_or(SessionError::SessionFileMissing)?;
+        if checked_below_place(root).is_err() {
+            return Err(SessionError::SessionFileMissing);
+        }
+        let mut candidates = Vec::new();
+        let expected_cwd = hide_platform::fs::identity::canonical(Path::new(cwd))
+            .map_err(|_| SessionError::CwdUnavailable)?;
+        let directory = (self.folder)(root, accounts.home(), &expected_cwd)
+            .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
+        if inside_root(accounts, agent, &directory).is_err() {
+            return Err(SessionError::SessionFileMissing);
+        }
+        let mut remaining = crate::SESSION_INCREMENT_READ_LIMIT_BYTES;
+        let paths = (self.files)(&directory, reported_id, budget)?;
+        // A header over the record cap cannot say whose session its file is.
+        // When no other file is the one asked for, that is the answer, not a
+        // session that is missing.
+        let mut oversized = None;
+        for path in paths {
+            if inside_root(accounts, agent, &path).is_err() {
                 continue;
             }
-            Err(_) => continue,
-        };
-        if reported_id.is_some_and(|id| header.id != id)
-            || !hide_platform::fs::identity::canonical(&header.cwd)
-                .is_ok_and(|native| native == expected_cwd)
-        {
-            continue;
+            let header = match (self.header)(&path, &mut remaining) {
+                Ok(header) => header,
+                Err(error) if error.to_string() == "session_discovery_read_capacity" => {
+                    return Err(SessionError::Capacity {
+                        resource: "discovery_read_bytes",
+                        limit: crate::SESSION_INCREMENT_READ_LIMIT_BYTES,
+                    });
+                }
+                Err(error) if error.to_string() == "label_session_metadata_line_capacity" => {
+                    oversized = Some(SessionError::Capacity {
+                        resource: "line_bytes",
+                        limit: crate::source::facts::NAMING_RECORD_LIMIT_BYTES as u64,
+                    });
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            if reported_id.is_some_and(|id| header.id != id)
+                || !hide_platform::fs::identity::canonical(&header.cwd)
+                    .is_ok_and(|native| native == expected_cwd)
+            {
+                continue;
+            }
+            if let Ok(modified) = fs::metadata(&path).and_then(|m| m.modified()) {
+                candidates.push((modified, path));
+            }
         }
-        if let Ok(modified) = fs::metadata(&path).and_then(|m| m.modified()) {
-            candidates.push((modified, path));
-        }
+        candidates.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        let path = candidates
+            .into_iter()
+            .next()
+            .map(|(_, path)| path)
+            .ok_or_else(|| oversized.unwrap_or(SessionError::SessionFileMissing))?;
+        crate::confirm_session_file(accounts, agent, &path, reported_id, Some(cwd))
+            .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
+        Ok(path)
     }
-    candidates.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    let path = candidates
-        .into_iter()
-        .next()
-        .map(|(_, path)| path)
-        .ok_or_else(|| oversized.unwrap_or(SessionError::SessionFileMissing))?;
-    crate::confirm_session_file(accounts, agent, &path, reported_id, Some(cwd))
-        .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
-    Ok(path)
-}
 
     /// The id `header` names, once the session ran in `cwd` and its file lies
     /// in the folder the agent itself names for that checkout, in the account
@@ -230,11 +231,17 @@ impl Checkouts {
         cwd: Option<&str>,
         accounts: Option<&Accounts>,
     ) -> Result<Option<String>> {
-        owner(header, cwd, accounts, (self.folder_of)(path), |accounts, _, native| {
-            let root = root_holding(accounts, self.agent, path)
-                .ok_or_else(|| anyhow!("label_session_outside_roots"))?;
-            (self.folder)(root, accounts.home(), native)
-        })
+        owner(
+            header,
+            cwd,
+            accounts,
+            (self.folder_of)(path),
+            |accounts, _, native| {
+                let root = root_holding(accounts, self.agent, path)
+                    .ok_or_else(|| anyhow!("label_session_outside_roots"))?;
+                (self.folder)(root, accounts.home(), native)
+            },
+        )
     }
 }
 
