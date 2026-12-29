@@ -22,9 +22,9 @@
 //! only from where its last whole page ended.
 
 use crate::account::Accounts;
+use crate::source::SessionFile;
 use hide_agent_adapter::AccountKey;
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
@@ -523,14 +523,14 @@ fn absolute(path: &str, cwd: &str) -> String {
 /// The session file a page reads, opened once: the page, the header and
 /// the cursor's identity all come from this one descriptor.
 struct Opened {
-    file: File,
+    file: SessionFile,
     incarnation: String,
 }
 
 fn open(path: &Path) -> Result<Opened, String> {
     let unreadable = |_| "thread_file_unreadable".to_owned();
     let file = crate::source::open(path).map_err(unreadable)?;
-    let incarnation = crate::source::file::incarnation(&file).map_err(unreadable)?;
+    let incarnation = crate::source::file::incarnation(path, &file).map_err(unreadable)?;
     Ok(Opened { file, incarnation })
 }
 
@@ -542,7 +542,9 @@ fn read_lines(
     before: Option<&ThreadCursor>,
 ) -> Result<ThreadPage, String> {
     let Opened { file, incarnation } = open(path)?;
-    if before.is_some_and(|cursor| cursor.incarnation != incarnation) {
+    if before.is_some_and(|cursor| {
+        !crate::source::incarnation_continues(&cursor.incarnation, &incarnation)
+    }) {
         return Err("thread_cursor_stale".to_owned());
     }
     let page = crate::source::window::page_before(
@@ -636,7 +638,7 @@ fn read_lines_from(
         mut file,
         incarnation,
     } = open(path)?;
-    if from.incarnation != incarnation {
+    if !crate::source::incarnation_continues(&from.incarnation, &incarnation) {
         return Err("thread_cursor_stale".to_owned());
     }
     let unreadable = |_| "thread_file_unreadable".to_owned();
@@ -707,13 +709,14 @@ fn read_lines_from(
 /// The first of the session's first [`HEADER_RECORDS`] records that the
 /// format's header picks chooses, read on its own whatever page is asked
 /// for; `Value::Null` for a format with none.
-fn header(mut file: &File, lines: Lines) -> Result<Value, String> {
+fn header(file: &SessionFile, lines: Lines) -> Result<Value, String> {
     let Some(picks) = lines.header else {
         return Ok(Value::Null);
     };
-    file.seek(SeekFrom::Start(0))
+    let head = file
+        .head()
         .map_err(|_| "thread_file_unreadable".to_owned())?;
-    match crate::source::facts::naming_record(file, HEADER_RECORDS, picks) {
+    match crate::source::facts::naming_record(head, HEADER_RECORDS, picks) {
         Ok(Some(record)) => Ok(record),
         Ok(None) | Err(_) => Err("thread_header_unreadable".to_owned()),
     }

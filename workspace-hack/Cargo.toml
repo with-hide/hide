@@ -27,7 +27,6 @@ derive_more = { version = "2", features = ["add", "add_assign", "debug", "deref"
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "rand_core"] }
 ed25519 = { version = "3", default-features = false, features = ["pem", "serde"] }
 ed25519-dalek = { version = "3", features = ["pem", "rand_core", "serde"] }
-fastrand = { version = "2" }
 flate2 = { version = "1" }
 form_urlencoded = { version = "1" }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
@@ -70,6 +69,7 @@ zeroize = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 aho-corasick = { version = "1" }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 data-encoding = { version = "2" }
 derive_more-impl = { version = "2", features = ["add", "add_assign", "debug", "deref", "deref_mut", "display", "from", "from_str", "into_iterator", "try_into"] }
 either = { version = "1", default-features = false, features = ["use_std"] }
@@ -154,5 +154,8 @@ windows = { version = "0.62", features = ["Win32_NetworkManagement_IpHelper", "W
 windows-core = { version = "0.62" }
 windows-result = { version = "0.4" }
 windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemInformation", "Win32_Devices_Communication", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Time", "Win32_System_WindowsProgramming", "Win32_UI_Shell"] }
+
+[target.x86_64-pc-windows-msvc.build-dependencies]
+getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 
 ### END HAKARI SECTION

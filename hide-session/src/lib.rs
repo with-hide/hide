@@ -5,7 +5,10 @@
 //! - `store` is the one place that chooses an agent's store of sessions, whose
 //!   answers every reader below asks for.
 //! - `source` is the one layer that opens a session file and cuts it into
-//!   records; every reader below takes its records from it.
+//!   records; every reader below takes its records from it. A `Codex` rollout
+//!   that `Codex` compressed (`.jsonl.zst`) is the same session under its
+//!   plain `.jsonl` path, with the same size, time and kept positions
+//!   (`source/rollout.rs`).
 //! - [`SessionLocator`] resolves a reported session identity or a working
 //!   directory to a local file.
 //! - [`ConversationCursor`] reads only bytes appended since its previous read,
@@ -80,6 +83,7 @@ pub use sightings::{
     MAX_SIGHTINGS_PER_OUTPUT, PrSighting, issue_addresses, pull_request_addresses,
 };
 pub use source::facts::NAMING_RECORD_LIMIT_BYTES;
+pub use source::incarnation_continues;
 pub use source::window::{
     PageBefore, read_bounded, read_first_records, read_page_before, read_tail,
 };
@@ -180,6 +184,13 @@ pub(crate) fn session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The size and modification time of the session file at `path`; a `Codex`
+/// rollout answers the same for both its forms (`source::rollout`).
+pub fn session_file_metadata(path: &Path) -> io::Result<(u64, Option<std::time::SystemTime>)> {
+    let metadata = source::metadata(path)?;
+    Ok((metadata.len(), metadata.modified().ok()))
+}
+
 /// The default account's folders of `agent` that [`inside_session_root`]
 /// resolves a path against, every link followed.
 fn default_session_roots(accounts: &Accounts, agent: Agent) -> Vec<PathBuf> {
@@ -275,7 +286,8 @@ pub fn inside_session_root(
     if roots.is_empty() {
         return Err(RootRefusal::Outside);
     }
-    let path = hide_platform::fs::identity::canonical(path).map_err(|error| {
+    let held = source::rollout::held(path);
+    let path = hide_platform::fs::identity::canonical(&held).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             RootRefusal::Missing
         } else {
@@ -286,7 +298,7 @@ pub fn inside_session_root(
         .iter()
         .any(|root| path.starts_with(root) && &path != root)
     {
-        Ok(path)
+        Ok(source::rollout::session_path(path))
     } else {
         Err(RootRefusal::Outside)
     }
@@ -656,6 +668,13 @@ impl SessionError {
     }
 
     fn io(operation: &'static str, path: &Path, source: io::Error) -> Self {
+        // A compressed rollout that decodes past its cap.
+        if source.kind() == io::ErrorKind::FileTooLarge {
+            return Self::Capacity {
+                resource: "file_bytes",
+                limit: source::rollout::DECODED_LIMIT_BYTES,
+            };
+        }
         Self::Io {
             operation,
             path: path.to_path_buf(),
@@ -764,7 +783,7 @@ impl SessionLocator {
         // session at all.
         if identity.is_none()
             && let Some(path) = self.resolved.get(pane_id)
-            && path.is_file()
+            && source::metadata(path).is_ok_and(|metadata| metadata.is_file())
         {
             return Ok(path.clone());
         }
@@ -798,6 +817,14 @@ fn jsonl_files(directory: &Path, budget: &mut DiscoveryBudget) -> Result<Vec<Pat
     Ok(read_directory(directory, budget)?
         .into_iter()
         .filter(|path| path.extension().is_some_and(|value| value == "jsonl"))
+        .collect())
+}
+
+/// The `Codex` rollouts in `directory`, each once, under its plain path.
+fn rollouts(directory: &Path, budget: &mut DiscoveryBudget) -> Result<Vec<PathBuf>> {
+    Ok(read_directory(directory, budget)?
+        .into_iter()
+        .filter_map(source::rollout::listed)
         .collect())
 }
 
@@ -850,9 +877,9 @@ pub fn newest_codex_session_files(root: &Path) -> Result<Vec<PathBuf>> {
         };
         level = next;
     }
-    let mut candidates = jsonl_files(&level, &mut budget)?
+    let mut candidates = rollouts(&level, &mut budget)?
         .into_iter()
-        .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
+        .filter_map(|path| Some((source::metadata(&path).ok()?.modified().ok()?, path)))
         .collect::<Vec<_>>();
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
     candidates.truncate(CODEX_CANDIDATE_LIMIT);

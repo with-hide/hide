@@ -1,7 +1,6 @@
 //! Codex's sessions: one JSONL file each (a rollout), by the day it began,
 //! `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl`.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -10,25 +9,27 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::account::Accounts;
-use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
+use crate::catalog::{Catalog, Files, HeaderError, collect, list_transcript};
 use crate::label_owner::prove_file;
 use crate::label_transcript::LabelTranscriptRequest;
 use crate::links::Links;
-use crate::source::facts;
+use crate::source::{self, facts, rollout};
 use crate::store::{Records, SessionFiles, Store};
 use crate::usage::{Counted, CountedFiles};
 use crate::{
     Agent, CODEX_FALLBACK_DAYS, DiscoveryBudget, Result, SessionError, SessionIdentity,
-    jsonl_files, newest_directories, session_account, session_activity,
+    newest_directories, rollouts, session_account, session_activity,
 };
 
 pub(crate) static STORE: Store = Store {
     below_home: None,
-    checked_path: crate::native_file::checked_below,
+    checked_path: |root, path| {
+        crate::native_file::checked_below(root, &rollout::held(path)).map(rollout::session_path)
+    },
     locate,
     proof: |_, path, reported_id, _| {
         prove_file(Agent::Codex, path, reported_id, |file| {
-            Ok(facts::codex_meta_of(file)
+            Ok(facts::codex_meta_of(file.head()?)
                 .map_err(|error| match error {
                     // Said as a lookup of a Pi or omp header over the cap says it.
                     SessionError::Capacity { .. } => anyhow!(error.to_string()),
@@ -43,10 +44,11 @@ pub(crate) static STORE: Store = Store {
     account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
-        walk: |root, files, walk| collect(root, 4, true, is_jsonl, files, walk),
+        walk: |root, files, walk| collect(root, 4, true, rollout::listed, files, walk),
         folder: |_, path| {
             let file = crate::source::open(path).map_err(HeaderError::unreadable)?;
-            facts::codex_meta_of(file)
+            let head = file.head().map_err(HeaderError::unreadable)?;
+            facts::codex_meta_of(head)
                 .map(|meta| {
                     meta.as_ref()
                         .and_then(|value| value.pointer("/payload/cwd"))
@@ -60,7 +62,7 @@ pub(crate) static STORE: Store = Store {
     }),
     links: Links::Files {
         depth: 4,
-        files: SessionFiles::Named(is_jsonl),
+        files: SessionFiles::Rollouts,
     },
     usage: Some(Counted::Files(CountedFiles {
         // Codex moves a session it archives out of its sessions folder.
@@ -72,6 +74,7 @@ pub(crate) static STORE: Store = Store {
                 .chain(archived.map(Path::to_path_buf))
                 .collect()
         },
+        files: SessionFiles::Rollouts,
         ..CountedFiles::RECORDS
     })),
     title: |accounts, request, path, _| thread_name(accounts, request, path),
@@ -111,7 +114,7 @@ fn locate(
 
 fn path_for_id(root: &Path, id: &str, budget: &mut DiscoveryBudget) -> Result<PathBuf> {
     for directory in recent_days(root, budget)? {
-        for path in jsonl_files(&directory, budget)? {
+        for path in rollouts(&directory, budget)? {
             if path
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().contains(id))
@@ -126,8 +129,11 @@ fn path_for_id(root: &Path, id: &str, budget: &mut DiscoveryBudget) -> Result<Pa
 fn newest_in(root: &Path, cwd: &str, budget: &mut DiscoveryBudget) -> Result<PathBuf> {
     let mut candidates = Vec::new();
     for directory in recent_days(root, budget)? {
-        for path in jsonl_files(&directory, budget)? {
-            let Some(modified) = fs::metadata(&path).and_then(|data| data.modified()).ok() else {
+        for path in rollouts(&directory, budget)? {
+            let Some(modified) = source::metadata(&path)
+                .and_then(|data| data.modified())
+                .ok()
+            else {
                 continue;
             };
             candidates.push((modified, path));

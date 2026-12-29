@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::source::FileIdentity;
+use crate::source::{FileIdentity, rollout};
 use crate::store::Records;
 use crate::{Agent, ReadRefusal, label_transcript};
 
@@ -135,7 +135,7 @@ impl Found {
     fn unmoved(&self) -> Option<SessionActivity> {
         let file = crate::source::open(&self.path).ok()?;
         let metadata = file.metadata().ok()?;
-        let incarnation = FileIdentity::of(&file).ok()?.incarnation();
+        let incarnation = FileIdentity::of(&self.path, &file).ok()?.incarnation();
         let modified_at_unix_ms = modified_ms(&metadata).ok()?;
         (metadata.is_file()
             && incarnation == self.incarnation
@@ -212,7 +212,7 @@ fn located(
     )
 }
 
-fn modified_ms(metadata: &std::fs::Metadata) -> Result<u64, String> {
+fn modified_ms(metadata: &rollout::Metadata) -> Result<u64, String> {
     metadata
         .modified()
         .map_err(|_| "session_activity_mtime_unavailable".to_owned())?
@@ -271,8 +271,8 @@ pub(crate) fn of_file(
     let metadata = file
         .metadata()
         .map_err(|_| "session_activity_stat_failed".to_owned())?;
-    let identity =
-        FileIdentity::of(&file).map_err(|_| "session_activity_identity_unavailable".to_owned())?;
+    let identity = FileIdentity::of(path, &file)
+        .map_err(|_| "session_activity_identity_unavailable".to_owned())?;
     let sampled_incarnation = identity.incarnation();
     let modified_at_unix_ms = modified_ms(&metadata)?;
     let reported_id = request

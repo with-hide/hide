@@ -1,6 +1,6 @@
 use crate::rows::{Ask, Span};
-use crate::source::FileIdentity;
 use crate::source::frame::{Frame, Framer};
+use crate::source::{FileIdentity, SessionFile};
 use crate::store::Records;
 use crate::turns::native::TOOL_MARK_LIMIT;
 use crate::turns::wake::{Record, starts_work, stops_work};
@@ -12,7 +12,6 @@ use crate::{
     parse_record_followed,
 };
 use std::borrow::Cow;
-use std::fs::File;
 use std::path::Path;
 
 /// Search-only durable progress, including a skipped oversized tool record.
@@ -83,7 +82,7 @@ impl ConversationCheckpoint {
         Ok(crate::CursorCheckpoint {
             offset,
             identity: Some(
-                FileIdentity::of(&file)
+                FileIdentity::of(path, &file)
                     .map_err(|error| SessionError::io("identity", path, error))?,
             ),
             pending: Vec::new(),
@@ -414,7 +413,7 @@ impl ConversationCursor {
         &mut self,
         agent: Agent,
         path: &Path,
-        file: &File,
+        file: &SessionFile,
         budget: u64,
     ) -> Result<ParsedSession> {
         let over = crate::Format::of(agent)
