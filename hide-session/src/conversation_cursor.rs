@@ -457,13 +457,15 @@ impl ConversationCursor {
             &mut appended_read_bytes,
         );
         self.read_bytes += appended_read_bytes;
+        let window = appended?;
+        let appended = window.contents.as_slice();
         let crate::source::window::Appended {
-            contents: appended,
             start_offset,
             identity,
             rescan_reason,
             has_more,
-        } = appended?;
+            ..
+        } = window;
         // Commit only a successful poll: a relevant capacity failure cannot
         // silently consume a Human turn or publish a partial result.
         let mut framer = self.framer.clone();
@@ -483,7 +485,7 @@ impl ConversationCursor {
         let mut found = crate::links::LinkAccumulator::resuming(creating);
         let window_start = start_offset.saturating_sub(framer.pending().len() as u64);
         let mut at = 0;
-        while let Some(frame) = framer.next(&appended, &mut at) {
+        while let Some(frame) = framer.next(appended, &mut at) {
             let (line_start, text) = match frame {
                 Frame::Record { start, bytes } => (start, String::from_utf8_lossy(bytes)),
                 Frame::Over {
@@ -542,11 +544,19 @@ impl ConversationCursor {
             parsed.title = Some(title);
             parsed.custom_title = Some(custom_title);
         }
-        self.witness = witness_at(agent, path, file, framer.offset())?;
-        self.settled_witness = match framer.settled() == framer.offset() {
-            true => self.witness.clone(),
-            false => witness_at(agent, path, file, framer.settled())?,
+        // A place this step went on from may stand before what it read: a
+        // record begun in an earlier one. Its witness is the one it had.
+        let held = [self.witness.as_ref(), self.settled_witness.as_ref()];
+        let witness = |offset| {
+            crate::store::of(agent).replaces_file.then(|| {
+                window
+                    .witness(offset)
+                    .or_else(|| Witness::kept(held, offset, window.length))
+            })?
         };
+        let (at_offset, at_settled) = (witness(framer.offset()), witness(framer.settled()));
+        self.witness = at_offset;
+        self.settled_witness = at_settled;
         self.framer = framer;
         self.identity = Some(identity);
         self.classifier = classifier;
@@ -671,6 +681,99 @@ fn over_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gjc session of `messages` operator messages of `size` bytes, under a
+    /// header with `pad` bytes more.
+    fn gjc_session(pad: usize, messages: usize, size: usize) -> String {
+        let header = serde_json::json!({"type":"session","version":5,"id":"s","cwd":"/r",
+            "timestamp":"2026-10-03T01:03:00.000Z","pad":"x".repeat(pad)});
+        let mut text = format!("{header}\n");
+        for at in 0..messages {
+            let said = format!("{at} {}", "y".repeat(size));
+            let record = serde_json::json!({"type":"message","id":format!("{at:08}"),"parentId":null,
+                "timestamp":"2026-10-03T01:03:00.000Z",
+                "message":{"role":"user","content":[{"type":"text","text":said}]}});
+            text.push_str(&format!("{record}\n"));
+        }
+        text
+    }
+
+    /// Every byte a step reads of a file known by its header alone is of its
+    /// allowance and in its account: the header, what holds the place it goes
+    /// on from, and the records. It leaves its place without reading more.
+    #[test]
+    fn a_step_reads_no_more_of_a_replaced_file_than_it_was_given_and_says() {
+        use crate::source::window::counted;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.jsonl");
+        std::fs::write(&path, gjc_session(0, 12, 7_000)).unwrap();
+        let whole = ConversationCursor::new().read(Agent::Gjc, &path).unwrap();
+        assert_eq!(whole.events.len(), 12);
+        // Each step ends inside a record, past what a witness sees.
+        let budget = 20_000;
+        let mut cursor = ConversationCursor::new();
+        let (mut events, mut steps, mut inside) = (Vec::new(), 0, 0);
+        counted::taken();
+        loop {
+            let step = cursor.read_with_budget(Agent::Gjc, &path, budget).unwrap();
+            assert!(step.rescan_reason.is_none(), "step {steps}");
+            assert_eq!(counted::taken(), cursor.read_bytes(), "step {steps}");
+            assert!(cursor.read_bytes() <= budget, "step {steps}");
+            inside += usize::from(cursor.framer.settled() != cursor.framer.offset());
+            events.extend(step.events);
+            steps += 1;
+            if !cursor.has_more() {
+                break;
+            }
+            // A step another process goes on from holds the same place.
+            if steps == 3 {
+                cursor = ConversationCursor::restore(cursor.checkpoint());
+                assert!(!cursor.has_more());
+            }
+        }
+        assert_eq!(events, whole.events);
+        assert!(
+            steps > 5 && inside > 3,
+            "{steps} steps, {inside} inside a record"
+        );
+        // Nothing new still costs what tells the file and the place.
+        let idle = cursor.read_with_budget(Agent::Gjc, &path, budget).unwrap();
+        assert!(idle.events.is_empty() && idle.rescan_reason.is_none());
+        assert_eq!(counted::taken(), cursor.read_bytes());
+        assert!(cursor.read_bytes() > 0);
+    }
+
+    /// An allowance another file left too small for this one's header, or for
+    /// what holds its place, is refused within it, and the place stays.
+    #[test]
+    fn an_allowance_too_small_for_a_replaced_files_place_is_refused_within_it() {
+        use crate::source::window::counted;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.jsonl");
+        std::fs::write(&path, gjc_session(40_000, 2, 7_000)).unwrap();
+        let mut cursor = ConversationCursor::new();
+        let refused = |cursor: &mut ConversationCursor, budget: u64| {
+            let before = cursor.checkpoint();
+            counted::taken();
+            assert!(matches!(
+                cursor.read_with_budget(Agent::Gjc, &path, budget),
+                Err(SessionError::Capacity { resource: "session_place_bytes", limit }) if limit == budget
+            ));
+            assert_eq!(counted::taken(), cursor.read_bytes(), "{budget}");
+            assert!(cursor.read_bytes() <= budget, "{budget}");
+            assert_eq!(cursor.checkpoint(), before, "{budget}");
+        };
+        for budget in [0, 1, 8_192] {
+            refused(&mut cursor, budget);
+        }
+        assert_eq!(cursor.read(Agent::Gjc, &path).unwrap().events.len(), 2);
+        // The header fits, what stands before the place does not.
+        for budget in [8_192, 42_000] {
+            refused(&mut cursor, budget);
+        }
+        let idle = cursor.read(Agent::Gjc, &path).unwrap();
+        assert!(idle.events.is_empty() && idle.rescan_reason.is_none());
+    }
 
     #[test]
     fn a_refused_title_prefix_spends_the_poll_budget_without_advancing_the_checkpoint() {

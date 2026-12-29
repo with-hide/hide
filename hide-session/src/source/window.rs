@@ -153,7 +153,25 @@ pub(crate) fn read_at(mut file: &File, offset: u64, count: usize) -> std::io::Re
     file.seek(SeekFrom::Start(offset))?;
     let mut bytes = vec![0; count];
     file.read_exact(&mut bytes)?;
+    #[cfg(test)]
+    counted::add(count as u64);
     Ok(bytes)
+}
+
+/// What the readers of this thread really read, for a test to hold a step's
+/// account of it to.
+#[cfg(test)]
+pub(crate) mod counted {
+    thread_local!(static READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+
+    pub(crate) fn add(bytes: u64) {
+        READ.with(|read| read.set(read.get() + bytes));
+    }
+
+    /// The bytes read since the last call.
+    pub(crate) fn taken() -> u64 {
+        READ.with(|read| read.replace(0))
+    }
 }
 
 /// Whether a record starts at `offset`: the file's start, or just after a
@@ -186,15 +204,35 @@ impl Witness {
         Ok(Self {
             offset,
             length: file.metadata()?.len(),
-            digest: digest_before(file, offset)?,
+            digest: digest_of(&bytes_before(file, offset)?),
         })
     }
 
     /// Whether `file` still holds what this one saw before `offset`.
     pub(crate) fn holds(&self, file: &File, offset: u64) -> std::io::Result<bool> {
-        Ok(self.offset == offset
-            && file.metadata()?.len() >= self.length.max(offset)
-            && digest_before(file, offset)? == self.digest)
+        let length = file.metadata()?.len();
+        Ok(self.saw(offset, length, &bytes_before(file, offset)?))
+    }
+
+    /// Whether this one saw `before` right before `offset`, in a file that is
+    /// `length` long now.
+    fn saw(&self, offset: u64, length: u64, before: &[u8]) -> bool {
+        self.offset == offset
+            && length >= self.length.max(offset)
+            && digest_of(before) == self.digest
+    }
+
+    /// The witness of `offset` that a reader still has from its last step,
+    /// when it saw that place: the file is now `length` long.
+    pub(crate) fn kept(held: [Option<&Self>; 2], offset: u64, length: u64) -> Option<Self> {
+        let held = held
+            .into_iter()
+            .flatten()
+            .find(|one| one.offset == offset)?;
+        Some(Self {
+            length,
+            ..held.clone()
+        })
     }
 
     /// Itself in one word, to go in a cursor another process hands back.
@@ -212,11 +250,15 @@ impl Witness {
     }
 }
 
-fn digest_before(file: &File, offset: u64) -> std::io::Result<String> {
-    use sha2::{Digest, Sha256};
+/// What a [`Witness`] of `offset` sees.
+fn bytes_before(file: &File, offset: u64) -> std::io::Result<Vec<u8>> {
     let count = offset.min(WITNESS_BYTES);
-    let bytes = read_at(file, offset - count, count as usize)?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    read_at(file, offset - count, count as usize)
+}
+
+fn digest_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Read a whole file while enforcing a hard byte cap before and during I/O.
@@ -285,6 +327,32 @@ pub(crate) struct Appended {
     pub(crate) rescan_reason: Option<RescanReason>,
     /// Bytes remain past `contents`.
     pub(crate) has_more: bool,
+    /// What stands right before `contents`, for a file known by its header
+    /// alone: as much as a [`Witness`] sees.
+    before: Vec<u8>,
+    /// How long the file is.
+    pub(crate) length: u64,
+}
+
+impl Appended {
+    /// The witness of `offset`, a place in `contents`, made of what this read
+    /// holds, so a step reads nothing more to leave one.
+    pub(crate) fn witness(&self, offset: u64) -> Option<Witness> {
+        let within = usize::try_from(offset.checked_sub(self.start_offset)?).ok()?;
+        let read = self.contents.get(..within)?;
+        let sees = offset.min(WITNESS_BYTES) as usize;
+        let older = sees.saturating_sub(read.len());
+        let mut bytes = self
+            .before
+            .get(self.before.len().checked_sub(older)?..)?
+            .to_vec();
+        bytes.extend_from_slice(&read[read.len() - (sees - older)..]);
+        Some(Witness {
+            offset,
+            length: self.length,
+            digest: digest_of(&bytes),
+        })
+    }
 }
 
 /// Where a reader of a session file stands.
@@ -299,8 +367,10 @@ pub(crate) struct Place<'a> {
     pub(crate) witness: Option<&'a Witness>,
 }
 
-/// Reads at most `budget` bytes of `agent`'s session `file` from the place a
-/// reader of it reached; a file that is not the one it knows, or does not
+/// Reads at most `budget` bytes of `agent`'s session `file`, what names the
+/// file and holds the place included, from the place a
+/// reader of it reached; an allowance too small for those two is refused
+/// (`Capacity`) with the place left as it was; a file that is not the one it knows, or does not
 /// hold what stood before the place (replaced), or is shorter than its offset
 /// (truncated) is read from its start and says
 /// why. Reads through an already-open descriptor, so a path replaced
@@ -325,20 +395,30 @@ pub(crate) fn read_appended(
         .metadata()
         .map_err(|e| SessionError::io("stat", path, e))?
         .len();
-    let (identity, mut beside) = FileIdentity::read_of(agent, &file)
-        .map_err(|error| SessionError::io("identity", path, error))?;
-    let replaced = crate::store::of(agent).replaces_file;
-    let holds = |witness: &Witness| {
-        witness
-            .holds(&file, offset)
-            .map_err(|error| SessionError::io("read", path, error))
+    let capacity = SessionError::Capacity {
+        resource: "session_place_bytes",
+        limit: budget,
     };
+    let (identity, mut beside) = FileIdentity::read_of(agent, &file, budget)
+        .map_err(|error| SessionError::io("identity", path, error))?;
+    *read_bytes = beside;
+    let Some(identity) = identity else {
+        return Err(capacity);
+    };
+    let replaced = crate::store::of(agent).replaces_file;
+    let mut before = Vec::new();
     let rescan_reason = match known {
         Some(old) if old != identity => Some(RescanReason::Replaced),
         Some(_) if length < offset => Some(RescanReason::Truncated),
         Some(_) if replaced => {
-            beside += offset.min(WITNESS_BYTES);
-            let same = witness.map_or(Ok(false), holds)?;
+            if beside + offset.min(WITNESS_BYTES) > budget {
+                return Err(capacity);
+            }
+            before = bytes_before(&file, offset)
+                .map_err(|error| SessionError::io("read", path, error))?;
+            beside += before.len() as u64;
+            *read_bytes = beside;
+            let same = witness.is_some_and(|witness| witness.saw(offset, length, &before));
             (!same).then_some(RescanReason::Replaced)
         }
         _ => None,
@@ -357,12 +437,16 @@ pub(crate) fn read_appended(
         .read_to_end(&mut contents);
     // Failed parsing or a partial I/O failure still spent this read's bytes.
     *read_bytes = beside + contents.len() as u64;
-    read.map_err(|e| SessionError::io("read", path, e))?;
+    #[cfg(test)]
+    counted::add(contents.len() as u64);
+    let read = read.map_err(|e| SessionError::io("read", path, e))?;
     Ok(Appended {
         has_more: start + (contents.len() as u64) < length,
         contents,
         start_offset: start,
         identity,
         rescan_reason,
+        before: if start == 0 { Vec::new() } else { before },
+        length: length.max(start + read as u64),
     })
 }

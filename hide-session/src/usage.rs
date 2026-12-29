@@ -472,8 +472,9 @@ pub fn read(
     };
     let file = checked_file(accounts, agent, path)?;
     let (identity, identity_bytes) =
-        crate::source::FileIdentity::read_of(agent, &file).map_err(|_| Refusal::Unreadable)?;
-    let identity = identity.incarnation();
+        crate::source::FileIdentity::read_of(agent, &file, SESSION_INCREMENT_READ_LIMIT_BYTES)
+            .map_err(|_| Refusal::Unreadable)?;
+    let identity = identity.ok_or(Refusal::Capacity)?.incarnation();
     let size = file.metadata().map_err(|_| Refusal::Unreadable)?.len();
     let mut checkpoint = saved.unwrap_or_default();
     if serde_json::to_vec(&checkpoint)
