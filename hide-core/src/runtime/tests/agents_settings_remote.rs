@@ -560,6 +560,7 @@ fn switch_on(runtime: &mut Runtime, ids: &[&str]) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                settings: None,
                 repairs: false,
             };
             crate::model::KitAgentSnapshot {

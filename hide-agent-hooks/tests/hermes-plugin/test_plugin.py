@@ -27,6 +27,11 @@ GATEWAY = {"HIDE_PANE_ID": "w1:pFIRST", "HIDE_CAP_REF": "/first.json", "HIDE_INS
 PATIENCE = 60
 
 
+def read(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
 class Context:
     """What Hermes hands `register`."""
 
@@ -52,9 +57,9 @@ class Context:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        for name in ("answers.json", "deaf"):
+        for name in ("answers.json", "deaf", "let-go"):
             if os.path.exists(os.path.join(FOLDER, name)):
-                os.remove(os.path.join(FOLDER, name))
+                self.when_free(lambda name=name: os.remove(os.path.join(FOLDER, name)))
         shutil.rmtree(CALLS, ignore_errors=True)
         self.policy()
         self.answer({})
@@ -71,6 +76,8 @@ class Case(unittest.TestCase):
         spec.loader.exec_module(self.module)
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, PATIENCE)
+        self.module.REPORT_WAITS = (0.02, 0.02)
+        self.module.GATEWAY_WAIT = 0.02
         for name, value in {"POLICY": os.path.join(FOLDER, "guardrails.json"), **constants}.items():
             setattr(self.module, name, value)
         made, plugin = [], self.module.Plugin
@@ -107,7 +114,21 @@ class Case(unittest.TestCase):
         kept.setdefault("usage", said({"counted": True}))
         with open(os.path.join(FOLDER, "answers.new"), "w", encoding="utf-8") as file:
             json.dump(kept, file)
-        os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json"))
+        self.when_free(lambda: os.replace(os.path.join(FOLDER, "answers.new"), os.path.join(FOLDER, "answers.json")))
+
+    def when_free(self, use):
+        """What `use` gives of a file a helper may be reading or naming just then, for which Windows refuses it."""
+        given = []
+
+        def used():
+            try:
+                given.append(use())
+            except PermissionError:
+                return False
+            return True
+
+        self.wait("the file a helper had", used)
+        return given[0]
 
     def policy(self, **rules):
         """The guardrails policy the core writes, with `rules` on one project; none on, as at its start."""
@@ -124,8 +145,7 @@ class Case(unittest.TestCase):
         calls = []
         for name in sorted(os.listdir(CALLS)) if os.path.isdir(CALLS) else []:
             if name.endswith(".json"):
-                with open(os.path.join(CALLS, name), encoding="utf-8") as file:
-                    calls.append(json.load(file))
+                calls.append(self.when_free(lambda name=name: read(os.path.join(CALLS, name))))
         return [call for call in calls if operation in (None, call["operation"])]
 
     def wait(self, what, ready):
@@ -353,13 +373,42 @@ class Showing(Case):
         self.chat(shown=TWO)
         self.assertEqual(self.said(1), [TWO])
 
+    def test_a_gateway_that_was_there_before_the_plugin_is_said_once(self):
+        account = os.path.dirname(os.path.dirname(PLUGIN))
+        lock = os.path.join(account, "gateway.lock")
+        self.addCleanup(lambda: os.path.exists(lock) and os.remove(lock))
+        self.answer({"session": {"pane": "w1:p1"}})
+        written = os.path.getmtime(os.path.join(PLUGIN, "__init__.py"))
+        for began, said in ((written - 60, 1), (written + 1, 0), (None, 0)):
+            with self.subTest(began=began):
+                shutil.rmtree(CALLS, ignore_errors=True)
+                if began is None:
+                    os.remove(lock)
+                else:
+                    with open(lock, "w", encoding="utf-8") as file:
+                        json.dump({"pid": 4321}, file)
+                self.chat()
+                own = sys.modules["psutil"].Process
+                sys.modules["psutil"].Process = lambda pid=None: (
+                    own() if pid is None else types.SimpleNamespace(create_time=lambda: began)
+                )
+                self.said(1 + said)
+                self.looked()
+                asked = [
+                    (call["question"].get("start_again"), call["question"].get("process_started"))
+                    for call in self.calls("session")
+                ]
+                self.assertEqual(asked, [(None, None)] + [("hermes gateway restart", began)] * said)
+                self.module.present = lambda: False
+
     def test_no_other_process_says_what_a_pane_shows(self):
         for other in (
             {"terminal": False},
             {"screen": False},
             {"argv": ("hermes", "gateway", "run")},
-            {"argv": ("hermes", "chat", "-q", "hello")},
             {"argv": ("hermes", "--oneshot=hello")},
+            {"argv": ("hermes", "chat", "-Q", "-q", "hello")},
+            {"argv": ("hermes", "chat", "--query=hello", "--format", "stream-json")},
             {"HIDE_PANE_ID": ""},
             # A Hermes a conversation's own command started, in the gateway's environment for that conversation.
             {"HIDE_SESSION": ONE},
@@ -368,6 +417,16 @@ class Showing(Case):
                 self.chat(**other)
                 self.assertFalse(self.plugin.chat)
                 self.assertEqual((self.looks, self.calls()), (0, []))
+
+    def test_a_chat_opened_with_a_first_prompt_says_what_it_shows(self):
+        for first in ("--query=gateway, -z and -Q", "--query-file=/tmp/x"):
+            with self.subTest(first):
+                before = len(self.calls("session"))
+                self.answer({"session": {"pane": "w1:p1"}})
+                self.chat(argv=("hermes", "chat", first))
+                self.assertTrue(self.plugin.chat)
+                self.assertEqual(self.said(before + 1)[-1], ONE)
+                self.module.present = lambda: False
 
     def test_a_hermes_that_no_longer_names_its_conversation_is_told_of_once(self):
         self.answer({"session": {"pane": "w1:p1"}})
@@ -627,7 +686,7 @@ class Guarding(Case):
             self.assertTrue(asked(*write), text)
         # Outside every pane only the guards of any session are asked, and one protection anywhere asks for each call.
         self.answer({"prompt": {"pane": None}, "tool": {"pane": None, "deny": "NOT HERE"}})
-        self.prompt(turn="t3")
+        self.prompt(turn="t3", platform="telegram")
         self.assertFalse(asked("terminal", opening))
         self.assertTrue(asked("write_file", {"path": name}))
         self.policy(git_commands=True)
@@ -705,6 +764,52 @@ class Reporting(Case):
         self.fire("subagent_stop", parent_session_id=ONE, child_session_id="child-b", child_status="completed")
         self.last("subagents", lambda question: (question["working"], question["done"]) == (0, 3))
 
+
+    def test_the_first_prompt_waits_for_the_chat_of_a_pane_that_just_opened(self):
+        # A gateway that runs already has the prompt before the chat has loaded the plugin and said what it shows.
+        opening = {"pane": None, "opening": True}
+        self.answer({"prompt": opening, "start": opening})
+        self.module.LOOK_EVERY, given = 0.02, []
+        prompt = threading.Thread(target=lambda: given.append(self.prompt()), daemon=True)
+        with self.assertNoLogs(self.module.log, "INFO"):
+            prompt.start()
+            self.wait("it asks again", lambda: len(self.calls("prompt")) > 2)
+            self.answer({"prompt": {"pane": "w1:p2", "context": "MEMORY"}, "start": {"pane": "w1:p2", "context": "GUIDE"}})
+            prompt.join(PATIENCE)
+        self.assertIn("GUIDE", given[0]["context"])
+        self.assertIn("MEMORY", given[0]["context"])
+        self.assertEqual(self.variables(ONE), ("w1:p2", ONE))
+
+    def test_a_first_prompt_waits_only_as_long_as_a_pane_may_still_open_on_it(self):
+        self.answer({"prompt": {"pane": None}, "start": {"pane": None}})
+        self.assertIsNone(self.prompt())
+        self.assertEqual(len(self.calls("prompt")), 1)
+        self.module.LOOK_EVERY, self.module.OPENING_WAIT = 0.02, 0.1
+        self.answer({"prompt": {"pane": None, "opening": True}, "start": {"pane": None, "opening": True}})
+        # One of no terminal stands in no pane, whatever opens.
+        self.assertIsNone(self.prompt(TWO, platform="telegram"))
+        self.assertEqual(len(self.calls("prompt")), 2)
+        with self.assertLogs(self.module.log, "INFO") as said:
+            self.assertIsNone(self.prompt("local-three"))
+        self.assertEqual(len(said.records), 1)
+
+    def test_a_pane_found_late_in_the_turn_has_its_guidance_and_its_guards_from_the_first_call(self):
+        self.answer({"prompt": {"pane": None}, "start": {"pane": None}, "tool": {"pane": None}})
+        self.prompt()
+        found = {"start": {"pane": "w1:p1", "context": "GUIDE"}, "letters": {"pane": "w1:p1"}}
+        self.answer({**found, "tool": {"pane": "w1:p1", "deny": "NOT HERE"}})
+        self.assertEqual(self.tool("terminal", {"command": "open report.html"}), Guarding.BLOCKED)
+        told = self.wait("the turn", lambda: self.calls("turn"))
+        self.assertEqual([call["question"]["turn"] for call in told], ["working"])
+        self.assertIn("GUIDE", self.result())
+        self.assertIsNone(self.result(call="call_2"))
+        # A chat in a terminal outside Hide asks at one call in a while, and at one that opens a result.
+        self.answer({"prompt": {"pane": None}, "tool": {"pane": None}})
+        self.prompt(TWO)
+        for command in ("ls", "ls -l", "open report.html"):
+            self.assertIsNone(self.tool("terminal", {"command": command}, TWO))
+        asked = [call["question"]["args"]["command"] for call in self.calls("tool") if call["question"]["session_id"] == TWO]
+        self.assertEqual(asked, ["ls", "open report.html"])
 
     def test_a_chat_that_told_hide_after_its_prompt_has_the_turn_from_the_next_result(self):
         self.answer({"prompt": {"pane": None}, "start": {"pane": None}, "letters": {"pane": None}})
@@ -792,6 +897,23 @@ class Limiting(Case):
         self.plugin.report(conversation, "turn", {"turn": "done"})
         self.wait("the turn", lambda: [call["question"]["turn"] for call in self.calls("turn")] == ["done"])
 
+    def test_a_report_no_helper_answered_is_told_again_and_a_newer_one_takes_its_place(self):
+        self.answer({"turn": {"said": "", "exit": 3}, "confirm": {"said": "", "exit": 3}})
+        self.module.REPORT_WAITS = (0.02,) * 200
+        conversation = self.plugin.conversation(ONE)
+        told = lambda operation, word: [call["question"][word] for call in self.calls(operation)]
+        self.plugin.report(conversation, "turn", {"turn": "working"})
+        self.wait("the second try", lambda: told("turn", "turn")[:2] == ["working", "working"])
+        self.plugin.report(conversation, "turn", {"turn": "done"})
+        self.plugin.report(conversation, "confirm", {"letters": ["l1"]})
+        self.wait("the turn's end", lambda: "done" in told("turn", "turn"))
+        self.plugin.report(conversation, "confirm", {"letters": ["l2"]})
+        self.answer({"turn": {"pane": "w1:p1"}, "confirm": {"pane": "w1:p1", "confirmed": ["l1", "l2"]}})
+        self.wait("both letters", lambda: list(conversation.confirmed) == ["l1", "l2"])
+        self.wait("the end of the reports", lambda: not conversation.reporting)
+        self.assertNotIn("working", told("turn", "turn")[told("turn", "turn").index("done") :])
+        self.assertEqual(sorted(told("confirm", "letters")[-1]), ["l1", "l2"])
+
 
 class Failing(Case):
     """Hermes blocks a tool whose callback raises, and every tool for a minute after one that outlives 30 seconds."""
@@ -825,6 +947,8 @@ class Failing(Case):
                 self.goes_on(what)
 
     def test_a_helper_that_hangs_is_given_up_on_in_its_limit(self):
+        # Windows ends the stand-in's `.cmd` and not the Python under it, which would hold its output to the end.
+        self.addCleanup(lambda: open(os.path.join(FOLDER, "let-go"), "w", encoding="utf-8").close())
         self.answer(dict.fromkeys(("session", "start", "prompt", "tool", "letters", "turn"), {"said": "{}", "hold": 25}))
         for budget in ("PROMPT_BUDGET", "TOOL_BUDGET", "LETTERS_BUDGET", "START_BUDGET", "REPORT_BUDGET"):
             setattr(self.module, budget, 0.3)
@@ -839,7 +963,7 @@ class Failing(Case):
 
     def test_a_helper_that_is_gone_or_cannot_run_costs_nothing(self):
         aside = HELPER + ".aside"
-        os.rename(HELPER, aside)
+        self.when_free(lambda: os.rename(HELPER, aside))
         try:
             self.goes_on("no helper")
             # A gateway started without it registers nothing, and a later one works again.
@@ -852,8 +976,8 @@ class Failing(Case):
         finally:
             if os.path.exists(HELPER):
                 os.chmod(HELPER, stat.S_IRUSR | stat.S_IWUSR)
-                os.remove(HELPER)
-            os.rename(aside, HELPER)
+                self.when_free(lambda: os.remove(HELPER))
+            self.when_free(lambda: os.rename(aside, HELPER))
         self.answer({"prompt": {"pane": "w1:p1", "context": "LETTER"}})
         self.assertIsNotNone(self.prompt(turn="t9"))
 

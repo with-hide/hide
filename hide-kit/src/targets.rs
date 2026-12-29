@@ -85,6 +85,7 @@ use crate::{
 /// Where one profile's pieces are, as a report states it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // one per profile in a report, never kept in number
 pub enum ProfilePlace {
     /// The agent's default account, whose pieces are the agent's own row.
     Default,
@@ -575,7 +576,8 @@ fn written_by(place: AccountPath) -> Option<PieceKind> {
         | AccountPath::Login
         | AccountPath::State
         | AccountPath::Usage
-        | AccountPath::Mcp => None,
+        | AccountPath::Mcp
+        | AccountPath::Process => None,
     }
 }
 

@@ -74,6 +74,7 @@ A build's exit does not say so on its own: on macOS rustc strips a linked progra
 The runner therefore reads the build's output for a full disk and checks every program the journey runs, and after `no room to build` or `build left a broken program` it removes `target`, so the next build makes every program anew.
 It removes nothing in `/private/tmp`: the journey removes the folder it made there (`agent_live_check/runtime.py`), and the rest belongs to the agents, as any account's does.
 The prompt outside Hide keeps no session for Claude Code, Codex, Pi and omp (`--no-session-persistence`, `--ephemeral`, `--no-session`); Grok and Antigravity have no such option.
+Hermes is started neither here nor by a run on a person's machine (`UNSTARTED` in `scripts/agent_journey/local.py`, with why); CI's fake model lane measures it.
 The agents' own stores in the account (`~/.claude`, `~/.codex`, `~/.pi`, `~/.omp`, `~/.grok`, `~/.gemini`) are measured against an 8 GiB cap together, before any agent runs and again after the run.
 Above the cap, the runner records `agent stores over cap` and exits unsuccessfully, including when every journey cell passed but the run grew the stores past the cap; a preflight excess starts no work.
 It never deletes anything from these stores: a session's age does not prove it ended, and clearing space belongs to the operator, whom the morning check tells.
@@ -147,7 +148,7 @@ Every cell runs against the latest release too, so a release that stops holding 
 
 The runner and the lane judge load the same generated adapter contract through `scripts/agent_journey/contract.py`, refusing duplicate ids, missing or unknown cells, and non-boolean declarations.
 A skipped cell is never proof of support.
-`scripts/tests/test_agent_journey_contract.py` requires every active adapter's local-isolation, CI home and fake-model routes, a matching CLI pin at or above its minimum, its folder in the operator watch and its rows in the guides that list every agent, and names all an agent lacks in one verdict, so adding an adapter without its journey setup fails the script suite ([agent-hooks.md: Adding an agent](../agent-hooks.md#adding-an-agent)).
+`scripts/tests/test_agent_journey_contract.py` requires every active adapter's local-isolation, CI home and fake-model routes, a matching CLI pin at or above its minimum, its folder on every system in the operator watch and its rows in the guides and its name on the public pages that list every agent, and names all an agent lacks in one verdict, so adding an adapter without its journey setup fails the script suite ([agent-hooks.md: Adding an agent](../agent-hooks.md#adding-an-agent)).
 The adapter's independent support matrix also requires explicit guidance, automatic Memory injection and title-reader decisions, including evidence and closure conditions for an absence.
 Its journey export refuses a startable guidance-only combination without a matching probe, since the current context probe requires a private Memory-card token; a declared guidance path cannot disappear as `N/A`.
 The hook contract checks declared native context against the installed start/prompt commands and Memory invocation flag, while installed plugin host suites check first and later prompt delivery; an installed hook alone is never evidence of model-context injection.

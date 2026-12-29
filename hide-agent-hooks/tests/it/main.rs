@@ -27,6 +27,7 @@ mod kept_open;
 mod letter_origin;
 mod lossless_install;
 mod mcp_files;
+mod opencode_plugin;
 mod opener_guard;
 mod other_install;
 mod pi_extension;

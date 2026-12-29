@@ -17,6 +17,9 @@ const AGENT = '[data-phone-agent="local|a1"]';
 const onView = (page: Page, selector = "") => page.locator(`[data-phone-page="top"] ${selector}`);
 const listTop = (page: Page) => page.locator('[data-phone-page-key="list:agents"] [data-phone-scroller]').evaluate((element) => element.scrollTop);
 
+/** Two screens a finger let go stand in their places again: nothing moves one of them any more. */
+const still = (page: Page) => expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-phone-page]")].every((one) => one.style.transform === "" && one.getAnimations().length === 0))).toBe(true);
+
 /** Reads the list down to 180 px, and lets the page hear of the scroll as it does under a finger. */
 const scrollList = (page: Page) => page.evaluate(() => {
   const list = document.querySelector('[data-phone-page="top"] [data-phone-scroller]')!;
@@ -149,6 +152,78 @@ test("a finger from the edge takes the screen with it, gives it back before the 
   await atRest(page);
   await finger(page, [[120, 300], [200, 300], [330, 300]], async () => { expect((await stands(page)).front).toBe(0); });
   await expect(onView(page, "[data-phone-detail]")).toBeVisible();
+});
+
+// Operator report 2026-12-28: swiped back, a conversation lost the agent's words as it slid away, and the one under it had none until it stood.
+test("a conversation keeps its words on every frame another screen passes over it or it leaves, by a press and by a finger", async ({ page }) => {
+  await openApp(page);
+  await onView(page, '[data-phone-agent="local|a1"]').tap();
+  await atRest(page);
+  const words = "I read all 3 comments.";
+  await expect(onView(page).getByText(words)).toBeInViewport();
+  /** From now until the returned call: how many conversations each drawn frame showed with those words, and how many without. */
+  const watch = async () => {
+    await page.evaluate((said) => {
+      const seen = { frames: 0, bare: 0 };
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        for (const talk of document.querySelectorAll<HTMLElement>("[data-phone-page] [data-desk-thread-conversation]")) {
+          if (talk.getClientRects().length === 0) continue;
+          seen.frames += 1;
+          if (!talk.textContent!.includes(said)) seen.bare += 1;
+        }
+        requestAnimationFrame(() => port2.postMessage(0));
+      };
+      requestAnimationFrame(() => port2.postMessage(0));
+      Object.assign(window, { wordsSeen: seen });
+    }, words);
+    return () => page.evaluate(() => (window as unknown as { wordsSeen: { frames: number; bare: number } }).wordsSeen);
+  };
+  const seen = await watch();
+  await pressHeadRow(page, "[data-phone-head-mission]");
+  await atRest(page);
+  await finger(page, fromEdge(140));
+  await still(page);
+  await finger(page, fromEdge(260));
+  await still(page);
+  await expect(onView(page).getByText(words)).toBeInViewport();
+  await pressHeadRow(page, "[data-phone-head-mission]");
+  await atRest(page);
+  await onView(page, "[data-phone-back]").tap();
+  await atRest(page);
+  await finger(page, fromEdge(260));
+  await expect(onView(page, AGENT)).toBeVisible();
+  const { frames, bare } = await seen();
+  expect(frames).toBeGreaterThan(60);
+  expect(bare).toBe(0);
+  await atRest(page);
+});
+
+test("a screen let go past the middle comes back to its place where the press went back from nothing", async ({ page }) => {
+  await openApp(page);
+  await onView(page, AGENT).tap();
+  await atRest(page);
+  await finger(page, fromEdge(260), () => page.evaluate(() => {
+    document.addEventListener("click", (press) => press.stopImmediatePropagation(), { capture: true, once: true });
+  }));
+  await still(page);
+  await expect(onView(page, "[data-phone-detail]")).toBeVisible();
+  expect((await stands(page)).front).toBe(0);
+});
+
+test("with reduced motion a finger still goes back, and the screens stand at once", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openApp(page);
+  await onView(page, AGENT).tap();
+  await expect(onView(page, "[data-phone-detail]")).toBeVisible();
+  await finger(page, fromEdge(140));
+  await still(page);
+  await expect(onView(page, "[data-phone-detail]")).toBeVisible();
+  await finger(page, fromEdge(260));
+  await expect(onView(page, AGENT)).toBeVisible();
+  await still(page);
+  await expect(page.locator("[data-phone-page]")).toHaveCount(1);
+  expect((await stands(page)).front).toBe(0);
 });
 
 test("a thumb that scrolls from the left edge scrolls, on a list and on a page over it, though it slips to the right first", async ({ page }) => {

@@ -47,6 +47,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::definition::{Definition, Shared, builtin, builtins, run_as};
 use hide_agent_adapter::{AccountPath, declared};
+use hide_agent_hooks::hook_request::PANE_OPENING;
 use hide_kit::panes::{RunningPane, Shown};
 use hide_platform::{process, program};
 use serde::Deserialize;
@@ -56,6 +57,13 @@ const RECORD_BYTES: u64 = 64 * 1024;
 /// How far a program's start as the kernel tells it can lie after its real
 /// one: Linux counts in hundredths of a second.
 const START_SLACK: Duration = Duration::from_millis(50);
+
+/// How long after its start a pane's client that has said nothing may still
+/// say what the pane shows. The client says it once it has loaded Hide's
+/// script, tenths of a second after its first prompt went out, and 34 s after
+/// it on a machine short of cores (measured on Hermes 1.1.1, 2026-12-26). One
+/// that never says holds back nobody after this.
+const OPENING: Duration = Duration::from_secs(60);
 
 /// The most bytes of a conversation's name that are kept.
 const SESSION_BYTES: usize = 512;
@@ -70,6 +78,9 @@ enum Caller {
     Pane(String),
     /// Under one, and no pane shows its conversation.
     Nowhere,
+    /// As [`Self::Nowhere`], while a pane's client that just started has not
+    /// said yet what the pane shows: it may be this conversation.
+    Opening,
 }
 
 /// The node a caller asks: its home, the state folder its accounts' profiles
@@ -93,7 +104,8 @@ pub struct Node<'a, P, N> {
 /// caller in the pane it names is also that pane's unless the shared process
 /// runs in the pane too, so a Hide started from such an agent serves its own
 /// panes. Any other caller is `inspect`'s answer for the pane that shows the
-/// conversation, or refused.
+/// conversation, or refused, with [`PANE_OPENING`] while a pane that just
+/// opened may still say that it shows it.
 pub fn place<T>(
     node: Node<
         '_,
@@ -128,6 +140,7 @@ pub fn place<T>(
             named
         }
         Caller::Nowhere => Err("caller_not_in_pane"),
+        Caller::Opening => Err(PANE_OPENING),
         Caller::Pane(pane) => inspect(pane),
     }
 }
@@ -174,8 +187,8 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
         let row = agent.adapter();
         let shared = row.definition.shared.as_ref()?;
         let agent = builtin(row.id)?;
-        let folder = account.path(AccountPath::State)?;
-        let process = serving(builtins(), agent, shared, &folder.join(shared.process))?;
+        let file = account.path(AccountPath::Process)?;
+        let process = serving(builtins(), agent, shared, file)?;
         process::descends_from(peer, process).then_some(Served {
             agent,
             shared,
@@ -209,16 +222,24 @@ fn judge(
         return Caller::Outside;
     }
     let mut unshown = Unshown::new();
-    let shown = panes()
-        .into_iter()
-        .filter_map(|pane| match shown_at(&served, &pane, conversation) {
-            Ok(shown) => Some((shown, pane.pane)),
+    let panes = panes();
+    let shown = panes
+        .iter()
+        .filter_map(|pane| match shown_at(&served, pane, conversation) {
+            Ok(shown) => Some((shown, pane.pane.clone())),
             Err(why) => {
                 *unshown.entry(why).or_default() += 1;
                 None
             }
         })
         .max();
+    if shown.is_none()
+        && panes
+            .iter()
+            .any(|pane| opening(&served, pane) == Some(true))
+    {
+        return Caller::Opening;
+    }
     let why = shown.is_none().then_some(&unshown);
     if TOLD
         .lock()
@@ -308,6 +329,22 @@ fn runs(agents: &[Definition], agent: &Definition, shared: &Shared, pid: u32) ->
             .as_ref()
             .is_some_and(|module| program::runs_module(&system_name, &argv, module)),
     })
+}
+
+/// Whether the program in front of `pane` is a client of the agent's that
+/// started within [`OPENING`] and has said nothing of what the pane shows.
+fn opening(served: &Served, pane: &RunningPane) -> Option<bool> {
+    let front = process::front_of(pane.shell).ok()?;
+    let started = process::start_time(front).ok()?;
+    let said = |shown: &Shown| (shown.pid, shown.started) == (front, started);
+    if pane.shown.as_ref().is_some_and(said) {
+        return Some(false);
+    }
+    let since = SystemTime::now().duration_since(process::started_at(front).ok()?);
+    Some(
+        since.is_ok_and(|since| since < OPENING)
+            && runs(builtins(), served.agent, served.shared, front)?,
+    )
 }
 
 /// When `pane` came to show `conversation`, while it still does; otherwise

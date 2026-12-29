@@ -15,6 +15,7 @@ The local fake runner installs only the selected CLIs from `contracts/agent-clis
 Each entry is keyed by the CLI pin, installer specification, operating system and architecture; later runs reuse its receipt and verify the executable digest and answered version.
 The cap includes in-progress installations and cached downloads; crossing it fails with exit 2 and asks the operator to remove unused pins, never silently evicts another run's CLI or increases the cap.
 A lease holds the cache until the run's children have ended, so another local fake run refuses a busy cache.
+Hermes alone takes about 3 GB of the cap, its source and its Python packages.
 An unconfirmed child cleanup leaves a cache marker that refuses reuse until that run has been inspected and the marker cleared.
 A failed installation removes its incomplete pin after confirming its children have ended.
 An uncatchable kill can leave an incomplete pin that must be removed before retrying.
@@ -39,7 +40,8 @@ The four guards are enforced before or during every admitted agent's journey:
 4. The adapter declares an API-key environment route, the provider configuration names that variable, and the fake server accepts a model request only when it carries that key.
    Missing or rejected key evidence stops the run with exit 2 after the start attempt; reports record only environment names, authenticated request counts and source references.
 
-The watch covers the `.local/bin/claude` link, the configuration/login files below, and the top-level names under `.claude`, `.codex`, `.gemini`, `.grok`, `.omp` and `.pi`.
+The watch covers the `.local/bin/claude` link, the configuration/login files below, and the top-level names under `.claude`, `.codex`, `.gemini`, `.grok`, `.hermes`, `.omp` and `.pi`.
+An agent that keeps its folder elsewhere on Windows is watched there too, folder and files, by the `windows_home_folder` of its row in `contracts/agent-journey.json`: Hermes's `AppData/Local/hermes`.
 Existing session/history append records are not compared.
 New top-level entries are scanned recursively for run markers, within a shared budget of 50,000 entries and 1 GiB per snapshot; exceeding either cap fails the run.
 An entry disappearing during enumeration or open, and a socket, FIFO or other special entry, contains no file trace and does not fail the watch.
@@ -56,6 +58,7 @@ The exact configuration/login paths, relative to the operator's HOME, are:
 | Grok | `.grok/config.toml`, `.grok/auth.json`, `.grok/trusted_folders.toml`, `.grok/mcp_credentials.json` | [Official settings reference](https://docs.x.ai/build/settings/reference) and [published authentication source](https://github.com/xai-org/grok-build/tree/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-login); the public source is 1.0.45, without a tag for the selected 1.0.52 CLI pin. |
 | Pi | `.pi/agent/settings.json`, `models.json`, `auth.json`, `oauth.json`, `mcp-auth.json`, `keybindings.json`, `trust.json`, `mcp.json` in the same folder | [Pinned package](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.1), `dist/migrations.js`, `dist/core/auth-storage.js` and `dist/extensions/mcp/oauth.js`; startup can migrate the legacy OAuth and keybinding files. |
 | omp | `.omp/agent/config.yml`, `.omp/agent/config.yaml`, `.omp/agent/models.yml`, `.omp/agent/settings.json`, `.omp/agent/secrets.yml`, `.omp/agent/secret-placeholder.key`; credential and settings rows of `.omp/agent/agent.db`, read from a private copy | [Pinned paths](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/utils/src/dirs.ts), [settings storage](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/coding-agent/src/session/agent-storage.ts) and [credential storage](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/ai/src/auth/sqlite-credential-store.ts). |
+| Hermes | `.hermes/config.yaml`, `.hermes/.env`, `.hermes/auth.json`, and the same three below its folder on Windows | [Pinned package](https://github.com/NousResearch/hermes-agent/tree/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/hermes_cli), `config.py` and `auth.py`; no run on a person's machine starts it, so its files are watched for a trace of another agent's run. |
 
 Claude Code's mixed global file is scanned for run markers, including normalized absolute project paths.
 Its login/install keys below are compared in memory to identify external changes; unrelated project entries and live counters do not produce external-change notices.
@@ -68,7 +71,7 @@ The whole selected object is hashed canonically in memory, including the absence
 Claude Code is closed source: these names follow its configuration/onboarding format, while its official settings documentation is live rather than version-pinned.
 Every absolute `projects` key is checked against the run directory, which contains the private HOME and both worktree roots; any such key at the end fails even if it was already present at the start.
 
-All six roots, `~/.gemini` included, are watched.
+All seven roots, `~/.gemini` included, are watched.
 These are the standard home paths; candidate routing overrides are stripped or point to its private home.
 For omp, the comparison hashes `settings(key, value, updated_at)` ordered by `key`, and `auth_credentials(id, provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at)` ordered by `id`.
 Usage counters, refresh leases and session records are excluded.

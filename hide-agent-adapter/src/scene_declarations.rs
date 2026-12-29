@@ -363,3 +363,72 @@ pub(super) const ANTIGRAVITY: SceneDeclaration = SceneDeclaration {
         "The journey turns agy's auto-update off; no offline way to show the notice is known.",
     ),
 };
+
+// Hermes's scenes were each opened once on 2026-12-27 on the fake model: on
+// 1.1.1 in an isolated Hide on macOS, on 1.1.1 and 0.23.4 in a real terminal on
+// macOS, Linux and Windows, at 120 and 50 columns, where every one drew the same
+// marks; `tests/fixtures/composer/scenes/` keeps the screens and
+// `tests/it/composer.rs` judges them. One opening is no survey, so each finding
+// stays unknown and says what was seen.
+pub(super) const HERMES: SceneDeclaration = SceneDeclaration {
+    rest: has(
+        REST,
+        "The prompt reads empty, also after a key typed and erased, and the line goes in as one prompt whose hidden message brings the letter.",
+    ),
+    rest_draft: has(DRAFT, "Held: the composer reads `not_empty`."),
+    working: has(
+        WORKING,
+        "Held for the next tool result, or the rest; the prompt draws another mark (`☤`) and is not found.",
+    ),
+    interrupted: has(
+        // Its Esc leaves the turn running (`[interrupt]`).
+        Door::Keys {
+            from: Stage::Working,
+            open: &[Key::CtrlC],
+            close: &[Key::ClearComposer],
+        },
+        "The prompt reads empty after the Ctrl+C, with nothing put back into it, and the line goes in as one prompt.",
+    ),
+    session_picker: lacks(
+        "`/resume` prints the conversations as a list and leaves the prompt as it is; `/resume <number>` opens one.",
+        "hide-agent-adapter/tests/fixtures/composer/scenes/hermes-1.1.1.json",
+        "A Hermes version whose chat opens a picker of conversations.",
+    ),
+    // The journey checks it on every system: no other agent leaves its empty
+    // prompt on show under a picker.
+    model_picker: has_checked(
+        command!("/model"),
+        "Held: the prompt stays on show, empty, under the picker, which takes every key; the status line under it is gone meanwhile, so no composer is found (`not_found`), as under the command palette (Ctrl+P). The lists Esc Esc and Ctrl+S open keep the status line and are told by their border above the prompt.",
+    ),
+    popup: has(
+        popup!("/"),
+        "Held: the `/` and `@` lists open on a typed character, which reads `not_empty`; in a wide pane the list stands between the prompt's lower rule and the status line, and no composer is found (`not_found`).",
+    ),
+    tool_approval: has(
+        SHELL,
+        "Held: the hook and the screen say it waits, and the prompt draws another mark (`⚠`). An approval nobody answers is refused after 300 seconds.",
+    ),
+    question: has(
+        ASK,
+        "Held: the hook, the session and the screen say it waits, and the prompt draws another mark (`?`, `✎`). A question nobody answers is given up after 90 seconds.",
+    ),
+    plan_approval: lacks(
+        "`/plan` writes a plan to a file and asks nothing.",
+        "hide-agent-adapter/tests/fixtures/composer/scenes/hermes-1.1.1.json",
+        "A Hermes version that asks for a plan's approval.",
+    ),
+    trust_dialog: NO_FOLDER_TRUST,
+    hooks_review: lacks(
+        "Hide puts in a plugin, which Hermes loads without asking. It asks about a shell hook the person's own settings name, before the chat, where no composer is drawn and the screen reads as waiting for the person.",
+        "hide-agent-adapter/tests/fixtures/composer/scenes/hermes-1.1.1.json",
+        "Hide installs a shell hook of Hermes's, or Hermes asks about a plugin before it loads it.",
+    ),
+    first_run: has(
+        EMPTY_ACCOUNT,
+        "Held: the questions stand before the chat, where no composer is drawn, and the screen reads as waiting for the person.",
+    ),
+    update_notice: has(
+        UPDATE_CHECK,
+        "A line above the prompt, which rests and reads empty (read in the source of 1.1.1). The journey turns the check off, which needs the network.",
+    ),
+};

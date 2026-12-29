@@ -1,4 +1,4 @@
-use hide_agent_adapter::{ADAPTERS, HookInstall};
+use hide_agent_adapter::{ADAPTERS, HookInstall, PluginDialect};
 use hide_agent_hooks::{AgentRuntime, guidance::GuidanceAgent};
 use serde_json::Value;
 
@@ -92,20 +92,31 @@ fn declared_native_context_has_installed_start_and_prompt_commands() {
 }
 
 /// Every agent Hide supports runs Hide AI too, offered in the order Settings
-/// lists the agents, so an agent cannot ship without its backend: each row
-/// declares a provider (`ai`), and hide-ai's registry binds every declared
-/// one (`every_declared_provider_is_bound_and_nothing_else_is`).
+/// lists the agents, or its row says why it cannot (`ai`), so an agent never
+/// ships without a decision: hide-ai's registry binds every declared one
+/// (`every_declared_provider_is_bound_and_nothing_else_is`).
 #[test]
-fn every_supported_agent_is_a_hide_ai_provider_in_the_adapter_order() {
+fn every_supported_agent_is_a_hide_ai_provider_or_says_why_not_in_the_adapter_order() {
     let agents: Vec<_> = hide_ai::PROVIDERS
         .iter()
         .map(|provider| provider.agent())
         .collect();
-    let adapters: Vec<_> = ADAPTERS.iter().map(|row| row.id).collect();
+    let declared: Vec<_> = ADAPTERS
+        .iter()
+        .filter(|row| row.ai.supported().is_some())
+        .map(|row| row.id)
+        .collect();
     assert_eq!(
-        agents, adapters,
-        "each supported agent declares its Hide AI provider (`ai`) and hide-ai binds it (hide-ai/src/registry.rs)"
+        agents, declared,
+        "hide-ai binds each declared Hide AI provider (hide-ai/src/registry.rs)"
     );
+    let without: Vec<_> = ADAPTERS
+        .iter()
+        .filter(|row| row.ai.supported().is_none())
+        .map(|row| row.id)
+        .collect();
+    // Hermes has no run that is held to reading.
+    assert_eq!(without, ["hermes"]);
 }
 
 #[test]
@@ -163,7 +174,11 @@ fn every_installed_hook_dialect_resolves_through_the_shared_adapter() {
                             .text(crate::hook_target(std::path::Path::new(
                                 "/kit/hide-agent-hooks",
                             )));
-                    assert!(text.contains("const HELPER = \"/kit/hide-agent-hooks\";"));
+                    assert!(
+                        text.contains("HELPER = \"/kit/hide-agent-hooks\""),
+                        "{}",
+                        row.id
+                    );
                 }
                 HookInstall::None => {
                     assert!(AgentRuntime::parse(&spelling).is_none());
@@ -185,6 +200,11 @@ fn every_installed_plugin_runs_its_host_contract() {
         let HookInstall::Plugin(dialect) = row.hook else {
             continue;
         };
+        // Hermes's is Python and OpenCode's has two halves: `hermes_plugin.rs`
+        // and `opencode_plugin.rs` run them.
+        if matches!(dialect, PluginDialect::Hermes | PluginDialect::OpenCode) {
+            continue;
+        }
         let file = hide_agent_hooks::plugin::of(dialect).entry();
         crate::pi_extension::behaves_as_the_host_runs_it(file, row.id);
     }

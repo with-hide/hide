@@ -3,8 +3,8 @@
 
 use crate::account::Accounts;
 use crate::source::FileIdentity;
-use crate::source::facts::{self, Wanted};
-use crate::{Agent, ReadRefusal, SESSION_INCREMENT_READ_LIMIT_BYTES};
+use crate::store::Records;
+use crate::{Agent, ReadRefusal};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -123,7 +123,7 @@ pub fn confirm_label_session(
     path: &Path,
     reported_id: Option<&str>,
 ) -> Result<ConfirmedLabelSession> {
-    confirm_metadata(agent, path, reported_id, None, None)
+    (crate::store::of(agent).proof)(None, path, reported_id, None)
 }
 
 /// Shared file proof for consumers, including idle/paged reads. Pi, omp and
@@ -138,30 +138,18 @@ pub fn confirm_session_file(
 ) -> Result<ConfirmedLabelSession> {
     crate::inside_session_root(accounts, &[agent], path)
         .map_err(|refusal| anyhow!(refusal.reason()))?;
-    confirm_metadata(agent, path, reported_id, cwd, Some(accounts))
+    (crate::store::of(agent).proof)(Some(accounts), path, reported_id, cwd)
 }
 
-fn confirm_metadata(
+/// The proof of a session `agent` keeps in a file of its own: a regular file,
+/// with no second link where the agent's proof is of the file itself, that
+/// names its owner (`native_id`, what the agent reads in it).
+pub(crate) fn prove_file(
     agent: Agent,
     path: &Path,
     reported_id: Option<&str>,
-    cwd: Option<&str>,
-    accounts: Option<&Accounts>,
+    native_id: impl FnOnce(&std::fs::File) -> Result<Option<String>>,
 ) -> Result<ConfirmedLabelSession> {
-    if agent == Agent::Cursor {
-        return crate::cursor::proof(
-            accounts
-                .ok_or_else(|| anyhow!("label_session_outside_roots"))?
-                .home(),
-            path,
-            reported_id,
-            cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?,
-        )
-        .map_err(|error| anyhow!(error.to_string()));
-    }
-    if agent == Agent::Hermes {
-        return crate::hermes::proof(path, reported_id, cwd);
-    }
     if !std::fs::metadata(path)
         .map_err(|_| anyhow!("label_session_file_unavailable"))?
         .is_file()
@@ -184,64 +172,7 @@ fn confirm_metadata(
     }
     let physical =
         FileIdentity::of(&file).map_err(|_| anyhow!("label_session_identity_unavailable"))?;
-    let native_id = if agent.requires_native_file_proof() {
-        let mut remaining = SESSION_INCREMENT_READ_LIMIT_BYTES;
-        let header = if matches!(agent, Agent::Grok | Agent::Antigravity) {
-            facts::header(agent, path)?
-        } else {
-            facts::native_header(agent, &file, &mut remaining)?
-        };
-        let expected = cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?;
-        let expected = hide_platform::fs::identity::canonical(Path::new(expected))
-            .map_err(|_| anyhow!("label_session_cwd_unconfirmed"))?;
-        let native = hide_platform::fs::identity::canonical(&header.cwd)
-            .map_err(|_| anyhow!("label_session_cwd_unconfirmed"))?;
-        if native != expected {
-            return Err(anyhow!("label_session_cwd_mismatch"));
-        }
-        let accounts = accounts.ok_or_else(|| anyhow!("label_session_outside_roots"))?;
-        // agy finds a conversation by its id alone, in no folder of its cwd.
-        let native_directory = if agent == Agent::Antigravity {
-            crate::antigravity::directory(accounts.home(), &header.id)
-        } else {
-            // The folder the agent itself names for the checkout, in the
-            // account the file lies in.
-            let root = crate::native_file::root_holding(accounts, agent, path)
-                .ok_or_else(|| anyhow!("label_session_outside_roots"))?;
-            crate::native_file::directory_in(&root, accounts.home(), agent, &native)?
-        };
-        let actual_directory = crate::native_file::directory_of(agent, path)
-            .and_then(|parent| hide_platform::fs::identity::canonical(parent).ok());
-        if actual_directory.is_none()
-            || hide_platform::fs::identity::canonical(&native_directory).ok() != actual_directory
-        {
-            return Err(anyhow!("label_session_default_directory_required"));
-        }
-        Some(header.id)
-    } else {
-        match agent {
-            Agent::Codex => facts::codex_meta_of(&file)
-                .map_err(|error| match error {
-                    // Said as a lookup of a Pi or omp header over the cap says it.
-                    crate::SessionError::Capacity { .. } => anyhow!(error.to_string()),
-                    _ => anyhow!("label_session_metadata_read_failed"),
-                })?
-                .and_then(|meta| meta["payload"]["id"].as_str().map(str::to_owned)),
-            Agent::Claude => {
-                let head = facts::claude(&file, Wanted::Id)
-                    .map_err(|_| anyhow!("label_session_metadata_read_failed"))?;
-                // A session that has not written its conversation yet, which
-                // reading again answers, as a file not there yet is; a
-                // message whose owner is not found stays unconfirmed.
-                if head.no_message {
-                    return Err(anyhow!("session_file_missing"));
-                }
-                head.id
-            }
-            _ => None,
-        }
-    };
-    let id = native_id.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
+    let id = native_id(&file)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
     if !valid_native_id(&id) {
         return Err(anyhow!("label_session_id_invalid"));
     }
@@ -317,14 +248,17 @@ pub(crate) fn same_read(
     after: &ConfirmedLabelSession,
     stamp: Option<&str>,
 ) -> bool {
+    let stamped =
+        || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp));
     after.owner == before.owner
         && after.incarnation == before.incarnation
         && after.bytes >= before.bytes
         && (after.bytes != before.bytes
-            // Hermes's proof is read from the session's own row, so its
-            // incarnation and reach say what a stamp says of a file.
-            || agent == Agent::Hermes
-            || stamp.is_some_and(|stamp| crate::stamp::stamp_at(path).as_deref() == Some(stamp)))
+            || match crate::store::of(agent).records {
+                // The incarnation and the reach are the session's own row's.
+                Records::Rows(_) => true,
+                Records::Lines | Records::Graph => stamped(),
+            })
 }
 
 /// Expected catalog ownership carried across queued file reads. A pathname
@@ -359,7 +293,8 @@ mod tests {
                 | Agent::Omp
                 | Agent::Cursor
                 | Agent::Antigravity
-                | Agent::Hermes => {
+                | Agent::Hermes
+                | Agent::OpenCode => {
                     unreachable!("legacy metadata fixtures")
                 }
             };

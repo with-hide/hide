@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeskReply } from "./components/desk/desk-chat";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { markdownLive } from "./editor/markdownLivePlugin";
-import { MarkdownText, type MarkdownChip, type MarkdownMark } from "./MarkdownText";
+import type { MarkdownMark } from "./components/lit-stretch";
+import { DrawnPlain, MarkdownText, type MarkdownChip } from "./MarkdownText";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // The Live plan is built where the text's parts are swapped in; counting its builds counts the swaps.
@@ -181,4 +182,28 @@ it("draws a chip that arrives after the text was parsed over the Live plan's mar
   await vi.waitFor(() => expect(host.querySelector(".cm-md-code-inline")).not.toBeNull());
   await draw([{ token: "`note-pi.txt`", at: [4], node: <b data-test-file="note-pi.txt">note-pi.txt</b> }]);
   await vi.waitFor(() => expect(host.querySelector("[data-markdown-chip] [data-test-file]")?.textContent).toBe("note-pi.txt"));
+});
+
+// The phone draws no editor: what the editor's drawing gives an answer, its own elements give too.
+it("draws an answer's chips, lit words and code copy without an editor where the page asks, and keeps each through a streamed update", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  mounted.push(root);
+  const first = "**@pane(w1:p7 journey)** 가 `/a/b.md` 를 고쳤어요. `@pane(w1:p7 journey)`\n\n| 누가 | 상태 |\n| --- | --- |\n| @pane(w1:p7 journey) | 도는 중 |\n\n```ts\nconst a = 1;\n";
+  const parts: MarkdownChip[] = [...chips, { token: "`/a/b.md`", at: [first.indexOf("`/a")], node: <b data-test-chip="file">b.md</b> }];
+  const at = first.indexOf("도는 중");
+  const draw = (text: string) => act(async () => root.render(<TooltipProvider><DrawnPlain.Provider value><MarkdownText text={text} size="chat" chips={parts} copyCode={copy} mark={{ from: at, to: at + 4 }} /></DrawnPlain.Provider></TooltipProvider>));
+  await draw(first);
+  expect(host.querySelector(".cm-editor")).toBeNull();
+  const drawn = [...host.querySelectorAll("[data-markdown-chip]")];
+  expect(drawn.map((chip) => chip.textContent)).toEqual(["journey", "b.md", "journey"]);
+  expect(host.querySelector("p")?.textContent).toBe("journey 가 b.md 를 고쳤어요. @pane(w1:p7 journey)");
+  expect(host.querySelector("td [data-markdown-lit]")?.textContent).toBe("도는 중");
+  const button = host.querySelector<HTMLElement>("[data-copy-words='code block']")!;
+  await draw(`${first}const b = 2;\n`);
+  expect([...host.querySelectorAll("[data-markdown-chip]")]).toEqual(drawn);
+  expect(host.querySelector("[data-copy-words='code block']")).toBe(button);
+  await act(async () => button.click());
+  expect(copies.at(-1)?.trimEnd()).toBe("const a = 1;\nconst b = 2;");
 });

@@ -114,12 +114,17 @@ pub struct Added {
 }
 
 /// The agents `definitions` add to Desk's, in their order: each definition
-/// that names `[acp] run` and is not one of the catalog's agents, whose
-/// route is declared here and never read from a file.
+/// that names `[acp] run` and is not one of the catalog's agents whose route
+/// is declared here, which is never read from a file. An agent Desk spoke with
+/// by its file before the catalog had it (Hermes) stays one of these, so a bot
+/// that was on it is on the same agent, asks as it did and needs no switch.
 fn added_of(definitions: &[Definition]) -> Arc<[Added]> {
     definitions
         .iter()
-        .filter(|definition| hide_agent_adapter::builtin_adapter(&definition.id).is_none())
+        .filter(|definition| {
+            hide_agent_adapter::builtin_adapter(&definition.id)
+                .is_none_or(|row| route(row.key).is_none())
+        })
         .filter_map(|definition| {
             let (program, args) = definition.acp_run.as_deref()?.split_first()?;
             Some(Added {
@@ -705,8 +710,10 @@ fn route(key: AgentId) -> Option<Route> {
         AgentId::Grok => native(&["agent", "--no-leader", "stdio"]),
         // Retired: Hide starts no Cursor.
         AgentId::Cursor => return None,
-        // An agent added by its definition file's `[acp]`, not the catalog's.
+        // Its definition file's `[acp]` adds it ([`added_of`]).
         AgentId::Hermes => return None,
+        // Read and not started yet, by a bot either.
+        AgentId::OpenCode => return None,
     })
 }
 
@@ -1172,18 +1179,46 @@ pub(crate) mod tests {
         assert_eq!(wrapped.args, ["/npm/echo.js", "--acp", "stdio"]);
     }
 
-    /// One of the catalog's agents keeps the route declared here: a file
-    /// cannot move it, and none of their files names another.
+    /// Hide Bot speaks with every agent the catalog has, each by one way: the
+    /// route declared here, which no file can move, or its definition file's
+    /// `[acp]`. One a bot ran on by its file before the catalog had it stays
+    /// the same agent to that bot once it has a row.
     #[test]
-    fn no_agent_with_a_declared_route_names_acp_in_its_file() {
-        for adapter in AdapterId::builtins() {
-            let id = adapter.definition_id();
-            assert_eq!(
-                definition::builtin(id).unwrap().acp_run,
-                None,
-                "{id}: its route is declared in `route`"
-            );
+    fn every_agent_of_the_catalog_is_one_a_bot_speaks_with_by_one_way() {
+        let mut wrong = Vec::new();
+        for row in ADAPTERS.iter() {
+            let id = row.id;
+            let run = definition::builtin(id).unwrap().acp_run.as_deref();
+            match (route(row.key), run) {
+                (None, None) => wrong.push(format!(
+                    "{id}: no bot can run on it. Name its ACP server in \
+                     hide-agent-adapter/agents/{id}.toml, `[acp] run`; `route` \
+                     (hide-desk/src/adapter.rs) is for the agents a phone page of 1.4.3 knows, \
+                     which stops at any other in the list it takes them from"
+                )),
+                (Some(_), Some(_)) => wrong.push(format!(
+                    "{id}: two ways to its ACP server. Keep `[acp]` in \
+                     hide-agent-adapter/agents/{id}.toml when a bot ran on it by that file, \
+                     else its arm in `route` (hide-desk/src/adapter.rs)"
+                )),
+                (Some(_), None) => {}
+                (None, Some(run)) => {
+                    let agent = AdapterId::parse(id);
+                    let program = agent.and_then(AdapterId::own_cli);
+                    if agent.is_none_or(|agent| agent.key().is_some())
+                        || program.as_deref() != run.first().map(String::as_str)
+                    {
+                        wrong.push(format!(
+                            "{id}: its file names `[acp]` and Hide Bot no longer offers it, so a \
+                             bot that ran on it has lost its agent. `added_of` \
+                             (hide-desk/src/adapter.rs) keeps such an agent although the catalog \
+                             has a row for it"
+                        ));
+                    }
+                }
+            }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// npm puts a Windows batch file on the `PATH` for a CLI it installs:

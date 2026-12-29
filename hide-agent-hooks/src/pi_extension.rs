@@ -23,8 +23,8 @@ use crate::plugin::{Language, Plugin, PluginFile};
 
 /// The extension's version: the marker's, and the one the extension tells the
 /// helper. Raise both when the text or the helper protocol changes.
-pub const VERSION: u32 = 20;
-const VERSION_TEXT: &str = "20";
+pub const VERSION: u32 = 21;
+const VERSION_TEXT: &str = "21";
 
 /// The oldest extension the helper still answers. An agent runs the one it
 /// loaded until it is started again, so an update of Hide finds older ones at
@@ -78,11 +78,13 @@ pub const OMP: PluginFile = PluginFile {
 pub const PI_PLUGIN: Plugin = Plugin {
     files: &[PI],
     listing: None,
+    replaces: None,
 };
 
 pub const OMP_PLUGIN: Plugin = Plugin {
     files: &[OMP],
     listing: None,
+    replaces: None,
 };
 
 #[cfg(test)]

@@ -45,6 +45,15 @@
       "license": "Google's brand terms ask for a request before a Google logo is used and forbid altering one (https://partnermarketinghub.withgoogle.com/brands/google/trademarks-and-terms/); the press page offers the mark for download and states no usage terms of its own",
       "modification": "as published: the press kit Icon - Full Color SVG (https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg, also svg/antigravity-icon__full-color.svg in the press kit zip) byte for byte, saved as antigravity.svg",
       "retrieved": "2026-10-18"
+    },
+    {
+      "id": "hermes",
+      "file": "hermes.png",
+      "source_url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/apps/desktop/public/nous-girl.png",
+      "license": "MIT (repository license, https://github.com/NousResearch/hermes-agent/blob/main/LICENSE); the vendor's own mark from its app, with no separate brand terms published",
+      "modification": "as published: apps/desktop/public/nous-girl.png of release 1.1.1 byte for byte, saved as hermes.png",
+      "note": "The 256 px picture rather than the same mark's SVG (apps/docs/public/img/favicon.svg): that one is a 116 KB trace.",
+      "retrieved": "2026-12-27"
     }
   ],
   "existing": [

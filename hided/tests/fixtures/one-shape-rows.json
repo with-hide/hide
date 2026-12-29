@@ -9,7 +9,7 @@
   "printed": {
    "error": {
     "code": "agent_pane_required",
-    "message": "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
+    "message": "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon, and a Hermes that was running before Hide was turned on for it needs hermes gateway restart"
    },
    "ok": false
   },
@@ -17,7 +17,7 @@
    "ok": false,
    "error": {
     "code": "agent_pane_required",
-    "message": "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
+    "message": "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon, and a Hermes that was running before Hide was turned on for it needs hermes gateway restart"
    }
   }
  },

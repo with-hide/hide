@@ -30,14 +30,14 @@ A definition's `[account]` table says how its accounts are told apart and where 
 - `[account.vars]`: each variable that moves the account, with `default` (where the agent puts the folder when the variable is unset, `~/…`) and `profile` (`{account}`, or a folder below it; the name itself for `by = "name"`).
   `windows_default` is that default on Windows for an agent that puts the folder elsewhere there (Hermes, `~/AppData/Local/hermes`).
   `isolated_home = true` marks a variable a node with a home of its own sets to its default below that home (`hide_host::serve::agent_home_variables`; today `CODEX_HOME`).
-- `[account.paths]`: every place of the closed list `AccountPath::ALL` (`hooks`, `hook_trust`, `plugins`, `skills`, `folder_trust`, `sessions`, `login`, `state`, `usage`), each a template (`~/…` or `{VARIABLE}/…`), a `{ default, profile }` pair, `false` for a place the agent does not have, or `"shared"` for skills every agent reads (`~/.agents/skills`), which no profile owns.
+- `[account.paths]`: every place of the closed list `AccountPath::ALL` (`hooks`, `hook_trust`, `plugins`, `skills`, `folder_trust`, `sessions`, `login`, `state`, `usage`, `mcp`, and `process`, the file of the one process that runs the account's conversations, which an agent without one leaves out), each a template (`~/…` or `{VARIABLE}/…`), a `{ default, profile }` pair, `false` for a place the agent does not have, or `"shared"` for skills every agent reads (`~/.agents/skills`), which no profile owns.
   `state` is the agent's own folder, whose presence says the agent is set up.
 - `[account.forbid] vars`: variables that would move a place behind the account's back, which a profile may not set.
 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
 An operator's file for a new agent may carry its own `[account]`; a `based_on` copy keeps the copied agent's, whose folder its `home` may move ([A copy's own account](#a-copys-own-account)), and a file that replaces a built-in agent's screen rules cannot set one.
 
-The six agents' accounts (Cursor is retired and keeps none):
+The seven agents' accounts, and OpenCode's, which Hide reads and does not offer yet (Cursor is retired and keeps none):
 
 | Agent | by | Variables, default to profile | Forbidden |
 | --- | --- | --- | --- |
@@ -46,6 +46,8 @@ The six agents' accounts (Cursor is retired and keeps none):
 | pi | folder | `PI_CODING_AGENT_DIR`: `~/.pi/agent` to `{account}` | `PI_CODING_AGENT_SESSION_DIR` |
 | omp | name | `OMP_PROFILE`: unset to the name; its places move from `~/.omp/agent` to `~/.omp/profiles/<name>/agent` | `PI_CODING_AGENT_DIR`, `PI_PROFILE`, `PI_CONFIG_DIR` |
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
+| Hermes | folder | `HERMES_HOME`: `~/.hermes` (`~/AppData/Local/hermes` on Windows) to `{account}`; best a folder below its own `profiles/`, since any other holds a copy of Hermes's packages | none |
+| OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` together: `~/.config`, `~/.local/share` and `~/.local/state` on every system to `config`, `data` and `state` in `{account}` | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
 | agy | none | none: only a different `HOME` moves its folders | none |
 
 An optional `[account.login]` names the account path (`at = "login"` or `"usage"`) and `any`, 1 to 16 JSON pointers to nonblank credential strings.
@@ -102,8 +104,8 @@ An explicit start still validates its chosen profile when it starts.
 A profile agent keeps the title its agent has on the built-in default; its row carries the profile's name (`SidebarAgentSnapshot::profile`, absent for the default profile), which the screens show as a mark beside its logo, and `hide agent list` and `show` name it after its agent, `Claude · a` (`AgentView::profile`, `null` for the default profile, `launch::shown`).
 agy's module keeps only what lies inside its default account's `sessions` place and beside it, the transcript's form and the index's name.
 
-`scripts/check-agent-folders.sh` keeps it that way: production Rust that names an agent's account folder (`.claude`, `.codex`, `.pi/agent`, `.omp`, `.grok`, agy's `.gemini` folders) outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
-`hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the six agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
+`scripts/check-agent-folders.sh` keeps it that way: production Rust that names an account folder of a supported agent, as the definition files give it for each system, outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
+`hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the seven agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.
 
 Decided in #2271.
 

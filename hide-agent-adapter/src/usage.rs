@@ -101,6 +101,9 @@ pub enum TokenSource {
     /// The calls Hermes Agent's plugin hook tells Hide, which keeps them in
     /// files of its own (`hide_session::usage::kept`).
     HermesHook,
+    /// The tokens each message of OpenCode's database carries.
+    #[serde(rename = "opencode_messages")]
+    OpenCodeMessages,
 }
 impl TokenSource {
     pub const fn format(self) -> crate::SessionFormat {
@@ -112,6 +115,7 @@ impl TokenSource {
             Self::OmpSession => crate::SessionFormat::Omp,
             Self::AntigravityTranscript => crate::SessionFormat::Antigravity,
             Self::HermesHook => crate::SessionFormat::Hermes,
+            Self::OpenCodeMessages => crate::SessionFormat::OpenCode,
         }
     }
 

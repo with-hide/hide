@@ -1,5 +1,7 @@
+use crate::rows::{Ask, Span};
 use crate::source::FileIdentity;
 use crate::source::frame::{Frame, Framer};
+use crate::store::Records;
 use crate::turns::native::TOOL_MARK_LIMIT;
 use crate::turns::wake::{Record, starts_work, stops_work};
 use crate::turns::{
@@ -37,19 +39,34 @@ impl ConversationCheckpoint {
     /// A node-proven JSONL turn boundary. Keep the current file identity so
     /// replacement cannot turn the saved byte offset into another turn.
     pub(crate) fn for_turn(agent: Agent, path: &Path, offset: u64) -> Result<Self> {
-        if agent == Agent::Hermes {
-            let page = crate::hermes::page(path, 1, 1, |_| crate::hermes::Span::From(offset))
-                .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
-            if page.records.first().map(|record| record.id) != Some(offset) {
-                return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
-            }
-            return Ok(crate::CursorCheckpoint {
-                offset,
-                identity: Some(page.session.identity()),
-                pending: Vec::new(),
-            }
-            .into());
+        match crate::store::of(agent).records {
+            Records::Lines => Self::for_line(path, offset),
+            Records::Rows(read) => Self::for_row(read, path, offset),
+            Records::Graph => Err(SessionError::Checkpoint("turn_offset_invalid".into())),
         }
+    }
+
+    fn for_row(read: crate::rows::Read, path: &Path, offset: u64) -> Result<Self> {
+        let ask = Ask {
+            span: Span::From(offset),
+            taken: None,
+            budget: 1,
+            limit: 1,
+        };
+        let page = read(path, &ask)
+            .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?;
+        if page.records.first().map(|record| record.at) != Some(offset) {
+            return Err(SessionError::Checkpoint("turn_offset_invalid".into()));
+        }
+        Ok(crate::CursorCheckpoint {
+            offset,
+            identity: Some(page.held.identity),
+            pending: Vec::new(),
+        }
+        .into())
+    }
+
+    fn for_line(path: &Path, offset: u64) -> Result<Self> {
         let file =
             crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
         let metadata = file
@@ -296,7 +313,8 @@ impl ConversationCursor {
         self.read_with_budget(agent, path, crate::SESSION_INCREMENT_READ_LIMIT_BYTES)
     }
 
-    /// Native graph stores need the node-owned root and current read scope.
+    /// [`Self::read`] for a caller that knows the session's scope, which a
+    /// graph is read by: it needs the node-owned root and the scope read now.
     pub fn read_confirmed(
         &mut self,
         home: &Path,
@@ -304,8 +322,9 @@ impl ConversationCursor {
         path: &Path,
         scope: &crate::SessionReadScope,
     ) -> Result<ParsedSession> {
-        if agent != Agent::Cursor {
-            return self.read(agent, path);
+        match crate::store::of(agent).records {
+            Records::Lines | Records::Rows(_) => return self.read(agent, path),
+            Records::Graph => {}
         }
         let result = crate::cursor::read(
             home,
@@ -330,37 +349,39 @@ impl ConversationCursor {
         budget: u64,
     ) -> Result<ParsedSession> {
         self.read_bytes = 0;
-        if agent == Agent::Hermes {
-            return self.read_rows(agent, path, budget);
+        match crate::store::of(agent).records {
+            Records::Lines => {
+                let file = crate::source::open(path)
+                    .map_err(|error| SessionError::io("open", path, error))?;
+                self.read_file_with_budget(agent, path, &file, budget)
+            }
+            Records::Rows(read) => self.read_rows(read, agent, path, budget),
+            Records::Graph => Err(SessionError::UnsupportedSessionKind),
         }
-        let file =
-            crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
-        self.read_file_with_budget(agent, path, &file, budget)
     }
 
-    /// The messages written to a session of Hermes's since the last read: a
-    /// position is the id a message has in Hermes's database, and one taken
-    /// before Hermes changed what was read starts over (`crate::hermes`).
-    fn read_rows(&mut self, agent: Agent, path: &Path, budget: u64) -> Result<ParsedSession> {
+    /// The messages written since the last read to a session kept as rows; a
+    /// position taken before the agent changed what was read starts over.
+    fn read_rows(
+        &mut self,
+        read: crate::rows::Read,
+        agent: Agent,
+        path: &Path,
+        budget: u64,
+    ) -> Result<ParsedSession> {
         self.has_more = false;
-        let (saved, from) = (self.identity, self.framer.offset());
-        let page = crate::hermes::page(
-            path,
-            budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES),
-            SESSION_LINE_LIMIT_BYTES,
-            |session| {
-                let stands = saved.is_none_or(|saved| session.stands(&saved.incarnation(), from));
-                crate::hermes::Span::From(if stands { from } else { 0 })
-            },
-        )
-        .map_err(|refusal| match refusal.reason() {
+        let taken = self.identity.map(|saved| saved.incarnation());
+        let ask = Ask {
+            span: Span::From(self.framer.offset()),
+            taken: taken.as_deref(),
+            budget: budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES),
+            limit: SESSION_LINE_LIMIT_BYTES,
+        };
+        let page = read(path, &ask).map_err(|refusal| match refusal.reason() {
             "session_file_missing" => SessionError::SessionFileMissing,
             _ => SessionError::unproven(&anyhow::Error::new(refusal)),
         })?;
-        let identity = page.session.identity();
-        let rescan_reason = saved
-            .filter(|saved| !page.session.stands(&saved.incarnation(), from))
-            .map(|_| crate::RescanReason::Replaced);
+        let rescan_reason = page.moved.then_some(crate::RescanReason::Replaced);
         let creating = match rescan_reason {
             Some(_) => Vec::new(),
             None => self.creating.clone(),
@@ -368,17 +389,21 @@ impl ConversationCursor {
         let mut found = crate::links::LinkAccumulator::resuming(creating);
         let mut parsed = crate::parse_values(
             agent,
-            page.records.iter().map(|record| (record.id, &record.value)),
+            page.records.iter().map(|record| (record.at, &record.value)),
             &mut found,
         );
+        // Read again whole once it is written; until then only what it asks.
+        parsed.open_mark = page
+            .open
+            .and_then(|open| crate::open_mark(agent, open.at, &open.value));
         parsed.rescan_reason = rescan_reason;
         self.creating = found.creating().to_vec();
         parsed.links = found.finish();
-        let (title, custom_title) = page.session.titles();
+        let (title, custom_title) = page.held.titles;
         parsed.title = Some(title);
         parsed.custom_title = Some(custom_title);
         self.framer = Framer::new(SESSION_LINE_LIMIT_BYTES, page.end);
-        self.identity = Some(identity);
+        self.identity = Some(page.held.identity);
         self.classifier = None;
         self.has_more = page.more;
         self.read_bytes = page.bytes;
@@ -392,25 +417,14 @@ impl ConversationCursor {
         file: &File,
         budget: u64,
     ) -> Result<ParsedSession> {
-        if !agent.is_jsonl() {
-            return Err(SessionError::UnsupportedSessionKind);
-        }
+        let over = crate::Format::of(agent)
+            .ok_or(SessionError::UnsupportedSessionKind)?
+            .over;
         self.has_more = false;
         self.read_bytes = 0;
-        let mut plan_hold = None;
-        let title = match agent {
-            Agent::Omp => Some(crate::source::facts::omp_title(
-                path,
-                file,
-                budget,
-                &mut self.read_bytes,
-            )?),
-            Agent::Grok => {
-                let (title, hold) = read_grok_state(path, budget, &mut self.read_bytes)?;
-                plan_hold = hold;
-                Some(title)
-            }
-            _ => None,
+        let standing = match crate::store::of(agent).standing {
+            Some(standing) => Some(standing(path, file, budget, &mut self.read_bytes)?),
+            None => None,
         };
         let remaining = budget
             .saturating_sub(self.read_bytes)
@@ -461,7 +475,7 @@ impl ConversationCursor {
                     bytes,
                     ended,
                 } => match pass_over(
-                    agent,
+                    &over,
                     &mut classifier,
                     (first, kept, bytes, ended),
                     start,
@@ -504,8 +518,9 @@ impl ConversationCursor {
         let creating = found.creating().to_vec();
         parsed.links = found.finish();
         parsed.coalesce();
-        parsed.plan_hold = plan_hold;
-        if let Some((title, custom_title)) = title {
+        if let Some(standing) = standing {
+            let (title, custom_title) = standing.title;
+            parsed.plan_hold = standing.plan_hold;
             parsed.title = Some(title);
             parsed.custom_title = Some(custom_title);
         }
@@ -525,14 +540,14 @@ impl ConversationCursor {
 /// without its bodies comes back to be parsed as a record. Every reader
 /// that cuts records (the cursor, a whole text) settles one this way.
 pub(crate) fn pass_over(
-    agent: Agent,
+    over: &Over,
     scan: &mut Option<Box<LargeRecord>>,
     (first, kept, bytes, ended): (bool, &[u8], &[u8], bool),
     line_start: u64,
     parsed: &mut ParsedSession,
 ) -> Option<String> {
     if first {
-        let mut started = LargeRecord::of(agent);
+        let mut started = LargeRecord::of(over);
         started.feed(kept);
         started.feed(bytes);
         *scan = Some(Box::new(started));
@@ -542,19 +557,49 @@ pub(crate) fn pass_over(
     if !ended {
         return None;
     }
-    over_record(agent, scan.take(), line_start, parsed)
+    over_record(over, scan.take(), line_start, parsed)
+}
+
+/// How a format reads a record over the line cap, whose text is not kept.
+#[derive(Clone, Copy)]
+pub(crate) enum Over {
+    /// It is read again without its bodies (`crate::grok::LargeLine`).
+    Reduced,
+    /// What the scan of its structure proves.
+    Marks {
+        /// The kind of record that replaces the context.
+        reset: Option<&'static str>,
+        /// What a certified record leaves of the background work its agent
+        /// waits on, for a format that reports it.
+        wake: Option<fn(&LargeRecord) -> Option<TurnMark>>,
+        /// The skip reason and the turn mark of a certified record, `None`
+        /// for one whose turn is not known from it.
+        marks: Marks,
+    },
+}
+
+type Marks = fn(LargeRecord) -> Option<(SkipReason, Discard)>;
+
+impl Over {
+    /// A format whose record over the cap says nothing the scan can prove, nor
+    /// that it may have lost a wake the agent's definition declares.
+    pub(crate) const UNREADABLE: Self = Self::Marks {
+        reset: None,
+        wake: None,
+        marks: |_| None,
+    };
 }
 
 /// What a record over the line cap leaves once its scan has seen all of it:
 /// its marks and reasons go into `parsed`, and a Grok record that still
 /// reads without its bodies comes back to be parsed as a record.
 fn over_record(
-    agent: Agent,
+    over: &Over,
     scan: Option<Box<LargeRecord>>,
     line_start: u64,
     parsed: &mut ParsedSession,
 ) -> Option<String> {
-    if agent == Agent::Grok {
+    let Over::Marks { reset, wake, marks } = over else {
         // The record still counts, without its bodies.
         if let Some(line) = scan
             .filter(|scan| !scan.invalid)
@@ -570,13 +615,14 @@ fn over_record(
             parsed.turn_marks.push((line_start, mark));
         }
         return None;
-    }
-    let wake = LargeRecord::wake_mark(scan.as_deref(), agent);
-    if let Some(event) = scan.as_deref().and_then(|scan| scan.context_reset(agent)) {
+    };
+    let wake = wake.and_then(|wake| LargeRecord::wake_mark(scan.as_deref(), wake));
+    let reset = reset.and_then(|kind| scan.as_deref()?.context_reset(kind));
+    if let Some(event) = reset {
         parsed.events.push(event);
         parsed.event_offsets.push(line_start);
     }
-    let (reason, turn) = scan.map_or_else(LargeRecord::unreadable, |scan| (*scan).discard(agent));
+    let (reason, turn) = scan.map_or_else(LargeRecord::unreadable, |scan| (*scan).discard(*marks));
     parsed.skipped(reason);
     match turn {
         Ok(Some(mark)) => parsed.turn_marks.push((line_start, mark)),
@@ -587,25 +633,6 @@ fn over_record(
         parsed.turn_marks.push((line_start, mark));
     }
     None
-}
-
-/// Grok's current title and plan wait live beside its conversation, each
-/// replaced whole by Grok; every byte read is charged to this poll.
-fn read_grok_state(
-    path: &Path,
-    budget: u64,
-    read_bytes: &mut u64,
-) -> Result<((String, String), Option<crate::turns::UserTurnContent>)> {
-    let refused = |error: anyhow::Error| SessionError::Checkpoint(error.to_string());
-    let summary = crate::grok::summary(path, read_bytes).map_err(refused)?;
-    let hold = crate::grok::plan_hold(path, read_bytes).map_err(refused)?;
-    if *read_bytes > budget.min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES) {
-        return Err(SessionError::Capacity {
-            resource: "title_read_bytes",
-            limit: budget,
-        });
-    }
-    Ok((summary.title, hold))
 }
 
 #[cfg(test)]
@@ -765,7 +792,7 @@ struct JsonString {
     value: String,
     escaped: bool,
 }
-type Discard = std::result::Result<Option<TurnMark>, SkipReason>;
+pub(crate) type Discard = std::result::Result<Option<TurnMark>, SkipReason>;
 /// The digits of `u64::MAX`; a longer top-level `step_index` is no step.
 const U64_DIGITS: usize = 20;
 /// The string values a turn mark needs from a discarded record.
@@ -788,11 +815,11 @@ fn bounded(id: Option<String>) -> std::result::Result<Option<String>, SkipReason
     }
 }
 impl LargeRecord {
-    /// A scan of `agent`'s record that keeps what every reader of it needs.
-    fn of(agent: Agent) -> Self {
+    /// A scan that keeps what every reader of the format's record needs.
+    fn of(over: &Over) -> Self {
         Self {
             native_ids: true,
-            grok: (agent == Agent::Grok).then(Default::default),
+            grok: matches!(over, Over::Reduced).then(Default::default),
             wake_aware: true,
             context_aware: true,
             step_aware: true,
@@ -1026,8 +1053,8 @@ impl LargeRecord {
     }
 
     /// A native replacement boundary, without any replacement-context body.
-    fn context_reset(&self, agent: Agent) -> Option<crate::ConversationEvent> {
-        if agent != Agent::Codex || self.root_kind != "compacted" || !self.certified() {
+    fn context_reset(&self, kind: &str) -> Option<crate::ConversationEvent> {
+        if self.root_kind != kind || !self.certified() {
             return None;
         }
         let at =
@@ -1074,29 +1101,29 @@ impl LargeRecord {
     /// the tracker knows to be unreadable (a screenshot answers a call that
     /// started nothing, a command's output may have been the start of a
     /// task).
-    fn wake_mark(scan: Option<&Self>, agent: Agent) -> Option<TurnMark> {
-        if !agent.reports_wake_devices() {
-            return None;
+    fn wake_mark(scan: Option<&Self>, wake: fn(&Self) -> Option<TurnMark>) -> Option<TurnMark> {
+        match scan.filter(|scan| scan.certified() && scan.wake_aware) {
+            Some(scan) => wake(scan),
+            None => Some(TurnMark::Wake(vec![WakeMark::Lost])),
         }
+    }
+
+    /// What a discarded Claude Code record leaves of it, by its kind and the
+    /// calls it names.
+    pub(crate) fn claude_wake_mark(&self) -> Option<TurnMark> {
         let lost = || Some(TurnMark::Wake(vec![WakeMark::Lost]));
-        let Some(scan) = scan.filter(|scan| scan.certified() && scan.wake_aware) else {
-            return lost();
-        };
-        if agent == Agent::Antigravity {
-            return scan.agy_wake_mark();
-        }
-        let marks: Vec<_> = match Record::of(&scan.root_kind) {
+        let marks: Vec<_> = match Record::of(&self.root_kind) {
             // A record with no kind is one whose kind is not known.
-            None if scan.root_kind.is_empty() => return lost(),
+            None if self.root_kind.is_empty() => return lost(),
             None => return None,
             Some(Record::Attachment | Record::QueueOperation) => return lost(),
-            _ if scan.wake_lost || scan.tool_capacity => return lost(),
-            Some(Record::Assistant) => scan
+            _ if self.wake_lost || self.tool_capacity => return lost(),
+            Some(Record::Assistant) => self
                 .wake_calls
                 .iter()
                 .map(|call| WakeMark::Call { call: call.clone() })
                 .collect(),
-            Some(Record::User) => scan
+            Some(Record::User) => self
                 .tools
                 .iter()
                 .filter_map(|tool| match tool {
@@ -1117,7 +1144,7 @@ impl LargeRecord {
     /// system message may have ended a task or said a restart ended them all,
     /// so no device is proven until the next process; a result step that may
     /// have started a task proves none, and any other step says nothing.
-    fn agy_wake_mark(&self) -> Option<TurnMark> {
+    pub(crate) fn agy_wake_mark(&self) -> Option<TurnMark> {
         if !self.step_aware {
             return Some(TurnMark::Wake(vec![WakeMark::Lost]));
         }
@@ -1144,19 +1171,11 @@ impl LargeRecord {
     /// never start one, so losing them can hold a bell but never ring one
     /// into a menu. Any other record is unreadable rather than a read
     /// failure, so one record never stops every later read of the session.
-    fn discard(self, agent: Agent) -> (SkipReason, Discard) {
+    fn discard(self, marks: Marks) -> (SkipReason, Discard) {
         if !self.certified() {
             return Self::unreadable();
         }
-        let turn = match agent {
-            // Grok's oversized records are read by its own scan, and Hermes's
-            // rows say their size before they are read.
-            Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor | Agent::Hermes => None,
-            Agent::Antigravity => self.antigravity(),
-            Agent::Codex => self.codex(),
-            Agent::Claude => self.claude(),
-        };
-        turn.unwrap_or_else(Self::unreadable)
+        marks(self).unwrap_or_else(Self::unreadable)
     }
 
     /// An agy record too large to keep. Only a step counts, a record whose
@@ -1167,7 +1186,7 @@ impl LargeRecord {
     /// after every question agy asked before it, which its question tool
     /// holds it on until answered, so it answers them
     /// ([`ToolTurnMark::WentOn`], `antigravity::turn`).
-    fn antigravity(self) -> Option<(SkipReason, Discard)> {
+    pub(crate) fn antigravity(self) -> Option<(SkipReason, Discard)> {
         if self.root_kind.is_empty() || self.step_index.parse::<u64>().is_err() {
             return Some((SkipReason::MalformedRecord, Ok(None)));
         }
@@ -1180,7 +1199,7 @@ impl LargeRecord {
         }
     }
 
-    fn claude(self) -> Option<(SkipReason, Discard)> {
+    pub(crate) fn claude(self) -> Option<(SkipReason, Discard)> {
         let lost = match self.root_kind.as_str() {
             "user" | "assistant" => self.conversation || !self.content_array,
             "ai-title" => true,
@@ -1223,7 +1242,7 @@ impl LargeRecord {
 
     /// A Codex message carries no turn mark of its own: its turn's start
     /// record comes before it.
-    fn codex(self) -> Option<(SkipReason, Discard)> {
+    pub(crate) fn codex(self) -> Option<(SkipReason, Discard)> {
         let turn = || bounded(self.payload_turn.clone());
         let mark = match (self.root_kind.as_str(), self.payload_kind.as_str()) {
             ("", _) | ("response_item", "") => return None,

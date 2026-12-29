@@ -89,6 +89,35 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
     assert!(checked >= 12, "the captured screens were found");
 }
 
+/// The questions Hermes 1.1.1 asks before its chat that no run could open: an
+/// expensive model's, no provider's in the words of its settings, and a
+/// sandbox's old image, by the words of its source
+/// (`hermes_cli/main.py`, `locales/en.yaml`, `sandbox_image_switch.py`). A
+/// conversation that quotes one has Hermes's status line under it.
+#[test]
+fn hermess_questions_before_its_chat_wait_for_the_person_and_a_quoted_one_does_not() {
+    let rules = &builtin("hermes").unwrap().screen.as_ref().unwrap().rules;
+    for asked in [
+        "Use this model for this invocation? [y/N] ",
+        "  Set up a provider now? [Y/n]: ",
+        "  Switch now? [y = switch / n = keep the current image / Enter = ask later]: ",
+    ] {
+        let read = |text: &str| {
+            rules
+                .evaluate(Input::screen(text))
+                .map(|read| (read.state, read.rule.to_owned()))
+        };
+        assert_eq!(
+            read(&format!("$ hermes chat\n\n{asked}\n\n")),
+            Some((State::Blocked, "question_before_the_chat".to_owned())),
+            "{asked}"
+        );
+        let rule = "─".repeat(40);
+        let quoted = format!("it asked:\n{asked}\n{rule}\n❯ \n{rule}\n ☤ model · 1s\n");
+        assert_eq!(read(&quoted), None, "{asked}");
+    }
+}
+
 /// The whole file the user docs give for a program built on Pi (FAQ, Can I
 /// use omo?) is one Hide starts, and its rules read that program's own screens
 /// as a person sees them: its question and its folder trust question stop on

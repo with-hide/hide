@@ -861,6 +861,10 @@ pub struct PieceReport {
     pub why: Option<crate::PartWhy>,
     #[serde(default)]
     pub location: Option<String>,
+    /// The agent's own settings file the piece adds a line to as well, where
+    /// the agent loads only what its settings list (Hermes's plugins).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
 }
 
 /// Why an agent has no switch on this machine.

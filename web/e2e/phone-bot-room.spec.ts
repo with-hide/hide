@@ -41,6 +41,17 @@ test("a bot's room and thread are the desktop's parts, and the box's agent bar p
   const roomChip = page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar="true"] [data-desk-bar="agent"]');
   await expect(roomChip).toHaveAttribute("aria-label", /^Claude Code, /);
   await expect(roomChip).toContainText("Opus 5.5");
+  // The words have the box's whole width, and its controls a row under them (operator 2026-12-28).
+  const [frame, words, chip] = await Promise.all([page.locator('[data-phone-bot-box="bot:hide"] [data-phone-composer]'), page.locator('[data-phone-bot-input="bot:hide"]'), roomChip].map(async (one) => (await one.boundingBox())!));
+  expect(words!.width).toBeGreaterThan(frame!.width * 0.9);
+  expect(chip!.y).toBeGreaterThan(words!.y + words!.height - chip!.height / 2);
+  expect(chip!.y + chip!.height).toBeLessThan(frame!.y + frame!.height);
+  // Where the row is short, as with ■ and 🎤 on a common phone, the effort leaves and the model is read whole.
+  await page.setViewportSize({ width: 250, height: 844 });
+  const model = roomChip.getByText("Opus 5.5", { exact: true });
+  await expect(roomChip.getByText("· High")).not.toBeInViewport();
+  expect(await model.evaluate((words) => words.scrollWidth <= words.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
   await screenshot(page, "phone-bot-room");
 
   // A pick in the room's chip is the bot's own: the computer keeps it and the next frame draws it.
