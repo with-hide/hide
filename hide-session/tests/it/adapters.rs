@@ -145,7 +145,7 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
     assert_eq!(Agent::from_kind("cursor"), Some(Agent::Cursor));
     assert!(hide_agent_adapter::adapter("cursor").is_none());
     assert!(hide_agent_adapter::start_kind("cursor").is_none());
-    // OpenCode is no longer an agent Hide reads, and keeps no history reader.
+    // OpenCode's reader waits outside every listing until Hide can start it.
     assert_eq!(Agent::from_kind("opencode"), None);
 }
 
@@ -186,7 +186,8 @@ pub(crate) fn home(agent: Agent) -> tempfile::TempDir {
         | Agent::Omp
         | Agent::Cursor
         | Agent::Antigravity
-        | Agent::Hermes => {
+        | Agent::Hermes
+        | Agent::OpenCode => {
             unreachable!("Native file fixtures bind their cwd to an owned checkout")
         }
     }
@@ -203,6 +204,7 @@ pub(crate) fn request(agent: Agent) -> LabelTranscriptRequest {
         Agent::Cursor => "a1b2c3d4-0000-4000-8000-000000000001",
         Agent::Antigravity => AGY_ID,
         Agent::Hermes => unreachable!("Hermes's sessions are read in hermes.rs"),
+        Agent::OpenCode => unreachable!("OpenCode's sessions are read in opencode.rs"),
     };
     LabelTranscriptRequest {
         account: Default::default(),
@@ -4240,6 +4242,24 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
             .find(|event| event.kind == LabelEventKind::Human)
             .unwrap();
         let original = work_turn(&transcript.events, first.offset).unwrap();
+        // Each turn's messages are the agent's own, one by one.
+        let mut messages = 0;
+        for (at, event) in transcript.events.iter().enumerate() {
+            if event.kind != LabelEventKind::Human {
+                continue;
+            }
+            let said: Vec<_> = transcript.events[at + 1..]
+                .iter()
+                .take_while(|event| event.kind != LabelEventKind::Human)
+                .filter(|event| event.kind == LabelEventKind::Assistant)
+                .map(|event| event.text.trim_end_matches('\n'))
+                .collect();
+            let turn = work_turn(&transcript.events, event.offset).unwrap();
+            let read: Vec<_> = turn.said().filter(|said| !said.is_empty()).collect();
+            assert_eq!(read, said, "{agent:?}");
+            messages += said.len();
+        }
+        assert!(messages > 0, "{agent:?}");
         let request = WorkTurnRequest {
             agent,
             session_id: request(agent).reference_value,
@@ -4257,6 +4277,7 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
         changed.witness = hide_session::label_transcript::WorkTurn {
             request: "another turn".into(),
             assistant: original.assistant,
+            messages: Vec::new(),
         }
         .witness();
         assert_eq!(

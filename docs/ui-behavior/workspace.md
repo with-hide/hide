@@ -118,7 +118,7 @@ Pressing the documents button brings the desk to the front of the viewing column
 Its hint counts the tabs on the front Agent tab's desk, and there is no 보기 button (PRD lane-desk-pair-view D-29, B14).
 The Project icon is a briefcase and the file tree's an open folder, so neither repeats the Overview's dashboard mark or the other's folder.
 The Project icon carries a gray number counting its project's 흘린 것, no number at 0, its hint ending in it, such as `흘린 것 2` (PRD project-panel-results, the operator's choice of 2026-10-31).
-The Hide AI icon carries the same gray number, the sum of its 제안 and Memory tabs' numbers (see Hide AI: the Hide AI tool), none at 0 or while Hide AI is off, its hint ending in `제안 3 · Memory 1`.
+The Hide AI icon carries the same gray number, the sum of its Memory and 제안 tabs' numbers (see Hide AI: the Hide AI tool), none at 0 or while Hide AI is off, its hint ending in `메모리 1 · 제안 3`.
 The warning colour is the operator's 내 차례 alone, so these two numbers are gray, and Settings > General's `도구 아이콘의 숫자` switch (on by default) turns both off; with it off the hint and the accessible description still say the count (operator decision 2026-11-25).
 There is no Mission icon and no Mission tool: a mission pressed in the Workspace opens as a card tab on a desk, and every mission is listed on the page's mission screen (see The mission screen; PRD mission-screen D-02, B18).
 The lane has no pin: the desk takes its place on its own, and focus mode is the desk beside one pane (PRD lane-desk-pair-view D-08, D-50, replacing PRD session-docs-and-assistant B33 and lane-two-columns B15).

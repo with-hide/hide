@@ -247,5 +247,37 @@
       "session": "usage_record",
       "project": "usage_record"
     }
+  },
+  {
+    "id": "opencode",
+    "context": {
+      "guidance": "plugin:opencode",
+      "memory": "plugin:opencode",
+      "titles": "opencode"
+    },
+    "hook": {
+      "sample": "hide-agent-hooks/src/opencode_plugin/server.js"
+    },
+    "session": {
+      "sample": "hide-session/tests/fixtures/adapters/opencode-2.6.7/opencode.sql"
+    },
+    "features": [
+      "skill",
+      "guidance",
+      "letters",
+      "memory",
+      "titles"
+    ],
+    "usage": {
+      "five_hour": "no_such_data",
+      "weekly": "no_such_data",
+      "scoped": "no_such_data",
+      "monthly": "no_such_data",
+      "tokens": "opencode_messages",
+      "cost": "recorded",
+      "models": "usage_record",
+      "session": "usage_record",
+      "project": "usage_record"
+    }
   }
 ]

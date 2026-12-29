@@ -1,4 +1,4 @@
-import { BrainIcon, SettingsIcon, XIcon } from "lucide-react";
+import { BotIcon, BrainIcon, MessagesSquareIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import { HideAiExplainer } from "./components/hide-ai-explainer";
@@ -10,6 +10,7 @@ import { HideAiSettings } from "./HideAiSettings";
 import { memorySteps, suggestionSteps } from "./hideAiSteps";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
+import { memoryReader } from "./memoryNotice";
 import { MemoryTab } from "./MemoryTab";
 import { catalogWorkspaces, frontCheckout, type ProjectSuggestions } from "./snapshot";
 import { useShellStore } from "./store";
@@ -30,6 +31,7 @@ export function HideAiTool({ actions }: { actions: Actions }) {
   const projectId = useShellStore((state) => frontCheckout(state.rest)?.workspace_id ?? null);
   const suggestions = useShellStore((state) => state.suggestions?.project ?? null);
   const opened = suggestions && suggestions.workspace_id === projectId ? suggestions : null;
+  const told = useShellStore((state) => !(state.rest?.status?.background_ai?.memory_notice ?? false));
   if (!projectId) return <p className="px-md py-lg text-caption text-muted-foreground">{t("history.openWorkspace")}</p>;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-hide-ai-tool={projectId} data-hide-ai={opened ? (opened.loading ? "loading" : opened.enabled ? "on" : "off") : "loading"}>
@@ -41,8 +43,10 @@ export function HideAiTool({ actions }: { actions: Actions }) {
           <p className="break-keep text-caption text-subtle-foreground">{t(opened.unavailable === "unregistered" ? "hideAiTool.unregistered" : "hideAiTool.unreadable")}</p>
           {opened.unavailable === "unreadable" ? <Button size="sm" variant="secondary" onClick={() => actions.memoryOpen(opened.workspace_id)}>{t("memory.readAgain")}</Button> : null}
         </div>
-      ) : opened.enabled ? (
+      ) : opened.enabled && told ? (
         <Body project={opened} actions={actions} />
+      ) : opened.enabled ? (
+        <MemoryIntro actions={actions} />
       ) : (
         <Off />
       )}
@@ -92,9 +96,29 @@ function Off() {
   return (
     <div className="px-md py-sm" data-hide-ai-off="true">
       <HideAiExplainer title={t("hideAiTool.off.title")} groups={[
-        { name: t("hideAiTool.tab.suggestions"), steps: suggestionSteps(t) },
         { name: t("hideAiTool.tab.memory"), steps: memorySteps(t) },
+        { name: t("hideAiTool.tab.suggestions"), steps: suggestionSteps(t) },
       ]} />
+    </div>
+  );
+}
+
+/** Until the operator answers that Memory is on for every project (`memory_notice`), the tool says what it does and what it sends, with the corner notice's two answers. */
+function MemoryIntro({ actions }: { actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const agent = useShellStore((state) => memoryReader(state.rest?.status?.background_ai));
+  return (
+    <div className="min-h-0 flex-1 overflow-auto px-md py-sm" data-memory-intro="true">
+      <HideAiExplainer title={t("hideAi.memoryIntro.title")} steps={[
+        { icon: MessagesSquareIcon, text: t("hideAi.memoryIntro.said") },
+        { icon: BotIcon, text: t("hideAi.memoryIntro.decided") },
+      ]}>
+        <div className="flex flex-wrap items-center gap-xs pt-xs">
+          <Button size="sm" onClick={() => actions.setMemoryForAll(true)} data-memory-intro-answer="keep">{t("hideAi.memoryNoticeKeep")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => actions.setMemoryForAll(false)} data-memory-intro-answer="off">{t("hideAi.memoryNoticeOff")}</Button>
+        </div>
+        <p className="break-keep text-caption text-muted-foreground">{t("hideAi.memoryIntro.sent", { agent })}</p>
+      </HideAiExplainer>
     </div>
   );
 }
@@ -114,8 +138,8 @@ function Body({ project, actions }: { project: ProjectSuggestions; actions: Acti
           </div>
         ) : null}
         <TabsList aria-label={t("hideAiTool.tabs")}>
-          <TabCount value="suggestions" name={t("hideAiTool.tab.suggestions")} count={project.counts.suggestions} />
           <TabCount value="memory" name={t("hideAiTool.tab.memory")} count={memory} />
+          <TabCount value="suggestions" name={t("hideAiTool.tab.suggestions")} count={project.counts.suggestions} />
         </TabsList>
       </div>
       <TabsContent value="suggestions" className="flex min-h-0 flex-col" data-tool="suggestions">

@@ -187,8 +187,8 @@ fn served(accounts: &hide_session::Accounts, peer: u32) -> Option<Served> {
         let row = agent.adapter();
         let shared = row.definition.shared.as_ref()?;
         let agent = builtin(row.id)?;
-        let folder = account.path(AccountPath::State)?;
-        let process = serving(builtins(), agent, shared, &folder.join(shared.process))?;
+        let file = account.path(AccountPath::Process)?;
+        let process = serving(builtins(), agent, shared, file)?;
         process::descends_from(peer, process).then_some(Served {
             agent,
             shared,

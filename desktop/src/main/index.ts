@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, Menu, screen } from "electron";
+import { app, BrowserWindow, globalShortcut, Menu, screen, session } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
 import { keepBehind } from "./keepBehind";
@@ -14,6 +14,7 @@ import { HostLanguage, languageFile } from "./language";
 import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
+import { pageUserAgent } from "./pageIdentity";
 import { type AdRect, type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
@@ -58,6 +59,13 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   const log = new HostLog(app.getPath("logs"));
   recordUncaught(log);
+  // A web page's user agent has no `Electron/` token (`pageIdentity.ts`). It
+  // is the app's default, which every page session and the contents Chromium
+  // makes for a page on its own (a popup, a worker) take, so it is set before
+  // any session is made; Hide's own pages say Electron's whole one, set on the
+  // default session once the app is ready and on each other computer's screen.
+  const ownAgent = app.userAgentFallback;
+  app.userAgentFallback = pageUserAgent(ownAgent);
   const showInactive = app.commandLine.hasSwitch(SHOW_INACTIVE_SWITCH);
   // The system's language is asked when a word is drawn: the app must be ready first.
   const language = new HostLanguage(
@@ -65,7 +73,7 @@ if (!app.requestSingleInstanceLock()) {
     () => env.systemLanguage ?? app.getPreferredSystemLanguages()[0],
     log,
   );
-  const host = new DesktopHost(env, log, showInactive, language);
+  const host = new DesktopHost(env, log, showInactive, language, ownAgent);
   log.event("host.start", { packaged: app.isPackaged, version: app.getVersion(), electron: process.versions.electron, show_inactive: showInactive });
 
   app.on("second-instance", (_event, argv) => {
@@ -210,6 +218,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(
     () => {
+      // Before any window of the app's own: one made earlier keeps the user agent its session had then.
+      session.defaultSession.setUserAgent(ownAgent);
       // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
       // A step that comes back `needs_physical` asks for the screen first (`ask/physical/`), where the reader runs.
       const actCall = actHostCall(() => act);

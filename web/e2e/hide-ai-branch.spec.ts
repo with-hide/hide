@@ -105,12 +105,16 @@ test("a fix waits on its local branch, shows its files and diff on a card tab, a
     await showProjectMemory(page);
     await expect.poll(() => sent.get("memory_open")?.workspace_id).toBeTruthy();
     const lane = page.locator('[data-lane="memory"]');
+    // The tool opens on Memory; the suggestions are its second tab.
+    const suggestions = lane.locator('[data-hide-ai-tool-tab="suggestions"]');
+    await suggestions.click();
     await expect(lane.locator("[data-suggestions]")).toBeVisible({ timeout: 20_000 });
     const node = daemon.node;
     daemon = await daemon.restart((dir) => seedLines(path.join(dir, "suggestions.sqlite3"), `project:${digest(`${node}\0${repo}`)}`, node, repo));
     await open(page, daemon.origin, daemon.token);
     await (await showProjectRow(page, projectOpener(project))).click({ position: { x: 12, y: 8 } });
     await showProjectMemory(page);
+    await suggestions.click();
     const evidence = process.env.HIDE_E2E_SCREENSHOT_DIR ?? engine.root;
 
     // B3: the core read each branch from git, so the row is the operator's turn with the branch, its files and lines.

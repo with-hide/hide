@@ -758,6 +758,16 @@ impl TurnTracker {
         }
     }
 
+    /// Folds the mark of the record at `offset` its agent is still writing. The
+    /// record is not settled: the same offset folds again once it is whole, so
+    /// its answer clears the wait its question opened.
+    pub fn fold_open(&mut self, offset: u64, mark: &TurnMark) {
+        if offset >= self.through {
+            self.fold(offset, mark);
+            self.through = offset;
+        }
+    }
+
     /// Folds the mark of the record at `offset`; a record before what was
     /// already folded is ignored.
     pub fn fold(&mut self, offset: u64, mark: &TurnMark) {
@@ -1294,6 +1304,28 @@ mod tests {
                 "{settles:?}"
             );
         }
+    }
+
+    /// A question kept in the record its agent is still writing waits through
+    /// every read of that record, and the same offset, whole, clears it.
+    #[test]
+    fn a_question_in_an_open_record_is_cleared_by_the_same_record_once_it_is_whole() {
+        let asked = TurnMark::Tools(vec![ToolTurnMark::Asked {
+            call: "call-1".into(),
+            content: None,
+        }]);
+        let mut tracker = TurnTracker::default();
+        tracker.fold(0, &TurnMark::HumanTurn);
+        tracker.fold_open(1, &asked);
+        tracker.fold_open(1, &asked);
+        assert_eq!(tracker.waiting(), Some(Waiting::Question));
+        let answered = TurnMark::Tools(vec![ToolTurnMark::Answered {
+            call: "call-1".into(),
+        }]);
+        tracker.fold(1, &answered);
+        assert_eq!(tracker.waiting(), Some(Waiting::Nothing));
+        tracker.fold_open(1, &asked);
+        assert_eq!(tracker.waiting(), Some(Waiting::Nothing));
     }
 
     #[test]

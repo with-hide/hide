@@ -712,6 +712,8 @@ fn route(key: AgentId) -> Option<Route> {
         AgentId::Cursor => return None,
         // Its definition file's `[acp]` adds it ([`added_of`]).
         AgentId::Hermes => return None,
+        // Read and not started yet, by a bot either.
+        AgentId::OpenCode => return None,
     })
 }
 

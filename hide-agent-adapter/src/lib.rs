@@ -43,12 +43,14 @@ pub enum AgentId {
     Omp,
     Antigravity,
     Hermes,
+    OpenCode,
     Cursor,
 }
 
 impl AgentId {
     pub const fn adapter(self) -> &'static AgentAdapter {
         match self {
+            Self::OpenCode => &declarations::OPENCODE,
             Self::Cursor => &declarations::RETIRED_CURSOR,
             _ => &ADAPTERS[self as usize],
         }
@@ -58,9 +60,9 @@ impl AgentId {
 /// The input and output protocol of an agent's own hook: how its payload
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
-/// own folder (Pi's and omp's extension and Hermes's plugin), which calls the
-/// same helper, and Grok's own hook file. Cursor's dialect remains for legacy
-/// cleanup.
+/// own folder (Pi's and omp's extension, Hermes's and OpenCode's plugins), which
+/// calls the same helper, and Grok's own hook file. Cursor's dialect remains for
+/// legacy cleanup.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
     ClaudeCode,
@@ -71,10 +73,11 @@ pub enum HookDialect {
     Omp,
     Antigravity,
     Hermes,
+    OpenCode,
 }
 
 impl HookDialect {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Grok,
@@ -82,6 +85,7 @@ impl HookDialect {
         Self::Omp,
         Self::Antigravity,
         Self::Hermes,
+        Self::OpenCode,
     ];
 
     pub const fn adapter(self) -> &'static AgentAdapter {
@@ -94,6 +98,7 @@ impl HookDialect {
             Self::Omp => AgentId::Omp.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
             Self::Hermes => AgentId::Hermes.adapter(),
+            Self::OpenCode => AgentId::OpenCode.adapter(),
         }
     }
 }
@@ -128,6 +133,8 @@ pub enum PluginDialect {
     Omp,
     /// Hermes's plugin: a folder of Hide's own.
     Hermes,
+    /// OpenCode's plugin: a folder of Hide's own with two halves.
+    OpenCode,
 }
 
 impl PluginDialect {
@@ -135,7 +142,7 @@ impl PluginDialect {
     pub const fn noun(self) -> &'static str {
         match self {
             Self::Pi | Self::Omp => "extension",
-            Self::Hermes => "plugin",
+            Self::Hermes | Self::OpenCode => "plugin",
         }
     }
 }
@@ -219,7 +226,7 @@ impl ThreadReading {
 }
 
 /// The local agent session formats Hide reads, each a file per session but
-/// Hermes's, one database of every session.
+/// Hermes's and OpenCode's, one database of every session.
 // `hide_session::Agent` is this type: which reader reads an agent's records.
 // The variant names are the wire and store names, in the order the generated
 // contract lists them.
@@ -236,12 +243,14 @@ pub enum SessionFormat {
     Cursor,
     Antigravity,
     Hermes,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 impl SessionFormat {
     /// Every format with a reader, the ones no listing walks yet included
     /// ([`Self::supported`]).
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Codex,
         Self::Claude,
         Self::Grok,
@@ -250,6 +259,7 @@ impl SessionFormat {
         Self::Cursor,
         Self::Antigravity,
         Self::Hermes,
+        Self::OpenCode,
     ];
 
     pub const fn adapter(self) -> &'static AgentAdapter {
@@ -262,6 +272,7 @@ impl SessionFormat {
             Self::Cursor => AgentId::Cursor.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
             Self::Hermes => AgentId::Hermes.adapter(),
+            Self::OpenCode => AgentId::OpenCode.adapter(),
         }
     }
 
@@ -296,6 +307,7 @@ impl SessionFormat {
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
             Self::Hermes => "hermes",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -338,7 +350,7 @@ impl SessionFormat {
         self.records().jsonl
     }
     /// The records are read on in order from where a reader stopped: JSON
-    /// lines from an offset, Hermes's rows from a row. Cursor's graph keeps no
+    /// lines from an offset, Hermes's and OpenCode's rows from a row. Cursor's graph keeps no
     /// such order.
     pub const fn reads_on(self) -> bool {
         !matches!(self, Self::Cursor)
@@ -941,11 +953,19 @@ impl AgentAdapter {
 
 /// Every agent that declares what Hide does with it: the ones Hide offers
 /// ([`ADAPTERS`]), and one whose row waits outside that list until Hide can
-/// start it, none today. What an agent already has of Hide's asks this one,
-/// since a script in its folder speaks whether Hide offers the agent yet or
-/// not.
+/// start it ([`waits`]), OpenCode's today. What an agent already has of Hide's
+/// asks this one, since a script in its folder speaks whether Hide offers the
+/// agent yet or not.
 pub fn declared() -> impl Iterator<Item = &'static AgentAdapter> {
-    ADAPTERS.iter()
+    ADAPTERS.iter().chain([AgentId::OpenCode.adapter()])
+}
+
+/// Whether the built-in agent `id` is declared and its row waits outside
+/// [`ADAPTERS`]: Hide offers it nowhere, so its definition file is not among
+/// the built-in ones ([`definition::builtins`]) either. No pane is known by it,
+/// and a file of the operator's own with the same id is theirs.
+pub(crate) fn waits(id: &str) -> bool {
+    declared().any(|row| row.id == id) && !ADAPTERS.iter().any(|row| row.id == id)
 }
 
 /// The adapter whose hooks, session reader and behavior an agent of `kind`

@@ -576,7 +576,8 @@ fn written_by(place: AccountPath) -> Option<PieceKind> {
         | AccountPath::Login
         | AccountPath::State
         | AccountPath::Usage
-        | AccountPath::Mcp => None,
+        | AccountPath::Mcp
+        | AccountPath::Process => None,
     }
 }
 

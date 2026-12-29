@@ -132,7 +132,7 @@ const ko = {
   "commands.toggle_sidebar_lens": "사이드바 목록 바꾸기",
   "commands.toggle_lane_explorer": "파일 목록 열기/닫기",
   "commands.toggle_lane_changes": "변경 도구 열기/닫기",
-  "commands.open_project_memory": "프로젝트 Memory 열기",
+  "commands.open_project_memory": "프로젝트 메모리 열기",
   "commands.open_sidebar_prs": "PR 목록 열기",
   "commands.desk_terminal": "대화 ⇄ 터미널",
   "commands.toggle_lane_documents": "문서 열기/닫기",

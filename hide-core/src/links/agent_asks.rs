@@ -271,6 +271,7 @@ mod tests {
             operator_only: None,
             given: false,
             quote: None,
+            first: None,
         }
     }
 

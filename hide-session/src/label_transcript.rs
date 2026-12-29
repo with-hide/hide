@@ -76,6 +76,10 @@ pub struct WorkTurnRequest {
 pub struct WorkTurn {
     pub request: String,
     pub assistant: String,
+    /// Where each of the agent's messages begins in `assistant`, in bytes;
+    /// empty from a node that does not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<usize>,
 }
 
 impl WorkTurn {
@@ -88,6 +92,31 @@ impl WorkTurn {
         }
         format!("{:x}", digest.finalize())
     }
+
+    /// Adds the agent's next message, on a line of its own.
+    fn say(&mut self, message: &str) {
+        if !self.assistant.is_empty() {
+            self.assistant.push('\n');
+        }
+        self.messages.push(self.assistant.len());
+        self.assistant.push_str(message);
+    }
+
+    /// The agent's messages, in order; all of them as one from a node that
+    /// does not say where each begins.
+    pub fn said(&self) -> impl DoubleEndedIterator<Item = &str> {
+        let starts: &[usize] = if self.messages.is_empty() {
+            &[0]
+        } else {
+            &self.messages
+        };
+        starts.iter().enumerate().filter_map(move |(at, start)| {
+            let end = starts.get(at + 1).copied().unwrap_or(self.assistant.len());
+            self.assistant
+                .get(*start..end)
+                .map(|said| said.trim_end_matches('\n'))
+        })
+    }
 }
 
 /// The same original-turn material from a label worker's already read events.
@@ -99,7 +128,11 @@ pub fn work_turn(events: &[LabelEvent], offset: u64) -> Option<WorkTurn> {
     if request.chars().count() > WORK_TURN_REQUEST_CHARS {
         return None;
     }
-    let mut assistant = String::new();
+    let mut turn = WorkTurn {
+        request,
+        assistant: String::new(),
+        messages: Vec::new(),
+    };
     let mut chars = 0;
     for event in events[first + 1..]
         .iter()
@@ -112,12 +145,9 @@ pub fn work_turn(events: &[LabelEvent], offset: u64) -> Option<WorkTurn> {
         if chars > WORK_TURN_ASSISTANT_CHARS {
             return None;
         }
-        if !assistant.is_empty() {
-            assistant.push('\n');
-        }
-        assistant.push_str(&event.text);
+        turn.say(&event.text);
     }
-    Some(WorkTurn { request, assistant })
+    Some(turn)
 }
 
 fn witnessed(answer: Option<WorkTurn>, expected: &str) -> Result<WorkTurn, String> {
@@ -138,7 +168,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
     // A graph has no offset to start from, so its turn is found from the
     // start, by the session's id.
     let reads_on = match crate::store::of(turn.agent).records {
-        Records::Lines | Records::Rows => true,
+        Records::Lines | Records::Rows(_) => true,
         Records::Graph => false,
     };
     let (kind, value) = match turn.path.as_deref() {
@@ -192,6 +222,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
                     answer = Some(WorkTurn {
                         request: event.text,
                         assistant: String::new(),
+                        messages: Vec::new(),
                     });
                 }
             } else if event.kind == LabelEventKind::Assistant
@@ -201,10 +232,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
                 if chars > WORK_TURN_ASSISTANT_CHARS {
                     return Err("work_turn_assistant_capacity".into());
                 }
-                if !answer.assistant.is_empty() {
-                    answer.assistant.push('\n');
-                }
-                answer.assistant.push_str(&event.text);
+                answer.say(&event.text);
             }
         }
         if !page.has_more {
@@ -402,7 +430,7 @@ pub fn read(
         .map(ConversationCursor::restore)
         .unwrap_or_default();
     let read = match crate::store::of(request.agent).records {
-        Records::Lines | Records::Rows => cursor.read(request.agent, &path),
+        Records::Lines | Records::Rows(_) => cursor.read(request.agent, &path),
         Records::Graph => cursor.read_confirmed(
             accounts.home(),
             request.agent,
@@ -493,6 +521,9 @@ pub fn read(
         // and never reach the message that ends it.
         for (offset, mark) in &parsed.turn_marks {
             turns.fold(*offset, mark);
+        }
+        if let Some((offset, mark)) = &parsed.open_mark {
+            turns.fold_open(*offset, mark);
         }
         turns.set_plan_hold(parsed.plan_hold.clone());
         turns

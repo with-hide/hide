@@ -392,7 +392,7 @@ const ko = {
   "sidebar.deleting": "삭제하는 중",
   "sidebar.raisedFrom": "{{name}}에서",
   "hideAi.name": "Hide AI",
-  "hideAi.task.memory_promote": "Memory 반영하기",
+  "hideAi.task.memory_promote": "메모리 반영하기",
   "hideAi.task.suggestion_apply": "제안 반영하기",
   "hideAi.task.automation": "자동화: {{name}}",
   "hideAi.task.automationUnnamed": "자동화",

@@ -226,6 +226,8 @@ export class DesktopHost {
     private readonly showInactive: boolean,
     /** The language the host's own words are drawn in. */
     private readonly language: HostLanguage,
+    /** Electron's whole user agent, which another computer's screen says as this window's shell does, while web pages leave its `Electron/` token out (`pageIdentity.ts`). */
+    private readonly ownAgent: string,
   ) {
     this.externals = new ExternalFiles(
       (event, fields) => log.event(event, fields),
@@ -463,7 +465,7 @@ export class DesktopHost {
     });
     const storage = RemoteStorage.at(app.getPath("userData"), this.log, (partition) => this.browsers?.closeRemotePartition(partition), (device, key) => this.browsers?.remoteRetry(device, key));
     const remote = new RemoteScreens({
-      window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, bindings: () => this.bindings, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
+      window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, bindings: () => this.bindings, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log, ownAgent: this.ownAgent,
       browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url), liveSpeech: this.liveSpeech,
     });
     this.remote = remote;

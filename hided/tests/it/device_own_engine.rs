@@ -461,13 +461,10 @@ fn a_caller_from_an_agents_shared_process_is_the_device_pane_that_shows_its_conv
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()?;
-    let holder = hide_agent_adapter::AgentId::Hermes
-        .adapter()
-        .place_in(
-            &device.environment.home,
-            hide_agent_adapter::AccountPath::State,
-        )
-        .join(shared.process);
+    let holder = hide_agent_adapter::AgentId::Hermes.adapter().place_in(
+        &device.environment.home,
+        hide_agent_adapter::AccountPath::Process,
+    );
     std::fs::create_dir_all(holder.parent().context("a folder")?)?;
     std::fs::write(
         holder,

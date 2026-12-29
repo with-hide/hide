@@ -1,6 +1,7 @@
 //! `hide-agent-hooks <agent> <operation>`: what Hide's script file in an
 //! agent's own folder asks (`hide_agent_hooks::plugin`): Pi's and omp's
-//! extension (`pi`, `omp`) and Hermes's plugin (`hermes`). Each operation
+//! extension (`pi`, `omp`) and Hermes's and OpenCode's plugins (`hermes`,
+//! `opencode`). Each operation
 //! reads one JSON object on stdin, prints one on stdout and exits 0; a failure
 //! answers `{}`, the script then changes nothing, and the cause goes to the
 //! same private diagnostic the other hooks use.
@@ -31,6 +32,7 @@ use hide_agent_adapter::{
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
 use hide_agent_hooks::hook_request::{HookCommand, PANE_OPENING, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
+use hide_agent_hooks::plugin::BUDGETS;
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::turn_letters::Turn;
 use hide_agent_hooks::{counters, guardrails, report, usage_calls};
@@ -39,14 +41,15 @@ use serde_json::{Value, json};
 
 use crate::workspace_context;
 
-/// Inside the script's 1.85 s prompt budget, which also pays for this process
-/// starting.
-const PROMPT_BUDGET: Duration = Duration::from_millis(1_650);
-/// Inside the script's 2.5 s tool budget.
-const TOOL_BUDGET: Duration = Duration::from_millis(2_300);
-/// Inside the script's 1.5 s budget for the letters at a tool result.
-const LETTERS_BUDGET: Duration = Duration::from_millis(1_300);
-const CONFIRM_BUDGET: Duration = Duration::from_millis(1_800);
+/// The time to answer in of a question its script waits `budget` for, which
+/// also pays for this process starting.
+const fn inside(budget: u64) -> Duration {
+    Duration::from_millis(budget - 200)
+}
+const PROMPT_BUDGET: Duration = inside(BUDGETS.prompt);
+const TOOL_BUDGET: Duration = inside(BUDGETS.tool);
+const LETTERS_BUDGET: Duration = inside(BUDGETS.letters);
+const CONFIRM_BUDGET: Duration = inside(BUDGETS.report);
 const INPUT_LIMIT: u64 = 256 * 1024;
 
 #[derive(Default, Deserialize)]
@@ -528,7 +531,7 @@ fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {
 }
 
 /// The project's guardrails for a shell or file tool, the opener guard for
-/// the shell (`bash`, Hermes's `terminal`): `deny`
+/// the shell (`bash`, Hermes's `terminal`, OpenCode's `shell`): `deny`
 /// carries the reason the script refuses with, and every other outcome lets
 /// the call run, as the Claude Code and Codex guards do.
 fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {

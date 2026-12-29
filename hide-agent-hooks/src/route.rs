@@ -23,7 +23,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 pub(crate) const ARGUMENT: &str = "--state-dir-b64";
 pub(crate) const INSTALL_ARGUMENT: &str = "--install-b64";
-const STATE_VARIABLE: &str = "HIDE_STATE_DIR";
+pub(crate) const STATE_VARIABLE: &str = "HIDE_STATE_DIR";
 /// The variable a pane names the Hide installation that started it by: a
 /// pane holder's pane carries its node's ([`APP_INSTALL`], [`install_of_root`] or
 /// [`install_of_guest_root`]), and a pane that names none (an agent outside Hide, a

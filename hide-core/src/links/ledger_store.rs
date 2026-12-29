@@ -370,10 +370,10 @@ fn ledger_missed_rows(
     connection: &rusqlite::Connection,
     session: &SessionIdentity,
 ) -> Result<Vec<MissedWork>, String> {
-    let mut missed_items = Vec::new();
+    let (mut missed_items, mut closed_by) = (Vec::new(), Vec::new());
     let mut statement=connection.prepare("SELECT missed,kind,text,status,at,turn_offset,issue_repo,issue_number, \
         EXISTS(SELECT 1 FROM ledger_issue_attempts a WHERE a.device=m.device AND a.agent=m.agent AND a.id=m.id \
-        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote,operator_only \
+        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote,operator_only,resolved_turn_offset \
         FROM ledger_missed m WHERE device=?1 AND agent=?2 AND id=?3 ORDER BY at DESC").map_err(failed)?;
     let missed = statement
         .query_map(
@@ -396,6 +396,7 @@ fn ledger_missed_rows(
                     r.get::<_, bool>(13)?,
                     r.get::<_, Option<String>>(14)?,
                     r.get::<_, Option<bool>>(15)?,
+                    r.get::<_, Option<u64>>(16)?,
                 ))
             },
         )
@@ -418,7 +419,9 @@ fn ledger_missed_rows(
             given,
             quote,
             operator_only,
+            closed,
         ) = missed.map_err(failed)?;
+        closed_by.push(closed);
         missed_items.push(MissedWork {
             id,
             kind: decoded(kind)?,
@@ -436,9 +439,35 @@ fn ledger_missed_rows(
             operator_only,
             given,
             quote,
+            first: None,
         });
     }
+    name_first_lines(&mut missed_items, &closed_by);
     Ok(missed_items)
+}
+
+/// Tells each open question of `rows` the line it was first asked in
+/// ([`MissedWork::first`]): a message that names no question closes them all,
+/// and the same turn lists the ones still waiting again, each a new line in
+/// the same words. `closed_by` is the turn that closed each row.
+fn name_first_lines(rows: &mut [MissedWork], closed_by: &[Option<u64>]) {
+    for at in 0..rows.len() {
+        if rows[at].kind != MissedKind::Ask || rows[at].status != MissedStatus::Open {
+            continue;
+        }
+        let mut first = at;
+        while let Some(before) = (0..rows.len()).find(|before| {
+            rows[*before].kind == MissedKind::Ask
+                && closed_by[*before] == Some(rows[first].turn_offset)
+                && rows[*before].turn_offset < rows[first].turn_offset
+                && rows[*before].text.trim() == rows[first].text.trim()
+        }) {
+            first = before;
+        }
+        if first != at {
+            rows[at].first = Some(rows[first].id.clone());
+        }
+    }
 }
 
 pub(super) fn apply_reader(

@@ -539,15 +539,14 @@ pub const INTERRUPT_KEY_NAMES: [&str; 2] = ["esc", "ctrl-c"];
 /// that process and from no pane's shell. What Hide puts inside the agent
 /// says, from the program in front of a pane, which conversation the pane
 /// shows, and names the conversation it asks for from the shared process
-/// (`hide_host::shared_process`, ADR 0009). An agent that leaves the table
+/// (`hide_host::shared_process`, ADR 0009). Which process it is says the file
+/// that process keeps, `[account.paths] process`, so an agent names both or
+/// neither. An agent that leaves the table
 /// out speaks for a pane only from under that pane's shell. `build.rs` writes
 /// it out as the constant [`super::Shared`].
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SharedFile {
-    /// The file the process holds while it runs, below the account's folder
-    /// (`[account.paths] state`): JSON whose `pid` is its own.
-    pub process: String,
     /// The Python module the agent's programs run (`python -m <module>`, or
     /// code handed to `-c` that imports it), for an agent whose client and
     /// shared process are a runtime under no name of its `executables`. A
@@ -558,12 +557,6 @@ pub struct SharedFile {
 }
 
 fn check_shared(name: &str, shared: &SharedFile) -> Result<(), String> {
-    let part = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']);
-    if !shared.process.split('/').all(part) {
-        return Err(format!(
-            "{name}: shared.process is a file below the account's folder"
-        ));
-    }
     if let Some(module) = &shared.module
         && !module.split('.').all(|part| {
             !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -1009,6 +1002,7 @@ pub enum Hooks {
     Omp,
     Agy,
     Hermes,
+    OpenCode,
     /// No hook, no session reader: the state is read from the screen.
     None,
 }
@@ -1037,11 +1031,12 @@ impl Hooks {
 
     /// Whether the dialect's hook says when a wait it reported ends, answered
     /// or dismissed, as Hide's extension does for a dialog or a panel of
-    /// Pi's (`ui_prompt_end`). Such a wait may stand over a turn that already
+    /// Pi's (`ui_prompt_end`) and its plugin for a window over OpenCode's
+    /// prompt. Such a wait may stand over a turn that already
     /// finished, so neither the session file nor the screen under it ends it:
     /// only the hook does (docs/agent-hooks.md, The turn the hook reports).
     pub const fn ends_waits(self) -> bool {
-        matches!(self, Self::Pi | Self::Omp)
+        matches!(self, Self::Pi | Self::Omp | Self::OpenCode)
     }
 }
 
@@ -1396,6 +1391,14 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         .account
         .map(|account| account_rule(name, account))
         .transpose()?;
+    let process = account
+        .as_ref()
+        .is_some_and(|rule| *rule.path(AccountPath::Process) != PathRule::Absent);
+    if process != file.shared.is_some() {
+        return Err(format!(
+            "{name}: shared and account.paths.process say one thing together, and one of them is missing"
+        ));
+    }
     Ok(Fields {
         id: file.id,
         name: file.name,
@@ -1639,10 +1642,13 @@ pub enum AccountPath {
     /// [`McpFormat`] names, which Hide writes its own servers into
     /// (`hide_agent_hooks::mcp`).
     Mcp,
+    /// The file the one background process of the account's conversations
+    /// keeps while it runs (`[shared]`): JSON whose `pid` is its own.
+    Process,
 }
 
 impl AccountPath {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Hooks,
         Self::HookTrust,
         Self::Plugins,
@@ -1653,6 +1659,7 @@ impl AccountPath {
         Self::State,
         Self::Usage,
         Self::Mcp,
+        Self::Process,
     ];
 
     /// The key a definition writes under `[account.paths]`.
@@ -1668,6 +1675,7 @@ impl AccountPath {
             Self::State => "state",
             Self::Usage => "usage",
             Self::Mcp => "mcp",
+            Self::Process => "process",
         }
     }
 }
@@ -1830,6 +1838,9 @@ struct PathsFile {
     state: PathFile,
     usage: PathFile,
     mcp: PathFile,
+    /// Left out by the agents whose conversations share no process.
+    #[serde(default)]
+    process: Option<PathFile>,
     #[serde(default)]
     mcp_format: Option<McpFormat>,
     #[serde(default)]
@@ -1959,6 +1970,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         state,
         usage,
         mcp,
+        process,
         mcp_format,
         folder_trust_format,
     } = file.paths;
@@ -1973,6 +1985,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         state,
         usage,
         mcp,
+        process.unwrap_or(PathFile::Off(false)),
     ];
     let mut paths = Vec::with_capacity(written.len());
     for (feature, written) in AccountPath::ALL.into_iter().zip(written) {
@@ -2456,33 +2469,42 @@ mod tests {
         }
     }
 
-    /// `[shared]` names a file below the account's folder and a module, and
-    /// only a built-in file may set it.
+    /// `[shared]` says how the process is known and the account's `process`
+    /// which file names it, one never without the other, and only a built-in
+    /// file may set the table.
     #[test]
-    fn a_shared_table_names_a_file_below_the_account_and_is_the_built_in_files_alone() {
-        let file = |shared: &str| {
+    fn a_shared_table_comes_with_the_file_of_its_process_and_is_the_built_in_files_alone() {
+        let written = |process: &str, shared: &str| {
+            let places = ["hooks", "hook_trust", "plugins", "skills", "folder_trust"]
+                .into_iter()
+                .chain(["sessions", "login", "state", "usage", "mcp"])
+                .map(|place| format!("{place} = false\n"))
+                .collect::<String>();
             format!(
-                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[shared]\n{shared}"
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n{shared}\
+                 [account]\nby = \"folder\"\n\
+                 [account.vars]\nX_HOME = {{ default = \"~/.x\", profile = \"{{account}}\" }}\n\
+                 [account.paths]\n{places}{process}"
             )
         };
-        let good = "process = 'run/server.lock'\nmodule = 'x_cli.main'\n";
+        let place = "process = \"{X_HOME}/run/server.lock\"\n";
+        let file = |shared: &str| written(place, &format!("[shared]\n{shared}"));
+        let good = "module = 'x_cli.main'\n";
         let shared = read("x.toml", &file(good), Origin::Builtin)
             .unwrap()
             .shared
             .unwrap();
-        assert_eq!(shared.process, "run/server.lock");
-        assert!(read("x.toml", &file("process = 'x'\n"), Origin::Builtin).is_ok());
+        assert_eq!(shared.module.as_deref(), Some("x_cli.main"));
+        assert!(read("x.toml", &file(""), Origin::Builtin).is_ok());
+        assert!(read("x.toml", &written("", ""), Origin::Builtin).is_ok());
         for refused in [
-            "process = ''\n",
-            "process = '/server.lock'\n",
-            "process = '../server.lock'\n",
-            "process = 'C:\\server.lock'\n",
-            "process = 'x'\nmodule = 'x; import os'\n",
-            "process = 'x'\nmodule = ''\n",
-            "module = 'x'\n",
+            file("module = 'x; import os'\n"),
+            file("module = ''\n"),
+            written(place, ""),
+            written("", "[shared]\n"),
         ] {
             assert!(
-                read("x.toml", &file(refused), Origin::Builtin).is_err(),
+                read("x.toml", &refused, Origin::Builtin).is_err(),
                 "{refused}"
             );
         }

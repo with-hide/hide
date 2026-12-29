@@ -256,7 +256,7 @@ pub(crate) fn same_read(
         && (after.bytes != before.bytes
             || match crate::store::of(agent).records {
                 // The incarnation and the reach are the session's own row's.
-                Records::Rows => true,
+                Records::Rows(_) => true,
                 Records::Lines | Records::Graph => stamped(),
             })
 }
@@ -293,7 +293,8 @@ mod tests {
                 | Agent::Omp
                 | Agent::Cursor
                 | Agent::Antigravity
-                | Agent::Hermes => {
+                | Agent::Hermes
+                | Agent::OpenCode => {
                     unreachable!("legacy metadata fixtures")
                 }
             };

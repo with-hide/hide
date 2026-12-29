@@ -424,25 +424,45 @@ impl Runtime {
             });
             return false;
         }
-        let memory_on = self.memory_shown_on(&payload.workspace_id);
         self.send_suggestions(Command::Settings {
             project,
-            change: SettingsChange::HideAiOff { memory_on },
+            change: SettingsChange::HideAiOff,
         });
-        if memory_on {
-            return self.set_memory_enabled(payload.workspace_id, false);
-        }
-        false
+        // Whether Memory was on is its store's to say, not the screen's: the
+        // read this tool shows may not have landed, and a pass may be turning
+        // the Project on right now (`memory_turned_off_with_hide_ai`).
+        self.turn_memory_off_with_hide_ai(payload.workspace_id)
     }
 
-    /// Whether the Memory tab shows this Project's Memory on; the head switch
-    /// is pressed from that same tool, so it is the Project in hand.
-    fn memory_shown_on(&self, workspace_id: &str) -> bool {
-        self.snapshot
-            .memory
-            .as_ref()
-            .and_then(|memory| memory.project.as_ref())
-            .is_some_and(|memory| memory.workspace_id == workspace_id && memory.enabled)
+    /// Memory's store turned a Project's switch off with the whole of its
+    /// Hide AI: `was` is what the switch said, none for a Project the store
+    /// never held, whose Memory is on when it would turn on by itself.
+    pub(super) fn memory_turned_off_with_hide_ai(
+        &mut self,
+        workspace_id: String,
+        was: Option<bool>,
+    ) {
+        if !was.unwrap_or_else(|| self.memory_defaults_on(&workspace_id)) {
+            return;
+        }
+        if let Some(project) = self.suggestion_target(&workspace_id, "hide_ai_switch") {
+            self.send_suggestions(Command::Settings {
+                project,
+                change: SettingsChange::MemoryWasOn { workspace_id },
+            });
+        }
+    }
+
+    /// Whether the opened Project's own Memory switch is on, for what its
+    /// suggestions can read.
+    fn memory_switch_on(&self, workspace_id: &str) -> bool {
+        self.project_memory.row_on
+            && self
+                .snapshot
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.project.as_ref())
+                .is_some_and(|memory| memory.workspace_id == workspace_id)
     }
 
     fn set_memory_enabled(&mut self, workspace_id: String, on: bool) -> bool {
@@ -671,7 +691,8 @@ impl Runtime {
             .suggestions_work
             .opened
             .as_ref()
-            .is_some_and(|opened| self.memory_shown_on(&opened.workspace_id));
+            .is_some_and(|opened| self.memory_switch_on(&opened.workspace_id))
+            && self.memory_on();
         let branches = self.branch_overlay();
         let agents = self.attempt_agent_panes();
         self.suggestions_work.laid_agents = agents.clone();

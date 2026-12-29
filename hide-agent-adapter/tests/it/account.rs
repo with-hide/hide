@@ -73,13 +73,13 @@ struct Agent {
     /// Its own folder below the home on Windows, looked up there; `state` of
     /// `default` is the one on macOS and Linux.
     windows: &'static str,
-    default: [At; 10],
-    profile: [At; 10],
+    default: [At; 11],
+    profile: [At; 11],
 }
 
 // The order of AccountPath::ALL: hooks, hook_trust, plugins, skills,
-// folder_trust, sessions, login, state, usage, mcp. The MCP files are
-// each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
+// folder_trust, sessions, login, state, usage, mcp, and process, the file that
+// names the one an agent's conversations share. The MCP files are each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
 const AGENTS: [Agent; 7] = [
     Agent {
         kind: "claude-code",
@@ -98,6 +98,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".claude"),
             At::Home(".claude/.credentials.json"),
             At::Home(".claude.json"),
+            At::None,
         ],
         profile: [
             At::Account("settings.json"),
@@ -110,6 +111,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::Account(".credentials.json"),
             At::Account(".claude.json"),
+            At::None,
         ],
     },
     Agent {
@@ -129,6 +131,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".codex"),
             At::Home(".codex/archived_sessions"),
             At::Home(".codex/config.toml"),
+            At::None,
         ],
         profile: [
             At::Account("hooks.json"),
@@ -141,6 +144,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::Account("archived_sessions"),
             At::Account("config.toml"),
+            At::None,
         ],
     },
     Agent {
@@ -160,6 +164,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".pi/agent"),
             At::None,
             At::Home(".pi/agent/mcp.json"),
+            At::None,
         ],
         profile: [
             At::None,
@@ -172,6 +177,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::None,
             At::Account("mcp.json"),
+            At::None,
         ],
     },
     Agent {
@@ -191,6 +197,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".omp/agent"),
             At::None,
             At::Home(".omp/agent/mcp.json"),
+            At::None,
         ],
         profile: [
             At::None,
@@ -203,6 +210,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".omp/profiles/work/agent"),
             At::None,
             At::Home(".omp/profiles/work/agent/mcp.json"),
+            At::None,
         ],
     },
     Agent {
@@ -222,6 +230,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".grok"),
             At::None,
             At::Home(".grok/config.toml"),
+            At::None,
         ],
         profile: [
             At::Account("hooks/hide.json"),
@@ -234,6 +243,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::None,
             At::Account("config.toml"),
+            At::None,
         ],
     },
     Agent {
@@ -253,9 +263,10 @@ const AGENTS: [Agent; 7] = [
             At::Home(".gemini/config"),
             At::None,
             At::Home(".gemini/config/mcp_config.json"),
+            At::None,
         ],
         // agy has no profile of its own account (D-14).
-        profile: [At::None; 10],
+        profile: [At::None; 11],
     },
     // Its folder is in the local application data on Windows
     // (`_platform_default_hermes_home`, 1.1.1).
@@ -276,6 +287,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".hermes"),
             At::None,
             At::None,
+            At::Home(".hermes/gateway.lock"),
         ],
         profile: [
             At::None,
@@ -288,6 +300,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::None,
             At::None,
+            At::Account("gateway.lock"),
         ],
     },
 ];
@@ -847,4 +860,78 @@ fn a_profile_resolves_only_against_its_own_agent_and_says_no_value() {
         ),
         Err(Refusal::AccountUnsupported { .. })
     ));
+}
+
+/// OpenCode's places, written as a row of `AGENTS` is and apart from it while
+/// Hide lists no OpenCode (`waits`): it keeps the same folders under the home
+/// on every system (2.6.7), and an account of its own is moved by its three XDG
+/// folders together.
+const OPENCODE: Agent = Agent {
+    kind: "opencode",
+    by: By::Folder,
+    vars: &[
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+    ],
+    forbid: &["OPENCODE_CONFIG_DIR", "OPENCODE_DB"],
+    windows: ".config/opencode",
+    default: [
+        At::None,
+        At::None,
+        At::Home(".config/opencode/plugins"),
+        At::Shared,
+        At::None,
+        At::Home(".local/share/opencode/opencode.db"),
+        At::None,
+        At::Home(".config/opencode"),
+        At::None,
+        At::None,
+        At::Home(".local/state/opencode/service.json"),
+    ],
+    profile: [
+        At::None,
+        At::None,
+        At::Account("config/opencode/plugins"),
+        At::Shared,
+        At::None,
+        At::Account("data/opencode/opencode.db"),
+        At::None,
+        At::Account("config/opencode"),
+        At::None,
+        At::None,
+        At::Account("state/opencode/service.json"),
+    ],
+};
+
+#[test]
+fn opencode_keeps_its_places_where_they_are_written_here() {
+    let agent = &OPENCODE;
+    let row = hide_agent_adapter::AgentId::OpenCode.adapter();
+    for os in [Os::Unix, Os::Windows] {
+        let own = Profile::builtin_default(agent.kind);
+        let account = row.resolve(&own, &node().on(os)).unwrap();
+        assert!(account.env.is_empty(), "{os:?}");
+        for (path, at) in AccountPath::ALL.into_iter().zip(agent.default) {
+            let expected = default_place(agent, os, at);
+            assert_eq!(account.place(path), &expected, "{path:?} on {os:?}");
+        }
+    }
+    let (account_ref, folder) = own_account(agent).unwrap();
+    let work = profile(agent.kind, Some(account_ref), &[]);
+    let account = row.resolve(&work, &node()).unwrap();
+    let vars = agent.vars.iter().map(|(var, below)| {
+        let value = under(&folder, below).to_string_lossy().into_owned();
+        ((*var).to_owned(), value)
+    });
+    assert_eq!(account.env, vars.collect::<Vec<_>>());
+    for (path, at) in AccountPath::ALL.into_iter().zip(agent.profile) {
+        assert_eq!(account.place(path), &place(at, &folder), "{path:?}");
+    }
+    for key in agent.vars.iter().map(|(var, _)| var).chain(agent.forbid) {
+        let set = profile(agent.kind, None, &[(key, "x")]);
+        let key = (*key).to_owned();
+        let refused = row.resolve(&set, &node()).unwrap_err();
+        assert_eq!(refused, Refusal::VariableReserved { key });
+    }
 }

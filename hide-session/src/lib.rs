@@ -51,9 +51,11 @@ pub mod label_transcript;
 pub mod links;
 mod named_prs;
 mod native_file;
+pub mod opencode;
 pub mod pasted;
 mod pi;
 mod refusal;
+mod rows;
 pub mod session_account;
 pub mod session_activity;
 pub mod session_carry;
@@ -576,6 +578,10 @@ pub struct ParsedSession {
     /// The turn records of an agent that reports them, each with its record's
     /// offset, in record order (`turns`); empty for every other agent.
     pub turn_marks: Vec<(u64, turns::TurnMark)>,
+    /// What the record the agent is still writing says of the turn, for a
+    /// format that keeps a question's call in it while the question waits; the
+    /// same offset is read again once the record is whole.
+    pub open_mark: Option<(u64, turns::TurnMark)>,
     /// What each record says about tool calls and their results, with the
     /// record's offset and time (`tools`); empty for a format not read for
     /// them.
@@ -862,6 +868,9 @@ enum LineResult {
     /// model with it: the message, and that context as the provider injected
     /// it.
     Given(ConversationEvent, ConversationEvent),
+    /// A reply whose record also holds what its tools printed: its words, when
+    /// it has any, and the addresses printed.
+    Step(Option<ConversationEvent>, GithubSightings),
     /// A session-level record rather than a turn: the title the agent gave
     /// the conversation.
     Title(String),
@@ -1086,6 +1095,16 @@ pub(crate) fn parse_values<'a>(
     parsed
 }
 
+/// What the record at `offset` its agent is still writing says of the turn.
+pub(crate) fn open_mark(
+    agent: Agent,
+    offset: u64,
+    record: &Value,
+) -> Option<(u64, turns::TurnMark)> {
+    let mark = (Format::of(agent)?.turns.parser?)(record).ok()??;
+    Some((offset, mark))
+}
+
 /// How one format's records read.
 struct Format {
     extract: fn(&Value, &dyn Fn() -> CommandReply) -> LineResult,
@@ -1204,6 +1223,19 @@ impl Format {
                 // A row says its size before it is read.
                 over: Over::UNREADABLE,
             },
+            Agent::OpenCode => Format {
+                extract: |item, _| opencode::parse_line(item),
+                link: links::opencode_line,
+                turns: Turns {
+                    parser: Some(opencode::turn),
+                    wake: None,
+                    tools: Some(tools::opencode as tools::Parser),
+                    human_starts_turn: true,
+                    replies: false,
+                },
+                // A row says its size before it is read.
+                over: Over::UNREADABLE,
+            },
             Agent::Cursor => return None,
         })
     }
@@ -1297,12 +1329,22 @@ fn parse_value(
             parsed.tool_steps.push((line_offset, at, steps));
         }
     }
+    let mut printed = |mut sightings: GithubSightings, parsed: &mut ParsedSession| {
+        found.sightings(&mut sightings.prs);
+        found.issue_sightings(&sightings.issues);
+        parsed.pr_sightings.extend(sightings.prs);
+        parsed.issue_sightings.extend(sightings.issues);
+    };
     let (result, given) = match extract(value, &|| CommandReply::after(after, following)) {
         LineResult::Given(event, given) => (LineResult::Event(event), Some(given)),
+        LineResult::Step(event, sightings) => {
+            printed(sightings, parsed);
+            (event.map_or(LineResult::Ignore, LineResult::Event), None)
+        }
         result => (result, None),
     };
     match result {
-        LineResult::Ignore | LineResult::Given(..) => {}
+        LineResult::Ignore | LineResult::Given(..) | LineResult::Step(..) => {}
         LineResult::Held => {
             parsed.held_command = true;
             return true;
@@ -1339,12 +1381,7 @@ fn parse_value(
             parsed.custom_title = Some(custom_title);
         }
         LineResult::TitleSnapshot { .. } => {}
-        LineResult::Sightings(mut sightings) => {
-            found.sightings(&mut sightings.prs);
-            found.issue_sightings(&sightings.issues);
-            parsed.pr_sightings.extend(sightings.prs);
-            parsed.issue_sightings.extend(sightings.issues);
-        }
+        LineResult::Sightings(sightings) => printed(sightings, parsed),
     }
     false
 }

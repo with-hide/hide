@@ -5447,6 +5447,7 @@ pub(super) mod tests {
                     operator_only: None,
                     given: false,
                     quote: None,
+                    first: None,
                 })
                 .collect(),
             ask_put_away_at_unix_ms: None,

@@ -427,7 +427,7 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
     const dontSave = notice.dontSave;
     const storeAsk = notice.storeAsk;
     const retryFocus = notice.retryFocus;
-    const offers = notice.refreshable || dontSave || storeAsk || retryFocus;
+    const offers = notice.refreshable || dontSave || storeAsk || retryFocus || notice.memory;
     return (
       <Toast
         key={notice.id}
@@ -455,6 +455,16 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
               >
                 {t("agents.human.confirm")}
               </Button>
+            ) : null}
+            {notice.memory ? (
+              <>
+                <Button variant="text" size="inline" data-notice-memory="keep" onClick={() => actions.setMemoryForAll(true)}>
+                  {t("hideAi.memoryNoticeKeep")}
+                </Button>
+                <Button variant="text" size="inline" data-notice-memory="off" onClick={() => actions.setMemoryForAll(false)}>
+                  {t("hideAi.memoryNoticeOff")}
+                </Button>
+              </>
             ) : null}
             {retryFocus ? (
               <Button

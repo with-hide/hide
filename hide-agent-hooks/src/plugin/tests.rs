@@ -1,6 +1,6 @@
 //! Each script file's states, its bytes and its writes, and each plugin's as
-//! the set of its files (PRD pi-omp-extension B1, B12, B13), and the
-//! retirement of the plugin an earlier build wrote for OpenCode. Every test
+//! the set of its files (PRD pi-omp-extension B1, B12, B13), and the plugin
+//! builds before 1.3.0 wrote for OpenCode, retired or replaced. Every test
 //! builds its own `HOME`; the operator's real agent folders are never a
 //! target.
 
@@ -9,10 +9,11 @@ use std::path::PathBuf;
 
 use super::*;
 
-const PLUGINS: [&Plugin; 3] = [
+const PLUGINS: [&Plugin; 4] = [
     &crate::pi_extension::PI_PLUGIN,
     &crate::pi_extension::OMP_PLUGIN,
     &crate::hermes_plugin::PLUGIN,
+    &crate::opencode_plugin::PLUGIN,
 ];
 
 /// Settings an agent wrote, with the operator's own lines in them.
@@ -138,7 +139,7 @@ fn each_file_is_its_template_with_the_helper_and_a_marker_that_hashes_the_rest()
         assert!(!body.contains(HELPER_PLACEHOLDER), "{}", file.name(None));
         // A JSON string literal: quotes and the apostrophe survive as they do
         // in JavaScript and in Python.
-        if let Some((before, after)) = file.language.helper_line() {
+        if let Some((before, after)) = file.helper_line() {
             let line = format!(r#"{before}"/kit path/it's \"here\"/hide-agent-hooks"{after}"#);
             assert!(body.lines().any(|own| own == line), "{line}");
             assert_eq!(
@@ -155,8 +156,15 @@ fn each_file_is_its_template_with_the_helper_and_a_marker_that_hashes_the_rest()
 
 #[test]
 fn each_template_names_its_helper_and_its_constants_once() {
+    for plugin in PLUGINS {
+        assert!(
+            plugin.entry().helper_line().is_some(),
+            "{}: the file Settings names is the one that names the helper",
+            plugin.agent()
+        );
+    }
     for file in files() {
-        let named = usize::from(file.language.helper_line().is_some());
+        let named = usize::from(file.helper_line().is_some());
         assert_eq!(file.template.matches(HELPER_PLACEHOLDER).count(), named);
         assert_eq!(
             file.template
@@ -183,7 +191,9 @@ fn each_template_names_its_helper_and_its_constants_once() {
 
 #[test]
 fn a_helper_path_that_spells_a_placeholder_keeps_it_and_the_constants_still_go_in() {
-    for file in files().filter(|file| file.language == Language::JavaScript) {
+    let named =
+        |file: &&PluginFile| file.language == Language::JavaScript && file.helper_line().is_some();
+    for file in files().filter(named) {
         let helper = Path::new("/kit/__HIDE_AGENT__/__HIDE_VERSION__/hide-agent-hooks");
         let body = file.body(helper);
         assert_eq!(
@@ -592,6 +602,78 @@ fn opencode_as_an_earlier_build_left_it(folder: &Path) {
         r#"{"model":"mine"}"#,
     )
     .unwrap();
+}
+
+/// Today's plugin for OpenCode goes in where a build before 1.3.0 left its
+/// own, and one of the two is there after every pass: beside the old one it
+/// reads as one to be replaced, a pass and a Reinstall put it in that one's
+/// place, and a switch-off takes both.
+#[test]
+fn todays_opencode_plugin_takes_the_place_of_an_earlier_builds() {
+    let left = |fixture: &Fixture| {
+        let mut left = Vec::new();
+        let mut folders = vec![fixture.folder()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let name = path.strip_prefix(fixture.folder()).unwrap();
+                    left.push(name.to_str().unwrap().replace('\\', "/"));
+                }
+            }
+        }
+        left.sort();
+        left
+    };
+    let ours = ["hide/server.js", "hide/tui.js", "mine.js"];
+    let old_one = [
+        "hide-opencode/server.js",
+        "hide-opencode/tui.js",
+        "hide.js",
+        "mine.js",
+    ];
+    let edit = |fixture: &Fixture| {
+        let old = fixture.folder().join("hide-opencode/server.js");
+        let text = fs::read_to_string(&old).unwrap();
+        fs::write(old, format!("{text}// the operator's line\n")).unwrap();
+    };
+    for edited in [false, true] {
+        let fixture = Fixture::new(&crate::opencode_plugin::PLUGIN);
+        opencode_as_an_earlier_build_left_it(&fixture.folder());
+        if edited {
+            edit(&fixture);
+            assert_eq!(fixture.observe(), PluginObserved::Edited);
+        } else {
+            match fixture.observe() {
+                PluginObserved::Stale(reason) => {
+                    assert!(reason.contains("an earlier Hide wrote"), "{reason}");
+                }
+                observed => panic!("{observed:?}"),
+            }
+        }
+        assert_eq!(fixture.install(), Ok(true));
+        assert_eq!(fixture.observe(), PluginObserved::Current);
+        assert_eq!(left(&fixture), ours, "edited: {edited}");
+        assert_eq!(fixture.install(), Ok(false));
+    }
+    // A switch-off before any pass takes the old one out, but not an edit.
+    let fixture = Fixture::new(&crate::opencode_plugin::PLUGIN);
+    opencode_as_an_earlier_build_left_it(&fixture.folder());
+    edit(&fixture);
+    assert_eq!(fixture.remove(), Ok(false));
+    assert_eq!(left(&fixture), old_one);
+    let fixture = Fixture::new(&crate::opencode_plugin::PLUGIN);
+    opencode_as_an_earlier_build_left_it(&fixture.folder());
+    assert_eq!(fixture.remove(), Ok(true));
+    assert_eq!(left(&fixture), ["mine.js"]);
+    // A file of that name Hide did not write is nobody's plugin of Hide's.
+    let fixture = Fixture::new(&crate::opencode_plugin::PLUGIN);
+    fs::create_dir_all(fixture.folder()).unwrap();
+    fs::write(fixture.folder().join("hide.js"), "export default {};\n").unwrap();
+    assert_eq!(fixture.install(), Ok(true));
+    assert_eq!(left(&fixture), ["hide.js", "hide/server.js", "hide/tui.js"]);
 }
 
 /// The retirement takes out exactly Hide's three unedited files and the

@@ -97,7 +97,7 @@ pub fn read(
     // The parts of a graph's store move apart, so where it was found answers
     // for nothing.
     let findable = match crate::store::of(request.agent).records {
-        Records::Lines | Records::Rows => true,
+        Records::Lines | Records::Rows(_) => true,
         Records::Graph => false,
     };
     let plain = findable && !request.exact_route && request.expected_id.is_none();
@@ -318,7 +318,8 @@ mod tests {
             | Agent::Omp
             | Agent::Cursor
             | Agent::Antigravity
-            | Agent::Hermes => {
+            | Agent::Hermes
+            | Agent::OpenCode => {
                 unreachable!("legacy metadata fixtures")
             }
         };
@@ -332,7 +333,8 @@ mod tests {
             | Agent::Omp
             | Agent::Cursor
             | Agent::Antigravity
-            | Agent::Hermes => {
+            | Agent::Hermes
+            | Agent::OpenCode => {
                 unreachable!("legacy metadata fixtures")
             }
         };

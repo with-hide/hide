@@ -70,11 +70,10 @@ pub struct Builtin {
     pub text: &'static str,
 }
 
-/// The process an agent's conversations share and how its programs are known
+/// How the programs of an agent whose conversations share one process are known
 /// (`[shared]`; `file::SharedFile` says what each field means).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Shared {
-    pub process: &'static str,
     pub module: Option<&'static str>,
 }
 
@@ -314,7 +313,9 @@ pub struct Catalog {
     pub set_aside_total: usize,
 }
 
-/// The built-in definitions, read and checked once. A built-in file that
+/// The built-in definitions of the agents Hide knows, read and checked once:
+/// every built-in file but one whose agent waits to be offered
+/// (`crate::waits`). A built-in file that
 /// fails a check is a bug this crate's tests catch, never an operator's
 /// problem, so it stops the process with the reason.
 pub fn builtins() -> &'static [Definition] {
@@ -325,6 +326,7 @@ static BUILTINS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     let mut claims = Claims::default();
     builtin::ALL
         .iter()
+        .filter(|builtin| !crate::waits(builtin.id))
         .map(|builtin| {
             let name = format!("{}.toml", builtin.id);
             read_file(&name, builtin.text, Origin::Builtin)
