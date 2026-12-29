@@ -527,6 +527,14 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
             ..RowLine::new("", LineMode::Request, chip_tone)
         });
     }
+    if agent
+        .limit_stop
+        .as_ref()
+        .is_some_and(|stop| stop.moving.is_some())
+    {
+        // No sentence: the shell says where its conversation moves to.
+        line = Some(RowLine::new("", LineMode::Waiting, subtle));
+    }
     if line.is_none() && waiting {
         // No sentence: the shell words the proven cause (B10).
         line = Some(RowLine::new("", LineMode::Waiting, subtle));
@@ -732,6 +740,12 @@ pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
 /// reset ends, or another account that takes the conversation over.
 pub(crate) fn stopped_at_limit(agent: &SidebarAgentSnapshot) -> bool {
     agent.at_limit && !has_work_in_progress(agent)
+}
+
+/// [`stopped_at_limit`], also for an agent already drawn as at work because it
+/// moves to another account by itself: nothing it started still runs.
+pub(crate) fn limit_holds(agent: &SidebarAgentSnapshot) -> bool {
+    agent.at_limit && !agent.children_moving && !super::axes::subagents_running(agent)
 }
 
 /// Whether the row waits on someone: a question or approval of its own, a

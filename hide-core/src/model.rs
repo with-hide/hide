@@ -3370,6 +3370,50 @@ pub struct LimitStopSnapshot {
     /// The last move from here that did not happen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<AgentSwitchFailedSnapshot>,
+    /// Its conversation moves to another account now: the operator's pick, or
+    /// the next one by itself (`auto_switch.rs`). The row reads as at work
+    /// meanwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moving: Option<AccountMoveSnapshot>,
+    /// Every account it may go on in by itself was at its limit too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spent: bool,
+}
+
+/// Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,
+/// on every machine, and the profiles the operator kept out of it. Off for
+/// every agent at first.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutoSwitchSettings"))]
+pub struct AutoSwitchSettings {
+    #[serde(default)]
+    pub agents: BTreeSet<String>,
+    /// `<adapter id>/<profile id>` each: a profile's id is one machine's
+    /// alone, and the built-in default's is every machine's.
+    #[serde(default)]
+    pub skipped: BTreeSet<String>,
+}
+
+impl AutoSwitchSettings {
+    pub(crate) fn key(agent: &str, profile: &str) -> String {
+        format!("{agent}/{profile}")
+    }
+
+    pub(crate) fn skips(&self, agent: &str, profile: &str) -> bool {
+        self.skipped.contains(&Self::key(agent, profile))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.agents.is_empty() && self.skipped.is_empty()
+    }
+}
+
+/// Where a conversation moves to.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentAccountMove"))]
+pub struct AccountMoveSnapshot {
+    /// The profile's name; `None` for the agent's built-in default.
+    pub to: Option<String>,
 }
 
 /// A move to another account that did not happen: where it was to go, and why
@@ -6802,6 +6846,9 @@ pub struct UiStateSnapshot {
     /// hours, or `None` for Off.
     #[serde(default = "default_sleep_after_hours")]
     pub agent_sleep_after_hours: Option<u32>,
+    /// Which agents go on in another account by themselves at a usage limit.
+    #[serde(default)]
+    pub auto_switch: AutoSwitchSettings,
     /// Each local project's chosen issue source, `github` or `local`, by the
     /// project's path; a project without an entry reads its default source
     /// (`tasks::source_kind`). Set in Settings › Issues.
@@ -7850,6 +7897,7 @@ impl Default for UiStateSnapshot {
             device_switch_opens: BTreeSet::new(),
             request_verbs: BTreeMap::new(),
             agent_sleep_after_hours: default_sleep_after_hours(),
+            auto_switch: AutoSwitchSettings::default(),
             project_issue_sources: BTreeMap::new(),
             issue_settings: IssueSettingsSnapshot::default(),
             conductor_settings: crate::missions::ConductorSettings::default(),

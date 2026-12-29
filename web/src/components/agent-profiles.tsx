@@ -19,6 +19,7 @@ import { Button } from "./ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { RowOverlayButton } from "./ui/row-button";
+import { Switch } from "./ui/switch";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./ui/select";
 import { Hint } from "./ui/tooltip";
 
@@ -47,6 +48,9 @@ export type ProfileView = {
   /** The program started the agent in another registered folder (B25). */
   wrapperFolder: boolean;
 };
+
+/** `자동 계정 전환` of an agent with accounts to go on in: whether it is on, and the profiles the operator kept out of it. */
+export type AutoSwitchView = { on: boolean; skipped: (id: string) => boolean };
 
 export type AgentProfilesView = { agent: string; label: string; way: ProfileAccountWay; program: string; profiles: readonly ProfileView[] };
 
@@ -116,7 +120,7 @@ function DefaultBadge() {
  * state's own button stays its own, so the press goes to a RowOverlayButton
  * behind the content.
  */
-export function ProfileRow({ profile, agentLabel, readOnly = false, onOpen, onAction }: { profile: ProfileView; agentLabel: string; readOnly?: boolean; onOpen?: () => void; onAction?: (action: "reinstall" | "retry" | "open") => void }) {
+export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = false, onOpen, onAction }: { profile: ProfileView; agentLabel: string; readOnly?: boolean; /** The agent switches accounts by itself, and not to this one. */ skipped?: boolean; onOpen?: () => void; onAction?: (action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const name = profileName(profile, t);
   return (
@@ -126,6 +130,7 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, onOpen, onAc
         <span className="flex min-w-0 flex-1 basis-(--size-settings-control-w) flex-wrap items-center gap-x-sm gap-y-xxs">
           <span className="min-w-0 max-w-full truncate text-subhead text-foreground">{name}</span>
           {profile.isDefault ? <DefaultBadge /> : null}
+          {skipped ? <Badge variant="outline" data-profile-skipped={profile.id}>{t("agents.autoSwitch.skipped")}</Badge> : null}
         </span>
         <span className="ml-auto flex min-w-0 items-center gap-sm">
           <ProfileStateCell profile={profile} readOnly={readOnly} onAction={onAction} />
@@ -161,7 +166,7 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
  * while the agent's default account reads signed out: that command signs the
  * default account in, so a named profile keeps its Open to sign in.
  */
-export function InlineProfiles({ view, machine = "live", signIn, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
+export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onAutoSwitch, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; /** Given for an agent whose conversation Hide can carry to another account. */ autoSwitch?: AutoSwitchView; onAutoSwitch?: (on: boolean) => void; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const readOnly = machine !== "live";
   const own = view.profiles.filter((profile) => !profile.builtIn);
@@ -169,7 +174,7 @@ export function InlineProfiles({ view, machine = "live", signIn, onAdd, onOpen, 
   return (
     <div className={cn("flex flex-col gap-xxs pb-sm pl-[calc(var(--spacing-md)+var(--size-icon-lg))] pr-sm", readOnly && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
       {own.length > 0 ? view.profiles.map((profile) => (
-        <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
+        <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} skipped={autoSwitch?.on && autoSwitch.skipped(profile.id)} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
       )) : null}
       {signIn && !readOnly ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-sm py-xs" data-profile-sign-in={view.agent}>
@@ -178,7 +183,22 @@ export function InlineProfiles({ view, machine = "live", signIn, onAdd, onOpen, 
         </div>
       ) : null}
       {readOnly ? null : <AddProfileButton onAdd={onAdd} />}
+      {autoSwitch && own.length > 0 && !readOnly ? <AutoSwitchRow note={t("agents.autoSwitch.note")} on={autoSwitch.on} onChange={onAutoSwitch} data-auto-switch={view.agent} /> : null}
     </div>
+  );
+}
+
+/** `자동 계정 전환` with its switch at the end, for the agent under its accounts and for one account in its dialog. */
+function AutoSwitchRow({ note, on, onChange, ...data }: { note: string; on: boolean; onChange?: (on: boolean) => void } & { [data: `data-${string}`]: string }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <label className="flex min-w-0 items-center justify-between gap-md px-sm py-xs" {...data}>
+      <span className="flex min-w-0 flex-col">
+        <span className="text-subhead text-foreground">{t("agents.autoSwitch.title")}</span>
+        <span className="break-keep text-caption text-muted-foreground">{note}</span>
+      </span>
+      <Switch checked={on} onCheckedChange={onChange} />
+    </label>
   );
 }
 
@@ -303,6 +323,9 @@ export type ProfileDialogHandlers = {
   envLoading?: boolean;
   /** A refusal that names no field. */
   error?: string | null;
+  /** Whether the agent, which switches accounts by itself, goes on in this one too; absent while it does not. */
+  switchedTo?: boolean;
+  onSwitchedTo?: (on: boolean) => void;
 };
 
 /** Adding or editing a profile in a dialog over the Agents list. */
@@ -317,6 +340,7 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
         </DialogHeader>
         <DialogBody>
           <ProfileForm view={view} mode={mode} draft={draft} refusals={refusals} builtIn={profile?.builtIn} idPrefix={`profile-${mode}`} onDraft={on.onDraft} onCommit={on.onCommit} onChooseFolder={on.onChooseFolder} canChoose={on.canChoose} envLoading={on.envLoading} />
+          {mode === "edit" && on.switchedTo !== undefined ? <div className="pt-md"><AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={on.switchedTo} onChange={on.onSwitchedTo} data-profile-switched-to={profile?.id ?? ""} /></div> : null}
           {on.error ? <div className="pt-md"><Note tone="error" data-profile-error="true">{on.error}</Note></div> : null}
         </DialogBody>
         <DialogFooter className={mode === "edit" ? "justify-between" : undefined}>

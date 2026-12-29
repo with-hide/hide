@@ -25,7 +25,7 @@ import {
 } from "../agentProfiles";
 import { InlineProfiles, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, type ProfileDraft, type ProfileUse, type ProfileView } from "../components/agent-profiles";
 import { Note } from "../components/settings-rows";
-import { agentSignIn } from "../agentAdapters";
+import { agentAdapter, agentSignIn } from "../agentAdapters";
 import { signedOutOnCore } from "../hideAi";
 import { coreMachineAway, isCoreMachine } from "../screenMachine";
 import { SignInCommand } from "./SignInCommand";
@@ -190,6 +190,11 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device.id, provider: start.provider, launch: null, profile: id, requestId: startRequestId() });
   };
 
+  const settings = useShellStore((s) => s.rest?.ui_state?.auto_switch);
+  const autoSwitch = (agent: string) => (agentAdapter(agent)?.can_carry
+    ? { on: settings?.agents?.includes(agent) ?? false, skipped: (id: string) => settings?.skipped?.includes(`${agent}/${id}`) ?? false }
+    : undefined);
+
   const inline = (agent: KitAgent) => {
     if (!machine || machine === "unsupported") return null;
     const shown = view(agent.id);
@@ -199,6 +204,8 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         view={shown}
         machine={machine}
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
+        autoSwitch={autoSwitch(agent.id)}
+        onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
         onAdd={() => {
           if (!waiting) setSent(null);
           setOpen({ kind: "add", agent: agent.id, draft: profileDraft(null) });
@@ -268,6 +275,8 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
           onDraft={(draft) => setOpen((now) => (now && now.kind !== "delete" ? { ...now, draft } : now))}
           onCommit={(draft) => editing && commit(editing.id, editing.saved, draft)}
           onSubmit={() => send(addChange(open.agent, shown.way, open.draft))}
+          switchedTo={editing && autoSwitch(open.agent)?.on ? !autoSwitch(open.agent)?.skipped(editing.id) : undefined}
+          onSwitchedTo={(on) => editing && actions.skipAutoSwitch(open.agent, editing.id, !on)}
           onMakeDefault={() => send({ op: "default", kind: open.agent, id: open.kind === "edit" ? open.id : "" })}
           onDelete={() => {
             if (open.kind !== "edit") return;

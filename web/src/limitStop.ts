@@ -42,5 +42,6 @@ export function limitWords(t: T, language: InterfaceLanguage, agent: AgentRow, o
       default: return t("agents.continue.failed.other", { name });
     }
   }
+  if (agent.limit_stop?.spent) return t("agents.continue.spent");
   return opensAt === null ? t("agents.screen.usage_limit") : t("agents.continue.until", { time: resetTime(language, opensAt, new Date(now)) });
 }

@@ -2775,6 +2775,77 @@ fn a_switch_whose_agent_was_not_ended_says_why_and_an_unread_end_goes_on() {
     );
 }
 
+/// `자동 계정 전환`: with it on, an agent its usage limit stopped goes on in the
+/// next account by itself, its row reading as at work from the first look, so
+/// nobody hears of a stop. The next account refusing it too is passed over in
+/// turn, each once: with none left it stands at its limit, and says that every
+/// account is.
+#[test]
+fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
+    use hide_agent_adapter::definition::Asks;
+    let mut shown = session("w-order:t1", Some("blocked"));
+    let worker = shown
+        .agents
+        .iter_mut()
+        .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
+        .unwrap();
+    worker.screen_asks = Some(Asks::UsageLimit);
+    let (mut runtime, _views) = views(live(shown.clone()));
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    show(&mut runtime, shown.clone());
+    let set = |runtime: &mut Runtime, change: serde_json::Value| {
+        assert!(runtime.set_auto_switch(serde_json::from_value(change).unwrap()));
+    };
+    let row = |runtime: &Runtime| {
+        let row = runtime.agent_row(WORKER).unwrap();
+        let stop = row.limit_stop.clone();
+        let to = stop.as_ref().and_then(|stop| stop.moving.clone());
+        (
+            row.demand.clone(),
+            to.and_then(|to| to.to),
+            stop.is_some_and(|stop| stop.spent),
+        )
+    };
+    let stopped = ("error".to_owned(), None, false);
+    let moving = ("none".to_owned(), Some("spare".to_owned()), false);
+    assert_eq!(row(&runtime), stopped, "off at first");
+    assert!(!runtime.drive_auto_switches());
+
+    let skip = |skipped: bool| serde_json::json!({"op": "skip", "agent": "claude-code", "profile": "p-spare", "skipped": skipped});
+    set(&mut runtime, skip(true));
+    let on = serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true});
+    set(&mut runtime, on);
+    assert_eq!(row(&runtime), stopped, "the one other account is kept out");
+    assert!(!runtime.drive_auto_switches());
+
+    set(&mut runtime, skip(false));
+    assert_eq!(row(&runtime), moving, "at work before the move begins");
+    assert_eq!(phase(&runtime, WORKER), None);
+    assert!(runtime.drive_auto_switches());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    assert_eq!(row(&runtime), moving);
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
+    assert_eq!(row(&runtime), moving);
+    let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+    assert!(
+        !sleeps.continued_to(true, "claude", "p-spare"),
+        "the operator did not pick it"
+    );
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    runtime.end_agent_switch(WORKER, Ok(()));
+    assert!(runtime.input_queue_panes().contains(WORKER));
+
+    // The next account refuses it too.
+    show(&mut runtime, shown);
+    assert_eq!(row(&runtime), ("error".to_owned(), None, true));
+    assert!(!runtime.drive_auto_switches(), "it goes round no more");
+}
+
 /// `이어하기` on an agent its account's usage limit stopped: the row offers the
 /// other account, a move that did not happen says where to and why on the row
 /// at once, with no word from the engine, and leaves the agent where it was,

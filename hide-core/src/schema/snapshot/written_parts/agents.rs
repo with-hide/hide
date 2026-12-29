@@ -545,6 +545,10 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
                 to: Some(text("to")),
                 code: text("code"),
             }),
+            moving: Some(crate::model::AccountMoveSnapshot {
+                to: Some(text("to")),
+            }),
+            spent: true,
         }),
         sleep: Some(agent_sleep_snapshot()),
         row_facts: Default::default(),

@@ -263,6 +263,12 @@ struct StoredUiState {
     /// as a choice, so a key of its own is what lets a 24 chosen since stay.
     #[serde(default, skip_serializing)]
     agent_sleep_after_hours: Option<u32>,
+    /// Absent while no agent switches accounts by itself.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::AutoSwitchSettings::is_empty"
+    )]
+    auto_switch: crate::model::AutoSwitchSettings,
     /// Absent in a store written before issue sources could be chosen, which
     /// loads every project at its default source.
     #[serde(default)]
@@ -963,6 +969,7 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
                     stored.issue_settings.default_agent.as_deref(),
                 )
             }),
+            auto_switch: stored.auto_switch,
             issue_settings: stored.issue_settings.settings,
             conductor_settings,
             agent_permissions,
@@ -1172,6 +1179,7 @@ pub fn save(
         )),
         agent_sleep_after_hours: None,
         project_issue_sources: state.project_issue_sources.clone(),
+        auto_switch: state.auto_switch.clone(),
         issue_settings: StoredIssueSettings {
             settings: state.issue_settings.clone(),
             default_agent: None,

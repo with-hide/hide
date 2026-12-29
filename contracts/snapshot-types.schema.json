@@ -154,6 +154,22 @@
       ],
       "description": "How an added agent's test went: the same answer `hide agent catalog`\ngives in its row's `acp`."
     },
+    "AgentAccountMove": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The profile's name; `None` for the agent's built-in default."
+        }
+      },
+      "description": "Where a conversation moves to.",
+      "required": [
+        "to"
+      ]
+    },
     "AgentActionRefusal": {
       "oneOf": [
         {
@@ -678,6 +694,18 @@
               "$ref": "#/$defs/AgentSwitchFailed"
             }
           ]
+        },
+        "moving": {
+          "description": "Its conversation moves to another account now: the operator's pick, or\nthe next one by itself (`auto_switch.rs`). The row reads as at work\nmeanwhile.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentAccountMove"
+            }
+          ]
+        },
+        "spent": {
+          "type": "boolean",
+          "description": "Every account it may go on in by itself was at its limit too."
         }
       },
       "description": "What `이어하기` on an agent its usage limit stopped has to know.",
@@ -3795,6 +3823,27 @@
         "retryable"
       ],
       "description": "A core-owned asynchronous mutation. The shell renders this record in the\nexisting request-scoped affordance for the subject and never infers a\nserver confirmation from the transport response alone."
+    },
+    "AutoSwitchSettings": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "skipped": {
+          "description": "`<adapter id>/<profile id>` each: a profile's id is one machine's\nalone, and the built-in default's is every machine's.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,\non every machine, and the profiles the operator kept out of it. Off for\nevery agent at first."
     },
     "Automation": {
       "type": "object",
@@ -41450,6 +41499,14 @@
           "description": "How long an agent may go untouched before Hide ends its process and\nkeeps its conversation to resume: 1, 2, 4, 12 (the default) or 24\nhours, or `None` for Off.",
           "default": 12
         },
+        "auto_switch": {
+          "description": "Which agents go on in another account by themselves at a usage limit.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AutoSwitchSettings"
+            }
+          ]
+        },
         "project_issue_sources": {
           "type": "object",
           "additionalProperties": {
@@ -41598,6 +41655,7 @@
         "editor_text_scale",
         "conversation_pane_ids",
         "agent_sleep_after_hours",
+        "auto_switch",
         "project_issue_sources",
         "issue_settings",
         "conductor_settings",
