@@ -11952,6 +11952,36 @@
                     }
                 }
             ],
+            "command": "automation mark-read",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "automation_unknown",
+                "automation_repeats",
+                "automation_not_succeeded",
+                "automation_changed_unread"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "automation"
+            ],
+            "arguments": [
+                {
+                    "name": "automation",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
             "command": "automation edit",
             "needs_one_of": [
                 "--name",
@@ -14692,6 +14722,38 @@
             "answers": [],
             "arguments": [
                 {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread mark-read",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_thread_asks",
+                "desk_thread_working",
+                "desk_thread_room",
+                "thread_not_found",
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_threads_unreadable",
+                "desk_thread_unsaved"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
                     "name": "question",
                     "value": {
                         "type": "body"
@@ -15571,7 +15633,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:8208ef40bf01c30872506f5e18a0cc5723aee7dcec613e39078492a63a0b90bf",
+    "digest": "sha256:76c04203a50e4631d437469591b11805be90c1bc9ab214c8ddd91a23dece2e97",
     "envelopes": {
         "access": {
             "answer": "value",

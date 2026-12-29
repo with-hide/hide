@@ -903,6 +903,7 @@ fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
         | Command::Reply { .. }
         | Command::Open { .. }
         | Command::Stop { .. }
+        | Command::MarkRead { .. }
         | Command::Call { .. }
         | Command::Ask { .. }
         | Command::Answer { .. } => (true, THREAD_CHANGE_TIMEOUT),
@@ -2053,6 +2054,7 @@ mod tests {
                 intent: "k".into(),
             },
             hide_core::DeskThreadCommand::Stop { thread: 1 },
+            hide_core::DeskThreadCommand::MarkRead { thread: 1 },
             hide_core::DeskThreadCommand::Answer {
                 thread: 1,
                 item: 2,

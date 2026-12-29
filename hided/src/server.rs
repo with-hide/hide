@@ -2407,7 +2407,11 @@ impl ScopedRequest {
             // A talk with a Hide Bot bot, which every connection has; the
             // core holds a bot connection to its own bot (PRD
             // external-connections B6-B9).
-            Self::Thread(hide_core::DeskThreadCommand::Search { .. }) => Need::Work,
+            // What the operator has still to read is not a bot connection's.
+            Self::Thread(
+                hide_core::DeskThreadCommand::Search { .. }
+                | hide_core::DeskThreadCommand::MarkRead { .. },
+            ) => Need::Work,
             Self::Thread(..) => Need::Talk,
             // The agents, which agents and models a machine offers, the
             // operator's screen and the project's records (Views, files,

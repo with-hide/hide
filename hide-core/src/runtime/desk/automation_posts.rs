@@ -969,10 +969,21 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
         } if *stopped == id),
         "{stop:?}"
     );
+    // While it stands, its thread is no command's to mark read (#4407).
+    let thread = stop.thread.expect("the thread it wakes");
+    let marks_read = |runtime: &mut Runtime| {
+        let node = runtime.node.as_str().to_owned();
+        let marked = runtime.desk_thread_mark_read(&node, "w1:p1", thread);
+        marked.map(|_| ()).err()
+    };
+    let refused = Some("desk_thread_asks".to_owned());
+    assert_eq!(marks_read(&mut runtime), refused);
     for (status, left) in [("dismissed", 0), ("open", 1)] {
         let fold = json!({"ids": [stop.id], "status": status});
         assert!(event(&mut runtime, "desk_ask_fold", fold));
         assert_eq!(standing(&runtime).len(), left, "{status}");
+        let expected = refused.clone().filter(|_| left == 1);
+        assert_eq!(marks_read(&mut runtime), expected, "{status}");
     }
     // Turned on again, its count starts again: one more run that could not
     // check does not stop it.

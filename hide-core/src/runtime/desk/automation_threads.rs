@@ -496,9 +496,7 @@ impl Runtime {
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return;
         };
-        let through = line.last_reply_to_read.max(line.last_reply).unwrap_or(0);
-        if through > line.run_read {
-            line.run_read = through;
+        if line.clear_unread() {
             self.desk.threads.changed(thread);
         }
     }

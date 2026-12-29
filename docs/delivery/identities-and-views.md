@@ -79,6 +79,10 @@ The one exception is a talk between bots: a turn with no operator message may an
 Use `--kind report` for a note or when the operator wants the answer left there.
 `hide thread stop <n>` uses the same stop as the box, or cancels a post still waiting for its first seat.
 Stopping the current turn leaves separate sessions running.
+`hide thread mark-read <n>` takes a work thread out of the operator's Unread and leaves the thread as it is (with-hide/hide#4407).
+It clears the line and claims no reading: the operator's own read (`seen`) stays where it was, so a question Hide AI reads in the reply later still stands in Needs You and To check, and `안 읽음으로 표시` brings the line back.
+It is refused `desk_thread_asks` while anything of the thread stands in To check (a question card, an approval, a mission's decision, a question Hide AI read, a stop), `desk_thread_working` while its agent answers, and `desk_thread_room` for a bot's own conversation, where the results its threads no longer show are told.
+The operator's shell and an agent in a pane may clear any work thread of this computer, a bot's seat its own bot's from its main conversation, as it stops them, and a bot connection none; the diagnostic log keeps the thread, the reply it cleared through and the caller (`desk.thread_marked_read`).
 Opening and stopping require a live conversation on the owning machine.
 Neither selects the thread or opens a View.
 The [return trip](../status-model/ownership.md#work-a-hide-bot-thread-keeps) uses the same seat and turn dispatcher.

@@ -3089,6 +3089,7 @@ impl Runtime {
             Call::RunOpen { id, run } => self.open_run(&id, run, now),
             Call::Seen { id } => self.see_automation(&id),
             Call::LookSeen { id, run } => self.see_look(&id, run),
+            Call::MarkRead { id } => self.mark_automation_read(&id, caller),
             Call::RunViewing {
                 id,
                 run,
@@ -4434,7 +4435,6 @@ impl Runtime {
         Ok(json!({"id": id, "run": number}))
     }
 
-    /// The operator looked at the automation (B11).
     /// A once automation's line for `run` goes from Needs You, as it does
     /// when the automation screen shows the run; a newer run's line stays.
     fn see_look(&mut self, id: &str, run: u64) -> Result<Value, &'static str> {
@@ -4450,6 +4450,41 @@ impl Runtime {
         Ok(json!({"id": automation.id, "look_run": automation.look_run}))
     }
 
+    /// `hide automation mark-read` from `caller`: both looks a window makes,
+    /// the line's ([`Self::see_look`]) and the runs' ([`Self::see_automation`]).
+    /// Only for a run that succeeded: the line of one that failed, was
+    /// stopped or never ran is the operator's only word of it, so only they
+    /// take it away. A question of its agent has a line of its own, which
+    /// stays. A repeating automation has no line in Unread.
+    fn mark_automation_read(
+        &mut self,
+        id: &str,
+        caller: Option<&str>,
+    ) -> Result<Value, &'static str> {
+        let automation = self.automations.book.find(id).ok_or("automation_unknown")?;
+        if !automation.schedule.is_once() {
+            return Err("automation_repeats");
+        }
+        // The run the line tells of, else the last thing on its record.
+        let told = match automation.look_run {
+            Some(number) => automation.runs().find(|run| run.number == number),
+            None => automation.records.last().and_then(Entry::run),
+        };
+        if told.is_none_or(|run| run.state != RunState::Succeeded) {
+            return Err("automation_not_succeeded");
+        }
+        let (id, look) = (automation.id.clone(), automation.look_run);
+        if let Some(run) = look {
+            self.see_look(&id, run)?;
+            crate::diagnostic!(json!({
+                "component": "automations", "kind": "automation.marked_read",
+                "automation": id, "run": run, "caller": caller,
+            }));
+        }
+        self.see_automation(&id)
+    }
+
+    /// The operator looked at the automation (B11).
     fn see_automation(&mut self, id: &str) -> Result<Value, &'static str> {
         let index = self
             .automations

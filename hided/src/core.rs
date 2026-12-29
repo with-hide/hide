@@ -2774,6 +2774,9 @@ fn serve(
                     hide_core::DeskThreadCommand::Ask { .. } => core
                         .desk_thread_ask(&device, &caller, &command)
                         .map(hide_core::DeskThreadAnswer::ready),
+                    hide_core::DeskThreadCommand::MarkRead { thread } => core
+                        .desk_thread_mark_read(&device, &caller, thread)
+                        .map(hide_core::DeskThreadAnswer::ready),
                     hide_core::DeskThreadCommand::Answer { thread, item, said } => core
                         .desk_thread_answer(&device, &caller, (thread, item, said))
                         .map(hide_core::DeskThreadAnswer::ready),

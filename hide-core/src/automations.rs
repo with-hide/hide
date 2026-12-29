@@ -789,7 +789,7 @@ impl Entry {
         }
     }
 
-    fn run(&self) -> Option<&Run> {
+    pub(crate) fn run(&self) -> Option<&Run> {
         match self {
             Self::Run(run) => Some(run),
             _ => None,
@@ -2031,6 +2031,12 @@ pub enum Call {
     LookSeen {
         id: String,
         run: u64,
+    },
+    /// `hide automation mark-read` (with-hide/hide#4407): a once automation's
+    /// run that succeeded leaves Unread as when a window looked at it, and
+    /// the automation and its records stay.
+    MarkRead {
+        id: String,
     },
     List,
     Show {

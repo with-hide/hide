@@ -4745,6 +4745,11 @@ pub enum DeskThreadCommand {
     Stop {
         thread: u64,
     },
+    /// Thread `thread` is no line of 읽을 것 any more, with no word that the
+    /// operator read it (`Core::desk_thread_mark_read`).
+    MarkRead {
+        thread: u64,
+    },
     /// A bot calls another bot by its id with a message (PRD
     /// bot-to-bot-talk 3, 4): from its room conversation, a new thread
     /// that bot leads, or with `thread` one that room opened; from a
@@ -4831,7 +4836,9 @@ impl DeskThreadCommand {
                     && !intent.starts_with('-')
                     && crate::delivery::valid_key(intent)
             }
-            Self::Stop { thread } | Self::Answer { thread, .. } => *thread > 0,
+            Self::Stop { thread } | Self::MarkRead { thread } | Self::Answer { thread, .. } => {
+                *thread > 0
+            }
             Self::Call {
                 device,
                 bot,
