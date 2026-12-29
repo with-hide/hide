@@ -175,6 +175,11 @@ pub struct LaunchFile {
     /// word after it, or the rest of the same word after an option that ends
     /// with `=`, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
+    /// The first character that has the CLI read a prompt as something else,
+    /// a file's name, even where `prompt` hands it over: a prompt that begins
+    /// with it gets a space before it. Left out for a CLI that has none.
+    #[serde(default)]
+    pub prompt_spaced: Option<char>,
     /// The words that open a conversation as a new one; for a CLI that has
     /// none, the words of the file's resume, or no word where one of
     /// `fork_typed` takes the conversation.
@@ -1002,6 +1007,7 @@ pub enum Hooks {
     Omp,
     Agy,
     Hermes,
+    Gjc,
     OpenCode,
     /// No hook, no session reader: the state is read from the screen.
     None,

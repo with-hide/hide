@@ -3,7 +3,7 @@
 //! which of Hide's hook dialects reads it, and the rules its state is read
 //! from on the screen.
 //!
-//! The built-in files are `agents/*.toml` in this crate: the seven agents
+//! The built-in files are `agents/*.toml` in this crate: the eight agents
 //! with Hide's own features, whose identity `AgentAdapter` reads from the
 //! constants `build.rs` generates out of these files, and sixteen agents
 //! with screen rules taken from Herdr's manifests, which have the definition

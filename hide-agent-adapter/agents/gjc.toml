@@ -1,0 +1,144 @@
+schema = 1
+id = "gjc"
+name = "Gajae-Code"
+executables = ["gjc"]
+packages = ["gajae-code"]
+home = "~/.gjc/agent"
+hooks = "gjc"
+# The levels its `--thinking` takes and its records name, in its own order;
+# `persistent` is one of gjc's own, past `max` (0.24.1's `--help`, 2026-12-29).
+efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"]
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md), measured on gjc 0.24.1 on macOS
+# on 2026-12-29.
+[launch]
+model = ["--model", "{}"]
+effort = ["--thinking", "{}"]
+# It asks before no tool call, and its `--help` has no option about it.
+full_access = false
+# After the word that ends the options. A prompt whose first character is `@`
+# is read as a file's name even there, and gjc ends when no such file is found;
+# with a space before it, it is the prompt.
+prompt = ["--"]
+prompt_spaced = "@"
+# Also while the source is open in another pane; `--resume` of such a session
+# asks whether to fork it instead.
+fork = ["--fork", "{session}"]
+# Its pane closes when it sleeps: a session is held by its process alone, so
+# the next `--resume` right after a hang-up opens it.
+quit = false
+sleeps_without_session = false
+resume_reports_session = true
+brief_after_session = false
+turn_takes_brief = false
+# Its session file records typed input as the person's message.
+prompt_hook_records = false
+one_paste = "every"
+
+[resume]
+session = ["--resume", "{session}"]
+
+# Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
+# accounts), read from gjc 0.24.1's `packages/utils/src/dirs.ts`.
+[account]
+by = "folder"
+
+[account.vars]
+GJC_CODING_AGENT_DIR = { default = "~/.gjc/agent", profile = "{account}" }
+
+[account.paths]
+hooks = false
+hook_trust = false
+plugins = "{GJC_CODING_AGENT_DIR}/extensions"
+skills = "{GJC_CODING_AGENT_DIR}/skills"
+# It asks about no folder.
+folder_trust = false
+sessions = "{GJC_CODING_AGENT_DIR}/sessions"
+login = "{GJC_CODING_AGENT_DIR}/agent.db"
+state = "{GJC_CODING_AGENT_DIR}"
+usage = false
+mcp = "{GJC_CODING_AGENT_DIR}/mcp.json"
+mcp_format = "claude"
+
+[account.forbid]
+# gjc takes Pi's and omp's names for the same folders when its own are unset.
+vars = ["PI_CODING_AGENT_DIR", "GJC_CONFIG_DIR", "PI_CONFIG_DIR"]
+
+# How a running session changes its thinking level (docs/ARCHITECTURE.md, A
+# session's model and effort). Its `/model <name>` also writes the account's
+# default model, so its model is changed in its own picker only.
+[switch]
+effort = "/effort {effort}"
+
+# Esc aborts the turn under way.
+[interrupt]
+keys = ["esc"]
+
+# gjc 0.24.1 answers `initialize`, `session/new` and a prompt over
+# `gjc --mode acp` (measured 2026-12-29 on macOS). It runs each session in a
+# process of its own (docs/agent-hooks/gjc.md, What gjc does otherwise).
+[acp]
+run = ["gjc", "--mode", "acp"]
+
+# What its session records say and how Hide reads them.
+[session]
+jsonl = true
+turns = true
+tool_failures = true
+native_proof = true
+proof_reference = "path"
+# gjc hands the extension `sessionManager.getSessionFile()`
+# (`hide-agent-hooks/src/pi_extension/extension.js`).
+reports_path = true
+# A subagent and a background command end in an `async-result` message.
+background_ends = true
+
+# The agent's own sign-in, run in a terminal.
+[sign_in]
+run = "gjc /login"
+# It keeps a sign-in for any of many providers in its database, which is not
+# measured, so the first run only says it is installed.
+checked = false
+
+# The questions gjc 0.24.1 asks before it takes a first prompt, each drawn in
+# its composer's place. What is typed there answers them, so a start waits for
+# the operator. Each is known by its own title and by the rule that closes it
+# as the screen's last text: a conversation that quotes one has gjc's composer
+# under it (tests/fixtures/screens/gjc/).
+[screen]
+version = "2026.12.29.1"
+min_engine_version = 2
+updated_at = "2026-12-29T00:00:00Z"
+
+[[screen.rules]]
+id = "first_run"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+all = [
+  { line_regex = ['^\s*(Choose your interface language|Frictionless onboarding|간편 온보딩|簡単オンボーディング|轻松入门|Incorporación sencilla|Configuration rapide|Reibungsloser Einstieg)'] },
+  { regex = ['\n\s*↑/↓ [^\n]*\n\s*─{4,}\s*\z'] },
+]
+
+# A session another process holds open: `--resume` of it asks whether to fork.
+[[screen.rules]]
+id = "session_held"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+all = [
+  { line_regex = ['^\s*This session is open in another'] },
+  { regex = ['\n\s*─{4,}\s*\z'] },
+]
+
+# A question of its `ask` tool.
+[[screen.rules]]
+id = "ask"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+regex = ['\n\s*↑/↓ select\s+enter\s+esc[^\n]*\n(\s*[^\n─]*\n){0,4}\s*─{4,}\s*\z']

@@ -635,7 +635,7 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
     };
     // Hermes spells it `-m`, which 0.23.4 takes too (its help, 2026-12-27).
     let model_option = |id| match id {
-        "claude-code" | "codex" | "grok" | "pi" | "omp" | "antigravity" => Some("--model"),
+        "claude-code" | "codex" | "grok" | "pi" | "omp" | "antigravity" | "gjc" => Some("--model"),
         "hermes" => Some("-m"),
         _ => None,
     };
@@ -694,7 +694,7 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
 
 /// Each started agent's full-access option, as its CLI's `--help` named it on
 /// 2026-11-01 (Claude Code 2.1.316, Codex 0.166.0, Grok 1.0.70, omp 18.7.0,
-/// agy 1.4.12); Pi 1.0.4 asks no permission question.
+/// agy 1.4.12); Pi 1.0.4 and gjc 0.24.1 ask no permission question.
 /// Claude Code also takes the setting that skips the warning it stops a
 /// bypass start at (seen on 2.1.316 in an empty HOME, 2026-11-01). The
 /// `agent CLIs` lane finds each option's name again in the pinned CLI's help.
@@ -733,6 +733,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
             FullAccess::Options(&[&["--dangerously-skip-permissions"]]),
         ),
         ("hermes", FullAccess::Options(&[&["--yolo"]])),
+        ("gjc", FullAccess::NotAsked),
     ];
     let started: Vec<_> = ADAPTERS
         .iter()

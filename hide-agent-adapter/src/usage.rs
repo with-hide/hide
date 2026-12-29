@@ -96,6 +96,7 @@ pub enum TokenSource {
     GrokUpdates,
     PiSession,
     OmpSession,
+    GjcSession,
     /// The per-call token counts of agy's `transcript_full.jsonl`.
     AntigravityTranscript,
     /// The calls Hermes Agent's plugin hook tells Hide, which keeps them in
@@ -113,6 +114,7 @@ impl TokenSource {
             Self::GrokUpdates => crate::SessionFormat::Grok,
             Self::PiSession => crate::SessionFormat::Pi,
             Self::OmpSession => crate::SessionFormat::Omp,
+            Self::GjcSession => crate::SessionFormat::Gjc,
             Self::AntigravityTranscript => crate::SessionFormat::Antigravity,
             Self::HermesHook => crate::SessionFormat::Hermes,
             Self::OpenCodeMessages => crate::SessionFormat::OpenCode,

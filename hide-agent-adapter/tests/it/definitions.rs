@@ -158,7 +158,7 @@ contains = ["ready"]
 "#;
 
 #[test]
-fn the_built_in_definitions_are_herdrs_twenty_two_and_omp() {
+fn the_built_in_definitions_are_herdrs_twenty_two_omp_and_gajae_code() {
     let mut ids: Vec<&str> = builtins()
         .iter()
         .map(|definition| definition.id.as_str())
@@ -177,6 +177,7 @@ fn the_built_in_definitions_are_herdrs_twenty_two_and_omp() {
             "devin",
             "droid",
             "gemini",
+            "gjc",
             "grok",
             "hermes",
             "kilo",
@@ -213,6 +214,7 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
         (AgentId::Omp, Hooks::Omp),
         (AgentId::Antigravity, Hooks::Agy),
         (AgentId::Hermes, Hooks::Hermes),
+        (AgentId::Gjc, Hooks::Gjc),
         (AgentId::Cursor, Hooks::None),
     ];
     assert_eq!(
@@ -1004,17 +1006,17 @@ fn a_started_copy_is_started_as_its_base_under_its_own_id() {
 #[test]
 fn a_copy_resolves_to_its_base_only_while_a_read_holds_it() {
     let read = Catalog::read(vec![text(
-        "gjc.toml",
-        "schema = 1\nid = \"gjc\"\nname = \"GJC\"\nbased_on = \"omp\"\naliases = [\"gj\"]\nexecutables = [\"gjc\"]\n",
+        "kin.toml",
+        "schema = 1\nid = \"kin\"\nname = \"Kin\"\nbased_on = \"omp\"\naliases = [\"ki\"]\nexecutables = [\"kin\"]\n",
     )]);
     assert!(read.rejected.is_empty(), "{:?}", read.rejected);
     let copies = Copies::of(&read.definitions);
-    for spelling in ["gjc", "GJ"] {
+    for spelling in ["kin", "KI"] {
         assert_eq!(copies.runtime(spelling), "omp");
-        assert_eq!(copies.name(spelling), Some("GJC"));
+        assert_eq!(copies.name(spelling), Some("Kin"));
     }
     assert_eq!(copies.runtime("codex"), "codex");
     assert_eq!(copies.name("omp"), None);
     let removed = Copies::of(&Catalog::read(Vec::new()).definitions);
-    assert_eq!(removed.runtime("gjc"), "gjc");
+    assert_eq!(removed.runtime("kin"), "kin");
 }

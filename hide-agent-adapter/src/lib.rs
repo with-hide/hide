@@ -43,6 +43,7 @@ pub enum AgentId {
     Omp,
     Antigravity,
     Hermes,
+    Gjc,
     OpenCode,
     Cursor,
 }
@@ -60,8 +61,8 @@ impl AgentId {
 /// The input and output protocol of an agent's own hook: how its payload
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
-/// own folder (Pi's and omp's extension, Hermes's and OpenCode's plugins), which
-/// calls the same helper, and Grok's own hook file. Cursor's dialect remains for
+/// own folder (Pi's, omp's and Gajae-Code's extension, Hermes's and OpenCode's
+/// plugins), which calls the same helper, and Grok's own hook file. Cursor's dialect remains for
 /// legacy cleanup.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
@@ -73,11 +74,12 @@ pub enum HookDialect {
     Omp,
     Antigravity,
     Hermes,
+    Gjc,
     OpenCode,
 }
 
 impl HookDialect {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Grok,
@@ -85,6 +87,7 @@ impl HookDialect {
         Self::Omp,
         Self::Antigravity,
         Self::Hermes,
+        Self::Gjc,
         Self::OpenCode,
     ];
 
@@ -98,6 +101,7 @@ impl HookDialect {
             Self::Omp => AgentId::Omp.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
             Self::Hermes => AgentId::Hermes.adapter(),
+            Self::Gjc => AgentId::Gjc.adapter(),
             Self::OpenCode => AgentId::OpenCode.adapter(),
         }
     }
@@ -128,9 +132,10 @@ impl GuidanceDialect {
 /// A script file Hide owns in the agent's own plugin or extension folder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginDialect {
-    /// Pi's and omp's extension: one source, two files.
+    /// Pi's, omp's and Gajae-Code's extension: one source, a file for each.
     Pi,
     Omp,
+    Gjc,
     /// Hermes's plugin: a folder of Hide's own.
     Hermes,
     /// OpenCode's plugin: a folder of Hide's own with two halves.
@@ -141,7 +146,7 @@ impl PluginDialect {
     /// What the agent calls the file, as a sentence and Settings name it.
     pub const fn noun(self) -> &'static str {
         match self {
-            Self::Pi | Self::Omp => "extension",
+            Self::Pi | Self::Omp | Self::Gjc => "extension",
             Self::Hermes | Self::OpenCode => "plugin",
         }
     }
@@ -243,6 +248,7 @@ pub enum SessionFormat {
     Cursor,
     Antigravity,
     Hermes,
+    Gjc,
     #[serde(rename = "opencode")]
     OpenCode,
 }
@@ -250,7 +256,7 @@ pub enum SessionFormat {
 impl SessionFormat {
     /// Every format with a reader, the ones no listing walks yet included
     /// ([`Self::supported`]).
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Codex,
         Self::Claude,
         Self::Grok,
@@ -259,6 +265,7 @@ impl SessionFormat {
         Self::Cursor,
         Self::Antigravity,
         Self::Hermes,
+        Self::Gjc,
         Self::OpenCode,
     ];
 
@@ -272,6 +279,7 @@ impl SessionFormat {
             Self::Cursor => AgentId::Cursor.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
             Self::Hermes => AgentId::Hermes.adapter(),
+            Self::Gjc => AgentId::Gjc.adapter(),
             Self::OpenCode => AgentId::OpenCode.adapter(),
         }
     }
@@ -307,6 +315,7 @@ impl SessionFormat {
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
             Self::Hermes => "hermes",
+            Self::Gjc => "gjc",
             Self::OpenCode => "opencode",
         }
     }
@@ -395,6 +404,8 @@ pub struct Launch {
     pub efforts: &'static [&'static str],
     pub full_access: FullAccess,
     pub prompt: &'static [&'static str],
+    /// A prompt that begins with this character gets a space before it.
+    pub prompt_spaced: Option<char>,
     pub resume: &'static [&'static str; 2],
     pub fork: &'static [&'static str],
     /// The commands typed into the fork's pane, for an agent that forks by no
@@ -431,6 +442,11 @@ impl Launch {
     /// the option and the prompt, one word for an option that ends with `=`.
     /// The prompt ends the last of them.
     pub fn prompt_arguments(&self, prompt: &str) -> Vec<String> {
+        let spaced = self
+            .prompt_spaced
+            .is_some_and(|first| prompt.starts_with(first))
+            .then(|| format!(" {prompt}"));
+        let prompt = spaced.as_deref().unwrap_or(prompt);
         match self.prompt[0] {
             option if option.ends_with('=') => vec![format!("{option}{prompt}")],
             option => vec![option.to_owned(), prompt.to_owned()],
@@ -656,6 +672,10 @@ pub enum SkillLocation {
     /// `skills` in Hermes's own folder: Hermes 1.1.1 reads no shared folder
     /// unless its settings name one.
     Hermes,
+    /// `skills` in Gajae-Code's own agent folder: gjc 0.24.1 lists the skills
+    /// of `~/.claude` and `~/.codex` for import and gives its model none of
+    /// them, and reads no `~/.agents/skills`.
+    Gjc,
 }
 
 /// The agent as a Hide AI provider (`hide-ai`, registry). Every provider's

@@ -790,5 +790,120 @@
     "interrupt": true,
     "sign_in": "hermes setup",
     "sign_in_checked": false
+  },
+  {
+    "usage": {
+      "limits": {
+        "five_hour": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "weekly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "scoped": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "monthly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": "gjc_session"
+      },
+      "cost": {
+        "support": "supported",
+        "detail": "recorded"
+      },
+      "models": {
+        "support": "supported",
+        "detail": "usage_record"
+      },
+      "attribution": {
+        "session": {
+          "support": "supported",
+          "detail": "usage_record"
+        },
+        "project": {
+          "support": "supported",
+          "detail": "usage_record"
+        }
+      }
+    },
+    "id": "gjc",
+    "aliases": [],
+    "label": "Gajae-Code",
+    "picker_label": "Gajae-Code",
+    "agent_cli": "gjc",
+    "doc_url": "https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/skills.md",
+    "install_url": "https://github.com/Yeachan-Heo/gajae-code#install",
+    "logo_id": "gjc",
+    "can_start": true,
+    "can_resume": true,
+    "efforts": [
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "persistent"
+    ],
+    "can_pick_model": true,
+    "program": "gjc",
+    "full_access": [],
+    "hook_kind": "extension",
+    "account_by": "folder",
+    "bell_echo": {
+      "prompt": [],
+      "chrome": []
+    },
+    "switch": {
+      "model": null,
+      "effort": "/effort {effort}",
+      "efforts": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "persistent"
+      ],
+      "model_resets_effort": false
+    },
+    "interrupt": true,
+    "sign_in": "gjc /login",
+    "sign_in_checked": false
   }
 ]

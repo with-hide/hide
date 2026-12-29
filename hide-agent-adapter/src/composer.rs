@@ -79,6 +79,9 @@ pub enum LineCount {
     Lines,
     /// The line breaks (Claude Code).
     Breaks,
+    /// What the line breaks part, a last one starting an empty line
+    /// (Gajae-Code).
+    Parts,
 }
 
 impl LineCount {
@@ -87,6 +90,7 @@ impl LineCount {
         match self {
             Self::Lines => text.lines().count(),
             Self::Breaks => text.matches('\n').count(),
+            Self::Parts => text.split('\n').count(),
         }
     }
 }
@@ -162,17 +166,29 @@ pub enum Region {
 pub struct Placeholder {
     pub text: &'static str,
     pub style: Style,
-    /// The agent cuts the placeholder at the pane's right edge rather than
-    /// wrapping it, as Codex does under 27 columns (`Ask Codex to do`, `Ask
-    /// Codex to do anyth`), so a line whose visible text is a start of
-    /// `text`, never nothing, reads as the placeholder too. Every character
-    /// still has to be in `style`: typed text, even the same words, is not.
-    pub cut: bool,
+    /// How the agent shortens the placeholder in a narrow pane.
+    pub cut: Cut,
     /// The agent's guess at the operator's next prompt, whose words change
     /// from screen to screen (Claude Code's dim suggestion, Grok's italic
     /// ghost text), rather than a hint it always draws there: what it shows
     /// is the agent's, never typed ([`Input::Suggestion`]).
     pub suggests: bool,
+}
+
+/// What of a placeholder's text a pane too narrow for it shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cut {
+    /// All of it: the agent wraps it, or no pane is that narrow.
+    Never,
+    /// A start of it at the pane's right edge, as Codex under 27 columns
+    /// (`Ask Codex to do`, `Ask Codex to do anyth`), so a line whose visible
+    /// text is a start of the text, never nothing, reads as the placeholder
+    /// too. Every character still has to be in the style: typed text, even
+    /// the same words, is not.
+    AtEdge,
+    /// A start of it that ends in `…` (Gajae-Code: `Type your …`), which
+    /// typed text does not, so the text alone still tells it.
+    Ellipsis,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -713,7 +729,13 @@ impl Placeholder {
     /// the agent cuts a start of it, whatever its style.
     fn shows_text(&self, shown: &str) -> bool {
         shown.starts_with(self.text)
-            || (self.cut && !shown.is_empty() && self.text.starts_with(shown))
+            || match self.cut {
+                Cut::Never => false,
+                Cut::AtEdge => !shown.is_empty() && self.text.starts_with(shown),
+                Cut::Ellipsis => shown.strip_suffix('…').is_some_and(|start| {
+                    !start.trim_end().is_empty() && self.text.starts_with(start)
+                }),
+            }
     }
 }
 

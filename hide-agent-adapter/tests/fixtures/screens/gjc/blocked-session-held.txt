@@ -1,0 +1,15 @@
+GJC warming workspace
+
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ This session is open in another process
+ Session 01a2bf46 is open for writing in another terminal (pid 76149).
+ Only one process can write a session at a time.
+
+ ❯ Fork into a new session — copy the conversation and continue there
+   Cancel
+
+ up/down navigate  enter select  esc cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────

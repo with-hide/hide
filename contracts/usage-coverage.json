@@ -545,5 +545,85 @@
         }
       }
     }
+  },
+  {
+    "agent": "gjc",
+    "cells": {
+      "cost": {
+        "support": "supported",
+        "detail": {
+          "type": "cost",
+          "source": "recorded"
+        }
+      },
+      "five_hour": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "models": {
+        "support": "supported",
+        "detail": {
+          "type": "models",
+          "source": "usage_record"
+        }
+      },
+      "monthly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "project": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "scoped": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "session": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": {
+          "type": "tokens",
+          "source": "gjc_session"
+        }
+      },
+      "weekly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      }
+    }
   }
 ]

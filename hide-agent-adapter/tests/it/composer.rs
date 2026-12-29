@@ -57,6 +57,13 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
             "hermes-1.1.1",
             [Empty, Holds, Empty, Holds, Holds, Empty],
         ),
+        // Its mark for a paste is text, and two Backspaces take two of its
+        // characters. On 0.24.1, 2026-12-29, in a private terminal.
+        (
+            AgentId::Gjc,
+            "gjc",
+            [Empty, Holds, Empty, Holds, Holds, Empty],
+        ),
     ];
     assert_eq!(
         cases.len(),
@@ -127,8 +134,8 @@ fn a_program_built_on_pi_with_a_prompt_glyph_reads_as_pi_does() {
 
 /// Every declared composer at the pane floor's width, captured on 2026-11-27
 /// from the installed agents (Claude Code 2.1.332, Codex 0.172.0, Grok
-/// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18, and Hermes 1.1.1 on
-/// 2026-12-27) in a private 40-row terminal with a Hide pane's `TERM` and `COLORTERM`:
+/// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18, Hermes 1.1.1 on
+/// 2026-12-27 and gjc 0.24.1 on 2026-12-29) in a private 40-row terminal with a Hide pane's `TERM` and `COLORTERM`:
 /// the composer at rest, then `hello 안녕하세요` typed into it. The account
 /// and folder names are replaced.
 #[test]
@@ -141,6 +148,7 @@ fn every_declared_composer_reads_empty_and_typed_at_the_pane_floor() {
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
         (AgentId::Hermes, "hermes-1.1.1"),
+        (AgentId::Gjc, "gjc"),
     ];
     assert_eq!(
         cases.len(),

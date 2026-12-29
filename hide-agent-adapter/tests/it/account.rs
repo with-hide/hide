@@ -80,7 +80,7 @@ struct Agent {
 // The order of AccountPath::ALL: hooks, hook_trust, plugins, skills,
 // folder_trust, sessions, login, state, usage, mcp, and process, the file that
 // names the one an agent's conversations share. The MCP files are each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
-const AGENTS: [Agent; 7] = [
+const AGENTS: [Agent; 8] = [
     Agent {
         kind: "claude-code",
         by: By::Folder,
@@ -210,6 +210,39 @@ const AGENTS: [Agent; 7] = [
             At::Home(".omp/profiles/work/agent"),
             At::None,
             At::Home(".omp/profiles/work/agent/mcp.json"),
+            At::None,
+        ],
+    },
+    Agent {
+        kind: "gjc",
+        by: By::Folder,
+        vars: &[("GJC_CODING_AGENT_DIR", "")],
+        forbid: &["PI_CODING_AGENT_DIR", "GJC_CONFIG_DIR", "PI_CONFIG_DIR"],
+        windows: ".gjc/agent",
+        default: [
+            At::None,
+            At::None,
+            At::Home(".gjc/agent/extensions"),
+            At::Home(".gjc/agent/skills"),
+            At::None,
+            At::Home(".gjc/agent/sessions"),
+            At::Home(".gjc/agent/agent.db"),
+            At::Home(".gjc/agent"),
+            At::None,
+            At::Home(".gjc/agent/mcp.json"),
+            At::None,
+        ],
+        profile: [
+            At::None,
+            At::None,
+            At::Account("extensions"),
+            At::Account("skills"),
+            At::None,
+            At::Account("sessions"),
+            At::Account("agent.db"),
+            At::Account(""),
+            At::None,
+            At::Account("mcp.json"),
             At::None,
         ],
     },
@@ -357,6 +390,7 @@ fn each_agent_names_the_shape_of_its_mcp_file() {
         ("codex", Some(McpFormat::Codex)),
         ("pi", Some(McpFormat::Pi)),
         ("omp", Some(McpFormat::Claude)),
+        ("gjc", Some(McpFormat::Claude)),
         ("grok", Some(McpFormat::Grok)),
         ("antigravity", Some(McpFormat::Agy)),
         ("gemini", None),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::definition::builtin as defs;
-use composer::{Composer, LineCount, PasteMark, Placeholder, Region, Style};
+use composer::{Composer, Cut, LineCount, PasteMark, Placeholder, Region, Style};
 const GROK_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     reason: "Grok discards SessionStart and UserPromptSubmit output; the installed path cannot inject guidance or Memory.",
     evidence: "docs/agent-hooks.md#which-agents-hide-supports",
@@ -284,6 +284,45 @@ const HERMES_UPDATES: &[UpdateRoute] = &[
     },
 ];
 
+const GJC_INSTALL: &str = "https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/install.md";
+const GJC_UPDATES: &[UpdateRoute] = &[
+    // The installer writes `~/.local/bin/gjc`, and on Windows
+    // `%LOCALAPPDATA%\gjc\gjc.exe`; "Standalone binary or former Bun/npm
+    // install on a supported platform → `gjc update` installs the matching
+    // GitHub release".
+    UpdateRoute {
+        method: InstallMethod::Installer(&[".local/bin/gjc", "AppData/Local/gjc/gjc.exe"]),
+        systems: Systems::Every,
+        command: "gjc update",
+        source: GJC_INSTALL,
+    },
+    UpdateRoute {
+        method: InstallMethod::Npm("gajae-code"),
+        systems: Systems::Every,
+        command: "gjc update",
+        source: GJC_INSTALL,
+    },
+    UpdateRoute {
+        method: InstallMethod::Bun("gajae-code"),
+        systems: Systems::Every,
+        command: "gjc update",
+        source: GJC_INSTALL,
+    },
+];
+
+/// Hide AI's calls are proven read-only, and no such run of gjc is.
+const GJC_NO_READ_ONLY_RUN: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hide AI takes only a call proven to write nothing and keep nothing on every system; gjc's one-question run (`-p --no-tools --no-session`) still starts its background broker, which outlives the call, and loads the account's extensions.",
+    evidence: "docs/ai-providers/providers.md#providers",
+    would_change: "A gjc run that answers one question with no tool, no extension and no process left, proven on every system as the other providers' is.",
+};
+
+const GJC_NO_LIMITS: Support<LimitSource> = absent(
+    AbsenceKind::NoSuchData,
+    "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+    "The agent exposes its own subscription limits.",
+);
+
 /// The supported order is also the stable Settings order.
 pub const ADAPTERS: &[AgentAdapter] = &[
     AgentAdapter {
@@ -346,7 +385,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Dim,
-                cut: false,
+                cut: Cut::Never,
                 suggests: true,
             }],
             // Claude Code counts a paste's line breaks: twelve lines show `+11
@@ -452,7 +491,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "Ask Codex to do anything",
                 style: Style::Dim,
-                cut: true,
+                cut: Cut::AtEdge,
                 suggests: false,
             }],
             // Codex shows a paste as its text.
@@ -562,7 +601,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Italic,
-                cut: false,
+                cut: Cut::Never,
                 suggests: true,
             }],
             // (`tests/fixtures/composer/grok-3-pasted.ansi`)
@@ -792,7 +831,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "⇧⇥ to change thinking effort",
                 style: Style::Any,
-                cut: false,
+                cut: Cut::Never,
                 suggests: false,
             }],
             // omp marks a paste with its number alone (`📄 #1`), which no count ties to the text.
@@ -924,7 +963,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Palette(8),
-                cut: false,
+                cut: Cut::Never,
                 suggests: false,
             }],
             // (`tests/fixtures/composer/agy-3-pasted.ansi`)
@@ -1049,7 +1088,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Italic,
-                cut: false,
+                cut: Cut::Never,
                 suggests: false,
             }],
             // It names a paste of many lines by a file it wrote it to, over
@@ -1090,6 +1129,117 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         install_url: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
         updates: HERMES_UPDATES,
         logo_id: "hermes",
+    },
+    AgentAdapter {
+        key: AgentId::Gjc,
+        fake_home: journey::FakeHome::Proven {
+            key_env: "JOURNEY_FAKE_KEY",
+            auto_update: journey::AutoUpdate::Config {
+                path: ".gjc/agent/config.yml",
+                windows_path: None,
+                key: "startup",
+                value: "{\"checkUpdate\":false}",
+            },
+            evidence: "https://github.com/Yeachan-Heo/gajae-code/blob/v0.24.1/packages/coding-agent/src/config/settings-schema.ts",
+        },
+        id: defs::GJC.id,
+        definition: &defs::GJC,
+        label: defs::GJC.name,
+        picker_label: "Gajae-Code",
+        sidebar_label: None,
+        aliases: defs::GJC.aliases,
+        executables: defs::GJC.executables,
+        minimum: Some(MinimumVersion {
+            version: "0.24.1",
+            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
+        }),
+        skill_location: SkillLocation::Gjc,
+        skill_also_reads: &[],
+        hook: HookInstall::Plugin(PluginDialect::Gjc),
+        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Gjc)),
+        engine_kind: "gjc",
+        ai: Support::Unsupported(GJC_NO_READ_ONLY_RUN),
+        default_on: false,
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::Gjc,
+            context: true,
+        }),
+        guard: Some(HookDialect::Gjc),
+        subagent_counts: Some(HookDialect::Gjc),
+        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Gjc)),
+        // Rung at rest: its pickers and questions stand in the composer's
+        // place, and every panel of its own or of an extension's
+        // (`ctx.ui.custom`) is drawn from the pane's bottom row up over the
+        // whole width, so it covers the composer's bottom border and no
+        // composer is read there (0.24.1, 2026-12-29).
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &[],
+        }),
+        scenes: scene_declarations::GJC,
+        turn_end_letters: None,
+        tool_letters: Some(HookDialect::Gjc),
+        session: Some(SessionFormat::Gjc),
+        conversation: Some(SessionFormat::Gjc),
+        titles: Support::Supported(SessionFormat::Gjc),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::Gjc,
+            absent: &[],
+        }),
+        composer: Support::Supported(Composer {
+            region: Region::Box {
+                open: '╭',
+                close: '╰',
+                side: '│',
+            },
+            marker: &[">"],
+            under: None,
+            // Its keys follow the words and change with the turn, in the
+            // theme's faint colour with no SGR attribute.
+            empty: &[Placeholder {
+                text: "Type your message...",
+                style: Style::Any,
+                cut: Cut::Ellipsis,
+                suggests: false,
+            }],
+            // (`tests/fixtures/composer/gjc-3-pasted.ansi`); a paste of up to
+            // ten lines and over 1,000 characters is marked with its
+            // characters (`[paste #1 1200 chars]`), which no count here ties.
+            pasted: Some(PasteMark {
+                words: "[paste #{n} +{count} lines]",
+                count: LineCount::Parts,
+            }),
+            unmarked_suggestion: false,
+            pickers_measured: true,
+        }),
+        // gjc 0.24.1 asks neither its language nor its onboarding question at
+        // a start that carries `-- <prompt>` (measured 2026-12-29).
+        input: &[
+            InputRung::AgentApi(AgentApi::LaunchPrompt),
+            InputRung::Typed,
+        ],
+        start: Some(defs::GJC.launch()),
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: GJC_NO_LIMITS,
+                weekly: GJC_NO_LIMITS,
+                scoped: GJC_NO_LIMITS,
+                monthly: GJC_NO_LIMITS,
+            },
+            tokens: Support::Supported(TokenSource::GjcSession),
+            cost: Support::Supported(CostBasis::Recorded),
+            models: Support::Supported(ModelFrom::UsageRecord),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/skills.md",
+        install_url: "https://github.com/Yeachan-Heo/gajae-code#install",
+        updates: GJC_UPDATES,
+        logo_id: "gjc",
     },
 ];
 

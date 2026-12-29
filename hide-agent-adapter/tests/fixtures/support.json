@@ -249,6 +249,42 @@
     }
   },
   {
+    "id": "gjc",
+    "context": {
+      "guidance": "plugin:gjc",
+      "memory": "plugin:gjc",
+      "titles": "gjc"
+    },
+    "hook": {
+      "sample": "hide-agent-hooks/tests/fixtures/hook-bytes/gjc-extension.ts"
+    },
+    "session": {
+      "sample": "hide-session/tests/fixtures/adapters/gjc-0.24.1/session.jsonl"
+    },
+    "features": [
+      "skill",
+      "guidance",
+      "letters",
+      "bell",
+      "memory",
+      "sleep",
+      "fork",
+      "start",
+      "titles"
+    ],
+    "usage": {
+      "five_hour": "no_such_data",
+      "weekly": "no_such_data",
+      "scoped": "no_such_data",
+      "monthly": "no_such_data",
+      "tokens": "gjc_session",
+      "cost": "recorded",
+      "models": "usage_record",
+      "session": "usage_record",
+      "project": "usage_record"
+    }
+  },
+  {
     "id": "opencode",
     "context": {
       "guidance": "plugin:opencode",

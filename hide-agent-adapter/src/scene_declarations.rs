@@ -326,6 +326,54 @@ pub(super) const OMP: SceneDeclaration = SceneDeclaration {
     ),
 };
 
+/// What gjc 0.24.1 showed on 2026-12-29 on macOS, each scene opened by hand
+/// in an isolated account; the screens are `tests/fixtures/composer/gjc-*` and
+/// `tests/fixtures/screens/gjc/`.
+pub(super) const GJC: SceneDeclaration = SceneDeclaration {
+    rest: has(
+        REST,
+        "The prompt reads empty, also after a key typed and erased, and the line goes in as one prompt whose hidden message brings the letter.",
+    ),
+    rest_draft: has(DRAFT, "Held: the composer reads `not_empty`."),
+    working: has(
+        WORKING,
+        "Held for the next tool result, or the rest; the composer is not read.",
+    ),
+    interrupted: has(
+        INTERRUPTED,
+        "The prompt reads empty after the Esc, and the line goes in as one prompt.",
+    ),
+    session_picker: has(
+        command!("/resume"),
+        "Held: the picker takes the prompt's place, so no composer is found (`not_found`).",
+    ),
+    model_picker: has(
+        command!("/model"),
+        "Held: the picker takes the prompt's place, so no composer is found (`not_found`).",
+    ),
+    popup: has(
+        popup!("/"),
+        "Held: the `/` list opens on a typed character, which reads `not_empty`.",
+    ),
+    tool_approval: lacks(
+        "gjc asks before no tool call: 0.24.1 has no option, setting or screen for one.",
+        "docs/agent-hooks/gjc.md#what-gjc-does-otherwise",
+        "A gjc version that asks the operator to approve a tool call.",
+    ),
+    question: has(
+        ASK,
+        "Held: the session waits for the operator (`awaiting_operator`), and the `ask` form takes the prompt's place (`not_found`).",
+    ),
+    plan_approval: has(PLAN, NO_FAKE_TOOLS),
+    trust_dialog: NO_FOLDER_TRUST,
+    hooks_review: NO_HOOK_REVIEW,
+    first_run: has(
+        EMPTY_ACCOUNT,
+        "Held: the language and onboarding questions take the prompt's place (`not_found`), and the screen rules read them `blocked`. A start that carries its first prompt is asked neither.",
+    ),
+    update_notice: has(UPDATE_CHECK, NOT_SURVEYED),
+};
+
 pub(super) const ANTIGRAVITY: SceneDeclaration = SceneDeclaration {
     rest: has(
         REST,
