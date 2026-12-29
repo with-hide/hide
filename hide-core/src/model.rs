@@ -3372,12 +3372,16 @@ pub struct LimitStopSnapshot {
     /// The profiles a conversation went to by the operator's word before, by
     /// id: going there again asks nothing.
     pub known: Vec<String>,
+    /// The other agents' profiles work went to by the operator's word before,
+    /// `<agent kind>/<profile id>` each: going there again asks nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_agents: Vec<String>,
     /// The last move from here that did not happen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<AgentSwitchFailedSnapshot>,
-    /// Its conversation moves to another account now: the operator's pick, or
-    /// the next one by itself (`auto_switch.rs`). The row reads as at work
-    /// meanwhile.
+    /// Its conversation moves to another account now, the operator's pick or
+    /// the next one by itself (`auto_switch.rs`), or its work to another agent
+    /// by the operator's pick. The row reads as at work meanwhile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moving: Option<AccountMoveSnapshot>,
     /// Every account it may go on in by itself was at its limit too.
@@ -3413,10 +3417,14 @@ impl AutoSwitchSettings {
     }
 }
 
-/// Where a conversation moves to.
+/// Where a conversation, or the work in it, moves to.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentAccountMove"))]
 pub struct AccountMoveSnapshot {
+    /// The other agent that takes the work over; `None` for a move to another
+    /// account of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// The profile's name; `None` for the agent's built-in default.
     pub to: Option<String>,
 }
@@ -3426,6 +3434,9 @@ pub struct AccountMoveSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSwitchFailed"))]
 pub struct AgentSwitchFailedSnapshot {
+    /// The other agent that was to take the work over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// The profile's name; `None` for the agent's built-in default.
     pub to: Option<String>,
     pub code: String,

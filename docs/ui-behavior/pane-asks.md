@@ -90,7 +90,7 @@ An agent its account's used-up usage limit stopped says `막힘` and `사용 한
 - The first time a conversation goes to an account Hide asks, since the talk and the files the agent read go there with it; going there again asks nothing, and the core keeps which once a conversation went (`AgentSleepStore::continued`), so every window agrees; a connected device's built-in default is asked about each time.
 - A move that did not happen says where to and why in the limit's place until the next press or the agent's next prompt (`limit_stop.failed`), under whatever the agent asks or does now, the conversation staying where it was; text not sent in the input box refuses it and stays.
 - The core says which profiles are in another account (`limit_stop.elsewhere`), so one that shares the used-up account is not offered.
-- With no other account of the agent on the machine, and for an agent whose conversation Hide cannot carry, the row says the limit and offers nothing.
+- Under the accounts the menu lists the other agents installed on the machine, each with its profiles and, where known, the percent left ([Going on in another agent](#going-on-in-another-agent)); an agent with no other account, or whose conversation Hide cannot carry, has these alone, and a machine with nowhere to go says the limit and offers nothing.
 - Claude Code's stop is its hook's word, which the core keeps in memory, so after the core starts again its row reads at rest until its next refusal; Codex CLI's is its screen's and stays.
 - A figure is this machine's alone, so an account on a connected device shows `—` and its row no time.
 
@@ -104,7 +104,22 @@ A move by itself that did not happen reads as a pressed one: its reason and the 
 An agent whose own subagents still run waits for them, since they would end with it; the children it delegated run on in their panes and hold nothing.
 A stopped mission's agents and a device that does not answer wait too, and an account is one place to go whichever profile names it, so one kept-out profile keeps out its account.
 
-Regression owners: `web/src/PaneContinue.test.tsx`, `an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
+#### Going on in another agent
+
+Another agent's program cannot open the conversation, so picking one hands the work over instead: the stopped agent ends as for a move, the other starts new in the same pane, on its own defaults and the machine's permission for it, and Hide types its first line, in the interface language.
+The line names the agent and the title of the work, says to read the conversation with `hide session show <id>` and exact words with `hide session read <id> --request <n>`, to look at the changes in the working folder, and to go on from where it stopped (`hand_over_line`, `hide-core/src/runtime/agent_sleep/switch.rs`).
+
+- Hide writes no summary of its own: the session record the command prints is the one the operator reads too, and the agent reads more where it needs to.
+- The other agent takes the stopped one's place: its mission's role, letters, children and parent pass to it as to any agent that follows another in a pane ([delivery.md](../delivery/registration.md)), and the stopped conversation stays in the sessions list, from where it opens again.
+- The row says `Codex에 넘기는 중` meanwhile and reads as at work, as for a move.
+- The first time work goes to an agent's profile Hide asks, since what the stopped agent read goes there; the core keeps it with the accounts (`limit_stop.known_agents`).
+- A question of the other agent's start, such as its folder's trust or a sign-in, stands in the pane as for any start, and the first line waits behind it.
+- Words the operator left waiting in the pane were written to the stopped agent, so they pause and stay theirs to send (`▶`).
+- When the other agent does not start, or ends before it took the line, the stopped one opens its conversation again in the pane and the row says why; one that is ended at a question of its start later than ten minutes after it asked leaves the pane to its shell, as any agent does.
+  A start whose answer was lost is not followed by another, and the pane offers Retry.
+- `자동 계정 전환` never picks another agent.
+
+Regression owners: `web/src/PaneContinue.test.tsx`, `an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane`, `an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again`, `an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
 
 ### In the View menu's other modes
 

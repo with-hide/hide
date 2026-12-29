@@ -4755,9 +4755,14 @@ export interface AddedTalkSnapshot {
   cause: AddedAgentUntested | null;
 }
 /**
- * Where a conversation moves to.
+ * Where a conversation, or the work in it, moves to.
  */
 export interface AgentAccountMove {
+  /**
+   * The other agent that takes the work over; `None` for a move to another
+   * account of its own.
+   */
+  agent?: string;
   /**
    * The profile's name; `None` for the agent's built-in default.
    */
@@ -5049,13 +5054,18 @@ export interface AgentLimitStop {
    */
   known: string[];
   /**
+   * The other agents' profiles work went to by the operator's word before,
+   * `<agent kind>/<profile id>` each: going there again asks nothing.
+   */
+  known_agents?: string[];
+  /**
    * The last move from here that did not happen.
    */
   failed?: AgentSwitchFailed;
   /**
-   * Its conversation moves to another account now: the operator's pick, or
-   * the next one by itself (`auto_switch.rs`). The row reads as at work
-   * meanwhile.
+   * Its conversation moves to another account now, the operator's pick or
+   * the next one by itself (`auto_switch.rs`), or its work to another agent
+   * by the operator's pick. The row reads as at work meanwhile.
    */
   moving?: AgentAccountMove;
   /**
@@ -5068,6 +5078,10 @@ export interface AgentLimitStop {
  * not, as the code `hide agent switch` answers, which the web words.
  */
 export interface AgentSwitchFailed {
+  /**
+   * The other agent that was to take the work over.
+   */
+  agent?: string;
   /**
    * The profile's name; `None` for the agent's built-in default.
    */

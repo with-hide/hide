@@ -3,8 +3,10 @@
 // `PaneContinue.tsx` draws them.
 
 import type { TFunction } from "i18next";
+import { agentAdapter } from "./agentAdapters";
 import { BUILT_IN_PROFILE, ownAgentUsage, startItems, type StartItem } from "./agentProfiles";
 import { paneDevice } from "./agentReference";
+import { continueName } from "./agentRow";
 import type { UsageSnapshot } from "./generated/hided-ws";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { AgentRow, SnapshotRest } from "./snapshot";
@@ -16,6 +18,14 @@ type T = TFunction<"translation">;
 export function continueAccounts(rest: SnapshotRest | null, usage: UsageSnapshot | null, agent: AgentRow, now: number): StartItem[] {
   const elsewhere = agent.limit_stop?.elsewhere ?? [];
   return startItems(rest, paneDevice(rest, agent.pane_id), usage, now).items.filter((item) => item.kind === agent.agent_kind && elsewhere.includes(item.profile));
+}
+
+/** The other agents installed on the agent's machine, each with its profiles, which can read its conversation and take its work over, in the start menu's order. */
+export function continueAgents(rest: SnapshotRest | null, usage: UsageSnapshot | null, agent: AgentRow, now: number): StartItem[] {
+  const deviceId = paneDevice(rest, agent.pane_id);
+  const kit = rest?.navigator?.devices?.find((row) => row.id === deviceId)?.kit?.agents ?? [];
+  const missing = new Set(kit.filter((row) => row.availability === "not_installed").map((row) => row.id));
+  return startItems(rest, deviceId, usage, now).items.filter((item) => item.kind !== agent.agent_kind && !missing.has(agentAdapter(item.kind)?.id ?? item.kind));
 }
 
 /** When the account's used-up window opens again, the last of them when several are; null when no reading says. */
@@ -34,7 +44,7 @@ export function limitOpensAt(rest: SnapshotRest | null, usage: UsageSnapshot | n
 export function limitWords(t: T, language: InterfaceLanguage, agent: AgentRow, opensAt: number | null, now: number): string {
   const failed = agent.limit_stop?.failed;
   if (failed) {
-    const name = failed.to ?? t("agentProfiles.builtIn");
+    const name = continueName(t, failed);
     switch (failed.code) {
       case "agent_switch_unsent_text": return t("agents.continue.failed.unsent");
       case "profile_signed_out":

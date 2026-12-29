@@ -114,6 +114,7 @@ pub(crate) fn reopen(
     }
     let wake = WakeRequest {
         carry_from: None,
+        takes_over: false,
         pane_id: request.pane_id.clone(),
         kind: request.kind.clone(),
         name: request.name.clone(),

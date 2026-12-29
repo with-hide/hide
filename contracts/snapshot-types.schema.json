@@ -157,6 +157,10 @@
     "AgentAccountMove": {
       "type": "object",
       "properties": {
+        "agent": {
+          "type": "string",
+          "description": "The other agent that takes the work over; `None` for a move to another\naccount of its own."
+        },
         "to": {
           "type": [
             "string",
@@ -165,7 +169,7 @@
           "description": "The profile's name; `None` for the agent's built-in default."
         }
       },
-      "description": "Where a conversation moves to.",
+      "description": "Where a conversation, or the work in it, moves to.",
       "required": [
         "to"
       ]
@@ -687,6 +691,13 @@
           },
           "description": "The profiles a conversation went to by the operator's word before, by\nid: going there again asks nothing."
         },
+        "known_agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The other agents' profiles work went to by the operator's word before,\n`<agent kind>/<profile id>` each: going there again asks nothing."
+        },
         "failed": {
           "description": "The last move from here that did not happen.",
           "allOf": [
@@ -696,7 +707,7 @@
           ]
         },
         "moving": {
-          "description": "Its conversation moves to another account now: the operator's pick, or\nthe next one by itself (`auto_switch.rs`). The row reads as at work\nmeanwhile.",
+          "description": "Its conversation moves to another account now, the operator's pick or\nthe next one by itself (`auto_switch.rs`), or its work to another agent\nby the operator's pick. The row reads as at work meanwhile.",
           "allOf": [
             {
               "$ref": "#/$defs/AgentAccountMove"
@@ -2633,6 +2644,10 @@
     "AgentSwitchFailed": {
       "type": "object",
       "properties": {
+        "agent": {
+          "type": "string",
+          "description": "The other agent that was to take the work over."
+        },
         "to": {
           "type": [
             "string",

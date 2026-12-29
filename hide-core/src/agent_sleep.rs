@@ -253,7 +253,8 @@ pub struct AgentSleepStore {
     /// (`Engine::set_carried_sessions`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<String>,
-    /// The profiles `이어하기` took a conversation to by the operator's word,
+    /// The profiles `이어하기` took a conversation or its work to by the
+    /// operator's word,
     /// as [`continued_key`] names them, the last one last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continued: Vec<String>,
@@ -688,6 +689,21 @@ impl AgentSleepStore {
     pub(crate) fn continued_to(&self, here: bool, kind: &str, profile: &str) -> bool {
         (here || !hide_agent_adapter::ProfileId(profile.to_owned()).is_default())
             && self.continued.contains(&continued_key(kind, profile))
+    }
+
+    /// The profiles of the agents other than `kind` that work went to by the
+    /// operator's word, as [`Self::continued`] names them.
+    pub(crate) fn continued_agents(&self, here: bool, kind: &str) -> Vec<String> {
+        let own = hide_agent_adapter::canonical_kind(kind);
+        self.continued
+            .iter()
+            .filter(|kept| {
+                kept.split_once('/').is_some_and(|(agent, profile)| {
+                    agent != own && self.continued_to(here, agent, profile)
+                })
+            })
+            .cloned()
+            .collect()
     }
 
     /// Keeps `session` as one Hide carried to another account.
