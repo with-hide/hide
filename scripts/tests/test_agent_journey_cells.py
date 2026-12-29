@@ -691,6 +691,8 @@ class FirstGuidance(unittest.TestCase):
         self.assertEqual(status, cells.FAIL)
         self.assertIn("went to journey-model and not to journey/journey-model-picked", reason)
         self.assertEqual(cells.model_verdict(named, asked("journey-model-picked"), "JOURNEY-2")[0], cells.FAIL)
+        self.assertEqual(cells.once_verdict(asked("journey-model-picked"), "JOURNEY-1")[0], cells.PASS)
+        self.assertEqual(cells.once_verdict(asked("journey-model-picked", "journey-model"), "JOURNEY-1")[0], cells.FAIL)
         for model, log in ((None, asked("journey-model")), (named, None)):
             self.assertEqual(cells.model_verdict(model, log, "JOURNEY-1")[0], cells.PASS)
 

@@ -217,6 +217,9 @@ def hermes_files(folder, url, key=KEY):
 # start of its cells proves that the one Hide hands to the plugin reaches the
 # first request (cells.model_verdict).
 PICKED = MODEL + "-picked"
+# What opens a new conversation in the pane of an agent that could send its
+# start's prompt once more there (Journey.sent_once).
+NEW_CONVERSATION = {"opencode": "/new"}
 
 
 def opencode(home, url, root, local, key=KEY):

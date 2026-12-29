@@ -359,8 +359,8 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
         Some(hide_agent_adapter::ProfileId("mini-work".to_owned()))
     );
     // Codex is switched on and Grok off through the Mac mini's kit, which
-    // finishes them; pi is not installed here and OpenCode is no agent of
-    // this build, so nothing is asked of either.
+    // finishes them; pi and OpenCode are not installed here, so nothing is
+    // asked of either.
     let pending = mini.local_kit_pending.as_ref().unwrap();
     assert!(pending.agent_on.contains("codex"));
     assert!(pending.agent_off.contains("grok"));

@@ -19,7 +19,7 @@ from agent_live_check.processes import GUARDIAN_ENDED, Cancelled, ProcessError
 from agent_live_check.protection import write_private
 from agent_live_check.system import git, same_path
 
-from . import (cells, composer, failure, fork, hook_records, kit, memory, provider_limit, scene, stop_observer, title,
+from . import (cells, composer, failure, fake_lane, fork, hook_records, kit, memory, provider_limit, scene, stop_observer, title,
                usage)
 from .controller import ControllerUnavailable
 from .requests import model_requests
@@ -189,8 +189,8 @@ BRIEF_CAP = 16 * 1024
 def long_brief(value):
     """A brief an agent's start carries as its prompt argument, of the forms
     a command line and an option parser can take apart: it starts with `-`,
-    holds tabs and hundreds of lines, and is as long as a brief may be, its
-    request last, so a start that cut it, read it as options or submitted it
+    holds tabs, quotes, Korean and hundreds of lines, and is as long as a
+    brief may be, its request last, so a start that cut it, read it as options or submitted it
     twice shows in the agent's record (cells.record_verdict).
     It says what it is and numbers its filler, so a model reads an ordinary
     request: with one note about `hide` commands repeated two hundred times,
@@ -199,7 +199,8 @@ def long_brief(value):
     daily real-login `start` of 2026-12-19 (with-hide/hide#4176); this one
     it answered in 8 of 8."""
     head = ("-JOURNEY brief: the first prompt of Hide's start check, as long as a brief may be.\n"
-            "The numbered notes only fill it to that length; none of them asks for anything.\n\n## Notes\n")
+            "The numbered notes only fill it to that length; none of them asks for anything.\n"
+            "It holds \"double\" and 'single' quotes, $HOME, %PATH% and 한글 as they are.\n\n## Notes\n")
     tail = f"\n\n## Request\n{prompt(value)}\n"
     room = BRIEF_CAP - len((head + tail).encode())
     # Each line is longer than 40 bytes, so these fill the room before the cut.
@@ -605,18 +606,19 @@ class Journey:
                      "not measured: the identity refusal of an earlier start stands: " + self.identity_refusal)
         return True
 
-    def spawn(self, name, repository, branch, path, prompt_text, brief=False):
+    def spawn(self, name, repository, branch, path, prompt_text, brief=False, picked=True):
         """`hide agent spawn` from the controller; a local request_timeout is the
         CLI's own wait running out while the spawn continues, so the same intent
         is asked again until it answers (it converges on one agent). With
         `brief` the first prompt is Hide's brief, typed once the agent is
-        ready; otherwise it is the agent's own prompt argument."""
+        ready; otherwise it is the agent's own prompt argument. One not
+        `picked` names no model, as a start from the list does by itself."""
         args = ["agent", "spawn", "--parent", "here", "--name", name, "--intent", name,
                 "--kind", self.kind, "--repo", str(repository),
                 "--branch", branch, "--path", str(path)]
         # The product retains its launch choice for Wake, Fork and reopen;
         # native arguments after -- reach only this first start.
-        if self.model:
+        if self.model and picked:
             args.extend(["--model", self.model])
         if self.profile:
             args.extend(["--profile", self.profile["name"]])
@@ -700,25 +702,42 @@ class Journey:
         """Whether the agent's start carries a brief (its ladder's first rung)."""
         return (self.row.get("input") or [None])[0] == "launch_prompt"
 
-    def first_guidance(self, value):
+    def model_log(self):
+        """What the fake model was asked so far; None in a run on a provider."""
+        return [json.loads(line) for line in self.asked.read_text().splitlines()] if self.asked else None
+
+    def first_guidance(self, value, picked=True):
         """A start beside the agent's own open pane, whose first prompt asked
         for `value`, had Hide's guidance with it."""
-        rows = [json.loads(line) for line in self.asked.read_text().splitlines()] if self.asked else None
+        rows = self.model_log()
         guided = cells.guidance_verdict(self.row, rows, value)
-        return guided if guided[0] != cells.PASS else cells.model_verdict(self.model, rows, value)
+        return guided if guided[0] != cells.PASS else cells.model_verdict(self.model if picked else None, rows, value)
+
+    def sent_once(self, value, record):
+        """The first prompt, which asked for `value`, is not sent again in the
+        conversation the person opens next in the pane: an agent that keeps it
+        from its command line would (OpenCode 2.6.7)."""
+        command = fake_lane.NEW_CONVERSATION.get(self.row["agent_cli"])
+        if not (self.asked and command):
+            return cells.PASS, "no other conversation is opened after it"
+        record["next"] = {}
+        if not self.type_prompt(record["next"], command):
+            return cells.FAIL, "the pane's terminal never took this screen's keys"
+        turn, _, _ = self.turn_in(self.pane, record["next"])
+        return turn if turn[0] != cells.PASS else cells.once_verdict(self.model_log(), value)
 
     def launch_brief(self, repository):
         """A brief that starts with `@` naming a missing file, in a start of
         its own in a worktree of a repository the account never trusted: the
         start carries it once, past any screen of the agent's, and the agent
-        records it exactly."""
+        records it exactly. It names no model, as the start most people make."""
         if not cells.measurable(self.table, self.id, "launch_brief") or self.identity_refused("launch_brief"):
             return
         value = token()
         name = "journey-launch-" + self.id
         worktree = self.runtime.probe / "worktrees-launch" / self.id
         sent = at_brief(value)
-        args, answer, attempts = self.spawn(name, repository, name, worktree, sent, brief=True)
+        args, answer, attempts = self.spawn(name, repository, name, worktree, sent, brief=True, picked=False)
         record = {"argv": ["hide", *args], "answers": attempts}
         self.record["launch_brief"] = record
         spawned = self.spawn_verdict(answer)
@@ -736,7 +755,7 @@ class Journey:
             record["brief_input"], record["read"] = (spawn_record or {}).get("brief_input"), read
             # A launched brief is the agent's own record line for line.
             checks = [spawned, turn, cells.brief_verdict(spawn_record, True),
-                      cells.record_verdict(read, sent, value), self.first_guidance(value)]
+                      cells.record_verdict(read, sent, value), self.first_guidance(value, picked=False)]
             self.settle("launch_brief", cells.start_verdict(*checks),
                         self.evidence("launch-brief", record))
         finally:
@@ -1316,10 +1335,11 @@ class Journey:
             turn, read, record["activities"] = self.wait_turn(0, value)
             native = self.engine_agent() or {}
             record["engine_agent"], record["turn"], record["read"] = native, turn, read
-            self.settle("start_untrusted", cells.start_verdict(spawned, turn,
-                                                               cells.emitter_verdict(native.get("agent_session")),
-                                                               cells.reply_verdict(read, self.session, value),
-                                                               self.first_guidance(value)),
+            checks = [spawned, turn, cells.emitter_verdict(native.get("agent_session")),
+                      cells.reply_verdict(read, self.session, value), self.first_guidance(value)]
+            if all(verdict[0] == cells.PASS for verdict in checks):
+                checks.append(self.sent_once(value, record))
+            self.settle("start_untrusted", cells.start_verdict(*checks),
                         self.evidence("start-untrusted", record))
         finally:
             self.pane = saved_pane

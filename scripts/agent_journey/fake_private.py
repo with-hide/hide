@@ -24,7 +24,7 @@ def on_windows_too(names, rows):
 
 ROWS = load_contract(Path(__file__).resolve().parents[2])
 WATCH = on_windows_too((".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi", ".config/opencode",
-                         ".local/share/opencode"), ROWS)
+                         ".local/share/opencode", ".local/state/opencode"), ROWS)
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.

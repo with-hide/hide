@@ -512,6 +512,14 @@ def model_verdict(model, asked, token):
     return PASS, "the first prompt went to the model the start named"
 
 
+def once_verdict(asked, token):
+    """Whether the prompt that asked for `token` reached the model once."""
+    times = sum(request.get("answered") == token and bool(request.get("tools")) for request in asked)
+    if times != 1:
+        return FAIL, f"the first prompt reached the model {times} times"
+    return PASS, "the first prompt was sent once, and not again in the next conversation"
+
+
 def start_verdict(*verdicts):
     """The first verdict that did not pass, a turn never answered last, or
     all of their reasons. A provider's limit explains only that turn, so a
