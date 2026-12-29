@@ -1970,7 +1970,10 @@ mod tests {
 
         // Deleting takes the cards and leaves the switch as it was.
         for on in [true, false] {
-            store.set_enabled(&identity.id, on, true).unwrap();
+            MemoryStore::open(&database)
+                .unwrap()
+                .set_enabled(&identity.id, on, true)
+                .unwrap();
             mutate_memory(
                 &crate::node::test_node(),
                 node.as_ref(),
