@@ -17,7 +17,7 @@ import { executeTerminalCheck, waitForTerminal } from "./group-start-helper";
 import { panePrompt, printFileCommand, printLinesCommand } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { projectRow } from "./overview-entry";
-import { countSent, screenshot, showProjectRow } from "./wire";
+import { connection, countSent, screenshot, showProjectRow } from "./wire";
 import { chord, mod, SYSTEM } from "./chords";
 
 /**
@@ -712,9 +712,13 @@ test("typed text echoes and parks across a tab switch, and a dropped socket come
     await expect.poll(() => lastSent.get("terminal_viewport")?.new_view).toBe(false);
 
     // A dropped socket comes back with the tab bar and splits from the core (B14).
+    // A drop this short is not said, and the screen stands where it stood.
+    const stood = await page.locator("[data-canvas]").boundingBox();
     await page.evaluate(() => window.__hideProbe?.dropSocket());
-    await expect(page.locator("[data-connection]")).toHaveText(/reconnecting/, { timeout: 15_000 });
-    await expect(page.locator("[data-connection]")).toHaveCount(0, { timeout: 15_000 });
+    await expect.poll(() => connection(page), { timeout: 15_000 }).toBe("reconnecting");
+    await expect(page.locator("[data-connection-notice]")).toHaveCount(0);
+    expect(await page.locator("[data-canvas]").boundingBox()).toEqual(stood);
+    await expect.poll(() => connection(page), { timeout: 15_000 }).toBe("live");
     await expect(page.locator("[data-tab]")).toHaveCount(3);
     await expect(page.locator("[data-pane-view]")).toHaveCount(2);
     await expect(page.locator("[data-split]")).toHaveCount(1);

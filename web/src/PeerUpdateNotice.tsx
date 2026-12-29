@@ -1,6 +1,5 @@
 // The notice that a paired computer cannot be opened until one side updates
-// (PRD device-connect-iroh B22, D-40), in the window's one toast stack and
-// never in the strip over a screen. On the computer whose Hide is too old it
+// (PRD device-connect-iroh B22, D-40), in the window's one toast stack. On the computer whose Hide is too old it
 // says which computer waits, with Update now; it is also where another
 // computer's ask is followed: a computer that opens this one may ask it to
 // update, and then the app updates and restarts by itself. On the computer

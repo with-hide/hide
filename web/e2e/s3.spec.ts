@@ -14,7 +14,7 @@ import { toPage } from "../../desktop/src/main/wirePath";
 import { openProject, withControl } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { countSent, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showProjectRow } from "./wire";
+import { connection, countSent, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showProjectRow } from "./wire";
 import { chord, mod } from "./chords";
 import { draftId, seedDraft, storedDrafts } from "./drafts";
 import { dumpOnFailure } from "./failure-dump";
@@ -1477,17 +1477,17 @@ test("an unsaved edit survives a socket drop and reconnect", async ({ page }) =>
 
     // A server-side drop makes the shell reconnect on its own; the core keeps
     // the draft, and the buffer reconciles against it (B8). A live connection
-    // draws no badge at all.
+    // draws nothing of it.
     await page.evaluate(() => window.__hideProbe?.dropSocket());
     await page.context().setOffline(true);
-    await expect(page.locator("[data-connection]")).toHaveText(/reconnecting/, { timeout: 15_000 });
+    await expect.poll(() => connection(page), { timeout: 15_000 }).toBe("reconnecting");
     // Keep the socket down past the 600 ms autosave window: no save reaches the
     // file meanwhile. A dropped save must be retried after reconnection, then
     // reach the actual file (D-10).
     await quietFor(page, 800, "no save reaches the file while the socket is down, past the 600 ms autosave window");
     expect(fs.readFileSync(path.join(repo, "notes.md"), "utf8")).not.toContain("edited across a reconnect");
     await page.context().setOffline(false);
-    await expect(page.locator("[data-connection]")).toHaveCount(0, { timeout: 20_000 });
+    await expect.poll(() => connection(page), { timeout: 20_000 }).toBe("live");
     await expect(content).toContainText("edited across a reconnect");
     await expect.poll(() => onDisk(path.join(repo, "notes.md")), { timeout: 20_000 }).toContain("edited across a reconnect");
     await expect(page.locator('[data-editor-dirty="true"]')).toHaveCount(0);

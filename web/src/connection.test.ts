@@ -3,8 +3,8 @@ import { createInterfaceI18n } from "./i18n/instance";
 import {
   BACKOFF_MAX_MS,
   BACKOFF_START_MS,
-  badgeText,
   connectionAfterHealthFails,
+  connectionNote,
   nextBackoff,
 } from "./connection";
 
@@ -20,16 +20,18 @@ describe("connection machine", () => {
     expect(connectionAfterHealthFails(3)).toBe("gone");
   });
 
-  it("hides the badge while live", async () => {
-    const { t } = await createInterfaceI18n("en");
-    expect(badgeText("live", false, t)).toBe("");
-    expect(badgeText("reconnecting", false, t)).toBe("reconnecting");
-    expect(badgeText("gone", false, t)).toContain("hide");
-    expect(badgeText("gone", true, t)).toContain("refused");
+  const own = { refused: false, link: null, coreMachine: "", shownAs: null };
+
+  it("says nothing while live, and what the operator runs once the daemon is gone or refused it", async () => {
+    const { t } = await createInterfaceI18n("ko");
+    expect(connectionNote({ ...own, connection: "live" }, t)).toBeNull();
+    expect(connectionNote({ ...own, connection: "reconnecting" }, t)).toEqual({ kind: "reconnecting", text: "다시 연결하는 중", asks: false });
+    expect(connectionNote({ ...own, connection: "gone" }, t)).toEqual({ kind: "gone", text: "연결 끊김 - hide 명령을 다시 실행하세요", asks: true });
+    expect(connectionNote({ ...own, connection: "gone", refused: true }, t)?.text).toBe("연결 거부됨 - hide 명령을 다시 실행하세요");
   });
 
-  it("keeps the shipped Korean wording for a refused connection", async () => {
+  it("names this computer as the window that shows its screen does", async () => {
     const { t } = await createInterfaceI18n("ko");
-    expect(badgeText("gone", true, t)).toBe("연결 거부됨 - hide 명령을 다시 실행하세요");
+    expect(connectionNote({ ...own, connection: "reconnecting", shownAs: "Mac mini" }, t)?.text).toBe("Mac mini에 다시 연결하는 중");
   });
 });

@@ -2173,7 +2173,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "core_link", payload: { action } });
     },
 
-    /** Answers what ssh asks the core link's dial on this window's strip (PRD system-ssh-device-link B33). */
+    /** Answers what ssh asks the core link's dial on this window's connection notice (PRD system-ssh-device-link B33). */
     answerCoreLinkSignIn(question: number, reply: SignInReply) {
       dispatch({ schema_version: 2, kind: "core_link", payload: { action: "sign_in", question, ...reply } });
     },

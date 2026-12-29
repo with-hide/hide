@@ -10,6 +10,7 @@
 
 import { terminalView, type View } from "./terminalView";
 import type { Terminal } from "@xterm/xterm";
+import type { ConnectionState } from "./connection";
 import type { InputRequest } from "./snapshot";
 import { useShellStore } from "./store";
 import { keyboardCommandOwner, type KeyboardOwner } from "./viewFocus";
@@ -30,6 +31,8 @@ export type Probe = {
   waitArmed: () => Promise<EchoSample>;
   /** WebSocket frames received since the page loaded. */
   arrivals: () => number;
+  /** Where the page's connection stands; the screen says it only once it lasted. */
+  connection: () => ConnectionState;
   /** Closes the live socket the way a server drop would; the shell reconnects on its own. */
   dropSocket: () => void;
   /** The key-holding requests the core lists now (`terminal.input_requests`). */
@@ -108,6 +111,7 @@ export function installProbe(
     commandOwner: keyboardCommandOwner,
     inputRequests: () => useShellStore.getState().rest?.terminal?.input_requests ?? [],
     paneId,
+    connection: () => useShellStore.getState().connection,
     dropSocket,
     attachedPanes,
     liveTerminals,

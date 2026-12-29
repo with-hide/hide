@@ -13,7 +13,7 @@ import type { DeviceProblem, DeviceSignIn } from "./snapshot";
  * `problem` is that ssh failure as the device row groups it, null in any other phase. `machine` is
  * the core machine's name once its hello gave it; `alias` is the SSH alias the node dials it by, the name a window
  * that has not drawn the core yet has. `sign_in` is what ssh asks the dial the operator's connect or Retry started
- * (PRD system-ssh-device-link B33), which the strip shows as the device row does.
+ * (PRD system-ssh-device-link B33), which the window's connection notice shows as the device row does.
  */
 export type CoreLink = {
   phase: "connecting" | "updating" | "waiting" | "stopped" | "disconnected";

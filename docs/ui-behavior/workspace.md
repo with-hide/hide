@@ -1,6 +1,6 @@
 # Web workspace, notices and the right lane
 
-- Code: `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `web/src/DeskPaneList.tsx`, `web/src/components/desk/list-head.tsx`, `web/src/explorerOpened.ts`, `web/src/paneList.ts`, `desktop/src/main/windowChrome.ts`
+- Code: `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/ConnectionNotice.tsx`, `web/src/connection.ts`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `web/src/DeskPaneList.tsx`, `web/src/components/desk/list-head.tsx`, `web/src/explorerOpened.ts`, `web/src/paneList.ts`, `desktop/src/main/windowChrome.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Web Workspace
@@ -73,7 +73,7 @@ The switch's glyph starts a step after the traffic lights' space, where the devi
 Another computer's screen draws its own top row in a view that starts after this window's rail, so the traffic lights cover only part of its left end; the window that shows it says how much, `--size-traffic-light-inset` less the view's left edge, none in full screen or on Windows and Linux (`buttonsCover` in `desktop/src/main/windowChrome.ts`, sent with what the window calls that machine, `RemoteScreens.sendViewer`), and that page starts its switch a step past it (`useButtonsCover` in `web/src/windowChrome.ts`), where This Mac's starts; the window says it again when the view's left edge or full screen changes it, and a page told nothing (a desktop app of an earlier build) starts at its own inset, as a page that does not know the width ignores it.
 Dragging any empty part of the row moves the window and a double-click does what macOS's "Double-click a window's title bar" setting says; the switch, the path, the icons and the device menu take a press instead of a drag.
 The desktop page's connecting and failure states keep a drag strip of the same height, so no screen draws under the traffic lights.
-The connection badge runs the window's width under the row, because while it shows the whole window waits on the core; every other notice stands in the window's lower right corner ([Notices](#notices)).
+Nothing stands between the row and the screen: what the window waits on is said in its lower right corner with every other notice ([While the core does not answer](#while-the-core-does-not-answer)).
 Windows, Linux and a browser tab keep their own window frame and draw the same row with no traffic-light space.
 
 ### Notices
@@ -89,6 +89,20 @@ An important notice waits for the operator: it carries an action (check the stat
 The corner holds at most three of the shell's own notices: past that the oldest info notice leaves first, and the oldest of any when every older one is important; the same notice raised again replaces the one shown and comes back newest.
 The agent close notice, the draft recovery line and a Workspace's agent start notice stand in the same corner and stay while their state does; an agent that is still starting is drawn at the info level and leaves when it has started.
 Every notice the shell raises leaves when the device in front changes, as before.
+
+### While the core does not answer
+
+Web owner: `web/src/ConnectionNotice.tsx`, `web/src/connection.ts` (`connectionNote`, `noteShown`), the clock in `web/src/ws.ts` (`awayClock` of `web/src/mobile/link.ts`).
+
+A window whose connection to its core is down keeps its last screen where it stands and says so in the corner, over the other notices, never in a line that moves the screen (operator decision 2026-12-29, replacing the badge under the top row).
+
+- What ends by itself is said only once it lasted five seconds, the phone's own wait ([A lost connection](devices/phone.md#a-lost-connection)): `다시 연결하는 중` beside a turning ring over `연결되면 저절로 사라져요`, on another computer's screen with the name the showing window gives it, `Mac mini에 다시 연결하는 중`. Going to another computer's tile opens its connection anew each time, so an ordinary switch shows nothing; a tile that was left counts from when it shows again.
+- A key typed or pasted into a terminal meanwhile is not queued, so the first one brings the notice at once with `방금 친 글자는 전달되지 않았어요` under it, and that line stays as an info notice for its ten seconds once the connection is back. No other dropped press says anything.
+- What only the operator can settle, such as a sign-in on a window whose core is elsewhere ([Device rail](devices/rail.md#device-rail)), is said at once as an important notice with its action, and stays until it is settled.
+- `연결 끊김 - hide 명령을 다시 실행하세요` waits the five seconds too, as an important notice, since the desktop app attaches to the next daemon by itself.
+
+It has no `✕` while the connection is down.
+A web page under it gives way to its still, as under a menu ([Overlays](../browser-displays/page-behavior.md#overlays)), since nothing else says why the window does not answer.
 
 ### A part that cannot be drawn
 

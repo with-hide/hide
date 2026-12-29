@@ -5,6 +5,7 @@ import type { PhoneAsk } from "./mobile/protocol";
 import type { TerminalFrame, UsageSnapshot } from "./generated/hided-ws";
 import { create } from "zustand";
 import type { ConnectionState } from "./connection";
+import type { Away } from "./mobile/link";
 import type { CoreLink, CoreLinkLive, SplitFailure } from "./coreLink";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { appliedAfter } from "./operatorFocus";
@@ -335,6 +336,13 @@ type Store = {
   viewGeneration: number;
   refused: boolean;
   setConnection: (connection: ConnectionState, refused?: boolean) => void;
+  /** How long the connection has been away, read only while it is not live; the clock is the socket's (`ws.ts`). */
+  away: Away;
+  /** A wait that starts anew has lost no keys yet. */
+  setAway: (away: Away) => void;
+  /** Whether keys typed while the socket was down went nowhere, until the operator was told. */
+  keysUnsent: boolean;
+  setKeysUnsent: (keysUnsent: boolean) => void;
   /** An operator focus left on the socket with this number. */
   noteOperatorFocusSent: (sequence: number) => void;
   /** A new connection starts with nothing in flight: what the old socket lost is not awaited. */
@@ -508,6 +516,10 @@ export const useShellStore = create<Store>((set, get) => ({
   viewGeneration: 0,
   refused: false,
   setConnection: (connection, refused = false) => set({ connection, refused }),
+  away: "retrying",
+  setAway: (away) => set(away === "retrying" ? { away, keysUnsent: false } : { away }),
+  keysUnsent: false,
+  setKeysUnsent: (keysUnsent) => set({ keysUnsent }),
   noteOperatorFocusSent: (sequence) => set({ operatorFocusSent: sequence }),
   releaseOperatorFocus: () => set({ operatorFocusSent: get().operatorFocusApplied }),
   noteDiagnostic: (message) =>

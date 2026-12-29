@@ -1,7 +1,7 @@
 // A core that works with another machine, on the gallery's synthetic scenes
 // (PRD core-host-node-move B10, B16, W2, W3): `core-link` is the shipped
 // Settings › Devices tab with its ⋯ menu, `core-link-window` the shell's real
-// strip and Sidebar with the device rail.
+// connection notice and Sidebar with the device rail.
 // Each state is set up from the address, so the design review captures it as
 // the operator would see it; the scene marks itself ready once a menu it
 // opens is open. One scene fills one document, because the stores it seeds are
@@ -9,7 +9,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createActions } from "../actions";
-import { ConnectionBadge } from "../badge";
+import { ConnectionNotice } from "../ConnectionNotice";
+import { ToastStack } from "../components/ui/toast";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { clientI18n } from "../i18n/translator";
 import { DevicesTab } from "../settings/DevicesTab";
@@ -59,7 +60,7 @@ export function CoreLinkScene({ scene, theme, state, content, language }: CoreLi
     // A node's window names its machine in the address, as `hide connect` does.
     window.history.replaceState(null, "", side === "node" ? `${window.location.pathname}${window.location.search}#node=${NODE_DEVICE}` : `${window.location.pathname}${window.location.search}`);
     const shown = WINDOW_STATES[state];
-    useShellStore.setState({ rest: fixture.rest, agents: fixture.agents, pairing: NOTHING_UNDER_WAY, connection: shown?.connection ?? "live", coreLink: shown?.link ?? null, coreSplit: state === "node-split-failed" ? "split_not_connected" : null });
+    useShellStore.setState({ rest: fixture.rest, agents: fixture.agents, pairing: NOTHING_UNDER_WAY, connection: shown?.connection ?? "live", coreLink: shown?.link ?? null, away: "reconnecting", keysUnsent: state === "window-keys-unsent", coreSplit: state === "node-split-failed" ? "split_not_connected" : null });
     useUiStore.setState({ screen: { kind: "main" }, overview: { ...OVERVIEW_ENTRY, projectId: "herdr-ide" } });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
@@ -96,18 +97,20 @@ export function CoreLinkScene({ scene, theme, state, content, language }: CoreLi
 
   return (
     <TooltipProvider>
-      <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground" data-gallery-scene={scene} data-core-link-scene-ready={ready ? state : undefined}>
+      <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground" data-gallery-scene={scene} data-core-link-scene-ready={ready ? state : undefined}>
         {scene === "core-link" ? (
           <div className="min-h-0 flex-1 overflow-hidden px-xl py-lg">
             <DevicesTab actions={actions} />
           </div>
         ) : (
           <>
-            <ConnectionBadge actions={actions} />
             <div className="flex min-h-0 flex-1">
               <Sidebar actions={actions} />
               <main className="min-w-0 flex-1 bg-background" />
             </div>
+            <ToastStack>
+              <ConnectionNotice actions={actions} />
+            </ToastStack>
           </>
         )}
       </div>

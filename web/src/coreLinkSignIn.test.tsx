@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
-import { ConnectionBadge } from "./badge";
+import { ConnectionNotice } from "./ConnectionNotice";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { CoreLink } from "./coreLink";
 import { useShellStore } from "./store";
@@ -51,10 +51,10 @@ const typeInto = async (field: HTMLInputElement, text: string) => {
 const link = (over: Partial<CoreLink>): CoreLink => ({ phase: "connecting", machine: null, alias: "mini", ...over });
 
 // PRD system-ssh-device-link B6, B8, B10, B33: what ssh asks the operator's own dial to the core shows under the
-// window's strip as on a device's row, and the answer goes to the question it names and is cleared from the field.
-it("answers what ssh asks the core link on the window's strip and clears the field", async () => {
+// connection notice as on a device's row, and the answer goes to the question it names and is cleared from the field.
+it("answers what ssh asks the core link in the window's notice and clears the field", async () => {
   const sign_in = { question: 4, kind: "secret" as const, prompt: "al@mini's password: ", key_command: null };
-  const view = await mount({ connection: "reconnecting", refused: false, coreLink: link({ sign_in }), rest: null }, (actions) => <ConnectionBadge actions={actions} />);
+  const view = await mount({ connection: "reconnecting", refused: false, coreLink: link({ sign_in }), rest: null }, (actions) => <ConnectionNotice actions={actions} />);
   try {
     expect(view.q('[data-connection="sign_in"]')?.textContent).toContain("Signing in to the core on");
     const field = view.q('[data-device-sign-in-field="core-link"]') as HTMLInputElement;
@@ -70,9 +70,9 @@ it("answers what ssh asks the core link on the window's strip and clears the fie
   }
 });
 
-// A link that stopped offers the device row's three actions: Sign in, the terminal command for a changed key, Retry.
+// A link that stopped offers the device row's three actions at once, with no wait first: Sign in, the terminal command for a changed key, Retry.
 it("offers Sign in for a stopped sign-in and the terminal check for a changed server key", async () => {
-  const view = await mount({ connection: "reconnecting", refused: false, coreLink: link({ phase: "stopped", problem: "sign_in_needed" }), rest: null }, (actions) => <ConnectionBadge actions={actions} />);
+  const view = await mount({ connection: "reconnecting", refused: false, coreLink: link({ phase: "stopped", problem: "sign_in_needed" }), rest: null }, (actions) => <ConnectionNotice actions={actions} />);
   try {
     await act(async () => view.q('[data-core-retry="sign_in"]')?.click());
     expect(view.q('[data-core-retry="sign_in"]')?.textContent).toBe("Sign in");

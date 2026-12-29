@@ -1,4 +1,4 @@
-import { CircleAlertIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
@@ -34,6 +34,8 @@ export function ToastStack({ floor = 0, children }: { floor?: number; children: 
 
 type ToastProps = Omit<ComponentProps<"div">, "role"> & {
   level: ToastLevel;
+  /** Something under way that ends by itself, told by a turning ring where an important notice has its mark. */
+  busy?: boolean;
   /** Words or links that act on the notice, under its text. */
   actions?: ReactNode;
   /** Draws the close button; also what `timeout` calls. */
@@ -48,7 +50,7 @@ type ToastProps = Omit<ComponentProps<"div">, "role"> & {
 };
 
 /** One notice in the corner stack. */
-export function Toast({ level, actions, onDismiss, dismissLabel, timeout, className, children, ...props }: ToastProps) {
+export function Toast({ level, busy, actions, onDismiss, dismissLabel, timeout, className, children, ...props }: ToastProps) {
   const [held, setHeld] = useState(false);
   const dismiss = useRef(onDismiss);
   const left = useRef(timeout ?? 0);
@@ -83,6 +85,7 @@ export function Toast({ level, actions, onDismiss, dismissLabel, timeout, classN
       {...props}
     >
       {level === "important" ? <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-warning" /> : null}
+      {busy ? <LoaderCircleIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : null}
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xxs">
         <div className="break-keep">{children}</div>
         {actions ? <div className="flex flex-wrap items-center gap-md">{actions}</div> : null}

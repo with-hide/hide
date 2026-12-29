@@ -12,7 +12,7 @@ import { FixCommand } from "./FixCommand";
  * What a connection waits on from the operator while ssh signs in (PRD
  * system-ssh-device-link B4, B6, B9, B11, B12, B33): ssh's own question with a
  * masked field, a server to trust or not, a security key to touch, or a page to
- * confirm in the browser. A device's row, a node window's strip and the move
+ * confirm in the browser. A device's row, a node window's connection notice and the move
  * dialog each show it the same way; `id` names the screen's place in the
  * data attributes. An answer goes to the question it names through `answer`
  * and is cleared from the field as it is sent; nothing here keeps it. A new

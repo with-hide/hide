@@ -2,7 +2,8 @@ import { receiveAgentNotice } from "./agentNotices";
 import { configureAttachments, receiveAttachmentRefusal } from "./attachments";
 import { hideVoice, loseVoiceConnection, receiveVoiceFrame } from "./voice/dictation";
 import type { AgentNotice } from "./generated/hided-ws";
-import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff } from "./connection";
+import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff, type ConnectionState } from "./connection";
+import { awayClock } from "./mobile/link";
 import { clearPending, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
 import { receiveAccessResult, refuseWaitingAccessCalls } from "./accessCall";
 import { receiveAutomationResult, refuseWaitingAutomationCalls } from "./automationCall";
@@ -113,10 +114,20 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   const bridge = remoteBridge();
   let hidden = false;
 
+  const clock = awayClock((away) => useShellStore.getState().setAway(away));
+  /** Says where the connection stands, and counts how long it has been away. */
+  const say = (connection: ConnectionState, refused = false) => {
+    if (connection === "live") clock.rest();
+    else clock.lost();
+    useShellStore.getState().setConnection(connection, refused);
+  };
+
   const dispatch: DispatchFn = (event) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      // A key typed while reconnecting is lost, not queued; the badge shows
-      // the state and the log keeps the fact.
+      // A key typed while reconnecting is lost, not queued: the daemon may be
+      // another run when it answers. The corner says so at once
+      // (`ConnectionNotice.tsx`), and the log keeps every dropped event.
+      if (event.kind === "key") useShellStore.getState().setKeysUnsent(true);
       useShellStore.getState().noteDiagnostic(`dispatch dropped: ${event.kind} while socket not open`);
       return false;
     }
@@ -167,10 +178,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     if (closed) return;
     const token = bridge ? "" : tokenFromLocation();
     if (token === null) {
-      useShellStore.getState().setConnection("gone");
+      say("gone");
       return;
     }
-    useShellStore.getState().setConnection(socket ? "reconnecting" : "connecting");
+    say(socket ? "reconnecting" : "connecting");
     openedToken = token;
     // Every connection says again whether it may see the pairings under
     // way: a window of this machine is sent them first, any other screen
@@ -341,7 +352,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
       // A refusal before anything was drawn (a node's held screen refusing
       // an event) leaves the window where it is.
       if (frame.type === "error" && !drawn) return;
-      useShellStore.getState().setConnection("live");
+      say("live");
       if (frame.type === "snapshot" || frame.type === "delta") reportAccess(drawn);
       backoff = 500;
       healthFails = 0;
@@ -356,7 +367,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
       // without a say in the window's state: its refusal is the old token's.
       if (closed || socket !== ws) return;
       if (event.code >= 4001 && event.code <= 4004) {
-        useShellStore.getState().setConnection("gone", true);
+        say("gone", true);
         return;
       }
       // A tile the desktop hid opens again when it shows.
@@ -369,7 +380,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   };
 
   const scheduleReconnect = async (ended: WebSocket) => {
-    useShellStore.getState().setConnection("reconnecting");
+    say("reconnecting");
     // Another machine's view asks no `/health`: the host is reached only
     // through the bridge, which opens again on the next try or when the
     // tile shows.
@@ -391,7 +402,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     healthFails = ok ? 0 : healthFails + 1;
     const next = connectionAfterHealthFails(healthFails);
     if (next === "gone") {
-      useShellStore.getState().setConnection("gone");
+      say("gone");
       return;
     }
     backoff = nextBackoff(backoff);
@@ -423,7 +434,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     // A page of another machine's screen is never hidden to itself; its tile going away stops a dictation, which fills
     // its box, and ends a talk (`voice/dictation.ts`, `hideVoice`).
     if (!visible) hideVoice();
+    // Nobody waits at a hidden tile: the wait counts from when it shows again.
+    if (!visible) clock.rest();
     if (!visible || closed) return;
+    if (useShellStore.getState().connection !== "live") clock.lost();
     if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) return;
     if (reconnectTimer) window.clearTimeout(reconnectTimer);
     backoff = BACKOFF_START_MS;
@@ -446,6 +460,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     drop: () => socket?.close(),
     close: () => {
       closed = true;
+      clock.rest();
       window.removeEventListener("hashchange", followToken);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       socket?.close();

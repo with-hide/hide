@@ -9,7 +9,7 @@
 ### Splitting a moved core's two machines
 
 A node and the core it dials become two Hides, each with a core of its own and paired both ways (PRD device-connect-iroh D-46, B45), the first time M's node reaches C's core on M's own build.
-Only a node a window started, which knows its state folder, does it (`node_role::splits`); a node no window started asks C nothing and stays the node it is, and a held screen's `core_link` frame says `splits: false`, which keeps its strip's reconnecting words.
+Only a node a window started, which knows its state folder, does it (`node_role::splits`); a node no window started asks C nothing and stays the node it is, and a held screen's `core_link` frame says `splits: false`, which keeps its notice's reconnecting words.
 C's side is behind the same switch: `look-ssh` and `accept-ssh` are pairing verbs, so a C without it answers neither and M's node, reading no running core of its build, asks nothing more.
 M's node asks before it attaches, on the one sign-in of its dial (`node_role::try_link`, `split_from_core`): the SSH session is signed in first, the split runs on it, and the attach takes the same session when the split did not happen, so a login that asks, a password or a key's passphrase, is answered once for both.
 Before anything is asked of C, the node reads the core C runs with `hide device look-ssh`, which changes nothing there and names a running core's node, build and release as its link's hello would (`pairing_ssh::core_on`, `Pairing::itself`).

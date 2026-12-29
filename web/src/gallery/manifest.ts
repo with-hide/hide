@@ -25,7 +25,7 @@ export const GALLERY = {
   "Popover": ["Open"],
   "Tooltip": ["Open", "With Shortcut"],
   "Command": ["Default", "Filtered", "Empty"],
-  "Toast": ["Info", "Important", "With Action", "Skill Ask", "Move Retry", "Long Korean"]
+  "Toast": ["Info", "Important", "Busy", "With Action", "Skill Ask", "Move Retry", "Long Korean"]
 } as const;
 
 export type Section = keyof typeof GALLERY;
