@@ -18,14 +18,15 @@ export const TOAST_INFO_MS = 10_000;
  * The window's corner where notices stand, newest nearest the corner. It takes
  * no press itself, so the screen under its empty space stays usable. `floor`
  * lifts it above the input boxes a screen keeps at the window's foot, in CSS
- * pixels (`noticeFloor.ts`).
+ * pixels (`noticeFloor.ts`), and `shift` moves it left of the browser pages
+ * drawn over the shell (`noticeShift` in `browserViews.ts`).
  */
-export function ToastStack({ floor = 0, children }: { floor?: number; children: ReactNode }) {
+export function ToastStack({ floor = 0, shift = 0, children }: { floor?: number; shift?: number; children: ReactNode }) {
   return (
     <div
       data-toast-stack="true"
-      style={{ "--toast-floor": `${floor}px` } as CSSProperties}
-      className="pointer-events-none absolute bottom-[calc(var(--spacing-lg)+var(--toast-floor))] right-lg z-40 flex w-(--size-toast-w) max-w-[calc(100%-var(--spacing-xxl))] flex-col justify-end gap-sm"
+      style={{ "--toast-floor": `${floor}px`, "--toast-shift": `${shift}px` } as CSSProperties}
+      className="pointer-events-none absolute bottom-[calc(var(--spacing-lg)+var(--toast-floor))] right-[calc(var(--spacing-lg)+var(--toast-shift))] z-40 flex w-(--size-toast-w) max-w-[calc(100%-var(--spacing-xxl))] flex-col justify-end gap-sm"
     >
       {children}
     </div>

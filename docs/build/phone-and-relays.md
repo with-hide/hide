@@ -64,6 +64,7 @@ The scripts neither create the project nor configure its domain or secrets.
 ### Retention and confirmation
 
 Every candidate's phone job holds the same `phone-production` concurrency group, with cancellation disabled, across reading the old site, upload and confirmation.
+The host's edge can serve the site before for a while after the upload reports itself live, so the confirmation reads the site's two lists again, every 3 seconds up to 40 times, until they name this release, and only then checks every file (with-hide/hide#3440).
 It reads the project's current production deployment through Vercel's API, then downloads from that deployment's fixed URL rather than a moving custom-domain alias.
 `phone-site.json` records the source commit and every static file's size and SHA-256.
 Every old `p/<n>/` and root `assets/` file is checked against that inventory and copied into the new deployment.
