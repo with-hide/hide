@@ -2120,6 +2120,7 @@ pub(super) enum Event {
     IssueSourceSet(IssueSourceSetPayload),
     ProjectSettingsSet(super::project_settings::SetPayload),
     AgentProfileChange(super::agent_profiles::ProfileChangePayload),
+    AgentAccountSignIn(super::account_sign_in::AccountSignInPayload),
     IssueSettingsSet(IssueSettingsSetPayload),
     ConductorSettingsSet(ConductorSettingsSetPayload),
     SettingsCopyAsk(super::settings_copy::SettingsCopyAskPayload),
@@ -2570,6 +2571,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "agent_profile_change" => decode!(
             super::agent_profiles::ProfileChangePayload,
             AgentProfileChange
+        ),
+        "agent_account_sign_in" => decode!(
+            super::account_sign_in::AccountSignInPayload,
+            AgentAccountSignIn
         ),
         "issue_settings_set" => decode!(IssueSettingsSetPayload, IssueSettingsSet),
         "conductor_settings_set" => decode!(ConductorSettingsSetPayload, ConductorSettingsSet),
@@ -4825,6 +4830,7 @@ impl Runtime {
             Event::IssueSourceSet(payload) => self.set_issue_source(payload),
             Event::ProjectSettingsSet(payload) => self.set_project_settings(payload),
             Event::AgentProfileChange(payload) => self.change_agent_profile(payload),
+            Event::AgentAccountSignIn(payload) => self.account_sign_in(payload),
             Event::IssueSettingsSet(payload) => self.set_issue_settings(payload),
             Event::SettingsCopyAsk(payload) => self.ask_settings_copy(payload),
             Event::SettingsCopyApply(payload) => self.apply_settings_copy(payload),

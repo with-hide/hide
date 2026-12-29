@@ -17,6 +17,9 @@ pub struct WebAdapter {
     /// Whether Hide can carry the agent's conversation to another account of
     /// it (`[session] carries`).
     pub can_carry: bool,
+    /// A new account of it is made by its own sign-in in the browser
+    /// (`[account.sign_in]`); the others' are typed in.
+    pub can_sign_in: bool,
     /// Reasoning efforts the start command takes; empty means the CLI default only.
     pub efforts: &'static [&'static str],
     /// Whether the start command takes a model.
@@ -95,6 +98,8 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         can_carry: row
             .session
             .is_some_and(|session| session.carries().is_some()),
+        can_sign_in: super::definition::builtin_account(row.id)
+            .is_some_and(|rule| rule.sign_in.is_some()),
         efforts: row.efforts(),
         can_pick_model: row.start.is_some_and(|start| !start.model.is_empty()),
         program: row.executables[0],

@@ -18,7 +18,7 @@ export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, 
 // Generated from the core's own types (contracts/README.md, Snapshot types).
 export type {
   AddedAgent, AgentActionRefusal, AgentChip, AgentCopy, AgentDefinitions, AgentHooks, AgentPermission,
-  AgentProfileAnswer, AgentProfileInstall, AgentProfileLogin, AgentProfileWire, AgentProfilesState, AgentPullRequest,
+  AccountSignIn, AgentProfileAnswer, AgentProfileInstall, AgentProfileLogin, AgentProfileWire, AgentProfilesState, AgentPullRequest,
   AgentRequest, AgentSleep, AgentSleepAction, AgentStartChoice, AgentState, AgentStatusCode, AgentTurn, AgentUpdate,
   AgentWait, AiFallback, AiProfileModels, AiProvider, AiRefusal, AiWeekly, ArchivedMember, ArchivedSession,
   AskSubject, AsyncOperation, Automation, AutomationAgent, AutomationBot, AutomationDraftCard, AutomationMethod,

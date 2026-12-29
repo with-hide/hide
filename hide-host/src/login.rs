@@ -55,6 +55,12 @@ pub(crate) fn login(kind: &str, account: &Account) -> Option<ProfileLogin> {
     Some(answer)
 }
 
+/// [`login`] as it is now, read again whatever it answered before.
+pub(crate) fn now(kind: &str, account: &Account) -> Option<ProfileLogin> {
+    answers().remove(&(kind.to_owned(), account.key.clone()));
+    login(kind, account)
+}
+
 fn answers() -> std::sync::MutexGuard<
     'static,
     BTreeMap<(String, hide_agent_adapter::AccountKey), (Instant, ProfileLogin)>,

@@ -1853,6 +1853,39 @@ pub struct AccountRule {
     /// Variables a profile's own environment may not set.
     pub forbid: Vec<String>,
     pub login: Option<LoginRule>,
+    pub sign_in: Option<SignInRule>,
+}
+
+/// How the agent signs a new account in by itself, without its own screen
+/// (`[account.sign_in]`): it opens its page in the browser and waits.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRule {
+    /// Its arguments that sign in.
+    pub run: Vec<String>,
+    /// Its arguments that take the account's sign-in away again.
+    pub undo: Vec<String>,
+    /// It hands its page to the program `BROWSER` names, and the page it
+    /// prints is another one, which wants a code pasted back. Without this
+    /// the page it prints is the one it opens.
+    #[serde(default)]
+    pub browser_variable: bool,
+    pub who: WhoRule,
+}
+
+/// Where a signed-in account says whose it is. Two sign-ins are one account,
+/// with one usage limit, when every value of `id` is the same.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WhoRule {
+    /// JSON pointers into the account's `login` file.
+    pub id: Vec<String>,
+    /// The pointer to what the operator knows it by, an email.
+    pub name: String,
+    /// The pointer to a signed token (JWT) in the file, whose claims the
+    /// other pointers read under `/claims`.
+    #[serde(default)]
+    pub claims: Option<String>,
 }
 
 /// Nonblank credential values that say this account has signed in.
@@ -1898,6 +1931,8 @@ pub struct AccountFile {
     forbid: Option<ForbidFile>,
     #[serde(default)]
     login: Option<LoginFile>,
+    #[serde(default)]
+    sign_in: Option<SignInRule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2166,16 +2201,23 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             return Err(fail(".login.at names an absent account path".into()));
         }
         if login.any.is_empty() || login.any.len() > 16 || login.any.iter().any(|pointer| {
-            !pointer.starts_with('/') || pointer.len() > 256
-                || pointer.split('/').count() > 9
-                || pointer.chars().any(char::is_control)
-                || pointer.strip_prefix("/*/").unwrap_or(pointer).contains('*')
-                || pointer.split('~').skip(1).any(|part| !part.starts_with(['0', '1']))
+            !is_pointer(pointer) || pointer.strip_prefix("/*/").unwrap_or(pointer).contains('*')
         }) {
             return Err(fail(".login.any needs 1 to 16 JSON pointers, at most 8 parts and 256 bytes each; only an initial /*/ may be a wildcard".into()));
         }
         Ok(LoginRule { at, any: login.any })
     }).transpose()?;
+    if let Some(sign_in) = &file.sign_in {
+        check_account_sign_in(sign_in).map_err(|why| fail(format!(".sign_in{why}")))?;
+        let keeps_login = |(feature, rule): &(AccountPath, PathRule)| {
+            *feature == AccountPath::Login && !matches!(rule, PathRule::Absent)
+        };
+        if file.by != By::Folder || !paths.iter().any(keeps_login) {
+            return Err(fail(
+                ".sign_in is for an agent whose account is a folder with a login file".into(),
+            ));
+        }
+    }
     Ok(AccountRule {
         by: file.by,
         reason: file.reason,
@@ -2185,7 +2227,38 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         folder_trust_format,
         forbid,
         login,
+        sign_in: file.sign_in,
     })
+}
+
+/// Whether `pointer` is a JSON pointer a definition may name: at most eight
+/// parts and 256 bytes.
+fn is_pointer(pointer: &str) -> bool {
+    pointer.starts_with('/')
+        && pointer.len() <= 256
+        && pointer.split('/').count() <= 9
+        && !pointer.chars().any(char::is_control)
+        && pointer
+            .split('~')
+            .skip(1)
+            .all(|part| part.starts_with(['0', '1']))
+}
+
+fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
+    for (key, words) in [("run", &rule.run), ("undo", &rule.undo)] {
+        let plain = |word: &String| {
+            !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        };
+        if words.is_empty() || words.len() > 8 || !words.iter().all(plain) {
+            return Err(format!(".{key} is 1 to 8 plain arguments"));
+        }
+    }
+    let WhoRule { id, name, claims } = &rule.who;
+    let mut pointers = id.iter().chain(claims).chain([name]);
+    if id.is_empty() || id.len() > 4 || !pointers.all(|pointer| is_pointer(pointer)) {
+        return Err(".who names 1 to 4 JSON pointers in id, one in name and one in claims".into());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

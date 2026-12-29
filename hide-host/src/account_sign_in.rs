@@ -1,0 +1,730 @@
+//! A new account of an agent, made by the agent's own sign-in
+//! (`[account.sign_in]` in its definition): the agent's program runs in a new
+//! folder of Hide's (`hide_kit::layout::accounts`), opens its page in the
+//! operator's browser and waits there, and what it leaves in the folder says
+//! who signed in. An account the machine has already, the agent's own among
+//! them, is not made twice, since two of one account share its usage limit.
+//!
+//! Until a profile names the folder it carries a mark ([`MARK`]), and only a
+//! marked folder no profile names is ever removed: on every end of a sign-in
+//! but a new account's, when the operator gives that one up ([`discard`]),
+//! and, for one a stopped node left, at a later sign-in. Its sign-in is taken
+//! away by the agent first, since Claude Code keeps it in the macOS keychain
+//! and not in the folder.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError, TryLockError, mpsc};
+use std::time::{Duration, Instant, SystemTime};
+
+use hide_agent_adapter::definition::{SignInRule, WhoRule};
+use hide_agent_adapter::{Account, AccountPath, AccountRef, AgentAdapter, NodeEnv, Profile};
+use hide_agent_adapter::{ProfileId, adapter};
+use hide_node_link::account_sign_in::{SIGN_IN_WITHIN, SignInAnswer, SignInFailure, SignInReport};
+use hide_node_link::profiles::{ProfileLogin, ProfileProgram};
+use hide_platform::process::OwnedChild;
+
+use crate::error::{ErrorCode, HostError, HostResult};
+use crate::serve::Env;
+
+/// The file that marks an account's folder as no profile's yet.
+const MARK: &str = ".hide-signing-in";
+/// How old a marked folder is before it is one a stopped node left: longer
+/// than any sign-in, and than an operator stands at the name of a new one.
+const LEFT_AFTER: Duration = Duration::from_secs(60 * 60);
+const POLL: Duration = Duration::from_millis(200);
+const HEARTBEAT: Duration = Duration::from_secs(1);
+/// How long the agent has to take a sign-in away again.
+const UNDO_WITHIN: Duration = Duration::from_secs(15);
+/// The largest account file read: Claude Code keeps an account beside the
+/// history of every project, a megabyte and more.
+const WHO_LIMIT: u64 = 32 * 1024 * 1024;
+const LINE_LIMIT: usize = 8 * 1024;
+
+/// One sign-in at a time: Codex waits for its browser on one fixed port.
+static RUNNING: Mutex<()> = Mutex::new(());
+
+/// Signs a new account of `kind` in; `report` hears it wait and answers
+/// whether it goes on.
+pub fn sign_in(
+    env: &Env,
+    kind: &str,
+    report: &mut dyn FnMut(SignInReport) -> bool,
+) -> HostResult<SignInAnswer> {
+    let agent = agent(kind)?;
+    let program = crate::profiles::program_start(agent.adapter.executables[0]);
+    let home = env.home("HOME is not set, so no account can be made under it")?;
+    let known = crate::profiles::accounts(env, agent.adapter)?;
+    let answer = match RUNNING.try_lock() {
+        Err(TryLockError::WouldBlock) => Err(SignInFailure::Busy),
+        guard => {
+            let _one = guard.unwrap_or_else(|poisoned| match poisoned {
+                TryLockError::Poisoned(poisoned) => PoisonError::into_inner(poisoned),
+                TryLockError::WouldBlock => unreachable!("answered above"),
+            });
+            program
+                .map_err(|why| failed(&agent, "program", &why, SignInFailure::NotInstalled))
+                .and_then(|program| {
+                    sweep(&agent, &home, &known, &program);
+                    let machine = Machine {
+                        home: &home,
+                        known: &known,
+                        program: &program,
+                        opener: OPENER,
+                        within: SIGN_IN_WITHIN,
+                    };
+                    run(&agent, &machine, report)
+                })
+        }
+    };
+    Ok(answer.unwrap_or_else(|failure| SignInAnswer::Failed { failure }))
+}
+
+/// Signs the account in `folder` out again and removes it, unless a profile
+/// runs in it by now or it is no folder a sign-in made.
+pub fn discard(env: &Env, kind: &str, folder: &str) -> HostResult<()> {
+    let agent = agent(kind)?;
+    let home = env.home("HOME is not set, so no account is kept under it")?;
+    let known = crate::profiles::accounts(env, agent.adapter)?;
+    let folder = PathBuf::from(folder);
+    let made_here = folder.parent() == Some(&hide_kit::layout::accounts(&home, agent.adapter.id));
+    if !made_here || !is_left(&folder, &known) {
+        return Err(HostError::new(
+            ErrorCode::InvalidPath,
+            "This folder is not an account waiting for its name",
+        ));
+    }
+    let program = crate::profiles::program_start(agent.adapter.executables[0]);
+    remove(&agent, &home, &folder, program.as_ref().ok());
+    Ok(())
+}
+
+/// `folder` is a profile's account now.
+pub(crate) fn named(folder: &Path) {
+    match std::fs::remove_file(folder.join(MARK)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // A folder a profile names is never removed, whatever it carries.
+        Err(error) => log("mark_left", "", &error.to_string()),
+    }
+}
+
+struct Agent {
+    adapter: &'static AgentAdapter,
+    rule: &'static SignInRule,
+}
+
+fn agent(kind: &str) -> HostResult<Agent> {
+    adapter(kind)
+        .and_then(|adapter| {
+            let rule = adapter.account_rule()?.sign_in.as_ref()?;
+            Some(Agent { adapter, rule })
+        })
+        .ok_or_else(|| {
+            HostError::new(
+                ErrorCode::Unsupported,
+                format!("Hide does not sign a new account of {kind} in"),
+            )
+        })
+}
+
+/// The system's own program that opens a page in the browser.
+const OPENER: &str = if cfg!(target_os = "macos") {
+    "/usr/bin/open"
+} else {
+    "xdg-open"
+};
+
+/// What a sign-in runs with.
+struct Machine<'a> {
+    home: &'a Path,
+    known: &'a [Known],
+    program: &'a ProfileProgram,
+    opener: &'a str,
+    within: Duration,
+}
+
+/// An account of the machine: the profile it was found by, and where it is.
+pub(crate) type Known = (ProfileId, Account);
+
+/// The folder of a sign-in under way, removed with its sign-in unless it is
+/// kept.
+struct Waiting<'a> {
+    agent: &'a Agent,
+    home: &'a Path,
+    program: &'a ProfileProgram,
+    folder: Option<PathBuf>,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Some(folder) = self.folder.take() {
+            remove(self.agent, self.home, &folder, Some(self.program));
+        }
+    }
+}
+
+fn run(
+    agent: &Agent,
+    machine: &Machine<'_>,
+    report: &mut dyn FnMut(SignInReport) -> bool,
+) -> Result<SignInAnswer, SignInFailure> {
+    let Machine {
+        home,
+        known,
+        program,
+        opener,
+        within,
+    } = *machine;
+    let io = |step: &str, error: &dyn std::fmt::Display| {
+        failed(agent, step, &error.to_string(), SignInFailure::Io)
+    };
+    let folder = make_folder(home, agent.adapter.id).map_err(|error| io("folder", &error))?;
+    let mut waiting = Waiting {
+        agent,
+        home,
+        program,
+        folder: Some(folder.clone()),
+    };
+    let account = account_at(agent, home, &folder).map_err(|error| io("account", &error))?;
+    let mut command = agent_command(program, &agent.rule.run, &account, &folder);
+    let browser = agent
+        .rule
+        .browser_variable
+        .then(|| Browser::in_folder(&folder, opener))
+        .flatten()
+        .transpose()
+        .map_err(|error| io("browser", &error))?;
+    if let Some(browser) = &browser {
+        command.env("BROWSER", &browser.program);
+    }
+    // Its whole tree ends with this process and on every way out of here.
+    let mut child = OwnedChild::spawn_tied(&mut command).map_err(|error| io("start", &error))?;
+    // Held open: a sign-in that reads a pasted code ends at an empty input.
+    let _input = child.take_stdin();
+    let (sender, lines) = mpsc::channel();
+    read_lines(child.take_stdout(), sender.clone());
+    read_lines(child.take_stderr(), sender);
+    let began = Instant::now();
+    let mut heard = None::<Instant>;
+    let mut told = false;
+    let status = loop {
+        let mut printed = None;
+        while let Ok(line) = lines.try_recv() {
+            printed = printed.or_else(|| address_in(&line));
+        }
+        if !told {
+            let address = match (&browser, agent.rule.browser_variable) {
+                (Some(browser), _) => browser.address(),
+                (None, true) => None,
+                (None, false) => printed,
+            };
+            if let Some(address) = address {
+                told = true;
+                heard = Some(Instant::now());
+                if !report(SignInReport::Address { address }) {
+                    return Err(SignInFailure::Cancelled);
+                }
+            }
+        }
+        if heard.is_none_or(|heard| heard.elapsed() >= HEARTBEAT) {
+            heard = Some(Instant::now());
+            if !report(SignInReport::Waiting) {
+                return Err(SignInFailure::Cancelled);
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if began.elapsed() >= within => return Err(SignInFailure::Late),
+            Ok(None) => wait(POLL),
+            Err(error) => return Err(io("watch", &error)),
+        }
+    };
+    drop(browser);
+    if !status.success() || signed_in(agent, &account) == ProfileLogin::SignedOut {
+        let why = format!("the sign-in ended with {:?}", status.code());
+        return Err(failed(agent, "sign_in", &why, SignInFailure::Refused));
+    }
+    let who = who(&agent.rule.who, &account);
+    if who.is_none() {
+        log("who_unknown", agent.adapter.id, "");
+    }
+    let same = who.as_ref().and_then(|new| {
+        known.iter().find(|(_, account)| {
+            self::who(&agent.rule.who, account).is_some_and(|old| old.id == new.id)
+        })
+    });
+    let name = who.as_ref().map(|who| who.name.clone());
+    if let Some((profile, _)) = same {
+        return Ok(SignInAnswer::SameAccount {
+            profile: profile.clone(),
+            who: name,
+        });
+    }
+    waiting.folder = None;
+    Ok(SignInAnswer::SignedIn {
+        folder: folder.display().to_string(),
+        who: name,
+    })
+}
+
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
+fn wait(time: Duration) {
+    std::thread::sleep(time);
+}
+
+/// A new folder for an account of `kind`, private and marked.
+fn make_folder(home: &Path, kind: &str) -> std::io::Result<PathBuf> {
+    let all = hide_kit::layout::accounts(home, kind);
+    hide_platform::fs::private::create_dir_all(&all)?;
+    let mut number = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    loop {
+        let folder = all.join(format!("{number:x}"));
+        match hide_platform::fs::private::create_dir(&folder) {
+            Ok(()) => {
+                std::fs::write(folder.join(MARK), b"")?;
+                return Ok(folder);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn account_at(agent: &Agent, home: &Path, folder: &Path) -> Result<Account, String> {
+    let profile = Profile {
+        id: ProfileId("signing-in".to_owned()),
+        kind: agent.adapter.id.to_owned(),
+        name: String::new(),
+        account: Some(AccountRef::Folder(folder.display().to_string())),
+        program: None,
+        env: Vec::new(),
+        version: 0,
+    };
+    agent
+        .adapter
+        .resolve(&profile, &NodeEnv::new(Some(home.to_path_buf())))
+        .map_err(|refusal| refusal.to_string())
+}
+
+fn agent_command(
+    program: &ProfileProgram,
+    words: &[String],
+    account: &Account,
+    folder: &Path,
+) -> Command {
+    let mut command = Command::new(&program.file);
+    command.args(&program.leading).args(words);
+    command.envs(account.env.iter().map(|(name, value)| (name, value)));
+    if let Some(path) = hide_platform::programs::account_path() {
+        command.env("PATH", path);
+    }
+    command.current_dir(folder);
+    command
+}
+
+/// The program an agent hands its page to in place of the system's opener:
+/// it keeps the address for the operator to copy, then opens it as the agent
+/// would have.
+struct Browser {
+    program: PathBuf,
+    kept: PathBuf,
+}
+
+impl Browser {
+    /// None on Windows, where no script can stand in for a program: the agent
+    /// opens its page there by itself and the address is not known.
+    #[cfg(unix)]
+    fn in_folder(folder: &Path, opener: &str) -> Option<std::io::Result<Self>> {
+        let browser = Self {
+            program: folder.join(".hide-browser"),
+            kept: folder.join(".hide-browser.address"),
+        };
+        let script = format!(
+            "#!/bin/sh\nprintf '%s' \"$1\" > \"$0.part\" && mv \"$0.part\" \"$0.address\"\nexec {opener} \"$1\"\n"
+        );
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&browser.program)
+            .and_then(|mut file| file.write_all(script.as_bytes()));
+        Some(written.map(|()| browser))
+    }
+
+    #[cfg(not(unix))]
+    fn in_folder(_: &Path, _: &str) -> Option<std::io::Result<Self>> {
+        None
+    }
+
+    fn address(&self) -> Option<String> {
+        address_in(&std::fs::read_to_string(&self.kept).ok()?)
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.program);
+        let _ = std::fs::remove_file(&self.kept);
+    }
+}
+
+/// The https address in a line an agent printed.
+fn address_in(line: &str) -> Option<String> {
+    line.split_whitespace()
+        .find(|word| word.starts_with("https://"))
+        .map(str::to_owned)
+}
+
+fn read_lines(pipe: Option<impl Read + Send + 'static>, lines: mpsc::Sender<String>) {
+    std::thread::spawn(move || {
+        let Some(mut pipe) = pipe else { return };
+        let mut line = Vec::new();
+        let mut buffer = [0u8; 4096];
+        while let Ok(read @ 1..) = pipe.read(&mut buffer) {
+            for &byte in &buffer[..read] {
+                if byte == b'\r' || byte == b'\n' {
+                    let text = String::from_utf8_lossy(&std::mem::take(&mut line)).into_owned();
+                    if lines.send(text).is_err() {
+                        return;
+                    }
+                } else if line.len() < LINE_LIMIT {
+                    line.push(byte);
+                }
+            }
+        }
+    });
+}
+
+/// Who an account's sign-in is: what tells it from another, and what the
+/// operator knows it by. Neither is ever logged.
+struct Who {
+    id: Vec<String>,
+    name: String,
+}
+
+/// Whose `account` is, as its agent keeps it beside the sign-in; none when it
+/// is signed out or does not say.
+fn who(rule: &WhoRule, account: &Account) -> Option<Who> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(account.path(AccountPath::Login)?)
+        .ok()?
+        .take(WHO_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()
+        .filter(|read| *read as u64 <= WHO_LIMIT)?;
+    let mut kept: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if let Some(claims) = &rule.claims {
+        let claims = claims_of(kept.pointer(claims)?.as_str()?)?;
+        kept.as_object_mut()?.insert("claims".to_owned(), claims);
+    }
+    let said = |pointer: &String| {
+        let text = kept.pointer(pointer)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    Some(Who {
+        id: rule.id.iter().map(said).collect::<Option<_>>()?,
+        name: said(&rule.name)?,
+    })
+}
+
+/// The claims of a signed token. Its signature is the agent's to check: this
+/// only names the account the agent itself signed in.
+fn claims_of(token: &str) -> Option<serde_json::Value> {
+    use base64::Engine as _;
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(token.split('.').nth(1)?)
+        .ok()?;
+    serde_json::from_slice(&claims).ok()
+}
+
+fn signed_in(agent: &Agent, account: &Account) -> ProfileLogin {
+    crate::login::now(agent.adapter.id, account).unwrap_or(ProfileLogin::Unknown)
+}
+
+/// Whether `folder` is marked and no profile of `known` runs in it.
+fn is_left(folder: &Path, known: &[Known]) -> bool {
+    let runs_there = |(_, account): &Known| account.path(AccountPath::State) == Some(folder);
+    folder.join(MARK).is_file() && !known.iter().any(runs_there)
+}
+
+/// Removes the accounts of earlier sign-ins that ended with their node.
+fn sweep(agent: &Agent, home: &Path, known: &[Known], program: &ProfileProgram) {
+    let Ok(entries) = std::fs::read_dir(hide_kit::layout::accounts(home, agent.adapter.id)) else {
+        return;
+    };
+    for folder in entries.flatten().map(|entry| entry.path()) {
+        let old = std::fs::metadata(folder.join(MARK))
+            .and_then(|mark| mark.modified())
+            .is_ok_and(|made| made.elapsed().is_ok_and(|age| age >= LEFT_AFTER));
+        if old && is_left(&folder, known) {
+            remove(agent, home, &folder, Some(program));
+        }
+    }
+}
+
+/// Has the agent take away what it signed in at `folder`, then removes the
+/// folder. What cannot be done stays, logged; its mark has a later sign-in
+/// try again.
+fn remove(agent: &Agent, home: &Path, folder: &Path, program: Option<&ProfileProgram>) {
+    let account = account_at(agent, home, folder);
+    let undone = match (&account, program) {
+        (Ok(account), _) if signed_in(agent, account) == ProfileLogin::SignedOut => Ok(()),
+        (Ok(account), Some(program)) => {
+            let mut command = agent_command(program, &agent.rule.undo, account, folder);
+            let stop = AtomicBool::new(false);
+            match hide_platform::process::run_to_end_tied(&mut command, UNDO_WITHIN, &stop) {
+                Ok(ended) if ended.succeeded() => Ok(()),
+                Ok(ended) => Err(format!("it ended with {:?}", ended.code)),
+                Err(error) => Err(format!("{error:?}")),
+            }
+        }
+        (Ok(_), None) => Err("its program is not found".to_owned()),
+        (Err(why), _) => Err(why.clone()),
+    };
+    if let Err(why) = undone {
+        log("sign_out_failed", agent.adapter.id, &why);
+        return;
+    }
+    if let Err(error) = std::fs::remove_dir_all(folder) {
+        log("folder_left", agent.adapter.id, &error.to_string());
+    }
+}
+
+fn failed(agent: &Agent, step: &str, why: &str, failure: SignInFailure) -> SignInFailure {
+    log(step, agent.adapter.id, why);
+    failure
+}
+
+fn log(step: &str, agent: &str, detail: &str) {
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "profiles",
+        "kind": "account_sign_in",
+        "step": step,
+        "agent": agent,
+        "detail": detail,
+    }));
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A machine whose agent's program is a script: its sign-in opens a page,
+    /// then leaves what `left` holds in the account once `go` is there.
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        agent: Agent,
+        program: ProfileProgram,
+    }
+
+    impl Fixture {
+        fn new(kind: &str, script: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+            for folder in ["home", "left"] {
+                std::fs::create_dir(root.join(folder)).unwrap();
+            }
+            let file = root.join("agent");
+            let at = root.display();
+            let script = format!(
+                "#!/bin/sh\nset -e\nroot='{at}'\ngo() {{ while [ ! -f \"$root/go\" ]; do sleep 0.05; done; }}\n{script}\n"
+            );
+            std::fs::write(&file, script).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Self {
+                _dir: dir,
+                agent: agent(kind).unwrap(),
+                program: ProfileProgram {
+                    file: file.display().to_string(),
+                    leading: Vec::new(),
+                },
+                root,
+            }
+        }
+
+        fn home(&self) -> PathBuf {
+            self.root.join("home")
+        }
+
+        /// The agent's own account and the ones in `folders`.
+        fn known(&self, folders: &[&Path]) -> Vec<Known> {
+            let builtin = Profile::builtin_default(self.agent.adapter.id);
+            let env = NodeEnv::new(Some(self.home()));
+            let own = self.agent.adapter.resolve(&builtin, &env).unwrap();
+            let mut known = vec![(ProfileId::default_profile(), own)];
+            known.extend(folders.iter().map(|folder| {
+                let account = account_at(&self.agent, &self.home(), folder).unwrap();
+                (ProfileId("p-there".into()), account)
+            }));
+            known
+        }
+
+        /// Signs in with `report` hearing it, and what it was told.
+        fn sign_in(
+            &self,
+            known: &[Known],
+            go_on: &dyn Fn(&SignInReport) -> bool,
+        ) -> (Result<SignInAnswer, SignInFailure>, Vec<SignInReport>) {
+            let mut heard = Vec::new();
+            let machine = Machine {
+                home: &self.home(),
+                known,
+                program: &self.program,
+                opener: "true",
+                within: Duration::from_secs(20),
+            };
+            let answer = run(&self.agent, &machine, &mut |report| {
+                let goes_on = go_on(&report);
+                heard.push(report);
+                goes_on
+            });
+            (answer, heard)
+        }
+
+        fn folders(&self) -> usize {
+            let all = hide_kit::layout::accounts(&self.home(), self.agent.adapter.id);
+            std::fs::read_dir(all).map_or(0, Iterator::count)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.root.join(name), text).unwrap();
+        }
+    }
+
+    const CLAUDE: &str = r#"case "$2" in
+login) "$BROWSER" "https://sign.in/here?state=1"; echo "or visit https://sign.in/other"
+  go; cp "$root"/left/.[a-z]* "$CLAUDE_CONFIG_DIR" ;;
+logout) echo out >> "$root/log"; rm "$CLAUDE_CONFIG_DIR/.credentials.json" ;;
+esac"#;
+
+    fn claude() -> Fixture {
+        let fixture = Fixture::new("claude-code", CLAUDE);
+        fixture.write(
+            "left/.credentials.json",
+            r#"{"claudeAiOauth":{"accessToken":"t"}}"#,
+        );
+        fixture.write("left/.claude.json", &claude_account("a", "org-1"));
+        fixture
+    }
+
+    fn claude_account(person: &str, organization: &str) -> String {
+        serde_json::json!({"oauthAccount": {
+            "accountUuid": person, "organizationUuid": organization,
+            "emailAddress": "me@example.invalid",
+        }})
+        .to_string()
+    }
+
+    /// The page the agent hands its browser is told, a new account waits in a
+    /// private folder with its mark, and it is no leftover once a profile
+    /// names it.
+    #[test]
+    fn a_new_account_waits_in_its_folder_for_a_profile() {
+        let fixture = claude();
+        let root = fixture.root.clone();
+        let (answer, heard) = fixture.sign_in(&fixture.known(&[]), &|report| {
+            if matches!(report, SignInReport::Address { .. }) {
+                std::fs::write(root.join("go"), "").unwrap();
+            }
+            true
+        });
+        let address = "https://sign.in/here?state=1".to_owned();
+        assert!(heard.contains(&SignInReport::Address { address }));
+        let Ok(SignInAnswer::SignedIn { folder, who }) = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(who.as_deref(), Some("me@example.invalid"));
+        let folder = PathBuf::from(folder);
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        assert!(!folder.join(".hide-browser").exists());
+        assert!(is_left(&folder, &fixture.known(&[])));
+        assert!(!is_left(&folder, &fixture.known(&[&folder])));
+        named(&folder);
+        assert!(!is_left(&folder, &fixture.known(&[])));
+        assert!(!root.join("log").exists(), "it is still signed in");
+    }
+
+    /// An account the machine has, the agent's own here, is named and not made
+    /// again: what was signed in is signed out and its folder removed. The
+    /// same person in another organization is another account.
+    #[test]
+    fn an_account_the_machine_has_is_not_made_again() {
+        for (organization, again) in [("org-1", true), ("org-2", false)] {
+            let fixture = claude();
+            fixture.write("home/.claude.json", &claude_account("a", organization));
+            fixture.write("go", "");
+            let (answer, _) = fixture.sign_in(&fixture.known(&[]), &|_| true);
+            let same = matches!(&answer, Ok(SignInAnswer::SameAccount { profile, .. }) if profile.is_default());
+            assert_eq!(same, again, "{answer:?}");
+            assert_eq!(fixture.folders(), usize::from(!again));
+            assert_eq!(fixture.root.join("log").exists(), again);
+        }
+    }
+
+    /// Letting go of a sign-in that waits, or one that ends with nobody signed
+    /// in, leaves nothing behind.
+    #[test]
+    fn a_sign_in_nobody_finished_leaves_nothing() {
+        let fixture = claude();
+        let opened = |report: &SignInReport| !matches!(report, SignInReport::Address { .. });
+        let (answer, _) = fixture.sign_in(&fixture.known(&[]), &opened);
+        assert_eq!(answer, Err(SignInFailure::Cancelled));
+        assert_eq!(fixture.folders(), 0);
+
+        for script in ["exit 1", "exit 0"] {
+            let fixture = Fixture::new("claude-code", script);
+            let (answer, _) = fixture.sign_in(&fixture.known(&[]), &|_| true);
+            assert_eq!(answer, Err(SignInFailure::Refused), "{script}");
+            assert_eq!(fixture.folders(), 0);
+        }
+    }
+
+    /// Codex prints the page it opens, and says who signed in in the claims of
+    /// its token: two people of one team are two accounts.
+    #[test]
+    fn codex_is_known_by_its_team_and_email() {
+        use base64::Engine as _;
+        let auth = |email: &str| {
+            let claims = serde_json::json!({ "email": email }).to_string();
+            let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims);
+            serde_json::json!({"tokens": {
+                "id_token": format!("e30.{claims}.s"), "access_token": "t", "account_id": "team",
+            }})
+            .to_string()
+        };
+        for (email, again) in [("me@example.invalid", true), ("you@example.invalid", false)] {
+            let script = r#"case "$1" in
+login) echo "visit:"; echo "https://sign.in/codex"; go; cp "$root/left/auth.json" "$CODEX_HOME" ;;
+logout) rm "$CODEX_HOME/auth.json" ;;
+esac"#;
+            let fixture = Fixture::new("codex", script);
+            fixture.write("left/auth.json", &auth("me@example.invalid"));
+            let there = fixture.root.join("there");
+            std::fs::create_dir(&there).unwrap();
+            fixture.write("there/auth.json", &auth(email));
+            let root = fixture.root.clone();
+            let known = fixture.known(&[&there]);
+            let (answer, heard) = fixture.sign_in(&known, &|report| {
+                if matches!(report, SignInReport::Address { .. }) {
+                    std::fs::write(root.join("go"), "").unwrap();
+                }
+                true
+            });
+            let address = "https://sign.in/codex".to_owned();
+            assert!(heard.contains(&SignInReport::Address { address }));
+            let same = matches!(&answer, Ok(SignInAnswer::SameAccount { profile, .. }) if profile.0 == "p-there");
+            assert_eq!(same, again, "{answer:?}");
+            assert_eq!(fixture.folders(), usize::from(!again));
+        }
+    }
+}

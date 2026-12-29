@@ -3417,6 +3417,46 @@ impl AutoSwitchSettings {
     }
 }
 
+/// A new account of an agent, signed in by the agent itself in the browser
+/// (`runtime/account_sign_in.rs`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AccountSignIn"))]
+pub struct AccountSignInSnapshot {
+    pub request_id: String,
+    pub device_id: String,
+    /// The agent, by its adapter's id.
+    pub agent: String,
+    pub state: AccountSignInState,
+    /// While it waits: the page it signs in on, once the agent named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Signed in: the account's folder, which the add of its profile names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The email it was signed in with, when the agent says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+    /// The same account: the profile that runs in it already, by id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Failed: why, as a code the web words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSignInState {
+    /// The operator signs in in the browser.
+    Waiting,
+    /// It waits for its name.
+    SignedIn,
+    /// The machine has the account already; nothing was kept.
+    SameAccount,
+    Failed,
+}
+
 /// Where a conversation, or the work in it, moves to.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentAccountMove"))]
@@ -9944,6 +9984,9 @@ pub struct StatusSnapshot {
     /// agent-profiles B2-B13); absent until one was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_profile_answer: Option<crate::agent_profiles::ProfileAnswer>,
+    /// The new account Settings › Agents signs in; absent while none is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_sign_in: Option<AccountSignInSnapshot>,
     /// Each machine that asked to copy its settings onto this one, by its
     /// key, while it is connected (mission-121, `settings_copy`): its
     /// preview, how each chosen item ended and what is left to do here.
@@ -11058,6 +11101,7 @@ impl Snapshot {
                 ssh_hosts: SshHostsSnapshot::default(),
                 machine_profiles: MachineProfilesSnapshot::default(),
                 agent_profile_answer: None,
+                account_sign_in: None,
                 settings_copy: BTreeMap::new(),
                 store_answers: Vec::new(),
                 store_asks: Vec::new(),

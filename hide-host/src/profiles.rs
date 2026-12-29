@@ -177,10 +177,36 @@ pub fn list(env: &Env, values: bool) -> HostResult<ProfileList> {
     Ok(listed(&place.home, &file, judged, values))
 }
 
+/// The accounts of `adapter`'s agent on this machine: its default one, then
+/// each profile's, one being removed included.
+pub(crate) fn accounts(
+    env: &Env,
+    adapter: &hide_agent_adapter::AgentAdapter,
+) -> HostResult<Vec<crate::account_sign_in::Known>> {
+    let place = place(env)?;
+    let builtin = Profile::builtin_default(adapter.id);
+    let stored = read(&place.file)?.profiles;
+    Ok(std::iter::once(builtin)
+        .chain(stored.into_iter().map(|stored| stored.profile))
+        .filter(|profile| profile.kind == adapter.id)
+        .filter_map(|profile| {
+            let account = resolved(adapter, &place.home, &profile).ok()?;
+            Some((profile.id, account))
+        })
+        .collect())
+}
+
 /// Applies `op` to the profiles of the version `expected_version`, then
 /// installs or takes out the pieces of the accounts it touches.
 pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<ProfileApplied> {
     let place = place(env)?;
+    let named = match &op {
+        ProfileOp::Add {
+            account: Some(AccountRef::Folder(folder)),
+            ..
+        } => Some(PathBuf::from(folder)),
+        _ => None,
+    };
     let changed = {
         let _file = lock();
         let file = load(&place.file)?;
@@ -208,6 +234,9 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
             });
         }
     };
+    if let Some(folder) = named {
+        crate::account_sign_in::named(&folder);
+    }
     let judged = judge(env, changed.install.then(BTreeSet::new));
     let file = settle(&place.file, &judged)?;
     Ok(ProfileApplied {
@@ -483,7 +512,7 @@ fn resolved(
 /// or an absolute path, each a program this account can start
 /// (`hide_platform::programs::runnable`) and read as it starts
 /// (`hide_platform::programs::Start`). Why it cannot start otherwise.
-fn program_start(program: &str) -> Result<ProfileProgram, String> {
+pub(crate) fn program_start(program: &str) -> Result<ProfileProgram, String> {
     use hide_platform::programs::{Program, Start, account_path, runnable};
     let search = account_path().ok_or("this account's PATH cannot be read")?;
     let named = Path::new(program);

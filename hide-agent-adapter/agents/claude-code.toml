@@ -97,6 +97,19 @@ by = "folder"
 at = "usage"
 any = ["/claudeAiOauth/accessToken", "/claudeAiOauth/refreshToken"]
 
+# Its sign-in in a new account's folder, measured with 2.1.358 (2026-12-29):
+# it opens a page that comes back to it, through `BROWSER` or the system's own
+# opener, and prints another that wants a code pasted. An account's limit is
+# one organization's, and one person can be in several.
+[account.sign_in]
+run = ["auth", "login", "--claudeai"]
+undo = ["auth", "logout"]
+browser_variable = true
+
+[account.sign_in.who]
+id = ["/oauthAccount/accountUuid", "/oauthAccount/organizationUuid"]
+name = "/oauthAccount/emailAddress"
+
 [account.vars]
 CLAUDE_CONFIG_DIR = { default = "~/.claude", profile = "{account}" }
 

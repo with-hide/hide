@@ -10,6 +10,7 @@
 //! exec channel on a registered device, so a local and a remote checkout obey
 //! one contract (PRD S5.5 D-05, D-06).
 
+pub mod account_sign_in;
 pub mod ai;
 pub mod attachments;
 pub mod branch_merge;

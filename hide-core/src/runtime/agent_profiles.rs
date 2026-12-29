@@ -779,6 +779,9 @@ impl Runtime {
         if let Some(list) = &outcome.list {
             changed |= self.ingest_profiles(&job.machine, kit::ProfilesRead::Listed(list.clone()));
         }
+        if outcome.result.is_ok() {
+            changed |= self.account_sign_in_named(&job.change);
+        }
         if let (Change::Remove { id, .. }, Ok(_)) = (&job.change, &outcome.result) {
             changed |= self.forget_project_profile(&job.machine, id);
         }

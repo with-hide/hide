@@ -1295,7 +1295,7 @@ impl Env {
         }
     }
 
-    fn home(&self, missing: &str) -> HostResult<PathBuf> {
+    pub(crate) fn home(&self, missing: &str) -> HostResult<PathBuf> {
         self.home
             .clone()
             .ok_or_else(|| HostError::new(ErrorCode::Unsupported, missing))
@@ -1587,6 +1587,14 @@ pub fn handle_with_progress(
             &ours,
             std::time::Duration::from_millis(wait_ms),
         )),
+        Call::AccountSignIn { kind } => to_value(crate::account_sign_in::sign_in(
+            env,
+            &kind,
+            &mut |report| serde_json::to_value(report).is_ok_and(&mut *progress),
+        )?),
+        Call::AccountSignInDiscard { kind, folder } => {
+            to_value(crate::account_sign_in::discard(env, &kind, &folder)?)
+        }
         Call::RepositoryClone { source, parent } => {
             let parent = absolute(&parent)?;
             let home = env.home("HOME is not set, so no clone can be made under it")?;

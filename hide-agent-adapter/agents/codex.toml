@@ -84,6 +84,18 @@ by = "folder"
 at = "login"
 any = ["/OPENAI_API_KEY", "/tokens/access_token"]
 
+# Its sign-in in a new account's folder, measured with 0.180.0 (2026-12-29): it
+# opens its page itself, whatever `BROWSER` says, and prints the same one. A
+# team's account id is every member's, so the email tells two of them apart.
+[account.sign_in]
+run = ["login"]
+undo = ["logout"]
+
+[account.sign_in.who]
+claims = "/tokens/id_token"
+id = ["/tokens/account_id", "/claims/email"]
+name = "/claims/email"
+
 [account.vars]
 CODEX_HOME = { default = "~/.codex", profile = "{account}", isolated_home = true }
 
