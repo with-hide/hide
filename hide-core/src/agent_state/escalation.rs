@@ -351,6 +351,8 @@ pub(crate) fn lift(
         // A child blocked on a native question asks for an answer, as its own
         // row does (`turn::demand_verb`), not for an approval.
         let verb = match escalation.cause {
+            // A used-up limit has nothing to approve, seen or not.
+            Cause::ChildBlocked if super::stopped_at_limit(&rows[i]) => Verb::Answer,
             Cause::ChildBlocked => super::turn::demand_verb(&rows[i]).unwrap_or(verb),
             _ => verb,
         };

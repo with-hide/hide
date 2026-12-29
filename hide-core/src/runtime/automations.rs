@@ -2535,8 +2535,15 @@ impl Runtime {
             None if row.blocked => return changed,
             _ => {}
         }
-        if let Some(refused) = row.refused.as_ref() {
-            return match refused.refusal.kind {
+        // A limit the agent shows on its screen alone (Codex CLI) reports no
+        // refusal, and its turn reads as finished.
+        let refusal = if crate::agent_state::stopped_at_limit(&row) {
+            Some(hide_node_link::panes::RefusalKind::Limit)
+        } else {
+            row.refused.as_ref().map(|refused| refused.refusal.kind)
+        };
+        if let Some(refusal) = refusal {
+            return match refusal {
                 // The account's limit: trying again before it resets would
                 // be refused the same (D-16).
                 // A once automation's run stays a run, failed for the limit,

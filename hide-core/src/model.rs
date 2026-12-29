@@ -3207,6 +3207,11 @@ pub struct SidebarAgentSnapshot {
     /// something to read.
     pub spawn_origin_pane_id: Option<String>,
     pub lineage_collapsed: bool,
+    /// Its account's used-up usage limit stopped the agent
+    /// (`agent_turn::limit_reached`), whatever else is laid on the row since.
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) at_limit: bool,
     /// Present while its account's used-up usage limit holds this agent and
     /// Hide can carry its conversation to another account, which `이어하기`
     /// does (`Runtime::lay_profiles`).
@@ -3353,8 +3358,14 @@ pub struct AgentSleepSnapshot {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentLimitStop"))]
 pub struct LimitStopSnapshot {
-    /// The profiles of its agent a conversation went to by the operator's
-    /// word before, by id: going there again asks nothing.
+    /// The first profile of the account it runs in now, by id: whose usage
+    /// says when it opens again. None in an account no profile lists.
+    pub current: Option<String>,
+    /// The profiles of its agent on its machine in another account, by id,
+    /// `default` being the built-in one, in the machine's order.
+    pub elsewhere: Vec<String>,
+    /// The profiles a conversation went to by the operator's word before, by
+    /// id: going there again asks nothing.
     pub known: Vec<String>,
     /// The last move from here that did not happen.
     #[serde(skip_serializing_if = "Option::is_none")]

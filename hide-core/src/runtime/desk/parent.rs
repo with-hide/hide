@@ -669,7 +669,12 @@ impl Runtime {
         // A question Hide read from a turn that already reached the thread
         // wakes it no more (`Runtime::child_told_with_turn`); a prompt on the
         // screen is the session's turn asking, which reached no one.
-        if human.is_some() || own_prompt(row) && !self.child_told_with_turn(row) {
+        // A used-up limit stays the operator's though its turn's end was told:
+        // the thread's agent has no account to give.
+        if human.is_some()
+            || crate::agent_state::stopped_at_limit(row)
+            || own_prompt(row) && !self.child_told_with_turn(row)
+        {
             let since_ms = human
                 .and_then(|turn| turn.since_unix_ms)
                 .or(row.changed_at_unix_ms)
@@ -1767,7 +1772,6 @@ fn read_by_ai(row: &SidebarAgentSnapshot) -> bool {
 fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
-        || crate::agent_state::stopped_at_limit(row)
         || matches!(
             demand,
             crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval

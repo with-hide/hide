@@ -86,8 +86,9 @@ An agent its account's used-up usage limit stopped says `막힘` and `사용 한
 `이어하기` at the row's end lists the other accounts of its agent on its machine, each with the percent it has left, and the one picked takes the conversation over in the same pane, under the same registration (`agent_continue`, the move of `hide agent switch`, [ADR 0020](../adr/0020-agent-sleep.md)).
 
 - Once the conversation is open there Hide types the one line that has the agent go on (`heal_letters::go_on_line`), ahead of what waits in the pane's line.
-- The first time a conversation goes to an account Hide asks, since the talk and the files the agent read go there with it; going there again asks nothing, and the core keeps which (`AgentSleepStore::continued`), so every window agrees.
-- A move that did not happen says where to and why in the limit's place until the next press or the agent's next prompt (`limit_stop.failed`), the conversation staying where it was; text not sent in the input box refuses it and stays.
+- The first time a conversation goes to an account Hide asks, since the talk and the files the agent read go there with it; going there again asks nothing, and the core keeps which once a conversation went (`AgentSleepStore::continued`), so every window agrees; a connected device's built-in default is asked about each time.
+- A move that did not happen says where to and why in the limit's place until the next press or the agent's next prompt (`limit_stop.failed`), under whatever the agent asks or does now, the conversation staying where it was; text not sent in the input box refuses it and stays.
+- The core says which profiles are in another account (`limit_stop.elsewhere`), so one that shares the used-up account is not offered.
 - With no other account of the agent on the machine, and for an agent whose conversation Hide cannot carry, the row says the limit and offers nothing.
 - A figure is this machine's alone, so an account on a connected device shows `—` and its row no time.
 
@@ -96,7 +97,7 @@ Regression owners: `web/src/PaneContinue.test.tsx` and `continuing_an_agent_at_i
 ### In the View menu's other modes
 
 - Two lines ([Pane turn row mode](agent-rows.md#pane-turn-row-mode)) put the request on a line of its own over the ask.
-- Off draws no row: the ask's word rides the head after the title, in the question colour with no border, fill or wait, and opens the same sheet at the turn card's width; a raised descendant's ask stays on the children button's warning border, whose tree opens on it.
+- Off draws no row: the ask's word rides the head after the title, in the question colour with no border, fill or wait, and opens the same sheet at the turn card's width; `이어하기` stands after it for an agent at its usage limit; a raised descendant's ask stays on the children button's warning border, whose tree opens on it.
 
 While the agent works, `확인할 것 N` on the turn's row, or on the head in Off, opens the same sheet, and the row keeps it open while the agent goes on.
 

@@ -19,7 +19,7 @@ export function useLimitWords(agent: AgentRow | undefined): string | null {
   const usage = useShellStore((state) => (agent?.limit_stop ? state.usage : null));
   if (!agent?.limit_stop) return null;
   const now = Date.now();
-  return limitWords(t, requireInterfaceLanguage(i18n.language), agent, limitOpensAt(usage, agent, continueAccounts(rest, usage, agent, now).current, now), now);
+  return limitWords(t, requireInterfaceLanguage(i18n.language), agent, limitOpensAt(rest, usage, agent, now), now);
 }
 
 /**
@@ -28,14 +28,16 @@ export function useLimitWords(agent: AgentRow | undefined): string | null {
  * first time a conversation goes to an account Hide asks, since what the agent read goes there with it. Nothing is
  * drawn with no other account to go to.
  */
-export function ContinueElsewhere({ agent, actions }: { agent: AgentRow; actions: Actions }) {
+export function ContinueElsewhere({ agent, actions }: { agent: AgentRow | undefined; actions: Actions }) {
+  return agent?.limit_stop && agent.limit_stop.elsewhere.length > 0 ? <ContinueMenu agent={agent} known={agent.limit_stop.known} actions={actions} /> : null;
+}
+
+function ContinueMenu({ agent, known, actions }: { agent: AgentRow; known: readonly string[]; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((state) => state.rest);
   const usage = useShellStore((state) => state.usage);
   const [asking, setAsking] = useState<StartItem | null>(null);
-  const { others } = continueAccounts(rest, usage, agent, Date.now());
-  if (!agent.limit_stop || others.length === 0) return null;
-  const known = agent.limit_stop.known;
+  const others = continueAccounts(rest, usage, agent, Date.now());
   const go = (item: StartItem) => actions.continueAgent(agent.pane_id, item.profile);
   const accountName = (item: StartItem) => item.name ?? t("agentProfiles.builtIn");
   const name = asking ? accountName(asking) : "";

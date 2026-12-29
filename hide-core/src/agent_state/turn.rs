@@ -731,13 +731,7 @@ pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
 /// (`agent_turn::limit_reached`) and nothing it started still runs: a block a
 /// reset ends, or another account that takes the conversation over.
 pub(crate) fn stopped_at_limit(agent: &SidebarAgentSnapshot) -> bool {
-    let noticed = matches!(
-        agent.ask_subject,
-        Some(crate::model::AskSubject::Screen {
-            asks: hide_agent_adapter::definition::Asks::UsageLimit
-        })
-    );
-    noticed && !has_work_in_progress(agent)
+    agent.at_limit && !has_work_in_progress(agent)
 }
 
 /// Whether the row waits on someone: a question or approval of its own, a

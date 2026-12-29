@@ -1079,6 +1079,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         raised_hint: None,
         spawn_origin_pane_id: None,
         lineage_collapsed: false,
+        at_limit: crate::agent_state::agent_turn::limit_reached(&agent),
         limit_stop: None,
         sleep: None,
         row_facts: agent.facts,

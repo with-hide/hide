@@ -536,7 +536,10 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         raised_hint: Some(text("raised_hint")),
         spawn_origin_pane_id: Some(text("spawn_origin_pane_id")),
         lineage_collapsed: true,
+        at_limit: Default::default(),
         limit_stop: Some(crate::model::LimitStopSnapshot {
+            current: Some(text("current")),
+            elsewhere: vec![text("elsewhere")],
             known: vec![text("known")],
             failed: Some(crate::model::AgentSwitchFailedSnapshot {
                 to: Some(text("to")),

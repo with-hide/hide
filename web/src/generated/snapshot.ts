@@ -5023,8 +5023,18 @@ export interface ViewLimitsSnapshot {
  */
 export interface AgentLimitStop {
   /**
-   * The profiles of its agent a conversation went to by the operator's
-   * word before, by id: going there again asks nothing.
+   * The first profile of the account it runs in now, by id: whose usage
+   * says when it opens again. None in an account no profile lists.
+   */
+  current: string | null;
+  /**
+   * The profiles of its agent on its machine in another account, by id,
+   * `default` being the built-in one, in the machine's order.
+   */
+  elsewhere: string[];
+  /**
+   * The profiles a conversation went to by the operator's word before, by
+   * id: going there again asks nothing.
    */
   known: string[];
   /**

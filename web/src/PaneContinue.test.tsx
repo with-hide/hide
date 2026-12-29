@@ -30,7 +30,9 @@ const window = (kind: string, used_percent: number, resets_at_s: number) => ({ k
 const limits = (...windows: unknown[]) => ({ state: "reading", value: { windows } });
 
 /** The pane of a Claude at its limit in the account `first`, on a machine that also has `second` and the agent's own. */
-async function mount(limit_stop: AgentLimitStop, accounts = ["first", "second"]) {
+async function mount(stop: Partial<AgentLimitStop>) {
+  const accounts = ["first", "second"];
+  const limit_stop = { current: "first", elsewhere: ["default", "second"], known: [], ...stop };
   vi.useFakeTimers({ now: NOW });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -38,7 +40,7 @@ async function mount(limit_stop: AgentLimitStop, accounts = ["first", "second"])
   initializeInterfaceI18n("en");
   const profiles = accounts.map((id) => ({ id, kind: "claude-code", name: id, account: `/accounts/${id}`, program: null, env_keys: [], version: 1 }));
   const subject = { cause: "screen", asks: "usage_limit" } as const;
-  const agent = legacyAgentRow({ pane_id: "p1", agent_kind: "claude", ...(accounts[0] ? { profile: accounts[0] } : {}), demand: "error", ask_subject: subject, limit_stop });
+  const agent = legacyAgentRow({ pane_id: "p1", agent_kind: "claude", demand: "error", ask_subject: subject, limit_stop });
   const rest = {
     navigator: { siblings_shown: 5, devices: [{ id: agent.device_id, kind: "local", kit: { profiles: { state: "listed", version: 1, profiles, defaults: {} } } }] },
     status: { pane_focus_request: null },
@@ -67,7 +69,7 @@ const asked = () => document.querySelector("[data-pane-continue-ask]");
 const moved = (profile: string) => [{ schema_version: 2, kind: "agent_continue", payload: { pane_id: "p1", profile } }];
 
 it("says when the account opens again and asks once before a conversation goes to another account", async () => {
-  const { container, pick, events, said } = await mount({ known: [] });
+  const { container, pick, events, said } = await mount({});
   expect(container.querySelector("[data-pane-ask-lead]")!.textContent).toBe("Blocked");
   expect(said()).toMatch(/^Usage limit · opens again at 2:30\sPM$/u);
   await pick("second");
@@ -88,8 +90,8 @@ it("says why the last move did not happen, and offers nothing where the agent ha
   const { said } = await mount({ known: ["second"], failed: { to: "second", code: "agent_switch_not_copied" } });
   expect(said()).toBe("Could not open it on second · the conversation is still here");
   await unmount();
-  const signedOut = await mount({ known: [], failed: { to: "second", code: "profile_signed_out" } });
+  const signedOut = await mount({ failed: { to: "second", code: "profile_signed_out" } });
   expect(signedOut.said()).toBe("Not moved: second needs a sign-in");
   await unmount();
-  expect((await mount({ known: [] }, [])).button()).toBeNull();
+  expect((await mount({ elsewhere: [] })).button()).toBeNull();
 });

@@ -12,18 +12,19 @@ import { resetTime } from "./usage";
 
 type T = TFunction<"translation">;
 
-/** The account the agent runs in now, and the other accounts of its agent on its machine, in the machine's order. */
-export function continueAccounts(rest: SnapshotRest | null, usage: UsageSnapshot | null, agent: AgentRow, now: number): { current: StartItem | null; others: StartItem[] } {
-  const items = startItems(rest, paneDevice(rest, agent.pane_id), usage, now).items.filter((item) => item.kind === agent.agent_kind);
-  const current = items.find((item) => item.name === (agent.profile ?? null)) ?? null;
-  return { current, others: items.filter((item) => item !== current) };
+/** The other accounts of the agent on its machine the core says its conversation can go to, in the machine's order, with what each has left. */
+export function continueAccounts(rest: SnapshotRest | null, usage: UsageSnapshot | null, agent: AgentRow, now: number): StartItem[] {
+  const elsewhere = agent.limit_stop?.elsewhere ?? [];
+  return startItems(rest, paneDevice(rest, agent.pane_id), usage, now).items.filter((item) => item.kind === agent.agent_kind && elsewhere.includes(item.profile));
 }
 
 /** When the account's used-up window opens again, the last of them when several are; null when no reading says. */
-export function limitOpensAt(usage: UsageSnapshot | null, agent: AgentRow, current: StartItem | null, now: number): number | null {
-  const row = current && ownAgentUsage(usage, agent.agent_kind);
+export function limitOpensAt(rest: SnapshotRest | null, usage: UsageSnapshot | null, agent: AgentRow, now: number): number | null {
+  const current = agent.limit_stop?.current;
+  // The usage read is this machine's alone.
+  const row = current && usage?.nodes[0]?.node === paneDevice(rest, agent.pane_id) ? ownAgentUsage(usage, agent.agent_kind) : null;
   if (!row) return null;
-  const cell = current.profile === BUILT_IN_PROFILE ? row.limits : row.profiles?.find((profile) => profile.id === current.profile)?.limits;
+  const cell = current === BUILT_IN_PROFILE ? row.limits : row.profiles?.find((profile) => profile.id === current)?.limits;
   if (cell?.state !== "reading") return null;
   const spent = cell.value.windows.flatMap(({ outcome }) => (outcome.state === "open" && outcome.used_percent >= 100 && outcome.resets_at_s * 1000 > now ? [outcome.resets_at_s * 1000] : []));
   return spent.length > 0 ? Math.max(...spent) : null;

@@ -650,12 +650,26 @@
     "AgentLimitStop": {
       "type": "object",
       "properties": {
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first profile of the account it runs in now, by id: whose usage\nsays when it opens again. None in an account no profile lists."
+        },
+        "elsewhere": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The profiles of its agent on its machine in another account, by id,\n`default` being the built-in one, in the machine's order."
+        },
         "known": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "The profiles of its agent a conversation went to by the operator's\nword before, by id: going there again asks nothing."
+          "description": "The profiles a conversation went to by the operator's word before, by\nid: going there again asks nothing."
         },
         "failed": {
           "description": "The last move from here that did not happen.",
@@ -668,6 +682,8 @@
       },
       "description": "What `이어하기` on an agent its usage limit stopped has to know.",
       "required": [
+        "current",
+        "elsewhere",
         "known"
       ]
     },

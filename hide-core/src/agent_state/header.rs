@@ -394,14 +394,16 @@ fn own_ask(agent: &SidebarAgentSnapshot) -> Option<BandKind> {
     use super::RequestVerb;
     use super::escalation::Verb;
     // A move to another account that did not happen is said until the next
-    // prompt, also over an agent that opened again at rest.
-    if agent
-        .limit_stop
-        .as_ref()
-        .is_some_and(|stop| stop.failed.is_some())
-    {
-        return Some(BandKind::Blocked);
-    }
+    // prompt, also over an agent that opened again at rest; what the agent
+    // asks now, and its work, come first.
+    let not_moved = || {
+        (agent.turn.phase == crate::model::TurnPhase::Resting
+            && agent
+                .limit_stop
+                .as_ref()
+                .is_some_and(|stop| stop.failed.is_some()))
+        .then_some(BandKind::Blocked)
+    };
     match agent.state.verb {
         RequestVerb::Answer => Some(match super::turn::demand_verb(agent) {
             Some(Verb::Approval) => BandKind::Approval,
@@ -412,6 +414,6 @@ fn own_ask(agent: &SidebarAgentSnapshot) -> Option<BandKind> {
         RequestVerb::Stopped => Some(BandKind::Stopped),
         RequestVerb::Working => None,
         _ if agent.demand == "question" => Some(BandKind::Answer),
-        _ => None,
+        _ => not_moved(),
     }
 }
