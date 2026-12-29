@@ -12,6 +12,8 @@
 //! `path`), Hermes 1.1.1 (`terminal` with `command`, `read_file` and
 //! `write_file` with `path`, `patch` with `path` or a patch text in `patch`,
 //! and the tools of its own below, from `CODE_TOOLS` to `HERMES_UNJUDGED`),
+//! OpenCode 2.6.7 (`shell` with `command`, `read`, `write` and `edit` with
+//! `path`, `patch` with the patch text in `patchText`),
 //! agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
 //! `view_file` with `AbsolutePath`, `write_to_file`, `replace_file_content`
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
@@ -35,12 +37,13 @@ pub struct ToolCall {
 /// The shell tools by name, across runtimes; Claude Code's `PowerShell`
 /// carries the `Bash` tool's fields, and so does Pi's `powershell`, off unless
 /// a start names it and handed on under that name (Pi 1.9.1 on Windows).
-const SHELL_TOOLS: [&str; 8] = [
+const SHELL_TOOLS: [&str; 9] = [
     "Bash",
     "PowerShell",
     "powershell",
     "run_terminal_command",
     "Shell",
+    "shell",
     "bash",
     "run_command",
     "terminal",
@@ -91,8 +94,8 @@ const PATH_KEYS: [&str; 6] = [
 const PATH_LIST_KEYS: [&str; 1] = ["paths"];
 
 /// The keys a patch tool's input carries its text under (omp's `edit` in its
-/// patch form, `input`).
-const PATCH_KEYS: [&str; 3] = ["command", "patch", "input"];
+/// patch form, `input`, and OpenCode's `patch`, `patchText`).
+const PATCH_KEYS: [&str; 4] = ["command", "patch", "input", "patchText"];
 
 /// The tools that run a text of code, judged as the shell call that runs the
 /// same text inline ([`inline`]): Hermes's two, and the `eval` of omp and omo.
@@ -116,6 +119,11 @@ fn inline(tool: &str, language: Option<&str>) -> &'static str {
 /// omp's tool that rewrites every place a pattern of code matches in the files,
 /// folders and patterns of files its `paths` list.
 const REWRITE_TOOLS: [&str; 1] = ["ast_edit"];
+
+/// OpenCode's tool that takes a worktree away with every file in it, judged as
+/// a change to the files of its folder.
+const REMOVE_TOOLS: [&str; 1] = ["opencode_worktree_remove"];
+const REMOVE_KEYS: [&str; 1] = ["directory"];
 
 /// omp's tool that asks a language server, and its actions that change files:
 /// a rename unless `apply` is false, a code action where it is true, and a
@@ -246,8 +254,48 @@ pub const OMP_UNJUDGED: [&str; 26] = [
     "yield",
 ];
 
-/// The lists above as Hide's extension for Pi and omp and its plugin for
-/// Hermes read them, so a tool or a key added here is one they ask about: each
+/// OpenCode 2.6.7's other built-in tools, which no guard judges: they search,
+/// read, ask, reach the web, or name, list and make things of OpenCode's own.
+/// Four kinds of them make others act, and what those do is judged by itself:
+///
+/// - `execute` runs JavaScript whose only way to a file or a program is
+///   another tool, and each one it calls comes to the guards as a call;
+/// - `subagent` and `opencode_session_*` start, prompt, stop or move a
+///   conversation, whose own calls are judged by the folder they run in;
+/// - `automation_*` keep a prompt for later, whose conversation runs in the
+///   same server and through the same guards;
+/// - `opencode_worktree_create` makes a new folder and changes no file that is
+///   there, as `git worktree add` does, which runs too.
+pub const OPENCODE_UNJUDGED: [&str; 25] = [
+    "automation_create",
+    "automation_delete",
+    "automation_list",
+    "automation_pause",
+    "automation_resume",
+    "automation_update",
+    "execute",
+    "glob",
+    "grep",
+    "opencode_list_mcp_events",
+    "opencode_list_mcp_resources",
+    "opencode_models",
+    "opencode_read_mcp_resource",
+    "opencode_session_create",
+    "opencode_session_interrupt",
+    "opencode_session_move",
+    "opencode_session_prompt",
+    "opencode_session_rename",
+    "opencode_worktree_create",
+    "opencode_worktree_list",
+    "question",
+    "skill",
+    "subagent",
+    "webfetch",
+    "websearch",
+];
+
+/// The lists above as Hide's extension for Pi and omp and its plugins for
+/// Hermes and OpenCode read them, so a tool or a key added here is one they ask about: each
 /// kind of call with its tools, the arguments sent as they are, those that
 /// list files and those sent by their file lines alone.
 /// `bound` is what a plan's record calls the kind
@@ -261,6 +309,7 @@ pub(crate) fn script_tools() -> Value {
         "input": {"tools": INPUT_TOOLS, "keys": INPUT_KEYS, "bound": "shell", "actions": INPUT_ACTIONS},
         "write": {"tools": WRITE_TOOLS, "keys": PATH_KEYS, "bound": "write", "lists": PATH_LIST_KEYS, "patch": PATCH_KEYS},
         "rewrite": {"tools": REWRITE_TOOLS, "keys": [], "bound": "write", "lists": PATH_LIST_KEYS},
+        "remove": {"tools": REMOVE_TOOLS, "keys": REMOVE_KEYS, "bound": "write"},
         "server": {"tools": SERVER_TOOLS, "keys": SERVER_KEYS, "bound": "write", "actions": SERVER_ACTIONS},
         "output": {"tools": OUTPUT_TOOLS, "keys": OUTPUT_KEYS, "bound": "write"},
         "read": {"tools": READ_TOOLS, "keys": PATH_KEYS},
@@ -318,7 +367,7 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 }
 
 /// What `tool` of `dialect`'s runtime with `input` does, for a hook payload
-/// and for the scripts of Pi, omp and Hermes alike. A shell call carries
+/// and for the scripts of Pi, omp, Hermes and OpenCode alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
     let text = |keys: &[&str]| {
@@ -361,6 +410,9 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
     }
     if SERVER_TOOLS.contains(&tool) {
         return server_action(input);
+    }
+    if REMOVE_TOOLS.contains(&tool) {
+        return text(&REMOVE_KEYS).map(|folder| Action::Rewrite(vec![folder.to_owned()]));
     }
     let paths = paths(input);
     if REWRITE_TOOLS.contains(&tool) {
@@ -580,7 +632,7 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
     let script = |dialect, tool| {
         action(dialect, tool, &json!({ "command": command })).expect("a shell call is read")
     };
-    vec![
+    let calls = vec![
         (
             "Claude Code Bash",
             hook(
@@ -617,7 +669,7 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
             ),
         ),
         (
-            "agy",
+            "Antigravity",
             hook(
                 json!({"toolCall": {"name": "run_command", "args": {"CommandLine": command, "Cwd": "/r"}}, "workspacePaths": ["/r"]}),
                 HookDialect::Antigravity,
@@ -626,5 +678,71 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
         ("Pi", script(HookDialect::Pi, "bash")),
         ("omp", script(HookDialect::Omp, "bash")),
         ("Hermes", script(HookDialect::Hermes, "terminal")),
-    ]
+        ("OpenCode", script(HookDialect::OpenCode, "shell")),
+    ];
+    // An agent whose row says its calls are guarded and that has none here is
+    // one whose shell nobody ever read.
+    for row in guarded_rows() {
+        assert!(
+            calls
+                .iter()
+                .filter_map(|(name, _)| name.strip_prefix(row.label))
+                .any(|tool| tool.is_empty() || tool.starts_with(' ')),
+            "{}: its row declares `guard`, and no shell call of it is read here",
+            row.id
+        );
+    }
+    calls
+}
+
+/// The declared agents whose tool calls the guards judge, the ones Hide does
+/// not offer yet among them.
+#[cfg(test)]
+pub(crate) fn guarded_rows() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
+    hide_agent_adapter::declared().filter(|row| row.guard.is_some())
+}
+
+/// A write of the file `path` as each runtime's plainest file tool sends it,
+/// read as [`every_runtimes_shell_call`] reads a command: every guarded agent
+/// has one.
+#[cfg(test)]
+pub(crate) fn every_runtimes_file_write(path: &str) -> Vec<(&'static str, Option<Action>)> {
+    use serde_json::json;
+    guarded_rows()
+        .map(|row| {
+            let hook = |payload: Value, dialect| {
+                read_hook(payload.to_string().as_bytes(), false, dialect).map(|call| call.action)
+            };
+            let dialect = row.guard.expect("a guarded row names its dialect");
+            let named = json!({ "path": path, "content": "x" });
+            let patch = format!("*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch");
+            let action = match dialect {
+                HookDialect::ClaudeCode => hook(
+                    json!({"cwd": "/r", "tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}}),
+                    dialect,
+                ),
+                HookDialect::Codex => hook(
+                    json!({"cwd": "/r", "tool_name": "apply_patch", "tool_input": {"command": patch}}),
+                    dialect,
+                ),
+                HookDialect::Cursor => hook(
+                    json!({"tool_name": "Write", "tool_input": {"file_path": path}, "workspace_roots": ["/r"]}),
+                    dialect,
+                ),
+                HookDialect::Grok => hook(
+                    json!({"cwd": "/r", "toolName": "write", "toolInput": {"file_path": path, "content": "x"}}),
+                    dialect,
+                ),
+                HookDialect::Antigravity => hook(
+                    json!({"toolCall": {"name": "write_to_file", "args": {"TargetFile": path, "CodeContent": "x"}}, "workspacePaths": ["/r"]}),
+                    dialect,
+                ),
+                HookDialect::Pi | HookDialect::Omp | HookDialect::OpenCode => {
+                    action(dialect, "write", &named)
+                }
+                HookDialect::Hermes => action(dialect, "write_file", &named),
+            };
+            (row.id, action)
+        })
+        .collect()
 }

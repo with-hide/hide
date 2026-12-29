@@ -502,6 +502,12 @@ export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof sta
 /** Once the screen a press opened, or went back to, has come to rest: until then it takes no press and stands beside its place (`PageStack.tsx`). */
 export const atRest = (page: Page) => expect(page.locator("[data-phone-moving]")).toHaveCount(0);
 
+/**
+ * The words of the message that begins with `begin`. A message's row reads its time first, whose last digit runs into a number its words
+ * begin with (`14:23` and `6번째`), so words looked for anywhere in it are found in another message's at some minutes of the hour.
+ */
+export const saying = (page: Page, begin: string) => page.getByText(new RegExp(`^${begin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+
 /** What the phone keeps on its disk (`keptStore.ts`): how many records its Views and its last lists take, and every word of them, so one left in the clear anywhere is found. */
 export const keptOnDisk = (page: Page) => page.evaluate(async () => {
   const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });

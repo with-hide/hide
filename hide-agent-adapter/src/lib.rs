@@ -43,13 +43,14 @@ pub enum AgentId {
     Omp,
     Antigravity,
     Hermes,
+    OpenCode,
     Cursor,
 }
 
 impl AgentId {
     pub const fn adapter(self) -> &'static AgentAdapter {
         match self {
-            Self::Hermes => &declarations::HERMES,
+            Self::OpenCode => &declarations::OPENCODE,
             Self::Cursor => &declarations::RETIRED_CURSOR,
             _ => &ADAPTERS[self as usize],
         }
@@ -59,9 +60,9 @@ impl AgentId {
 /// The input and output protocol of an agent's own hook: how its payload
 /// names the shell call and session, and how a refusal is written. Claude
 /// Code's and Codex's six-event hook, a script file of Hide's in the agent's
-/// own folder (Pi's and omp's extension and Hermes's plugin), which calls the
-/// same helper, and Grok's own hook file. Cursor's dialect remains for legacy
-/// cleanup.
+/// own folder (Pi's and omp's extension, Hermes's and OpenCode's plugins), which
+/// calls the same helper, and Grok's own hook file. Cursor's dialect remains for
+/// legacy cleanup.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum HookDialect {
     ClaudeCode,
@@ -72,10 +73,11 @@ pub enum HookDialect {
     Omp,
     Antigravity,
     Hermes,
+    OpenCode,
 }
 
 impl HookDialect {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Grok,
@@ -83,6 +85,7 @@ impl HookDialect {
         Self::Omp,
         Self::Antigravity,
         Self::Hermes,
+        Self::OpenCode,
     ];
 
     pub const fn adapter(self) -> &'static AgentAdapter {
@@ -95,6 +98,7 @@ impl HookDialect {
             Self::Omp => AgentId::Omp.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
             Self::Hermes => AgentId::Hermes.adapter(),
+            Self::OpenCode => AgentId::OpenCode.adapter(),
         }
     }
 }
@@ -129,6 +133,8 @@ pub enum PluginDialect {
     Omp,
     /// Hermes's plugin: a folder of Hide's own.
     Hermes,
+    /// OpenCode's plugin: a folder of Hide's own with two halves.
+    OpenCode,
 }
 
 impl PluginDialect {
@@ -136,7 +142,7 @@ impl PluginDialect {
     pub const fn noun(self) -> &'static str {
         match self {
             Self::Pi | Self::Omp => "extension",
-            Self::Hermes => "plugin",
+            Self::Hermes | Self::OpenCode => "plugin",
         }
     }
 }
@@ -220,7 +226,7 @@ impl ThreadReading {
 }
 
 /// The local agent session formats Hide reads, each a file per session but
-/// Hermes's, one database of every session.
+/// Hermes's and OpenCode's, one database of every session.
 // `hide_session::Agent` is this type: which reader reads an agent's records.
 // The variant names are the wire and store names, in the order the generated
 // contract lists them.
@@ -237,12 +243,14 @@ pub enum SessionFormat {
     Cursor,
     Antigravity,
     Hermes,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 impl SessionFormat {
     /// Every format with a reader, the ones no listing walks yet included
     /// ([`Self::supported`]).
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Codex,
         Self::Claude,
         Self::Grok,
@@ -251,6 +259,7 @@ impl SessionFormat {
         Self::Cursor,
         Self::Antigravity,
         Self::Hermes,
+        Self::OpenCode,
     ];
 
     pub const fn adapter(self) -> &'static AgentAdapter {
@@ -263,13 +272,14 @@ impl SessionFormat {
             Self::Cursor => AgentId::Cursor.adapter(),
             Self::Antigravity => AgentId::Antigravity.adapter(),
             Self::Hermes => AgentId::Hermes.adapter(),
+            Self::OpenCode => AgentId::OpenCode.adapter(),
         }
     }
 
     /// The session formats Hide reads for the operator, including retained
     /// history for retired agents, independent of active launch, hook or
     /// provider support. Every listing walks this list, so a format whose row
-    /// is not in [`ADAPTERS`] yet (Hermes's) shows on no screen.
+    /// is not in [`ADAPTERS`] yet shows on no screen.
     pub fn supported() -> impl Iterator<Item = Self> {
         ADAPTERS
             .iter()
@@ -297,6 +307,7 @@ impl SessionFormat {
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
             Self::Hermes => "hermes",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -339,7 +350,7 @@ impl SessionFormat {
         self.records().jsonl
     }
     /// The records are read on in order from where a reader stopped: JSON
-    /// lines from an offset, Hermes's rows from a row. Cursor's graph keeps no
+    /// lines from an offset, Hermes's and OpenCode's rows from a row. Cursor's graph keeps no
     /// such order.
     pub const fn reads_on(self) -> bool {
         !matches!(self, Self::Cursor)
@@ -386,6 +397,10 @@ pub struct Launch {
     pub prompt: &'static [&'static str],
     pub resume: &'static [&'static str; 2],
     pub fork: &'static [&'static str],
+    /// The commands typed into the fork's pane, for an agent that forks by no
+    /// option: the last makes the fork, and one before it takes the
+    /// conversation, which `fork` did not open.
+    pub fork_typed: &'static [&'static str],
     /// `None` for an agent whose pane a sleep closes.
     pub quit: Option<Quit>,
     pub sleeps_without_session: bool,
@@ -408,13 +423,18 @@ impl Launch {
     /// How the first interactive prompt is given at the start, `{}` replaced
     /// by the prompt, which the native CLI holds through its own start
     /// screens.
-    pub const fn prompt_form(&self) -> [&'static str; 2] {
-        [self.prompt[0], "{}"]
+    pub fn prompt_form(&self) -> Vec<String> {
+        self.prompt_arguments("{}")
     }
 
-    /// The words a start adds to carry `prompt`, in [`Self::prompt_form`].
+    /// The words a start adds to carry `prompt`, in [`Self::prompt_form`]:
+    /// the option and the prompt, one word for an option that ends with `=`.
+    /// The prompt ends the last of them.
     pub fn prompt_arguments(&self, prompt: &str) -> Vec<String> {
-        vec![self.prompt[0].to_owned(), prompt.to_owned()]
+        match self.prompt[0] {
+            option if option.ends_with('=') => vec![format!("{option}{prompt}")],
+            option => vec![option.to_owned(), prompt.to_owned()],
+        }
     }
 
     /// Whether native arguments already give the start a prompt: they hold
@@ -424,10 +444,9 @@ impl Launch {
         args.iter().any(|arg| {
             arg == "--"
                 || self.prompt.iter().any(|option| {
-                    arg == option
-                        || arg
-                            .strip_prefix(option)
-                            .is_some_and(|rest| rest.starts_with('='))
+                    arg.strip_prefix(option).is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with('=') || option.ends_with('=')
+                    })
                 })
         })
     }
@@ -449,6 +468,11 @@ impl Launch {
     /// The words that open `session` as a new conversation.
     pub fn fork_arguments(&self, session: &str) -> Vec<String> {
         with_session(self.fork, session)
+    }
+
+    /// The commands then typed to make the fork of `session`.
+    pub fn fork_commands(&self, session: &str) -> Vec<String> {
+        with_session(self.fork_typed, session)
     }
 }
 
@@ -503,15 +527,43 @@ impl FullAccess {
 /// a parameter in it stays literal (`opus[1m]` and `$HOME` reached the agent
 /// unchanged through zsh, measured on Herdr 0.9.5, 2026-10-18), and the name
 /// is held to the characters model ids use so it can never read as an option
-/// or carry a space or a control character.
-pub fn valid_model(model: &str) -> bool {
+/// or carry a space or a control character. `None` is a name it takes.
+pub fn model_refusal(model: &str) -> Option<ModelRefusal> {
     // A leading dash would read as an option to the agent's CLI.
-    !model.is_empty()
+    let taken = !model.is_empty()
         && !model.starts_with('-')
-        && model.len() <= 80
         && model
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/[]".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/@[]".contains(&byte));
+    if !taken {
+        return Some(ModelRefusal::Characters);
+    }
+    (model.len() > MODEL_NAME_LIMIT).then_some(ModelRefusal::Length)
+}
+
+/// The longest model name a start takes.
+const MODEL_NAME_LIMIT: usize = 80;
+
+/// What of a model name a start does not take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelRefusal {
+    /// A space or a sign no model id has, or a dash in front.
+    Characters,
+    Length,
+}
+
+impl std::fmt::Display for ModelRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Characters => formatter.write_str(
+                "a model name holds letters, digits and -._:/@[] alone and does not begin with -",
+            ),
+            Self::Length => write!(
+                formatter,
+                "a model name is at most {MODEL_NAME_LIMIT} characters"
+            ),
+        }
+    }
 }
 
 /// The model and reasoning effort an agent was started with; both empty is
@@ -555,8 +607,8 @@ impl Launch {
             if self.model.is_empty() {
                 return Err("this agent takes no model at launch".to_owned());
             }
-            if !valid_model(model) {
-                return Err(format!("model `{model}` is not a model name"));
+            if let Some(refusal) = model_refusal(model) {
+                return Err(format!("model `{model}` is refused: {refusal}"));
             }
             arguments.extend(self.model.iter().map(|part| part.replace("{}", model)));
         }
@@ -870,7 +922,8 @@ impl AgentAdapter {
     /// Where `path` is below the home for the default profile, as `~/…`:
     /// how an agent's own documents name the place (`~/.codex/AGENTS.md`).
     pub fn spelled_below_home(&self, path: AccountPath) -> Option<String> {
-        default_folder(self.account_rule()?, path).map(|parts| format!("~/{}", parts.join("/")))
+        default_folder(self.account_rule()?, path, Os::current())
+            .map(|parts| format!("~/{}", parts.join("/")))
     }
 
     /// [`resolve`] for this agent's built-in definition.
@@ -899,11 +952,20 @@ impl AgentAdapter {
 }
 
 /// Every agent that declares what Hide does with it: the ones Hide offers
-/// ([`ADAPTERS`]), and the one whose row waits outside that list until Hide can
-/// start it. What an agent already has of Hide's asks this one, since a script
-/// in its folder speaks whether Hide offers the agent yet or not.
+/// ([`ADAPTERS`]), and one whose row waits outside that list until Hide can
+/// start it ([`waits`]), OpenCode's today. What an agent already has of Hide's
+/// asks this one, since a script in its folder speaks whether Hide offers the
+/// agent yet or not.
 pub fn declared() -> impl Iterator<Item = &'static AgentAdapter> {
-    ADAPTERS.iter().chain([AgentId::Hermes.adapter()])
+    ADAPTERS.iter().chain([AgentId::OpenCode.adapter()])
+}
+
+/// Whether the built-in agent `id` is declared and its row waits outside
+/// [`ADAPTERS`]: Hide offers it nowhere, so its definition file is not among
+/// the built-in ones ([`definition::builtins`]) either. No pane is known by it,
+/// and a file of the operator's own with the same id is theirs.
+pub(crate) fn waits(id: &str) -> bool {
+    declared().any(|row| row.id == id) && !ADAPTERS.iter().any(|row| row.id == id)
 }
 
 /// The adapter whose hooks, session reader and behavior an agent of `kind`

@@ -2221,9 +2221,16 @@ fn agent_start_remembers_its_choice_and_answers_its_own_request() {
         .unwrap()
     };
 
-    assert!(runtime.dispatch_json(&start("codex", "--yolo", "r1")));
+    for (model, wrong) in [
+        ("two words", "agent_start.model_characters"),
+        (&"m".repeat(81), "agent_start.model_too_long"),
+        ("--yolo", "agent_start.model_characters"),
+    ] {
+        assert!(runtime.dispatch_json(&start("codex", model, "r1")));
+        let error = runtime.snapshot.status.last_error.clone().expect("refusal");
+        assert_eq!(error.kind, wrong, "{model}");
+    }
     let error = runtime.snapshot.status.last_error.clone().expect("refusal");
-    assert_eq!(error.kind, "agent_start.unknown_model");
     assert_eq!(error.request_id.as_deref(), Some("r1"));
     assert!(runtime.snapshot.task_operation.is_none());
     assert_eq!(runtime.snapshot.ui_state.agent_start, Default::default());

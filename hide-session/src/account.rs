@@ -57,8 +57,8 @@ struct Registered {
     key: AccountKey,
     /// The account's place.
     root: Root,
-    /// Every place of the account (`hide_agent_adapter::resolve`), when it
-    /// could be resolved.
+    /// Every place of the account (`hide_agent_adapter::resolve`); `None`
+    /// for retired Cursor, whose sessions alone have one.
     places: Option<Account>,
 }
 
@@ -81,17 +81,24 @@ impl Accounts {
         // Every format with a reader, so a read that names a session finds
         // its place whether or not Hide lists the agent's sessions yet.
         for agent in Agent::ALL {
-            let Some(adapter) = adapter(agent) else {
-                continue;
+            let below_home = crate::store::of(agent).below_home.map(|place| Root {
+                anchor: home.to_path_buf(),
+                place: home.join(place),
+            });
+            let default = match adapter(agent) {
+                Some(adapter) => {
+                    default_root(home, adapter).map(|(root, places)| (root, Some(places)))
+                }
+                None => below_home.map(|root| (root, None)),
             };
-            let Some((root, places)) = default_root(home, adapter) else {
+            let Some((root, places)) = default else {
                 continue;
             };
             registered.push(Registered {
                 agent,
                 key: AccountKey::Default,
                 root,
-                places: Some(places),
+                places,
             });
         }
         Self {
@@ -227,8 +234,7 @@ impl Accounts {
     }
 
     /// The account a read of `agent` locates its session in: the one
-    /// [`Self::reading`] chose, else the default. `None` for an agent that
-    /// keeps no account (Cursor).
+    /// [`Self::reading`] chose, else the default.
     pub(crate) fn root(&self, agent: Agent) -> Option<&Root> {
         self.registered
             .iter()

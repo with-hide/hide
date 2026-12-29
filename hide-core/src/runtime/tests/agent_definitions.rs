@@ -1,6 +1,6 @@
 //! Agent definition files through the core (PRD engine-bundle-3-core-owns
 //! B1, B21, B24): a core no read was handed to answers `hide agent catalog`
-//! and starts the kinds of the six agents as they were; once the daemon
+//! and starts the kinds of its own agents as they were; once the daemon
 //! hands its read in, the catalog lists every built-in and operator
 //! definition with its source and screen rules, and each file left out
 //! with why.
@@ -9,7 +9,15 @@ use super::*;
 use hide_agent_adapter::definition::{Catalog, UserFile, builtins};
 use serde_json::Value;
 
-const SIX: [&str; 6] = ["claude-code", "codex", "grok", "pi", "omp", "antigravity"];
+const STARTED: [&str; 7] = [
+    "claude-code",
+    "codex",
+    "grok",
+    "pi",
+    "omp",
+    "antigravity",
+    "hermes",
+];
 /// The fields every catalog row carries.
 const ROW_FIELDS: [&str; 18] = [
     "agent",
@@ -51,11 +59,11 @@ fn row<'a>(catalog: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
-fn a_core_handed_no_read_keeps_the_six_agents_in_the_catalog_and_spawn_and_reads_nothing() {
+fn a_core_handed_no_read_keeps_the_started_agents_in_the_catalog_and_spawn_and_reads_nothing() {
     let mut runtime = runtime();
     let node = crate::node::TEST_NODE;
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
-    assert_eq!(ids(&catalog), SIX);
+    assert_eq!(ids(&catalog), STARTED);
     for item in catalog["items"].as_array().unwrap() {
         let mut fields: Vec<&str> = item
             .as_object()
@@ -84,13 +92,13 @@ fn a_core_handed_no_read_keeps_the_six_agents_in_the_catalog_and_spawn_and_reads
         ]
     );
     // A spawn starts the same kinds; a definition-only agent is not one.
-    for id in SIX {
+    for id in STARTED {
         assert!(hide_agent_adapter::start_kind(id).is_some(), "{id}");
     }
     for id in builtins().iter().map(|definition| definition.id.as_str()) {
         assert_eq!(
             hide_agent_adapter::start_kind(id).is_some(),
-            SIX.contains(&id),
+            STARTED.contains(&id),
             "{id}"
         );
     }
@@ -125,7 +133,11 @@ fn once_a_read_is_handed_in_the_catalog_lists_every_definition_its_source_and_ru
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
     let listed = ids(&catalog);
     assert_eq!(listed.len(), builtins().len() + 1);
-    assert_eq!(&listed[..6], SIX, "the six keep their order and come first");
+    assert_eq!(
+        &listed[..STARTED.len()],
+        STARTED,
+        "the agents Hide starts keep their order and come first"
+    );
     assert!(listed.contains(&"gemini".to_owned()) && listed.contains(&"mypi".to_owned()));
 
     let gemini = row(&catalog, "gemini");

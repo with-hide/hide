@@ -10,18 +10,20 @@ import { syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, Prec, StateField, type Extension, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useSteady } from "./steady";
 import { createRoot, type Root } from "react-dom/client";
 import { CodeBlock } from "./components/code-block";
 import { CopyWords } from "./components/copy-words";
+import { LIT_CLASS, type MarkdownMark } from "./components/lit-stretch";
 import type { CopyText } from "./components/human-turn-copy";
 import { languageLoader } from "./editor/languages";
 import { markdownLive, type LiveFiles } from "./editor/markdownLivePlugin";
 import { fencedCode } from "./editor/markdownLive";
-import type { InlinePart } from "./mobile/markdown";
+import { placeParts, renderMarkdown, type InlinePart } from "./mobile/markdown";
 import { baseTheme, liveTheme } from "./editor/theme";
 import { LinkOpenContext, type LinkOpener } from "./linkOpen";
+import { cn } from "./lib/utils";
 import { useShellStore } from "./store";
 
 // The chrome sets the editor's monospace on `.cm-content` and the card's
@@ -51,7 +53,7 @@ const chat = EditorView.theme({
  * `at` names (a file path, which a code block keeps as code). A table's cells
  * draw the ones without `at`.
  */
-export type MarkdownChip = InlinePart & { at?: readonly number[] };
+export type MarkdownChip = InlinePart;
 
 const roots = new WeakMap<HTMLElement, Root>();
 
@@ -107,26 +109,11 @@ function inCode(state: EditorState, from: number, to: number): boolean {
  */
 function chipSet(state: EditorState, chips: readonly MarkdownChip[]): DecorationSet {
   if (!chips.length) return Decoration.none;
-  const text = state.doc.toString();
-  const found: { from: number; to: number; index: number }[] = [];
-  chips.forEach((chip, index) => {
-    if (!chip.token) return;
-    if (chip.at) {
-      for (const at of chip.at) if (text.startsWith(chip.token, at)) found.push({ from: at, to: at + chip.token.length, index });
-      return;
-    }
-    for (let at = text.indexOf(chip.token); at >= 0; at = text.indexOf(chip.token, at + chip.token.length)) found.push({ from: at, to: at + chip.token.length, index });
-  });
-  found.sort((a, b) => a.from - b.from || a.index - b.index);
   const ranges: Range<Decoration>[] = [];
-  let end = 0;
-  for (const span of found) {
-    if (span.from < end) continue;
-    end = span.to;
-    const chip = chips[span.index]!;
+  for (const { from, to, index, part } of placeParts(state.doc.toString(), chips)) {
     // A token in code keeps its letters; one placed by offsets (`at`) was already placed outside code.
-    if (!chip.at && inCode(state, span.from, span.to)) continue;
-    ranges.push(Decoration.replace({ widget: new ChipWidget(span.index, chip.node) }).range(span.from, span.to));
+    if (!part.at && inCode(state, from, to)) continue;
+    ranges.push(Decoration.replace({ widget: new ChipWidget(index, part.node) }).range(from, to));
   }
   return Decoration.set(ranges, true);
 }
@@ -229,15 +216,6 @@ function codeBlocks(copy: CopyText | undefined): Extension {
 
 const NO_CHIPS: readonly MarkdownChip[] = [];
 
-/** A stretch of the text lit for a moment: the sentence a question line pressed (Doop N3 가). */
-export type MarkdownMark = { from: number; to: number };
-
-/**
- * How a lit stretch is drawn wherever words are lit, a question's sentence or a find's hit, in Markdown and in plain
- * words (`LitStretch`): the question colour at a quarter (operator 2026-12-07, 30% strained the eyes).
- */
-export const LIT_CLASS = "rounded-xs bg-open-ask/25";
-
 const LIT = Decoration.mark({ class: LIT_CLASS, attributes: { "data-markdown-lit": "true" } });
 
 /** The lit stretch, moved with the words an edit adds before it. */
@@ -307,6 +285,15 @@ function linkFiles(opener: { current: LinkOpener | null }): LiveFiles {
 type Drawn = { view: EditorView; parts: Compartment; marked: Compartment; text: string; chips: readonly MarkdownChip[]; copyCode: CopyText | undefined; mark: MarkdownMark | null; files: LiveFiles };
 
 /**
+ * Whether the texts under it are the page's own elements, with no editor. The phone's page sets it: React ends an editor with
+ * the screen it hides, so a screen covered or gone back from would pass without its words, and an editor lays out its far lines
+ * only as they come into view, which moves what is read over them.
+ */
+export const DrawnPlain = createContext(false);
+
+type MarkdownTextProps = { text: string; size?: "body" | "chat"; chips?: readonly MarkdownChip[]; copyCode?: CopyText; mark?: MarkdownMark | null };
+
+/**
  * `size="chat"` sets the text at Desk's conversation size; `chips` draws
  * tokens of the text as parts (a list with the same chips, even a new array,
  * swaps nothing; a chip with a new node redraws in place); `copyCode` puts `복사` in every code block's head
@@ -316,7 +303,21 @@ type Drawn = { view: EditorView; parts: Compartment; marked: Compartment; text: 
  * editor already drawn as one edit, so a streamed answer adds its words
  * without drawing again what it said before.
  */
-export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode: given, mark = null }: { text: string; size?: "body" | "chat"; chips?: readonly MarkdownChip[]; copyCode?: CopyText; mark?: MarkdownMark | null }) {
+export function MarkdownText(props: MarkdownTextProps) {
+  return useContext(DrawnPlain) ? <PlainText {...props} /> : <EditorText {...props} />;
+}
+
+/** The text at the editor's sizes and gaps, drawn by the renderer a pull request's body has. */
+function PlainText({ text, size = "body", chips = NO_CHIPS, copyCode, mark = null }: MarkdownTextProps) {
+  const copy = useSteady(copyCode);
+  const drawn = useMemo(() => {
+    const parts = chips.map((chip) => ({ ...chip, node: <span className="mx-xxs" data-markdown-chip="true">{chip.node}</span> }));
+    return renderMarkdown(text, { parts, copy, mark });
+  }, [text, chips, copy, mark]);
+  return <div className={cn("markdown-plain min-w-0 break-keep", size === "chat" && "markdown-plain-chat")} data-markdown-text="true">{drawn}</div>;
+}
+
+function EditorText({ text, size = "body", chips = NO_CHIPS, copyCode: given, mark = null }: MarkdownTextProps) {
   // A caller's inline `copyCode`, new on each of its renders, reaches the code blocks as one function, so drawing the
   // text again redraws no code block (mission-132 bot-typing); only giving it or taking it away does.
   const copyCode = useSteady(given);

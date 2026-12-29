@@ -68,7 +68,7 @@ The helper answers every version from the oldest answered to its own (`PluginFil
   | An omp `edit` of several files or by a patch, with a protection on | refused, since these hand on none of its names; one file in each call goes on | judged by its files |
   | The opener guard | holds | holds |
   | Letters while it works, guidance, Memory | go on | go on |
-  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes is rung by no version |
+  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes by plugin 4 and later |
   | What a Hermes model call spends | | counted from plugin 3; one process of plugin 2 counts none of its panes' |
   | Writes while its plan waits for review | held only while some project of the machine has a protection on, since these never look at the pane's plan record | held |
 
@@ -78,11 +78,11 @@ The helper answers every version from the oldest answered to its own (`PluginFil
 - The oldest answered version is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
   `hide-agent-hooks/tests/it/kept_open.rs` runs earlier scripts, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks one fails there; raising a script's version takes a copy of the one before it, or a line in that test that says why it needs none.
 - A script older than that, of a newer Hide than the helper's, or that names no version gets nothing: no guard, no letter, no bell; what a Hermes model call spent is counted all the same.
-  Each of its turns leaves a hook failure that says to start the agent again, for Hermes under the pane that shows the conversation, and Settings and `hide doctor` show it until the next report of any pane's hook that succeeds; `hide inbox` still reads its letters.
+  Each of its turns leaves a hook failure that says to start the agent again, for Hermes under the pane that shows the conversation, and Settings and `hide-agent-hooks doctor` show it until the next report of any pane's hook that succeeds; `hide inbox` still reads its letters.
 
 Each handler has a budget: 1.85 seconds for a prompt (the Claude Code prompt hook's), 2.5 seconds for a tool call (the opener guard's), 1.5 seconds for a tool result's letters, 2 seconds for a confirmation or a count and 8 seconds for the guidance read at a session's start.
 Both hosts wait on a handler far longer (omp blocks the tool call after 30 seconds), so the extension enforces them: past the budget the helper is killed, the prompt goes on unchanged and the tool call runs.
-At most eight helpers run at once; a call skipped at that cap or given up on is counted and passed on the next call, which records it in the private delivery diagnostic (cause `plugin`), since the extension has no log of its own and a handler's output reaches nobody who could act on it; the `plugin` cause also records a prompt whose host gave no usable session id for Memory.
+At most sixteen helpers run at once; a call skipped at that cap or given up on is counted and passed on the next call, which records it in the private delivery diagnostic (cause `plugin`), since the extension has no log of its own and a handler's output reaches nobody who could act on it; the `plugin` cause also records a prompt whose host gave no usable session id for Memory.
 Every callback catches its own error, since a throw from a timer callback ends an omp session.
 A letter to a resting Pi or omp rings as it does for the other agents: the doorbell types one line into its empty prompt, and the turn that line opens brings the letter in Hide's hidden message ([What Pi's and omp's screens do with the line](../delivery/intake.md#what-pis-and-omps-screens-do-with-the-line)).
 The helper names each prompt by its digest, so the core gives the letters to the bell's own turn and tells the operator's prompt only how many wait ([Recognizing the bell](../delivery/bell-and-composer.md#recognizing-the-bell)); a prompt the core had no time to answer is asked for again at the turn's next tool result ([A letter its prompt hook did not bring](../delivery/letters-while-working.md#a-letter-its-prompt-hook-did-not-bring)).

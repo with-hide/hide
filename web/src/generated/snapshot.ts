@@ -3420,9 +3420,10 @@ export type RemovalStop =
 export type SessionsProviderFilter = "all" | SessionFormat;
 /**
  * The local agent session formats Hide reads, each a file per session but
- * Hermes's, one database of every session.
+ * Hermes's and OpenCode's, one database of every session.
  */
-export type SessionFormat = "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes";
+export type SessionFormat =
+  "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes" | "opencode";
 /**
  * The right panel's persisted sections. AgentSessions never opens Memory.
  */
@@ -5136,6 +5137,10 @@ export interface KitPiece {
    */
   why: KitWhy | null;
   location: string | null;
+  /**
+   * The agent's own settings file the piece adds a line to as well.
+   */
+  settings?: string;
   /**
    * Whether Reinstall repairs this piece ([`reinstall_repairs`]).
    */

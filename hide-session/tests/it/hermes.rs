@@ -207,7 +207,8 @@ fn write(connection: &Connection, session: &str, role: &str, content: &str, extr
                 text("tool_call_id"),
                 text("tool_name"),
                 text("finish_reason"),
-                (role == "user").then_some(r#"{"presentation": "user"}"#),
+                text("display_metadata")
+                    .or_else(|| (role == "user").then(|| r#"{"presentation": "user"}"#.to_owned())),
                 text("display_kind"),
                 text("api_content"),
             ],
@@ -375,40 +376,48 @@ fn a_compacted_session_reads_each_message_once_and_none_that_was_taken_back() {
 }
 
 /// `/new` opens a conversation whose row names no folder (1.1.1): the id its
-/// own pane reports is its proof. One that names another folder is refused.
+/// own pane reports is its proof. It proves a conversation another folder's
+/// pane took over too, which Hermes opens from anywhere; one no pane reported
+/// is proven by its folder alone.
 #[test]
-fn a_session_without_a_folder_is_proven_by_its_id_and_another_folders_is_refused() {
+fn a_session_is_proven_by_the_id_its_pane_reports_and_else_by_its_folder() {
     let laid = Laid::new("state.sql");
-    let read = laid.label(NEW).unwrap();
+    let opened = laid.label(NEW).unwrap();
     assert_eq!(
-        said(&read, LabelEventKind::Human),
+        said(&opened, LabelEventKind::Human),
         [
             "OK라고만 답해. 새 대화",
             "끝나면 알려 달라",
             "멈출 일을 해 줘"
         ]
     );
-    assert_eq!(read.turns.unwrap().ended(), Some(TurnEnded::Interrupted));
+    assert_eq!(opened.turns.unwrap().ended(), Some(TurnEnded::Interrupted));
 
     let elsewhere = LabelTranscriptRequest {
         cwd: Some(laid.home.to_str().unwrap().to_owned()),
         ..laid.request(PLAYED)
     };
+    let taken = read(&laid.accounts(), &elsewhere).unwrap();
+    assert_eq!(taken.title, laid.label(PLAYED).unwrap().title);
+    let unreported = |id: &str, cwd: &Path| {
+        hide_session::confirm_session_file(
+            &laid.accounts(),
+            Agent::Hermes,
+            &laid.database.join(id),
+            None,
+            cwd.to_str(),
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    };
+    assert_eq!(unreported(PLAYED, &laid.cwd), Ok(()));
     assert_eq!(
-        read_error(&laid, &elsewhere),
-        ReadRefusal::from("label_session_cwd_mismatch")
-    );
-    let unnamed = hide_session::confirm_session_file(
-        &laid.accounts(),
-        Agent::Hermes,
-        &laid.database.join(NEW),
-        None,
-        laid.cwd.to_str(),
+        unreported(PLAYED, &laid.home),
+        Err("label_session_cwd_mismatch".to_owned())
     );
     assert_eq!(
-        unnamed.unwrap_err().to_string(),
-        "label_session_cwd_unconfirmed",
-        "no id was reported for it"
+        unreported(NEW, &laid.cwd),
+        Err("label_session_cwd_unconfirmed".to_owned())
     );
     assert_eq!(
         laid.label("local-none").unwrap_err(),
@@ -416,8 +425,67 @@ fn a_session_without_a_folder_is_proven_by_its_id_and_another_folders_is_refused
     );
 }
 
-fn read_error(laid: &Laid, request: &LabelTranscriptRequest) -> ReadRefusal {
-    read(&laid.accounts(), request).unwrap_err()
+/// A listing of what changed names each session of the database that says its
+/// folder, with a stamp its next message moves. A database Hermes is writing
+/// is told apart, and the other agents' files are listed all the same.
+#[test]
+fn a_links_listing_names_hermess_sessions_and_a_busy_database_ends_nobody_elses() {
+    let laid = Laid::new("state.sql");
+    let listed = |since| hide_session::links::candidates(&laid.accounts(), since, None).unwrap();
+    let first = listed(0);
+    assert_eq!(first.refused, []);
+    let mut paths: Vec<_> = first.files.iter().map(|file| file.path.as_str()).collect();
+    paths.sort_unstable();
+    let mut expected = [PLAYED, BRANCHED].map(|id| laid.database.join(id));
+    expected.sort_unstable();
+    assert_eq!(
+        paths,
+        expected.each_ref().map(|path| path.to_str().unwrap()),
+        "neither the subagent's nor the one with no folder"
+    );
+    let answer = hide_session::links::read(
+        &laid.accounts(),
+        &[hide_session::links::ReadRequest {
+            agent: Agent::Hermes,
+            path: laid.database.join(PLAYED).to_str().unwrap().to_owned(),
+            checkpoint: None,
+        }],
+    )
+    .remove(0);
+    assert_eq!(answer.error, None);
+    assert_eq!(answer.facts.session_id.as_deref(), Some(PLAYED));
+
+    let stamp = |listed: &hide_session::links::Candidates| {
+        let played = laid.database.join(PLAYED);
+        let file = listed
+            .files
+            .iter()
+            .find(|file| Path::new(&file.path) == played);
+        file.unwrap().stamp.clone()
+    };
+    let before = stamp(&first);
+    let gateway = laid.gateway();
+    write(&gateway, PLAYED, "user", "한 마디 더", json!({}));
+    drop(gateway);
+    assert_ne!(stamp(&listed(0)), before);
+
+    let codex = laid.home.join(".codex/sessions/2026/12/27");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::fs::write(codex.join("rollout-1.jsonl"), "{}\n").unwrap();
+    let journal = laid.database.with_file_name("state.db-journal");
+    std::fs::write(&journal, b"a write under way").unwrap();
+    let busy = listed(5);
+    assert_eq!(busy.files.len(), 1, "{busy:?}");
+    assert_eq!(busy.files[0].agent, Agent::Codex);
+    let refused = &busy.refused[0];
+    assert_eq!(
+        (
+            refused.agent,
+            refused.reason.as_str(),
+            refused.modified_unix_ms
+        ),
+        (Agent::Hermes, "hermes_db_busy", 5)
+    );
 }
 
 /// The gateway keeps a WAL while it runs and removes it as it quits: what was
@@ -739,6 +807,9 @@ fn a_newer_schema_reads_while_it_keeps_the_columns_and_is_named_when_it_does_not
     let unknown = ReadRefusal::from(hide_session::hermes::SCHEMA_UNKNOWN);
     assert_eq!(laid.label(PLAYED).unwrap_err(), unknown);
     assert_eq!(laid.page(PLAYED).unwrap_err(), unknown);
+    // No file to list again: the next listing meets the same columns.
+    let listed = hide_session::links::candidates(&laid.accounts(), 0, None).unwrap();
+    assert_eq!((listed.files.len(), listed.refused), (0, Vec::new()));
 }
 
 /// Hermes's question holds the agent until the operator answers in its
@@ -881,6 +952,37 @@ fn a_switched_model_is_named_and_not_proven_and_a_failed_turn_ends_in_an_error()
     );
 }
 
+/// A refusal for the account's money or a rate reads as a limit, by the words
+/// Hermes keeps beside the turn, and any other as an error.
+#[test]
+fn a_turn_refused_for_a_limit_ends_in_one() {
+    for (layer, code, reason) in [
+        ("billing", "billing", "limit"),
+        ("billing", "usage_window", "limit"),
+        ("provider", "rate_limit", "limit"),
+        ("provider", "overloaded", "error"),
+    ] {
+        let laid = Laid::new("state.sql");
+        write(&laid.gateway(), PLAYED, "user", "해 줘", json!({}));
+        write(
+            &laid.gateway(),
+            PLAYED,
+            "assistant",
+            "Your request was not processed.",
+            json!({
+                "display_kind": "failed_turn",
+                "display_metadata": {"error": "HTTP 402", "error_surface": {"layer": layer, "code": code}},
+            }),
+        );
+        let updates = json_of(&laid.page(PLAYED).unwrap());
+        assert_eq!(
+            updates.last().unwrap()["_meta"]["hide"]["turn_end"]["reason"],
+            reason,
+            "{code}"
+        );
+    }
+}
+
 /// What a session looks like to a screen that asks once a second.
 #[test]
 fn a_sessions_activity_moves_with_its_own_messages_alone() {
@@ -967,23 +1069,6 @@ fn hermes_keeps_usage_as_totals_without_a_day() {
     assert_eq!((rows, calls), (1, 13), "thirteen calls in one row");
     let listed = hide_session::usage::list(&laid.accounts(), Agent::Hermes, 0).unwrap();
     assert!(listed.files.is_empty(), "{listed:?}");
-}
-
-/// Hide reads Hermes's sessions and offers them nowhere yet: every listing
-/// walks the supported formats, and a kind names a format only once its
-/// agent is one of Hide's.
-#[test]
-fn no_listing_shows_hermes_until_hide_can_start_it() {
-    let laid = Laid::new("state.sql");
-    assert!(Agent::supported().all(|agent| agent != Agent::Hermes));
-    assert_eq!(Agent::from_kind("hermes"), None);
-    let links = hide_session::links::candidates(&laid.accounts(), 0, None).unwrap();
-    assert!(links.is_empty(), "{links:?}");
-    let worked = hide_session::SessionCatalog::new(&laid.accounts(), "device").worked_folders(
-        0,
-        std::time::Instant::now() + std::time::Duration::from_secs(60),
-    );
-    assert!(worked.folders.is_empty() && worked.refusals.is_empty());
 }
 
 #[test]

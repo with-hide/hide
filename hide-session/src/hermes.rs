@@ -8,10 +8,8 @@
 //! takes a session by its path takes this one the same way, in the account
 //! the database lies in, and no such file is ever opened.
 //!
-//! A row becomes one record ([`Record`]) whose offset is the row's id, so
-//! the conversation, turn, tool, link and thread readers read it as they read
-//! a line of a session file. Ids only grow and are never used again, but
-//! Hermes changes rows it wrote: it takes messages back (`/undo`), rewrites
+//! A row is read as one record whose place is the row's id (`crate::rows`).
+//! Ids only grow and are never used again, but Hermes changes rows it wrote: it takes messages back (`/undo`), rewrites
 //! one in place (a prompt that names a file or a picture, a reply held back
 //! and then shown), withdraws one alone, and writes a whole conversation anew.
 //! [`Session::stands`] says whether a position still means what it did, and a
@@ -31,18 +29,19 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::anyhow;
+use hide_agent_adapter::LaunchChoice;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use crate::account::{Accounts, Root};
-use crate::label_owner::valid_native_id;
+use crate::catalog::{Catalog, is_jsonl};
+use crate::links::Links;
+use crate::rows::{self, Ask, Facts, Held, Listed, Page, Record, Span, split};
 use crate::source::FileIdentity;
-use crate::source::facts::Header;
+use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
+use crate::usage::{Counted, CountedFiles, kept};
 use crate::{
-    Agent, ConfirmedLabelSession, ConversationEvent, EventKind, LineResult, ReadRefusal,
-    RootRefusal, SessionError, SkipReason,
+    Agent, ConfirmedLabelSession, ConversationEvent, EventKind, LineResult, ReadRefusal, SkipReason,
 };
 
 /// Why a database whose tables lack a column these reads need is refused.
@@ -53,6 +52,41 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
     unreadable: "hermes_db_unreadable",
     changed: "hermes_db_changed",
     work: "hermes_db_work_capacity",
+};
+
+pub(crate) static STORE: Store = Store {
+    below_home: None,
+    checked_path: rows::checked_path,
+    locate: |accounts, identity, cwd, _| {
+        rows::locate(accounts, Agent::Hermes, identity, cwd, newest_in)
+    },
+    proof: |_, path, reported_id, cwd| proof(path, reported_id, cwd),
+    header: Some(|_, path| rows::header(path, facts)),
+    // `hermes --resume <id>` opens the session its database keeps under
+    // that id whichever folder it is started in, so the session's own
+    // row is the route's proof.
+    route: Some(|_, path, id, cwd| proof(path, Some(id), cwd.to_str()).map(drop)),
+    // The proof and the look are each one read of the session's own row,
+    // so nothing between them can put another session in its place.
+    activity: |_, _, path, before| Ok((activity(path)?, before.incarnation)),
+    account: |accounts, agent, id| rows::account(accounts, agent, id, keeps),
+    records: Records::Rows(page),
+    catalog: Catalog::Folders(|root, since| {
+        worked_folders(&root.place, since).map_err(String::from)
+    }),
+    links: Links::Rows(|database, since, until, limit| {
+        listed_in(database, since, until, limit).map(|found| rows::changed(database, found))
+    }),
+    // Hermes keeps totals with no day; Hide keeps its calls.
+    usage: Some(Counted::Files(CountedFiles {
+        folders: |accounts, agent| vec![kept::folder(accounts.home(), agent)],
+        files: SessionFiles::Named(is_jsonl),
+        begin: |_, _, _, _| Ok(kept::begin()),
+    })),
+    title: |_, _, _, parsed| parsed.title.clone(),
+    unread_forms: &[SCHEMA_UNKNOWN],
+    standing: None,
+    subagents: None,
 };
 
 /// SQLite's work in one read, past what a page of the smallest rows takes.
@@ -133,31 +167,6 @@ const DELEGATED: &str = "((coalesce(json_extract(config, '$._delegate_from'), ''
 const SESSIONS: &str = "(SELECT *, CASE WHEN json_valid(model_config) THEN model_config \
      ELSE '{}' END AS config FROM sessions)";
 
-/// The database a session's path lies below, and the session's id.
-pub(crate) fn split(path: &Path) -> Option<(&Path, &str)> {
-    let id = path
-        .file_name()?
-        .to_str()
-        .filter(|id| valid_native_id(id))?;
-    Some((path.parent()?, id))
-}
-
-/// `path` resolved, refused unless it names a session directly below the
-/// database of the account `root`, with no link on the way to it.
-pub(crate) fn checked_path(root: &Root, path: &Path) -> std::result::Result<PathBuf, RootRefusal> {
-    let (database, id) = split(path).ok_or(RootRefusal::Outside)?;
-    let checked = crate::native_file::checked_path_under(&root.anchor, root.suffix(), &root.place)?;
-    if database != root.place
-        && hide_platform::fs::identity::canonical(database)
-            .ok()
-            .as_ref()
-            != Some(&checked)
-    {
-        return Err(RootRefusal::Outside);
-    }
-    Ok(checked.join(id))
-}
-
 /// One read of `database`, once its tables are known to hold what the reads
 /// here need.
 fn with_read<T>(
@@ -201,7 +210,7 @@ fn known_shape(connection: &Connection) -> rusqlite::Result<bool> {
 }
 
 /// What a session's own row says of it, and how far its messages reach.
-pub(crate) struct Session {
+struct Session {
     /// The folder it runs in; Hermes records none for a conversation opened
     /// with `/new` (1.1.1).
     cwd: Option<String>,
@@ -240,7 +249,7 @@ pub(crate) struct Session {
 impl Session {
     /// What the messages already written say: it changes when Hermes changes
     /// one of them, and stays as it is when Hermes adds one.
-    pub(crate) fn identity(&self) -> FileIdentity {
+    fn identity(&self) -> FileIdentity {
         let half = |count: u64| u64::from(u32::try_from(count).unwrap_or(u32::MAX));
         FileIdentity {
             first: self.started_ms,
@@ -253,33 +262,24 @@ impl Session {
     /// stands after the messages read before it. Hermes writing the whole
     /// conversation anew deletes every row and moves no count, but leaves no
     /// message before the position.
-    pub(crate) fn stands(&self, incarnation: &str, position: u64) -> bool {
+    fn stands(&self, incarnation: &str, position: u64) -> bool {
         self.identity().incarnation() == incarnation && (position == 0 || self.first < position)
     }
 
-    /// The title Hermes gave and the one the operator gave, the one that is
-    /// not set empty.
-    pub(crate) fn titles(&self) -> (String, String) {
-        if self.titled_by_operator {
-            (String::new(), self.title.clone())
-        } else {
-            (self.title.clone(), String::new())
+    /// Hermes keeps the effort of a session in no record of it.
+    fn held(&self) -> Held {
+        Held {
+            identity: self.identity(),
+            titles: if self.titled_by_operator {
+                (String::new(), self.title.clone())
+            } else {
+                (self.title.clone(), String::new())
+            },
+            choice: LaunchChoice {
+                model: self.model.clone(),
+                effort: None,
+            },
         }
-    }
-
-    pub(crate) fn model(&self) -> Option<&str> {
-        self.model.as_deref()
-    }
-
-    /// Whether the session ran in `cwd`. One that records no folder says
-    /// nothing against it, and its id, which only its own pane reports, names
-    /// it alone.
-    fn runs_in(&self, cwd: &str) -> bool {
-        let Some(own) = self.cwd.as_deref() else {
-            return true;
-        };
-        let canonical = |path: &str| hide_platform::fs::identity::canonical(Path::new(path)).ok();
-        own == cwd || canonical(own).is_some_and(|own| Some(own) == canonical(cwd))
     }
 }
 
@@ -374,133 +374,87 @@ fn read_session(path: &Path) -> std::result::Result<Session, ReadRefusal> {
     })??)
 }
 
-/// Proves that `path` names a session of the operator's that ran in `cwd`,
-/// from the session's own row. Its reach counts messages by their ids, as
-/// its conversation read does. A session has no file of its own to watch, so
-/// none is named.
-pub(crate) fn proof(
+/// Proves that `path` names a session of the operator's (`rows::prove`): Hermes
+/// opens a conversation from any folder, so the id a pane reports, which only
+/// the chat in it says, proves it alone.
+fn proof(
     path: &Path,
     reported_id: Option<&str>,
     cwd: Option<&str>,
 ) -> anyhow::Result<ConfirmedLabelSession> {
-    let (_, id) = split(path).ok_or_else(|| anyhow!("label_session_id_invalid"))?;
-    if reported_id.is_some_and(|reported| reported != id) {
-        return Err(anyhow!("label_session_id_mismatch"));
-    }
-    let session = read_session(path).map_err(anyhow::Error::new)?;
-    let cwd = cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?;
-    // Only the id its own pane reports proves a session that names no folder.
-    if session.cwd.is_none() && reported_id.is_none() {
-        return Err(anyhow!("label_session_cwd_unconfirmed"));
-    }
-    if !session.runs_in(cwd) {
-        return Err(anyhow!("label_session_cwd_mismatch"));
-    }
-    Ok(ConfirmedLabelSession {
-        owner: crate::label_owner::reference_token(Agent::Hermes, "id", id)
-            .ok_or_else(|| anyhow!("label_session_id_invalid"))?,
-        native_session_id: Some(id.to_owned()),
-        source_path: None,
-        incarnation: session.identity().incarnation(),
-        bytes: session.reach,
+    rows::prove(Agent::Hermes, path, reported_id, cwd, facts)
+}
+
+fn facts(path: &Path) -> std::result::Result<Facts, ReadRefusal> {
+    let session = read_session(path)?;
+    Ok(Facts {
+        identity: session.identity(),
+        reach: session.reach,
+        started_ms: session.started_ms,
+        cwd: session.cwd,
     })
 }
 
-/// The id, folder and start of the session `path` names.
-pub(crate) fn header(path: &Path) -> anyhow::Result<Header> {
-    let (_, id) = split(path).ok_or_else(|| anyhow!("label_session_id_invalid"))?;
-    let session = read_session(path).map_err(anyhow::Error::new)?;
-    Ok(Header {
-        id: id.to_owned(),
-        cwd: session
-            .cwd
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?,
-        opened_at_unix_ms: Some(session.started_ms),
-    })
-}
-
-/// The path of the reported session, or with none reported of the newest one
-/// the operator started in `cwd`.
-pub(crate) fn locate(
-    accounts: &Accounts,
-    identity: Option<&crate::SessionIdentity>,
-    cwd: Option<&str>,
-) -> crate::Result<PathBuf> {
-    let database = &accounts
-        .root(Agent::Hermes)
-        .ok_or(SessionError::SessionFileMissing)?
-        .place;
-    let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
-    let (path, reported_id) = match identity {
-        Some(crate::SessionIdentity::Path(path)) => (path.clone(), None),
-        Some(crate::SessionIdentity::Id(id)) if valid_native_id(id) => {
-            (database.join(id), Some(id.as_str()))
-        }
-        Some(_) => return Err(SessionError::SessionFileMissing),
-        None => {
-            let newest = newest_in(database, cwd)
-                .map_err(|refusal| SessionError::unproven(&anyhow::Error::new(refusal)))?
-                .ok_or(SessionError::SessionFileMissing)?;
-            (database.join(newest), None)
-        }
-    };
-    crate::confirm_session_file(accounts, Agent::Hermes, &path, reported_id, Some(cwd))
-        .map_err(|error| SessionError::unproven(&error))?;
-    Ok(path)
-}
-
-/// One of the operator's sessions as a listing names it.
-struct Listed {
-    id: String,
-    cwd: Option<String>,
-    /// When its newest message was written, else when it began.
-    written_ms: u64,
-}
-
-/// The operator's sessions written since `since`, in milliseconds, newest
-/// first and at most [`crate::sqlite::SEARCH_ROWS`], from the
-/// [`LISTED_ROWS`] a listing looks at.
-fn listed(connection: &Connection, since: u64) -> rusqlite::Result<Vec<Listed>> {
+/// The operator's sessions written from `since` to `until`, in milliseconds,
+/// newest first and at most `limit`, from the [`LISTED_ROWS`] a listing looks
+/// at.
+fn listed(
+    connection: &Connection,
+    since: u64,
+    until: u64,
+    limit: i64,
+) -> rusqlite::Result<Vec<Listed>> {
     connection
         .prepare(&format!(
             "SELECT id, CASE WHEN octet_length(cwd) <= {FOLDER_LIMIT_BYTES} THEN cwd END, \
              coalesce((SELECT max(timestamp) FROM messages WHERE session_id = s.id), started_at) \
-             AS written \
+             AS written, \
+             coalesce((SELECT max(id) FROM messages WHERE session_id = s.id), 0), \
+             transcript_revision, rewind_count \
              FROM (SELECT * FROM {SESSIONS} \
                    ORDER BY coalesce(last_activity_at, started_at) DESC, started_at DESC \
                    LIMIT {LISTED_ROWS}) s \
-             WHERE NOT {DELEGATED} AND written * 1000.0 >= ?1 \
-             ORDER BY written DESC, id LIMIT ?2"
+             WHERE NOT {DELEGATED} AND round(written * 1000.0) BETWEEN ?1 AND ?2 \
+             ORDER BY written DESC, id LIMIT ?3"
         ))?
-        .query_map(params![since as f64, crate::sqlite::SEARCH_ROWS], |row| {
+        .query_map(params![since as f64, until as f64, limit], |row| {
+            let (newest, revision, rewinds): (i64, i64, i64) =
+                (row.get(3)?, row.get(4)?, row.get(5)?);
             Ok(Listed {
                 id: row.get(0)?,
                 cwd: row.get(1)?,
                 written_ms: milliseconds(row.get(2)?),
+                stamp: format!("{newest}:{revision}:{rewinds}"),
             })
         })?
         .collect()
 }
 
+fn listed_in(
+    database: &Path,
+    since: u64,
+    until: u64,
+    limit: i64,
+) -> std::result::Result<Vec<Listed>, ReadRefusal> {
+    if crate::sqlite::absent(database) {
+        return Ok(Vec::new());
+    }
+    with_read(database, |connection| {
+        listed(connection, since, until, limit)
+    })
+}
+
 fn newest_in(database: &Path, cwd: &str) -> std::result::Result<Option<String>, ReadRefusal> {
-    let expected = hide_platform::fs::identity::canonical(Path::new(cwd))
-        .map_err(|_| "session_cwd_unavailable")?;
-    Ok(with_read(database, |connection| listed(connection, 0))?
-        .into_iter()
-        .find(|session| {
-            valid_native_id(&session.id)
-                && session.cwd.as_deref().is_some_and(|own| {
-                    hide_platform::fs::identity::canonical(Path::new(own))
-                        .is_ok_and(|own| own == expected)
-                })
+    rows::newest_in(cwd, || {
+        with_read(database, |connection| {
+            listed(connection, 0, u64::MAX, crate::sqlite::SEARCH_ROWS)
         })
-        .map(|session| session.id))
+    })
 }
 
 /// Whether the account's database keeps session `id`; `false` with no
 /// database there.
-pub(crate) fn keeps(database: &Path, id: &str) -> std::result::Result<bool, ReadRefusal> {
+fn keeps(database: &Path, id: &str) -> std::result::Result<bool, ReadRefusal> {
     if crate::sqlite::absent(database) {
         return Ok(false);
     }
@@ -514,23 +468,16 @@ pub(crate) fn keeps(database: &Path, id: &str) -> std::result::Result<bool, Read
 
 /// The folders the operator's sessions in `database` worked in since `since`,
 /// each session's with when it was last written; none with no database there.
-pub(crate) fn worked_folders(
+fn worked_folders(
     database: &Path,
     since: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, ReadRefusal> {
-    if crate::sqlite::absent(database) {
-        return Ok(Vec::new());
-    }
-    Ok(with_read(database, |connection| listed(connection, since))?
-        .into_iter()
-        .filter_map(|session| Some((PathBuf::from(session.cwd?), session.written_ms)))
-        .filter(|(cwd, _)| cwd.is_absolute())
-        .collect())
+    listed_in(database, since, u64::MAX, crate::sqlite::SEARCH_ROWS).map(rows::worked)
 }
 
 /// How far the session reaches with the changes Hermes made to its messages,
 /// and when it was last written.
-pub(crate) fn activity(
+fn activity(
     path: &Path,
 ) -> std::result::Result<crate::session_activity::SessionActivity, ReadRefusal> {
     let session = read_session(path)?;
@@ -543,65 +490,27 @@ pub(crate) fn activity(
     })
 }
 
-/// One message of a session: the id of its row and what the row says, in the
-/// one shape every reader of Hermes's records takes ([`shape`]).
-pub(crate) struct Record {
-    pub(crate) id: u64,
-    pub(crate) value: Value,
-}
-
-/// Which messages of a session a read takes.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Span {
-    /// From this id on, oldest first.
-    From(u64),
-    /// Up to this id, the newest of them that fit.
-    Before(u64),
-}
-
-/// The messages one read took.
-pub(crate) struct Page {
-    pub(crate) session: Session,
-    /// In the order they were written.
-    pub(crate) records: Vec<Record>,
-    /// The id the read began at, 0 where the session begins.
-    pub(crate) start: u64,
-    /// The id after the last message read.
-    pub(crate) end: u64,
-    /// The read's budget ended before the messages it was asked for did.
-    pub(crate) more: bool,
-    pub(crate) bytes: u64,
-}
-
-/// The messages of the session `path` names that `span` asks for, within
-/// `budget` bytes of rows (one row at least), chosen once the session is
-/// known; a text or a list of calls over `row_limit` is left out of its
-/// record, which says so.
-pub(crate) fn page(
-    path: &Path,
-    budget: u64,
-    row_limit: usize,
-    span: impl FnOnce(&Session) -> Span,
-) -> std::result::Result<Page, ReadRefusal> {
+/// The messages of the session `path` names that `ask` asks for; a text or a
+/// list of calls over its limit is left out of its record, which says so.
+fn page(path: &Path, ask: &Ask<'_>) -> std::result::Result<Page, ReadRefusal> {
     let (database, id) = split(path).ok_or("label_session_id_invalid")?;
     Ok(with_read(database, |connection| {
         let session = match root_session(connection, id)? {
             Ok(session) => session,
             Err(reason) => return Ok(Err(reason)),
         };
-        let span = span(&session);
-        rows(connection, id, session, span, budget, row_limit).map(Ok)
+        messages(connection, id, &session, ask).map(Ok)
     })??)
 }
 
-fn rows(
+fn messages(
     connection: &Connection,
     id: &str,
-    session: Session,
-    span: Span,
-    budget: u64,
-    row_limit: usize,
+    session: &Session,
+    ask: &Ask<'_>,
 ) -> rusqlite::Result<Page> {
+    let (span, moved) =
+        ask.stand(|taken, at| Ok::<_, rusqlite::Error>(session.stands(taken, at)))?;
     let (condition, order, edge) = match span {
         Span::From(from) => ("id >= ?2", "ASC", from),
         Span::Before(before) => ("id < ?2", "DESC", before),
@@ -625,47 +534,23 @@ fn rows(
     let mut found = statement.query(params![
         id,
         i64::try_from(edge).unwrap_or(i64::MAX),
-        i64::try_from(row_limit).unwrap_or(i64::MAX)
+        i64::try_from(ask.limit).unwrap_or(i64::MAX)
     ])?;
-    let mut page = Page {
-        records: Vec::new(),
-        start: edge,
-        end: edge,
-        more: false,
-        bytes: 0,
-        session,
-    };
-    while let Some(row) = found.next()? {
+    Page::gather(session.held(), (span, moved), ask.budget, || {
+        let Some(row) = found.next()? else {
+            return Ok(None);
+        };
         let row = Row::of(row)?;
         let cost = row.kept_bytes() + ROW_OVERHEAD_BYTES;
-        if !page.records.is_empty() && page.bytes + cost > budget {
-            page.more = true;
-            break;
-        }
-        page.bytes += cost;
-        page.records.push(Record {
-            id: count(row.id),
-            value: shape(row, &page.session),
-        });
-    }
-    match span {
-        Span::From(_) => {
-            if let Some(last) = page.records.last() {
-                page.end = last.id + 1;
-            }
-        }
-        Span::Before(before) => {
-            page.records.reverse();
-            page.start = match page.records.first() {
-                Some(first) if page.more => first.id,
-                _ => 0,
-            };
-            if before == u64::MAX {
-                page.end = page.records.last().map_or(0, |last| last.id + 1);
-            }
-        }
-    }
-    Ok(page)
+        let at = count(row.id);
+        Ok(Some((
+            Record {
+                at,
+                value: shape(row, session),
+            },
+            cost,
+        )))
+    })
 }
 
 struct Row {

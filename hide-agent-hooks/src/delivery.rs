@@ -113,20 +113,21 @@ pub fn input_text(text: &str) -> Cow<'_, str> {
 
 /// What was typed, as each agent records it: Claude Code's record of a paste
 /// reads as the text that was pasted (`hide_session::pasted::typed_text`),
-/// line breaks (CR, LF, U+2028 and U+2029) and characters above U+FFFF are
-/// removed, and a tab reads as four spaces, before trimming. A terminal paste
+/// line breaks (CR, LF, U+2028 and U+2029), characters above U+FFFF and
+/// U+FFFD are removed, and a tab reads as four spaces, before trimming. A terminal paste
 /// sends each line break as CR, an agent records LF, and Grok on Windows
 /// takes the paste without them; a start's prompt argument carries its tabs
 /// as four spaces (`start_prompt::prompt_argument`), which an agent records
 /// as given; some console readers drop characters above U+FFFF, including
-/// the leading owl.
+/// the leading owl, and Hermes 1.1.1 on Windows records U+FFFD for each half
+/// of one.
 pub fn canonical_prompt(prompt: &str) -> String {
     let mut canonical = String::with_capacity(prompt.len());
     let typed = hide_session::pasted::typed_text(prompt);
     for c in input_text(&typed).chars() {
         match c {
             '\r' | '\n' | '\u{2028}' | '\u{2029}' => {}
-            c if c > '\u{ffff}' => {}
+            c if c > '\u{ffff}' || c == char::REPLACEMENT_CHARACTER => {}
             c => canonical.push(c),
         }
     }
@@ -633,7 +634,7 @@ pub struct Stages {
 /// did not say what a call must; `usage_record`, they could not be written
 /// yet; `usage_capacity`, the oldest left at the size limit before their days
 /// were over).
-const CAUSES: [&str; 35] = [
+const CAUSES: [&str; 36] = [
     "session_conflict",
     "cli",
     "deadline",
@@ -669,6 +670,7 @@ const CAUSES: [&str; 35] = [
     "usage_call",
     "usage_record",
     "usage_capacity",
+    "shared_process_record",
 ];
 
 /// Fixed causes ([`CAUSES`]), private storage and a nonblocking cross-process lock.
@@ -854,10 +856,16 @@ mod tests {
     }
 
     #[test]
-    fn prompt_identity_ignores_only_non_bmp_characters_and_outer_whitespace() {
+    fn prompt_identity_ignores_only_non_bmp_characters_whole_or_broken_and_outer_whitespace() {
         // FIPS 180-2's SHA-256 of "abc", independent of the bell producer.
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        for prompt in ["abc", "🦉 abc", "🔔 a🐈bc 🦉", "\u{10000}abc\u{10ffff}"] {
+        for prompt in [
+            "abc",
+            "🦉 abc",
+            "🔔 a🐈bc 🦉",
+            "\u{10000}abc\u{10ffff}",
+            "\u{fffd}\u{fffd} abc",
+        ] {
             assert_eq!(prompt_digest(prompt), abc, "{prompt:?}");
         }
         for prompt in ["abd", "a bc", "Abc", "abc\u{ffff}", "abc\u{fe0f}", "abc한"] {

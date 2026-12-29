@@ -20,6 +20,9 @@ const EXTENSIONS_WITHOUT: &[(u32, &str)] = &[
     (19, "never released"),
 ];
 
+/// The versions of Hermes's plugin kept without a copy, and why.
+const PLUGINS_WITHOUT: &[(u32, &str)] = &[(3, "never released, and asks as 2 does")];
+
 fn tests() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
@@ -53,11 +56,21 @@ fn kept(
 }
 
 /// `script` with each limit of its own a `minute`: the words are tested here,
-/// not a loaded machine's speed.
+/// not a loaded machine's speed. A script of today has them in one table.
 fn unhurried(script: &str, minute: &str) -> String {
     script
         .lines()
         .map(|line| match line.split_once(" = ") {
+            Some((name, table)) if name.ends_with("BUDGETS") && table.starts_with('{') => {
+                let table: String = table
+                    .split_inclusive([',', '}'])
+                    .map(|limit| match limit.split_once(':') {
+                        Some((of, _)) => format!("{of}:60000{}", &limit[limit.len() - 1..]),
+                        None => limit.to_owned(),
+                    })
+                    .collect();
+                format!("{name} = {table}")
+            }
             Some((name, _)) if name.contains("BUDGET") && !line.starts_with(' ') => {
                 format!("{name} = {minute}")
             }
@@ -242,7 +255,7 @@ fn an_earlier_extension_still_gets_its_guards_letters_and_guidance() {
 #[test]
 fn an_earlier_hermes_plugin_still_gets_its_guards_letters_and_guidance() {
     let versions = hermes_plugin::OLDEST_ANSWERED..hermes_plugin::VERSION;
-    for (version, script) in kept("hermes-plugin", "py", versions, &[]) {
+    for (version, script) in kept("hermes-plugin", "py", versions, PLUGINS_WITHOUT) {
         let turn = play(
             &["python3", "-c", "import sys; print(sys.executable)"],
             "hermes-plugin/kept_open.py",

@@ -12,8 +12,8 @@ const BACK_SHARE = 0.5;
 /** How far a finger goes before it is taken for a swipe or left to the page: less than any browser waits before it scrolls. */
 const DECIDED_PX = 10;
 
-/** What a finger moves: `move` in px from its place, `end` with whether it went back. `stands` is false once another screen took its place under the finger. */
-export type Dragged = { move(by: number): void; stands(): boolean; end(back: boolean): void };
+/** What a finger moves: `move` in px from its place, `end` with what goes back, which says whether it did, or null where the finger went too short. `stands` is false once another screen took its place under the finger. */
+export type Dragged = { move(by: number): void; stands(): boolean; end(goes: (() => boolean) | null): void };
 
 type Swipe = { id: number; x: number; y: number; dragged: Dragged | null; held: boolean; trail: Trail };
 
@@ -56,8 +56,8 @@ export function followEdge(take: () => Dragged | null = () => null): () => void 
     if (!held) return;
     const at = Math.max(0, event.clientX - x);
     const back = event.type === "pointerup" && (at > window.innerWidth * BACK_SHARE || trail.flung(at, event.timeStamp));
-    const goes = back && dragged?.stands() !== false && pressBack();
-    dragged?.end(goes);
+    if (dragged) dragged.end(back && dragged.stands() ? pressBack : null);
+    else if (back) pressBack();
   };
   // The browser scrolls from touch moves, so the swipe's are refused it.
   const touch = (event: TouchEvent) => {

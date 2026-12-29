@@ -4,12 +4,53 @@
 # Version 2.0; see NOTICE at the repository root.
 # Changed by Hide: the manifest's id and aliases became this file's identity
 # and its version, engine and rules moved under [screen], unchanged.
+# Added by Hide: the rules `question_before_the_chat`,
+# `list_before_the_chat` and `turn_working` below.
 schema = 1
 id = "hermes"
 name = "Hermes"
 executables = ["hermes", "hermes-agent"]
 home = "~/.hermes"
 hooks = "hermes"
+# The reasoning efforts `--reasoning` takes, in its own order.
+efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+
+# Its chat, which `hermes` alone opens too unless `display.interface` in its
+# settings names the other one (`--tui`), which loads no plugin.
+[start]
+args = ["chat"]
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md), measured on Hermes Agent 0.23.4
+# and 1.1.1 on macOS, Linux and Windows on 2026-12-27.
+[launch]
+model = ["-m", "{}"]
+effort = ["--reasoning", "{}"]
+# It does not stop to confirm it.
+full_access = [["--yolo"]]
+# One word with the prompt: after `-q` a prompt that begins with an option of
+# its own (`-m ...`, `-p`) is read as that option.
+prompt = ["--query=", "--query", "-q", "--query-file"]
+# It forks only by its `/branch`, in a chat that shows the conversation. A
+# chat opened with `--resume <id>`, as a wake opens one, holds that id, and a
+# second one is refused ("This chat is open in another Hermes window"); one
+# that went there by `/resume` holds none and is refused by none (1.1.1,
+# 2026-12-28). So the fork opens an empty chat and types both.
+fork = []
+fork_typed = ["/resume {session}", "/branch"]
+# At its empty prompt the first press quits; while a turn runs it stops the
+# turn and says this.
+quit = { key = "ctrl+c", again = "press Ctrl+C again to force exit" }
+sleeps_without_session = false
+resume_reports_session = true
+brief_after_session = false
+turn_takes_brief = false
+# Its database records typed input as the person's message.
+prompt_hook_records = false
+one_paste = "every"
+
+[resume]
+session = ["--resume", "{session}"]
 
 # Hermes Agent 0.21.5 answers `initialize`, `session/new` and a prompt over
 # `hermes acp` (measured 2026-12-17 on macOS).
@@ -35,7 +76,6 @@ background_ends = true
 # the client runs code that imports the module, the gateway runs the module;
 # on Windows the client is known by its launcher, `hermes.exe`.
 [shared]
-process = "gateway.lock"
 module = "hermes_cli.main"
 
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
@@ -57,11 +97,72 @@ login = false
 state = "{HERMES_HOME}"
 usage = false
 mcp = false
+process = "{HERMES_HOME}/gateway.lock"
+
+# How a running session changes its model and its effort
+# (docs/ARCHITECTURE.md, A session's model and effort). `--session` keeps the
+# choice out of the account's settings, whatever they say of a plain `/model`.
+[switch]
+model = "/model {model} --session"
+effort = "/reasoning {effort}"
+
+# Ctrl+C stops the turn under way; Esc leaves it running.
+[interrupt]
+keys = ["ctrl-c"]
+
+# The agent's own setup, run in a terminal, where it signs in.
+[sign_in]
+run = "hermes setup"
+# It keeps a key or a sign-in for any of many providers in several places,
+# which are not measured, so the first run only says it is installed.
+checked = false
 
 [screen]
-version = "2026.07.24.1"
+version = "2026.12.27.1"
 min_engine_version = 2
-updated_at = "2026-07-24T19:12:54Z"
+updated_at = "2026-12-27T00:00:00Z"
+
+# Added by Hide: the questions Hermes asks in the terminal's own line before
+# its chat opens: no provider, an expensive model, a shell hook of the
+# person's, a sandbox's old image, a disk that is nearly full. What is typed
+# there answers them, and a start's first prompt waits behind them. The last
+# text on the screen is the question's own end; the chat draws its status
+# line under everything it shows, so a conversation that quotes one does not
+# match (tests/fixtures/screens/hermes/).
+[[screen.rules]]
+id = "question_before_the_chat"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(6)"
+visible_blocker = true
+any = [
+  { regex = ['(?i)\[y(?:es)?\s*/\s*no?\]\s*:?\s*\z'] },
+  { regex = ['(?i)enter = [^\[\]]{1,60}\]\s*:?\s*\z'] },
+]
+
+# Added by Hide: the lists Hermes draws before its chat opens, its setup's
+# and the one that asks to share how it is used, over their key line, with no
+# prompt under them.
+[[screen.rules]]
+id = "list_before_the_chat"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(40)"
+visible_blocker = true
+regex = ['(?i)↑↓ navigate\s+enter/space select\s+esc cancel[^\n❯]*\n[^❯☤]*\([●○]\)[^❯☤]*\z']
+
+# Added by Hide: the prompt's own row while a turn runs, `☤ ❯` in a wide pane,
+# and the line above it, whose spinner runs in every width.
+[[screen.rules]]
+id = "turn_working"
+state = "working"
+priority = 500
+region = "bottom_non_empty_lines(5)"
+visible_working = true
+any = [
+  { line_regex = ['^☤ ❯'] },
+  { line_regex = ['^── [\u2801-\u28FF] '] },
+]
 
 [[screen.rules]]
 id = "osc_title_blocked"

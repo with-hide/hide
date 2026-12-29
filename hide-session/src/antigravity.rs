@@ -9,14 +9,21 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
+use hide_agent_adapter::AccountKey;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
+use crate::catalog::Catalog;
+use crate::label_owner::prove_file;
+use crate::links::Links;
+use crate::native_file::owner;
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
+use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{ToolTurnMark, TurnMark};
+use crate::usage::{Calls, Counted, CountedFiles, Refusal};
 use crate::{
-    ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
+    Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
     SkipReason,
 };
 
@@ -37,6 +44,54 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
     work: "antigravity_db_work_capacity",
 };
 
+pub(crate) static STORE: Store = Store {
+    below_home: None,
+    checked_path: |root, path| checked_path(&root.anchor, path),
+    locate,
+    // agy finds a conversation by its id alone, in no folder of its cwd.
+    proof: |accounts, path, reported_id, cwd| {
+        prove_file(Agent::Antigravity, path, reported_id, |_| {
+            owner(
+                header(path)?,
+                cwd,
+                accounts,
+                directory_of(path),
+                |accounts, id, _| Ok(directory(accounts.home(), id)),
+            )
+        })
+    },
+    header: Some(|_, path| header(path)),
+    route: Some(|accounts, path, id, cwd| confirm_route(accounts.home(), path, id, cwd)),
+    activity: crate::session_activity::of_file,
+    // Its sessions stay in the default account: it keeps no profile account.
+    account: |_, _, _| Ok(AccountKey::Default),
+    records: Records::Lines,
+    catalog: Catalog::Folders(|root, since_unix_ms| worked_folders(&root.anchor, since_unix_ms)),
+    links: Links::Files {
+        depth: 0,
+        files: SessionFiles::InEach(listed),
+    },
+    usage: Some(Counted::Files(CountedFiles {
+        folders: crate::session_roots,
+        files: SessionFiles::InEach(listed),
+        begin: |accounts, agent, path, context| {
+            let id = id_of(path).ok_or(Refusal::OutsideRoot)?;
+            // The checkout attributes the calls; a conversation the index does
+            // not place yet is still counted, under no project until it does. An
+            // index that cannot be read now (agy holding it) refuses the read,
+            // which the next pass repeats, rather than losing the project.
+            let cwd = checkout(accounts.home(), id).map_err(|IndexBusy| Refusal::Database)?;
+            context.of_session(id, cwd.and_then(|cwd| cwd.to_str().map(str::to_owned)));
+            Ok(Calls::in_records(agent))
+        },
+    })),
+    // agy keeps a conversation's title in its index, not its transcript.
+    title: |_, _, path, _| title(path),
+    unread_forms: &[],
+    standing: None,
+    subagents: None,
+};
+
 /// The folder of agy's conversation folders below the home: its account's
 /// `sessions` place. agy keeps no account of its own (`by = "none"`), so the
 /// place is the same below every home.
@@ -47,7 +102,11 @@ fn sessions() -> &'static Path {
         adapter
             .account_rule()
             .and_then(|rule| {
-                hide_agent_adapter::default_folder(rule, hide_agent_adapter::AccountPath::Sessions)
+                hide_agent_adapter::default_folder(
+                    rule,
+                    hide_agent_adapter::AccountPath::Sessions,
+                    hide_agent_adapter::Os::current(),
+                )
             })
             .expect("agy's definition keeps its sessions below the home")
             .iter()
@@ -92,7 +151,7 @@ fn transcript_in(folder: PathBuf) -> PathBuf {
 /// no link for any format. The caller checks the transcript itself, as it
 /// checks every file it lists. Every listing that walks agy's folder
 /// (links, usage) takes its files here.
-pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
+fn listed(entry: &Path) -> Option<PathBuf> {
     let id = entry.file_name()?.to_str()?;
     if !valid_id(id) {
         return None;
@@ -113,7 +172,7 @@ pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
 }
 
 /// The conversation id a transcript path names.
-pub(crate) fn id_of(path: &Path) -> Option<&str> {
+fn id_of(path: &Path) -> Option<&str> {
     path.ancestors()
         .nth(TRANSCRIPT.len())?
         .file_name()?
@@ -122,12 +181,12 @@ pub(crate) fn id_of(path: &Path) -> Option<&str> {
 }
 
 /// Conversation `id`'s own folder.
-pub(crate) fn directory(home: &Path, id: &str) -> PathBuf {
+fn directory(home: &Path, id: &str) -> PathBuf {
     home.join(sessions()).join(id)
 }
 
 /// The conversation folder a transcript path lies in.
-pub(crate) fn directory_of(path: &Path) -> Option<&Path> {
+fn directory_of(path: &Path) -> Option<&Path> {
     path.ancestors().nth(TRANSCRIPT.len())
 }
 
@@ -139,10 +198,7 @@ fn home_of(path: &Path) -> Option<&Path> {
 
 /// `path` resolved, refused unless it is exactly a conversation's
 /// transcript under agy's folder with no link anywhere below the home.
-pub(crate) fn checked_path(
-    home: &Path,
-    path: &Path,
-) -> std::result::Result<PathBuf, crate::RootRefusal> {
+fn checked_path(home: &Path, path: &Path) -> std::result::Result<PathBuf, crate::RootRefusal> {
     let checked = crate::native_file::checked_path_under(home, sessions(), path)?;
     let root = hide_platform::fs::identity::canonical(home.join(sessions()))
         .map_err(|_| crate::RootRefusal::Outside)?;
@@ -248,14 +304,14 @@ pub(crate) fn row(home: &Path, id: &str) -> Result<Option<Row>> {
 /// An index read that may succeed on a later pass: agy holds or is
 /// rewriting its index ([`ReadRefusal::InMotion`]).
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct IndexBusy;
+struct IndexBusy;
 
 /// The checkout agy's index places conversation `id` in, for a reader that
 /// goes on without one: `None` while there is no index Hide reads, no row
 /// for `id`, or a row whose workspace Hide cannot place, since none of those
 /// changes by reading again; [`IndexBusy`] only for a read that may succeed
 /// next time.
-pub(crate) fn checkout(home: &Path, id: &str) -> std::result::Result<Option<PathBuf>, IndexBusy> {
+fn checkout(home: &Path, id: &str) -> std::result::Result<Option<PathBuf>, IndexBusy> {
     let found = crate::sqlite::with_read(
         home,
         app(),
@@ -388,7 +444,7 @@ fn roots(db: &Connection) -> rusqlite::Result<Vec<Columns>> {
 /// newest [`SEARCH_ROWS`] root rows of agy's index, for the folders agents
 /// worked in (`SessionCatalog::worked_folders`). No index means no folders;
 /// an index Hide cannot read answers why.
-pub(crate) fn worked_folders(
+fn worked_folders(
     home: &Path,
     since_unix_ms: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, String> {
@@ -425,7 +481,7 @@ fn in_checkout(rows: Vec<Columns>, cwd: &Path) -> impl Iterator<Item = Row> + '_
 
 /// The id and checkout of the conversation whose transcript is `path`,
 /// refused for a subagent's conversation: it is never an operator's session.
-pub(crate) fn header(path: &Path) -> Result<Header> {
+fn header(path: &Path) -> Result<Header> {
     let id = id_of(path).ok_or_else(|| anyhow!("label_session_id_invalid"))?;
     let home = home_of(path).ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
     let row = row(home, id)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
@@ -440,7 +496,7 @@ pub(crate) fn header(path: &Path) -> Result<Header> {
 }
 
 /// The title agy gave conversation `id`, if its index row has one.
-pub(crate) fn title(path: &Path) -> Option<String> {
+fn title(path: &Path) -> Option<String> {
     let id = id_of(path)?;
     row(home_of(path)?, id).ok().flatten()?.title
 }
@@ -448,7 +504,7 @@ pub(crate) fn title(path: &Path) -> Option<String> {
 /// `agy --conversation <id>` resumes the conversation agy stores under that
 /// id wherever it was started, so the route holds when this transcript is
 /// that conversation's, its row names `cwd`, and agy still has its store.
-pub(crate) fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
+fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
     let checked = checked_path(home, path).map_err(|_| anyhow!("session_route_unconfirmed"))?;
     if id_of(&checked) != Some(id) {
         return Err(anyhow!("session_route_missing"));
@@ -485,7 +541,7 @@ pub(crate) fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> R
 
 /// The transcript of the reported conversation, or with none reported the
 /// newest one the operator started in `cwd`.
-pub(crate) fn locate(
+fn locate(
     accounts: &crate::Accounts,
     identity: Option<&crate::SessionIdentity>,
     cwd: Option<&str>,
@@ -510,14 +566,8 @@ pub(crate) fn locate(
         }
     };
     let path = transcript(home, &id);
-    crate::confirm_session_file(
-        accounts,
-        crate::Agent::Antigravity,
-        &path,
-        Some(&id),
-        Some(cwd),
-    )
-    .map_err(|error| SessionError::unproven(&error))?;
+    crate::confirm_session_file(accounts, Agent::Antigravity, &path, Some(&id), Some(cwd))
+        .map_err(|error| SessionError::unproven(&error))?;
     Ok(path)
 }
 

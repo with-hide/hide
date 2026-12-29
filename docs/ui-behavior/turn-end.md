@@ -22,6 +22,7 @@ The session reader turns each record of a cut into one `tool_call_update` of its
 | omp | a reply whose `errorId` has the UserInterrupt flag; its own silent abort (SilentAbort) and any other abort draw no line | a reply with `stopReason` `error`, `limit` when its `errorId` has the UsageLimit flag |
 | Grok | `turn_completed` with `stop_reason` `cancelled`, at its `_meta.agentTimestampMs` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error`, the error never caused here |
 | Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind; seen only retried, so a failure it gave up on may draw no line |
+| Hermes | a reply whose `finish_reason` is `interrupted` | a reply whose `display_kind` is `failed_turn`, `limit` when its `error_surface` has the `billing` layer or the code `rate_limit` or `free_plan_limit` |
 
 The agent's own words about the stop (Codex's `<turn_aborted>` note, the line Claude Code shows for a refusal) are never a second line, and one stop written twice in a row is read once.
 The operator's stop always stands, since no agent tries a stopped turn again, and an older computer's or device's stop, sent as the agent's words marked `interrupted`, reads as the same line.
@@ -44,4 +45,4 @@ The agents' records were measured on their installed versions the same day, by s
 
 ## Check
 
-`hide-session/tests/it/thread.rs` (`each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind`, from each agent's real record shape, omp's silent abort included), `web/src/components/desk/thread-panel.test.tsx` (the line, its unfolding, the retried error), `web/src/components/conversation/rows.test.ts` (the older mark, a wake after an end, a working session's error), `web/src/components/desk/desk-turns.test.ts` and `hide-core/src/runtime/desk.rs` (`a_stopped_reply_records_why_it_ended_and_how_long_it_worked`), and `hided/src/mobile/conversation.rs` (`a_turns_cut_reaches_a_phone_as_its_mark_alone`, each phone form).
+`hide-session/tests/it/thread.rs` (`each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind`, from each agent's real record shape, omp's silent abort included), `hide-session/tests/it/hermes.rs` (Hermes's, from its database), `web/src/components/desk/thread-panel.test.tsx` (the line, its unfolding, the retried error), `web/src/components/conversation/rows.test.ts` (the older mark, a wake after an end, a working session's error), `web/src/components/desk/desk-turns.test.ts` and `hide-core/src/runtime/desk.rs` (`a_stopped_reply_records_why_it_ended_and_how_long_it_worked`), and `hided/src/mobile/conversation.rs` (`a_turns_cut_reaches_a_phone_as_its_mark_alone`, each phone form).

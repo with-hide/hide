@@ -392,6 +392,43 @@ it("opens a profile item on its own default model when the remembered model is n
   });
 });
 
+it("types the model of an agent that has no list, sent trimmed as one name, and an empty line sends none", async () => {
+  await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {
+    const rest = profileSnapshot({ state: "listed", version: 2, profiles: [], defaults: {} }, {}) as unknown as { ui_state: { agent_start: unknown }; status: Record<string, unknown> };
+    rest.ui_state.agent_start = { kind: "hermes", models: { hermes: "kept/model" } };
+    rest.status.background_ai = { providers: [] };
+    const started = () => events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);
+    const type = async (name: string) => {
+      await act(async () => q("[data-agent-model-kind]")!.click());
+      const line = q("[data-agent-model-name]") as HTMLInputElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(line, name);
+        line.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const why = q("[data-agent-model-reason]")!.textContent;
+      await act(async () => { line.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      expect(q("[data-agent-model-name]")).toBeNull();
+      return why;
+    };
+    await render(rest as unknown as SnapshotRest);
+    await openItems();
+    await pickItem("hermes/default");
+    expect(q("[data-agent-model-kind]")?.textContent).toBe("kept/model");
+    expect(await type("  vendor/new-model:2 ")).toBe("There is no model list to choose from.");
+    expect(q("[data-agent-model-kind]")?.textContent).toBe("vendor/new-model:2");
+    await act(async () => q("[data-start-submit]")!.click());
+    expect(started().at(-1)).toMatchObject({ provider: "hermes", model: "vendor/new-model:2" });
+    await act(async () => root.render(<></>));
+    await render(rest as unknown as SnapshotRest);
+    await openItems();
+    await pickItem("hermes/default");
+    await type("  ");
+    expect(q("[data-agent-model-kind]")?.textContent).toBe("Default model");
+    await act(async () => q("[data-start-submit]")!.click());
+    expect(started()).toHaveLength(2);
+    expect(started().at(-1)).not.toHaveProperty("model");
+  });
+});
 
 it("names what the default runs, marks it in the menu, and a press on it chooses nothing again, by the remembered choice of each agent (S2-S4)", async () => {
   await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {

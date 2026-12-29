@@ -142,20 +142,32 @@ pub fn link_files(
         if modified < since_unix_ms || until_unix_ms.is_some_and(|until| modified > until) {
             return Err(shape());
         }
+        let refused = |page: &mut ReaderPage<Candidate>| {
+            page.refused += 1;
+            page.oldest_refused_unix_ms = Some(
+                page.oldest_refused_unix_ms
+                    .map_or(modified, |oldest| oldest.min(modified)),
+            );
+        };
+        // A database says when the listing began and not when a file of it
+        // changed, so it never says where the next page ends.
+        if let Ok(store) = serde_json::from_str::<hide_session::links::RefusedStore>(row.get()) {
+            refused(&mut page);
+            page.store_refusals.push(hide_session::SessionStoreRefusal {
+                agent: store.agent,
+                reason: store.reason,
+            });
+            continue;
+        }
         page.oldest_unix_ms = Some(
             page.oldest_unix_ms
                 .map_or(modified, |oldest| oldest.min(modified)),
         );
         let candidate = supported(features, &header.agent, ReaderFeature::Links)
             .and_then(|_| serde_json::from_str(row.get()).ok());
-        if let Some(candidate) = candidate {
-            page.rows.push(candidate);
-        } else {
-            page.refused += 1;
-            page.oldest_refused_unix_ms = Some(
-                page.oldest_refused_unix_ms
-                    .map_or(modified, |oldest| oldest.min(modified)),
-            );
+        match candidate {
+            Some(candidate) => page.rows.push(candidate),
+            None => refused(&mut page),
         }
     }
     Ok(page)
@@ -598,6 +610,29 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// A database the node could not read is one refused row that says where
+    /// the listing began, so the core lists from there again, and never where
+    /// its next page ends.
+    #[test]
+    fn a_database_the_node_could_not_read_is_listed_again_from_where_the_listing_began() {
+        let store = hide_session::links::RefusedStore {
+            agent: Agent::Hermes,
+            reason: "hermes_db_busy".to_owned(),
+            modified_unix_ms: 3,
+        };
+        let file = r#"{"agent":"claude","path":"working","stamp":"s","modified_unix_ms":8}"#;
+        let row = serde_json::to_string(&store).unwrap();
+        let mut peer = Peer::new(format!("[{file},{row}]"));
+        peer.features = ReaderFeatures::implemented();
+        let page = link_files(&peer, 3, None, Duration::from_secs(1)).unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.oldest_unix_ms, Some(8));
+        assert_eq!((page.refused, page.oldest_refused_unix_ms), (1, Some(3)));
+        assert_eq!(page.store_refusals[0].reason, "hermes_db_busy");
+        // What an older core makes of it: no file of that agent's.
+        assert!(serde_json::from_str::<Candidate>(&row).is_err());
     }
 
     #[test]

@@ -482,6 +482,22 @@ def emitter_verdict(session):
     return FAIL, "Hide's registration ledger did not name a native session"
 
 
+def guidance_verdict(row, asked, token):
+    """Whether the request that asked for `token`, a session's first, carried
+    Hide's guidance. `asked` is the fake model's log of requests, None in a run
+    on a provider, which shows nobody its requests; an agent `row` declares no
+    guidance for has none to carry."""
+    if asked is None or not row["cells"]["guidance_memory"]:
+        return PASS, "its request's guidance is not looked at"
+    # A title some agents ask for beside the turn, of the prompt alone, offers no tools.
+    first = next((request for request in asked if request.get("answered") == token and request.get("tools")), None)
+    if first is None:
+        return FAIL, "the fake model was asked for no such token"
+    if not first["guidance"]:
+        return FAIL, "the first prompt reached the model without Hide's guidance"
+    return PASS, "the first prompt carried Hide's guidance"
+
+
 def start_verdict(*verdicts):
     """The first verdict that did not pass, a turn never answered last, or
     all of their reasons. A provider's limit explains only that turn, so a
@@ -515,12 +531,12 @@ def reply_verdict(read, session, token, after=0, owed=()):
 
 def canonical_prompt(text):
     # hide_agent_hooks::delivery::canonical_prompt: line breaks (CR, LF,
-    # U+2028, U+2029) and characters above U+FFFF removed, a tab read as
-    # four spaces. Trim Unicode White_Space. Python's default strip also
+    # U+2028, U+2029), characters above U+FFFF and U+FFFD, which Hermes on
+    # Windows records for each half of one, removed, a tab read as four spaces. Trim Unicode White_Space. Python's default strip also
     # removes the four C0 separators U+001C..U+001F, which remain part of
     # the prompt.
     return "".join("    " if char == "\t" else char for char in text
-                   if ord(char) <= 0xffff and char not in "\r\n\u2028\u2029").strip(
+                   if ord(char) <= 0xffff and char not in "\r\n\u2028\u2029\ufffd").strip(
         "\t\n\v\f\r \u0085\u00a0\u1680"
         "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
         "\u2028\u2029\u202f\u205f\u3000")

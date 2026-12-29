@@ -13,6 +13,11 @@
       "matches": true
     },
     {
+      "name": "owl broken in two halves",
+      "prompt": "\ufffd\ufffd sender 보고: Read the letter · hide inbox",
+      "matches": true
+    },
+    {
       "name": "old bell",
       "prompt": "🔔 sender 보고: Read the letter · hide inbox",
       "matches": true

@@ -31,13 +31,13 @@ from agent_live_check.system import STOP_SIGNALS, WINDOWS, exe, git as git_progr
 from . import (ci, clis, cells, fake_lane, fake_model, fake_private, cli_cache, hook_records, memory, profiles,
                update_policy)
 from .controller import Controller
-from .contract import load_contract
+from .contract import home_folder, load_contract
 from .failure import FailureLogs, drop_on_pass
 from . import scene
 from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
-from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
+from .local import (ROUTES, TRUST, UNSTARTED, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
                     disable_hide_ai, omp_set_up, operator_trust, pi_started, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
@@ -313,6 +313,10 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
         kind = rows[key]["agent_cli"]
         entry = ROUTES[kind]
         agent = next(row for row in report["agents"] if row["id"] == key)
+        if kind in UNSTARTED:
+            agent["login"] = UNSTARTED[kind]
+            cells.settle_agent(table, key, UNSTARTED[kind])
+            continue
         if not executables[key]:
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue
@@ -345,6 +349,7 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
         launch = wrapper(runtime.bin, executables[key], operator, runtime.state, kind, runtime.home, sandbox,
                          os.environ.get("PATH", ""), extra, rows[key]["account_vars"])
         environment = {**clean_env(), "HOME": str(operator), "TMPDIR": str(run / "agent-tmp")}
+        first_run(runtime, key, kind, launch, environment)
         _, version, _ = owner.run([str(launch), "--version"], env=environment, check=False)
         agent["version"] = version.strip()[:120]
         agent["pin"] = clis.pin(kind, agent["version"])
@@ -387,6 +392,27 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             continue
         ready.append(key)
     return sandbox, guard, ready
+
+
+def first_run(runtime, key, kind, launch, environment):
+    """What the agent runs once in its home before it starts there
+    (fake_lane.FIRST_RUN), and what ends its background process after its cells
+    (`last_run`), kept for the agents that have one."""
+    if kind in fake_lane.LAST_RUN:
+        runtime.last_runs[key] = ([str(launch), *fake_lane.LAST_RUN[kind]], environment)
+    if kind in fake_lane.FIRST_RUN:
+        runtime.owner.run([str(launch), *fake_lane.FIRST_RUN[kind]], env=environment, tree_write=True)
+
+
+def last_run(runtime, key, account=None):
+    """Ends the background process agent `key` runs in its default account,
+    and in the profile's `account` when it had one."""
+    if key not in runtime.last_runs:
+        return
+    argv, environment = runtime.last_runs.pop(key)
+    homes = [{}] + ([{"HERMES_HOME": account["folder"]}] if account else [])
+    for home in homes:
+        runtime.owner.run(argv, env={**environment, **home}, check=False)
 
 
 def prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, fake_key):
@@ -433,7 +459,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
         agent = {"id": key}
         report["agents"].append(agent)
         declaration = row["fake_home"]
-        private_directory(runtime.home.joinpath(*row["home_folder"]))
+        private_directory(runtime.home.joinpath(*home_folder(row)))
         extra = fake_lane.configure(kind, runtime.home, urls[key], root, local=False, key=fake_key)
         if not extra.get(declaration["key_env"]):
             refuse("fake_api_key_environment_missing: " + kind)
@@ -442,6 +468,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
         launch = ci.wrapper(runtime, program, kind, tool_path(None), fake_env=extra, sandbox=sandbox,
                             account_vars=row["account_vars"])
         environment = {**clean_env(private=True), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}
+        first_run(runtime, key, kind, launch, environment)
         _, version, _ = runtime.owner.run([str(launch), "--version"], env=environment)
         agent["version"] = version.strip()[:120]
         agent["pin"] = clis.pin(kind, agent["version"])
@@ -473,7 +500,7 @@ def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, 
         # The kit installs an agent's hooks only where its own folder is, as
         # a CLI that has run once leaves it; a new runner has none. Made
         # before the CLI first runs, as Codex writes into it (CODEX_HOME).
-        private_directory(runtime.home.joinpath(*rows[key]["home_folder"]))
+        private_directory(runtime.home.joinpath(*home_folder(rows[key])))
         fake_env = fake_lane.configure(kind, runtime.home, fake[key], root, local=False) if fake else None
         if fake_env is not None:
             agent["fake_env"] = sorted(fake_env)
@@ -494,6 +521,8 @@ def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, 
                                                                 journey_config, fake_env))
             agent["started_as"] = "installed"
         environment = {**clean_env(), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}
+        if not fixture_bin:
+            first_run(runtime, key, kind, launch, environment)
         _, version, _ = runtime.owner.run([str(launch), "--version"], env=environment, check=False)
         agent["version"] = version.strip()[:120]
         agent["pin"] = None if fixture_bin else clis.pin(kind, agent["version"])
@@ -618,7 +647,7 @@ def main(argv=None):
     runtime = guard = daemon = None
     watch = None
     # One fake model per agent, so each one's log counts that agent's requests alone.
-    servers = {}
+    servers, accounts = {}, {}
     diagnostics = []
     try:
         home = run / "probe/daemon-home"
@@ -629,6 +658,7 @@ def main(argv=None):
         # account change its entries.
         runtime = OwnRuntime(checkout, run, operator, owner, home=home,
                           state=None if local else home / ".hide/state", private_env=local and fake)
+        runtime.last_runs = {}
         fake_key = "journey-fake-key-" + os.urandom(24).hex() if local and fake else fake_lane.KEY
         if fake:
             for key in measured:
@@ -712,7 +742,8 @@ def main(argv=None):
                                   composer_judge=composer_judge,
                                   model=rows[key]["model_flag"] and models.get(key), brief_start=not fixture_bin,
                                   failure_logs=failure_logs, scene_mode=args.scenes,
-                                  scene_repetitions=args.scene_repetitions)
+                                  scene_repetitions=args.scene_repetitions,
+                                  asked=run / f"fake-model-{key}.jsonl" if fake else None)
                 for step in STEPS:
                     journey.step(step, *((card,) if step == memory.CELL else ()))
                     if watch and agent.get("private_home", {}).get("enabled") and step == "start":
@@ -726,11 +757,10 @@ def main(argv=None):
                     cells.settle(table, key, "start_untrusted", cells.NOT_MEASURED,
                                  untrusted_reason.removeprefix("not measured: "))
                 else:
-                    # No later cell types into the agent's earlier panes.
-                    journey.close()
+                    # The agent's own pane stays open beside the two starts that follow, one at a time: an agent
+                    # whose panes share a process has to tell a later pane's first prompt from the open one's.
                     journey.step("untrusted", untrusted)
-                # A start of its own; no later cell types into it.
-                journey.close()
+                journey.close(keep=journey.pane)
                 journey.step("launch_brief", untrusted)
                 # The profile's journey, in its own account and panes.
                 journey.close()
@@ -743,6 +773,7 @@ def main(argv=None):
                     agent["refused_past_budget"] = servers[key].refused
                 agent["request_budget"] = request_budget(rows[key], args)
                 journey.close()
+                last_run(runtime, key, accounts.get(key))
     except Exception as error:
         # A stop the operator asked for is not a failure; the cells say "interrupted".
         if not isinstance(error, Cancelled):
@@ -754,6 +785,15 @@ def main(argv=None):
         for server in servers.values():
             server.shutdown()
             server.server_close()
+        for key in list(getattr(runtime, "last_runs", ())):
+            # Of an agent whose cells did not end: its background process is under no owned process. A run that was
+            # stopped or past its deadline ends it all the same.
+            try:
+                with runtime.owner.teardown():
+                    last_run(runtime, key, accounts.get(key))
+            except Exception as error:
+                report["failures"].append({"type": type(error).__name__,
+                                           "reason": f"{key}: its background process was not ended: {error}"})
         if runtime:
             # The hooks' records, read where the candidate keeps them beside its
             # own state folder (`hook_records.folder`), in local mode too: HOME

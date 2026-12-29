@@ -112,7 +112,7 @@ fn launch(
         None => "None".to_owned(),
     };
     Ok(format!(
-        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
+        "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, fork_typed: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
         launch.model,
         launch.effort,
         if launch.effort.is_empty() {
@@ -122,6 +122,7 @@ fn launch(
         },
         launch.prompt,
         launch.fork,
+        launch.fork_typed,
         launch.sleeps_without_session,
         launch.resume_reports_session,
         launch.brief_after_session,
@@ -183,8 +184,8 @@ fn session(session: Option<file::Session>) -> String {
 
 fn shared(shared: Option<file::SharedFile>) -> String {
     match shared {
-        Some(file::SharedFile { process, module }) => {
-            format!("Some(Shared {{ process: {process:?}, module: {module:?} }})")
+        Some(file::SharedFile { module }) => {
+            format!("Some(Shared {{ module: {module:?} }})")
         }
         None => "None".to_owned(),
     }

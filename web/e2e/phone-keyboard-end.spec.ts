@@ -4,7 +4,7 @@
 // component test's page without a layout cannot show.
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { atRest, fromEnd, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, fromEnd, pairRelay, relayTest as test, saying } from "./phone-relay-fixture";
 
 const PHONE = { width: 393, height: 852 };
 test.use({ viewport: PHONE, locale: "ko-KR", hasTouch: true, isMobile: true });
@@ -75,7 +75,7 @@ test("a session read at its end keeps it over the keyboard, opened the first tim
   await pairRelay(page, relay);
   await homeBar(page);
   await enter(page, SESSION);
-  let last = page.getByText("40번째 답이에요.");
+  let last = saying(page, "40번째 답이에요.");
   await expect(last).toBeInViewport({ ratio: 1 });
   await staysAtTheEnd(page, last);
 
@@ -83,7 +83,7 @@ test("a session read at its end keeps it over the keyboard, opened the first tim
   relay.state.spoken = spoken(44);
   relay.state.linkMs = 300;
   await enter(page, SESSION);
-  last = page.getByText("44번째 답이에요.");
+  last = saying(page, "44번째 답이에요.");
   await expect(last).toBeInViewport({ ratio: 1 });
   await staysAtTheEnd(page, last);
 
@@ -105,7 +105,7 @@ test("a session read further up keeps its row as the keyboard comes and goes, an
   await homeBar(page);
   await enter(page, SESSION);
   const scroller = talk(page);
-  await expect(page.getByText("40번째 답이에요.")).toBeInViewport();
+  await expect(saying(page, "40번째 답이에요.")).toBeInViewport();
   await readUp(scroller, 700);
   const stands = () => scroller.evaluate((element) => {
     const top = element.getBoundingClientRect().top;

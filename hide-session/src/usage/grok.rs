@@ -7,11 +7,11 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::records::{bounded, required};
-use super::{Event, Refusal, Tokens, checked_file, key};
+use super::{Calls, Event, Refusal, Tokens, checked_file, key};
 use crate::Agent;
 
 #[derive(Deserialize)]
-pub(super) struct Summary {
+struct Summary {
     info: Identity,
     session_kind: Option<String>,
     #[serde(skip)]
@@ -32,7 +32,7 @@ impl Summary {
     }
 }
 
-pub(super) fn summary(accounts: &Accounts, path: &Path) -> Result<Summary, Refusal> {
+fn summary(accounts: &Accounts, path: &Path) -> Result<Summary, Refusal> {
     let path = path
         .parent()
         .ok_or(Refusal::OutsideRoot)?
@@ -96,7 +96,7 @@ struct ModelUsage {
     cost_is_partial: bool,
 }
 
-pub(super) fn parse(bytes: &[u8], summary: &Summary) -> Result<Vec<Event>, &'static str> {
+fn parse(bytes: &[u8], summary: &Summary) -> Result<Vec<Event>, &'static str> {
     let record: Envelope = serde_json::from_slice(bytes).map_err(|_| "record_invalid")?;
     if record.params.update.kind != "turn_completed" {
         return Ok(Vec::new());
@@ -160,4 +160,15 @@ pub(super) fn parse(bytes: &[u8], summary: &Summary) -> Result<Vec<Event>, &'sta
             })
         })
         .collect()
+}
+
+/// Grok's records name neither their session nor whether it is a subagent's,
+/// whose calls its parent's usage includes; the summary beside them does.
+pub(crate) fn begin(accounts: &Accounts, path: &Path) -> Result<Calls, Refusal> {
+    let summary = summary(accounts, path)?;
+    Ok(Calls {
+        read_bytes: summary.read_bytes,
+        counted_elsewhere: summary.is_child(),
+        parse: Box::new(move |record, _| parse(record, &summary)),
+    })
 }

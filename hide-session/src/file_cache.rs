@@ -13,7 +13,6 @@
 //! holds no more files than that listing's own `SESSION_DISCOVERY_LIMIT` cap
 //! admits per store.
 
-use crate::Agent;
 use crate::catalog::{HeaderError, ProjectSession, SessionAvailability, Transcript};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,14 +27,6 @@ static SESSIONS: OnceLock<Kept<Option<Listed>>> = OnceLock::new();
 /// the listing answers without reading it (one past the size cap) and for a
 /// Pi or omp file, which is never read on.
 pub(crate) type Listed = (ProjectSession, Option<Transcript>);
-
-/// Whether a session's facts come from its own file alone, so its stamp
-/// says whether they are current. Grok's title and checkout are in a file
-/// beside it, and Antigravity's and Cursor's in a database only a read
-/// proves, so theirs are read each time.
-pub(crate) fn keeps(agent: Agent) -> bool {
-    matches!(agent, Agent::Claude | Agent::Codex | Agent::Pi | Agent::Omp)
-}
 
 /// The working directory a file's header names, or the reason its header
 /// is refused by rule, kept while `path` holds `stamp`. Only a header that
