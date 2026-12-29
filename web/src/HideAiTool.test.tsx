@@ -107,7 +107,7 @@ describe("the Hide AI tool", () => {
   it("says what Memory does and sends before anything of it, until the operator answers here or in the corner", async () => {
     const untold = { ...rest.status!.background_ai!, memory: true, memory_notice: true } as BackgroundAi;
     await render(suggestionsProject(), untold);
-    expect(q("[data-memory-intro]")?.textContent).toContain("Parts of conversations go to your own Claude Code login");
+    expect(q("[data-memory-intro]")?.textContent).toContain("your global ones included, go to your own Claude Code login");
     expect(q("[data-hide-ai-tool-tab]")).toBeNull();
     await click('[data-memory-intro-answer="keep"]');
     await click('[data-memory-intro-answer="off"]');

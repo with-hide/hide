@@ -251,8 +251,8 @@ Every value is the core's `status.background_ai`; the tab sends `ai_settings` ev
   Off, Hide makes no model call: agent titles show each session's own text, worktree names are typed, and Project Memory analysis waits while saved Memory search keeps working.
   Everything below it dims and is out of reach (`inert`), and the stored values stay as they were, so turning it on resumes with them.
 - **Memory** stands under it in the same group: Memory for every project, on unless the operator turned it off (operator decision 2026-12-29).
-  A project's own switch, in the Hide AI tool's ⚙, turns off that project alone; while this one is off no conversation is read, no card is given or found, and that switch is held off.
-  Until the operator answered once, an important corner notice says what Memory does and which login it sends parts of conversations to, with `알겠어요` and `끄기`, and the Hide AI tool shows the same in place of its tabs; an answer in any window, or a press on this switch, settles both, and dismissing the notice leaves it unanswered, so nothing is sent.
+  A project's or a bot's own switch turns off that one alone; while this one is off no conversation is read, no card is given or found, and those switches are held off and say where.
+  Until the operator answered once, a corner notice and the Hide AI tool, in place of its tabs, say what Memory sends and to which logins, with `알겠어요` and `끄기`; one answer, or a press on this switch, settles both, and nothing turns on before it.
 - **Runs on** has an Agent select and a Model select.
   The Model select of an agent that is asked by name starts with `알아서`, which is what it shows until a model is picked: Hide asks each piece of work of the model that fits it, under one line saying so.
   The Agent select lists agent items, named as the start panel names them (PRD agent-profiles-phase2 D-01, D-06, B16): each agent's built-in item, then the profiles its machine lists for it (`Claude Code`, `Claude Code · work`, `Claude Code · opengateway`); with no profile anywhere it names the agents alone, as before (B1).

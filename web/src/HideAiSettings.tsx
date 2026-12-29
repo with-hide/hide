@@ -229,7 +229,7 @@ function MemoryGroup({ project, actions }: { project: ProjectSuggestions; action
   const busy = !memory || memory.loading || memory.pending_action !== null || memory.unavailable !== null;
   const count = memory?.rows.length ?? 0;
   return (
-    <Section icon={BookMarkedIcon} name={t("suggestions.settings.memory")} note={t(offForAll ? "hideAi.memoryOff" : "suggestions.settings.memoryNote")} checked={!offForAll && (memory?.enabled ?? false)} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
+    <Section icon={BookMarkedIcon} name={t("suggestions.settings.memory")} note={t(offForAll ? "hideAi.memoryOff" : "suggestions.settings.memoryNote")} checked={memory?.enabled ?? false} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
       {count > 0 ? (
         <Button size="sm" variant="ghost" disabled={busy} className="self-start text-destructive" onClick={() => setDeleting(true)} data-memory-delete="settings">
           <Trash2Icon aria-hidden="true" />

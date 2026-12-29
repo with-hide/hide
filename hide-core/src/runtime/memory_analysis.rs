@@ -992,7 +992,7 @@ impl Runtime {
                     == MemoryAnalysisState::CheckBudgetExhausted)
                     .then(|| hide_memory::memory_call_reset_at(now));
             }
-            PassReport::Checked { .. } => return false,
+            PassReport::TurnedOn | PassReport::Checked { .. } => return false,
             PassReport::Unusable { project_id } => {
                 let project = self.memory_work.projects.entry(project_id).or_default();
                 if project.analysis == MemoryAnalysisState::Analyzing {
@@ -4447,6 +4447,7 @@ mod tests {
                     return;
                 }
                 let result = match report {
+                    PassReport::TurnedOn => "turned on",
                     PassReport::CheckState { .. } => unreachable!(),
                     PassReport::Analyzing { .. } => "analyzing",
                     PassReport::Checked { .. } => "checked",
@@ -5512,7 +5513,7 @@ mod tests {
         fixture.age_session(1);
         let (reports, _) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
         assert!(on().unwrap(), "nobody chose for it");
-        assert!(reports.is_empty(), "its past is not read");
+        assert_eq!(reports, ["turned on"], "its past is not read");
         assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
 
         fixture.write(&fixture.lines);

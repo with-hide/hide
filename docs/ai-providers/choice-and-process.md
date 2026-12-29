@@ -57,6 +57,8 @@ A Hide that predates items ignores those fields, so it reads Runs on as its agen
 An earlier Hide wrote each provider's default model there itself, so in a file without that field an entry equal to its provider's default is no pick; an entry that differs, such as `haiku`, was and stays.
 `ai_settings` with `model_auto` takes an item's pick away (`알아서` in Settings), and the snapshot's `model_picked` says whether Runs on has one.
 An item nobody picked a model for is asked for its provider's default, except by Memory, whose reading of every conversation asks the provider's light model where the registry names one (`light_model`, `haiku` for claude; `AiSettings::for_memory`): nobody waits for that answer, so the cheaper token matters more than its seconds.
+Measured 2026-12-29 on Memory's own system prompt over invented conversations of 6 and 24 turns, 8 runs a model with thinking off: haiku answered in 6.9 to 9.1 s and sonnet in 4.8 to 7.4 s, both found all four things to remember, and haiku cost about a tenth.
+`hide memory add` has its caller waiting and asks the model the rest of Hide AI uses.
 
 A profile item with no model of its own takes its agent's registry default, never the default item's choice, because a profile can run another provider's models.
 Another item of the Runs on agent may be a fallback; `add_fallback` refuses only the Runs on item itself and an item already listed.
@@ -83,6 +85,7 @@ Turning it does not rebuild the router, because it is not part of the router's c
 
 `memory` is the Settings › Hide AI › Memory switch for every project, on when the field is absent and written only when off.
 `memory_told` is the version of Memory's disclosure the operator answered, from the one-time notice, the Hide AI tool or Settings; until it is the version this build's Memory sends under (`hide_memory::MEMORY_DISCLOSURE_VERSION`), the snapshot's `memory_notice` asks for the answer and no project's Memory is turned on by itself.
+`memory_since_unix_ms` is when Memory was last turned back on for every project, so what was said while it was off is not read; it is written only once that happened.
 
 The defaults are the registry's own constants: `claude` with `sonnet`, `codex` with `gpt-5.6-luna`, and the CLI's own model for every other agent.
 `provider` is in the file only once it was chosen (`AiSettings.chosen`), so a file that only turned a switch makes no choice for the operator, and a settings value with nothing chosen asks no model anything (`router_config().enabled` is `enabled && chosen`).
