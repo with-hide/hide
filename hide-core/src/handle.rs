@@ -1866,7 +1866,10 @@ impl Core {
     }
 
     /// How the removal `id` ended, `None` while it runs. A record another
-    /// removal replaced answers that its result is unknown.
+    /// removal replaced answers that its result is unknown. The caller waits
+    /// for the next announcement in between, so this read answers the last
+    /// one as a window's does: with no window open nothing else would, and no
+    /// later change would be announced.
     pub fn worktree_removal_answer(&self, id: u64) -> Option<crate::worktree_command::RemovalEnd> {
         use crate::worktree_command::{RemovalEnd, answer, misread};
         let refused = |code: &str| {
@@ -1878,6 +1881,7 @@ impl Core {
         if !check_owner_thread(self, "worktree.removal_answer") {
             return refused("worktree_remove_worker_unavailable");
         }
+        self.notifier.clear_announcement();
         let runtime = lock_recover(&self.runtime);
         match runtime.worktree_removal_record(id) {
             Some(removal) => answer(removal).map(|answer| RemovalEnd {
@@ -1889,10 +1893,14 @@ impl Core {
     }
 
     /// Whether the read of worktrees a command waits for has landed, or none
-    /// is left to land.
+    /// is left to land. It answers the last announcement, as
+    /// [`Self::worktree_removal_answer`] does.
     pub fn worktrees_read_landed(&self, read: &crate::worktree_command::WorktreesRead) -> bool {
-        !check_owner_thread(self, "worktree.read_landed")
-            || lock_recover(&self.runtime).worktrees_read_landed(read)
+        if !check_owner_thread(self, "worktree.read_landed") {
+            return true;
+        }
+        self.notifier.clear_announcement();
+        lock_recover(&self.runtime).worktrees_read_landed(read)
     }
 
     /// Runs a `hide task` command (PRD hide-plan D-27): one change under the
