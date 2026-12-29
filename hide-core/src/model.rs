@@ -5476,6 +5476,8 @@ pub struct MemoryRowSnapshot {
     /// Reads with `hide memory show`.
     pub pull_count: u64,
     pub updated_at_unix_ms: u64,
+    /// When Memory made the card, which its text's corrections do not move.
+    pub learned_at_unix_ms: u64,
     /// The card waits to be checked against the repository again and is not
     /// given to agents meanwhile (`확인 중`).
     pub verifying: bool,
@@ -5487,6 +5489,13 @@ pub struct MemoryRowSnapshot {
     pub promotion: Option<MemoryPromotionSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_comparison: Option<MemoryDocumentSnapshot>,
+    /// In how many sessions the operator asked for what the card says, once
+    /// those are enough that every session starts with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_sessions: Option<u64>,
+    /// Present for a [`MemoryCardKind::Habit`] card alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub habit: Option<MemoryHabitSnapshot>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -5715,6 +5724,22 @@ pub enum MemoryCardKind {
     Lesson,
     Fact,
     Preference,
+    /// What agents here keep getting wrong; its row carries `habit`.
+    Habit,
+}
+
+/// How a mistake agents kept making went since sessions are told of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryHabit"))]
+pub struct MemoryHabitSnapshot {
+    /// The sessions it was seen in.
+    pub sessions: u64,
+    /// Every new session starts with it now; only so many do.
+    pub given: bool,
+    /// Sessions that began with it and made it all the same.
+    pub repeated: u64,
+    /// Told, and not seen again for longer than it used to take.
+    pub quiet: bool,
 }
 
 /// One card in full, as a row expanded in place shows it (B19, B21).
@@ -5826,6 +5851,10 @@ pub struct MemorySourceSnapshot {
     pub at_unix_ms: Option<u64>,
     /// The operator's own words.
     pub human: bool,
+    /// Where an agent lost time, as the end of its turn named it: a habit's
+    /// source alone has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { MEMORY_BATCH_LIMIT, checkedCorrections, confirmedCorrections, memoryCards, memoryTabQuestions, memoryTime, sourceTime, visibleCards } from "./memoryList";
+import { MEMORY_BATCH_LIMIT, checkedCorrections, confirmedCorrections, memoryCards, memoryGroups, memoryTabQuestions, memoryTime, sourceTime, visibleCards } from "./memoryList";
 import type { MemoryDocument, MemoryRow, ProjectMemory } from "./snapshot";
 
 const row = (number: number): MemoryRow => ({
   number, title: `card ${number}`, kind: "rule", human_source_count: 0, provided_session_count: 0,
-  pull_count: 0, updated_at_unix_ms: 0, verifying: false, promotion: null, stale: false,
+  pull_count: 0, updated_at_unix_ms: 0, learned_at_unix_ms: 0, verifying: false, promotion: null, stale: false,
 });
 
 const project = (overrides: Partial<ProjectMemory>): ProjectMemory => ({
@@ -58,6 +58,13 @@ describe("the Memory tab's questions", () => {
 });
 
 describe("the Memory tab's card list", () => {
+  it("lists what the operator keeps saying, then what agents get wrong, then the rest, each most repeated first", () => {
+    const habit = (number: number, sessions: number): MemoryRow => ({ ...row(number), kind: "habit", habit: { sessions, given: sessions < 9, repeated: 0, quiet: false } });
+    const cards = [row(1), { ...row(2), asked_sessions: 3 }, habit(3, 4), { ...row(4), asked_sessions: 9 }, habit(5, 7), row(6), habit(7, 12)];
+    expect(memoryGroups(cards).map(({ group, rows }) => [group, rows.map((card) => card.number)])).toEqual([["asked", [4, 2]], ["habit", [5, 3, 7]], ["decided", [1, 6]]]);
+    expect(memoryGroups([row(1)]).map(({ group }) => group)).toEqual(["decided"]);
+  });
+
   it("draws a document question's memory once, in 확인할 것, and a search's answer in its own order", () => {
     const asked = project({ questions: [{ kind: "docs_disagree", number: 2, title: "card 2", document: DOCUMENT }] });
     expect(memoryCards(asked).map((card) => card.number)).toEqual([1, 3, 4, 5, 6, 7]);

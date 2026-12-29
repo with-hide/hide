@@ -34,7 +34,7 @@ const rest = {
 } as unknown as SnapshotRest;
 const row = (number: number, overrides: Partial<MemoryRow> = {}): MemoryRow => ({
   number, title: `card ${number}`, kind: "rule", human_source_count: 1, provided_session_count: 2,
-  pull_count: 3, updated_at_unix_ms: Date.now(), verifying: false, promotion: null, stale: false, ...overrides,
+  pull_count: 3, updated_at_unix_ms: Date.now(), learned_at_unix_ms: Date.now(), verifying: false, promotion: null, stale: false, ...overrides,
 });
 const memory = (overrides: Partial<ProjectMemory> = {}): ProjectMemory => ({
   workspace_id: "p", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
@@ -184,6 +184,31 @@ describe("the Memory tab", () => {
     ]);
     await render(memory({ questions: [{ kind: "promote", number: 3, title: "card 3", human_session_count: 3, pulled_session_count: 9 }] }));
     expect(container.querySelector("[data-memory-questions]")).toBeNull();
+  });
+
+  it("says under each card why Memory holds it, and what happened behind a habit once it is open", async () => {
+    const habit = (number: number, state: NonNullable<MemoryRow["habit"]>) => row(number, { kind: "habit", habit: state });
+    const rows = [
+      row(1, { learned_at_unix_ms: new Date(2026, 11, 21, 12).getTime() }), row(2, { asked_sessions: 12 }),
+      habit(3, { sessions: 4, given: true, repeated: 0, quiet: false }), habit(4, { sessions: 5, given: true, repeated: 0, quiet: true }),
+      habit(5, { sessions: 6, given: true, repeated: 2, quiet: false }), habit(6, { sessions: 9, given: false, repeated: 0, quiet: false }),
+    ];
+    const expanded: ProjectMemory["expanded"] = { number: 3, body: "Give ssh /dev/null as its input", cited_paths: [], sources: [{ provider_label: "Codex", at_unix_ms: 1, human: false, note: "ssh waited for input" }], previous: null, changes: [] };
+    await render(memory({ rows, expanded }));
+    const groups = [...container.querySelectorAll("[data-memory-group]")];
+    expect(groups.map((group) => [group.getAttribute("data-memory-group"), [...group.querySelectorAll("[data-memory-card]")].map((card) => card.getAttribute("data-memory-card"))])).toEqual([["asked", ["2"]], ["habit", ["5", "4", "3", "6"]], ["decided", ["1"]]]);
+    const note = (number: number) => container.querySelector(`[data-memory-note='${number}']`)!;
+    expect([1, 2, 3, 4, 5, 6].map((number) => note(number).textContent)).toEqual([
+      "From a conversation on December 21", "Said in 12 conversations", "Seen in 4 conversations, and agents are told",
+      "Has not come back since agents were told", "Came back in 2 conversations after being told", "Seen in 9 conversations",
+    ]);
+    expect(note(4).className).toContain("text-success");
+    expect(container.querySelector("[data-memory-facts='3']")?.textContent).toContain("m3");
+    expect(container.querySelector("[data-memory-source-note]")?.textContent).toBe("ssh waited for input");
+    // A search answers in its own order, in one list.
+    await render(memory({ rows, search: { query: "ssh", numbers: [1, 3] } }));
+    expect(container.querySelector("[data-memory-group]")).toBeNull();
+    expect([...container.querySelectorAll("[data-memory-card]")].map((card) => card.getAttribute("data-memory-card"))).toEqual(["1", "3"]);
   });
 
   it("keeps a memory on its way into the documents in the list with its line until merged", async () => {
