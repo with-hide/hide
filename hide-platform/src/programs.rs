@@ -739,7 +739,7 @@ fn interpreter(path: &Path) -> Option<Interpreter> {
 }
 
 /// The folders installers put a CLI in that a daemon's `PATH` may not reach.
-fn usual_install_folders(home: &Path) -> [PathBuf; 11] {
+fn usual_install_folders(home: &Path) -> [PathBuf; 12] {
     [
         home.join(".local/bin"),
         // agy's Windows installer: `%LOCALAPPDATA%\agy\bin`, whose default is
@@ -747,6 +747,8 @@ fn usual_install_folders(home: &Path) -> [PathBuf; 11] {
         home.join("AppData").join("Local").join("agy").join("bin"),
         // Hermes's Windows installer, its command beside the checkout there.
         home.join("AppData/Local/hermes/bin"),
+        // Gajae-Code's Windows installer: `%LOCALAPPDATA%\\gjc`.
+        home.join("AppData/Local/gjc"),
         // OpenCode's installer, which puts the folder on the `PATH` only in
         // the profile of the shell it was run from.
         home.join(".opencode/bin"),
@@ -791,6 +793,18 @@ mod tests {
     /// once there is a value, a caller takes it at once while the next read
     /// is under way, no second read starts beside it, and the caller after
     /// it takes what it read.
+    /// A daemon started before an agent was installed has no folder of it on
+    /// its `PATH`: each vendor's own folder on Windows is looked in all the same.
+    #[test]
+    fn a_windows_installers_folder_is_searched_without_the_path() {
+        let home = Path::new("/h");
+        let folders = usual_install_folders(home);
+        for vendor in ["agy/bin", "hermes/bin", "gjc"] {
+            let folder = home.join("AppData/Local").join(vendor);
+            assert!(folders.contains(&folder), "{vendor}: {folders:?}");
+        }
+    }
+
     #[test]
     fn only_the_first_caller_waits_and_later_ones_take_the_last_value() {
         let latest = latest();

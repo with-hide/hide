@@ -200,8 +200,8 @@ pub enum Cut {
     /// too. Every character still has to be in the style: typed text, even
     /// the same words, is not.
     AtEdge,
-    /// A start of it that ends in `…` (Gajae-Code: `Type your …`), which
-    /// typed text does not, so the text alone still tells it.
+    /// A start of it that ends in `…` (Gajae-Code: `Type your …`). A person
+    /// may type such a text too, so the style has to tell the two apart.
     Ellipsis,
 }
 
@@ -213,6 +213,10 @@ pub enum Style {
     Dim,
     /// The terminal's italic attribute (SGR 3).
     Italic,
+    /// One colour for the whole line that the program chose, whichever its
+    /// theme makes it. For a program that draws typed text in the terminal's
+    /// own foreground, so no typed text is in this style.
+    OneColour,
     /// This exact 24-bit foreground colour.
     Rgb(u8, u8, u8),
     /// This entry of the terminal's palette as the foreground: 0-15 for the
@@ -775,9 +779,12 @@ pub fn screen_shows(screen: &str, text: &str) -> bool {
 
 impl Placeholder {
     fn matches_style(&self, line: &Cells) -> bool {
-        line.iter()
-            .filter(|(c, _)| !c.is_whitespace())
-            .all(|(_, pen)| self.style.marks(pen))
+        let mut drawn = line.iter().filter(|(c, _)| !c.is_whitespace());
+        if self.style == Style::OneColour {
+            let colour = drawn.clone().find_map(|(_, pen)| pen.fg);
+            return colour.is_some() && drawn.all(|(_, pen)| pen.fg == colour);
+        }
+        drawn.all(|(_, pen)| self.style.marks(pen))
     }
 
     /// Whether the line's text is this placeholder's, or for a placeholder
@@ -799,6 +806,8 @@ impl Style {
     fn marks(self, pen: &Pen) -> bool {
         match self {
             Self::Any => true,
+            // A line's, never one cell's (`Placeholder::matches_style`).
+            Self::OneColour => pen.fg.is_some(),
             Self::Dim => pen.dim,
             Self::Italic => pen.italic,
             Self::Rgb(r, g, b) => pen.fg == Some(Colour::Rgb(r, g, b)),

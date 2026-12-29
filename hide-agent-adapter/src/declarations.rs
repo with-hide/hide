@@ -1324,11 +1324,12 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             },
             marker: &[">"],
             under: None,
-            // Its keys follow the words and change with the turn, in the
-            // theme's faint colour with no SGR attribute.
+            // Its keys follow the words and change with the turn. The line is
+            // in the one faint colour of the theme, with no SGR attribute,
+            // and typed text in the terminal's own colour.
             empty: &[Placeholder {
                 text: "Type your message...",
-                style: Style::Any,
+                style: Style::OneColour,
                 cut: Cut::Ellipsis,
                 suggests: false,
             }],

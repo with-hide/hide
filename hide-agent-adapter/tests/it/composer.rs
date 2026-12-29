@@ -204,6 +204,40 @@ fn codex_reads_its_cut_placeholder_as_empty_and_typed_words_as_text() {
     assert_eq!(codex.explain(other_then_dim), Err(Miss::NotPlaceholder));
 }
 
+/// A draft that begins with gjc's own hint, or that ends in an ellipsis as the
+/// cut hint does, is a person's: it is in the terminal's own colour, where the
+/// whole hint is in one colour of the theme.
+#[test]
+fn a_gjc_draft_that_reads_like_the_hint_is_no_empty_prompt() {
+    use Verdict::Empty;
+    let composer = AgentId::Gjc.adapter().composer.supported().unwrap();
+    for (name, hint) in [
+        (
+            "gjc-0-empty",
+            "Type your message... ⌥Q: Queue (busy) · ⇧⇥: Thinking…",
+        ),
+        ("gjc-18-columns-0-empty", "Type your …"),
+    ] {
+        let screen = screen(name);
+        assert_eq!(composer.judge(&screen), Empty, "{name}");
+        let faint = "\u{1b}[38;2;111;71;67m";
+        let drawn = format!("{faint}{hint}");
+        assert!(screen.contains(&drawn), "{name}");
+        for typed in [
+            hint.to_owned(),
+            hint.replace("message...", "message... and fix it"),
+            "Type…".to_owned(),
+            // A part of it in a colour of its own, as a mention is drawn.
+            format!("Type {faint}your\u{1b}[39m …"),
+        ] {
+            let width = |text: &str| text.chars().count();
+            let pad = " ".repeat(width(hint).saturating_sub(width(&typed)));
+            let screen = screen.replace(&drawn, &format!("{typed}{pad}{faint}"));
+            assert_ne!(composer.judge(&screen), Empty, "{name}: {typed}");
+        }
+    }
+}
+
 /// Grok 1.0.52 under Herdr 0.9.5 at 119 columns on 2026-10-22, after a turn
 /// ended: its predicted next prompt stands in the empty composer as italic
 /// ghost text (`suggest`), and a console Grok takes for Windows' legacy one
