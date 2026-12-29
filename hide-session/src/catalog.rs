@@ -526,14 +526,19 @@ pub(crate) fn is_jsonl(path: &Path) -> bool {
         .is_some_and(|extension| extension == "jsonl")
 }
 
-/// The files below `root` that `is_session` takes, in folders at most `depth`
-/// down. `follow` takes a link as what it leads to; an agent whose session is
+/// A JSONL session file as it is listed, for [`collect`].
+pub(crate) fn jsonl(path: PathBuf) -> Option<PathBuf> {
+    is_jsonl(&path).then_some(path)
+}
+
+/// The sessions below `root` that `listed` names an entry as, in folders at
+/// most `depth` down. `follow` takes a link as what it leads to; an agent whose session is
 /// proven by its own file has none on the way.
 pub(crate) fn collect(
     root: &Path,
     depth: usize,
     follow: bool,
-    is_session: fn(&Path) -> bool,
+    listed: impl Fn(PathBuf) -> Option<PathBuf> + Copy,
     output: &mut Vec<PathBuf>,
     walk: &mut Walk,
 ) -> Result<(), SessionCatalogError> {
@@ -563,9 +568,9 @@ pub(crate) fn collect(
             continue;
         }
         if path.is_dir() && depth > 0 {
-            collect(&path, depth - 1, follow, is_session, output, walk)?;
-        } else if is_session(&path) {
-            output.push(path);
+            collect(&path, depth - 1, follow, listed, output, walk)?;
+        } else {
+            output.extend(listed(path));
         }
     }
     Ok(())
@@ -791,7 +796,7 @@ pub(crate) fn list_transcript(
     kept: Option<file_cache::Listed>,
     id: fn(&Path) -> String,
 ) -> file_cache::Listed {
-    let metadata = fs::metadata(path).ok();
+    let metadata = crate::source::metadata(path).ok();
     let modified_unix_ms = metadata
         .as_ref()
         .and_then(|value| value.modified().ok())
@@ -865,7 +870,7 @@ fn refuse_once(refusals: &mut Vec<SessionStoreRefusal>, refusal: SessionStoreRef
 
 /// When the file at `path` last changed, in Unix milliseconds.
 fn modified_ms(path: &Path) -> Option<u64> {
-    fs::metadata(path)
+    crate::source::metadata(path)
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(system_time_ms)

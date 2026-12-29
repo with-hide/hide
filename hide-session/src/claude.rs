@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::anyhow;
 
 use crate::account::Accounts;
-use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, list_transcript};
+use crate::catalog::{Catalog, Files, HeaderError, collect, is_jsonl, jsonl, list_transcript};
 use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::source::facts::{self, Wanted};
@@ -41,7 +41,7 @@ pub(crate) static STORE: Store = Store {
     account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
-        walk: |root, files, walk| collect(root, 2, true, is_jsonl, files, walk),
+        walk: |root, files, walk| collect(root, 2, true, jsonl, files, walk),
         folder: |_, path| {
             let file = crate::source::open(path).map_err(HeaderError::unreadable)?;
             facts::claude(file, Wanted::Cwd)

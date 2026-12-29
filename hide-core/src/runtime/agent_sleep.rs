@@ -721,9 +721,11 @@ impl Runtime {
         result: Result<u64, EndError>,
     ) -> bool {
         let now = unix_milliseconds();
-        if let Err(error) = &result {
-            self.switch_end_failed(pane_id, error);
-        }
+        // A move the operator pressed says on the row why it did not happen.
+        let told = match &result {
+            Err(error) => self.switch_end_failed(pane_id, error),
+            Ok(_) => false,
+        };
         // A letter that came while the agent was ending may wake it now.
         self.letter_wakes.touch();
         let store = &mut self.snapshot.ui_state.agent_sleep;
@@ -736,7 +738,7 @@ impl Runtime {
                 "pane_id": pane_id,
                 "outcome": "pane_gone",
             }));
-            return false;
+            return told;
         };
         let provider = record.kind.clone();
         match result {
@@ -806,7 +808,7 @@ impl Runtime {
                     "reason": reason,
                 }));
                 self.persist_ui_state();
-                false
+                told
             }
         }
     }
@@ -1392,7 +1394,7 @@ impl Runtime {
     }
 
     /// Draws a record's new phase on the rows of the machine the pane is on.
-    fn refresh_sleep_rows_of(&mut self, pane_id: &str) -> bool {
+    pub(super) fn refresh_sleep_rows_of(&mut self, pane_id: &str) -> bool {
         match crate::address::pane_device(pane_id) {
             None => self.refresh_agent_sleep_rows(),
             Some(device) => self.refresh_node_sleep_rows(device),
@@ -1403,7 +1405,12 @@ impl Runtime {
     /// draws it again from the records.
     fn refresh_node_sleep_rows(&mut self, device: &str) -> bool {
         let machine = self.sleep_machine(device);
-        let store = &self.snapshot.ui_state.agent_sleep;
+        let mut agents = self.sleep_agents(Some(device)).to_vec();
+        self.snapshot.ui_state.agent_sleep.annotate(&mut agents);
+        for agent in &mut agents {
+            agent.limit_stop = self.limit_stop(agent);
+            crate::agent_state::rederive(agent);
+        }
         let Some(session) = self
             .snapshot
             .status
@@ -1414,11 +1421,6 @@ impl Runtime {
         else {
             return false;
         };
-        let mut agents = session.agents.clone();
-        store.annotate(&mut agents);
-        for agent in &mut agents {
-            crate::agent_state::rederive(agent);
-        }
         if agents == session.agents {
             return false;
         }
@@ -1439,6 +1441,7 @@ impl Runtime {
         self.snapshot.ui_state.agent_sleep.annotate(&mut agents);
         self.lay_wait_lines(&mut agents);
         for agent in &mut agents {
+            agent.limit_stop = self.limit_stop(agent);
             crate::agent_state::rederive(agent);
         }
         if agents == self.snapshot.navigator.agents {

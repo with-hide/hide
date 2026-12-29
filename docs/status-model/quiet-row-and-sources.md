@@ -181,6 +181,7 @@ Demand has these sources:
   It is the Blocked state, carried on the existing `error` demand value (`demand`, `status_code` and the mark counts keep the wire name `error`; the word is Blocked), because a block is a demand on the operator's attention and no new value is needed.
   Like a question it exists only while the label is proven for the pane's current session, and it ends when the agent starts working again.
   The engine's own `blocked` lifecycle is the approval above, not this.
+  An agent its account's usage limit stopped is the one block no label has to read ([questions.md](questions.md#a-stop-on-a-screen-only-a-person-ends-says-why)).
 
 A question outranks an approval, and a block outranks both for the mark.
 Whether the operator has read a demand is Hide's own record, never a tab-scoped seen state.

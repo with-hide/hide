@@ -1,6 +1,6 @@
 # A pane that asks
 
-- Code: `web/src/PaneAskRow.tsx`, `web/src/PaneAskSheet.tsx`, `web/src/paneAnswers.ts`, `web/src/whyAsked.ts`, `web/src/paneAsk.ts`, `web/src/PaneHead.tsx`, `hide-core/src/runtime/asks_answer.rs`, `hide-core/src/runtime/turn_answer.rs`
+- Code: `web/src/PaneContinue.tsx`, `web/src/limitStop.ts`, `hide-core/src/runtime/agent_sleep/switch.rs`, `web/src/PaneAskRow.tsx`, `web/src/PaneAskSheet.tsx`, `web/src/paneAnswers.ts`, `web/src/whyAsked.ts`, `web/src/paneAsk.ts`, `web/src/PaneHead.tsx`, `hide-core/src/runtime/asks_answer.rs`, `hide-core/src/runtime/turn_answer.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## A pane that asks the operator
@@ -44,6 +44,7 @@ The whole row is one button the keyboard reaches once, behind its words: a press
 - What the kept questions do not hold stands first with its own control and no field: a raised ask's `열기`, a person's turn's `다 했어요`, and `터미널로 가기` on the pane's own approval, block or screen question.
 - One question stands open, with `×`; the others are quiet lines with when they were asked, `×` on hover, and a press that opens them; an answered one shows its answer and `고치기`, which opens it again with its words.
 - Enter takes the words as the answer and goes to the next unanswered question, the last one to `보내기`; it sends nothing, an empty field answers nothing, and an Enter that ends an IME composition only commits it.
+  One question alone has nothing to collect, so its Enter sends the answer at once (operator decision 2026-12-29); `알아서 해 줘` there only fills the field, to be undone in place.
 - Words written and not yet taken by Enter are an answer too (Conductor's call for mission-6, 2026-12-28): the open field counts in `답 N개 보내기` and in how many are left, and goes with the rest; a blank one does not count, and a letter still being composed is finished first and goes once.
 - `알아서 해 줘` answers `알아서 정해 주세요` in the place of what was written, which `고치기`, or on one question alone `되돌리기` in that button's place, brings back, and is not drawn on a question only a person can settle (`operator_only`, [A question still waiting](../status-model/questions.md#a-question-still-waiting)).
 - A question put away is struck through in its place with `되돌리기`, left out of the send, and brings its answer back with it.
@@ -80,10 +81,25 @@ One that cannot be read, or a message that does not hold the sentence, leaves th
 - A second press, and a press in another window for a question already answered, type nothing.
 - A connection lost before the pane answered may have typed the words, so the sheet says so and sends nothing more until the operator has gone to that terminal.
 
+### An agent at its usage limit
+
+An agent its account's used-up usage limit stopped says `막힘` and `사용 한도 · 오후 2:30에 풀려요`, the time its account's spent window opens again as the usage read last had it, or `사용 한도에 닿았어요` where no read says ([status-model.md](../status-model/questions.md#a-stop-on-a-screen-only-a-person-ends-says-why)).
+`이어하기` at the row's end lists the other accounts of its agent on its machine, each with the percent it has left, and the one picked takes the conversation over in the same pane, under the same registration (`agent_continue`, the move of `hide agent switch`, [ADR 0020](../adr/0020-agent-sleep.md)).
+
+- Once the conversation is open there Hide types the one line that has the agent go on (`heal_letters::go_on_line`), ahead of what waits in the pane's line.
+- The first time a conversation goes to an account Hide asks, since the talk and the files the agent read go there with it; going there again asks nothing, and the core keeps which once a conversation went (`AgentSleepStore::continued`), so every window agrees; a connected device's built-in default is asked about each time.
+- A move that did not happen says where to and why in the limit's place until the next press or the agent's next prompt (`limit_stop.failed`), under whatever the agent asks or does now, the conversation staying where it was; text not sent in the input box refuses it and stays.
+- The core says which profiles are in another account (`limit_stop.elsewhere`), so one that shares the used-up account is not offered.
+- With no other account of the agent on the machine, and for an agent whose conversation Hide cannot carry, the row says the limit and offers nothing.
+- Claude Code's stop is its hook's word, which the core keeps in memory, so after the core starts again its row reads at rest until its next refusal; Codex CLI's is its screen's and stays.
+- A figure is this machine's alone, so an account on a connected device shows `—` and its row no time.
+
+Regression owners: `web/src/PaneContinue.test.tsx` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
+
 ### In the View menu's other modes
 
 - Two lines ([Pane turn row mode](agent-rows.md#pane-turn-row-mode)) put the request on a line of its own over the ask.
-- Off draws no row: the ask's word rides the head after the title, in the question colour with no border, fill or wait, and opens the same sheet at the turn card's width; a raised descendant's ask stays on the children button's warning border, whose tree opens on it.
+- Off draws no row: the ask's word rides the head after the title, in the question colour with no border, fill or wait, and opens the same sheet at the turn card's width; `이어하기` stands after it for an agent at its usage limit; a raised descendant's ask stays on the children button's warning border, whose tree opens on it.
 
 While the agent works, `확인할 것 N` on the turn's row, or on the head in Off, opens the same sheet, and the row keeps it open while the agent goes on.
 

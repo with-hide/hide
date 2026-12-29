@@ -163,6 +163,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("access_revoke", OwnWindow),
     ("add_project_folder_set", Screen),
     ("agent_added_test", Screen),
+    ("agent_continue", Screen),
     ("agent_definition_remove", Screen),
     ("agent_definition_restore", Screen),
     ("agent_definitions_read", Screen),

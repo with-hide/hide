@@ -3686,6 +3686,7 @@ export interface SnapshotTypes {
   AgentHooks?: AgentHooks;
   AgentLayoutSnapshot?: AgentLayoutSnapshot;
   AgentLayoutTab?: AgentLayoutTab;
+  AgentLimitStop?: AgentLimitStop;
   AgentLogoMode?: AgentLogoMode;
   AgentOnboarding?: AgentOnboarding;
   AgentPermission?: AgentPermission;
@@ -3711,6 +3712,7 @@ export interface SnapshotTypes {
   AgentStartState?: AgentStartState;
   AgentState?: AgentState;
   AgentStatusCode?: AgentStatusCode;
+  AgentSwitchFailed?: AgentSwitchFailed;
   AgentTreeRow?: AgentTreeRow;
   AgentTreeScope?: AgentTreeScope;
   AgentTreeTurn?: AgentTreeTurn;
@@ -5017,6 +5019,41 @@ export interface ViewLimitsSnapshot {
   displays: number;
 }
 /**
+ * What `이어하기` on an agent its usage limit stopped has to know.
+ */
+export interface AgentLimitStop {
+  /**
+   * The first profile of the account it runs in now, by id: whose usage
+   * says when it opens again. None in an account no profile lists.
+   */
+  current: string | null;
+  /**
+   * The profiles of its agent on its machine in another account, by id,
+   * `default` being the built-in one, in the machine's order.
+   */
+  elsewhere: string[];
+  /**
+   * The profiles a conversation went to by the operator's word before, by
+   * id: going there again asks nothing.
+   */
+  known: string[];
+  /**
+   * The last move from here that did not happen.
+   */
+  failed?: AgentSwitchFailed;
+}
+/**
+ * A move to another account that did not happen: where it was to go, and why
+ * not, as the code `hide agent switch` answers, which the web words.
+ */
+export interface AgentSwitchFailed {
+  /**
+   * The profile's name; `None` for the agent's built-in default.
+   */
+  to: string | null;
+  code: string;
+}
+/**
  * What the screen's last profile request came to
  * (`status.agent_profile_answer`): the request id it carried and the
  * machine, then its outcome.
@@ -5850,6 +5887,12 @@ export interface AgentRow {
    */
   spawn_origin_pane_id: string | null;
   lineage_collapsed: boolean;
+  /**
+   * Present while its account's used-up usage limit holds this agent and
+   * Hide can carry its conversation to another account, which `이어하기`
+   * does (`Runtime::lay_profiles`).
+   */
+  limit_stop?: AgentLimitStop;
   /**
    * Present while Hide has ended this agent's process and holds its
    * conversation to resume (`agent_sleep.rs`). It rides beside `group`,

@@ -7,6 +7,8 @@
 
 `bash scripts/build-relay-wasm.sh` builds `hide-relay-protocol` for `wasm32-unknown-unknown` from source.
 The compiler comes from the root `rust-toolchain.toml`; the script installs that toolchain's WASM standard library and the exact `wasm-bindgen-cli` version matching `Cargo.lock`, with `--locked` CLI dependencies.
+The script writes what the package was built from beside it (`pkg/built-from`: the crate's sources, the manifests, the lockfile, the toolchain file and the script itself) and stops at once, with no Cargo call, while that is still so; every web test, typecheck and dev server runs it first.
+Before 2026-12-29 each of those ran Cargo to find out there was nothing to do.
 Compiler output, binding tools and their build output all stay inside this worktree's `target/`.
 In CI the installed tool, `target/relay-tools`, comes from `.github/actions/relay-tools`, keyed by that `wasm-bindgen` version and the system and saved on main by one job per system, so a web job skips the minute the install compiles for.
 `scripts/tests/test_relay_tools_cache.py` reads every workflow: a job that builds the web shell, compiles the desktop package or calls `build-relay-wasm.sh` (or a script that does) must restore the tool before its first such step, and only the two `web-e2e.yml` jobs save it.

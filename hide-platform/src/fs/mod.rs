@@ -27,6 +27,21 @@ pub use std::os::fd::AsFd as Handle;
 #[cfg(windows)]
 pub use std::os::windows::io::AsHandle as Handle;
 
+/// Reads from `offset` of `file` into `buffer`, at most one system read, so
+/// readers that share one open file each keep a position of their own.
+/// Windows moves the file's cursor as it reads, so a file read through this
+/// is read through this alone.
+pub fn read_at(file: &std::fs::File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+    }
+}
+
 /// Whether the system's own file browser hides the entry at `path`: a name
 /// that starts with `.` on every system, the hidden flag on macOS (`chflags
 /// hidden`, which `~/Library` carries), and the hidden or system attribute

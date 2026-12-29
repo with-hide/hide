@@ -15,7 +15,9 @@ use anyhow::{Result, anyhow};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::catalog::{Catalog, Files, collect, header_folder, is_jsonl, read_whole, still_proven};
+use crate::catalog::{
+    Catalog, Files, collect, header_folder, is_jsonl, jsonl, read_whole, still_proven,
+};
 use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::native_file::Checkouts;
@@ -47,7 +49,7 @@ pub(crate) static STORE: Store = Store {
     catalog: Catalog::Files(Files {
         // A session's subagents keep files of their own one folder further
         // down, which are no sessions of the person's.
-        walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
+        walk: |root, files, walk| collect(root, 1, false, jsonl, files, walk),
         folder: |_, path| header_folder(header(Agent::Gjc, path, &mut { u64::MAX })),
         row: |accounts, path, cwd, _| {
             read_whole(accounts, Agent::Gjc, path, cwd, |_, contents, _| {

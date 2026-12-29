@@ -14,6 +14,7 @@
 //! address) leave this module.
 
 use crate::account::Accounts;
+use crate::source::rollout;
 use crate::store::SessionFiles;
 use crate::{EventKind, PrSighting, call_shell};
 use hide_agent_adapter::HookDialect;
@@ -1006,6 +1007,8 @@ pub fn candidates(
             .cmp(&left.modified_unix_ms)
             .then_with(|| left.path.cmp(&right.path))
     });
+    // A rollout that changed form under the walk was met in both, its time kept.
+    found.dedup_by(|left, right| left.path == right.path);
     found.truncate(CANDIDATE_LIMIT.saturating_sub(refused.len()));
     Ok(Candidates {
         files: found,
@@ -1043,18 +1046,24 @@ fn walk(
             return Err("links_listing_capacity".to_owned());
         }
         let Ok(entry) = entry else { continue };
-        let is_session = match files {
-            SessionFiles::Named(is_session) => is_session,
+        match files {
             SessionFiles::InEach(file) => {
                 if let Some(file) = file(&entry.path())
                     && let Ok(metadata) = std::fs::symlink_metadata(&file)
                     && metadata.is_file()
                 {
-                    take(agent, &file, &metadata, window, found);
+                    take(
+                        agent,
+                        &file,
+                        &rollout::Metadata::of_plain(&metadata),
+                        window,
+                        found,
+                    );
                 }
                 continue;
             }
-        };
+            SessionFiles::Named(_) | SessionFiles::Rollouts => {}
+        }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
@@ -1065,13 +1074,24 @@ fn walk(
             }
             continue;
         }
-        if !kind.is_file() || !is_session(&path) {
+        if !kind.is_file() {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else {
+        let Some(session) = files.listed(path.clone()) else {
             continue;
         };
-        take(agent, &path, &metadata, window, found);
+        // A compressed rollout is looked at through its own path.
+        let looked = if session == path {
+            entry
+                .metadata()
+                .map(|metadata| rollout::Metadata::of_plain(&metadata))
+        } else {
+            rollout::metadata(&session)
+        };
+        let Ok(metadata) = looked else {
+            continue;
+        };
+        take(agent, &session, &metadata, window, found);
     }
     Ok(())
 }
@@ -1080,7 +1100,7 @@ fn walk(
 fn take(
     agent: crate::Agent,
     path: &std::path::Path,
-    metadata: &std::fs::Metadata,
+    metadata: &rollout::Metadata,
     window: Window,
     found: &mut Vec<Candidate>,
 ) {
@@ -1096,7 +1116,7 @@ fn take(
     });
 }
 
-fn modified_ns(metadata: &std::fs::Metadata) -> u128 {
+fn modified_ns(metadata: &rollout::Metadata) -> u128 {
     metadata
         .modified()
         .ok()
@@ -1104,7 +1124,7 @@ fn modified_ns(metadata: &std::fs::Metadata) -> u128 {
         .map_or(0, |duration| duration.as_nanos())
 }
 
-fn modified_ms(metadata: &std::fs::Metadata) -> u64 {
+fn modified_ms(metadata: &rollout::Metadata) -> u64 {
     (modified_ns(metadata) / 1_000_000) as u64
 }
 

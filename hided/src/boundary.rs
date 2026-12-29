@@ -682,6 +682,10 @@ impl Boundary {
         let file = open_under_root(&root, &path, false).map_err(|error| {
             if error.kind() == io::ErrorKind::InvalidData {
                 Refusal::OutsideCheckout
+            } else if open_under_root(&root, &path, true).is_ok() {
+                // Windows opens no folder as a file and says only "access
+                // denied"; a caller that asks what a path names reads this.
+                Refusal::NotAFile
             } else {
                 Refusal::NotFound
             }
@@ -2537,6 +2541,36 @@ mod windows_boundary_tests {
         fs::rename(&root, home.join("moved")).unwrap();
         fs::create_dir(&root).unwrap();
         assert!(boundary.known_root(&root.display().to_string()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::{Boundary, Refusal, Root};
+
+    /// A terminal link reads what its path names from this answer
+    /// (`web/src/projectPaths.ts`), so a folder is told from nothing there on
+    /// every system, though Windows opens no folder as a file.
+    #[test]
+    fn a_read_tells_a_file_a_folder_and_nothing_apart() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let home = sandbox.path().join("home");
+        std::fs::create_dir_all(home.join("checkout/docs")).unwrap();
+        std::fs::write(home.join("checkout/docs/a.md"), "a").unwrap();
+        let boundary = Boundary::new(&home).unwrap();
+        let root = boundary.home().join("checkout");
+        boundary.set_roots(vec![Root {
+            workspace_id: "w".to_owned(),
+            checkout_id: "c".to_owned(),
+            path: root.clone(),
+        }]);
+        let read = |path: &str| {
+            let path = hide_platform::path::to_wire_lossy(&root.join(path));
+            boundary.open_file(&path).map(|(_, _, size)| size)
+        };
+        assert_eq!(read("docs/a.md"), Ok(1));
+        assert_eq!(read("docs"), Err(Refusal::NotAFile));
+        assert_eq!(read("docs/gone.md"), Err(Refusal::NotFound));
     }
 }
 

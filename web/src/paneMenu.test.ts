@@ -40,6 +40,14 @@ describe("a right-click in a terminal", () => {
     expect(elsewhere.some((item) => item.id === "link_source")).toBe(false);
   });
 
+  it("offers another machine's file only what Hide itself does with it", () => {
+    const items = terminalMenuItems(pane, "reviewer", context({
+      link: { target: { kind: "path", path: "compare.html", line: null, column: null }, found: { real: "/Users/me/factory/compare.html", kind: "file", device: "mini" }, inCheckout: true, sourceInHide: true },
+      reveal: { label: "explorer.revealFinder" },
+    }));
+    expect(items.slice(0, 4).map((item) => item.label)).toEqual(["Open in browser", "Open source", "Copy path", "Paste"]);
+  });
+
   it("treats a directory named .html as a folder and names the host's actual file manager", () => {
     const items = terminalMenuItems(pane, "reviewer", context({
       link: { target: { kind: "path", path: "./pages.html", line: null, column: null }, found: { real: "/project/pages.html", kind: "directory" } },

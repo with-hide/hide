@@ -5,6 +5,7 @@
 
 mod adapters;
 mod background_end;
+mod compressed;
 mod conversation_cursor;
 mod cursor;
 mod environment;

@@ -1714,6 +1714,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_sleep", payload: { pane_id: paneId } });
     },
 
+    /** `이어하기` on an agent its usage limit stopped: its conversation goes on in the account `profile` of its agent, `default` being the agent's own. */
+    continueAgent(paneId: string, profile: string) {
+      dispatch({ schema_version: 2, kind: "agent_continue", payload: { pane_id: paneId, profile } });
+    },
+
     /**
      * Done on a person's turn (PRD ask-human B18): the core sends the agent
      * that declared `declaration` one letter and takes the declaration down;
@@ -5405,21 +5410,30 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * a registered checkout opens where `linkWhere` says, under the checkout
      * whose physical root holds it longest (`openCheckoutPath`); a file
      * outside every checkout opens read-only in the Workspace in front
-     * (`openOutsideFile`).
+     * (`openOutsideFile`). A project's path another machine answered for
+     * (`found.device`) opens as a plain click opens it on the modifier too,
+     * since this computer's system has no such file.
      */
     openTerminalPath(found: FoundPath, line: number | null, column: number | null, external: boolean, mode: "auto" | "source" = "auto", openerPane?: string) {
-      const bridge = hostBridge();
-      if (!bridge) return diagnostic("terminal link: this host cannot open a path");
+      const away = found.device !== undefined;
+      const bridge = away ? null : hostBridge();
+      if (!away && !bridge) return diagnostic("terminal link: this host cannot open a path");
       // Where it goes is read at the press; the modifier, or a folder in a bot's room, needs no owner.
-      const where = linkHere(found.kind === "directory" ? "folder" : "file", external);
-      if (where.to === "system") return bridge.openPath(found.real);
+      const where = linkHere(found.kind === "directory" ? "folder" : "file", external && !away);
+      if (where.to === "system") return bridge ? bridge.openPath(found.real) : diagnostic("terminal link: a bot's room holds no folder of another machine");
       void terminalPathOwner(found).then((owner) => {
         if (owner === undefined) return;
         if (owner) return this.openCheckoutPath(owner, found.kind, line, column, mode, where, openerPane, [owner.path, found.real]);
+        if (!bridge) return;
         const outside = linkHere("outside", external);
         if (outside.to === "system") return bridge.openPath(found.real);
         this.openOutsideFile(found, line, column, mode, outside, openerPane);
       });
+    },
+
+    /** A program's link to a file outside every project of `device`, which only that machine's own window opens: says so, and what opens it here. */
+    outsideDeviceProjects(device: string) {
+      ui().showNotice({ level: "info", text: translate("panes.link.outsideDeviceProjects", { device: machineName(rest()?.navigator?.devices, device, translate) }), refreshable: false, key: "terminal_link_outside" });
     },
 
     /**
@@ -5442,8 +5456,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // The core keeps a Workspace in front while the page shows All
       // projects or an Overview; a tab opened there would land out of sight.
       const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
-      const paneRoot = !front && !onDesk && openerPane ? (paneContext(now, openerPane, windowDeviceId(now?.navigator?.devices))?.root ?? null) : null;
-      const target = front ?? (paneRoot ? { device_id: windowDeviceId(now?.navigator?.devices), path: paneRoot } : null);
+      const own = windowDeviceId(now?.navigator?.devices);
+      const pane = !front && !onDesk && openerPane ? paneContext(now, openerPane) : null;
+      const target = front ?? (pane?.root && pane.device === own ? { device_id: own, path: pane.root } : null);
       if (!external || !onCore || found.kind !== "file" || !(target || onDesk)) {
         bridge.openPath(found.real);
         return;

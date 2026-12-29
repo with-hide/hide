@@ -189,7 +189,10 @@ pub(crate) fn codex_meta(path: &Path) -> Result<Option<Value>> {
     let Ok(file) = super::open(path) else {
         return Ok(None);
     };
-    codex_meta_of(file)
+    let Ok(head) = file.head() else {
+        return Ok(None);
+    };
+    codex_meta_of(head)
 }
 
 /// [`codex_meta`] of an open file.
@@ -292,7 +295,7 @@ pub(crate) fn native_header(
 /// `budget`; `read_bytes` is charged every byte read.
 pub(crate) fn omp_title(
     path: &Path,
-    file: &std::fs::File,
+    file: &crate::source::SessionFile,
     budget: u64,
     read_bytes: &mut u64,
 ) -> Result<(String, String)> {

@@ -436,6 +436,45 @@ describe("a terminal link to a file of this window's own checkout", () => {
   });
 });
 
+describe("a terminal link to a project's file on a machine that answered for it", () => {
+  const checkout = { id: "c9", workspace_id: "w9", path: "/home/me/repo", exists: true };
+  const opened = (kind: "file" | "directory", external: boolean, front: object) => {
+    useShellStore.setState({
+      rest: {
+        navigator: { devices: [{ id: "core", kind: "local" }, { id: "deepbox", kind: "remote" }], workspaces: [] },
+        status: { remote: [{ target_id: "deepbox", session: { workspaces: [{ id: "w9", device_id: "deepbox", path: checkout.path, checkouts: [checkout] }] } }] },
+        workspace_view: front,
+      } as never,
+    });
+    useUiStore.setState({ screen: { kind: "workspace" } } as never);
+    const openPath = vi.fn();
+    Object.assign(window, { hideHost: { kind: "electron", probePaths: vi.fn(), openPath } });
+    const sent: Parameters<DispatchFn>[0][] = [];
+    createActions((event) => { sent.push(event); return true; }).openTerminalPath({ real: "/home/me/repo/docs/a.png", kind, device: "deepbox" }, null, null, external, "auto", "far:p1");
+    return { sent, openPath };
+  };
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, "hideHost");
+    useShellStore.setState({ rest: null });
+  });
+
+  it("opens beside the pane in the device's Workspace in front, on the modifier too, and never in this computer's system", async () => {
+    for (const external of [false, true]) {
+      const { sent, openPath } = opened("file", external, { device_id: "deepbox", path: "/home/me/other" });
+      await vi.waitFor(() => expect(sent.some((event) => event.kind === "file_open")).toBe(true));
+      expect(sent.find((event) => event.kind === "file_open")?.payload).toMatchObject({ path: "/home/me/repo/docs/a.png", checkout_id: "c9", device_id: "deepbox", view: { device_id: "deepbox", path: "/home/me/other" }, opener_pane: "far:p1" });
+      expect(openPath).not.toHaveBeenCalled();
+    }
+  });
+
+  it("brings the device's checkout forward for a folder", async () => {
+    const { sent } = opened("directory", false, { device_id: "core", path: "/repo" });
+    await vi.waitFor(() => expect(sent.some((event) => event.kind === "reveal_path")).toBe(true));
+    expect(sent.find((event) => event.kind === "reveal_path")?.payload).toMatchObject({ checkout_id: "c9", device_id: "deepbox", is_directory: true });
+  });
+});
+
 // PRD outside-path-in-hide: a file outside every checkout opens in Hide from
 // a desktop window on the core's machine, by the grant its host gives it.
 describe("a terminal link to a file outside every checkout", () => {

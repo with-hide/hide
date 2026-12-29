@@ -519,11 +519,40 @@ impl Runtime {
         if name.eq_ignore_ascii_case(&builtin.name) {
             return Ok(None);
         }
+        self.switch_profile_where(machine, &agent, name, |profile| {
+            profile.name.eq_ignore_ascii_case(name)
+        })
+        .map(Some)
+    }
+
+    /// [`Runtime::switch_profile`] for a window, which names the profile by
+    /// its id; `default` is the built-in one.
+    pub(super) fn switch_profile_by_id(
+        &self,
+        machine: &str,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<crate::launch::LaunchProfile>, Refusal> {
+        if ProfileId(id.to_owned()).is_default() {
+            return Ok(None);
+        }
+        let agent = agent_of(kind)?;
+        self.switch_profile_where(machine, &agent, id, |profile| profile.id == id)
+            .map(Some)
+    }
+
+    fn switch_profile_where(
+        &self,
+        machine: &str,
+        agent: &str,
+        name: &str,
+        named: impl Fn(&crate::model::ProfileSnapshot) -> bool,
+    ) -> Result<crate::launch::LaunchProfile, Refusal> {
         let listed = self.listed_profiles(machine)?;
         let profile = listed
             .profiles
             .iter()
-            .find(|profile| profile.kind == agent && profile.name.eq_ignore_ascii_case(name))
+            .find(|profile| profile.kind == agent && named(profile))
             .ok_or_else(|| Refusal::detailed(profiles::GONE, format!("{agent} {name}")))?;
         if !profile.startable {
             return Err(Refusal::detailed(
@@ -545,11 +574,11 @@ impl Runtime {
             .account_key
             .clone()
             .ok_or_else(|| Refusal::detailed(profiles::UNANSWERED, format!("{agent} {name}")))?;
-        Ok(Some(crate::launch::LaunchProfile {
+        Ok(crate::launch::LaunchProfile {
             id: ProfileId(profile.id.clone()),
             name: profile.name.clone(),
             account,
-        }))
+        })
     }
 
     /// The profile `id` as `machine` lists it.

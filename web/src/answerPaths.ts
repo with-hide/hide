@@ -13,35 +13,22 @@
 // computer's file manager cannot show) stays words.
 //
 // Bounds: at most `MAX_PATHS` paths are looked up per answer; a file inside a
-// project is checked by reading its first byte over the file channel, which a
-// device answers itself, and an outside path through the desktop host's
-// check (`probePaths`, cached as the terminal's links are); both answers are
-// kept `CHECK_TTL_MS`, at most `CHECKS_KEPT` of them, the oldest let go first.
-// Every answer on screen shares one line of project file checks: at most
-// `CHECKING` read at once, one read per file however many answers name it,
-// and a read that gets no answer in `CHECK_WAIT_MS` counts as no file (with a
-// diagnostic), so a device gone quiet keeps no answer's chips from showing.
+// project is checked on the machine that holds it (`projectPaths.ts`, which
+// says how many at once and for how long), where a check with no answer counts
+// as no file, and an outside path through the desktop host's check
+// (`probePaths`, cached as the terminal's links are).
 
-import { requestFileBytesWithTotal } from "./fileBytes";
 import { pathHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import type { DeskOutput } from "./desk";
+import { projectPathKind, projectRoot } from "./projectPaths";
 import { projectPlace } from "./projects";
 import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type CheckoutPlace, type SnapshotRest } from "./snapshot";
-import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
-import { absolutePathRoot, longestRoot, normalize, parseToken, pathBelow, underFolder } from "./terminalLinks";
+import { absolutePathRoot, normalize, parseToken, pathBelow, underFolder } from "./terminalLinks";
 
 /** Paths one answer looks up; the rest stay words. */
 export const MAX_PATHS = 32;
-/** How long a project file's check is trusted, so a file made after a miss becomes a chip soon after. */
-export const CHECK_TTL_MS = 10_000;
-/** Project file checks kept; the oldest goes first. */
-export const CHECKS_KEPT = 512;
-/** Project file checks read at once, across every answer on screen; the rest wait their turn. */
-export const CHECKING = 4;
-/** How long one check waits for its read before it counts as no file. */
-export const CHECK_WAIT_MS = 10_000;
 
 /** A path as an answer wrote it: where it stands (`from` to `to`, a code span's backticks included) and its spelling. */
 export type WrittenPath = { from: number; to: number; written: string };
@@ -129,14 +116,6 @@ export function answerPlace(rest: SnapshotRest | null, paneId: string): AnswerPl
   return null;
 }
 
-/** The registered checkout of `device` that holds `path`, by the longest root as the terminal's links choose (`longestRoot`). */
-function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): string | null {
-  const roots = catalogWorkspaces(rest)
-    .filter((workspace) => workspace.device_id === device)
-    .flatMap((workspace) => workspace.checkouts.map((checkout) => ({ root: checkout.path, owner: checkout.path })));
-  return longestRoot(path, roots)?.owner ?? null;
-}
-
 /** Folders a Hide Bot thread's own words read a relative path under; past it the rest are not read. */
 export const MAX_THREAD_FOLDERS = 8;
 
@@ -151,7 +130,7 @@ export function fileCheckout(rest: SnapshotRest | null, file: Pick<DeskOutput, "
   const device = file.device_id ?? localDeviceId(rest);
   const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
   if (listedRoot) return listedRoot;
-  const owner = lexicalOwner(rest, device, normalize(file.path));
+  const owner = projectRoot(rest, device, normalize(file.path));
   return owner ? checkoutAtRoot(rest, device, owner) : null;
 }
 
@@ -210,61 +189,6 @@ export function threadFoldersKey(folders: readonly AnswerFolder[]): string {
   return folders.map((folder) => `${folder.device}\t${folder.cwd}`).join("\n");
 }
 
-type Check = { exists: boolean; at: number };
-const checks = new Map<string, Check>();
-/** Checks being read now, so a second answer naming the same file waits on the same read. */
-const reading = new Map<string, Promise<boolean>>();
-/** Checks waiting for one of the `CHECKING` turns. */
-const turns: (() => void)[] = [];
-let checking = 0;
-
-/** Whether a project's file exists, read as its first byte under its checkout on its machine; a folder or a refused read is no file. */
-function projectFileExists(path: string, device: string, root: string, here: string, now: number): Promise<boolean> {
-  const key = `${device}\n${path}`;
-  const hit = checks.get(key);
-  if (hit && now - hit.at < CHECK_TTL_MS) return Promise.resolve(hit.exists);
-  const pending = reading.get(key);
-  if (pending) return pending;
-  const read = (async () => {
-    if (checking >= CHECKING) await new Promise<void>((turn) => turns.push(turn));
-    checking += 1;
-    let exists: boolean;
-    try {
-      exists = await withinCheck(requestFileBytesWithTotal(path, { length: 1 }, device === here ? null : { device, root }), device, path);
-    } finally {
-      checking -= 1;
-      turns.shift()?.();
-    }
-    reading.delete(key);
-    checks.delete(key);
-    checks.set(key, { exists, at: now });
-    while (checks.size > CHECKS_KEPT) checks.delete(checks.keys().next().value!);
-    return exists;
-  })();
-  reading.set(key, read);
-  return read;
-}
-
-/** Whether `read` answered with the file: a refusal is no file, and so is no answer within `CHECK_WAIT_MS`. */
-function withinCheck(read: Promise<unknown>, device: string, path: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      useShellStore.getState().noteDiagnostic(`answer path: no answer within ${CHECK_WAIT_MS} ms device=${device} path=${path}`);
-      resolve(false);
-    }, CHECK_WAIT_MS);
-    read.then(() => true, () => false).then((exists) => {
-      clearTimeout(timer);
-      resolve(exists);
-    });
-  });
-}
-
-/** Forgets every check (tests). */
-export function clearAnswerPathChecks(): void {
-  checks.clear();
-  reading.clear();
-}
-
 /**
  * What each written path names, by its spelling; a path that names nothing a
  * chip can stand for is left out. `here` is the core's own machine, whose
@@ -286,8 +210,8 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
     ];
     for (const { device, path } of tries) {
       if (!absolutePathRoot(path)) continue;
-      const root = lexicalOwner(rest, device, normalize(path));
-      if (root && await projectFileExists(path, device, root, here, now)) {
+      const root = projectRoot(rest, device, normalize(path));
+      if (root && await projectPathKind(path, device, root, here, now) === "file") {
         found.set(spelling, { kind: "project", path, device, root });
         return;
       }

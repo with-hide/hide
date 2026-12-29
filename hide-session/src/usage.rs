@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::account::Accounts;
 use crate::source::frame::{Forward, Frame, Framer};
+use crate::source::{SessionFile, rollout};
 use crate::store::SessionFiles;
 use crate::{Agent, SESSION_INCREMENT_READ_LIMIT_BYTES, SESSION_LINE_LIMIT_BYTES};
 
@@ -159,7 +160,7 @@ impl Checkpoint {
     }
 }
 
-fn witness(file: &fs::File, offset: u64) -> Result<(Witness, u64), Refusal> {
+fn witness(file: &SessionFile, offset: u64) -> Result<(Witness, u64), Refusal> {
     let metadata = file.metadata().map_err(|_| Refusal::Unreadable)?;
     let modified_ns = metadata
         .modified()
@@ -302,6 +303,7 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
         .map(|p| (p, 0))
         .collect();
     let mut visited = 0;
+    let mut damaged = 0_u64;
     while let Some((path, depth)) = pending.pop() {
         visited += 1;
         if visited > DISCOVERY_ENTRY_LIMIT
@@ -336,20 +338,42 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
                     break;
                 }
                 match (entry, counted.files) {
-                    (Ok(entry), SessionFiles::Named(_)) => pending.push((entry.path(), depth + 1)),
+                    (Ok(entry), SessionFiles::Named(_) | SessionFiles::Rollouts) => {
+                        pending.push((entry.path(), depth + 1));
+                    }
                     (Ok(entry), SessionFiles::InEach(file)) => {
                         pending.extend(file(&entry.path()).map(|file| (file, depth + 1)));
                     }
                     (Err(_), _) => out.skipped += 1,
                 }
             }
-        } else if metadata.is_file()
-            && match counted.files {
-                SessionFiles::Named(is_session) => is_session(&path),
+        } else if metadata.is_file() {
+            // The session the file stands for, and what it says of it.
+            let path = match counted.files {
                 // The file its folder named, never the place itself.
-                SessionFiles::InEach(_) => depth > 0,
-            }
-        {
+                SessionFiles::InEach(_) => (depth > 0).then_some(path),
+                files => files.listed(path),
+            };
+            let Some(path) = path else {
+                continue;
+            };
+            let looked = match counted.files {
+                SessionFiles::Rollouts => rollout::metadata(&path),
+                _ => Ok(rollout::Metadata::of_plain(&metadata)),
+            };
+            let metadata = match looked {
+                Ok(metadata) => metadata,
+                // A damaged compressed rollout stays damaged: passed over, it
+                // would hold the listing incomplete for good.
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                    damaged += 1;
+                    continue;
+                }
+                Err(_) => {
+                    out.skipped += 1;
+                    continue;
+                }
+            };
             let modified_ms = metadata
                 .modified()
                 .ok()
@@ -378,6 +402,16 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
         }
     }
     out.files.sort_by(|a, b| a.path.cmp(&b.path));
+    // A rollout that changed form under the walk was met in both.
+    out.files.dedup_by(|a, b| a.path == b.path);
+    if damaged > 0 {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "session_usage",
+            "kind": "session_usage.damaged_rollouts",
+            "agent": agent.as_str(),
+            "count": damaged,
+        }));
+    }
     Ok(out)
 }
 
@@ -427,8 +461,8 @@ fn list_rows(
 }
 
 fn checked_path(accounts: &Accounts, agent: Agent, path: &Path) -> Result<PathBuf, Refusal> {
-    let canonical =
-        hide_platform::fs::identity::canonical(path).map_err(|_| Refusal::Unreadable)?;
+    let canonical = hide_platform::fs::identity::canonical(rollout::held(path))
+        .map_err(|_| Refusal::Unreadable)?;
     let allowed = roots(accounts, agent)?.into_iter().any(|root| {
         hide_platform::fs::identity::canonical(&root)
             .is_ok_and(|root| canonical != root && canonical.starts_with(root))
@@ -439,12 +473,12 @@ fn checked_path(accounts: &Accounts, agent: Agent, path: &Path) -> Result<PathBu
     Ok(canonical)
 }
 
-fn checked_file(accounts: &Accounts, agent: Agent, path: &Path) -> Result<fs::File, Refusal> {
+fn checked_file(accounts: &Accounts, agent: Agent, path: &Path) -> Result<SessionFile, Refusal> {
     let canonical = checked_path(accounts, agent, path)?;
     let file = crate::source::open_nofollow(path).map_err(|_| Refusal::Unreadable)?;
     // Check the opened descriptor too, so a parent link swapped after the
     // canonical check cannot redirect this read outside the allowed root.
-    if hide_platform::fs::identity::file_id_of(&file).map_err(|_| Refusal::Unreadable)?
+    if hide_platform::fs::identity::file_id_of(file.disk()).map_err(|_| Refusal::Unreadable)?
         != hide_platform::fs::identity::file_id(&canonical).map_err(|_| Refusal::Unreadable)?
     {
         return Err(Refusal::OutsideRoot);
@@ -471,9 +505,13 @@ pub fn read(
         }
     };
     let file = checked_file(accounts, agent, path)?;
-    let (identity, identity_bytes) =
-        crate::source::FileIdentity::read_of(agent, &file, SESSION_INCREMENT_READ_LIMIT_BYTES)
-            .map_err(|_| Refusal::Unreadable)?;
+    let (identity, identity_bytes) = crate::source::FileIdentity::read_of(
+        agent,
+        path,
+        &file,
+        SESSION_INCREMENT_READ_LIMIT_BYTES,
+    )
+    .map_err(|_| Refusal::Unreadable)?;
     let identity = identity.ok_or(Refusal::Capacity)?.incarnation();
     let size = file.metadata().map_err(|_| Refusal::Unreadable)?.len();
     let mut checkpoint = saved.unwrap_or_default();
@@ -485,7 +523,10 @@ pub fn read(
         return Err(Refusal::InvalidCheckpoint);
     }
     let mut rescanned = checkpoint.identity.is_some()
-        && (checkpoint.identity.as_ref() != Some(&identity)
+        && (checkpoint
+            .identity
+            .as_deref()
+            .is_some_and(|saved| !crate::source::incarnation_continues(saved, &identity))
             || size < checkpoint.offset
             || checkpoint.parser_version != PARSER_VERSION);
     let mut witness_bytes = identity_bytes;

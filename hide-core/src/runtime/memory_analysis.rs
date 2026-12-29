@@ -2519,6 +2519,14 @@ fn seek_habits(
                 answered: false,
             });
         }
+        if let Some(client) = input.suggestions.as_ref()
+            && !sought.repeated.is_empty()
+        {
+            client.send(crate::suggestions::worker::Command::ObserveProject {
+                project_id: project_id.clone(),
+                facts: sought.repeated,
+            });
+        }
         if sought.asked {
             outcome.wants_usage = true;
             return;
@@ -6109,6 +6117,94 @@ mod tests {
             .expect("the analysis wrote a card");
         assert_eq!(learned.title, "Tests run with nextest");
         assert_eq!(learned.human_source_count, 1);
+    }
+
+    #[test]
+    fn a_codex_session_compressed_after_its_analysis_is_not_analyzed_again() {
+        // `Codex` compresses a rollout a week old and writes the plain file
+        // back to append again: neither is new words for Memory, and only
+        // what is appended is sent.
+        const CODEX: &str = "0199a000-0000-7000-8000-00000000c0de";
+        let fixture = Fixture::new();
+        let message = |text: &str, second: u32| {
+            format!(
+                "{}\n",
+                json!({"timestamp": format!("2026-10-11T00:00:0{second}Z"),
+                    "type": "response_item", "payload": {"type": "message", "role": "user",
+                    "content": [{"type": "input_text", "text": text}]}})
+            )
+        };
+        let meta = json!({"timestamp": "2026-10-11T00:00:00Z", "type": "session_meta", "payload": {
+            "id": CODEX, "timestamp": "2026-10-11T00:00:00Z", "cwd": fixture.root,
+            "originator": "codex_cli_rs", "cli_version": "0.180.0", "source": "cli"}});
+        let plain = format!(
+            "{meta}\n{}",
+            message("Always run tests with nextest before a merge", 1)
+        );
+        let folder = fixture.home.join(".codex/sessions/2026/10/11");
+        std::fs::create_dir_all(&folder).unwrap();
+        let rollout = folder.join(format!("rollout-2026-10-11T00-00-00-{CODEX}.jsonl"));
+        std::fs::write(&rollout, &plain).unwrap();
+        let compressed = PathBuf::from(format!("{}.zst", rollout.display()));
+        let nothing = json!({"candidates": [], "alias_backfill": [], "repeats": [], "merges": []});
+        let key = ("codex", CODEX.to_owned());
+        let pass = || {
+            fixture.walks.borrow_mut().clear();
+            fixture.pass_for(key.clone(), false, true).0
+        };
+        fixture.push(nothing.clone());
+        pass();
+        assert_eq!(fixture.calls(), 1);
+        // Kept as a release that read the plain file alone kept it: under the
+        // identity of that file on disk.
+        let database = rusqlite::Connection::open(&fixture.database).unwrap();
+        for table in ["session_cursors", "receipt_cursors"] {
+            let changed = database
+                .execute(
+                    &format!(
+                        "UPDATE {table} SET pending_bytes=CAST(json_set(CAST(pending_bytes AS TEXT),\
+                         '$.cursor.identity',json('{{\"first\":1,\"second\":2,\"high\":0}}')) AS BLOB)\
+                         WHERE provider='codex'"
+                    ),
+                    [],
+                )
+                .unwrap();
+            assert_eq!(changed, 1, "{table}");
+        }
+        drop(database);
+
+        let modified = std::fs::metadata(&rollout).unwrap().modified().unwrap();
+        let mut file = std::fs::File::create(&compressed).unwrap();
+        std::io::Write::write_all(
+            &mut file,
+            &zstd::bulk::compress(plain.as_bytes(), 3).unwrap(),
+        )
+        .unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
+        std::fs::remove_file(&rollout).unwrap();
+        pass();
+        assert_eq!(fixture.calls(), 1, "compressing sends nothing");
+
+        std::fs::write(
+            &rollout,
+            format!("{plain}{}", message("Never force-push main", 2)),
+        )
+        .unwrap();
+        std::fs::remove_file(&compressed).unwrap();
+        fixture.push(nothing);
+        pass();
+        assert_eq!(fixture.calls(), 2);
+        let sent = fixture
+            .backend
+            .inputs
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert!(sent.contains("Never force-push main"), "{sent}");
+        assert!(!sent.contains("Always run tests with nextest"), "{sent}");
     }
 
     #[test]

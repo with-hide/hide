@@ -253,6 +253,18 @@ pub struct AgentSleepStore {
     /// (`Engine::set_carried_sessions`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<String>,
+    /// The profiles `이어하기` took a conversation to by the operator's word,
+    /// as [`continued_key`] names them, the last one last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continued: Vec<String>,
+}
+
+/// How [`AgentSleepStore::continued`] names the profile `profile` of the
+/// agent `kind`. A profile's id is one machine's alone, so no machine is
+/// named; the built-in default's is every machine's, and only this machine's
+/// is kept (`AgentSleepStore::note_continued`).
+fn continued_key(kind: &str, profile: &str) -> String {
+    format!("{}/{profile}", hide_agent_adapter::canonical_kind(kind))
 }
 
 /// The most conversations [`AgentSleepStore::carried`] keeps, one for each
@@ -654,6 +666,28 @@ impl AgentSleepStore {
     /// them.
     pub(crate) fn carried_sessions(&self) -> std::collections::BTreeSet<String> {
         self.carried.iter().cloned().collect()
+    }
+
+    /// Keeps `profile` of the agent `kind` as one the operator let a
+    /// conversation go to, but a connected device's built-in default, which is
+    /// asked about each time, at most [`CARRIED_LIMIT`] of them: past it the one
+    /// used longest ago is asked about again.
+    pub(crate) fn note_continued(&mut self, here: bool, kind: &str, profile: &str) {
+        if !here && hide_agent_adapter::ProfileId(profile.to_owned()).is_default() {
+            return;
+        }
+        let went = continued_key(kind, profile);
+        self.continued.retain(|kept| *kept != went);
+        self.continued.push(went);
+        let past = self.continued.len().saturating_sub(CARRIED_LIMIT);
+        self.continued.drain(..past);
+    }
+
+    /// Whether a conversation of the agent `kind` went to `profile` by the
+    /// operator's word.
+    pub(crate) fn continued_to(&self, here: bool, kind: &str, profile: &str) -> bool {
+        (here || !hide_agent_adapter::ProfileId(profile.to_owned()).is_default())
+            && self.continued.contains(&continued_key(kind, profile))
     }
 
     /// Keeps `session` as one Hide carried to another account.
@@ -1207,6 +1241,8 @@ mod tests {
             raised_hint: None,
             spawn_origin_pane_id: None,
             lineage_collapsed: false,
+            at_limit: false,
+            limit_stop: None,
             sleep: None,
             row_facts: None,
             hook: crate::agent_state::agent_turn::Hook::default(),

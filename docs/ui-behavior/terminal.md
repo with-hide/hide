@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/PaneView.tsx` (the card of a terminal that could not be restored), `web/src/lastScreens.ts`, `web/src/composedText.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/PaneView.tsx` (the card of a terminal that could not be restored), `web/src/lastScreens.ts`, `web/src/composedText.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/projectPaths.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -62,7 +62,7 @@ Web owner: `web/src/terminalBellLines.ts`, read after a frame by `web/src/termin
 ### Terminal links
 
 A terminal pane links what its program prints, whichever program it is: an http(s) URL, a path, and a link the program marked itself (OSC 8).
-A plain-text path is a link only where it names something on this Mac, so a word that merely looks like a path draws nothing; the check runs when the pointer reaches a row, never per frame.
+A plain-text path is a link only where it names something on the pane's machine, so a word that merely looks like a path draws nothing; the check runs when the pointer reaches a row, never per frame.
 A relative path is looked for under the pane's folder and then under its checkout's root, `~/` names the home folder, and a location written after it (`:12`, `:12:5`, `#L12`, `(12,5)`) is where the file opens.
 A link may be written against prose with no space: brackets and quotes of any script, sentence punctuation, and Korean, Japanese or Chinese words before or after it.
 So `열어뒀어요(http://127.0.0.1:8391).`, `캡처는("/tmp/a.png")입니다`, `「docs/a.md」를`, `“https://example.com”`, `[label](src/a.ts)`, `{"path":"/tmp/a.png"}` and `--file=/tmp/a.png` each link only the address in them.
@@ -115,10 +115,14 @@ An agent on the core's machine opens the same tab with `hide file open <path>` (
 What a click hands the operating system the agent is refused instead, with a reason and its next step (`file_missing`, `file_unavailable`, `unsupported_kind`, `not_html`, `outside_files_full`, `outside_file_no_window` with neither a desktop window nor a paired phone); an agent on a connected device is refused `outside_file_on_device` and copies the file into its checkout.
 `outside_files_full` also shows the operator a notice in the window naming the file, since only closing an outside tab helps.
 The operating system opens only a plain document (text, source, a PDF, an image, audio or video) or a folder whose name has no extension; anything else, such as a script, a program, a spreadsheet, an application bundle or an installer, is revealed in Finder, never opened.
-A program's OSC 8 link takes the same routes with no confirmation dialog: `file://` and `vscode://file/` addresses are paths, any other scheme is not opened, and a refused link goes to the diagnostic log.
-A pane on an SSH device, and a page outside the desktop app, links URLs only, because its paths name files this Mac cannot check.
+A program's OSC 8 link takes the same routes with no confirmation dialog: `file://` and `vscode://file/` addresses are paths, any other scheme is not opened, and any other refused link goes to the diagnostic log.
+A pane whose machine this window's desktop host cannot read (a connected device's, any pane of another computer's screen, and any pane in a page outside the desktop app) links the paths of that machine's registered projects alone: the machine that holds the file answers whether it is there, through the read its viewers use (`web/src/projectPaths.ts`).
+Such a file or folder opens as a plain click opens it, HTML as a page included, and ⌘-click (Ctrl off macOS) does the same, since this computer's system has no such file; its right-click menu leaves out Open in default application and Reveal.
+A path outside that machine's projects is never asked about: plain text of it is no link, and a click on one a program marked (OSC 8) opens nothing and says `Mac mini의 프로젝트 밖에 있는 파일이라 여기서 열 수 없어요. 폴더를 프로젝트로 추가하면 열 수 있어요.`, naming the machine as this window does.
+There a `~/` path is a link only where the program marks it with the whole path, since this window does not know that machine's home folder.
+One hover asks another machine about at most 64 paths (`PROJECT_CHECK_LIMIT`), four at a time, and a check that failed or never answered links nothing, a shorter spelling included.
 A path with a space in it is a link only where the program marks it (OSC 8), since plain text gives no way to tell where it ends.
-Web owner: `web/src/terminalLinks.ts` (detection), `web/src/terminalLinkProvider.ts` (the check and the routes), `web/src/terminals.ts` (pointer-to-cell lookup), `web/src/PaneRelations.tsx` (target-specific menu), `web/src/actions.ts` (`openLink`, `openTerminalPath`), `web/src/editor/lineRequest.ts` (the line), `web/src/externalFiles.ts` and `web/src/ExternalDisplay.tsx` (an outside file's tab); desktop owner: `desktop/src/main/localPath.ts`, `desktop/src/main/externalFiles.ts`; daemon owner for an agent's open: `hided/src/outside_open.rs`, and for reading its file for a phone or another computer's screen: `hided/src/outside_files.rs`; core owner: `hide-core/src/runtime/view_areas.rs` (`external_open`, `external_grants`) and `hide-core/src/runtime/workspace_control.rs` (`open_external`).
+Web owner: `web/src/terminalLinks.ts` (detection), `web/src/terminalLinkProvider.ts` (the check and the routes), `web/src/projectPaths.ts` (another machine's check), `web/src/terminals.ts` (pointer-to-cell lookup), `web/src/PaneRelations.tsx` (target-specific menu), `web/src/actions.ts` (`openLink`, `openTerminalPath`), `web/src/editor/lineRequest.ts` (the line), `web/src/externalFiles.ts` and `web/src/ExternalDisplay.tsx` (an outside file's tab); desktop owner: `desktop/src/main/localPath.ts`, `desktop/src/main/externalFiles.ts`; daemon owner for an agent's open: `hided/src/outside_open.rs`, and for reading its file for a phone or another computer's screen: `hided/src/outside_files.rs`; core owner: `hide-core/src/runtime/view_areas.rs` (`external_open`, `external_grants`) and `hide-core/src/runtime/workspace_control.rs` (`open_external`).
 
 ## Terminal image attachment boundary
 

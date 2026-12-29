@@ -10,7 +10,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::account::{Accounts, Root};
-use crate::catalog::{Catalog, Files, collect, header_folder, is_jsonl, read_whole, still_proven};
+use crate::catalog::{
+    Catalog, Files, collect, header_folder, is_jsonl, jsonl, read_whole, still_proven,
+};
 use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
@@ -39,7 +41,7 @@ pub(crate) static PI: Store = Store {
     account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
-        walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
+        walk: |root, files, walk| collect(root, 1, false, jsonl, files, walk),
         folder: |_, path| header_folder(header(Agent::Pi, path, &mut { u64::MAX })),
         row: |accounts, path, cwd, _| {
             read_whole(accounts, Agent::Pi, path, cwd, |_, contents, _| {
@@ -85,7 +87,7 @@ pub(crate) static OMP: Store = Store {
     account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
-        walk: |root, files, walk| collect(root, 1, false, is_jsonl, files, walk),
+        walk: |root, files, walk| collect(root, 1, false, jsonl, files, walk),
         folder: |_, path| header_folder(header(Agent::Omp, path, &mut { u64::MAX })),
         row: |accounts, path, cwd, _| {
             read_whole(accounts, Agent::Omp, path, cwd, |_, contents, _| {
@@ -365,7 +367,7 @@ pub(crate) fn confirm_route(
         let file =
             crate::source::open(&candidate).map_err(|_| anyhow!("session_route_unconfirmed"))?;
         if !file.metadata().is_ok_and(|metadata| metadata.is_file())
-            || hide_platform::fs::identity::link_count(&file).ok() != Some(1)
+            || hide_platform::fs::identity::link_count(file.disk()).ok() != Some(1)
         {
             return Err(anyhow!("session_route_unconfirmed"));
         }

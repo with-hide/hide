@@ -80,7 +80,11 @@ pub(crate) static STORE: Store = Store {
     records: Records::Graph,
     catalog: Catalog::Files(Files {
         walk: |root, files, walk| {
-            let store = |path: &Path| path.file_name().is_some_and(|name| name == "store.db");
+            let store = |path: PathBuf| {
+                path.file_name()
+                    .is_some_and(|name| name == "store.db")
+                    .then_some(path)
+            };
             collect(root, 2, false, store, files, walk)
         },
         folder: |accounts, path| {
@@ -267,8 +271,8 @@ struct FileMark {
 }
 
 fn mark(path: &Path) -> Result<FileMark> {
-    let file =
-        crate::source::open_nofollow(path).map_err(|_| invalid("cursor_source_unavailable"))?;
+    let file = crate::source::open_disk_nofollow(path)
+        .map_err(|_| invalid("cursor_source_unavailable"))?;
     if hide_platform::fs::identity::link_count(&file).ok() != Some(1) {
         return Err(invalid("cursor_source_linked"));
     }
@@ -277,7 +281,7 @@ fn mark(path: &Path) -> Result<FileMark> {
 
 fn mark_handle(file: &std::fs::File) -> Result<FileMark> {
     Ok(FileMark {
-        id: crate::source::file::incarnation(file)
+        id: crate::source::file::disk_incarnation(file)
             .map_err(|_| invalid("cursor_source_unavailable"))?,
         stamp: format!(
             "{:?}",
@@ -361,7 +365,7 @@ impl Database {
     fn open(home: &Path, path: &Path, scope: Option<(&str, &str)>, budget: usize) -> Result<Self> {
         let path = checked_path(home, path)?;
         let before = marks(home, &path)?;
-        let source = crate::source::open_nofollow(&path)
+        let source = crate::source::open_disk_nofollow(&path)
             .map_err(|_| invalid("cursor_source_unavailable"))?;
         if Some(mark_handle(&source)?) != before[0] {
             return Err(invalid("cursor_source_changed"));
@@ -379,7 +383,7 @@ impl Database {
                 Err(_) => return Err(invalid("cursor_source_unavailable")),
             }
         }
-        let sidecar_file = crate::source::open_nofollow(&path.with_file_name("meta.json"))
+        let sidecar_file = crate::source::open_disk_nofollow(&path.with_file_name("meta.json"))
             .map_err(|_| invalid("cursor_sidecar_unavailable"))?;
         let raw = crate::source::window::read_up_to(&sidecar_file, META_BYTES as u64)
             .map_err(|_| invalid("cursor_sidecar_unavailable"))?;

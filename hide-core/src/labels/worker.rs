@@ -2151,10 +2151,9 @@ impl LabelWorker {
             verdicts_forgotten = true;
             changed = true;
         } else if transcript.rescanned.is_some()
-            || record
-                .incarnation
-                .as_ref()
-                .is_some_and(|incarnation| *incarnation != transcript.confirmed.incarnation)
+            || record.incarnation.as_ref().is_some_and(|incarnation| {
+                !hide_session::incarnation_continues(incarnation, &transcript.confirmed.incarnation)
+            })
         {
             crate::diagnostic!(json!({
                 "component": "labels",

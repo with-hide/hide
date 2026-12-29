@@ -8,7 +8,14 @@
 //! its caller asks again until the conversation is open there or the switch
 //! failed ([`AgentSwitch`]). A move that fails before its start is typed is
 //! taken back: the agent wakes again on the profile it came from.
+//!
+//! `이어하기` on a pane its account's usage limit stopped is the same move by
+//! the operator's own press ([`AgentContinuePayload`]). Nobody asks how it
+//! went: once the conversation is open Hide types the line that has the agent
+//! go on, and a move that failed stays on the row with its reason until the
+//! next press or the agent works again.
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::{Runtime, unix_milliseconds};
@@ -21,6 +28,7 @@ use crate::delivery::Actor;
 use crate::launch::LaunchProfile;
 use crate::model::AgentActionRefusal;
 use crate::workspace_control::Context;
+use hide_agent_adapter::ProfileId;
 
 /// One pane's switch, from the command that began it until its end is told
 /// to whoever asks. One a pane, dropped with it, so bounded by the panes.
@@ -30,9 +38,161 @@ pub(in crate::runtime) struct AgentSwitch {
     to: Option<LaunchProfile>,
     /// How it ended: open on the profile, or the code of why not.
     ended: Option<Result<(), String>>,
+    /// When the operator pressed `이어하기` for it: the agent is told to go on
+    /// once it is open there, and until its next prompt the row says why it
+    /// is not.
+    pressed_unix_ms: Option<u64>,
+}
+
+/// `agent_continue`: `이어하기` on the agent in `pane_id`, to the profile
+/// `profile` of its agent by id, `default` being the built-in one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::runtime) struct AgentContinuePayload {
+    pane_id: String,
+    profile: String,
 }
 
 impl Runtime {
+    /// Moves the agent in the pane to the profile the operator picked. A
+    /// second press while it moves changes nothing.
+    pub(in crate::runtime) fn request_agent_continue(
+        &mut self,
+        payload: AgentContinuePayload,
+    ) -> bool {
+        let AgentContinuePayload { pane_id, profile } = payload;
+        if self.agent_switch_runs(&pane_id) {
+            return false;
+        }
+        let machine = crate::address::pane_device(&pane_id)
+            .unwrap_or(self.node.as_str())
+            .to_owned();
+        let Some(kind) = self.agent_row(&pane_id).map(|row| row.agent_kind.clone()) else {
+            self.set_error(
+                "agent_continue.no_agent",
+                format!("Pane {pane_id} holds no agent to go on with"),
+                false,
+            );
+            return true;
+        };
+        let to = match self.switch_profile_by_id(&machine, &kind, &profile) {
+            Ok(to) => to,
+            Err(refusal) => {
+                self.refuse_continue(&pane_id, None, refusal.code);
+                return true;
+            }
+        };
+        if let Err(code) = self.switch_awake(&pane_id, to.clone()) {
+            self.refuse_continue(&pane_id, to, &code);
+        } else if let Some(switch) = self.agent_switches.get_mut(&pane_id) {
+            switch.pressed_unix_ms = Some(unix_milliseconds());
+        }
+        true
+    }
+
+    /// Keeps why the move of `pane` to `to` did not begin, for its row.
+    fn refuse_continue(&mut self, pane: &str, to: Option<LaunchProfile>, code: &str) {
+        crate::diagnostic!(json!({
+            "component": "agent_sleep",
+            "kind": "agent_continue.refused",
+            "pane_id": pane,
+            "reason": code,
+        }));
+        self.agent_switches.insert(
+            pane.to_owned(),
+            AgentSwitch {
+                to,
+                ended: Some(Err(code.to_owned())),
+                pressed_unix_ms: Some(unix_milliseconds()),
+            },
+        );
+        self.refresh_sleep_rows_of(pane);
+    }
+
+    /// Lays again what `이어하기` offers on `machine`'s rows, once its list of
+    /// profiles moved; answers whether a row did.
+    pub(in crate::runtime) fn lay_limit_stops(&mut self, machine: &str) -> bool {
+        if machine == self.node.as_str() {
+            self.refresh_agent_sleep_rows()
+        } else {
+            self.refresh_node_sleep_rows(machine)
+        }
+    }
+
+    /// What `이어하기` on `agent` has to know: none unless Hide can carry its
+    /// conversation and its usage limit holds it, or a move from it did not
+    /// happen and it took no prompt since. An agent whose move was taken back
+    /// opened again at rest, with nothing of the limit on its row.
+    pub(in crate::runtime) fn limit_stop(
+        &self,
+        agent: &crate::model::SidebarAgentSnapshot,
+    ) -> Option<crate::model::LimitStopSnapshot> {
+        if !hide_session::Agent::from_kind(&agent.agent_kind)
+            .is_some_and(|kind| kind.carries().is_some())
+        {
+            return None;
+        }
+        let device = crate::address::pane_device(&agent.pane_id);
+        let machine = device.unwrap_or(self.node.as_str());
+        let failed = self
+            .agent_switches
+            .get(&agent.pane_id)
+            .filter(|switch| switch.pressed_unix_ms > agent.last_prompt_at_unix_ms)
+            .and_then(|switch| {
+                let code = switch.ended.as_ref()?.as_ref().err()?;
+                Some(crate::model::AgentSwitchFailedSnapshot {
+                    to: switch.to.as_ref().map(|profile| profile.name.clone()),
+                    code: code.clone(),
+                })
+            });
+        if failed.is_none() && !crate::agent_state::stopped_at_limit(agent) {
+            return None;
+        }
+        let account = self.pane_account(
+            &agent.pane_id,
+            &agent.agent_kind,
+            agent.started_name.as_deref(),
+            agent.session_id.as_deref(),
+        );
+        let kind = hide_agent_adapter::adapter(&agent.agent_kind).map(|adapter| adapter.id);
+        let builtin = (
+            ProfileId::default_profile().0,
+            Some(hide_agent_adapter::AccountKey::Default),
+        );
+        let listed = self.machine_profiles(machine);
+        let profiles: Vec<(String, Option<hide_agent_adapter::AccountKey>)> =
+            std::iter::once(builtin)
+                .chain(
+                    listed
+                        .iter()
+                        .flat_map(|listed| &listed.profiles)
+                        .filter(|profile| Some(profile.kind.as_str()) == kind)
+                        .map(|profile| (profile.id.clone(), profile.account_key.clone())),
+                )
+                .collect();
+        let current = profiles
+            .iter()
+            .find(|(_, key)| key.as_ref() == Some(&account))
+            .map(|(id, _)| id.clone());
+        // One whose account its machine has not keyed cannot be moved to.
+        let elsewhere: Vec<String> = profiles
+            .into_iter()
+            .filter(|(_, key)| key.as_ref().is_some_and(|key| *key != account))
+            .map(|(id, _)| id)
+            .collect();
+        let sleeps = &self.snapshot.ui_state.agent_sleep;
+        Some(crate::model::LimitStopSnapshot {
+            current,
+            known: elsewhere
+                .iter()
+                .filter(|id| sleeps.continued_to(device.is_none(), &agent.agent_kind, id))
+                .cloned()
+                .collect(),
+            elsewhere,
+            failed,
+        })
+    }
+
     /// Moves registration `id` to the profile `name` of its agent for the
     /// agent in `caller`'s pane, by the same authority as `hide agent sleep`,
     /// or says why not before anything is ended. Asking again while it moves
@@ -83,7 +243,7 @@ impl Runtime {
                 if self.opened_on(&actor, to.as_ref())? {
                     return Ok((answer(id, "switched"), false));
                 }
-                self.switch_awake(&actor, to)?;
+                self.switch_awake(&pane, to)?;
             }
             Some((Route::Dormant(_), _)) => return Err("agent_switch_unsupported".into()),
             Some((Route::Pane(_), Stage::Waking)) => return Err("agent_switch_waking".into()),
@@ -188,17 +348,16 @@ impl Runtime {
         }
     }
 
-    /// Starts the end of `actor`'s awake agent for its move to `to`.
-    fn switch_awake(&mut self, actor: &Actor, to: Option<LaunchProfile>) -> Result<(), String> {
-        let pane = &actor.pane_id;
+    /// Starts the end of the awake agent in `pane` for its move to `to`.
+    fn switch_awake(&mut self, pane: &str, to: Option<LaunchProfile>) -> Result<(), String> {
         let device = crate::address::pane_device(pane);
         let machine = self.sleep_machine_of_pane(pane);
         let row = self
             .sleep_agents(device)
             .iter()
-            .find(|agent| &agent.pane_id == pane)
+            .find(|agent| agent.pane_id == pane)
             .ok_or("agent_unavailable")?;
-        // The notice of a used-up limit reads as waiting for the operator.
+        // A used-up limit reads as waiting for the operator.
         let limited = crate::agent_state::stopped_at_limit(row);
         if let Some(refusal) = crate::agent_sleep::sleep_refusal(row, machine)
             .filter(|refusal| !(limited && *refusal == AgentActionRefusal::WaitingForYou))
@@ -237,6 +396,7 @@ impl Runtime {
             AgentSwitch {
                 to: to.clone(),
                 ended: None,
+                pressed_unix_ms: None,
             },
         );
     }
@@ -272,6 +432,22 @@ impl Runtime {
     /// Wakes `pane`'s sleeper for its switch; one whose wake did not begin
     /// has failed.
     pub(super) fn wake_for_switch(&mut self, pane: &str) {
+        // The operator let the conversation go there, and it goes now.
+        if let Some(switch) = self
+            .agent_switches
+            .get(pane)
+            .filter(|switch| switch.pressed_unix_ms.is_some())
+        {
+            let profile = switch
+                .to
+                .as_ref()
+                .map_or_else(ProfileId::default_profile, |to| to.id.clone());
+            let store = &mut self.snapshot.ui_state.agent_sleep;
+            if let Some(kind) = store.records.get(pane).map(|record| record.kind.clone()) {
+                let here = crate::address::pane_device(pane).is_none();
+                store.note_continued(here, &kind, &profile.0);
+            }
+        }
         self.begin_agent_wake(pane, WakeMode::Resume, "switch");
         let waking = self
             .snapshot
@@ -301,14 +477,16 @@ impl Runtime {
         }
     }
 
-    /// Keeps how `pane`'s running switch ended, for whoever asked for it.
-    pub(crate) fn end_agent_switch(&mut self, pane: &str, ended: Result<(), &'static str>) {
+    /// Keeps how `pane`'s running switch ended, for whoever asked for it, and
+    /// answers whether that moved the row: a move the operator pressed says on
+    /// it why it did not happen.
+    pub(crate) fn end_agent_switch(&mut self, pane: &str, ended: Result<(), &'static str>) -> bool {
         let Some(switch) = self
             .agent_switches
             .get_mut(pane)
             .filter(|switch| switch.ended.is_none())
         else {
-            return;
+            return false;
         };
         crate::diagnostic!(json!({
             "component": "agent_sleep",
@@ -316,21 +494,35 @@ impl Runtime {
             "pane_id": pane,
             "outcome": ended.err().unwrap_or("switched"),
         }));
+        let pressed = switch.pressed_unix_ms.is_some();
         switch.ended = Some(ended.map_err(str::to_owned));
+        if pressed && ended.is_ok() {
+            self.agent_switches.remove(pane);
+            let line = crate::runtime::heal_letters::go_on_line(self.interface_language());
+            if let Err(reason) = self.queue_go_on(pane, line.to_owned()) {
+                crate::diagnostic!(json!({
+                    "component": "agent_sleep",
+                    "kind": "agent_continue.not_told",
+                    "pane_id": pane,
+                    "reason": reason,
+                }));
+            }
+        }
+        pressed && self.refresh_sleep_rows_of(pane)
     }
 
     /// Why `pane`'s agent was not ended for its switch. An end nobody could
     /// read goes on: the pane's next session says whether the agent ended,
     /// which wakes it on its new profile, or runs on
-    /// (`settle_agent_sleep_in`).
-    pub(super) fn switch_end_failed(&mut self, pane: &str, error: &EndError) {
+    /// (`settle_agent_sleep_in`). Answers whether that moved the row.
+    pub(super) fn switch_end_failed(&mut self, pane: &str, error: &EndError) -> bool {
         let code = match error {
-            EndError::Unread(_) => return,
+            EndError::Unread(_) => return false,
             EndError::Busy(_) => "agent_switch_working",
             EndError::Unsent(_) => "agent_switch_unsent_text",
             EndError::Failed(_) => "agent_switch_not_ended",
         };
-        self.end_agent_switch(pane, Err(code));
+        self.end_agent_switch(pane, Err(code))
     }
 }
 

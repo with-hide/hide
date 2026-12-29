@@ -2,11 +2,10 @@
 //! records before an offset, the whole file under a cap, and the bytes
 //! appended since a reader's last position.
 
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use super::file::FileIdentity;
+use super::file::{FileIdentity, SessionFile};
 use crate::{RescanReason, Result, SessionError};
 
 /// The whole records among a file's last `maximum_bytes`, in one read: the
@@ -51,7 +50,10 @@ pub fn read_tail(path: &Path, maximum_bytes: u64) -> Result<PageBefore> {
 /// that is not whole there.
 pub fn read_first_records(path: &Path, maximum_bytes: u64, count: usize) -> Result<Vec<String>> {
     let file = super::file::open(path).map_err(|error| SessionError::io("open", path, error))?;
-    let mut head = super::frame::Head::new(file.take(maximum_bytes), maximum_bytes as usize);
+    let head = file
+        .head()
+        .map_err(|error| SessionError::io("open", path, error))?;
+    let mut head = super::frame::Head::new(head.take(maximum_bytes), maximum_bytes as usize);
     let mut records = Vec::new();
     while records.len() < count {
         match head
@@ -95,7 +97,7 @@ pub fn read_page_before(path: &Path, end: Option<u64>, maximum_bytes: u64) -> Re
 
 /// [`read_page_before`] through a file the caller opened.
 pub(crate) fn page_before(
-    file: &File,
+    file: &SessionFile,
     path: &Path,
     end: Option<u64>,
     maximum_bytes: u64,
@@ -133,7 +135,7 @@ pub(crate) fn page_before(
 }
 
 /// The offset just after the last newline before `end`, or 0.
-fn line_start_before(file: &File, path: &Path, end: u64) -> Result<u64> {
+fn line_start_before(file: &SessionFile, path: &Path, end: u64) -> Result<u64> {
     let mut block_end = end;
     while block_end > 0 {
         let block_start = block_end.saturating_sub(SCAN_BLOCK_BYTES);
@@ -149,7 +151,11 @@ fn line_start_before(file: &File, path: &Path, end: u64) -> Result<u64> {
 
 /// `count` bytes of an open file from `offset`, such as a witness of what a
 /// reader read before; a file shorter than that is an error.
-pub(crate) fn read_at(mut file: &File, offset: u64, count: usize) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_at(
+    mut file: impl Read + Seek,
+    offset: u64,
+    count: usize,
+) -> std::io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(offset))?;
     let mut bytes = vec![0; count];
     file.read_exact(&mut bytes)?;
@@ -176,7 +182,7 @@ pub(crate) mod counted {
 
 /// Whether a record starts at `offset`: the file's start, or just after a
 /// newline.
-pub(crate) fn record_starts_at(file: &File, offset: u64) -> std::io::Result<bool> {
+pub(crate) fn record_starts_at(file: &SessionFile, offset: u64) -> std::io::Result<bool> {
     Ok(offset == 0 || read_at(file, offset - 1, 1)? == b"\n")
 }
 
@@ -200,7 +206,7 @@ pub(crate) struct Witness {
 pub(crate) const WITNESS_BYTES: u64 = 4 * 1024;
 
 impl Witness {
-    pub(crate) fn at(file: &File, offset: u64) -> std::io::Result<Self> {
+    pub(crate) fn at(file: &SessionFile, offset: u64) -> std::io::Result<Self> {
         Ok(Self {
             offset,
             length: file.metadata()?.len(),
@@ -209,7 +215,7 @@ impl Witness {
     }
 
     /// Whether `file` still holds what this one saw before `offset`.
-    pub(crate) fn holds(&self, file: &File, offset: u64) -> std::io::Result<bool> {
+    pub(crate) fn holds(&self, file: &SessionFile, offset: u64) -> std::io::Result<bool> {
         let length = file.metadata()?.len();
         Ok(self.saw(offset, length, &bytes_before(file, offset)?))
     }
@@ -251,7 +257,7 @@ impl Witness {
 }
 
 /// What a [`Witness`] of `offset` sees.
-fn bytes_before(file: &File, offset: u64) -> std::io::Result<Vec<u8>> {
+fn bytes_before(file: &SessionFile, offset: u64) -> std::io::Result<Vec<u8>> {
     let count = offset.min(WITNESS_BYTES);
     read_at(file, offset - count, count as usize)
 }
@@ -276,7 +282,10 @@ pub fn read_bounded(path: &Path, maximum_bytes: u64) -> Result<String> {
 /// All of an open file, `None` when it holds more than `maximum_bytes`:
 /// its size is checked before reading and the read stops one byte past the
 /// cap, so a file that grows meanwhile is refused too.
-pub(crate) fn read_whole(file: &File, maximum_bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_whole(
+    file: &SessionFile,
+    maximum_bytes: u64,
+) -> std::io::Result<Option<Vec<u8>>> {
     if file.metadata()?.len() > maximum_bytes {
         return Ok(None);
     }
@@ -287,10 +296,9 @@ pub(crate) fn read_whole(file: &File, maximum_bytes: u64) -> std::io::Result<Opt
 /// An open file's bytes from where it stands, at most one past
 /// `maximum_bytes`, so a caller tells a file over its cap from one at it
 /// without reading more of it.
-pub(crate) fn read_up_to(mut file: &File, maximum_bytes: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_up_to(file: impl Read, maximum_bytes: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    (&mut file)
-        .take(maximum_bytes.saturating_add(1))
+    file.take(maximum_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
@@ -378,7 +386,7 @@ pub(crate) struct Place<'a> {
 pub(crate) fn read_appended(
     agent: crate::Agent,
     path: &Path,
-    file: &File,
+    file: &SessionFile,
     place: Place<'_>,
     budget: u64,
     read_bytes: &mut u64,
@@ -399,7 +407,7 @@ pub(crate) fn read_appended(
         resource: "session_place_bytes",
         limit: budget,
     };
-    let (identity, mut beside) = FileIdentity::read_of(agent, &file, budget)
+    let (identity, mut beside) = FileIdentity::read_of(agent, path, &file, budget)
         .map_err(|error| SessionError::io("identity", path, error))?;
     *read_bytes = beside;
     let Some(identity) = identity else {
@@ -408,7 +416,7 @@ pub(crate) fn read_appended(
     let replaced = crate::store::of(agent).replaces_file;
     let mut before = Vec::new();
     let rescan_reason = match known {
-        Some(old) if old != identity => Some(RescanReason::Replaced),
+        Some(old) if !identity.continues(old) => Some(RescanReason::Replaced),
         Some(_) if length < offset => Some(RescanReason::Truncated),
         Some(_) if replaced => {
             if beside + offset.min(WITNESS_BYTES) > budget {

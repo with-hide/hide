@@ -148,9 +148,9 @@ pub(crate) fn prove_file(
     agent: Agent,
     path: &Path,
     reported_id: Option<&str>,
-    native_id: impl FnOnce(&std::fs::File) -> Result<Option<String>>,
+    native_id: impl FnOnce(&crate::source::SessionFile) -> Result<Option<String>>,
 ) -> Result<ConfirmedLabelSession> {
-    if !std::fs::metadata(path)
+    if !crate::source::metadata(path)
         .map_err(|_| anyhow!("label_session_file_unavailable"))?
         .is_file()
     {
@@ -164,13 +164,13 @@ pub(crate) fn prove_file(
         return Err(anyhow!("label_session_not_regular"));
     }
     if agent.requires_native_file_proof()
-        && hide_platform::fs::identity::link_count(&file)
+        && hide_platform::fs::identity::link_count(file.disk())
             .map_err(|_| anyhow!("label_session_stat_failed"))?
             != 1
     {
         return Err(anyhow!("label_session_linked"));
     }
-    let physical = FileIdentity::of_session(agent, &file)
+    let physical = FileIdentity::of_session(agent, path, &file)
         .map_err(|_| anyhow!("label_session_identity_unavailable"))?;
     let id = native_id(&file)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
     if !valid_native_id(&id) {

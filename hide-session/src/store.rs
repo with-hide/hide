@@ -9,7 +9,6 @@
 //! answer says so in its own row. How one record reads is the format's
 //! (`crate::Format`, `crate::thread`), not the store's.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::AccountKey;
@@ -19,6 +18,7 @@ use crate::catalog::Catalog;
 use crate::label_transcript::LabelTranscriptRequest;
 use crate::links::Links;
 use crate::session_activity::{SessionActivity, SessionActivityRequest};
+use crate::source::SessionFile;
 use crate::source::facts::Header;
 use crate::turns::UserTurnContent;
 use crate::usage::Counted;
@@ -99,7 +99,12 @@ pub(crate) struct Store {
     /// it read; `None` for an agent whose records say it all. Asked of
     /// [`Records::Lines`] alone.
     pub(crate) standing: Option<
-        fn(path: &Path, file: &File, budget: u64, read_bytes: &mut u64) -> crate::Result<Standing>,
+        fn(
+            path: &Path,
+            file: &SessionFile,
+            budget: u64,
+            read_bytes: &mut u64,
+        ) -> crate::Result<Standing>,
     >,
     /// The agent puts a new file in the old one's place with every record it
     /// adds, so the file is known by its first line, the session's own header,
@@ -128,6 +133,21 @@ pub(crate) enum SessionFiles {
     /// Each entry of the place is a session's own folder, which names its one
     /// file; nothing else in it is looked at.
     InEach(fn(&Path) -> Option<PathBuf>),
+    /// `Codex`'s rollouts, in whatever folder and in either form, each taken
+    /// once under its plain path (`source::rollout`).
+    Rollouts,
+}
+
+impl SessionFiles {
+    /// The session a walked file stands for, for a store that takes its files
+    /// by what each is; `None` for one its folders name ([`Self::InEach`]).
+    pub(crate) fn listed(self, path: PathBuf) -> Option<PathBuf> {
+        match self {
+            Self::Named(is_session) => is_session(&path).then_some(path),
+            Self::Rollouts => crate::source::rollout::listed(path),
+            Self::InEach(_) => None,
+        }
+    }
 }
 
 /// How a store keeps the records of one session.
@@ -164,7 +184,8 @@ pub(crate) fn of(agent: Agent) -> &'static Store {
 /// The session file an engine reported for a pane by its path, for a store
 /// whose reader proves it later.
 pub(crate) fn reported_file(path: &Path) -> crate::Result<PathBuf> {
-    path.is_file()
+    crate::source::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file())
         .then(|| path.to_path_buf())
         .ok_or(SessionError::SessionFileMissing)
 }

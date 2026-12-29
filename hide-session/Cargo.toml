@@ -22,6 +22,6 @@ prost = "=0.14.4"
 percent-encoding = "=2.3.2"
 rusqlite = { version = "=0.32.1", features = ["bundled", "hooks", "limits"] }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
-
-[dev-dependencies]
+# Reads the sessions Codex compresses (`source::rollout`).
+zstd = { version = "=0.13.6", default-features = false }
 tempfile = "=3.27.0"
