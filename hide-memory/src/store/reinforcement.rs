@@ -118,6 +118,24 @@ pub(super) struct Asked {
     pub line: String,
 }
 
+impl MemoryStore {
+    /// In how many sessions the operator asked for what a card says, by card
+    /// number, of the cards every session starts with for it.
+    pub fn asked_cards(&self, project_id: &str) -> Result<HashMap<u64, u64>, MemoryError> {
+        let asked = asked(&self.connection, project_id, &|| false)?.unwrap_or_default();
+        let mut number = self
+            .connection
+            .prepare("SELECT number FROM memory_items WHERE id=?1")?;
+        asked
+            .into_iter()
+            .map(|(item_id, asked)| {
+                let number = number.query_row([item_id], |row| row.get(0))?;
+                Ok((number, asked.support.sessions))
+            })
+            .collect()
+    }
+}
+
 /// The repeated requests ([`super::repeats`]) of a Project, oldest first. A
 /// procedure, such as an automation's prompt that comes every morning, is a
 /// skill's to hold and no way of working.

@@ -6,11 +6,11 @@ use super::pulls::change_request_ref;
 use super::{Written, assert_described, text, value};
 use crate::model::{
     MemoryAction, MemoryAnalysisState, MemoryArchivedSnapshot, MemoryCardKind, MemoryCardSnapshot,
-    MemoryChange, MemoryChangeSnapshot, MemoryDocumentSnapshot, MemoryPreviousSnapshot,
-    MemoryPromotionAgentSnapshot, MemoryPromotionSnapshot, MemoryPromotionState,
-    MemoryQuestionSnapshot, MemoryRowSnapshot, MemorySearchSnapshot, MemorySnapshot,
-    MemorySourceSnapshot, MemoryStartFailure, MemoryStartFailureCode, MemoryUnavailableSnapshot,
-    MemoryUndoBlocked, ProjectMemorySnapshot,
+    MemoryChange, MemoryChangeSnapshot, MemoryDocumentSnapshot, MemoryHabitSnapshot,
+    MemoryPreviousSnapshot, MemoryPromotionAgentSnapshot, MemoryPromotionSnapshot,
+    MemoryPromotionState, MemoryQuestionSnapshot, MemoryRowSnapshot, MemorySearchSnapshot,
+    MemorySnapshot, MemorySourceSnapshot, MemoryStartFailure, MemoryStartFailureCode,
+    MemoryUnavailableSnapshot, MemoryUndoBlocked, ProjectMemorySnapshot,
 };
 use hide_memory::{DocumentAuthority, DocumentComparison};
 use hide_node_link::gh::GithubFailureCategory;
@@ -131,6 +131,12 @@ fn memory_row_snapshot() -> MemoryRowSnapshot {
         stale: true,
         promotion: Some(memory_promotion_snapshot()),
         document_comparison: Some(memory_document_snapshot()),
+        asked_sessions: Some(1),
+        habit: Some(MemoryHabitSnapshot {
+            sessions: 1,
+            repeated: 1,
+            quiet: true,
+        }),
     }
 }
 

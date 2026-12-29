@@ -7,6 +7,7 @@
 mod budget;
 mod engine;
 mod evidence;
+mod habits;
 pub mod hook;
 mod matcher;
 mod reconcile;
@@ -22,6 +23,10 @@ pub use engine::{
 pub use evidence::{
     EVIDENCE_ROW_LIMIT, Evidence, EvidenceFact, EvidenceKind, NAME_CANDIDATE_LIMIT, WrittenNames,
     still_holds, written_names,
+};
+pub use habits::{
+    HABIT_CHECKS_PER_SEARCH, HABITS_FEATURE, HabitGroup, NumberedNotes, Sorted, check_request,
+    find_request, parse_check, parse_found,
 };
 pub use reconcile::{
     COMPARISON_EXCERPT_BYTES, COMPARISON_SENTENCE_CHARS, DocumentAuthority, DocumentComparison,
@@ -55,6 +60,10 @@ pub use store::{
     QUOTE_LIMIT_CHARS, RECHECK_LIMIT, RepeatRequest, RepeatScope, RepeatSource, Requester,
     SourceRef, SourceVerdicts, SourceWords, SourcesOutcome, UnquotedSession, UnquotedSource,
     instruction_line, quote,
+};
+pub use store::{
+    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitState, HabitSummary, KnownHabit,
+    NewHabit,
 };
 pub use verify::{
     Correction, DOCUMENT_EXCERPT_BYTES, DOCUMENT_LIMIT, EXCERPT_SOURCE_BYTES, Excerpt,
@@ -116,6 +125,8 @@ pub const INDEX_LINE_LIMIT: usize = 20;
 /// How many of them say what the operator keeps asking for: on two past two-week
 /// spans of one Project, eight held as much of what was asked again as twenty.
 pub const INDEX_ASKED_LIMIT: usize = 8;
+/// How many say what agents here keep getting wrong.
+pub const INDEX_HABIT_LIMIT: usize = 5;
 /// Lines `hide memory search` answers with (B15).
 pub const SEARCH_RESULT_LIMIT: usize = 10;
 /// Cards one analysis compares new text against (D-13).

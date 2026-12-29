@@ -12,11 +12,13 @@ use crate::evidence::{EVIDENCE_ROW_LIMIT, Evidence, EvidenceKind};
 use crate::matcher::{self, CardTerms, MINIMUM_SCORE, Query, normalize};
 use crate::{
     ACTIVE_MEMORY_LIMIT, ALIAS_LIMIT, ALIAS_LIMIT_CHARS, CITED_PATH_LIMIT, CITED_PATH_LIMIT_BYTES,
-    HOOK_CANDIDATE_LIMIT, INDEX_ASKED_LIMIT, INDEX_LINE_LIMIT, INJECTION_TOKEN_LIMIT,
-    PROMOTION_HUMAN_SESSIONS, PROMOTION_PULLED_SESSIONS, PROMOTION_WINDOW_MS, PROMPT_ITEM_LIMIT,
-    RECEIPT_LIMIT, RECEIPT_STALE_AFTER_MS, TITLE_LIMIT_CHARS, redact,
+    HOOK_CANDIDATE_LIMIT, INDEX_ASKED_LIMIT, INDEX_HABIT_LIMIT, INDEX_LINE_LIMIT,
+    INJECTION_TOKEN_LIMIT, PROMOTION_HUMAN_SESSIONS, PROMOTION_PULLED_SESSIONS,
+    PROMOTION_WINDOW_MS, PROMPT_ITEM_LIMIT, RECEIPT_LIMIT, RECEIPT_STALE_AFTER_MS,
+    TITLE_LIMIT_CHARS, redact,
 };
 
+mod habits;
 pub(crate) mod hold;
 mod merges;
 mod misses;
@@ -27,6 +29,10 @@ mod recheck;
 mod reinforcement;
 mod repeats;
 pub(crate) mod upkeep;
+pub use habits::{
+    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitState, HabitSummary, KnownHabit,
+    NewHabit,
+};
 pub use merges::Merge;
 pub(crate) mod merges_limits {
     pub use super::merges::{ABSORBED_PER_MERGE, MERGES_PER_ANSWER};
@@ -91,6 +97,8 @@ pub enum CandidateKind {
     Rule,
     Lesson,
     Preference,
+    /// What agents here keep getting wrong ([`habits`]).
+    Habit,
 }
 
 impl CandidateKind {
@@ -101,6 +109,7 @@ impl CandidateKind {
             Self::Rule => "rule",
             Self::Lesson => "lesson",
             Self::Preference => "preference",
+            Self::Habit => "habit",
         }
     }
 
@@ -110,6 +119,7 @@ impl CandidateKind {
             "rule" => Self::Rule,
             "lesson" => Self::Lesson,
             "preference" => Self::Preference,
+            "habit" => Self::Habit,
             _ => Self::Fact,
         }
     }
@@ -776,6 +786,10 @@ pub struct InjectedItem {
     /// which then stands as that request's line instead of its title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<u64>,
+    /// In how many sessions agents made the mistake an index card is about,
+    /// which then says what to do instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habit: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -891,6 +905,11 @@ impl Injection {
                         " A card marked `asked for in <n> sessions` says how the operator asked, in that many separate sessions, for work to be done.",
                     );
                 }
+                if self.items.iter().any(|item| item.habit.is_some()) {
+                    output.push_str(
+                        " A card marked `a mistake in <n> sessions` says what agents here got wrong in that many separate sessions, and what works instead.",
+                    );
+                }
                 output.push('\n');
                 for item in &self.items {
                     output.push_str(&owned_card_name(owner, item.number));
@@ -898,6 +917,9 @@ impl Injection {
                     output.push_str(&escape_markup(&item.text));
                     if let Some(sessions) = item.asked {
                         output.push_str(&format!(" (asked for in {sessions} sessions)"));
+                    }
+                    if let Some(sessions) = item.habit {
+                        output.push_str(&format!(" (a mistake in {sessions} sessions)"));
                     }
                     if let Some(placed) = &item.placed {
                         output.push_str(" (");
@@ -4022,10 +4044,12 @@ impl MemoryStore {
 
     /// The index lines: first at most [`INDEX_ASKED_LIMIT`] cards of what the
     /// operator keeps asking for ([`reinforcement::asked`]), each as the line
-    /// that says it; then rule, decision, lesson and preference cards by
-    /// salience. Both are weighed by how many sessions the operator said each
-    /// in and how recently ([`reinforcement::weight`]). A card in the
-    /// repository's own files is a line that points at the file (B10, D-04).
+    /// that says it; then at most [`INDEX_HABIT_LIMIT`] mistakes agents keep
+    /// making ([`habits`]), each as what to do instead; then rule, decision,
+    /// lesson and preference cards by salience. All are weighed by how many
+    /// sessions each was said or seen in and how recently
+    /// ([`reinforcement::weight`]). A card in the repository's own files is a
+    /// line that points at the file (B10, D-04).
     /// `None` once `expired` says the caller's deadline passed.
     fn index(
         &self,
@@ -4089,6 +4113,7 @@ impl MemoryStore {
                             (None, None) => None,
                         },
                         asked: None,
+                        habit: None,
                     },
                 ))
             })?
@@ -4122,6 +4147,12 @@ impl MemoryStore {
                 Some(item)
             })
             .collect::<Vec<_>>();
+        if wants_asked {
+            match self.habit_lines(project_id, now, expired)? {
+                Some(habits) => index.extend(habits),
+                None => return Ok(None),
+            }
+        }
         index.extend(
             lines
                 .into_iter()
@@ -4130,6 +4161,49 @@ impl MemoryStore {
         );
         index.truncate(limit);
         Ok(Some(index))
+    }
+
+    /// The habits a session starts with, those seen in the most sessions and
+    /// the most lately first, or `None` once `expired`.
+    fn habit_lines(
+        &self,
+        project_id: &str,
+        now: u64,
+        expired: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<InjectedItem>>, MemoryError> {
+        let Some(seen) = habits::support(&self.connection, project_id, expired)? else {
+            return Ok(None);
+        };
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT i.id,i.number,r.revision,r.body,i.created_at_ms FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND r.kind='habit' AND NOT {}",
+            hold::held(2)
+        ))?;
+        let mut lines = statement
+            .query_map(params![project_id, now], |row| {
+                let id: String = row.get(0)?;
+                let support = seen.get(&id).copied().unwrap_or_default();
+                Ok((
+                    reinforcement::weight(support, row.get(4)?, now),
+                    InjectedItem {
+                        id,
+                        number: row.get(1)?,
+                        revision: row.get(2)?,
+                        text: row.get(3)?,
+                        placed: None,
+                        asked: None,
+                        habit: Some(support.sessions),
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        lines.sort_by(|(left, left_item), (right, right_item)| {
+            right
+                .total_cmp(left)
+                .then_with(|| left_item.number.cmp(&right_item.number))
+        });
+        lines.truncate(INDEX_HABIT_LIMIT);
+        Ok(Some(lines.into_iter().map(|(_, item)| item).collect()))
     }
 
     /// Records a receipt a session carried for the cards it was given in
@@ -4651,6 +4725,7 @@ fn select_bodies(candidates: Vec<RetrievalCandidate>, query: &RetrievalQuery) ->
             text: candidate.body,
             placed: None,
             asked: None,
+            habit: None,
         });
         if selected.len() >= query.maximum_items {
             break;

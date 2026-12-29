@@ -1696,6 +1696,12 @@ fn load_opened_memory(
         }))
         .collect::<std::collections::HashSet<_>>();
     let mut revisions = HashMap::new();
+    let asked = store
+        .asked_cards(&identity.id)
+        .map_err(|error| error.to_string())?;
+    let habits = store
+        .habit_states(&identity.id, super::memory::now_ms())
+        .map_err(|error| error.to_string())?;
     let rows = store
         .list_memories(&identity.id)
         .map_err(|error| error.to_string())?
@@ -1711,6 +1717,14 @@ fn load_opened_memory(
             row.document_comparison = comparison
                 .as_ref()
                 .map(crate::model::MemoryDocumentSnapshot::from);
+            row.asked_sessions = asked.get(&row.number).copied();
+            row.habit = habits
+                .get(&row.number)
+                .map(|habit| crate::model::MemoryHabitSnapshot {
+                    sessions: habit.sessions,
+                    repeated: habit.repeated,
+                    quiet: habit.quiet,
+                });
             Ok(row)
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1853,6 +1867,8 @@ fn memory_row(item: hide_memory::MemoryItem, preview: bool) -> MemoryRowSnapshot
         stale: item.aging == hide_memory::Aging::Stale,
         promotion: None,
         document_comparison: None,
+        asked_sessions: None,
+        habit: None,
     }
 }
 
@@ -1863,6 +1879,7 @@ pub(crate) fn card_kind(kind: hide_memory::CandidateKind) -> MemoryCardKind {
         hide_memory::CandidateKind::Lesson => MemoryCardKind::Lesson,
         hide_memory::CandidateKind::Fact => MemoryCardKind::Fact,
         hide_memory::CandidateKind::Preference => MemoryCardKind::Preference,
+        hide_memory::CandidateKind::Habit => MemoryCardKind::Habit,
     }
 }
 

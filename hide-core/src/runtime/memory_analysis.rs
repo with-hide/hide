@@ -601,6 +601,13 @@ impl Runtime {
         let router = settings
             .as_ref()
             .map(|settings| crate::ai::memory_router(&machines, settings, &gate, &usage));
+        // The day's search for habits is a call or a few, and what it writes
+        // every session starts with, so it is asked of the model the rest of
+        // Hide AI is.
+        let habits_router = settings
+            .as_ref()
+            .and(self.ai_settings.as_ref())
+            .map(|settings| crate::ai::memory_router(&machines, settings, &gate, &usage));
         let (nodes, unreached) = self.memory_nodes();
         let delegated = self.delegated_sessions();
         let language = self.output_language();
@@ -634,6 +641,7 @@ impl Runtime {
             unreached,
             database,
             router,
+            habits_router,
             live: work.live_sessions.values().flatten().cloned().collect(),
             closed: work.closed_sessions.clone(),
             held,
@@ -1203,6 +1211,8 @@ struct PassInput {
     database: PathBuf,
     /// `None` while Hide AI is off: the pass only records receipts.
     router: Option<AiRouter>,
+    /// What the day's search for habits asks, with `router`.
+    habits_router: Option<AiRouter>,
     live: BTreeSet<MemorySession>,
     closed: BTreeSet<MemorySession>,
     /// Projects whose analysis waits for a retry time.
@@ -1376,15 +1386,23 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             &mut maintenance_calls,
             report,
         );
-        if let Err(message) = walked {
-            walked_all = false;
-            crate::diagnostic!(json!({
-                "component": "memory",
-                "kind": "pass.project_failed",
-                "project_id": project_id,
-                "device": node.as_str(),
-                "message": message,
-            }));
+        match walked {
+            // Hide's own folders have no agent of the operator's Project in
+            // them to teach.
+            Ok(()) if !own && deferred.is_none() => {
+                seek_habits(input, &mut store, &project_id, &mut tally);
+            }
+            Ok(()) => {}
+            Err(message) => {
+                walked_all = false;
+                crate::diagnostic!(json!({
+                    "component": "memory",
+                    "kind": "pass.project_failed",
+                    "project_id": project_id,
+                    "device": node.as_str(),
+                    "message": message,
+                }));
+            }
         }
         // Reported whatever ended the walk, so a Project that turned
         // "analyzing" always ends it and keeps what it learned.
@@ -2446,6 +2464,38 @@ fn maintain_cards(
             "message": message,
         })),
     }
+}
+
+/// The Project's search for habits ([`super::memory_habits`]), once a day and
+/// only while its provider work is not held.
+fn seek_habits(
+    input: &PassInput,
+    store: &mut MemoryStore,
+    project_id: &str,
+    tally: &mut ProjectTally,
+) {
+    let (Some(router), Some(state)) = (input.habits_router.as_ref(), input.database.parent())
+    else {
+        return;
+    };
+    if input.held.contains(project_id) || tally.error.is_some() || input.cancel.is_cancelled() {
+        return;
+    }
+    let sought = super::memory_habits::seek(
+        &super::memory_habits::Asker {
+            router,
+            language: input.language,
+            cancel: &input.cancel,
+        },
+        store,
+        &crate::suggestions::store::path(state),
+        project_id,
+        input.since_unix_ms,
+        now_ms(),
+    );
+    tally.checked |= sought.changed;
+    tally.answered |= sought.answered;
+    tally.error = sought.error;
 }
 
 fn visible_deferral(reason: &str) -> Option<MemoryAnalysisState> {
@@ -4497,7 +4547,18 @@ mod tests {
             delegated: &[&str],
             ai: bool,
         ) -> (Vec<&'static str>, PassOutcome) {
-            let backend: Arc<dyn AiBackend> = self.backend.clone();
+            let router = || {
+                AiRouter::new(
+                    vec![self.backend.clone() as Arc<dyn AiBackend>],
+                    RouterConfig {
+                        priority: vec![ProviderId::CLAUDE.into()],
+                        max_transient_attempts: 1,
+                        backoff_base: std::time::Duration::ZERO,
+                        ..RouterConfig::default()
+                    },
+                    Arc::new(NoopLogSink),
+                )
+            };
             let input = PassInput {
                 on: !self.off.get(),
                 since_unix_ms: self.since.get(),
@@ -4515,18 +4576,8 @@ mod tests {
                 nodes,
                 unreached,
                 database: self.database.clone(),
-                router: ai.then(|| {
-                    AiRouter::new(
-                        vec![backend],
-                        RouterConfig {
-                            priority: vec![ProviderId::CLAUDE.into()],
-                            max_transient_attempts: 1,
-                            backoff_base: std::time::Duration::ZERO,
-                            ..RouterConfig::default()
-                        },
-                        Arc::new(NoopLogSink),
-                    )
-                }),
+                router: ai.then(router),
+                habits_router: ai.then(router),
                 live: live.then(|| key.clone()).into_iter().collect(),
                 closed: closed.then_some(key).into_iter().collect(),
                 held: self.held.borrow().clone(),
@@ -4611,6 +4662,7 @@ mod tests {
                 nodes: vec![],
                 unreached: vec![],
                 database: self.database.clone(),
+                habits_router: None,
                 router: Some(AiRouter::new(
                     vec![backend],
                     RouterConfig {
@@ -6618,6 +6670,7 @@ mod tests {
             nodes: vec![(crate::node::test_node(), fixture.node.clone())],
             unreached: vec![],
             database: fixture.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![fixture.backend.clone()],
                 RouterConfig {
@@ -6946,6 +6999,7 @@ mod tests {
             ],
             unreached: vec![],
             database: full.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![full.backend.clone()],
                 RouterConfig {
@@ -7073,6 +7127,7 @@ mod tests {
                 ],
                 unreached: vec![],
                 database: full.database.clone(),
+                habits_router: None,
                 router: Some(AiRouter::new(
                     if pause == 1 {
                         vec![]
@@ -7234,6 +7289,7 @@ mod tests {
             ],
             unreached: vec![],
             database: full.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![full.backend.clone()],
                 RouterConfig {

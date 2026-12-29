@@ -5,7 +5,7 @@
 //! answered (D-35). Records older than [`policy::RECORD_RETENTION_MS`] and
 //! past [`policy::RECORD_CAP`] are pruned as new ones arrive.
 
-use super::ledger::{Observation, Record, RecordEntry, RecordId, RecordIndex, Signal};
+use super::ledger::{Observation, Record, RecordEntry, RecordId, RecordIndex, SessionRef, Signal};
 use super::lifecycle::LineLife;
 use super::notebook::{Applied, Line, LineId, Notebook};
 use super::policy;
@@ -119,20 +119,69 @@ pub struct HideAiSwitches {
     pub unread: BTreeSet<String>,
 }
 
-/// The Projects' Hide AI switches, read beside the worker that writes the
-/// store. A store not made yet holds none; one that cannot be read is an
-/// error, never "none off". It is opened for writing though it only reads: a
+/// Opens the store beside the worker that writes it, only to read; `None`
+/// for a store not made yet. It is opened for writing all the same: a
 /// read-only connection cannot open a WAL store that no writer holds open.
-pub fn hide_ai_switches(path: &Path) -> Result<HideAiSwitches, String> {
-    let mut switches = HideAiSwitches::default();
+fn beside(path: &Path) -> Result<Option<Connection>, String> {
     if !path.exists() {
-        return Ok(switches);
+        return Ok(None);
     }
     let connection =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
     connection
         .busy_timeout(Duration::from_secs(2))
         .map_err(failed)?;
+    Ok(Some(connection))
+}
+
+/// A point where an agent lost time, as the end of its turn named it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImprovementNote {
+    pub session: SessionRef,
+    pub at_unix_ms: u64,
+    pub text: String,
+}
+
+/// The Project's improvement points since `since_unix_ms`, which Memory looks
+/// for habits in.
+pub fn improvement_notes(
+    path: &Path,
+    project: &str,
+    since_unix_ms: u64,
+) -> Result<Vec<ImprovementNote>, String> {
+    let Some(connection) = beside(path)? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = connection
+        .prepare("SELECT fact FROM records WHERE project=?1 AND at>=?2 ORDER BY id")
+        .map_err(failed)?;
+    let facts = statement
+        .query_map(params![project, since_unix_ms as i64], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(failed)?;
+    let mut notes = Vec::new();
+    for fact in facts {
+        let fact: Observation = decode(&fact.map_err(failed)?)?;
+        if let (Signal::Improvement, Some(session)) = (fact.signal, fact.session) {
+            notes.push(ImprovementNote {
+                session,
+                at_unix_ms: fact.at_unix_ms,
+                text: fact.tag,
+            });
+        }
+    }
+    Ok(notes)
+}
+
+/// The Projects' Hide AI switches, read beside the worker that writes the
+/// store. A store not made yet holds none; one that cannot be read is an
+/// error, never "none off".
+pub fn hide_ai_switches(path: &Path) -> Result<HideAiSwitches, String> {
+    let mut switches = HideAiSwitches::default();
+    let Some(connection) = beside(path)? else {
+        return Ok(switches);
+    };
     let mut statement = connection
         .prepare("SELECT id,state FROM projects")
         .map_err(failed)?;
@@ -686,7 +735,7 @@ impl SuggestionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suggestions::ledger::{ImprovementKind, PrRef, SessionRef, Signal, SignalGroup};
+    use crate::suggestions::ledger::{ImprovementKind, PrRef, SignalGroup};
     use crate::suggestions::notebook::{NotebookEdit, Stage};
     use crate::suggestions::policy::DAY_MS;
 
