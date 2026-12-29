@@ -1852,7 +1852,9 @@ mod tests {
                     }
                     // The agent works in a linked worktree.
                     Call::Repository { .. } => Ok(crate::node_access::LinkAnswer::Parsed(json!({
-                        "git_dir": "/work/.git/worktrees/agent", "common_dir": "/work/.git"
+                        "root": "/work/agent",
+                        "git_dir": "/work/.git/worktrees/agent",
+                        "common_dir": "/work/.git"
                     }))),
                     Call::AgentTrust { path, trusted, .. } => {
                         assert!(trusted);
