@@ -394,6 +394,7 @@ pub struct Launch {
     pub efforts: &'static [&'static str],
     pub full_access: FullAccess,
     pub prompt: &'static [&'static str],
+    pub prompt_file: Option<&'static str>,
     pub resume: &'static [&'static str; 2],
     pub fork: &'static [&'static str],
     /// The commands typed into the fork's pane, for an agent that forks by no
@@ -457,6 +458,14 @@ impl Launch {
     /// The native selector a resume's words start with.
     pub const fn resume_flag(&self) -> &'static str {
         self.resume[0]
+    }
+
+    /// The word of `args` that gives the start its prompt in the form Hide
+    /// writes, one word with its option.
+    pub fn prompt_word(&self, args: &[String]) -> Option<usize> {
+        let option = self.prompt[0];
+        args.iter()
+            .position(|arg| option.ends_with('=') && arg.starts_with(option))
     }
 
     /// The words that open `session` again.

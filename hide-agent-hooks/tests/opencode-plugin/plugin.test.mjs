@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HOME, KIT, OpenCode, PROJECT, answers, calls, letters, policy, shows, sleep, until } from "./host.mjs";
 
@@ -336,24 +336,33 @@ test("a conversation's command runs as the pane that shows it, and never as the 
 const MODEL = "HIDE_OPENCODE_MODEL";
 const EFFORT = "HIDE_OPENCODE_EFFORT";
 const FORK = "HIDE_OPENCODE_FORK";
+const PROMPT_FILE = "HIDE_OPENCODE_PROMPT_FILE";
+
+/** The variable of a start whose first prompt is `text`, in a file as Hide keeps it. */
+function prompted(text) {
+  const file = path.join(KIT, "first-prompt");
+  writeFileSync(file, `--prompt=${text}`);
+  return { [PROMPT_FILE]: file };
+}
 
 test("a start with a model opens a conversation that has it before OpenCode sends anything", async (t) => {
   const { host } = await two(t);
   letters({ "w1:p3": ["3"], "w1:p4": ["4"] });
   host.defaultModel = undefined;
   const starts = [
-    [{ [MODEL]: "router/vendor/m-1", [EFFORT]: "high" }, "/new -x 한글\n둘째 줄", { providerID: "router", id: "vendor/m-1", variant: "high" }],
+    [{ [MODEL]: "router/vendor/m-1", [EFFORT]: "high" }, `/new -x "한글"\n'둘째' 줄 $HOME\n`.repeat(500), { providerID: "router", id: "vendor/m-1", variant: "high" }],
     [{ [MODEL]: "acme/m-2" }, "", { providerID: "acme", id: "m-2" }],
     [{ [EFFORT]: "low" }, "fix it", { providerID: "acme", id: "usual", variant: "low" }],
   ];
   for (const [index, [env, text, model]] of starts.entries()) {
     const pane = `w1:p${index + 3}`;
-    const view = await host.terminal(pane, undefined, env, text ? [`--prompt=${text}`] : []);
+    const view = await host.terminal(pane, undefined, { ...env, ...(text ? prompted(text) : {}) });
     // A server that has just started learns its default model a moment later.
     if (!env[MODEL]) setTimeout(() => (host.defaultModel = { providerID: "acme", id: "usual" }), 200);
     await view.opened;
     assert.deepEqual(host.sessions.get(view.sessionID).model, model, "the pane shows it from the start");
-    assert.ok(!view.left.some((name) => name === MODEL || name === EFFORT), "and no program after this one sees it");
+    assert.ok(!view.left.some((name) => name.startsWith("HIDE_OPENCODE_")), "and no program after this one sees it");
+    assert.ok(!existsSync(path.join(KIT, "first-prompt")), "its file goes once it is read");
     if (text) {
       const sent = await until("the prompt", () => host.asked.find((each) => each.sessionID === view.sessionID));
       assert.deepEqual([sent.text, sent.model], [text, model]);
@@ -370,13 +379,15 @@ test("a start whose conversation cannot be made ends in words and sends nothing"
   const words = [];
   t.mock.method(process.stderr, "write", (text) => words.push(text));
   t.mock.method(process, "exit", (code) => words.push(code));
-  const bare = await host.terminal("w1:p3", undefined, { [MODEL]: "gpt-9" }, ["--prompt=fix it"]);
+  const bare = await host.terminal("w1:p3", undefined, { [MODEL]: "gpt-9", ...prompted("fix it") });
   await bare.opened;
   host.refuses = "the server is ending";
-  const refused = await host.terminal("w1:p4", undefined, { [MODEL]: "acme/m-1", [EFFORT]: "high" }, ["--prompt=fix it"]);
+  const refused = await host.terminal("w1:p4", undefined, { [MODEL]: "acme/m-1", [EFFORT]: "high", ...prompted("fix it") });
   await refused.opened;
+  await (await host.terminal("w1:p6", undefined, { [MODEL]: "acme/m-1", [PROMPT_FILE]: path.join(KIT, "gone") })).opened;
   await (await host.terminal("w1:p5", undefined, { [FORK]: "ses_a" })).opened;
   t.mock.restoreAll();
+  assert.match(words.splice(4, 2)[0], /^hide: OpenCode could not start with the model acme\/m-1: ENOENT.* Nothing was sent\.\n$/);
   assert.deepEqual(words, [
     "hide: OpenCode could not start with the model gpt-9: OpenCode names a model with its provider first, as provider/model. Nothing was sent.\n",
     1,

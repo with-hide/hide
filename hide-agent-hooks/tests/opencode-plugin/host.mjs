@@ -188,10 +188,10 @@ export class OpenCode {
 
   /**
    * A terminal in pane `id`, or outside every pane, showing the conversation `sessionID` or its start screen, started
-   * with the variables `env` and the words `argv`. As OpenCode does, it shows and sends nothing before the plugin is set
+   * with the variables `env`. As OpenCode does, it shows and sends nothing before the plugin is set
    * up; `opened` is that, so a test can look at what stands by then.
    */
-  async terminal(id, sessionID, env = {}, argv = []) {
+  async terminal(id, sessionID, env = {}) {
     const view = { sessionID, mode: "base", pending: [], focused: { plainText: "" }, toasts: [] };
     const names = { ...(id ? { HIDE_PANE_ID: id, HIDE_STATE_DIR: STATE } : {}), ...env };
     Object.assign(process.env, names);
@@ -262,15 +262,11 @@ export class OpenCode {
     view.api = api;
     const { default: tui } = await import(`${pathToFileURL(path.join(this.folder, "tui.js")).href}?${id}${this.terminals.length}`);
     this.terminals.push(view);
-    process.argv.push(...argv);
     // The file is loaded and the first of its setup runs before anything else does.
     const setup = tui.setup(api);
     view.left = Object.keys(names).filter((name) => name in process.env);
     for (const name of Object.keys(names)) delete process.env[name];
-    view.opened = Promise.resolve(setup).then((cleanup) => {
-      view.cleanup = cleanup;
-      process.argv.splice(process.argv.length - argv.length, argv.length);
-    });
+    view.opened = Promise.resolve(setup).then((cleanup) => (view.cleanup = cleanup));
     if (!setup?.then) await view.opened;
     return view;
   }

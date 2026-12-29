@@ -122,6 +122,7 @@ fn a_profiles_line_names_its_attempt_and_the_agents_words_and_nothing_of_its_pro
             name: "work".to_owned(),
             version: 3,
             variables: Vec::new(),
+            prompt_file: None,
         }
     );
     assert_eq!(
@@ -364,15 +365,25 @@ fn a_choice_with_no_option_reaches_the_agents_own_process_and_no_line() {
     // It still runs with the built-in default, whose record names no profile.
     assert_eq!((launch.record(), launch.profile_facts()), (None, None));
 
-    let line = launch.line(argv(&["opencode", "--prompt=x"])).unwrap();
+    // The script that makes the conversation sends its first prompt too, one
+    // among the start's own words as well, so none stays on the line.
+    let mut args = argv(&["--auto", "--prompt=x"]);
+    assert_eq!(launch.take_prompt(&mut args).as_deref(), Some("--prompt=x"));
+    assert_eq!(args, ["--auto"]);
+    let line = launch.line(argv(&["opencode", "--auto"])).unwrap();
     let typed = line.words.join(" ");
-    assert!(typed.ends_with(" -- opencode --prompt=x"), "{typed}");
+    assert!(typed.ends_with(" -- opencode --auto"), "{typed}");
     assert!(
         !typed.contains("router") && !typed.contains("HIDE_"),
         "{typed}"
     );
     let attempt = line.attempt.unwrap();
     assert_eq!(attempt.variables, handed);
+    assert_eq!(attempt.prompt_file, Some("HIDE_OPENCODE_PROMPT_FILE"));
+    // With nothing chosen OpenCode sends its own.
+    let plain = resolve(None, &Request::default_of("opencode")).unwrap();
+    let mut args = argv(&["--prompt=x"]);
+    assert_eq!((plain.take_prompt(&mut args), args.len()), (None, 1));
     assert_eq!(
         exec_start(Some(&node), &attempt),
         hide_agent_hooks::hook_request::ExecProfile::Ready(
@@ -507,6 +518,7 @@ fn asked(version: u64) -> ExecAttempt {
         name: "work".to_owned(),
         version,
         variables: Vec::new(),
+        prompt_file: None,
     }
 }
 

@@ -305,6 +305,7 @@ mod tests {
             name: "work".to_owned(),
             version: 3,
             variables: Vec::new(),
+            prompt_file: None,
         }
     }
 

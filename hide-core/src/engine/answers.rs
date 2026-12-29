@@ -245,6 +245,19 @@ pub(crate) struct AgentLaunch {
     pub(crate) prompt: Option<String>,
 }
 
+impl AgentLaunch {
+    /// Its arguments and its first input: one its arguments give is out of
+    /// them where the agent's script sends it (`Launch::take_prompt`).
+    pub(in crate::engine) fn first_input(&self) -> (Vec<String>, Option<String>) {
+        let mut args = self.args.clone();
+        let prompt = self
+            .prompt
+            .clone()
+            .or_else(|| self.launch.take_prompt(&mut args));
+        (args, prompt)
+    }
+}
+
 /// A program a start names by its file, and the words before its own
 /// arguments: npm's Windows launcher read as the program it runs
 /// (`hide_platform::programs::Start`). `name` is the program name the node

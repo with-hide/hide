@@ -58,8 +58,10 @@ The definition file says so in place of an option: `[launch] model = ["HIDE_OPEN
 The start line then goes through `hide agent exec`, as a profile's does, which hands the two variables to OpenCode's process alone: no shell, no history and no later `opencode` in the pane has them ([ARCHITECTURE.md, Starting an agent with a profile](../ARCHITECTURE.md#starting-an-agent-with-a-profile)).
 The terminal half takes them out of its environment as it loads, and the server half out of the server's and out of every command's, since OpenCode keeps the variables a terminal started with for its conversations.
 
-- **OpenCode shows nothing and sends nothing before each plugin is set up** ("Loading plugins…", 2.1.0 and 2.6.7), so in that time the terminal half makes the conversation with the model and the effort, goes to it, and sends the start line's prompt itself.
+- **OpenCode shows nothing and sends nothing before each plugin is set up** ("Loading plugins…", 2.1.0 and 2.6.7), so in that time the terminal half makes the conversation with the model and the effort, goes to it, and sends the start's first prompt itself.
   No prompt can reach another model first, however slow the machine.
+- That prompt is not on the command line, where OpenCode would send it a second time, to its default model: it keeps one from there until its start screen first shows, which in such a pane is the person's first `/new` (2.6.7, 2026-12-29).
+  `[launch] prompt_file` names the variable that hands the terminal half the private file the first prompt is in, and the file goes as it is read.
 - With no first prompt the pane opens on an empty conversation that already names the model under its prompt; closed unused, it stays in OpenCode's list.
 - An effort alone goes with OpenCode's default model, which a server that just started learns within a second.
 - A model or an effort OpenCode does not have is said by the pane, at once under the prompt (`nope (unavailable)`) and as the first turn's error (`Model unavailable: …`, `Variant unavailable for …`), and nothing goes to another model.

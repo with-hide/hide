@@ -27,11 +27,13 @@ const VERSION_TEXT: &str = "1";
 /// an update is being written.
 pub const OLDEST_ANSWERED: u32 = 1;
 
-/// What a start hands over by: the model and the effort chosen for it, and
-/// the conversation it forks, the words of the definition file's `[launch]`.
+/// What a start hands over by: the model and the effort chosen for it with
+/// the file of its first prompt, and the conversation it forks, the words of
+/// the definition file's `[launch]`.
 const MODEL_VARIABLE: &str = "HIDE_OPENCODE_MODEL";
 const EFFORT_VARIABLE: &str = "HIDE_OPENCODE_EFFORT";
 const FORK_VARIABLE: &str = "HIDE_OPENCODE_FORK";
+const PROMPT_FILE_VARIABLE: &str = "HIDE_OPENCODE_PROMPT_FILE";
 
 /// The marker's name, one for both files, and none a build before 1.3.0 wrote
 /// ([`RETIRED_OPENCODE`]).
@@ -53,6 +55,7 @@ const SERVER: PluginFile = PluginFile {
         ("__HIDE_MODEL_NAME__", MODEL_VARIABLE),
         ("__HIDE_EFFORT_NAME__", EFFORT_VARIABLE),
         ("__HIDE_FORK_NAME__", FORK_VARIABLE),
+        ("__HIDE_PROMPT_FILE_NAME__", PROMPT_FILE_VARIABLE),
     ],
 };
 
@@ -88,6 +91,7 @@ mod tests {
         };
         assert_eq!(names(None), [MODEL_VARIABLE, EFFORT_VARIABLE]);
         assert_eq!(names(Some("ses_1")), [FORK_VARIABLE]);
+        assert_eq!(start.prompt_file, Some(PROMPT_FILE_VARIABLE));
     }
 
     #[test]
@@ -115,8 +119,8 @@ mod tests {
             text.lines().next().unwrap_or_default().to_owned()
         });
         let pinned = [
-            "7b5c825d4b4f1e9347cc2f51ef68b79db6e1611f01dfdd862a836c1b9268fb70",
-            "116437a7bd5a87d9c80e39b1f30b3a031b812041b57de655c8a4643d7c542013",
+            "b036155ad4e3b582f6d2961e86990b186f7acdd2310f0ba12e278496a515ed2b",
+            "abbe4c034132cbb12e443ed27b7f921e46d20da5ff86be5b657ec42e0c3cc778",
         ]
         .map(|pinned| format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}"));
         assert_eq!(written, pinned);

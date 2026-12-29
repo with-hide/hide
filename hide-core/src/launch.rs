@@ -319,9 +319,25 @@ impl Launch {
                 profile: profile.clone(),
                 name: start.name.clone(),
                 version: start.version,
+                prompt_file: self.prompt_file(&variables),
                 variables,
             }),
         })
+    }
+
+    fn prompt_file(&self, variables: &[(String, String)]) -> Option<&'static str> {
+        start_of(&self.kind)
+            .and_then(|start| start.prompt_file)
+            .filter(|_| self.fork.is_none() && !variables.is_empty())
+    }
+
+    /// The first input among `args`, a start's own, taken out of them where
+    /// the agent's script sends it ([`ExecAttempt::prompt_file`]).
+    pub(crate) fn take_prompt(&self, args: &mut Vec<String>) -> Option<String> {
+        let start = start_of(&self.kind)?;
+        let variables = start.start_variables(&self.choice, self.fork.as_deref(), args);
+        self.prompt_file(&variables)?;
+        start.prompt_word(args).map(|at| args.remove(at))
     }
 
     /// A start of `kind` with the built-in default profile, as a test's
@@ -398,6 +414,10 @@ pub(crate) struct ExecAttempt {
     /// the effort, or the conversation it forks, of an agent that takes them
     /// as variables.
     pub(crate) variables: Vec<(String, String)>,
+    /// The variable that names the file of its first input, for an agent
+    /// whose own script sends it with what the start hands over
+    /// (`definition::LaunchFile::prompt_file`).
+    pub(crate) prompt_file: Option<&'static str>,
 }
 
 /// Why a start with a profile was refused before anything was typed: a

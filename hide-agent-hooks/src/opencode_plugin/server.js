@@ -44,9 +44,14 @@ const MEMORY_START = '<hide-memory-receipt event="SessionStart"';
 // What a pane's own shell gives a `hide` command to say whose it is, and with it which `hide` that is.
 const PANE_NAMES = __HIDE_PANE_NAMES__;
 const PROGRAM_NAME = "HIDE_INSTALL_CLI";
-// What a start hands over: the model and the effort chosen for it, or the conversation it opens a copy of. The
-// terminal's alone, for that one start.
-export const CHOICE = { model: "__HIDE_MODEL_NAME__", effort: "__HIDE_EFFORT_NAME__", fork: "__HIDE_FORK_NAME__" };
+// What a start hands over: the model and the effort chosen for it with the file of its first prompt, or the conversation
+// it opens a copy of. The terminal's alone, for that one start.
+export const CHOICE = {
+  model: "__HIDE_MODEL_NAME__",
+  effort: "__HIDE_EFFORT_NAME__",
+  fork: "__HIDE_FORK_NAME__",
+  file: "__HIDE_PROMPT_FILE_NAME__",
+};
 
 __HIDE_HELPER_CALL__
 

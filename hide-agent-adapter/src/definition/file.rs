@@ -177,6 +177,12 @@ pub struct LaunchFile {
     /// word after it, or the rest of the same word after an option that ends
     /// with `=`, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
+    /// The variable that names the file of a start's first prompt instead, in
+    /// a start that hands `model` or `effort` over as variables: Hide's script
+    /// that makes such a conversation sends its prompt too, and a CLI that had
+    /// it on its command line as well would send it again.
+    #[serde(default)]
+    pub prompt_file: Option<String>,
     /// The words that open a conversation as a new one; for a CLI that has
     /// none, the words of the file's resume, or no word where one of
     /// `fork_typed` takes the conversation; or one variable,
@@ -407,6 +413,17 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     options("prompt", &launch.prompt)?;
     if launch.prompt.is_empty() {
         return Err(format!("{name}: launch.prompt is empty"));
+    }
+    if let Some(variable) = &launch.prompt_file
+        && (!is_start_variable(&format!("{variable}={VALUE}"), VALUE)
+            || !launch
+                .model
+                .iter()
+                .any(|word| is_start_variable(word, VALUE)))
+    {
+        return Err(format!(
+            "{name}: launch.prompt_file is a variable, HIDE_<NAME>, beside a model that is one"
+        ));
     }
     let opens = launch.fork_typed.len() > 1;
     check_words(name, "launch.fork", &launch.fork, usize::from(!opens))?;
@@ -2461,6 +2478,13 @@ mod tests {
             builtin(&variable).unwrap().launch.unwrap().model,
             ["HIDE_X_MODEL={}"]
         );
+        // Its prompt then goes by a file one more variable names.
+        let file = |text: &str, name: &str| {
+            builtin(&text.replace("fork =", &format!("prompt_file = \"{name}\"\nfork =")))
+        };
+        file(&variable, "HIDE_X_PROMPT_FILE").unwrap();
+        assert!(file(&variable, "X_PROMPT_FILE").is_err());
+        assert!(file(LAUNCH, "HIDE_X_PROMPT_FILE").is_err());
         // A fork by typed commands: one makes it, and one before that takes
         // the conversation the words did not open.
         let typed = |fork: &str, commands: &str, reports: bool| {

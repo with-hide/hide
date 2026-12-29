@@ -36,6 +36,10 @@ full_access = [["--auto"]]
 # One word with the prompt: after `--prompt` a prompt that begins with `-` is
 # refused as an option.
 prompt = ["--prompt=", "--prompt", "-p"]
+# It keeps one from its command line until its start screen first shows, and a
+# start whose conversation Hide's plugin makes never shows it: the prompt would
+# be sent a second time by the person's first `/new` (2.6.7, 2026-12-29).
+prompt_file = "HIDE_OPENCODE_PROMPT_FILE"
 # Its own `/fork` opens a list that waits for a second choice, so Hide's
 # plugin opens the start on the copy it makes of the whole conversation.
 fork = ["HIDE_OPENCODE_FORK={session}"]

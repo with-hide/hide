@@ -2870,18 +2870,17 @@ impl<'g> Engine for OwnEngine<'g> {
         let kind = launch.launch.kind();
         let definition = agents::definition(&catalog, kind)
             .ok_or_else(|| format!("no agent definition names {kind}"))?;
-        let line = launch.launch.line(agents::start_argv(
+        let (args, prompt) = launch.first_input();
+        let mut line = launch.launch.line(agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
             launch.codex_daemon,
-            launch.args.clone(),
+            args,
         )?)?;
         // A first input is read from a file by the node's `hide`, whose
         // words are bounded by the state folder's.
-        let argv = match launch.prompt {
-            Some(_) => {
-                prompt_file::read_by_hide(line.words, line.attempt.is_some(), &prompt_file_bound())
-            }
+        let argv = match prompt {
+            Some(_) => prompt_file::read_from(&mut line, &prompt_file_bound()),
             None => line.words,
         };
         // The longest of the shells' lines, so the start is bounded as the
@@ -2904,11 +2903,12 @@ impl<'g> Engine for OwnEngine<'g> {
         let kind = launch.launch.kind();
         let definition = agents::definition(&catalog, kind)
             .ok_or_else(|| refused("unknown_agent", format!("no agent definition names {kind}")))?;
+        let (args, prompt) = launch.first_input();
         let argv = agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
             launch.codex_daemon,
-            launch.args.clone(),
+            args,
         )
         .map_err(|message| refused("agent_start_refused", message))?;
         // A start needs the shell to hold the terminal alone.
@@ -2928,25 +2928,21 @@ impl<'g> Engine for OwnEngine<'g> {
         // A profile's start runs the agent through `hide agent exec`, so its
         // variables reach the agent alone; the session the start names is
         // read from the agent's own words.
-        let line = launch
+        let mut line = launch
             .launch
             .line(argv.clone())
             .map_err(|message| refused("agent_start_refused", message))?;
         // A first input is kept in a file of the pane's machine, which the
-        // node's `hide` reads, so no shell reads the text.
-        let staged = match launch.prompt.as_deref() {
+        // node's `hide` or the agent's own script reads, so no shell reads
+        // the text.
+        let staged = match prompt.as_deref() {
             Some(prompt) => Some(self.stage_prompt(pane, &launch.name, prompt)?),
             None => None,
         };
         let typed = match &staged {
-            Some(staged) => shell_line::command(
-                &prompt_file::read_by_hide(
-                    line.words.clone(),
-                    line.attempt.is_some(),
-                    &staged.kept,
-                ),
-                shell,
-            ),
+            Some(staged) => {
+                shell_line::command(&prompt_file::read_from(&mut line, &staged.kept), shell)
+            }
             None => shell_line::command(&line.words, shell),
         };
         let Some(typed) = typed else {
@@ -5881,6 +5877,7 @@ mod tests {
             name: "gw".to_owned(),
             version: 1,
             variables: Vec::new(),
+            prompt_file: None,
         }
     }
 

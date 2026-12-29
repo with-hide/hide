@@ -11,6 +11,7 @@
 // OpenCode takes no model and no effort on its command line, so a start with one is this half's to make: OpenCode shows
 // nothing and sends nothing before each plugin is set up, and by then the conversation stands with what was chosen.
 
+import { readFileSync, rmSync } from "node:fs";
 import { Asker, BUDGETS, CHOICE, INSTALL, NAME, RPC, Reports, helperPresent, remember, withBudget } from "./server.js";
 
 // How often the terminal is looked at: a prompt typed right after a letter's line must find the pane's word told.
@@ -25,6 +26,7 @@ const CHILD_LIMIT = 64;
 // How long the start waits for OpenCode's server to make its conversation, and how often it looks for the default model.
 const OPEN_BUDGET_MS = 20000;
 const DEFAULT_EVERY_MS = 50;
+// The prompt's file holds it as the start's own word would have.
 const PROMPT_OPTION = "--prompt=";
 
 /**
@@ -158,10 +160,22 @@ function setup(api) {
   return open(api, start, watch).then(() => watch?.close);
 }
 
-/** Opens the conversation this start asked for, and gives it the start line's prompt in the person's words. */
+/** The words of the start's first prompt, whose file goes once it is read; nothing without one. */
+function takePrompt({ file }) {
+  if (!file) return "";
+  const word = readFileSync(file, "utf8");
+  rmSync(file, { force: true });
+  return word.slice(word.startsWith(PROMPT_OPTION) ? PROMPT_OPTION.length : 0);
+}
+
+/**
+ * Opens the conversation this start asked for, and gives it the first prompt in the person's words. That one is not on
+ * the command line, from where OpenCode sends it when its start screen first shows, which here is the first `/new`.
+ */
 async function open(api, start, watch) {
-  let made;
+  let made, text;
   try {
+    text = takePrompt(start);
     made = await makeConversation(api, start);
   } catch (error) {
     return refuse(api, start, error);
@@ -169,7 +183,6 @@ async function open(api, start, watch) {
   api.ui.router.navigate({ type: "session", sessionID: made.id });
   // The server half hears whose the conversation is before its first prompt.
   await watch?.show(made.id);
-  const text = process.argv.find((word) => word.startsWith(PROMPT_OPTION))?.slice(PROMPT_OPTION.length);
   if (!text) return;
   // Not waited for: OpenCode draws the conversation once this is done, and the prompt waits for Hide.
   Promise.resolve(api.client.session.prompt({ sessionID: made.id, text })).catch((error) => {
