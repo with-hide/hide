@@ -10240,6 +10240,14 @@ pub struct BackgroundAiSnapshot {
     /// background request moves to the next agent of the order. `None` is
     /// No limit (PRD hide-ai-usage-limit D-01).
     pub usage_limit: Option<u8>,
+    /// Memory for every project (Settings › Hide AI › Memory).
+    pub memory: bool,
+    /// The operator has yet to be told that Memory is on for every project;
+    /// until they answer, none is turned on by itself.
+    pub memory_notice: bool,
+    /// The operator picked `model`; not picked, Hide picks by the work and
+    /// `model` is what the rest of Hide AI is asked for.
+    pub model_picked: bool,
 }
 
 impl BackgroundAiSnapshot {
@@ -10255,6 +10263,7 @@ impl BackgroundAiSnapshot {
                 .collect(),
             agent_summary: true,
             usage_limit: Some(hide_ai::DEFAULT_LIMIT_PERCENT),
+            memory: true,
             ..Self::default()
         }
     }

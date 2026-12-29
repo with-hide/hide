@@ -919,7 +919,12 @@ impl Runtime {
                 let runs_on = item(wanted)?;
                 next.place(&runs_on, None);
                 next.set_runs_on(runs_on.clone());
-                next.set_model(&runs_on, wanted.model.clone());
+                // The other machine's default is no pick of the operator's.
+                if wanted.model == runs_on.provider.default_model() {
+                    next.clear_model(&runs_on);
+                } else {
+                    next.set_model(&runs_on, wanted.model.clone());
+                }
             }
             None => next.chosen = false,
         }

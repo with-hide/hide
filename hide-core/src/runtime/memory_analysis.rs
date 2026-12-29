@@ -84,6 +84,9 @@ type FailedReads = HashMap<(&'static str, MemorySession), (u64, Option<u64>)>;
 
 /// Memory's background state on the runtime, owned by this module.
 #[derive(Default)]
+/// A registered project's folder on its machine.
+type ProjectFolder = (crate::node::NodeId, String);
+
 pub(super) struct MemoryWork {
     pass_in_flight: bool,
     pub(super) next_pass_unix_ms: u64,
@@ -95,6 +98,9 @@ pub(super) struct MemoryWork {
     /// change moved the provider it asks.
     pass_cancel: Option<CancelToken>,
     pass_settings: Option<hide_ai::AiSettings>,
+    /// The registered folders a pass already settled by default, so each is
+    /// resolved once while this core runs; one no longer registered leaves.
+    settled_folders: BTreeSet<ProjectFolder>,
     /// The version of each profile item those settings ask, as its machine
     /// listed it when the pass started (`crate::ai::ItemProfiles::versions`).
     pass_profiles: Vec<Option<u64>>,
@@ -210,6 +216,14 @@ struct PassOutcome {
     /// The agents each walked Project's session read was cut for.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
     unread_words: super::memory_verify::UnreadSessions,
+    /// The folders whose Project's Memory was settled by default this pass.
+    settled_folders: Vec<ProjectFolder>,
+}
+
+/// Whether the operator was told of Memory at the disclosure this build
+/// sends under.
+fn memory_told(settings: &hide_ai::AiSettings) -> bool {
+    i64::from(settings.memory_told) >= hide_memory::MEMORY_DISCLOSURE_VERSION
 }
 
 impl PassOutcome {
@@ -530,8 +544,14 @@ impl Runtime {
         // With every agent of the order past the usage limit nothing is asked
         // either, and the Memory tab says Hide AI is paused (D-06).
         let settings = (self.ai_active() && !self.usage_paused())
-            .then(|| self.ai_settings.clone())
+            .then(|| {
+                self.ai_settings
+                    .as_ref()
+                    .map(hide_ai::AiSettings::for_memory)
+            })
             .flatten();
+        let unchosen = self.memory_unchosen_folders();
+        let on = self.memory_on();
         let held = self
             .memory_work
             .projects
@@ -568,6 +588,8 @@ impl Runtime {
         // A pane closed or a wake while the pass runs sets this back to now.
         work.next_pass_unix_ms = now_unix_ms.saturating_add(MEMORY_PASS_INTERVAL_MS);
         let input = PassInput {
+            on,
+            unchosen,
             nodes,
             unreached,
             database,
@@ -634,6 +656,7 @@ impl Runtime {
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
+        work.settled_folders.extend(outcome.settled_folders);
         if outcome.wants_usage {
             work.usage_wanted_until_unix_ms = now_ms().saturating_add(USAGE_WANTED_MS);
         }
@@ -657,6 +680,50 @@ impl Runtime {
         changed
     }
 
+    /// Whether Memory is on for every project (Settings › Hide AI ›
+    /// Memory); a project's own switch is the store's.
+    pub(crate) fn memory_on(&self) -> bool {
+        self.ai_settings
+            .as_ref()
+            .is_none_or(|settings| settings.memory)
+    }
+
+    /// Whether the operator still has to be told that Memory is on for every
+    /// project, before which none is turned on by itself.
+    pub(super) fn memory_notice_due(&self) -> bool {
+        self.ai_active()
+            && self
+                .ai_settings
+                .as_ref()
+                .is_some_and(|settings| settings.memory && !memory_told(settings))
+    }
+
+    /// The registered folders whose Project Memory may still be turned on by
+    /// default: none before the operator was told, or while it is off.
+    fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
+        let registered = self
+            .catalog_workspaces()
+            .filter_map(|workspace| {
+                let node = crate::node::NodeId::parse(&workspace.device_id).ok()?;
+                Some((node, workspace.path.clone()))
+            })
+            .collect::<BTreeSet<_>>();
+        self.memory_work
+            .settled_folders
+            .retain(|folder| registered.contains(folder));
+        let told = self
+            .ai_settings
+            .as_ref()
+            .is_some_and(|settings| settings.memory && memory_told(settings));
+        if !told {
+            return Vec::new();
+        }
+        registered
+            .into_iter()
+            .filter(|folder| !self.memory_work.settled_folders.contains(folder))
+            .collect()
+    }
+
     /// Whether the usage reader reads with no window attached: a pass had
     /// analysis to ask for, which the usage limit judges by a weekly figure.
     pub(crate) fn memory_reads_usage(&self) -> bool {
@@ -669,7 +736,10 @@ impl Runtime {
     pub(super) fn pretend_memory_pass(&mut self) -> CancelToken {
         let cancel = CancelToken::new();
         self.memory_work.pass_cancel = Some(cancel.clone());
-        self.memory_work.pass_settings = self.ai_settings.clone();
+        self.memory_work.pass_settings = self
+            .ai_settings
+            .as_ref()
+            .map(hide_ai::AiSettings::for_memory);
         self.memory_work.pass_profiles = self
             .ai_settings
             .as_ref()
@@ -718,7 +788,9 @@ impl Runtime {
             .memory_work
             .pass_settings
             .as_ref()
-            .is_some_and(|started| !active || !started.routes_like(settings));
+            .is_some_and(|started| {
+                !active || !settings.memory || !started.routes_like(&settings.for_memory())
+            });
         if moved {
             self.cancel_memory_pass();
         }
@@ -991,6 +1063,12 @@ pub(crate) fn report_memory_change(
 
 /// What one pass needs, taken under the lock when it starts.
 struct PassInput {
+    /// Memory is on for every project (Settings › Hide AI › Memory). Off,
+    /// the pass reads and asks nothing and lets go of the closed sessions.
+    on: bool,
+    /// Registered folders no pass settled yet: a Project of theirs nobody
+    /// chose for is turned on.
+    unchosen: Vec<ProjectFolder>,
     /// The machines whose Projects have Memory, each with the link that
     /// reads its files: this machine's and each linked device's.
     nodes: Vec<super::hosts::LinkedNode>,
@@ -1060,7 +1138,7 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         ..PassOutcome::default()
     };
     // No store yet: Memory was never turned on on this machine.
-    if !MemoryStore::exists(&input.database) {
+    if !input.on || (input.unchosen.is_empty() && !MemoryStore::exists(&input.database)) {
         outcome.settled = input.closed.clone();
         return outcome;
     }
@@ -1075,6 +1153,7 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             return outcome;
         }
     };
+    turn_on_by_default(input, &store, &mut outcome);
     let mut projects = Vec::new();
     for (node, link) in &input.nodes {
         match store.enabled_projects(node.as_str()) {
@@ -1208,6 +1287,43 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         }));
     }
     outcome
+}
+
+/// Turns Memory on for the Projects nobody chose for (operator decision
+/// 2026-12-29): each registered folder is resolved to its Project once, on
+/// its own machine, and a Project the store already knows keeps its switch.
+/// A folder that cannot be resolved now is tried again by the next pass.
+fn turn_on_by_default(input: &PassInput, store: &MemoryStore, outcome: &mut PassOutcome) {
+    for folder in &input.unchosen {
+        if input.cancel.is_cancelled() {
+            return;
+        }
+        let (node, path) = folder;
+        let Some((_, link)) = input.nodes.iter().find(|(linked, _)| linked == node) else {
+            continue;
+        };
+        let turned = project_identity(link.as_ref(), node, path).and_then(|identity| {
+            store
+                .turn_on_by_default(&identity.id, &identity.root, node.as_str())
+                .map(|made| (identity.id, made))
+                .map_err(|error| error.to_string())
+        });
+        match turned {
+            Ok((project_id, made)) => {
+                if made {
+                    crate::diagnostic!(json!({
+                        "component": "memory", "kind": "project.on_by_default",
+                        "project_id": project_id, "device": node.as_str(),
+                    }));
+                }
+                outcome.settled_folders.push(folder.clone());
+            }
+            Err(message) => crate::diagnostic!(json!({
+                "component": "memory", "kind": "project.on_by_default_failed",
+                "device": node.as_str(), "message": message,
+            })),
+        }
+    }
 }
 
 /// The log kinds of a session whose receipts, or whose analysis, failed.
@@ -1603,6 +1719,9 @@ fn walk_project(
         );
         return Ok(());
     }
+    let began = store
+        .project_began(project_id)
+        .map_err(|error| error.to_string())?;
     // Whether this walk leaves nothing for the next to do, and when its first
     // session would come due by the clock.
     let mut settled_walk = key.is_some();
@@ -1664,7 +1783,10 @@ fn walk_project(
                 }
             }
         }
-        let pending = analysis_pending(store, project_id, &session, &stat)?;
+        // A conversation that ended before the Project's Memory began is not
+        // sent: turning Memory on reads what is said from then on.
+        let last = stat.modified_unix_ms.unwrap_or(session.updated_at_unix_ms);
+        let pending = last >= began && analysis_pending(store, project_id, &session, &stat)?;
         if closed && !pending {
             outcome.settled.insert(key.clone());
         }
@@ -3808,6 +3930,10 @@ mod tests {
         /// The Projects whose analysis waits for the operator's Retry.
         held: std::cell::RefCell<HashSet<String>>,
         check_states: std::cell::RefCell<Vec<(MemoryAnalysisState, Option<u64>)>>,
+        /// Memory is off for every project.
+        off: std::cell::Cell<bool>,
+        /// Registered folders no pass settled yet.
+        unchosen: std::cell::RefCell<Vec<ProjectFolder>>,
     }
 
     const SESSION: &str = "claude-memory-pass";
@@ -3817,6 +3943,15 @@ mod tests {
         jiff::Timestamp::from_millisecond(at as i64)
             .unwrap()
             .to_string()
+    }
+
+    /// The fixtures' sessions are written days old, so their Projects began
+    /// before them, as a Project's Memory that has been on does.
+    fn began_long_ago(database: &Path) {
+        rusqlite::Connection::open(database)
+            .unwrap()
+            .execute("UPDATE projects SET created_at_ms=0", [])
+            .unwrap();
     }
 
     impl Fixture {
@@ -3854,6 +3989,7 @@ mod tests {
                 .ensure_project(&identity.id, &identity.root, crate::node::TEST_NODE)
                 .unwrap();
             store.set_enabled(&identity.id, true, true).unwrap();
+            began_long_ago(&database);
             store
                 .apply_candidates(
                     &AnalysisBatch {
@@ -3935,6 +4071,8 @@ mod tests {
                 walks: Default::default(),
                 held: Default::default(),
                 check_states: Default::default(),
+                off: Default::default(),
+                unchosen: Default::default(),
             };
             fixture.write(&fixture.lines);
             fixture
@@ -4026,6 +4164,8 @@ mod tests {
         ) -> (Vec<&'static str>, PassOutcome) {
             let backend: Arc<dyn AiBackend> = self.backend.clone();
             let input = PassInput {
+                on: !self.off.get(),
+                unchosen: self.unchosen.borrow().clone(),
                 nodes,
                 unreached,
                 database: self.database.clone(),
@@ -4086,6 +4226,18 @@ mod tests {
             (reports, outcome)
         }
 
+        /// The session's file was last written `days` ago.
+        fn age_session(&self, days: u64) {
+            std::fs::File::options()
+                .write(true)
+                .open(&self.locator)
+                .unwrap()
+                .set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_millis(days * DAY_MS),
+                )
+                .unwrap();
+        }
+
         fn store(&self) -> MemoryStore {
             MemoryStore::open(&self.database).unwrap()
         }
@@ -4095,6 +4247,8 @@ mod tests {
         fn maintain(&self, calls: &mut usize) -> (ProjectTally, PassOutcome) {
             let backend: Arc<dyn AiBackend> = self.backend.clone();
             let input = PassInput {
+                on: true,
+                unchosen: Vec::new(),
                 nodes: vec![],
                 unreached: vec![],
                 database: self.database.clone(),
@@ -5087,6 +5241,54 @@ mod tests {
         assert!(!detail.events[3].text.contains("hide-memory-receipt"));
     }
 
+    /// Operator decision 2026-12-29: a registered project nobody chose for is
+    /// turned on, one turned off by hand stays off, and turning on by itself
+    /// never sends a conversation that ended before it.
+    #[test]
+    fn a_project_nobody_chose_for_turns_on_and_reads_only_what_is_said_from_then_on() {
+        let fixture = Fixture::new();
+        let folder = (
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        );
+        let on = || fixture.store().project_enabled(&fixture.project_id);
+        fixture
+            .store()
+            .set_enabled(&fixture.project_id, false, false)
+            .unwrap();
+
+        fixture.unchosen.borrow_mut().push(folder.clone());
+        let (reports, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert_eq!(outcome.settled_folders, [folder.clone()]);
+        assert!(!on().unwrap(), "turned off by hand, it stays off");
+        assert!(reports.is_empty());
+
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.age_session(1);
+        let (reports, _) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert!(on().unwrap(), "nobody chose for it");
+        assert!(reports.is_empty(), "its past is not read");
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+
+        fixture.write(&fixture.lines);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    #[test]
+    fn memory_off_for_every_project_asks_nothing_and_lets_go_of_the_closed_session() {
+        let fixture = Fixture::new();
+        fixture.off.set(true);
+        let key = ("claude", SESSION.to_owned());
+        let (reports, outcome) = fixture.pass_for(key.clone(), false, true);
+        assert!(reports.is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+        assert!(outcome.settled.contains(&key));
+    }
+
     #[test]
     fn a_session_quiet_for_thirty_minutes_is_analyzed_and_one_quiet_a_moment_less_waits() {
         // B1, D-07.
@@ -5856,6 +6058,8 @@ mod tests {
             json!({"results":[{"candidate":0,"verdict":"same","quote":"","document_sentence":"","replacement":""}]}),
         ]);
         let input = PassInput {
+            on: true,
+            unchosen: Vec::new(),
             nodes: vec![(crate::node::test_node(), fixture.node.clone())],
             unreached: vec![],
             database: fixture.database.clone(),
@@ -6174,6 +6378,8 @@ mod tests {
         store.set_enabled(&peer.project_id, true, true).unwrap();
         let peer_node = NodeId::parse("node-peer").unwrap();
         let input = PassInput {
+            on: true,
+            unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),
                 (peer_node.clone(), peer.node.clone()),
@@ -6294,6 +6500,8 @@ mod tests {
                 )]),
             );
             let input = PassInput {
+                on: true,
+                unchosen: Vec::new(),
                 nodes: vec![
                     (crate::node::test_node(), full.node.clone()),
                     (peer_node.clone(), peer.node.clone()),
@@ -6448,6 +6656,8 @@ mod tests {
         store.set_enabled(&peer.project_id, true, true).unwrap();
         let peer_node = NodeId::parse("node-peer").unwrap();
         let input = PassInput {
+            on: true,
+            unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),
                 (peer_node.clone(), peer.node.clone()),

@@ -350,6 +350,9 @@ fn background_ai_snapshot() -> BackgroundAiSnapshot {
         refusal: Some(background_ai_refusal_snapshot()),
         unavailable_reason: Some(text("unavailable_reason")),
         usage_limit: Some(1),
+        memory: true,
+        memory_notice: true,
+        model_picked: true,
     }
 }
 

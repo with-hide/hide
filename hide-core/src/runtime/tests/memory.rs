@@ -855,3 +855,40 @@ fn a_recheck_from_the_memory_tab_is_refused_while_hide_ai_is_off() {
     );
     assert_eq!(guard.project_memory.action, None);
 }
+
+/// Operator decision 2026-12-29: Memory is on for every project once the
+/// operator was told of it, and the switch in Settings stops every read.
+#[test]
+fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
+    let (mut runtime, _) = opened_project();
+    runtime.ai_settings = Some(hide_ai::AiSettings {
+        chosen: true,
+        ..hide_ai::AiSettings::default()
+    });
+    runtime.refresh_background_ai();
+    let shown = |runtime: &Runtime| {
+        let ai = &runtime.snapshot.status.background_ai;
+        (ai.memory, ai.memory_notice)
+    };
+    assert_eq!(shown(&runtime), (true, true));
+    let answer = |runtime: &mut Runtime, on: bool| {
+        super::device_catalog::dispatch(runtime, "ai_settings", serde_json::json!({"memory": on}));
+    };
+
+    answer(&mut runtime, true);
+    assert_eq!(shown(&runtime), (true, false));
+    assert!(runtime.memory_on());
+
+    answer(&mut runtime, false);
+    assert_eq!(shown(&runtime), (false, false));
+    let context = crate::workspace_control::Context {
+        device_id: runtime.node.as_str().to_owned(),
+        workspace_id: "w".into(),
+        checkout_id: "c".into(),
+        checkout_path: "/checkouts/fixture".into(),
+    };
+    assert_eq!(
+        runtime.memory_scope(&context, "pane").err(),
+        Some("memory_off")
+    );
+}

@@ -265,7 +265,15 @@ impl Runtime {
             ai_usage: self.ai_usage(),
             database: self.memory_database_path(),
             caller: caller_kind,
-            settings: self.ai_active().then(|| self.ai_settings.clone()).flatten(),
+            on: self.memory_on(),
+            settings: self
+                .ai_active()
+                .then(|| {
+                    self.ai_settings
+                        .as_ref()
+                        .map(hide_ai::AiSettings::for_memory)
+                })
+                .flatten(),
             language: self.output_language(),
             caller_agents,
             branches,
@@ -938,6 +946,20 @@ impl Runtime {
         project.action_failure = failure;
     }
 
+    /// Being told of Memory for every project brings the agent hooks that
+    /// carry it up to date, as turning one Project on does; hooks not read
+    /// yet are the kit's own to keep.
+    pub(super) fn bring_memory_hooks_up_to_date(&mut self) {
+        if self.hook_diagnosis.is_none() || self.hooks_support_memory() {
+            return;
+        }
+        let parts = self.local_hook_parts_to_repair();
+        if !parts.is_empty() {
+            let node = self.node.clone();
+            self.queue_kit_reinstall(node.as_str(), parts);
+        }
+    }
+
     pub(super) fn hooks_support_memory(&self) -> bool {
         self.hook_diagnosis.as_ref().is_some_and(|diagnosis| {
             diagnosis.runtimes.iter().any(|row| {
@@ -1396,8 +1418,16 @@ fn switch_project(
             Ok(None)
         }
         MemoryAction::Delete => {
+            let on = store.project_enabled(id).unwrap_or(false);
             let deletion = store
                 .delete_project_data(id)
+                .map_err(|error| error.to_string())?;
+            // The deletion takes the cards, not the switch: a Project that
+            // was on begins again from now, never from the conversations it
+            // just let go, and one that was off is not turned on by default.
+            store
+                .ensure_project(id, root, node.as_str())
+                .and_then(|()| store.set_enabled(id, on, on))
                 .map_err(|error| error.to_string())?;
             Ok(deletion.cleanup_warning.map(|warning| {
                 (

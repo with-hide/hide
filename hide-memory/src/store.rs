@@ -46,7 +46,7 @@ const SCHEMA_VERSION: i64 = 27;
 /// Version 2 names where analysis can go: the agent Hide AI runs on and any
 /// agent the operator added under its fallback list (PRD settings-cleanup
 /// D-26), which now includes vendors other than the two it was limited to.
-const MEMORY_DISCLOSURE_VERSION: i64 = 3;
+pub const MEMORY_DISCLOSURE_VERSION: i64 = 3;
 /// One UTC day, the window the machine-wide analysis call count is kept in.
 pub(crate) const DAY_MS: u64 = 86_400_000;
 
@@ -1668,6 +1668,45 @@ impl MemoryStore {
         transaction.commit()?;
         certify_projection(&self.connection)?;
         Ok(())
+    }
+
+    /// Turns Memory on for a Project nobody chose for yet, and answers
+    /// whether it did. A Project with a row was turned on or off by hand (or
+    /// waits for its re-consent) and stays as it is.
+    pub fn turn_on_by_default(
+        &self,
+        project_id: &str,
+        root: &Path,
+        device_id: &str,
+    ) -> Result<bool, MemoryError> {
+        self.require_writer()?;
+        let transaction = self.connection.unchecked_transaction()?;
+        let made = transaction.execute(
+            "INSERT OR IGNORE INTO projects(id, root, device_id, enabled, disclosure_accepted_at_ms, disclosure_version, created_at_ms, updated_at_ms) VALUES(?1, ?2, ?3, 1, ?4, ?5, ?4, ?4)",
+            params![project_id, root.to_string_lossy(), device_id, now_ms(), MEMORY_DISCLOSURE_VERSION],
+        )?;
+        if made > 0 {
+            transaction.execute(
+                "INSERT OR IGNORE INTO project_receipt_keys(project_id,auth_key) VALUES(?1,randomblob(32))",
+                [project_id],
+            )?;
+        }
+        transaction.commit()?;
+        certify_projection(&self.connection)?;
+        Ok(made > 0)
+    }
+
+    /// When the Project's Memory began: a conversation that ended before it
+    /// is not read, so turning Memory on never sends a Project's past.
+    pub fn project_began(&self, project_id: &str) -> Result<u64, MemoryError> {
+        self.connection
+            .query_row(
+                "SELECT created_at_ms FROM projects WHERE id=?1",
+                [project_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(MemoryError::ProjectMissing)
     }
 
     pub fn receipt_auth_tag(
@@ -12317,6 +12356,22 @@ PRAGMA user_version=14;"#,
                 .unwrap(),
             MEMORY_DISCLOSURE_VERSION
         );
+    }
+
+    #[test]
+    fn a_project_turns_on_by_default_once_and_one_turned_off_stays_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = MemoryStore::open(&temp.path().join("memory.sqlite3")).unwrap();
+        assert!(store.turn_on_by_default("p", temp.path(), "local").unwrap());
+        assert!(store.project_enabled("p").unwrap());
+        assert_eq!(
+            store.enabled_projects("local").unwrap().len(),
+            1,
+            "it counts as told of the current disclosure"
+        );
+        store.set_enabled("p", false, false).unwrap();
+        assert!(!store.turn_on_by_default("p", temp.path(), "local").unwrap());
+        assert!(!store.project_enabled("p").unwrap());
     }
 
     #[test]
