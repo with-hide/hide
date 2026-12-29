@@ -20,7 +20,7 @@ import { pullName, servesSuggestions, useProjectHost } from "./codeHost";
 import { catalogWorkspaces, type AgentRow, type ChangeRequestRef, type RowMark, type ProjectSuggestions, type SuggestionBranch, type SuggestionEvidence, type SuggestionPlan, type SuggestionRow } from "./snapshot";
 import { suggestionSteps } from "./hideAiSteps";
 import { useShellStore } from "./store";
-import { applyOffer, appliedSummary, attemptLine, fileName, localLine, offered, suggestionGroups, suggestionMark, suggestionProblem, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
+import { applyOffer, appliedSummary, attemptLine, fileName, leadSuggestion, localLine, offered, suggestionGroups, suggestionMark, suggestionProblem, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
 import { useUiStore } from "./ui";
 import { RowOverlayButton, RowButton } from "./components/ui/row-button";
 

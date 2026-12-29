@@ -727,16 +727,36 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion="s3"] [data-suggestion-apply="pr"]')).not.toBeNull();
   });
 
-  it("counts the conversations a problem was seen in once each, and offers them from the card", async () => {
+  it("says in how many conversations a problem was seen, past the ones it lists, and offers those from the card", async () => {
     const at = Date.now();
     const seen = (session: string) => ({ kind: "session" as const, signal: "correction" as const, improvement: null, agent: "claude", session_id: session, pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false });
-    await render(suggestionsProject({ rows: [suggestionRow("s1", { evidence: [seen("a"), seen("a"), seen("b")] })] }));
-    expect(q("[data-suggestion-seen]")?.textContent).toBe("In 2 conversations");
+    await render(suggestionsProject({ rows: [suggestionRow("s1", { sessions: 23, evidence: [seen("a"), seen("b")] })] }));
+    expect(q("[data-suggestion-seen]")?.textContent).toBe("In 23 conversations");
     expect(q('[data-suggestion-toggle="s1"]')?.textContent).toBe("See the conversations");
     await click('[data-suggestion-toggle="s1"]');
-    expect(document.querySelectorAll("[data-suggestion-evidence]")).toHaveLength(3);
+    expect(document.querySelectorAll("[data-suggestion-evidence]")).toHaveLength(2);
     expect(q('[data-suggestion-toggle="s1"]')?.textContent).toBe("Fold");
   });
+
+  it("keeps the card on the suggestion being fixed when another is offered meanwhile, and gives it back to what waits for the operator", async () => {
+    const working = suggestionRow("s1", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } });
+    const card = () => q("[data-suggestion-card]")?.getAttribute("data-suggestion");
+    await render(suggestionsProject({ rows: [suggestionRow("s2"), working] }));
+    expect(card()).toBe("s1");
+    expect(q('[data-suggestions-group="choose"] [data-suggestion="s2"]')).not.toBeNull();
+    await render(suggestionsProject({ rows: [suggestionRow("s3", ready(null)), suggestionRow("s2"), working] }));
+    expect(card()).toBe("s3");
+    // An open pull request waits elsewhere, so what is new comes before it.
+    const reviewed = suggestionRow("s4", { group: "applying", state: "my_turn", attempt: { phase: "pr_open", started_at_unix_ms: 1, pr_number: 9, url: null, agent_pane: null, failure: null, purpose: "pr", reference: null, branch: null } });
+    await render(suggestionsProject({ rows: [suggestionRow("s2"), reviewed] }));
+    expect(card()).toBe("s2");
+  });
+
+  it("says nothing waits before today's run too, once an earlier one looked", async () => {
+    await render(suggestionsProject({ status: "idle", rows: [] }));
+    expect(q('[data-suggestions-status="idle"]')?.textContent).toContain("No suggestions right now");
+  });
+
 
   it("says a ready fix waits for the merge, with what it changed and what Hide does after", async () => {
     await render(suggestionsProject({ rows: [suggestionRow("s1", ready(null))] }));
@@ -744,6 +764,10 @@ describe("the Hide AI tool", () => {
     expect([...document.querySelectorAll("[data-suggestion-branch-name]")].map((file) => file.textContent)).toEqual(["AGENTS.md+4−1", "docs/a.md+2−0"]);
     expect(q('[data-suggestion-hint="ready"]')?.textContent).toContain("watches whether it happens again");
     expect(q('[data-suggestion-branch-view="s1"]')?.textContent).toBe("See what changed");
+    // A Memory card's fix is not watched after its merge, and nothing says it is.
+    await render(suggestionsProject({ rows: [suggestionRow("m7", { source: "memory", ...ready(null) })] }));
+    expect(q("[data-suggestion-ready]")).not.toBeNull();
+    expect(q('[data-suggestion-hint="ready"]')).toBeNull();
   });
 
   it("keeps the card while Hide AI works on it, with no second button to press", async () => {

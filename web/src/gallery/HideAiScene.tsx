@@ -39,6 +39,7 @@ const SIGNALS: SuggestionSignal[] = ["failed_tool", "agent_wait", "correction", 
 const row = (id: string, fields: Partial<SuggestionRow>): SuggestionRow => ({
   id, source: "notebook", group: "choose", state: "new", discomfort: null, cause: null, fix: null, outcome: "pr", basis: null,
   auto: false, hold: null, escalated: null, returned_after_skip: false, evidence: [], attempt: null, watch: null, plan: null, local: null, evidence_unconfirmed: false, memory_cards: [], memory: null, ...fields,
+  sessions: fields.sessions ?? (fields.evidence ?? []).filter((seen) => seen.kind === "session").length,
 });
 
 const NEW_ROWS: SuggestionRow[] = [
