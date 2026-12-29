@@ -44,7 +44,7 @@ const NO_ACTIONS = {} as Actions;
 /** What a sheet reads of a pane that asks `items` and nothing else, none of them put away. */
 export function exampleAsks(items: AskLine[], lead: string, more: Partial<PaneAsks> = {}): PaneAsks {
   return {
-    band: null, laid: null, open: items, questions: items.length, waiting: [], closed: false, returned: [], asker: null, human: null, lead, behind: null, session: null, sending: false, inTerminal: false,
+    band: null, laid: null, open: items, questions: items.length, waiting: [], closed: false, returned: [], asker: null, human: null, lead, behind: null, session: null, sending: false, refused: false, inTerminal: false,
     hold: { lines: items, isAway: () => false, putAway: NONE, bringBack: NONE },
     ...more,
   };

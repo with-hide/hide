@@ -17,7 +17,8 @@ import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { relationPending } from "./lineage";
 import { renderMarkdown } from "./mobile/markdown";
-import { answersOf, openQuestion, questionKey, terminalAnswered, writeAnswer, type AnswerDraft, type AnswersOwner, type PaneAnswers, type WaitingAnswers } from "./paneAnswers";
+import { answersOf, openQuestion, questionKey, settledRead, terminalAnswered, writeAnswer, type AnswerDraft, type AnswersOwner, type PaneAnswers, type WaitingAnswers } from "./paneAnswers";
+import { agentsByPane, allAgents } from "./paneAgents";
 import { bandText, bandWord } from "./paneAsk";
 import type { Asker, PaneAsks } from "./PaneAskRow";
 import { sessionOfAgent } from "./sessionWork";
@@ -110,7 +111,7 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
   const kept = useUiStore((state) => answersOf(state.paneAnswers, asks.session));
   const held: Partial<PaneAnswers> & Pick<PaneAnswers, "drafts" | "current"> | null = example?.held ?? kept;
   const owner: AnswersOwner | null = asks.session === null || example ? null : { pane: paneId, session: asks.session };
-  const change = (next: typeof writeAnswer | typeof openQuestion | typeof terminalAnswered, ...rest: unknown[]) => {
+  const change = (next: typeof writeAnswer | typeof openQuestion | typeof terminalAnswered | typeof settledRead, ...rest: unknown[]) => {
     if (owner) useUiStore.setState((state) => ({ paneAnswers: (next as (...all: unknown[]) => typeof state.paneAnswers)(state.paneAnswers, owner, ...rest) }));
   };
   const draftOf = (ask: AskLine) => held?.drafts.find((draft) => draft.id === questionKey(ask));
@@ -134,6 +135,8 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
     const first = firstUnanswered();
     if (!single && current === null && open.length > 0) change(openQuestion, first && questionKey(first));
   }, []);
+  // That a question was answered already is read here and is nothing to act on, so it goes with the sheet.
+  useEffect(() => () => change(settledRead), [asks.session]);
   // `먼저 답해 주세요` stands as long as what the terminal asks does.
   const terminalAsks = step && !band.raised;
   useEffect(() => (terminalAsks ? () => change(terminalAnswered) : undefined), [terminalAsks]);
@@ -292,6 +295,9 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
   );
 }
 
+/** Whether the pane can turn to its conversation. */
+const talks = (agent: AgentRow | undefined) => agent?.thread_capability === "ready" && Boolean(agent.thread_identity);
+
 const WORDS = "min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /** Answers with the questions they answer, for the ones no field holds now. */
@@ -391,8 +397,8 @@ function Why({ paneId, agent, ask, actions, onTalk, example }: { paneId: string;
     if (read !== null) setMessage(read);
   }, [read]);
   const why = message?.text ? whyAsked(message.text, { text: ask.text, quote: message.quote ?? ask.quote }) : null;
-  const talks = agent?.thread_capability === "ready" && Boolean(agent.thread_identity);
-  if (!why && !talks) return null;
+  const talk = talks(agent);
+  if (!why && !talk) return null;
   const { asks } = why ?? {};
   return (
     <div className="mt-xs min-w-0 border-l-2 border-border pl-sm text-body text-muted-foreground" data-pane-ask-why="true">
@@ -405,7 +411,7 @@ function Why({ paneId, agent, ask, actions, onTalk, example }: { paneId: string;
       </>}</div> : null}
       <div className="mt-xs flex gap-lg">
         {why && saysMore(why) ? <Word onPress={() => setWhole(!whole)} data-pane-ask-whole={whole ? "true" : "false"}>{t(whole ? "openAsks.less" : "paneTurn.whole")}</Word> : null}
-        {talks ? <Word onPress={() => { onTalk(); actions.showAskInConversation(paneId, ask.id); }} data-pane-ask-talk="true">{t("openAsks.talk")} ↗</Word> : null}
+        {talk ? <Word onPress={() => { onTalk(); actions.showAskInConversation(paneId, ask.id); }} data-pane-ask-talk="true">{t("openAsks.talk")} ↗</Word> : null}
       </div>
     </div>
   );
@@ -413,12 +419,15 @@ function Why({ paneId, agent, ask, actions, onTalk, example }: { paneId: string;
 
 /**
  * Answers sent while the agent worked: how many wait for its rest, `취소`, which gives them back to the sheet, and the way
- * on for a line that stopped. One on its way into the terminal can no longer be taken back, so it offers nothing; one
+ * on for a line that stopped, or, when sending on would type something else that waits in the pane too, the way to the
+ * conversation, where all of it stands. One on its way into the terminal can no longer be taken back, so it offers nothing; one
  * nobody knows the end of leads to the terminal, never to a second send; and one whose question was settled meanwhile
  * says why it stopped.
  */
-export function AnswersWaiting({ paneId, waiting, actions, onTakeBack }: { paneId: string; waiting: readonly WaitingAnswers[]; actions: Actions; onTakeBack: () => void }) {
+export function AnswersWaiting({ paneId, waiting, actions, onTakeBack }: { paneId: string; waiting: readonly WaitingAnswers[]; actions: Actions; /** The request whose grant opens the sheet with them. */ onTakeBack: (request: string) => void }) {
   const { t } = useInterfaceTranslation();
+  const agent = useShellStore((state) => agentsByPane(allAgents(state.agents, state.rest?.status?.remote)).get(paneId));
+  const talking = useUiStore((state) => state.paneConversation?.paneId === paneId);
   const held = waiting.filter((line) => !line.typing);
   const lines = held.length > 0 ? held : waiting;
   const count = lines.reduce((sum, { answers }) => sum + answers.length, 0);
@@ -430,12 +439,14 @@ export function AnswersWaiting({ paneId, waiting, actions, onTakeBack }: { paneI
         : held.some((line) => line.over_words) ? "held"
           : held.some((line) => line.paused) ? "paused" : "waiting";
   const words = state === "settled" || state === "held" ? t(`openAsks.refused.${state === "held" ? "typed" : "settled"}`) : t(`openAsks.${state}`, { count });
+  const behind = state === "paused" && !talking && !held.every((line) => line.resumes);
   return (
     <span className="pointer-events-auto ml-auto flex shrink-0 items-center gap-sm text-caption text-muted-foreground" data-pane-answers-waiting={count} data-state={state}>
       <span className="whitespace-nowrap tabular-nums">{words}</span>
-      {state === "paused" || state === "held" ? <Word onPress={() => actions.inputQueue(paneId, "resume")} data-pane-answers-resume="true">{t("desk.queue.resume")}</Word> : null}
-      {state === "uncertain" || state === "held" ? <Word onPress={() => actions.goToPaneTerminal(paneId)} data-pane-answers-terminal="true">{t("openAsks.toTerminal")}</Word> : null}
-      {own.length === 0 ? null : <Word onPress={() => { onTakeBack(); actions.takeBackPaneAnswers(paneId, own); }} data-pane-answers-cancel="true">{t("common.cancel")}</Word>}
+      {(state === "paused" || state === "held") && held.every((line) => line.resumes) ? <Word onPress={() => actions.inputQueue(paneId, "resume")} data-pane-answers-resume="true">{t("desk.queue.resume")}</Word> : null}
+      {behind && talks(agent) ? <Word onPress={() => actions.showPaneConversation(paneId)} data-pane-answers-talk="true">{t("openAsks.talk")}</Word> : null}
+      {state === "uncertain" || state === "held" || (behind && !talks(agent)) ? <Word onPress={() => actions.goToPaneTerminal(paneId)} data-pane-answers-terminal="true">{t("openAsks.toTerminal")}</Word> : null}
+      {own.length === 0 ? null : <Word onPress={() => { const request = actions.takeBackPaneAnswers(paneId, own); if (request !== null) onTakeBack(request); }} data-pane-answers-cancel="true">{t("common.cancel")}</Word>}
     </span>
   );
 }

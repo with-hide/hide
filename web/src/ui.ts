@@ -371,8 +371,8 @@ type UiStore = {
   sessionDrafts: SessionDrafts;
   /** What each pane's sheet holds answered and not sent (`paneAnswers.ts`). */
   paneAnswers: PaneAnswerBook;
-  /** `취소` presses on waiting answers the core has not answered yet, and the last one it granted (`takeBackAnswers`). */
-  answersTakenBack: { pending: readonly TakeBack[]; last: string | null };
+  /** `취소` presses on waiting answers the core has not answered yet, and the requests it granted last (`takeBackAnswers`). */
+  answersTakenBack: { pending: readonly TakeBack[]; granted: readonly string[] };
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
   setSessionDraft: (pane: string, device: string | null, text: string) => boolean;
   /** `pane`'s box sent its words, and the tray files `files`, as `request`; they wait beside the draft for the pane's answer (`sessionDraftSends.ts`). */
@@ -697,7 +697,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setBotCreate: (botCreate) => set({ botCreate }),
   sessionDrafts: NO_SESSION_DRAFTS,
   paneAnswers: NO_PANE_ANSWERS,
-  answersTakenBack: { pending: [], last: null },
+  answersTakenBack: { pending: [], granted: [] },
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;
     set((state) => ({ sessionDrafts: keepSessionDraft(state.sessionDrafts, pane, device, text) }));

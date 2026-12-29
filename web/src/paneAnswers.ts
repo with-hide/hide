@@ -107,6 +107,11 @@ export function terminalAnswered(book: PaneAnswerBook, owner: AnswersOwner): Pan
   return book.map((one) => (one.session === owner.session && one.refused === "agent_asking" ? { ...one, refused: undefined } : one));
 }
 
+/** The sheet that said a question of the send was answered already went: the next one it opens for asks something else. */
+export function settledRead(book: PaneAnswerBook, owner: AnswersOwner): PaneAnswerBook {
+  return book.map((one) => (one.session === owner.session && one.refused === "asks_settled" ? { ...one, refused: undefined } : one));
+}
+
 /** The operator went to `pane`'s terminal, where what became of a send is on screen. */
 export function visitAnswersTerminal(book: PaneAnswerBook, pane: string): PaneAnswerBook {
   if (!book.some((one) => one.pane === pane && (one.uncertain || one.refused))) return book;
@@ -116,12 +121,13 @@ export function visitAnswersTerminal(book: PaneAnswerBook, pane: string): PaneAn
 type Asks = NonNullable<AgentRow["open_asks"]>;
 type Waiting = NonNullable<Asks["waiting"]>[number];
 /** Answers sent while the agent works, waiting for its rest: the waiting line they stand in, how it stands and the questions they answer. */
-export type WaitingAnswers = Pick<Waiting, "line" | "paused" | "typing" | "over_words" | "failure"> & { /** A pane's sheet sent it: one written in the conversation is the conversation's to take back, with its files. */ own: boolean; session: string; answers: { question: string; words: string }[] };
+export type WaitingAnswers = Pick<Waiting, "line" | "paused" | "resumes" | "typing" | "over_words" | "failure"> & { /** A pane's sheet sent it: one written in the conversation is the conversation's to take back, with its files. */ own: boolean; session: string; answers: { question: string; words: string }[] };
 
 export function waitingAnswers(asks: Asks | null | undefined): WaitingAnswers[] {
-  return (asks?.waiting ?? []).map(({ line, paused, typing, over_words, failure, session_id, text }) => ({
+  return (asks?.waiting ?? []).map(({ line, paused, resumes, typing, over_words, failure, session_id, text }) => ({
     line,
     paused,
+    resumes,
     typing,
     over_words,
     failure,

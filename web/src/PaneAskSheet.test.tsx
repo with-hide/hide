@@ -38,6 +38,8 @@ const PICTURE: Ask = { id: "picture", text: "Fill in placeholder pictures?", at_
 const PUBLISH: Ask = { id: "publish", text: "Publish the first screen?", at_unix_ms: 2_000, operator_only: true };
 const QUESTION: PaneBand = { kind: "answer", reason: PAY.text, since_unix_ms: 1_000, action: null, more: 0, subject: { cause: "open_ask", id: "pay", line: PAY.text } } as PaneBand;
 const LOGIN = { kind: "answer", reason: "Toss shop admin", since_unix_ms: 1_000, action: null, more: 0, subject: { cause: "human_turn", id: "login", kind: "auth", place: "Toss shop admin", line: "Toss shop admin" } } as unknown as PaneBand;
+/** An agent whose pane can turn to its conversation. */
+const TALKS = { thread_capability: "ready", thread_identity: "s1" } as Partial<AgentRow>;
 const APPROVAL = { kind: "approval", reason: "Run npm install", since_unix_ms: 1_000, action: null, more: 0 } as PaneBand;
 
 type Waits = NonNullable<NonNullable<AgentRow["open_asks"]>["waiting"]>[number];
@@ -98,7 +100,7 @@ async function pane(asks: Ask[], { band = QUESTION, mode = "one_line", row = {},
   /** The core's answer to the newest `취소`. */
   const takenBack = (state: "taken_back" | "refused" = "taken_back") => act(async () => receiveThreadInputResult({ request_id: payloads("session_asks_take_back").at(-1)!.request_id as string, state, reason: state === "refused" ? "in_flight" : null } as Parameters<typeof receiveThreadInputResult>[0]));
   return {
-    takenBack, container, terminal, draw, sheet, find, line, field, click, type, key, payloads, sent, settle,
+    takenBack, actions, container, terminal, draw, sheet, find, line, field, click, type, key, payloads, sent, settle,
     open: () => click(container.querySelector("[data-pane-ask-open=solo]")),
     current: () => find<HTMLElement>("[data-pane-ask-current]")?.dataset.paneAskLine ?? null,
     words: (id: string) => line(id)?.querySelector("[data-pane-answer-words]")?.textContent ?? null,
@@ -195,7 +197,7 @@ it("takes an answer without the why when it cannot be read (8)", async () => {
 });
 
 it("goes to where it was asked in the conversation, and the words are there on the way back (9)", async () => {
-  const at = await pane([PAY, PICTURE], { row: { thread_capability: "ready", thread_identity: "s1" } as Partial<AgentRow> });
+  const at = await pane([PAY, PICTURE], { row: TALKS });
   await at.open();
   await at.type("Toss");
   await at.click(at.find("[data-pane-ask-talk]"));
@@ -314,12 +316,54 @@ it.each([
   ["on its way", { typing: true }, "Sending answers: 1"],
   ["maybe sent", { paused: true, failure: "uncertain" }, "Answers that may have been sent: 1Go to terminalCancel"],
   ["settled elsewhere", { paused: true, failure: "asks_settled" }, "Not sent: one of these was already answeredCancel"],
-  ["stopped at words", { paused: true, over_words: true }, "Not sent: the terminal holds words you were writingResume sendingGo to terminalCancel"],
+  ["stopped", { paused: true, resumes: true }, "Answers on hold: 1Resume sendingCancel"],
+  ["stopped with a message beside it", { paused: true }, "Answers on hold: 1See in conversationCancel"],
+  ["stopped at words", { paused: true, resumes: true, over_words: true }, "Not sent: the terminal holds words you were writingResume sendingGo to terminalCancel"],
+  ["stopped at words with a message beside it", { paused: true, over_words: true }, "Not sent: the terminal holds words you were writingGo to terminalCancel"],
   ["written in the conversation", { session_id: undefined }, "Answers waiting: 1"],
 ] as [string, Partial<Waits>, string][])("offers for a waiting line %s only what can still be done with it (14)", async (_, how, words) => {
-  const at = await pane([PAY, PICTURE], { band: null });
+  const at = await pane([PAY, PICTURE], { band: null, row: TALKS });
   await at.draw({ waiting: [waits(how)] });
   expect(at.container.querySelector("[data-pane-answers-waiting]")?.textContent).toBe(words);
+});
+
+it("leads from a stopped line that holds more than answers to where all of it stands, and never sends it on (14)", async () => {
+  const at = await pane([PAY, PICTURE], { band: null, row: TALKS });
+  await at.draw({ waiting: [waits({ paused: true })] });
+  await at.click(at.container.querySelector("[data-pane-answers-talk]"));
+  expect([useUiStore.getState().paneConversation?.paneId, at.payloads("input_queue_resume")]).toEqual(["solo", []]);
+  await unmount?.();
+  useUiStore.setState({ paneConversation: null });
+  const mute = await pane([PAY, PICTURE], { band: null });
+  await mute.draw({ waiting: [waits({ paused: true })] });
+  expect(mute.container.querySelector("[data-pane-answers-waiting]")?.textContent, "an agent with no conversation here").toBe("Answers on hold: 1Go to terminalCancel");
+});
+
+it.each([
+  ["the core refused", async (at: Awaited<ReturnType<typeof pane>>) => { await at.click(at.container.querySelector("[data-pane-answers-cancel]")); await at.takenBack("refused"); }],
+  ["never left this window", async (at: Awaited<ReturnType<typeof pane>>) => { await act(async () => useShellStore.setState({ connection: "reconnecting" })); await at.click(at.container.querySelector("[data-pane-answers-cancel]")); await act(async () => useShellStore.setState({ connection: "live" })); }],
+])("opens no sheet for a Cancel %s when another pane's is granted (14)", async (_, press) => {
+  const at = await pane([PAY, PICTURE], { band: null });
+  await at.draw({ waiting: [waits({})] });
+  await press(at);
+  await act(async () => { at.actions.takeBackPaneAnswers("other", [{ line: 9, own: true, session: "s2", paused: false, answers: [{ question: "Which name?", words: "Shop" }] }]); });
+  await at.takenBack();
+  expect([useUiStore.getState().answersTakenBack.pending, at.sheet()]).toEqual([[], null]);
+});
+
+it("says the last question was answered elsewhere before the sheet goes, and not over the next one (18, 23)", async () => {
+  const at = await pane([PAY]);
+  await at.open();
+  await at.type("Toss first");
+  await at.click(at.send());
+  await at.draw({ asks: [], band: null });
+  await at.settle("refused", "asks_settled");
+  expect(at.note()).toBe("asks_settled");
+  await at.click(at.find("[data-pane-ask-fold]"));
+  expect(at.sheet()).toBeNull();
+  await at.draw({ asks: [PUBLISH], band: { ...QUESTION, reason: PUBLISH.text, subject: { cause: "open_ask", id: "publish", line: PUBLISH.text } } as PaneBand });
+  await at.open();
+  expect([at.current(), at.note()]).toEqual(["publish", null]);
 });
 
 it("holds answers taken back from a send nobody saw land until the terminal was looked at (14, 18)", async () => {

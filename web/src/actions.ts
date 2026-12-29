@@ -2765,10 +2765,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const request = useShellStore.getState().connection === "live" ? submitPaneAnswers(owner.pane, owner.session, text) : null;
       useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "unavailable") : sendAnswers(s.paneAnswers, owner, request, ids) }));
     },
-    /** `취소` on answers that wait for the agent's rest: they are the sheet's again once the core says they left the pane's line (`sessionDraftSends.ts`). */
-    takeBackPaneAnswers(paneId: string, waiting: readonly WaitingAnswers[]) {
+    /** `취소` on answers that wait for the agent's rest: they are the sheet's again once the core says they left the pane's line (`sessionDraftSends.ts`). Gives the request to wait for, none when it could not be asked. */
+    takeBackPaneAnswers(paneId: string, waiting: readonly WaitingAnswers[]): string | null {
       const request = useShellStore.getState().connection === "live" ? submitTakeBack(paneId, waiting.map(({ line }) => line)) : null;
       if (request !== null) useUiStore.setState((s) => ({ answersTakenBack: { ...s.answersTakenBack, pending: [...s.answersTakenBack.pending, { request, pane: paneId, waiting }] } }));
+      return request;
     },
     /** `×` on an answer taken back whose question waits no more. */
     dropReturnedAnswer(session: string, at: number) {
@@ -2784,9 +2785,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       this.focusPane(paneId);
       focusTerminal(paneId);
     },
+    /** The pane turns to its conversation, when it is not there already. */
+    showPaneConversation(paneId: string) {
+      if (ui().paneConversation?.paneId !== paneId) this.togglePaneConversation(paneId);
+    },
     /** `대화에서 보기`: the pane turns to its conversation, at the place question `id` was asked. */
     showAskInConversation(paneId: string, id: string) {
-      if (ui().paneConversation?.paneId !== paneId) this.togglePaneConversation(paneId);
+      this.showPaneConversation(paneId);
       if (ui().paneConversation?.paneId === paneId) useUiStore.setState({ askSought: { paneId, id } });
     },
     takeOverMission(missionId: string, request?: { requestId: string; confirmOnly: boolean }) {

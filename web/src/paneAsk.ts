@@ -32,17 +32,16 @@ export function usePaneQuestions(paneId: string): PaneQuestions {
   }, [open]);
 }
 
-/** `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when it granted a press made after this one was drawn. */
-export function useTakenBack(onBack: () => void): () => void {
-  const [pressed, setPressed] = useState<{ after: string | null } | null>(null);
-  const last = useUiStore((state) => state.answersTakenBack.last);
-  const back = pressed !== null && last !== pressed.after;
+/** `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when it granted the request handed to what this returns, and for no other pane's. */
+export function useTakenBack(onBack: () => void): (request: string) => void {
+  const [pressed, setPressed] = useState<string | null>(null);
+  const back = useUiStore((state) => pressed !== null && state.answersTakenBack.granted.includes(pressed));
   useEffect(() => {
     if (!back) return;
     setPressed(null);
     onBack();
   }, [back]);
-  return () => setPressed({ after: last });
+  return setPressed;
 }
 
 const answeredIn = (waiting: readonly WaitingAnswers[]) => new Set(waiting.flatMap(({ answers }) => answers.map(({ question }) => question)));

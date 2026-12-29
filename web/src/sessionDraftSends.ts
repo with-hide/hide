@@ -35,7 +35,7 @@ function giveBack(backs: readonly TakeBack[]): void {
   const agents = agentsByPane(allAgents(useShellStore.getState().agents, useShellStore.getState().rest?.status?.remote));
   useUiStore.setState((local) => ({
     paneAnswers: backs.reduce((book, back) => takeBackAnswers(book, back, agents.get(back.pane)?.open_asks), local.paneAnswers),
-    answersTakenBack: { pending: local.answersTakenBack.pending.filter((one) => !backs.some((back) => back.request === one.request)), last: backs.at(-1)?.request ?? local.answersTakenBack.last },
+    answersTakenBack: { pending: local.answersTakenBack.pending.filter((one) => !backs.some((back) => back.request === one.request)), granted: backs.length > 0 ? backs.map(({ request }) => request) : local.answersTakenBack.granted },
   }));
 }
 

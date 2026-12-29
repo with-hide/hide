@@ -62,6 +62,8 @@ function usePaneAsks(paneId: string, band: PaneBand | null, actions: Actions) {
   if (asking !== null && asking !== asked) setAsked(asking);
   const written = useUiStore((state) => Boolean(answersOf(state.paneAnswers, asked)?.drafts.some((draft) => draft.words.trim() !== "")));
   const closed = asking === null && asked !== null && self?.session_id !== asked && written;
+  // With its last question settled the session asks nothing, and what became of a send is still its own.
+  const owner = asking ?? (closed || self?.session_id === asked ? asked : null);
   const book = useUiStore((state) => state.paneAnswers);
   const returned = book.flatMap((one) => (one.pane === paneId ? (one.returned ?? []).map((answer, at) => ({ ...answer, session: one.session, at })) : []));
   const session = self ? askingSession(self) : null;
@@ -88,13 +90,15 @@ function usePaneAsks(paneId: string, band: PaneBand | null, actions: Actions) {
     questions,
     /** Answers to others of them that wait for the agent's rest. */
     waiting,
-    /** The session that asks, whose answers the sheet keeps; one that left the pane with answers unsent still is. */
-    session: asking ?? (closed ? asked : null),
+    /** The session that asks, whose answers the sheet keeps; one that left the pane with answers unsent, or has nothing left to ask, still is. */
+    session: owner,
     closed,
     /** Answers taken back out of the waiting line whose question waits no more. */
     returned,
     /** Whether the sheet's answers are on their way into the session. */
-    sending: useUiStore((state) => answersOf(state.paneAnswers, asking)?.sending !== undefined),
+    sending: useUiStore((state) => answersOf(state.paneAnswers, owner)?.sending !== undefined),
+    /** The last send was refused with no question left here: the sheet that sent it says so before it goes. */
+    refused: useUiStore((state) => open.length === 0 && answersOf(state.paneAnswers, owner)?.refused !== undefined),
     /** The pane's own ask that is settled in the terminal, with nothing the sheet could take an answer to. */
     inTerminal: own !== null && !own.raised && !laid && open.length === 0 && waiting.length === 0,
   };
@@ -138,7 +142,7 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
     return () => window.clearTimeout(timer);
   }, [undo]);
   const away = hold.lines.filter((ask) => hold.isAway(ask.id));
-  const kept = (away.length > 0 && (undo !== null || layer.open)) || (layer.open && (asks.open.length > 0 || asks.sending || asks.closed || asks.returned.length > 0));
+  const kept = (away.length > 0 && (undo !== null || layer.open)) || (layer.open && (asks.open.length > 0 || asks.sending || asks.refused || asks.closed || asks.returned.length > 0));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
   const takeBack = useTakenBack(() => { if (!layer.trigger.pinned) layer.trigger.onToggle(); });
 
@@ -256,7 +260,7 @@ function HeadAsk({ paneId, band, actions, startsOpen, onKept }: { paneId: string
   const asks = usePaneAsks(paneId, band, actions);
   const agent = usePaneRows().get(paneId);
   const layer = usePaneLayer({ writes: restoreFocus, startsOpen });
-  const kept = layer.open && (asks.sending || asks.closed || asks.returned.length > 0 || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
+  const kept = layer.open && (asks.sending || asks.refused || asks.closed || asks.returned.length > 0 || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
   const text = asks.band ? bandText(t, asks.band) : asks.open[0]?.text;
   const state = asks.inTerminal ? { ...layer.trigger, open: false, onToggle: () => actions.goToPaneTerminal(paneId), onFocus: () => {} } : layer.trigger;
