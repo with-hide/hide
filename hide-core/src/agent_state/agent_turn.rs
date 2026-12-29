@@ -593,15 +593,19 @@ pub(crate) enum ReadEnd {
 /// Whether the session's last read ends the hook's running or waiting
 /// turn: the read was made under an engine state after the one the turn was
 /// laid under (`after`, given the read's state), it found the session's
-/// last turn ended, and the engine reads the agent at rest. The read is the
-/// later fact, so no timer is involved (D-9), and a state the engine moved
-/// to after the read (a key, a resize) does not take it back.
+/// last turn ended, and the engine reads the agent at rest, or stopped on a
+/// screen only a person or a reset ends ([`stopped_on_screen`]): Codex sends
+/// no hook event for a turn its usage limit refused, and its record ends that
+/// turn under the notice. The read is the later fact, so no timer is involved
+/// (D-9), and a state the engine moved to after the read (a key, a resize)
+/// does not take it back.
 pub(crate) fn read_ends_hook_turn(
     agent: &SessionAgentPayload,
     after: impl Fn(u64) -> bool,
 ) -> Option<ReadEnd> {
     let record = record(agent)?;
-    if !record.seq.is_some_and(after) || !screen(agent).resting() {
+    let over = screen(agent).resting() || stopped_on_screen(agent).is_some();
+    if !record.seq.is_some_and(after) || !over {
         return None;
     }
     match record.ended? {
@@ -685,9 +689,14 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 pub(crate) fn screen_asks(
     agent: &SessionAgentPayload,
 ) -> Option<hide_agent_adapter::definition::Asks> {
-    agent
-        .screen_asks
-        .filter(|_| screen(agent).blocked() && approval_prompt(agent))
+    stopped_on_screen(agent).filter(|_| approval_prompt(agent))
+}
+
+/// The stop the agent's screen shows by name: the rule it matched reads it
+/// blocked and says what it asks of a person. A permission dialog of a
+/// running turn names nothing.
+fn stopped_on_screen(agent: &SessionAgentPayload) -> Option<hide_agent_adapter::definition::Asks> {
+    agent.screen_asks.filter(|_| screen(agent).blocked())
 }
 
 /// A permission prompt or dialog holds the pane: the hook's `waiting` turn,
