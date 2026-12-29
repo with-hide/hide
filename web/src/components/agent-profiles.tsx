@@ -435,7 +435,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
             <div className="flex flex-col gap-md">
               <p className="break-keep text-subhead text-foreground">{t("agentProfiles.signIn.type")}</p>
               {elsewhere.code ? (
-                <span className="flex items-center justify-between gap-md rounded-md bg-muted px-md py-sm">
+                <span className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
                   <code className="min-w-0 break-all font-mono text-title text-foreground" data-account-sign-in-page-code="true">{elsewhere.code}</code>
                   {copy(elsewhere.code, "common.copy")}
                 </span>
