@@ -3,12 +3,13 @@
 //
 // xterm asks for the links of a row only when the pointer reaches it, so the
 // rows are read then and never per frame: `terminalLinks.ts` finds the URL
-// and path-shaped tokens, and a path is a link only once the desktop host
-// says it exists on this Mac. A path is looked for under the pane's working
-// folder and then under its checkout's root, the answers are cached briefly
-// (`PROBE_CACHE_CAP`, `PROBE_TTL_MS`) so moving along a row asks nothing
-// twice, and a pane on an SSH device or a page with no desktop host offers
-// URLs only, since its paths name files this Mac cannot see.
+// and path-shaped tokens, and a path is a link only once the pane's machine
+// says it exists (`pathCheck`): the desktop host for this window's own, and
+// for a connected device's pane, another computer's screen or a page with no
+// desktop host that machine itself, for its registered projects' paths alone
+// (`projectPaths.ts`). A path is looked for under the pane's working folder
+// and then under its checkout's root, and the answers are cached briefly
+// (`PROBE_CACHE_CAP`, `PROBE_TTL_MS`) so moving along a row asks nothing twice.
 //
 // A click opens a URL or HTML as a page, or another file in View.
 // ⌘-click (Ctrl off macOS) hands it to the operating system.
@@ -19,22 +20,29 @@
 
 import type { IBufferRange, ILink, ILinkHandler, Terminal } from "@xterm/xterm";
 import { hostBridge, holdsCommandKey, pathHost, type ProbedPath } from "./host";
+import { projectPathKind, projectRoot } from "./projectPaths";
 import { remoteTargetOfPane } from "./remote";
 import { windowDeviceId } from "./screenMachine";
 import { bufferRow, type CellRow } from "./selection";
-import { catalogWorkspaces, localDeviceId, type Checkout, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type Checkout, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
-import { absolutePathRoot, JOIN_ROWS, linkCandidates, longestRoot, normalize, osc8Target, underFolder, type LinkCandidate, type LinkTarget } from "./terminalLinks";
+import { absolutePathRoot, JOIN_ROWS, linkCandidates, longestRoot, normalize, osc8Target, pathBelow, underFolder, type LinkCandidate, type LinkTarget } from "./terminalLinks";
 import { paneRowWraps } from "./terminalWrap";
 
-/** A path the host found: its physical spelling and kind. */
-export type FoundPath = NonNullable<ProbedPath>;
+/**
+ * A path found: its physical spelling and kind. `device` names the machine of
+ * a registered project's path that machine itself answered for, which opens
+ * in Hide alone: this computer has no such file to hand its system.
+ */
+export type FoundPath = NonNullable<ProbedPath> & { device?: string };
 
 /** Where a clicked link goes; `actions.ts` implements it. */
 export type TerminalLinkActions = {
   /** A URL clicked with or without the modifier; `pane` is the terminal it was clicked in: its agent becomes the View's opener (PRD view-opener-feedback D-02). */
   openClickedLink(url: string, modifier: boolean, pane?: string): void;
   openTerminalPath(found: FoundPath, line: number | null, column: number | null, external: boolean, mode?: "auto" | "source", pane?: string): void;
+  /** A link the program marked was clicked whose file lies outside every project of `device`, where this window cannot open it. */
+  outsideDeviceProjects(device: string): void;
 };
 
 /** `MouseEvent.button` of the right button. */
@@ -48,6 +56,8 @@ export const PROBE_TTL_MS = 10_000;
 const PROBE_BATCH = 64;
 /** New unique logical paths one hover may send to the host. Cache hits are free. */
 export const PROBE_NEW_LIMIT = 512;
+/** Paths one hover may ask another machine about, each a read of its own. */
+export const PROJECT_CHECK_LIMIT = 64;
 
 type Cached = { answer: ProbedPath; at: number };
 const cache = new Map<string, Cached>();
@@ -113,22 +123,51 @@ export function pathLookups(written: string, cwd: string | null, root: string | 
   return [...new Set(bases.map((base) => underFolder(base, written)))];
 }
 
-/**
- * The pane's working folder and its checkout's root, or null for a pane
- * that is not on this window's machine (`screen`, `windowDeviceId`): the
- * core's own unless this window's machine dials a core elsewhere.
- */
-export function paneContext(rest: SnapshotRest | null, paneId: string, screen: string): { cwd: string | null; root: string | null } | null {
-  const target = remoteTargetOfPane(rest, paneId);
-  if ((target ?? localDeviceId(rest)) !== screen) return null;
+/** The machine a pane runs on, its working folder and its checkout's root; the folders are null while no listed checkout holds the pane. */
+export function paneContext(rest: SnapshotRest | null, paneId: string): { device: string; cwd: string | null; root: string | null } {
+  const device = remoteTargetOfPane(rest, paneId) ?? localDeviceId(rest);
   for (const workspace of catalogWorkspaces(rest)) {
-    if (workspace.device_id !== screen) continue;
+    if (workspace.device_id !== device) continue;
     for (const checkout of workspace.checkouts) {
       const pane = checkout.tabs.flatMap((tab) => tab.panes).find((row) => row.id === paneId);
-      if (pane) return { cwd: pane.cwd || null, root: checkout.path };
+      if (pane) return { device, cwd: pane.cwd || null, root: checkout.path };
     }
   }
-  return { cwd: null, root: null };
+  return { device, cwd: null, root: null };
+}
+
+/** What each path names, null for nothing a link can open; a path whose check failed is left out. */
+export type PathCheck = (paths: string[]) => Promise<Map<string, FoundPath | null>>;
+
+/** This window's desktop host where it can read `device`'s files: its own machine's, never another's. */
+function hostOf(rest: SnapshotRest | null, device: string) {
+  return device === windowDeviceId(rest?.navigator?.devices) ? hostBridge() : null;
+}
+
+/** Who says what `device`'s paths name: this window's host for its own machine, and that machine itself, for its registered projects, otherwise. */
+export function pathCheck(rest: SnapshotRest | null, device: string): PathCheck {
+  const bridge = hostOf(rest, device);
+  return bridge ? (paths) => probePaths(paths, (batch) => bridge.probePaths(batch)) : (paths) => checkProjectPaths(rest, device, paths);
+}
+
+async function checkProjectPaths(rest: SnapshotRest | null, device: string, paths: string[]): Promise<Map<string, FoundPath | null>> {
+  const answers = new Map<string, FoundPath | null>();
+  const here = localDeviceId(rest);
+  const inProjects: { path: string; root: string }[] = [];
+  for (const path of new Set(paths)) {
+    const root = projectRoot(rest, device, path);
+    if (root === null) answers.set(path, null);
+    else if (pathBelow(path, root) === "") answers.set(path, { real: root, kind: "directory", device });
+    else inProjects.push({ path, root });
+  }
+  if (inProjects.length > PROJECT_CHECK_LIMIT) {
+    useShellStore.getState().noteDiagnostic(`terminal link: project_check_limit asked=${inProjects.length} limit=${PROJECT_CHECK_LIMIT}`);
+  }
+  await Promise.all(inProjects.slice(0, PROJECT_CHECK_LIMIT).map(async ({ path, root }) => {
+    const kind = await projectPathKind(path, device, root, here);
+    if (kind !== "unknown") answers.set(path, kind === "none" ? null : { real: path, kind, device });
+  }));
+  return answers;
 }
 
 /**
@@ -148,11 +187,16 @@ export function owningCheckout<C extends { path: string }>(real: string, checkou
 /** `sourceInHide`: an HTML file's Open source opens its text in Hide, in a checkout or as an outside file. */
 export type TerminalContextLink = { target: LinkTarget; found: FoundPath | null; inCheckout?: boolean; sourceInHide?: boolean };
 
-/** null is outside every checkout; undefined is an unanswered ownership check. */
+/** null is outside every checkout; undefined is an unanswered ownership check, or a project gone since its path was found. */
 export async function terminalPathOwner(found: FoundPath): Promise<{ checkout: Checkout; path: string; deviceId: string } | null | undefined> {
+  const rest = useShellStore.getState().rest;
+  if (found.device !== undefined) {
+    const root = projectRoot(rest, found.device, found.real);
+    const place = root === null ? null : checkoutAtRoot(rest, found.device, root);
+    return place ? { checkout: place.checkout, path: found.real, deviceId: found.device } : undefined;
+  }
   const bridge = pathHost();
   if (!bridge) return undefined;
-  const rest = useShellStore.getState().rest;
   const deviceId = windowDeviceId(rest?.navigator?.devices);
   const checkouts = catalogWorkspaces(rest)
     .filter((workspace) => workspace.device_id === deviceId)
@@ -169,20 +213,18 @@ export async function terminalPathOwner(found: FoundPath): Promise<{ checkout: C
 /**
  * The first candidate of each group that holds: a URL always, a path when
  * one of its lookups exists. Every lookup of every group goes out in one
- * probe.
+ * check.
  */
 export async function resolveGroups(
   groups: LinkCandidate[][],
-  context: { cwd: string | null; root: string | null } | null,
-  probe: ((paths: string[]) => Promise<ProbedPath[]>) | null,
+  context: { cwd: string | null; root: string | null },
+  check: PathCheck,
 ): Promise<{ candidate: LinkCandidate; resolved: TerminalContextLink }[]> {
   const lookups = new Map<LinkCandidate, string[]>();
-  if (context && probe) {
-    for (const candidate of groups.flat().sort((a, b) => Number(b.original) - Number(a.original))) {
-      if (candidate.target.kind === "path") lookups.set(candidate, pathLookups(candidate.target.path, context.cwd, context.root));
-    }
+  for (const candidate of groups.flat().sort((a, b) => Number(b.original) - Number(a.original))) {
+    if (candidate.target.kind === "path") lookups.set(candidate, pathLookups(candidate.target.path, context.cwd, context.root));
   }
-  const answers = probe && lookups.size > 0 ? await probePaths([...lookups.values()].flat(), probe) : new Map<string, ProbedPath>();
+  const answers = lookups.size > 0 ? await check([...lookups.values()].flat()) : new Map<string, FoundPath | null>();
   const chosen: { candidate: LinkCandidate; resolved: TerminalContextLink }[] = [];
   for (const group of groups) {
     for (const candidate of group) {
@@ -248,8 +290,8 @@ async function linksOnRow(term: Terminal, paneId: string, y: number) {
   const groups = linkCandidates(rows, y - top, paneRowWraps(term, paneId, top - 1, bottom - 1));
   if (groups.length === 0) return [];
   const rest = useShellStore.getState().rest;
-  const bridge = hostBridge();
-  const chosen = await resolveGroups(groups, paneContext(rest, paneId, windowDeviceId(rest?.navigator?.devices)), bridge ? (paths) => bridge.probePaths(paths) : null);
+  const context = paneContext(rest, paneId);
+  const chosen = await resolveGroups(groups, context, pathCheck(rest, context.device));
   return chosen.map(({ candidate, resolved }) => ({ candidate, resolved, range: rangeOf(candidate, top) }));
 }
 
@@ -261,10 +303,8 @@ export async function terminalLinkAtCell(term: Terminal, paneId: string, state: 
   if (hovered && containsCell(hovered.range, x, y)) {
     const { target, found } = hovered.resolved;
     if (target.kind === "url" || found) return hovered.resolved;
-    const bridge = hostBridge();
     const rest = useShellStore.getState().rest;
-    if (!bridge || !paneContext(rest, paneId, windowDeviceId(rest?.navigator?.devices))) return null;
-    const answers = await probePaths([target.path], (paths) => bridge.probePaths(paths));
+    const answers = await pathCheck(rest, paneContext(rest, paneId).device)([target.path]);
     const answer = answers.get(target.path);
     return answer ? { target, found: answer } : null;
   }
@@ -323,19 +363,15 @@ export function osc8Handler(pane: string | (() => string), state: LinkState, act
         open(actions(), { target, found: null }, event, false, paneId);
         return;
       }
-      const bridge = hostBridge();
-      const shown = useShellStore.getState().rest;
-      const context = paneContext(shown, paneId, windowDeviceId(shown?.navigator?.devices));
-      if (!bridge || !context) {
-        diagnostic("terminal link: a file link names a path this Mac cannot open here");
-        return;
-      }
-      void probePaths([target.path], (paths) => bridge.probePaths(paths)).then((answers) => {
-        // An unanswered path was logged by the check itself.
-        if (!answers.has(target.path)) return;
+      const rest = useShellStore.getState().rest;
+      const { device } = paneContext(rest, paneId);
+      void pathCheck(rest, device)([target.path]).then((answers) => {
+        if (!answers.has(target.path)) return diagnostic("terminal link: the linked file could not be checked");
         const found = answers.get(target.path) ?? null;
-        if (found) open(actions(), { target, found }, event, false, typeof pane === "string" ? pane : pane());
-        else diagnostic("terminal link: the linked file does not exist");
+        if (found) return open(actions(), { target, found }, event, false, typeof pane === "string" ? pane : pane());
+        // The program drew the link, so a click that opens nothing says why.
+        if (!hostOf(rest, device) && projectRoot(rest, device, target.path) === null) return actions().outsideDeviceProjects(device);
+        diagnostic("terminal link: the linked file does not exist");
       });
     },
     hover(_event, uri, range) {

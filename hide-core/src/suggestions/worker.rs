@@ -11,7 +11,7 @@
 
 use super::analysis::{
     Analysis, AnalysisBudget, AnalysisEnd, AnalysisInput, NotebookPen, PartialReason, PenRefused,
-    StopFlag, TagGrouping, Written,
+    StopFlag, TagGrouping, Told, Written,
 };
 use super::apply::{self as applying, ApplyOrder, Begin, FollowedAttempt};
 use super::ledger::{Observation, RecordIndex, SessionRef, SignalGroup};
@@ -247,6 +247,40 @@ pub(crate) trait Sink: Send + 'static {
         _sessions: &BTreeSet<SessionRef>,
     ) -> BTreeMap<SessionRef, crate::links::ledger::ThreadSource> {
         BTreeMap::new()
+    }
+}
+
+/// What Memory tells every new session of the Project, whose store stands
+/// beside `suggestions`. One that cannot be read, or was never made, is
+/// logged, and the run goes on as with Memory off.
+fn told_by_memory(suggestions: &Path, project: &str) -> Option<Vec<Told>> {
+    let database = hide_memory::database_path(suggestions.parent()?);
+    let read = || {
+        let store = hide_memory::MemoryStore::open_read_only(&database)?;
+        if !store.project_enabled(project)? {
+            return Ok(None);
+        }
+        store
+            .told_habits(project, crate::runtime::unix_milliseconds())
+            .map(Some)
+    };
+    match read() {
+        Ok(told) => told.map(|told| {
+            told.into_iter()
+                .map(|(number, line)| Told {
+                    memory: hide_memory::card_name(number),
+                    line,
+                })
+                .collect()
+        }),
+        Err(error) => {
+            let error: hide_memory::MemoryError = error;
+            crate::diagnostic!(json!({
+                "component": "suggestions", "kind": "run.memory_unread",
+                "project_id": project, "message": error.to_string(),
+            }));
+            None
+        }
     }
 }
 
@@ -971,6 +1005,54 @@ impl Worker {
         true
     }
 
+    /// Skips each suggestion the operator answered neither way for
+    /// [`policy::UNANSWERED_MS`]: it returns as a skipped one does, and ⚙
+    /// lists it. Answers whether any was.
+    fn skip_unanswered(&mut self, project: &str) -> bool {
+        let now = self.now();
+        let Ok(store) = self.store.as_ref() else {
+            return false;
+        };
+        let loaded = store.state(project).and_then(|state| {
+            let (notebook, lives) = store.notebook(project)?;
+            Ok((state, notebook, lives))
+        });
+        let (state, notebook, lives) = match loaded {
+            Ok(loaded) => loaded,
+            Err(code) => {
+                log_store("unanswered", &code);
+                return false;
+            }
+        };
+        // Off, nothing can be answered.
+        if !state.settings.active() {
+            return false;
+        }
+        let unanswered = notebook
+            .lines
+            .iter()
+            .filter(|line| line.stage == Stage::Suggested && line.struck.is_none())
+            .filter(|line| {
+                lives
+                    .get(&line.id)
+                    .and_then(|life| life.raised_at_unix_ms)
+                    .max(state.resumed_at_unix_ms)
+                    .is_some_and(|open_since| {
+                        now.saturating_sub(open_since) >= policy::UNANSWERED_MS
+                    })
+            })
+            .map(|line| line.id)
+            .collect::<Vec<_>>();
+        for line in &unanswered {
+            crate::diagnostic!(json!({
+                "component": "suggestions", "kind": "suggestion.unanswered",
+                "project_id": project, "line": line.0,
+            }));
+            self.act(project, *line, LineAction::Dismiss);
+        }
+        !unanswered.is_empty()
+    }
+
     /// Ends each watch of the Project that is over (B15); answers whether
     /// any ended.
     fn settle(&mut self, project: &str) -> bool {
@@ -1017,7 +1099,8 @@ impl Worker {
         ended
     }
 
-    /// Looks at every Project's watches, for the ones whose time ran out.
+    /// Looks at every Project's watches and open suggestions, for the ones
+    /// whose time ran out.
     fn settle_all(&mut self, sink: &impl Sink) {
         let projects = match self.store.as_ref().map(SuggestionStore::projects) {
             Ok(Ok(projects)) => projects,
@@ -1026,7 +1109,12 @@ impl Worker {
         };
         let mut ended = false;
         for project in &projects {
-            if self.settle(project) {
+            let skipped = self.skip_unanswered(project);
+            if skipped {
+                self.raise(project);
+                self.auto_apply(project, sink);
+            }
+            if self.settle(project) || skipped {
                 ended = true;
                 self.publish_if_opened(project, sink);
             }
@@ -1075,6 +1163,7 @@ impl Worker {
     }
 
     fn change_settings(&mut self, project: &str, change: SettingsChange, sink: &impl Sink) {
+        let now = self.now();
         let Ok(store) = self.store.as_mut() else {
             return;
         };
@@ -1082,6 +1171,7 @@ impl Worker {
             Ok(state) => state,
             Err(code) => return log_store("settings", &code),
         };
+        let was_active = state.settings.active();
         let settings = &mut state.settings;
         let mut restore = None;
         match change {
@@ -1107,7 +1197,10 @@ impl Worker {
                 }
             }
             SettingsChange::Suggestions(on) => settings.suggestions_enabled = on,
-            SettingsChange::Quantity(quantity) => settings.quantity = quantity,
+            SettingsChange::Quantity(quantity) => {
+                settings.quantity = quantity;
+                settings.quantity_picked = true;
+            }
             SettingsChange::ApplyMode(mode) => settings.apply_mode = mode,
             SettingsChange::SignalGroup(group, on) => {
                 if on {
@@ -1118,6 +1211,9 @@ impl Worker {
             }
         }
         let active = state.settings.active();
+        if active && !was_active {
+            state.resumed_at_unix_ms = Some(now);
+        }
         if let Err(code) = store.save_state(project, &state) {
             return log_store("settings", &code);
         }
@@ -1430,6 +1526,7 @@ impl Worker {
         let input = AnalysisInput {
             project_id: project.to_owned(),
             records: index.clone(),
+            told: told_by_memory(&self.options.store, project),
             language: gate.language,
             budget: AnalysisBudget {
                 max_turns: policy::RUN_TURNS,
@@ -1554,6 +1651,7 @@ impl Worker {
         let input = AnalysisInput {
             project_id: project.to_owned(),
             records: index,
+            told: None,
             language: hide_ai::OutputLanguage::English,
             budget: AnalysisBudget {
                 max_turns: 0,
@@ -1740,6 +1838,7 @@ impl Worker {
                 local.recurred_at_unix_ms = None;
                 local.failure = None;
                 line.stage = Stage::Suggested;
+                life.raised_at_unix_ms = Some(now);
                 "reverted"
             }
             Err(refusal) => {
@@ -1806,6 +1905,7 @@ impl Worker {
             let mut line = line.clone();
             line.stage = Stage::Suggested;
             line.updated_at_unix_ms = now;
+            life.raised_at_unix_ms = Some(now);
             if let Some(local) = life.local.as_mut() {
                 local.recurred_at_unix_ms = Some(now);
             }
@@ -2271,6 +2371,11 @@ mod tests {
             self.next_read()
         }
 
+        /// The operator chose 보통: more than one suggestion rises in a week.
+        fn three_a_week(&self) {
+            self.settings(SettingsChange::Quantity(Quantity::Normal));
+        }
+
         fn fail_in_sessions(&self, tag: &str, sessions: &[&str]) {
             let at = self.clock.load(Ordering::SeqCst);
             self.send(Command::Observe {
@@ -2339,6 +2444,23 @@ mod tests {
             self.send(Command::IntroSeen);
         }
 
+        /// Lets the time pass and the worker look at it, and answers what is
+        /// to choose from then.
+        fn pass(&self, ms: u64) -> Vec<String> {
+            self.clock.fetch_add(ms, Ordering::SeqCst);
+            self.handled();
+            while self.reads.try_recv().is_ok() {}
+            let read = self.open();
+            let chosen = read
+                .rows
+                .iter()
+                .filter(|row| {
+                    row.group == SuggestionGroup::Choose && row.state == SuggestionState::New
+                })
+                .map(|row| row.id.clone());
+            chosen.collect()
+        }
+
         /// Returns once the worker has handled every command sent before
         /// and looked at the clock after them. A pen with no run of its
         /// Project is refused and changes nothing; its answer comes after
@@ -2404,6 +2526,7 @@ mod tests {
         )
         .unwrap();
         fixture.open();
+        fixture.three_a_week();
         let observe = |facts| {
             fixture.send(Command::ObserveProject {
                 project_id: "project/repo".into(),
@@ -2471,6 +2594,7 @@ mod tests {
         let path = hide_kit::layout::global_instruction(&state_dir);
         std::fs::write(&path, "My own line.\n").unwrap();
         fixture.open();
+        fixture.three_a_week();
         let observe = |facts| {
             fixture.send(Command::ObserveProject {
                 project_id: "project/repo".into(),
@@ -2511,6 +2635,45 @@ mod tests {
             "My own line.\n  Answer the operator in Korean.\n",
             "the operator's own line stays"
         );
+    }
+
+    /// A line back in the tab by Undo, long after it first rose, has its two
+    /// weeks to be answered from then.
+    #[test]
+    fn an_undone_line_waits_for_an_answer_from_the_undo() {
+        let fixture = Fixture::new();
+        fixture.open();
+        fixture.three_a_week();
+        let observe = |facts| {
+            fixture.send(Command::ObserveProject {
+                project_id: "project/repo".into(),
+                facts,
+            })
+        };
+        observe(vec![said("a", 1, START - 3, START - 10)]);
+        observe(vec![
+            said("a", 4, START - 2, START - 10),
+            said("b", 2, START - 1, START - 5),
+        ]);
+        let read = fixture.read_until(|read| !chosen(read).is_empty());
+        let line = read::line_of_row(&read.rows[0].id).unwrap();
+        let seen = read.rows[0].local.as_ref().unwrap().preview.clone();
+        let act = |action, seen| {
+            fixture.send(Command::Action {
+                project: project(),
+                line,
+                action,
+                seen,
+            })
+        };
+        act(LineAction::Apply, seen);
+        fixture.read_until(|read| read.rows[0].group == SuggestionGroup::Applied);
+        fixture.pass(policy::UNANSWERED_MS);
+        act(LineAction::Revert, None);
+        fixture.read_until(|read| read.rows[0].group == SuggestionGroup::Choose);
+        let look = policy::SETTLE_EVERY_MS;
+        assert_eq!(fixture.pass(policy::UNANSWERED_MS - look).len(), 1);
+        assert!(fixture.pass(look).is_empty(), "two weeks after the undo");
     }
 
     fn project() -> ProjectRef {
@@ -2563,6 +2726,7 @@ mod tests {
     fn evidence_whose_session_is_gone_is_drawn_gone_and_a_pull_request_has_its_address() {
         let fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         let at = fixture.clock.load(Ordering::SeqCst);
         fixture.send(Command::Observe {
@@ -2635,6 +2799,7 @@ mod tests {
     fn a_weak_line_waits_fourteen_quiet_days_from_the_first_look() {
         let fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1"]);
         fixture.wake_and_wait_out_the_delay();
         let read = fixture.read_until(|read| read.status == SuggestionsStatus::NoneToday);
@@ -2818,6 +2983,7 @@ mod tests {
     fn a_pressed_line_is_handed_on_and_its_moves_are_kept() {
         let mut fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         fixture.read_until(|read| !chosen(read).is_empty());
@@ -2953,6 +3119,7 @@ mod tests {
     fn a_skipped_line_comes_back_once_when_its_evidence_doubles() {
         let fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         let read = fixture.read_until(|read| !chosen(read).is_empty());
@@ -3017,6 +3184,84 @@ mod tests {
         );
     }
 
+    /// Operator decision 2026-12-29: with one suggestion open at a time, one
+    /// nobody answers gives its place to the next after two weeks, and is
+    /// kept as a skipped one is.
+    #[test]
+    fn a_suggestion_nobody_answers_gives_its_place_to_the_next() {
+        let fixture = Fixture::new();
+        fixture.open();
+        // Enough of both that weeks later the second still rises.
+        let sessions = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+        fixture.fail_in_sessions("cargo test", &sessions);
+        fixture.fail_in_sessions("pnpm lint", &sessions[1..]);
+        fixture.wake_and_wait_out_the_delay();
+        let read = fixture.read_until(|read| !chosen(read).is_empty());
+        let first = chosen(&read)[0].to_owned();
+        assert_eq!(chosen(&read).len(), 1);
+
+        let still = |chosen: Vec<String>| assert_eq!(chosen, [first.as_str()]);
+        still(fixture.pass(policy::UNANSWERED_MS - policy::DAY_MS));
+        // Turned off, it could not be answered, and the days do not count.
+        fixture.settings(SettingsChange::Suggestions(false));
+        fixture.pass(policy::UNANSWERED_MS);
+        fixture.settings(SettingsChange::Suggestions(true));
+        still(fixture.pass(policy::UNANSWERED_MS - policy::SETTLE_EVERY_MS));
+
+        let next = fixture.pass(policy::SETTLE_EVERY_MS);
+        assert_eq!(next.len(), 1, "the other problem");
+        assert_ne!(next[0], first);
+        let read = fixture.open();
+        assert_eq!(read.settings.dismissed.len(), 1);
+        assert_eq!(read.settings.dismissed[0].id, first);
+        assert!(read.settings.dismissed[0].may_return);
+    }
+
+    /// Operator decision 2026-12-29: what Memory tells every session is
+    /// handed to the investigation while Memory is on for the Project, so it
+    /// leaves those mistakes to Memory; off, it is told so by silence.
+    #[test]
+    fn the_investigation_hears_what_memory_tells_only_while_memory_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let suggestions = crate::suggestions::store::path(dir.path());
+        assert_eq!(told_by_memory(&suggestions, "p"), None, "no store");
+        let mut store =
+            hide_memory::MemoryStore::open(&hide_memory::database_path(dir.path())).unwrap();
+        store
+            .ensure_project("p", Path::new("/p"), crate::node::TEST_NODE)
+            .unwrap();
+        store.set_enabled("p", true, true).unwrap();
+        assert_eq!(told_by_memory(&suggestions, "p"), Some(vec![]));
+        let now = crate::runtime::unix_milliseconds();
+        let notes = ["a", "b", "c"].map(|session| hide_memory::HabitNote {
+            provider: "claude".into(),
+            session_id: session.into(),
+            at_unix_ms: now,
+            text: "ssh waited for input".into(),
+        });
+        let found = hide_memory::FoundHabits {
+            new: vec![hide_memory::NewHabit {
+                title: "Close stdin".into(),
+                rule: "Give ssh /dev/null as its input".into(),
+                notes: notes.to_vec(),
+            }],
+            ..Default::default()
+        };
+        let number = store
+            .keep_habits("p", "claude", &found, now)
+            .unwrap()
+            .created[0];
+        assert_eq!(
+            told_by_memory(&suggestions, "p"),
+            Some(vec![Told {
+                memory: format!("m{number}"),
+                line: "Give ssh /dev/null as its input".into(),
+            }])
+        );
+        store.set_enabled("p", false, true).unwrap();
+        assert_eq!(told_by_memory(&suggestions, "p"), None, "turned off");
+    }
+
     /// D-43: the line keeps what it stood on at the skip, so the records
     /// leaving the ledger with age do not lower what a return has to reach.
     #[test]
@@ -3060,6 +3305,7 @@ mod tests {
     fn a_skip_without_kept_evidence_stays_skipped() {
         let mut fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         fixture.read_until(|read| !chosen(read).is_empty());

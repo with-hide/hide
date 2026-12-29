@@ -231,6 +231,7 @@ impl TurnHost for Host<'_> {
             turn,
             &self.carried,
             &self.input.records,
+            self.input.told.as_deref(),
             self.pen.notebook(),
             self.started_unix_ms,
         );

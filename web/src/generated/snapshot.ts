@@ -17435,6 +17435,11 @@ export interface SuggestionRow {
    */
   escalated: SuggestionEscalationSnapshot | null;
   evidence: SuggestionEvidence[];
+  /**
+   * The sessions the problem was seen in, each once: all of them, where
+   * `evidence` holds the newest records alone.
+   */
+  sessions: number;
   attempt: SuggestionAttemptSnapshot | null;
   watch: SuggestionWatchSnapshot | null;
   /**
