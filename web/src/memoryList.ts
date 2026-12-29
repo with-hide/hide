@@ -25,8 +25,24 @@ export function memoryCards(project: ProjectMemory): MemoryRow[] {
   return project.rows.filter((row) => !asked.has(row.number));
 }
 
+/** The three things Memory holds, in the order the tab lists them. */
+export type MemoryGroup = "asked" | "habit" | "decided";
+
 /**
- * The cards on screen and how many are folded under `그 외 N`: the first
+ * The cards by what they are to the operator: what they keep saying, what
+ * agents here keep getting wrong, and the rest, decided together. The first
+ * two are the ones every session starts with, the most repeated first; a
+ * group with no card is left out.
+ */
+export function memoryGroups(cards: MemoryRow[]): { group: MemoryGroup; rows: MemoryRow[] }[] {
+  const asked = cards.filter((row) => !row.habit && row.asked_sessions).sort((a, b) => b.asked_sessions! - a.asked_sessions!);
+  const habit = cards.filter((row) => row.habit).sort((a, b) => b.habit!.sessions - a.habit!.sessions);
+  const decided = cards.filter((row) => !row.habit && !row.asked_sessions);
+  return ([{ group: "asked", rows: asked }, { group: "habit", rows: habit }, { group: "decided", rows: decided }] as const).filter(({ rows }) => rows.length > 0);
+}
+
+/**
+ * The cards of one group on screen and how many are folded under `그 외 N`: the first
  * few, plus the card shown in full and every card on its way into the
  * repository wherever they sit, so neither a card opened from a
  * conversation nor one just promoted is hidden; a search shows every match.

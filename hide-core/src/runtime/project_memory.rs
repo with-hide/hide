@@ -1752,6 +1752,9 @@ fn load_opened_memory(
                             provider_label: provider_label(&source.provider),
                             at_unix_ms: source.at_unix_ms,
                             human: source.human,
+                            note: source.quote.filter(|_| {
+                                !source.human && item.kind == hide_memory::CandidateKind::Habit
+                            }),
                         })
                         .collect(),
                     previous: detail.previous.map(|previous| MemoryPreviousSnapshot {
@@ -1983,6 +1986,7 @@ mod tests {
                     provider_label: "cursor".to_owned(),
                     at_unix_ms: Some(77),
                     human: true,
+                    note: None,
                 }],
                 previous: None,
                 changes: Vec::new(),

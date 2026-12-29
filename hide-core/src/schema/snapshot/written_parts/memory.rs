@@ -166,6 +166,7 @@ fn memory_source_snapshot() -> MemorySourceSnapshot {
         provider_label: text("provider_label"),
         at_unix_ms: Some(1),
         human: true,
+        note: Some(text("note")),
     }
 }
 

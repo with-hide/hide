@@ -5847,6 +5847,10 @@ pub struct MemorySourceSnapshot {
     pub at_unix_ms: Option<u64>,
     /// The operator's own words.
     pub human: bool,
+    /// Where an agent lost time, as the end of its turn named it: a habit's
+    /// source alone has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

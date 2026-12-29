@@ -13,7 +13,7 @@ import type { LaneFrame, LaneSizes, WorkspaceView } from "../workspace";
 import { hideAiSceneProject } from "./HideAiScene";
 import { blankWorkspaceView } from "../blankRows";
 
-export const MEMORY_SCENE_STATES = ["workspace", "correction", "off", "ai_not_ready", "analyzing", "empty", "unreadable", "forgotten", "verifying", "reconsent", "checking", "check_budget_exhausted", "evicted", "full", "upkeep"] as const;
+export const MEMORY_SCENE_STATES = ["workspace", "correction", "off", "ai_not_ready", "analyzing", "empty", "unreadable", "forgotten", "verifying", "reconsent", "checking", "check_budget_exhausted", "evicted", "full", "upkeep", "habit"] as const;
 export type MemorySceneState = (typeof MEMORY_SCENE_STATES)[number];
 export type MemorySceneLanguage = "en" | "ko" | "zh-CN" | "ja";
 export type MemorySceneParams = { theme: "light" | "dark"; state: MemorySceneState; width: number; language: MemorySceneLanguage };
@@ -32,7 +32,14 @@ const MINUTE = 60_000;
 const row = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
   number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: Date.now() - ago, verifying: false, promotion, stale: false,
 });
+const asked = (card: MemoryRow, sessions: number): MemoryRow => ({ ...card, asked_sessions: sessions });
+const habit = (number: number, title: string, sessions: number, repeated = 0, quiet = false): MemoryRow => ({ ...row(number, title, "habit", 0, 0, 0, 2 * 1440 * MINUTE), habit: { sessions, repeated, quiet } });
 const ROWS: MemoryRow[] = [
+  asked(row(2, "설명은 쉬운 말과 예시로 먼저 한다", "preference", 4, 1, 14, 1440 * MINUTE), 12),
+  asked(row(4, "CI가 초록이면 묻지 않고 합친다", "rule", 5, 2, 11, 3 * 1440 * MINUTE), 9),
+  habit(41, "SSH·백그라운드 명령은 표준 입력 닫기", 5, 0, true),
+  habit(42, "테스트 필터는 파일 경로로 지정하기", 4),
+  habit(43, "zsh 변수는 단어로 나뉘지 않음", 10, 2),
   row(17, "스크린샷이 큰 세션을 읽다 막히면 종 알림이 멈추므로, 먼저 tool_result 크기를 확인한다", "lesson", 0, 0, 1, 60 * MINUTE),
   row(7, "앱 교체는 운영자가 요청할 때만 한다", "rule", 6, 4, 2, 5 * 1440 * MINUTE, { state: "running", agent: { name: "memory-promote-m7", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
   row(9, "라이선스는 FCL로 바꾸고 저장소는 공개로 둔다", "decision", 3, 2, 2, 3 * 1440 * MINUTE, { state: "pr_open", agent: null, pr_number: 924, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
@@ -77,6 +84,20 @@ export function memorySceneProject(state: MemorySceneState): ProjectMemory {
     case "full": return { ...base, capacity_reached: true, evicted_cards: 3, evicted_through_unix_ms: Date.now() - 5 * MINUTE };
     // What Memory keeps by itself (PRD memory-self-improve B21, B22, B27, B34):
     // an unused card's mark, a card's change history and the archive.
+    // A habit in full: the conversations it was seen in, each with what happened there.
+    case "habit": return {
+      ...base,
+      expanded: {
+        number: 42,
+        body: "e2e 테스트는 필터 단어 대신 테스트 파일 경로로 골라 실행한다. 단어가 작업 폴더 경로에도 걸리면 전부 돈다.",
+        cited_paths: [],
+        sources: [
+          { provider_label: "Claude Code", at_unix_ms: Date.now() - 1440 * MINUTE, human: false, note: "필터 'memory'가 폴더 이름에 걸려 e2e 400개가 모두 돌았어요" },
+          { provider_label: "Codex", at_unix_ms: Date.now() - 3 * 1440 * MINUTE, human: false, note: "테스트 한 개를 고르려다 전체를 20분 돌렸어요" },
+        ],
+        previous: null, changes: [],
+      },
+    };
     case "upkeep": return {
       ...base,
       rows: [ROWS[5]!, { ...ROWS[7]!, stale: true }, ROWS[6]!],

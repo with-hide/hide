@@ -186,6 +186,30 @@ describe("the Memory tab", () => {
     expect(container.querySelector("[data-memory-questions]")).toBeNull();
   });
 
+  it("says under each card why Memory holds it, and what happened behind a habit once it is open", async () => {
+    const habit = (number: number, state: NonNullable<MemoryRow["habit"]>) => row(number, { kind: "habit", habit: state });
+    const rows = [
+      row(1, { updated_at_unix_ms: new Date(2026, 11, 21, 12).getTime() }), row(2, { asked_sessions: 12 }),
+      habit(3, { sessions: 4, repeated: 0, quiet: false }), habit(4, { sessions: 5, repeated: 0, quiet: true }), habit(5, { sessions: 6, repeated: 2, quiet: false }),
+    ];
+    const expanded: ProjectMemory["expanded"] = { number: 3, body: "Give ssh /dev/null as its input", cited_paths: [], sources: [{ provider_label: "Codex", at_unix_ms: 1, human: false, note: "ssh waited for input" }], previous: null, changes: [] };
+    await render(memory({ rows, expanded }));
+    const groups = [...container.querySelectorAll("[data-memory-group]")];
+    expect(groups.map((group) => [group.getAttribute("data-memory-group"), [...group.querySelectorAll("[data-memory-card]")].map((card) => card.getAttribute("data-memory-card"))])).toEqual([["asked", ["2"]], ["habit", ["5", "4", "3"]], ["decided", ["1"]]]);
+    const note = (number: number) => container.querySelector(`[data-memory-note='${number}']`)!;
+    expect([1, 2, 3, 4, 5].map((number) => note(number).textContent)).toEqual([
+      "From a conversation on December 21", "Said in 12 conversations", "Seen in 4 conversations, and agents are told",
+      "Has not come back since agents were told", "Came back in 2 conversations after being told",
+    ]);
+    expect(note(4).className).toContain("text-success");
+    expect(container.querySelector("[data-memory-facts='3']")?.textContent).toContain("m3");
+    expect(container.querySelector("[data-memory-source-note]")?.textContent).toBe("ssh waited for input");
+    // A search answers in its own order, in one list.
+    await render(memory({ rows, search: { query: "ssh", numbers: [1, 3] } }));
+    expect(container.querySelector("[data-memory-group]")).toBeNull();
+    expect([...container.querySelectorAll("[data-memory-card]")].map((card) => card.getAttribute("data-memory-card"))).toEqual(["1", "3"]);
+  });
+
   it("keeps a memory on its way into the documents in the list with its line until merged", async () => {
     const promotion = { state: "pr_open" as const, agent: null, pr_number: 1050, pr_url: "https://github.com/acme/one/pull/1050", target_path: "AGENTS.md", github_failure: null, started_at_unix_ms: 1, pr_reference: null };
     await render(memory({ rows: [row(3, { promotion: { ...promotion, state: "running", pr_number: null } }), row(7, { promotion })] }));
