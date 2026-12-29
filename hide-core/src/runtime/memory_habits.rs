@@ -9,7 +9,8 @@
 //! 제안 is for.
 //!
 //! A search is the last thing a pass does and its failure is its own: it
-//! waits an hour and takes nothing from the conversations' analysis.
+//! waits longer each time, up to a day, and takes nothing from the
+//! conversations' analysis.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -27,12 +28,28 @@ use super::memory_analysis::{AnalysisFailure, FailureScope, admit_call};
 use crate::suggestions::policy::DAY_MS;
 use crate::suggestions::store::improvement_notes;
 
-/// How long a Project whose search failed waits for the next.
+/// How long a Project whose search failed waits for the next; twice as long
+/// after each further failure, and never longer than a day.
 const RETRY_AFTER_MS: u64 = 60 * 60 * 1_000;
 
-/// The Projects whose search failed, and until when each waits, as the
-/// runtime keeps them between passes.
-pub(super) type HabitWaits = HashMap<String, u64>;
+/// The Projects whose search failed, as the runtime keeps them between
+/// passes.
+pub(super) type HabitWaits = HashMap<String, HabitWait>;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HabitWait {
+    since_unix_ms: u64,
+    for_ms: u64,
+}
+
+impl HabitWait {
+    /// The wait is over, or was begun by a clock that ran ahead.
+    fn over(self, now_unix_ms: u64) -> bool {
+        now_unix_ms
+            .checked_sub(self.since_unix_ms)
+            .is_none_or(|passed| passed >= self.for_ms)
+    }
+}
 
 /// What one Project's search did, for the pass.
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -62,13 +79,10 @@ pub(super) fn seek(
     waits: &mut HabitWaits,
 ) -> Sought {
     let mut sought = Sought::default();
-    if waits
-        .get(project_id)
-        .is_some_and(|until| now_unix_ms < *until && *until - now_unix_ms <= RETRY_AFTER_MS)
-    {
+    let waited = waits.get(project_id).copied();
+    if waited.is_some_and(|wait| !wait.over(now_unix_ms)) {
         return sought;
     }
-    waits.remove(project_id);
     let searched = search(
         asker,
         store,
@@ -79,6 +93,7 @@ pub(super) fn seek(
         &mut sought,
     );
     let Err(failure) = searched else {
+        waits.remove(project_id);
         return sought;
     };
     let (reason, message) = match &failure {
@@ -88,7 +103,11 @@ pub(super) fn seek(
         AnalysisFailure::Provider(error) => (error.class(), None),
         AnalysisFailure::Local(message) => ("local", Some(message)),
     };
-    waits.insert(project_id.to_owned(), now_unix_ms + RETRY_AFTER_MS);
+    let wait = HabitWait {
+        since_unix_ms: now_unix_ms,
+        for_ms: waited.map_or(RETRY_AFTER_MS, |wait| (wait.for_ms * 2).min(DAY_MS)),
+    };
+    waits.insert(project_id.to_owned(), wait);
     crate::diagnostic!(json!({
         "component": "memory", "kind": "habits.failed",
         "project_id": project_id, "reason": reason, "message": message,
@@ -150,14 +169,15 @@ fn search(
     let ended = if news && (notes.enough() || !known.is_empty()) {
         run.ask_about(store, &notes, &known, &mut found)
     } else {
-        Ok(false)
+        Ok(Ended::default())
     };
     // What a search found before it was cut short is kept, and the search is
     // made again for the rest.
-    found.search = ended.as_ref().ok().map(|waiting| HabitSearch {
+    found.search = ended.as_ref().ok().map(|ended| HabitSearch {
         sought_at_unix_ms: now_unix_ms,
-        seen_through_unix_ms: seen_through,
-        waiting: *waiting,
+        // A note nobody sorted may be a known mistake again.
+        seen_through_unix_ms: seen_through.filter(|_| !ended.unsorted),
+        waiting: ended.waiting,
     });
     let provider = run.provider;
     let kept = store
@@ -178,6 +198,16 @@ fn search(
     ended.map(|_| ())
 }
 
+/// How a search that reached its end left the notes.
+#[derive(Default)]
+struct Ended {
+    /// A group is left for the next search: past the day's checks, or
+    /// answered unusably.
+    waiting: bool,
+    /// The notes were not sorted at all.
+    unsorted: bool,
+}
+
 /// One search's questions.
 struct Run<'a> {
     asker: &'a Asker<'a>,
@@ -189,15 +219,14 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Asks both questions and answers whether a group is left for the next
-    /// search: past the day's checks, or answered unusably.
+    /// Asks both questions.
     fn ask_about(
         &mut self,
         store: &MemoryStore,
         notes: &NumberedNotes,
         known: &[hide_memory::KnownHabit],
         found: &mut FoundHabits,
-    ) -> Result<bool, AnalysisFailure> {
+    ) -> Result<Ended, AnalysisFailure> {
         let request = find_request(
             self.id("find"),
             self.project_id,
@@ -207,7 +236,10 @@ impl Run<'_> {
         );
         let Some(sorted) = self.ask(store, request, |value| parse_found(value, known, notes))?
         else {
-            return Ok(true);
+            return Ok(Ended {
+                waiting: true,
+                unsorted: true,
+            });
         };
         found.again = sorted.again;
         let mut waiting = sorted.groups.len() > HABIT_CHECKS_PER_SEARCH;
@@ -236,7 +268,10 @@ impl Run<'_> {
                 Some(Judged::Unusable) | None => waiting = true,
             }
         }
-        Ok(waiting)
+        Ok(Ended {
+            waiting,
+            unsorted: false,
+        })
     }
 
     fn id(&self, step: &str) -> String {
@@ -479,16 +514,25 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_search_waits_an_hour_and_an_unusable_answer_a_day() {
+    fn a_failed_search_waits_longer_each_time_and_an_unusable_answer_a_day() {
         let fixture = Fixture::new();
-        assert!(fixture.seek(0, NOW, vec![]).asked);
-        assert_eq!(fixture.asked().len(), 1);
-        fixture.seek(0, NOW + RETRY_AFTER_MS - 1, vec![]);
-        assert!(fixture.asked().is_empty());
+        let mut at = NOW;
+        for wait in [1, 2, 4, 8, 16, 24, 24] {
+            assert!(fixture.seek(0, at, vec![]).asked);
+            assert_eq!(fixture.asked().len(), 1);
+            let next = at + wait * RETRY_AFTER_MS;
+            fixture.seek(0, next - 1, vec![]);
+            assert!(fixture.asked().is_empty(), "after {wait} h");
+            at = next;
+        }
+        for session in ["d", "e", "f"] {
+            fixture.slipped(session, at - 1);
+        }
         let unusable = json!({"nothing": "asked for"});
-        let at = NOW + RETRY_AFTER_MS;
         assert!(!fixture.seek(0, at, vec![unusable]).changed);
         assert_eq!(fixture.asked().len(), 1);
+        let search = fixture.store().habit_search(P).unwrap().unwrap();
+        assert_eq!((search.seen_through_unix_ms, search.waiting), (None, true));
         fixture.seek(0, at + 1, vec![one_group(), kept()]);
         assert!(fixture.asked().is_empty());
         // Nothing was said since, and what was left is asked about again.
@@ -511,6 +555,21 @@ mod tests {
         let asked = fixture.asked();
         assert_eq!(asked[0]["notes"].as_array().unwrap().len(), 3);
         assert_eq!(fixture.lines().len(), 2);
+
+        // The next day one new note is the known mistake again and the check
+        // of an older group fails: the retry asks about that group, though
+        // nothing was said since.
+        for session in ["g", "h", "i"] {
+            fixture.slipped(session, NOW - DAY_MS);
+        }
+        let day = NOW + RETRY_AFTER_MS + DAY_MS;
+        fixture.slipped("j", day - 1);
+        let sorted = json!({"known": [{"habit": 1, "notes": [1]}],
+            "new": [{"rule": "three", "notes": [2, 3, 4]}]});
+        assert!(fixture.seek(0, day, vec![sorted]).changed);
+        fixture.asked();
+        fixture.seek(0, day + RETRY_AFTER_MS, vec![one_group(), kept()]);
+        assert_eq!(fixture.asked()[0]["notes"].as_array().unwrap().len(), 3);
     }
 
     #[test]

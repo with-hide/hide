@@ -8,10 +8,10 @@
 //! A habit is a card and not a list beside them, so it is searched, shown,
 //! forgotten, brought back and archived as every card is, and the receipt of
 //! a session's start says which sessions had been told. It differs in what it
-//! rests on: what agents did, never a document or the operator's words. So no
-//! document is checked for it, it is never offered for one, it is not
-//! rechecked, and the analysis of a conversation neither folds it into
-//! another card nor corrects it.
+//! rests on: what agents did, never a document. So no document is checked for
+//! it, it is never offered for one, it is not rechecked, and in the analysis
+//! of a conversation only the operator's words correct it, into a card of
+//! theirs, and nothing folds it into another.
 
 use super::*;
 use std::collections::HashMap;
@@ -113,8 +113,8 @@ pub struct FoundHabits {
     /// Notes looked at and left out for good: the group they were in is no
     /// habit, so only later notes can make it one.
     pub passed: Vec<HabitNote>,
-    /// The search as it ended; absent for one cut short, which is made
-    /// again.
+    /// The search as it ended; absent for one cut short, which leaves the
+    /// day unsearched and its notes waiting.
     pub search: Option<HabitSearch>,
 }
 
@@ -163,6 +163,15 @@ fn began_told(of: &str, session: &str) -> String {
          JOIN session_sources ss ON ss.project_id=i.project_id AND ss.provider=ir.runtime AND ss.id=ir.session_id AND ss.started_at_ms>=i.created_at_ms \
          WHERE g.item_id=i.id AND ir.kind='index' AND ir.runtime={of} AND ir.session_id={session})"
     )
+}
+
+/// Whether the card is a habit now.
+pub(super) fn is_habit(connection: &Connection, item_id: &str) -> Result<bool, MemoryError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision WHERE i.id=?1 AND r.kind='habit')",
+        [item_id],
+        |row| row.get(0),
+    )?)
 }
 
 impl MemoryStore {
@@ -342,8 +351,16 @@ impl MemoryStore {
             "DELETE FROM habit_notes_passed WHERE project_id=?1 AND at_ms<?2",
             params![project_id, now_unix_ms.saturating_sub(HABIT_WINDOW_MS)],
         )?;
-        if let Some(search) = found.search {
+        let Some(search) = found.search else {
             transaction.execute(
+                "UPDATE habit_searches SET waiting=1 WHERE project_id=?1",
+                [project_id],
+            )?;
+            transaction.commit()?;
+            certify_projection(&self.connection)?;
+            return Ok(summary);
+        };
+        transaction.execute(
                 "INSERT INTO habit_searches(project_id,sought_at_ms,seen_through_ms,waiting) VALUES(?1,?2,?3,?4) \
                  ON CONFLICT(project_id) DO UPDATE SET sought_at_ms=excluded.sought_at_ms,waiting=excluded.waiting,seen_through_ms=MAX(COALESCE(seen_through_ms,0),COALESCE(excluded.seen_through_ms,0))",
                 params![
@@ -353,7 +370,6 @@ impl MemoryStore {
                     search.waiting
                 ],
             )?;
-        }
         transaction.commit()?;
         certify_projection(&self.connection)?;
         Ok(summary)
@@ -835,20 +851,115 @@ mod tests {
         assert_eq!(start(&store).len(), 1);
     }
 
+    /// A conversation's answer about the habit `target`, from the operator's
+    /// words or an agent's alone.
+    fn told_of(relation: CandidateRelation, human: bool) -> Candidate {
+        Candidate {
+            text: "Leave standard input open".into(),
+            title: String::new(),
+            aliases: vec![],
+            kind: CandidateKind::Rule,
+            confidence: 0.9,
+            salience: 0.9,
+            source_offsets: vec![1, 2],
+            human_offsets: if human { vec![1] } else { vec![] },
+            source_times: [(1, now() + 1), (2, now() + 1)].into(),
+            source_words: Default::default(),
+            cited_paths: vec![],
+            relation,
+        }
+    }
+
+    fn conversation(store: &mut MemoryStore, session: &str, answer: Candidate) -> ApplySummary {
+        store
+            .apply_candidates(
+                &AnalysisBatch {
+                    id: session.into(),
+                    project_id: P.into(),
+                    provider: "claude".into(),
+                    analysis_provider: "claude".into(),
+                    session_id: session.into(),
+                    content_hash: session.into(),
+                    created_at_unix_ms: now() + 2,
+                },
+                &[answer],
+            )
+            .unwrap()
+    }
+
     #[test]
-    fn the_analysis_of_a_conversation_is_never_shown_a_habit() {
+    fn a_conversation_changes_a_habit_only_by_the_operators_words_and_is_no_sighting() {
         let (_temp, mut store) = store();
-        keep(
-            &mut store,
-            &found("Close standard input for ssh", now()),
-            now(),
+        let habit = found("Close standard input for ssh", now());
+        let number = keep(&mut store, &habit, now()).created[0];
+        let id = id_of(&store, number);
+        assert_eq!(
+            store
+                .similar(P, "standard input for ssh", 30, 65_536)
+                .unwrap()
+                .len(),
+            1
         );
-        let similar = store
-            .similar(P, "Close standard input for ssh", 30, 64 * 1024)
-            .unwrap();
-        assert!(similar.is_empty());
-        assert_eq!(store.search(P, "standard input", 10).unwrap().len(), 1);
+        for (session, human) in [("agrees", false), ("asks", true)] {
+            let same = CandidateRelation::Same {
+                target_id: id.clone(),
+            };
+            conversation(&mut store, session, told_of(same, human));
+            assert_eq!(start(&store)[0].habit, Some(3), "{session}");
+        }
+        let conflicts = CandidateRelation::Conflicts {
+            target_id: id.clone(),
+        };
+        assert_eq!(
+            conversation(&mut store, "agent", told_of(conflicts, false)).kept,
+            1
+        );
+        assert_eq!(start(&store)[0].text, "Close standard input for ssh");
+        let other = conversation(&mut store, "other", told_of(CandidateRelation::New, true));
+        let CandidateOutcome::Created { number } = other.outcomes[0] else {
+            panic!("a new card");
+        };
+        let merge = Merge {
+            keep_id: id_of(&store, number),
+            absorbed_ids: vec![id.clone()],
+        };
+        let transaction = store.connection.transaction().unwrap();
+        let batch = AnalysisBatch {
+            id: "merge".into(),
+            project_id: P.into(),
+            provider: "claude".into(),
+            analysis_provider: "claude".into(),
+            session_id: "merge".into(),
+            content_hash: "merge".into(),
+            created_at_unix_ms: now(),
+        };
+        assert_eq!(
+            merges::apply(&transaction, &batch, &merge).unwrap(),
+            Err("card_is_a_habit")
+        );
+        drop(transaction);
+        // The operator takes it back: their words stand in its place, and its
+        // notes stay settled.
+        let supersedes = CandidateRelation::Supersedes { target_id: id };
+        assert_eq!(
+            conversation(&mut store, "said", told_of(supersedes, true)).superseded,
+            1
+        );
+        assert!(start(&store).iter().all(|line| line.habit.is_none()));
+        assert!(
+            store
+                .unsettled_notes(P, habit.new[0].notes.clone())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_card_is_found_by_its_own_name() {
+        let (_temp, mut store) = store();
+        keep(&mut store, &found("Close standard input", now()), now());
         assert_eq!(store.search(P, "m1", 10).unwrap()[0].number, 1);
+        assert!(store.search(P, "m2", 10).unwrap().is_empty());
     }
 
     #[test]
@@ -914,6 +1025,17 @@ mod tests {
             ..FoundHabits::default()
         };
         keep(&mut store, &search(at, Some(at), true), at);
+        // One cut short leaves its notes waiting and the day unsearched.
+        keep(&mut store, &search(at, Some(at), false), at);
+        keep(&mut store, &FoundHabits::default(), at + 1);
+        assert_eq!(
+            store.habit_search(P).unwrap(),
+            Some(HabitSearch {
+                sought_at_unix_ms: at,
+                seen_through_unix_ms: Some(at),
+                waiting: true
+            })
+        );
         // A later one with no note in its window forgets nothing it saw.
         keep(&mut store, &search(at + 1, None, false), at + 1);
         assert_eq!(

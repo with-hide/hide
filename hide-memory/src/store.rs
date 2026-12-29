@@ -2377,10 +2377,17 @@ impl MemoryStore {
                             summary.misses_full.push(number);
                         }
                     }
+                    // A habit counts the sessions that made its mistake, which
+                    // an agent's word in a conversation is not: only the
+                    // operator's is kept.
+                    let said = habits::is_habit(&transaction, target_id)?.then(|| Candidate {
+                        source_offsets: candidate.human_offsets.clone(),
+                        ..candidate.clone()
+                    });
                     if attach_sources(
                         &transaction,
                         batch,
-                        candidate,
+                        said.as_ref().unwrap_or(candidate),
                         target_id,
                         current_revision(&transaction, target_id)?,
                     )? {
@@ -2404,19 +2411,23 @@ impl MemoryStore {
                         require_active_target(&transaction, &batch.project_id, target_id)?;
                     let revision = next_revision(&transaction, target_id)?;
                     let candidate_human = candidate.direct_human_source();
-                    let outranked = if candidate_human
-                        != revision_has_human_source(&transaction, target_id, previous.1)?
-                    {
-                        !candidate_human
-                    } else {
-                        let said_at = candidate
-                            .source_times
-                            .values()
-                            .max()
-                            .copied()
-                            .unwrap_or(batch.created_at_unix_ms);
-                        said_at < revision_said_at(&transaction, target_id, previous.1)?
-                    };
+                    let outranked =
+                        if !candidate_human && habits::is_habit(&transaction, target_id)? {
+                            // What agents kept doing is no agent's to take back.
+                            true
+                        } else if candidate_human
+                            != revision_has_human_source(&transaction, target_id, previous.1)?
+                        {
+                            !candidate_human
+                        } else {
+                            let said_at = candidate
+                                .source_times
+                                .values()
+                                .max()
+                                .copied()
+                                .unwrap_or(batch.created_at_unix_ms);
+                            said_at < revision_said_at(&transaction, target_id, previous.1)?
+                        };
                     if outranked {
                         transaction.execute("INSERT INTO memory_revisions(id,item_id,revision,body,title,aliases,cited_paths,kind,lifecycle,created_at_ms,batch_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'superseded',?9,?10)", params![revision_id(target_id,revision),target_id,revision,card.body,card.title,card.aliases_json(),card.cited_json(),candidate.kind.as_str(),batch.created_at_unix_ms,batch.id])?;
                         summary.kept += 1;
@@ -2598,11 +2609,6 @@ impl MemoryStore {
             crate::matcher::COMPARISON_MINIMUM_SCORE,
         )?;
         let archived = self.archived_ids(project_id)?;
-        // A habit rests on what agents did: a conversation has nothing to add
-        // to one, and a card folded into it or over it would lose either.
-        let candidates = candidates
-            .into_iter()
-            .filter(|candidate| CandidateKind::parse(&candidate.kind) != CandidateKind::Habit);
         let mut selected = Vec::new();
         let mut archived_selected = 0;
         let mut active_selected = 0;
