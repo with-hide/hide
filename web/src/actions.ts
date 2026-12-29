@@ -118,6 +118,8 @@ import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DE
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
+import { submitPaneAnswers, submitTakeBack } from "./attachments";
+import { type AnswersOwner, dropReturned, refuseAnswers, sendAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
 import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
 import type { ShownTalk } from "./windowThread";
@@ -2753,6 +2755,44 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A turn card's `전체 보기` was pressed: the core reads that turn's last message and puts it in the `turn_answer` section. */
     readTurnAnswer(paneId: string, offset: number) {
       dispatch({ schema_version: 2, kind: "turn_answer_read", payload: { pane_id: paneId, offset } });
+    },
+    /** A question opened on a pane's sheet: the core reads the message that asked it into the same `turn_answer` section, named by the question. */
+    readAskContext(paneId: string, id: string) {
+      dispatch({ schema_version: 2, kind: "ask_context_read", payload: { pane_id: paneId, id } });
+    },
+    /** `보내기` on a pane's sheet: `text` answers the questions `ids`, which stay on the sheet until the pane took it (`sessionDraftSends.ts`). */
+    sendPaneAnswers(owner: AnswersOwner, ids: readonly string[], text: string) {
+      const request = useShellStore.getState().connection === "live" ? submitPaneAnswers(owner.pane, owner.session, text) : null;
+      useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "unavailable") : sendAnswers(s.paneAnswers, owner, request, ids) }));
+    },
+    /** `취소` on answers that wait for the agent's rest: they are the sheet's again once the core says they left the pane's line (`sessionDraftSends.ts`). Gives the request to wait for, none when it could not be asked. */
+    takeBackPaneAnswers(paneId: string, waiting: readonly WaitingAnswers[]): string | null {
+      const request = useShellStore.getState().connection === "live" ? submitTakeBack(paneId, waiting.map(({ line }) => line)) : null;
+      if (request !== null) useUiStore.setState((s) => ({ answersTakenBack: { ...s.answersTakenBack, pending: [...s.answersTakenBack.pending, { request, pane: paneId, waiting }] } }));
+      return request;
+    },
+    /** `×` on an answer taken back whose question waits no more. */
+    dropReturnedAnswer(session: string, at: number) {
+      useUiStore.setState((s) => ({ paneAnswers: dropReturned(s.paneAnswers, session, at) }));
+    },
+    /** Shows a pane's terminal with the keyboard in it, over its conversation too. */
+    goToPaneTerminal(paneId: string) {
+      useUiStore.setState((s) => ({ paneAnswers: visitAnswersTerminal(s.paneAnswers, paneId) }));
+      if (ui().paneConversation?.paneId === paneId) {
+        this.togglePaneConversation(paneId);
+        return;
+      }
+      this.focusPane(paneId);
+      focusTerminal(paneId);
+    },
+    /** The pane turns to its conversation, when it is not there already. */
+    showPaneConversation(paneId: string) {
+      if (ui().paneConversation?.paneId !== paneId) this.togglePaneConversation(paneId);
+    },
+    /** `대화에서 보기`: the pane turns to its conversation, at the place question `id` was asked. */
+    showAskInConversation(paneId: string, id: string) {
+      this.showPaneConversation(paneId);
+      if (ui().paneConversation?.paneId === paneId) useUiStore.setState({ askSought: { paneId, id } });
     },
     takeOverMission(missionId: string, request?: { requestId: string; confirmOnly: boolean }) {
       const mission = rest()?.missions?.items.find((row) => row.id === missionId);

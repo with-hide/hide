@@ -3056,6 +3056,43 @@ fn an_answer_that_names_its_questions_leaves_the_others_open_until_a_plain_one()
     assert!(open_ask_texts(&store).is_empty());
 }
 
+/// A question a plain message closed and the same turn listed again goes on
+/// from the line it was first asked in, through as many such turns; one
+/// answered, and asked in the same words in a later turn, is a new question.
+#[test]
+fn a_question_listed_again_goes_on_from_the_line_it_was_first_asked_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    request(&mut store, 1, "모바일 출시 맡아줘");
+    chapter(&mut store);
+    let asked = |store: &LinkStore| {
+        let asks = store.ledger_record(&session()).unwrap().asks;
+        let ask = asks
+            .into_iter()
+            .find(|ask| ask.text == "체험 행을 설정 탭에 둘까요?");
+        ask.unwrap()
+    };
+    let plain = |offset| vec![crate::links::ledger::AsksAnswer::plain(offset)];
+    store
+        .apply_ledger_update(&turn_end(1, None, three_asks()))
+        .unwrap();
+    assert_eq!(asked(&store).first, None);
+    let first = asked(&store).id;
+    for offset in [2, 3] {
+        store
+            .apply_ledger_update(&answered_end(offset, plain(offset), three_asks()))
+            .unwrap();
+        assert_eq!(asked(&store).first, Some(first.clone()), "{offset}");
+    }
+    store
+        .apply_ledger_update(&answered_end(4, plain(4), TurnJudgment::default()))
+        .unwrap();
+    store
+        .apply_ledger_update(&answered_end(5, plain(5), three_asks()))
+        .unwrap();
+    assert_eq!(asked(&store).first, None);
+}
+
 /// A turn stopped or never judged records no end, so what its message
 /// answered is taken by the next one that is; an answer a recorded turn took
 /// closes nothing again, a question the operator brought back since included.

@@ -975,7 +975,21 @@ fn the_shown_request_reads_as_its_summary_or_its_own_first_line() {
     assert_eq!(view.request_summary.as_deref(), Some("ㅇㅇ 그렇게 해"));
     assert!(view.recent_turns.is_empty());
 
+    // Answers to a session's questions read as the answer, not as the
+    // question it names (docs/ui-behavior/pane-asks.md).
     let facts = rows[0].row_facts.as_mut().unwrap();
+    facts.operator_request = Some(request(
+        "> [질문에 답함] 결제는 무엇을 먼저 붙일까요?\n\n토스 먼저요",
+        Requester::Operator,
+        ASKED,
+        false,
+    ));
+    run(&mut rows, &[], &github(Vec::new()));
+    let view = rows[0].request.as_ref().unwrap();
+    assert_eq!(view.request_summary.as_deref(), Some("토스 먼저요"));
+
+    let facts = rows[0].row_facts.as_mut().unwrap();
+    facts.operator_request.as_mut().unwrap().offset = Some(40);
     facts.recent_turns = vec![
         turn(10, "첫 요청 요약", Some(LabelEnd::Done)),
         turn(20, "둘째 요청 요약", Some(LabelEnd::Working)),

@@ -151,6 +151,33 @@ export function submitThreadLeftover(generation: number, paneId: string, text: s
   return requestId;
 }
 
+/**
+ * `보내기` on a pane's sheet: every answer as one message to the session that asked, one `session_asks_answer`. Answers
+ * its request id, which the same `thread_input_result` settles, or null when there is no connection.
+ */
+export function submitPaneAnswers(paneId: string, session: string, text: string): string | null {
+  if (!sender) return null;
+  const requestId = crypto.randomUUID();
+  rememberComposer(requestId);
+  if (sender.dispatch({ schema_version: 2, kind: "session_asks_answer", payload: { pane_id: paneId, session_id: session, request_id: requestId, text } }) === false) {
+    composerRequests.delete(requestId);
+    return null;
+  }
+  return requestId;
+}
+
+/** `취소` on answers a pane's sheet left waiting: the lines they stand in, answered as `submitPaneAnswers` is; null with no connection. */
+export function submitTakeBack(paneId: string, ids: readonly number[]): string | null {
+  if (!sender) return null;
+  const requestId = crypto.randomUUID();
+  rememberComposer(requestId);
+  if (sender.dispatch({ schema_version: 2, kind: "session_asks_take_back", payload: { pane_id: paneId, request_id: requestId, ids } }) === false) {
+    composerRequests.delete(requestId);
+    return null;
+  }
+  return requestId;
+}
+
 /** The one-line text a refusal reason becomes. */
 export function refusalText(reason: string, t: TFunction<"translation">): string {
   return fileRefusal(reason, t) ?? t("panes.attachment.refused");

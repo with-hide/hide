@@ -22,6 +22,8 @@ pub(crate) mod store;
 pub(crate) mod thread;
 pub(crate) mod worker;
 
+pub(crate) use context_label::quote_form;
+
 #[cfg(test)]
 pub(crate) mod tests;
 

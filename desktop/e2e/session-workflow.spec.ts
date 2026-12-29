@@ -65,10 +65,11 @@ test("the 태스크 list and raised-child pane bands preserve native terminal ge
     await expect(raisedRow.locator("[data-pane-ask-lead]")).not.toBeEmpty();
     await expect(raisedWho).toContainText("자식의 긴 한국어 검증 요청");
     await expect(raisedRow.locator(`[data-pane-ask-open="${parent}"]`)).toHaveAttribute("aria-label", /\(child\)/);
-    // The request it was raised under stands in the sheet, its own first line while the label gave no summary (PRD pane-last-request B1, B3).
+    // A child's ask is answered where the child is, so its sheet holds the ask whole and no field.
     await raisedRow.locator(`[data-pane-ask-open="${parent}"]`).click();
     const sheet = page.locator(`[data-pane-ask-sheet="${parent}"]`);
-    await expect(sheet.locator("[data-pane-ask-request]")).toContainText("한국어 입력과 세션 복귀 경계를 검토하는 긴 작업 제목 진행해줘");
+    await expect(sheet.locator('[data-pane-ask-line="band"]')).toContainText("자식의 긴 한국어 검증 요청");
+    await expect(sheet.locator("[data-pane-answer-field]")).toHaveCount(0);
     await sheet.locator("[data-pane-ask-fold]").click();
     await expect(sheet).toHaveCount(0);
     const terminal = await host.boundingBox();

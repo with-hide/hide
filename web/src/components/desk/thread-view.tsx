@@ -616,7 +616,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, unfinished = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, trayFold, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, unfinished = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, sought = null, onSought, views, trayFold, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -661,6 +661,9 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   /** `답하기` on one of `asks`: the box's next message answers it; and the one it answers now (`ThreadAsks`). */
   onAnswer?: (ask: AskLine) => void;
   answering?: string | null;
+  /** The question whose place the conversation goes to once it is read (`대화에서 보기` on the pane's sheet), and that it set out. */
+  sought?: string | null;
+  onSought?: () => void;
   /** The Views not looked at yet that the tray over the box lists as 볼 것 (`ThreadAsks`' `views`). */
   views: TrayViews | null;
   /** How that tray folds under the phone's keyboard (`ThreadAsks`' `fold`). */
@@ -776,6 +779,14 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
     if (!place || place.state === "gone") return;
     setSeek((now) => ({ id, press: Math.max(now?.press ?? 0, lit?.press ?? 0) + 1 }));
   };
+  // Asked for from outside the conversation, as a press on its line is; one it cannot find any more goes nowhere.
+  const soughtPlace = sought ? places.get(sought) : undefined;
+  useEffect(() => {
+    if (!sought || (!soughtPlace && !settled)) return;
+    const ask = asks.find((one) => one.id === sought);
+    if (ask) goTo(ask);
+    onSought?.();
+  }, [sought, soughtPlace !== undefined, settled]);
   // A child session's row opens that session, as its chip does.
   const openChild = (item: RunningItem<C>) => {
     if (item.kind !== "session") return;

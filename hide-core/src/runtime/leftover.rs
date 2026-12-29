@@ -5,7 +5,8 @@
 //!
 //! Hide never erases, moves or edits those words. It reads them by the
 //! composer reader letters use (`crate::delivery::composer::left`), and only
-//! for an agent version that reader trusts ([`Runtime::composer_kind`]), at
+//! for an agent version that reader trusts or a pane whose keys say a draft may
+//! stand there ([`Runtime::composer_kind`]), at
 //! two moments only: right before the operator's words are typed
 //! (`operator_input::Typed::Words`, which types nothing over them), and once
 //! when a turn stopped by a key (■ or the terminal's own) rests
@@ -58,23 +59,32 @@ impl Runtime {
         })
     }
 
-    /// The agent kind whose terminal input Hide reads in `pane`: one whose
-    /// definition declares its composer and whose version passed the check
-    /// letters ask before they trust that read (`composer_release_due`). An
-    /// agent with no declaration, or a version not yet seen read empty, is
-    /// not read: its words are typed as before, and a version Hide could not
-    /// trust says so in the log. The empty kind is "not read".
+    /// The agent kind whose terminal input Hide reads in `pane` before it
+    /// types there: one whose definition declares its composer and whose
+    /// version passed the check letters ask before they trust that read
+    /// (`composer_release_due`), or, on a version not proven yet, one whose
+    /// pane took keys nothing submitted since (`Observation::unsent_draft`).
+    /// There the keys and the screen together say that words stand in it,
+    /// and an agent that updates daily is rarely proven when they do. With
+    /// neither, its words are typed as before, since a misread would refuse
+    /// every send with nothing in the terminal to fix; the log says which.
+    /// The empty kind is "not read".
     pub(crate) fn composer_kind(&self, pane: &str) -> String {
         match self.composer_trusted(pane) {
             Ok(kind) => kind,
             Err(reason) => {
+                let drafted = self
+                    .delivery_observations
+                    .get(pane)
+                    .filter(|observation| reason != "kind_undeclared" && observation.unsent_draft())
+                    .map(|observation| observation.actor.kind.clone());
                 if reason != "kind_undeclared" && reason != "pane_unobserved" {
                     crate::diagnostic!(serde_json::json!({
                         "component": "leftover", "kind": "leftover.composer_untrusted",
-                        "pane_id": pane, "reason": reason,
+                        "pane_id": pane, "reason": reason, "read": drafted.is_some(),
                     }));
                 }
-                String::new()
+                drafted.unwrap_or_default()
             }
         }
     }
@@ -187,7 +197,8 @@ impl Runtime {
             }
             true
         });
-        let mut shown = false;
+        // Answers that stopped at those words say so no longer.
+        let mut shown = !changed.is_empty() && self.relay_open_asks();
         for pane in changed {
             shown |= self.leftover_changed(&pane);
         }

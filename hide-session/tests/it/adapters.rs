@@ -4241,6 +4241,24 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
             .find(|event| event.kind == LabelEventKind::Human)
             .unwrap();
         let original = work_turn(&transcript.events, first.offset).unwrap();
+        // Each turn's messages are the agent's own, one by one.
+        let mut messages = 0;
+        for (at, event) in transcript.events.iter().enumerate() {
+            if event.kind != LabelEventKind::Human {
+                continue;
+            }
+            let said: Vec<_> = transcript.events[at + 1..]
+                .iter()
+                .take_while(|event| event.kind != LabelEventKind::Human)
+                .filter(|event| event.kind == LabelEventKind::Assistant)
+                .map(|event| event.text.trim_end_matches('\n'))
+                .collect();
+            let turn = work_turn(&transcript.events, event.offset).unwrap();
+            let read: Vec<_> = turn.said().filter(|said| !said.is_empty()).collect();
+            assert_eq!(read, said, "{agent:?}");
+            messages += said.len();
+        }
+        assert!(messages > 0, "{agent:?}");
         let request = WorkTurnRequest {
             agent,
             session_id: request(agent).reference_value,
@@ -4258,6 +4276,7 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
         changed.witness = hide_session::label_transcript::WorkTurn {
             request: "another turn".into(),
             assistant: original.assistant,
+            messages: Vec::new(),
         }
         .witness();
         assert_eq!(
