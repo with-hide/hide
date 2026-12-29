@@ -53,7 +53,7 @@ impl HabitWait {
 }
 
 /// What one Project's search did, for the pass.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Sought {
     /// A question was asked, so the pass asks for no other Project.
     pub(super) asked: bool,
