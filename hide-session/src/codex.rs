@@ -44,7 +44,13 @@ pub(crate) static STORE: Store = Store {
     account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
-        walk: |root, files, walk| collect(root, 4, true, rollout::listed, files, walk),
+        walk: |root, files, walk| {
+            collect(root, 4, true, rollout::listed, files, walk)?;
+            // One that changed form under the walk was met in both.
+            files.sort();
+            files.dedup();
+            Ok(())
+        },
         folder: |_, path| {
             let file = crate::source::open(path).map_err(HeaderError::unreadable)?;
             let head = file.head().map_err(HeaderError::unreadable)?;

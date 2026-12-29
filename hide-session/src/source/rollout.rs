@@ -24,7 +24,9 @@ use std::time::SystemTime;
 /// where its records are read; its size and first records still answer.
 pub(crate) const DECODED_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 /// The decoded rollouts kept for the next read, oldest out, by count and by
-/// their decoded bytes.
+/// their decoded bytes. The newest stays whatever its size, up to
+/// [`DECODED_LIMIT_BYTES`]: a reader that takes a session in steps opens it
+/// again for each, and would decode all of it every time.
 const KEPT_FILES: usize = 8;
 const KEPT_BYTES: u64 = 256 * 1024 * 1024;
 /// A zstd frame header is at most this long.
@@ -190,6 +192,22 @@ pub(super) fn decoder(compressed: &File) -> io::Result<impl Read + '_> {
     })
 }
 
+/// How many of the kept rollouts, sized `lens` from the oldest, go so that the
+/// rest fit the caps.
+fn past_the_caps(lens: impl DoubleEndedIterator<Item = u64> + ExactSizeIterator) -> usize {
+    let count = lens.len();
+    let mut bytes = 0;
+    let fit = lens
+        .rev()
+        .take(KEPT_FILES)
+        .take_while(|len| {
+            bytes += len;
+            bytes <= KEPT_BYTES
+        })
+        .count();
+    count - fit.max(1).min(count)
+}
+
 fn too_large() -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
@@ -248,15 +266,25 @@ pub(super) fn decoded(compressed: &File, stated: Option<u64>) -> io::Result<(Arc
         len,
         decoded: Arc::clone(&decoded),
     });
-    while kept.len() > KEPT_FILES || kept.iter().map(|entry| entry.len).sum::<u64>() > KEPT_BYTES {
-        kept.pop_front();
-    }
+    let out = past_the_caps(kept.iter().map(|entry| entry.len));
+    kept.drain(..out);
     Ok((decoded, len))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_decoded_rollout_is_kept_whatever_its_size_and_the_rest_within_the_caps() {
+        let out = |lens: &[u64]| past_the_caps(lens.iter().copied());
+        assert_eq!(out(&[DECODED_LIMIT_BYTES]), 0);
+        assert_eq!(out(&[1, 1, DECODED_LIMIT_BYTES]), 2);
+        assert_eq!(out(&[KEPT_BYTES / 2, KEPT_BYTES / 2]), 0);
+        assert_eq!(out(&[1, KEPT_BYTES / 2, KEPT_BYTES / 2]), 1);
+        assert_eq!(out(&[1; KEPT_FILES]), 0);
+        assert_eq!(out(&[1; KEPT_FILES + 2]), 2);
+    }
 
     #[test]
     fn only_a_rollout_has_a_second_form() {

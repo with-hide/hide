@@ -998,6 +998,8 @@ pub fn candidates(
             .cmp(&left.modified_unix_ms)
             .then_with(|| left.path.cmp(&right.path))
     });
+    // A rollout that changed form under the walk was met in both, its time kept.
+    found.dedup_by(|left, right| left.path == right.path);
     found.truncate(CANDIDATE_LIMIT.saturating_sub(refused.len()));
     Ok(Candidates {
         files: found,

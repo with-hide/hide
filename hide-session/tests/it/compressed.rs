@@ -49,9 +49,11 @@ impl Codex {
         let folder = home.join(".codex/sessions/2026/10/11");
         fs::create_dir_all(&folder).unwrap();
         let home = hide_platform::fs::identity::canonical(home).unwrap();
-        let rollout = home.join(format!(
-            ".codex/sessions/2026/10/11/rollout-2026-10-11T00-00-00-{ID}.jsonl"
-        ));
+        // One name at a time, as a walk names it on every system.
+        let rollout = [".codex", "sessions", "2026", "10", "11"]
+            .iter()
+            .fold(home.clone(), |path, name| path.join(name))
+            .join(format!("rollout-2026-10-11T00-00-00-{ID}.jsonl"));
         let meta = json!({"timestamp": "2026-10-11T00:00:00Z", "type": "session_meta",
             "payload": {"id": ID, "timestamp": "2026-10-11T00:00:00Z", "cwd": cwd,
                 "originator": "codex_cli_rs", "cli_version": "0.180.0", "source": "cli"}});
@@ -138,6 +140,28 @@ fn a_compressed_rollout_is_listed_once_and_looks_as_it_did_plain() {
     codex.compress();
 
     assert_eq!(codex.looks(), plain);
+}
+
+#[test]
+fn a_rollout_first_met_compressed_is_listed_with_its_records() {
+    let codex = Codex::new();
+    codex.compress();
+    let first = codex.looks();
+    assert_eq!(first["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(first["sessions"][0]["event_count"], 2);
+    assert_eq!(first["sessions"][0]["locator"], json!(codex.rollout));
+}
+
+#[test]
+fn a_damaged_compressed_rollout_does_not_hold_the_usage_listing_incomplete() {
+    let codex = Codex::new();
+    let other = codex
+        .rollout
+        .with_file_name("rollout-2026-10-11T00-00-01-0199a000-0000-7000-8000-0000000000bb.jsonl");
+    fs::write(format!("{}.zst", other.display()), "").unwrap();
+    let listed = usage::list(&codex.accounts(), Agent::Codex, 0).unwrap();
+    assert_eq!(listed.files.len(), 1);
+    assert_eq!(listed.skipped, 0);
 }
 
 #[test]

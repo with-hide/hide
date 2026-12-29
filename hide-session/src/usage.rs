@@ -303,6 +303,7 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
         .map(|p| (p, 0))
         .collect();
     let mut visited = 0;
+    let mut damaged = 0_u64;
     while let Some((path, depth)) = pending.pop() {
         visited += 1;
         if visited > DISCOVERY_ENTRY_LIMIT
@@ -360,9 +361,18 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
                 SessionFiles::Rollouts => rollout::metadata(&path),
                 _ => Ok(rollout::Metadata::of_plain(&metadata)),
             };
-            let Ok(metadata) = looked else {
-                out.skipped += 1;
-                continue;
+            let metadata = match looked {
+                Ok(metadata) => metadata,
+                // A damaged compressed rollout stays damaged: passed over, it
+                // would hold the listing incomplete for good.
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                    damaged += 1;
+                    continue;
+                }
+                Err(_) => {
+                    out.skipped += 1;
+                    continue;
+                }
             };
             let modified_ms = metadata
                 .modified()
@@ -392,6 +402,16 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
         }
     }
     out.files.sort_by(|a, b| a.path.cmp(&b.path));
+    // A rollout that changed form under the walk was met in both.
+    out.files.dedup_by(|a, b| a.path == b.path);
+    if damaged > 0 {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "session_usage",
+            "kind": "session_usage.damaged_rollouts",
+            "agent": agent.as_str(),
+            "count": damaged,
+        }));
+    }
     Ok(out)
 }
 
