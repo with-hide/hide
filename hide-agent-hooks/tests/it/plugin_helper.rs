@@ -513,14 +513,13 @@ fn an_agent_started_in_a_gjc_shell_speaks_for_no_pane_and_is_still_guarded() {
             let run = |operation: &str, mut input: Value| {
                 input["version"] = json!(version);
                 input["session_id"] = json!("/s/inner.jsonl");
-                let output = machine.run_command(
+                machine.run_command(
                     Command::new(&machine.helper)
                         .args([agent, operation])
                         .env("GJCCODE", "1"),
                     input.to_string().as_bytes(),
                     who,
-                );
-                output
+                )
             };
             // No output is no answer, which each script goes on without.
             for (operation, input) in [
