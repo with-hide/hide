@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hide_agent_adapter::account::Refusal;
-use hide_agent_adapter::definition::By;
-use hide_agent_adapter::{AccountRef, NodeEnv, Profile, ProfileId};
+use hide_agent_adapter::definition::{By, Catalog, Definition, builtins};
+use hide_agent_adapter::{AccountKey, AccountRef, NodeEnv, Profile, ProfileId};
 use hide_kit::{KitProfiles, ProfilePlace, ProfileReport, ProfileSource};
 use serde::{Deserialize, Serialize};
 
@@ -329,21 +329,32 @@ pub fn ai_run(env: &Env, kind: &str, id: &ProfileId) -> HostResult<hide_ai::Item
     }
 }
 
-/// [`launch`] by the node whose program is `own`.
+/// [`launch`] by the node whose program is `own`. The built-in default runs as
+/// the agent always has, with nothing of a profile's: it is asked for the
+/// `hide` that hands over what one start alone carries.
 fn launch_beside(
     env: &Env,
     kind: &str,
     id: &ProfileId,
     own: Option<&Path>,
 ) -> HostResult<ProfileLaunch> {
-    let Runnable {
-        profile,
-        account,
-        program,
-    } = match runnable(env, kind, id)? {
-        Ok(runnable) => runnable,
-        Err(answer) => return Ok(answer),
+    let (profile, account, program) = if id.is_default() {
+        (
+            Profile::builtin_default(kind),
+            (AccountKey::Default, Vec::new()),
+            None,
+        )
+    } else {
+        match runnable(env, kind, id)? {
+            Ok(Runnable {
+                profile,
+                account,
+                program,
+            }) => (profile, (account.key, account.env), program),
+            Err(answer) => return Ok(answer),
+        }
     };
+    let (account, env) = account;
     let refused = |text: String| Ok(ProfileLaunch::Refused { text });
     let exec = match own
         .ok_or_else(|| "its node's program is unknown".to_owned())
@@ -359,9 +370,9 @@ fn launch_beside(
     };
     Ok(ProfileLaunch::Ready(ProfileStart {
         name: profile.name.clone(),
-        account: account.key,
+        account,
         version: profile.version,
-        env: account.env,
+        env,
         program,
         exec,
     }))
@@ -556,6 +567,16 @@ pub(crate) fn settle_after_kit(env: &Env, reports: &[ProfileReport]) {
 /// files finds what it found (`hide_session::stamp::Seen`), so a session read
 /// costs one stat of each.
 pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::Accounts> {
+    machine(state, home).0
+}
+
+/// [`session_accounts`], and the agents this machine knows a program as: the
+/// built-in ones and the copies of the definition folder, the built-in ones
+/// alone where that cannot be read.
+pub(crate) fn machine(
+    state: Option<&Path>,
+    home: &Path,
+) -> (Arc<hide_session::Accounts>, Arc<[Definition]>) {
     static KEPT: Mutex<Option<KeptAccounts>> = Mutex::new(None);
     use hide_session::stamp::Seen;
     let file = state.map(hide_kit::layout::agent_profiles);
@@ -572,8 +593,11 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
             && kept.seen == seen
             && kept.definitions == definitions
     }) {
-        return Arc::clone(&kept.accounts);
+        return (Arc::clone(&kept.accounts), Arc::clone(&kept.agents));
     }
+    let agents = catalog(home)
+        .inspect_err(|error| log("profiles.definitions_unread", &error.message))
+        .map_or_else(|_| builtins().to_vec(), |catalog| catalog.definitions);
     // A file that could not be looked at is not read: what it keeps is not
     // known, never the default accounts alone a missing file reads as.
     let profiles = match &seen {
@@ -591,7 +615,7 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
                     .map(|stored| stored.profile)
                     .collect()
             });
-            profiles.extend(copies_read(home).unwrap_or_default());
+            profiles.extend(profiles_of(&agents, home));
             hide_session::Accounts::new(home).with_profiles(&profiles)
         }
         Err(error) => {
@@ -600,23 +624,26 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
         }
     };
     let accounts = Arc::new(accounts);
+    let agents: Arc<[Definition]> = agents.into();
     *kept = Some(KeptAccounts {
         home: home.to_path_buf(),
         file,
         seen,
         definitions,
         accounts: Arc::clone(&accounts),
+        agents: Arc::clone(&agents),
     });
-    accounts
+    (accounts, agents)
 }
 
-/// [`session_accounts`]' last answer and what it was made from.
+/// [`machine`]'s last answer and what it was made from.
 struct KeptAccounts {
     home: PathBuf,
     file: Option<PathBuf>,
     seen: hide_session::stamp::Seen,
     definitions: Vec<(PathBuf, hide_session::stamp::Seen)>,
     accounts: Arc<hide_session::Accounts>,
+    agents: Arc<[Definition]>,
 }
 
 /// Each definition file of `home`'s folder as a look at it finds it, the
@@ -657,15 +684,23 @@ fn read_for(place: &Place, id: &ProfileId) -> HostResult<File> {
 /// they are now. Its `version` names what the profile says, so a start whose
 /// file was edited while it was starting is told apart as any profile's is.
 fn copies(home: &Path) -> HostResult<Vec<Profile>> {
-    use sha2::{Digest, Sha256};
-    let catalog = hide_kit::agent_definitions::definitions(home).map_err(|reason| {
+    catalog(home).map(|catalog| profiles_of(&catalog.definitions, home))
+}
+
+/// The built-in agents and the ones of the definition folder at `home`.
+fn catalog(home: &Path) -> HostResult<Catalog> {
+    hide_kit::agent_definitions::definitions(home).map_err(|reason| {
         HostError::new(
             ErrorCode::Io,
             format!("the agent definition folder could not be read: {reason}"),
         )
-    })?;
-    Ok(catalog
-        .definitions
+    })
+}
+
+/// The profile of each copy among `definitions` ([`copies`]).
+fn profiles_of(definitions: &[Definition], home: &Path) -> Vec<Profile> {
+    use sha2::{Digest, Sha256};
+    definitions
         .iter()
         .filter_map(|definition| definition.profile(home))
         .map(|profile| {
@@ -687,7 +722,7 @@ fn copies(home: &Path) -> HostResult<Vec<Profile>> {
                 ..profile
             }
         })
-        .collect())
+        .collect()
 }
 
 /// [`copies`] for an answer about every profile of the machine: a folder
@@ -1755,6 +1790,25 @@ mod tests {
             Some(hide_agent_adapter::AccountKey::Folder(account.clone()))
         );
 
+        // The built-in default has nothing of its own, and the same `hide` to
+        // hand over what one start carries.
+        let hide = own
+            .with_file_name(format!("hide{}", std::env::consts::EXE_SUFFIX))
+            .display()
+            .to_string();
+        let default = ProfileId::default_profile();
+        assert_eq!(
+            launch_beside(&node.env, "claude", &default, Some(&own)).unwrap(),
+            ProfileLaunch::Ready(ProfileStart {
+                name: Profile::builtin_default("claude").name,
+                account: AccountKey::Default,
+                version: Profile::builtin_default("claude").version,
+                env: Vec::new(),
+                program: None,
+                exec: hide,
+            })
+        );
+
         let start = launch_beside(&node.env, "claude", &id, Some(&own)).unwrap();
 
         assert_eq!(
@@ -2049,12 +2103,6 @@ mod tests {
                 text: "the profile gateway is not one of claude-code's".to_owned()
             }
         );
-        assert_eq!(
-            launch("codex", &ProfileId::default_profile(), Some(&own)),
-            ProfileLaunch::Gone,
-            "the built-in profile is never asked"
-        );
-
         assert_eq!(
             node.apply(ProfileOp::Remove { id: id.clone() }).refused,
             None

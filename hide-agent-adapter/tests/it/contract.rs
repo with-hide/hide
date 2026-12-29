@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::composer::Region;
-use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter, declared};
+use hide_agent_adapter::{ADAPTERS, AgentId, Feature, HookDialect, HookInstall, adapter};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -17,12 +17,12 @@ fn declarations_match_independent_support_samples() {
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
     assert_eq!(
-        declared().count(),
+        ADAPTERS.len(),
         fixtures.len(),
         "every declared agent needs a support fixture"
     );
     let mut names = BTreeSet::new();
-    for row in declared() {
+    for row in ADAPTERS {
         let fixture = fixtures
             .iter()
             .find(|fixture| fixture["id"] == row.id)
@@ -41,8 +41,8 @@ fn declarations_match_independent_support_samples() {
             );
             assert_eq!(
                 adapter(&format!(" {} ", name.to_ascii_uppercase())).map(|found| found.id),
-                (row.key != AgentId::OpenCode).then_some(row.id),
-                "a name finds an agent Hide offers and no other"
+                Some(row.id),
+                "a name finds its agent"
             );
         }
         if let HookInstall::Plugin(_) = row.hook {
@@ -297,7 +297,10 @@ fn context_and_title_support_require_matching_routes_or_documented_absences() {
 
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
-    for row in declared().chain(std::iter::once(AgentId::Cursor.adapter())) {
+    for row in ADAPTERS
+        .iter()
+        .chain(std::iter::once(AgentId::Cursor.adapter()))
+    {
         let fixture = fixtures.iter().find(|value| value["id"] == row.id);
         for (name, support) in [("guidance", row.guidance), ("memory", row.memory)] {
             let actual = match support {
@@ -436,7 +439,7 @@ fn every_usage_cell_has_an_independent_declaration_and_unshipped_absences() {
     };
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();
-    for row in declared() {
+    for row in ADAPTERS {
         let fixture = fixtures.iter().find(|value| value["id"] == row.id).unwrap();
         assert_eq!(
             fixture["usage"].as_object().unwrap().len(),
@@ -546,31 +549,6 @@ fn every_session_format_is_named_as_it_serializes() {
     }
 }
 
-/// OpenCode's sessions are read and the agent is offered nowhere: no kind
-/// names it, nothing starts it, no pane is known by its definition file, and
-/// neither the web shell's contract nor the journey's lists it. The change that
-/// lets Hide start it moves its row into `ADAPTERS`, and this test goes with it.
-#[test]
-fn opencode_is_declared_and_offered_nowhere_yet() {
-    use hide_agent_adapter::{SessionFormat, definition, web_contract};
-    let row = AgentId::OpenCode.adapter();
-    assert_eq!(row.session, Some(SessionFormat::OpenCode));
-    assert!(row.start.is_none() && adapter("opencode").is_none());
-    // What its plugin says is read as its own already, a cover's end among it.
-    assert!(definition::builtin_hooks(row.id).is_some_and(|hooks| hooks.ends_waits()));
-    assert!(ADAPTERS.iter().all(|listed| listed.id != row.id));
-    assert!(SessionFormat::supported().all(|format| format != SessionFormat::OpenCode));
-    assert!(web_contract().all(|listed| listed.id != row.id));
-    assert!(definition::builtin(row.id).is_none());
-    for name in row.executables {
-        assert!(definition::run_as(definition::builtins(), name, None).is_none());
-    }
-    assert!(
-        definition::run_as(definition::builtins(), "node", Some("@opencode/cli")).is_none(),
-        "nor by the package it was installed from"
-    );
-}
-
 #[test]
 fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_unsafe_values() {
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {
@@ -639,6 +617,10 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
         "hermes" => Some("-m"),
         _ => None,
     };
+    // OpenCode 2 has no option for either, and Hide's plugin in it chooses
+    // both from variables of that one start.
+    let by_variables =
+        |id| (id == "opencode").then_some(["HIDE_OPENCODE_MODEL", "HIDE_OPENCODE_EFFORT"]);
     for row in ADAPTERS.iter().filter(|row| row.start.is_some()) {
         let dialect = row.start.unwrap();
         assert_eq!(
@@ -649,7 +631,9 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
         // it), as does the date Vertex puts behind an at sign.
         for name in ["opus[1m]", "claude-sonnet-4@20250514"] {
             let model = dialect.choice_arguments(&choice(Some(name), None));
-            if let Some(option) = model_option(row.id) {
+            if by_variables(row.id).is_some() {
+                assert_eq!(model.unwrap(), Vec::<String>::new(), "{}", row.id);
+            } else if let Some(option) = model_option(row.id) {
                 assert_eq!(model.unwrap(), [option, name], "{}", row.id);
             } else {
                 assert!(model.is_err(), "{} takes no model", row.id);
@@ -677,6 +661,40 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
                 .choice_arguments(&choice(None, Some("unlisted")))
                 .is_err()
         );
+        let both = choice(Some("router/m-1"), Some("high"));
+        let handed = by_variables(row.id).map_or_else(Vec::new, |[model, effort]| {
+            vec![
+                (model.to_owned(), "router/m-1".to_owned()),
+                (effort.to_owned(), "high".to_owned()),
+            ]
+        });
+        let new = dialect.prompt_arguments("go on");
+        assert_eq!(
+            dialect.start_variables(&both, None, &new),
+            handed,
+            "{}",
+            row.id
+        );
+        // A conversation opened again keeps its own.
+        let again = dialect.resume_arguments("s-1");
+        assert_eq!(
+            dialect.start_variables(&both, None, &again),
+            [],
+            "{}",
+            row.id
+        );
+        // So does its copy, which the plugin makes from the conversation the
+        // start names, and any other agent's by the start's own words.
+        let copied =
+            by_variables(row.id).map(|_| ("HIDE_OPENCODE_FORK".to_owned(), "s-1".to_owned()));
+        assert_eq!(
+            dialect.fork_arguments("s-1").is_empty() && dialect.fork_commands("s-1").is_empty(),
+            copied.is_some(),
+            "{}",
+            row.id
+        );
+        let forked = dialect.start_variables(&both, Some("s-1"), &[]);
+        assert_eq!(forked, copied.into_iter().collect::<Vec<_>>(), "{}", row.id);
     }
     assert_eq!(
         launch(AgentId::ClaudeCode)
@@ -733,6 +751,7 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
             FullAccess::Options(&[&["--dangerously-skip-permissions"]]),
         ),
         ("hermes", FullAccess::Options(&[&["--yolo"]])),
+        ("opencode", FullAccess::Options(&[&["--auto"]])),
     ];
     let started: Vec<_> = ADAPTERS
         .iter()
@@ -824,6 +843,7 @@ fn a_start_prompt_that_starts_with_a_dash_stays_one_word() {
         (AgentId::Omp, &["--", "-x @y"]),
         (AgentId::Antigravity, &["-i", "-x @y"]),
         (AgentId::Hermes, &["--query=-x @y"]),
+        (AgentId::OpenCode, &["--prompt=-x @y"]),
     ];
     for (id, words) in expected {
         let dialect = launch(*id);

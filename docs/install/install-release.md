@@ -10,7 +10,7 @@
 - For source builds only: a current stable Rust toolchain with Rust 2024 edition support, Node.js 22, and pnpm 10.
 - For source builds on Windows only: the Rust MSVC toolchain with the Visual Studio C++ build tools, Git for Windows, and Python 3 (it fetches the pane holder's pinned ConPTY runtime); run the build from Git Bash, so `bash` is Git's and not the WSL launcher in `System32`.
 - For source builds only: network access for the pinned Rust crates, the npm packages, the Electron runtime download, and the terminal parser's pinned inputs (the Zig compiler and its sources, [BUILD.md](../BUILD.md#the-terminal-parser-and-zig)).
-- An agent CLI Hide supports (Claude Code, Codex, Grok, Pi, omp, Antigravity or Hermes), installed and signed in, only if you want hide to launch that agent.
+- An agent CLI Hide supports (Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes or OpenCode), installed and signed in, only if you want hide to launch that agent.
 - GitHub's CLI `gh` 2.72.0 or later, signed in, only if you want pull requests and GitHub issues; an older `gh` lacks fields Hide asks for, so Hide reads nothing with it and its GitHub row says to update it (`hide_node_link::gh::MINIMUM_VERSION`).
 - gitlab.com's CLI `glab` 1.78.0 or later, signed in to gitlab.com (`glab auth login --hostname gitlab.com`), only if you want a gitlab.com project's merge requests; 1.78.0 is the oldest release whose flags every line Hide runs parses on (`glab api --hostname`, `glab auth status --hostname`, and `glab mr merge`'s `--sha` and `--auto-merge`), on macOS, Linux and Windows alike, and an older `glab` reads nothing and its row says to update it (`hide_node_link::glab::MINIMUM_VERSION`).
 

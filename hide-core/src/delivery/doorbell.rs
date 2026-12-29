@@ -8014,10 +8014,12 @@ pub(crate) mod tests {
             "grok",
             "pi",
             "omp",
+            "hermes",
+            "opencode",
         ] {
             assert!(bell_target(kind), "{kind}");
         }
-        for kind in ["opencode", "cursor", "gemini", "amp", ""] {
+        for kind in ["goose", "cursor", "gemini", "amp", ""] {
             assert!(!bell_target(kind), "{kind}");
         }
     }

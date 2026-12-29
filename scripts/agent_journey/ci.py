@@ -17,10 +17,11 @@ from pathlib import Path
 import shutil
 
 from agent_live_check.protection import ProtectionError, private_directory, write_private
+from agent_live_check.runtime import XDG_FOLDERS
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
 from . import cells
-from .local import QUIET, agy_used, profile_root
+from .local import OPENCODE_FOLDERS, QUIET, agy_used, profile_root
 
 # The folders each agent is named in the disposable HOME, relative to it.
 AGENT_ENV = {
@@ -31,6 +32,9 @@ AGENT_ENV = {
     "pi": {},
     "omp": {},
     "hermes": {},
+    # The daemon's own XDG folders are the probe's, and a pane has them: these
+    # are where the kit and Hide's reader have OpenCode's account.
+    "opencode": OPENCODE_FOLDERS,
 }
 
 # A stand-in asks no folder question, so its start anywhere says nothing of one.
@@ -130,12 +134,13 @@ def runs_as_installed(row, fixture_bin):
 
 def share_with_daemon(runtime, environment):
     """Puts an agent's environment on the daemon, whose panes inherit it.
-    The daemon's own controlled PATH gives way to the agents' one PATH; any
-    other name the daemon or an earlier agent holds with another value is
-    refused rather than overwritten."""
+    The daemon's own controlled PATH gives way to the agents' one PATH, and
+    its XDG folders, which Hide itself reads nothing from, to the ones an
+    agent keeps its account in; any other name the daemon or an earlier agent
+    holds with another value is refused rather than overwritten."""
     for name, value in environment.items():
         current = runtime.daemon_env.get(name)
-        replaceable = name == "PATH" and current == runtime.env.get("PATH")
+        replaceable = (name == "PATH" or name in XDG_FOLDERS) and current == runtime.env.get(name)
         if current is not None and current != value and not replaceable:
             raise ProtectionError(f"agent_environment_conflict_{name}")
         runtime.daemon_env[name] = value

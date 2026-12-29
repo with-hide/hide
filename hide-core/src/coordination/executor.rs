@@ -1899,6 +1899,18 @@ fn spawn(
             profile.as_ref().map(|(id, _)| id.0.as_str()),
             intent,
         )?;
+        // A model or an effort the agent's own plugin chooses needs more than
+        // a kit that is not judged on that machine.
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        lock(&runtime)
+            .start_choice_hook(
+                child_machine,
+                kind,
+                profile.as_ref().map(|(id, _)| id.0.as_str()),
+                launch,
+                None,
+            )
+            .map_err(|refusal| refusal.code().to_owned())?;
         // The caller's exchange adds `HOOK_PASS_WAIT` to its wait for this.
         answer_by += hook_started.elapsed();
     }

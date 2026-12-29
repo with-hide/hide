@@ -125,7 +125,8 @@ async fn the_daemon_answers_a_shared_process_for_the_pane_that_shows_its_convers
     let pane = daemon.window.until("the project's pane", pane_of).await;
     let geometry = json!({"pane_id": pane, "cols": 120, "rows": 40, "new_view": true});
     daemon.window.send("terminal_viewport", geometry).await;
-    let agent = hide_agent_adapter::declared()
+    let agent = hide_agent_adapter::ADAPTERS
+        .iter()
         .map(|row| row.definition)
         .find(|definition| definition.shared.is_some())
         .unwrap();

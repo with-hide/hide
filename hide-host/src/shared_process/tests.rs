@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+use hide_agent_adapter::definition::builtins;
 use serde_json::json;
 
 use super::*;
@@ -109,7 +110,9 @@ struct Account {
 
 /// The one agent that declares a shared process.
 fn the_agent(definition: &Definition) -> bool {
-    declared().any(|row| row.id == definition.id && row.definition.shared.is_some())
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .any(|row| row.id == definition.id && row.definition.shared.is_some())
 }
 
 fn another_agent(definition: &Definition) -> bool {
@@ -168,8 +171,12 @@ impl Account {
     /// takes.
     fn program(&self, is: fn(&Definition) -> bool) -> PathBuf {
         let agent = builtins().iter().find(|definition| is(definition)).unwrap();
-        let suffix = std::env::consts::EXE_SUFFIX;
-        let name = format!("{}{suffix}", agent.executables[0]);
+        self.program_named(&agent.executables[0])
+    }
+
+    /// The test binary under `name`.
+    fn program_named(&self, name: &str) -> PathBuf {
+        let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
         let program = self.programs.path().join(name);
         if !program.exists() {
             let test = std::env::current_exe().unwrap();
@@ -192,9 +199,25 @@ impl Account {
     }
 
     fn judge(&self, peer: u32, conversation: &str, panes: &[&Pane]) -> Caller {
-        judge(&self.accounts, peer as i32, None, conversation, || {
-            panes.iter().map(|pane| pane.running()).collect()
-        })
+        self.judge_among(builtins(), peer, conversation, panes)
+    }
+
+    /// The same on a machine that knows `agents`.
+    fn judge_among(
+        &self,
+        agents: &[Definition],
+        peer: u32,
+        conversation: &str,
+        panes: &[&Pane],
+    ) -> Caller {
+        judge(
+            &self.accounts,
+            agents,
+            peer as i32,
+            None,
+            conversation,
+            || panes.iter().map(|pane| pane.running()).collect(),
+        )
     }
 }
 
@@ -269,7 +292,13 @@ impl Pane {
     /// `peer` says that the pane, which it is known to run in, shows
     /// `conversation`.
     fn told_by(&self, peer: u32, conversation: &str) {
-        if let Some(shown) = said_to_show(peer as i32, self.shell as i32, conversation) {
+        self.told_among(builtins(), peer, conversation);
+    }
+
+    /// The same on a machine that knows `agents`.
+    fn told_among(&self, agents: &[Definition], peer: u32, conversation: &str) {
+        let shown = said_to_show(agents, peer as i32, self.shell as i32, conversation);
+        if let Some(shown) = shown {
             *self.shown.borrow_mut() = Some(shown);
         }
     }
@@ -365,6 +394,47 @@ fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
     b.shows("three", 4);
     assert_eq!(judge("three"), speaks_for("w1:p2"));
     assert_eq!(judge("one"), Caller::Nowhere);
+}
+
+/// A copy of such an agent (`based_on`) runs a program of its own name in an
+/// account of its own, and its shared process and its panes are told as the
+/// copied agent's are.
+#[test]
+fn a_copys_own_process_speaks_for_the_panes_of_the_copy() {
+    let mut account = Account::new();
+    let folder = hide_kit::layout::agent_definitions(account.home.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    let base = builtins().iter().find(|agent| the_agent(agent)).unwrap();
+    std::fs::write(
+        folder.join("copied.toml"),
+        format!(
+            "schema = 1\nid = \"copied\"\nname = \"Copied\"\nbased_on = \"{}\"\n\
+             executables = [\"copied-agent\"]\nhome = \"~/.copied\"\n",
+            base.id
+        ),
+    )
+    .unwrap();
+    let (accounts, agents) = crate::profiles::machine(None, account.home.path());
+    account.accounts = accounts.as_ref().clone();
+    account.process = account
+        .accounts
+        .resolved()
+        .filter_map(|(_, account)| account.path(AccountPath::Process))
+        .find(|path| path.components().any(|part| part.as_os_str() == ".copied"))
+        .expect("the copy keeps an account of its own")
+        .to_path_buf();
+    std::fs::create_dir_all(account.process.parent().unwrap()).unwrap();
+    let program = account.program_named("copied-agent");
+    let (server, caller) = server_of(&program);
+    account.served_by(server.root.id());
+    let pane = Pane::client_of("w1:p1", &program);
+    pane.told_among(&agents, pane.under, "one");
+    assert_eq!(
+        account.judge_among(&agents, caller, "one", &[&pane]),
+        speaks_for("w1:p1")
+    );
+    // Its program is nobody's on a machine that knows no such copy.
+    assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Outside);
 }
 
 #[test]
@@ -596,6 +666,7 @@ fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
     let within = |shell: u32| {
         judge(
             &account.accounts,
+            builtins(),
             caller as i32,
             Some(shell as i32),
             "one",

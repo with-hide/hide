@@ -115,8 +115,8 @@ fn every_supported_agent_is_a_hide_ai_provider_or_says_why_not_in_the_adapter_or
         .filter(|row| row.ai.supported().is_none())
         .map(|row| row.id)
         .collect();
-    // Hermes has no run that is held to reading.
-    assert_eq!(without, ["hermes"]);
+    // Neither has a run that is held to reading.
+    assert_eq!(without, ["hermes", "opencode"]);
 }
 
 #[test]

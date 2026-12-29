@@ -729,8 +729,8 @@ mod tests {
         assert_eq!(store.dormant.len(), 1);
     }
 
-    /// 1.3.0 stops supporting OpenCode: an archive an earlier build saved
-    /// with a closed OpenCode session reads, and keeps the record, which
+    /// An archive an earlier build saved with a closed session of an agent
+    /// Hide no longer supports (Goose) reads, and keeps the record, which
     /// offers no wake.
     #[test]
     fn an_archived_session_of_an_agent_hide_no_longer_supports_reads_without_a_wake() {
@@ -740,11 +740,11 @@ mod tests {
         entry.phase = DormantPhase::Sleeping;
         entry.closed = true;
         let mut saved = serde_json::to_value(&store).unwrap();
-        saved["dormant"][id.as_str()]["kind"] = "opencode".into();
+        saved["dormant"][id.as_str()]["kind"] = "goose".into();
         let loaded: AgentSleepStore = serde_json::from_value(saved).unwrap();
-        assert_eq!(loaded.dormant[&id].kind, "opencode");
+        assert_eq!(loaded.dormant[&id].kind, "goose");
         let snapshots = loaded.dormant_snapshots();
-        assert_eq!(snapshots[0].kind, "opencode");
+        assert_eq!(snapshots[0].kind, "goose");
         assert!(!snapshots[0].wake_available);
     }
 

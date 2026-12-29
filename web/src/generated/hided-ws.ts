@@ -943,7 +943,7 @@ export interface MemoryHookAsk {
   type: "memory_hook";
   request_id: WorkspaceRequestId;
   event: "SessionStart" | "UserPromptSubmit";
-  runtime: "claude" | "codex" | "pi" | "omp" | "antigravity" | "hermes";
+  runtime: "claude" | "codex" | "pi" | "omp" | "antigravity" | "hermes" | "opencode";
   session: string;
   prompt?: string;
 }

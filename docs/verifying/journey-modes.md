@@ -74,7 +74,7 @@ A build's exit does not say so on its own: on macOS rustc strips a linked progra
 The runner therefore reads the build's output for a full disk and checks every program the journey runs, and after `no room to build` or `build left a broken program` it removes `target`, so the next build makes every program anew.
 It removes nothing in `/private/tmp`: the journey removes the folder it made there (`agent_live_check/runtime.py`), and the rest belongs to the agents, as any account's does.
 The prompt outside Hide keeps no session for Claude Code, Codex, Pi and omp (`--no-session-persistence`, `--ephemeral`, `--no-session`); Grok and Antigravity have no such option.
-Hermes is started neither here nor by a run on a person's machine (`UNSTARTED` in `scripts/agent_journey/local.py`, with why); CI's fake model lane measures it.
+Hermes and OpenCode are started neither here nor by a run on a person's machine (`UNSTARTED` in `scripts/agent_journey/local.py`, with why); CI's fake model lane measures them.
 The agents' own stores in the account (`~/.claude`, `~/.codex`, `~/.pi`, `~/.omp`, `~/.grok`, `~/.gemini`) are measured against an 8 GiB cap together, before any agent runs and again after the run.
 Above the cap, the runner records `agent stores over cap` and exits unsuccessfully, including when every journey cell passed but the run grew the stores past the cap; a preflight excess starts no work.
 It never deletes anything from these stores: a session's age does not prove it ended, and clearing space belongs to the operator, whom the morning check tells.
@@ -166,7 +166,7 @@ This supersedes the earlier Windows journey failures and agy session/fork failur
 | Claude Code | 2.1.302 | 11 pass | 11 pass | 11 pass | automatic: its own title request | 8 / 18 |
 | Codex | 0.163.0 | 11 pass | 11 pass | 11 pass | automatic: its own title request | 8 / 18 |
 | Grok | 1.0.52 | 10 pass, Memory N/A | 10 pass, Memory N/A | 10 pass, Memory N/A | automatic: its own title request | 19 / 20 |
-| OpenCode, retired in 1.3.0 | 2.0.29 | 11 pass | 11 pass | 11 pass | automatic: its own title request | 8 / 18 |
+| OpenCode, before 1.3.0 dropped it | 2.0.29 | 11 pass | 11 pass | 11 pass | automatic: its own title request | 8 / 18 |
 | Pi | 1.0.4 | 11 pass | 11 pass | 11 pass | named: `/name`, as an operator names a session | 6 / 18 |
 | omp | 18.7.0 | 11 pass | 11 pass | 11 pass | automatic: its own title request | 8 / 18 |
 | Antigravity | 1.4.2 | 11 pass | 11 pass | 11 pass | automatic: its own title request | 8 / 18 |

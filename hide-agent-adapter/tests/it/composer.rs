@@ -57,6 +57,11 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
             "hermes-1.1.1",
             [Empty, Holds, Empty, Holds, Holds, Empty],
         ),
+        (
+            AgentId::OpenCode,
+            "opencode-2.6.7",
+            [Empty, Holds, Empty, Holds, Empty, Empty],
+        ),
     ];
     assert_eq!(
         cases.len(),
@@ -141,6 +146,7 @@ fn every_declared_composer_reads_empty_and_typed_at_the_pane_floor() {
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
         (AgentId::Hermes, "hermes-1.1.1"),
+        (AgentId::OpenCode, "opencode-2.6.7"),
     ];
     assert_eq!(
         cases.len(),
@@ -587,6 +593,7 @@ fn a_composer_holds_typed_text_only_when_it_shows_that_text_and_nothing_else() {
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
         (AgentId::Hermes, "hermes-1.1.1"),
+        (AgentId::OpenCode, "opencode-2.6.7"),
     ] {
         let composer = agent.adapter().composer.supported().expect(name);
         let typed = screen(&format!("{name}-1-typed"));
@@ -955,6 +962,86 @@ fn only_hermess_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet()
             "a hint is nobody's words"
         );
     }
+}
+
+/// Every screen a letter's bell can meet in OpenCode 2.6.7, opened at 120 and
+/// 50 columns in a private terminal on the fake model on 2026-12-27 and 28.
+/// The windows in `COVERED` leave its empty prompt on show and take the keys:
+/// only its plugin tells them (`BellDeclaration::covered_unseen`, tested in
+/// hide-agent-hooks), so the prompt reads empty under each here.
+#[test]
+fn opencodes_prompt_reads_empty_under_its_windows_and_nowhere_else() {
+    const PROMPT: [&str; 7] = [
+        "after_escape",
+        "agent_switch",
+        "leader_pending",
+        "rest",
+        "rest_erased",
+        "rest_never_used",
+        "working",
+    ];
+    const COVERED: [&str; 14] = [
+        "command_palette",
+        "connect_provider",
+        "diff",
+        "fork_dialog",
+        "help",
+        "model_picker",
+        "session_picker",
+        "settings",
+        "status",
+        "terminal_pane",
+        "themes",
+        "timeline",
+        "update_highlights",
+        "usage",
+    ];
+    // The words of an interrupted turn go back into the prompt.
+    const HELD: [&str; 5] = [
+        "interrupted",
+        "popup_commands",
+        "popup_files",
+        "rest_draft",
+        "working_draft",
+    ];
+    let opencode = AgentId::OpenCode.adapter().composer.supported().unwrap();
+    for columns in ["", "-50-columns"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "tests/fixtures/composer/scenes/opencode-2.6.7{columns}.json"
+        ));
+        let scenes: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (scene, screen) in &scenes {
+            let scene = scene.as_str();
+            let want = match scene {
+                // In a narrow pane the changes stand in the prompt's place.
+                "diff" if !columns.is_empty() => Err(Miss::NoRegion),
+                _ if PROMPT.contains(&scene) || COVERED.contains(&scene) => Ok(()),
+                _ if HELD.contains(&scene) => Err(Miss::NotPlaceholder),
+                _ => Err(Miss::NoRegion),
+            };
+            assert_eq!(opencode.explain(screen), want, "{scene}{columns}");
+        }
+        assert!(opencode.holds(&scenes["rest_draft"], "쓰던 글"));
+        assert_eq!(
+            opencode.input(&scenes["rest_never_used"]),
+            Input::Empty,
+            "a hint is nobody's words"
+        );
+    }
+}
+
+/// Beside its prompt OpenCode draws a panel in a pane wider than 120 columns,
+/// whose words stand on the prompt's own lines when the pane is low (200
+/// columns and 12 rows, 2026-12-28): they are no input.
+#[test]
+fn opencodes_panel_beside_the_prompt_is_no_input() {
+    let opencode = AgentId::OpenCode.adapter().composer.supported().unwrap();
+    let empty = screen("opencode-2.6.7-beside-panel-0-empty");
+    assert!(empty.contains("20% cached"), "the panel is on the screen");
+    assert_eq!(opencode.explain(&empty), Ok(()));
+    let typed = screen("opencode-2.6.7-beside-panel-1-typed");
+    assert!(opencode.holds(&typed, "hello 안녕하세요"));
 }
 
 /// A Hermes that went to a kept conversation by `/resume` prints its earlier

@@ -122,7 +122,8 @@ A server is local (a command, its arguments and its variables) or remote (an add
 
 The shapes are each agent's own `mcp add` output in a scratch home and its documentation: Claude Code 2.1.328, Codex 0.169.0, Pi 1.0.4, Grok 1.0.77 and agy 1.5.12, and omp 18.7.0's `docs/mcp-config.md`, since omp has no `mcp` command (measured 2026-11-19).
 A cell whose agent does not take the server's transport reads unsupported, and its tooltip says why (B14).
-OpenCode, which Hide supported until 1.3.0, is no column: the copies of a server an earlier build wrote into its `opencode.json` stay there as the operator's, and the store's first pass after the update lets go of its record of them (`Applier::retired`, logged as `store.place_retired`), so no pass reads a file whose shape Hide no longer knows.
+Hermes and OpenCode are no columns, since Hide writes neither one's MCP servers: add them in the agent itself.
+The copies of a server a build before 1.3.0 wrote into OpenCode's `opencode.json` stay there as the operator's, and the store's first pass after the update lets go of its record of them (`Applier::retired`, logged as `store.place_retired`), so no pass reads a file whose shape Hide no longer knows.
 On Windows each file is under the account's profile folder (`%USERPROFILE%`) at the same place: Claude Code, Codex and Grok document it, Pi builds it from the home folder in its source, and omp and agy keep it in the folder Hide already writes their extension and hooks into on Windows.
 
 A write puts one entry in, under the server's name, and a removal takes one out; every other byte of the file stays, and a table of servers the removal leaves empty goes, with each table above it that it was the last of, so a file Hide added the table to is as it was (an empty table the operator kept there goes too, which every agent reads as no server).

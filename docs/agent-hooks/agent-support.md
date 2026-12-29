@@ -6,10 +6,10 @@
 ## Installed means the program is found
 
 An agent is installed on a machine when one of its programs is found there, the way the operator's terminal would find it; a folder the agent creates does not count, because a CLI that was removed leaves its folder behind (`~/.pi/agent` without `pi`).
-The program names are the ones each vendor's install documentation and install script give the command: `claude`, `codex`, `grok`, `pi`, `omp`, `agy` and `hermes`.
+The program names are the ones each vendor's install documentation and install script give the command: `claude`, `codex`, `grok`, `pi`, `omp`, `agy`, `hermes` and `opencode` (whose package puts `opencode2` down beside it).
 The program names live in the shared adapter declaration alone; Hide AI keeps no list of them, and an agent it cannot use yet is listed as not installed from what the kit found (`AiRequest.cli_found`).
 
-The search is, in order, the folders the account's login shell puts on its `PATH`, the daemon's own `PATH`, and the usual install folders: `~/.local/bin`, pnpm's global folder (`~/Library/pnpm` on macOS and `~/.local/share/pnpm` on Linux, and the `bin` folder inside it from pnpm 11), agy's and Hermes's own on Windows (`%LOCALAPPDATA%\agy\bin`, `%LOCALAPPDATA%\hermes\bin`), `~/.npm-global/bin`, `/opt/homebrew/bin` and `/usr/local/bin` (`hide_platform::programs`, the one search; Hide AI's backends find their CLIs with it too, so the kit's "installed" and Hide AI's "can be asked" cannot disagree about a program only the shell's `PATH` or an install folder reaches).
+The search is, in order, the folders the account's login shell puts on its `PATH`, the daemon's own `PATH`, and the usual install folders: `~/.local/bin`, pnpm's global folder (`~/Library/pnpm` on macOS and `~/.local/share/pnpm` on Linux, and the `bin` folder inside it from pnpm 11), agy's and Hermes's own on Windows (`%LOCALAPPDATA%\agy\bin`, `%LOCALAPPDATA%\hermes\bin`), OpenCode's (`~/.opencode/bin`), `~/.npm-global/bin`, `/opt/homebrew/bin` and `/usr/local/bin` (`hide_platform::programs`, the one search; Hide AI's backends find their CLIs with it too, so the kit's "installed" and Hide AI's "can be asked" cannot disagree about a program only the shell's `PATH` or an install folder reaches).
 The login shell is asked because many installers put their own folder on the `PATH` by editing a startup file rather than using one of those folders: Grok's `~/.grok/bin` and Pi's `~/.pi/agent/bin` are written into `~/.zshrc`, `~/.bashrc` or `config.fish`, and a Node CLI installed under nvm lives in nvm's folder.
 No daemon sees those folders on its own: an app opened from the Dock gets the system folders and the usual install folders from the desktop host, and a device helper started over an SSH exec channel gets the system folders alone (a non-interactive zsh reads only `~/.zshenv`).
 `hide_platform::host::login_shell` runs `$SHELL -ilc` with the account's login variables and the home being searched, and reads the `PATH` it prints between two marks, past anything the startup files print, and the environment `env -0` lists after it, which Desk's agent starts with ([ARCHITECTURE.md](../ARCHITECTURE.md#desk)); it gives the shell ten seconds, the same as the desktop host's own ask, and ends it and everything it started after that or when Hide quits.
@@ -46,24 +46,25 @@ On Windows `~/.agents/skills` is `%USERPROFILE%\.agents\skills`; no vendor page 
 | omp | `~/.agents/skills` | done: the same extension in `~/.omp/agent/extensions/`, with omp's subagent counts | `omp`, in `~/.omp/agent` | [skills](https://omp.sh/docs/skills) |
 | Antigravity | `~/.gemini/config/skills` | done: the `hide` block in `~/.gemini/config/hooks.json`, with guidance, letters, Memory, the opener guard and the subagent count ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)) | `antigravity-cli`, in `~/.gemini/config` | [skills](https://antigravity.google/docs/skills/) |
 | Hermes | `~/.hermes/skills`, `%LOCALAPPDATA%\hermes\skills` on Windows | done: Hide's plugin in `plugins/hide/` of its folder, named in its `config.yaml`, with guidance, letters, Memory, the guards and the subagent count ([Hermes Agent: Hide's plugin](hermes.md)) | none | [skills](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills) |
+| OpenCode | `~/.agents/skills` | done: Hide's plugin in `~/.config/opencode/plugins/hide/`, with guidance, letters, Memory, the guards and the subagent count ([OpenCode: Hide's plugin](opencode.md)) | none | [skills](https://opencode.ai/v2/docs/skills/) |
 
 Each row also carries what Hide can do for that agent as a list of features (`hide_agent_adapter::Feature`, re-exported by `hide_kit::agents`, and `KitAgentSnapshot.features`).
 An agent without both prompt intake and spawn refusal wears the `일부 기능` chip (`Some features`), regardless of other missing features.
 Its popover groups the feature table into basics, session reading and multi-agent collaboration, retaining a mark and a supported/unavailable word for every feature:
 
-| Feature | Supported when | Claude Code, Codex | Pi | omp | Grok | Antigravity | Hermes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `skill` | always | yes | yes | yes | yes | yes | yes |
-| `guidance` | Hide's hook or extension prints the session guidance | yes | yes | yes | no | yes | yes |
-| `letters` | its prompt dialect declaration (a new prompt's letters; while the agent works, `tool_letters` names the dialect whose tool event hands them over: Pi, omp, Grok, Antigravity and Hermes; a kind with this path is belled only at rest) | yes | yes | yes | no | yes | yes |
-| `memory` | its Memory dialect declaration | yes | yes | yes | no | yes | yes |
-| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) |
-| `start` | its launch declaration | yes | yes | yes | yes | yes | yes |
-| `sleep` | its Sleep declaration | yes | yes | yes | yes | yes | yes |
-| `fork` | its Fork declaration | yes | yes | yes | yes | yes | yes |
-| `titles` | its conversation declaration enables generated labels | yes | yes | yes | yes | yes | yes |
+| Feature | Supported when | Claude Code, Codex | Pi | omp | Grok | Antigravity | Hermes | OpenCode |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `skill` | always | yes | yes | yes | yes | yes | yes | yes |
+| `guidance` | Hide's hook or extension prints the session guidance | yes | yes | yes | no | yes | yes | yes |
+| `letters` | its prompt dialect declaration (a new prompt's letters; while the agent works, `tool_letters` names the dialect whose tool event hands them over: Pi, omp, Grok, Antigravity, Hermes and OpenCode; a kind with this path is belled only at rest) | yes | yes | yes | no | yes | yes | yes |
+| `memory` | its Memory dialect declaration | yes | yes | yes | no | yes | yes | yes |
+| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) |
+| `start` | its launch declaration | yes | yes | yes | yes | yes | yes | yes |
+| `sleep` | its Sleep declaration | yes | yes | yes | yes | yes | yes | yes |
+| `fork` | its Fork declaration | yes | yes | yes | yes | yes | yes | yes |
+| `titles` | its conversation declaration enables generated labels | yes | yes | yes | yes | yes | yes | yes |
 
-Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes are the agents whose sessions Hide reads for these features, so only they get a per-agent session count, and the count is per machine and only of the sessions running now: one number of open panes holding an awake agent, never an accumulation of warnings.
+Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and OpenCode are the agents whose sessions Hide reads for these features, so only they get a per-agent session count, and the count is per machine and only of the sessions running now: one number of open panes holding an awake agent, never an accumulation of warnings.
 `hide-core/src/runtime/tests/agent_features.rs` ties each flag to the gate in the core that decides it (`runtime_of`, `sleeps_kind`, `forkable`, `AGENT_KINDS`, `conversation_agent_kind`), so a flag cannot say yes where the core says no, and holds each row's kind name to the kind the engine reports its panes as.
 
 An agent is a row only when its documentation confirms where it reads skills and the name of the program it installs.
@@ -91,8 +92,9 @@ The program asked is the one the operator's login shell runs ([Installed means t
 | omp | 18.7.0 | The same for omp 18.7.0 (`hide-agent-hooks/tests/fixtures/pi-extension/omp-18.7.0.json`) |
 | Antigravity | 1.4.2 | Windows: agy 1.4.2 starts a hook through `cmd /c` with Go's argument escaping, which broke the earlier guard, and Hide's encoded PowerShell guard was proven on it ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)); the journey passes on 1.4.2 on macOS, Linux and Windows (run 39152230964); the block and skill folder were first measured live on 1.4.0 on macOS |
 | Hermes | 0.23.4 | The oldest release Hide was run on: the start, resume, fork, first-run questions and scenes on macOS, Linux and Windows (run 52190225593, 2026-12-28; commit `8fc0374447`, `install.sh` of sha256 `c73dad4dcf7c9ecadb98578e28cc763d23d7be3fa1b513545319038795493214`, `install.ps1` of `9bd2c1402427414a2ac9a3c3f33c66d78073ba81bb2d15634c13a52e9615d2d7`). 0.23.1 to 0.23.3 hold what the plugin asks by their source and were not run; 0.23.0 names no pane's conversation |
+| OpenCode | 2.1.0 | The first release whose terminal says how the agent stands (OSC 7501), and the oldest one Hide was run on: a start with a prompt, with a model and an effort, a resume, a fork, letters, refusals and the pickers, twenty checks of the program alone (run 52214125455) and the whole agent journey (run 52317593710) on macOS, Linux and Windows, 2026-12-28 |
 
-OpenCode's is 2.1.0, declared on its row, which waits outside the supported agents: OpenCode 1 is too old for Hide, though most of its downloads are still of it, and [ADR 0076](../adr/0076-opencode-2-alone.md) says why, with the numbers, and what a person on it sees.
+OpenCode 1 is too old for Hide, though most of OpenCode's downloads are still of it, and [ADR 0076](../adr/0076-opencode-2-alone.md) says why, with the numbers, and what a person on it sees.
 
 A minimum moves only with new proof: a feature that needs a newer CLI raises it in the same change, with the fixture or measurement that shows the older one fails, and a lower one needs the integration proven on that version.
 
@@ -125,6 +127,10 @@ A command the vendor does not document is not written: where the vendor names a 
 | Antigravity | its installer | `~/.local/bin/agy` | macOS, Linux | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | [getting started](https://antigravity.google/docs/getting-started?tab=cli) |
 | Antigravity | its installer | `~/AppData/Local/agy/bin/agy.exe` | Windows | `irm https://antigravity.google/cli/install.ps1 \| iex` | [getting started](https://antigravity.google/docs/getting-started?tab=cli) |
 | Hermes | its installer | `~/.local/bin/hermes`, or `~/AppData/Local/hermes/bin/hermes.exe` | all | `hermes update` | [installation](https://hermes-agent.nousresearch.com/docs/getting-started/installation) |
+| OpenCode 1 | npm or bun `opencode-ai` | npm's or bun's global folder | all | `opencode upgrade --major` | [1.19.6's release notes](https://github.com/anomalyco/opencode/releases/tag/v1.19.6) |
+| OpenCode | npm or bun `@opencode/cli` | npm's or bun's global folder | all | `npm install -g @opencode/cli`, `bun install -g @opencode/cli` | [docs](https://opencode.ai/v2/docs/) |
+| OpenCode | its installer, 1's and 2's | `~/.opencode/bin/opencode` | macOS, Linux | `curl -fsSL https://opencode.ai/v2/install \| bash` | [docs](https://opencode.ai/v2/docs/) |
+| OpenCode | Homebrew `anomalyco/tap/opencode-v2`, `opencode` | `Cellar/opencode-v2/`, `Cellar/opencode/` | macOS, Linux | `brew upgrade anomalyco/tap/opencode-v2`, `brew upgrade opencode` | [docs](https://opencode.ai/v2/docs/), [formula](https://formulae.brew.sh/formula/opencode) |
 
 Claude Code's apt, dnf and apk packages, Codex's Windows installer, which documents no update, and Codex under pnpm get the install page; which of these rows were proven on which system is in [INSTALL.md: What each system supports](../INSTALL.md#what-each-system-supports).
 `hide-kit/src/agent_update.rs`'s tests lay out each place in a private folder; `every_supported_agent_declares_how_each_documented_install_is_updated` (`adapter_contract`) and the journey contract refuse an agent with no route.
@@ -151,15 +157,13 @@ Hide therefore writes no hook trust for any other agent (the folder trust it rec
 
 ## Retired agents
 
-Earlier builds supported sixteen more agents: Cursor, GitHub Copilot CLI, Amp, Factory Droid, Kiro, Qwen Code, Goose, Cline, Kilo Code, Crush, Junie, Augment, Kimi Code, Mistral Vibe, Gemini CLI and OpenCode.
+Earlier builds supported fifteen more agents: Cursor, GitHub Copilot CLI, Amp, Factory Droid, Kiro, Qwen Code, Goose, Cline, Kilo Code, Crush, Junie, Augment, Kimi Code, Mistral Vibe and Gemini CLI.
 Gemini CLI left later than the others, when the support list became the agents Herdr shipped an integration for; its retirement takes Hide's `hide-guidance` group out of `~/.gemini/settings.json` and leaves the operator's hooks, settings, sign-in and sessions there as they are.
-OpenCode left in 1.3.0 (operator decision, 2026-12-01; [adr/0065](../adr/0065-opencode-support-dropped.md)): its retirement takes Hide's own plugin files out of `~/.config/opencode/plugins/` (`hide.js`, and `server.js` and `tui.js` in `hide-opencode/`, which goes once empty) and out of the same folder of each profile account the record names (`<account>/config/opencode/plugins/`), and leaves OpenCode's configuration, sign-in, sessions and the operator's own plugins as they are.
-The MCP servers Hide's store wrote into OpenCode's `opencode.json` stay there as the operator's, and the store's record lets go of them once ([MCP servers](folder-trust-and-mcp.md#mcp-servers)).
-An `opencode` started in a pane is a plain terminal program, with no status, conversation, letters or Memory, until Hide supports OpenCode 2 again ([adr/0076](../adr/0076-opencode-2-alone.md)).
-The kit takes out what it put on a machine for them, once, by ownership (`hide-kit/src/retired_agents.rs`): only a piece the record names is looked at, and then only what carries Hide's own marker, the skill stub's marker line, the hook entry's `hide-guidance` source and a plugin file's marker line over an unedited body; one edited plugin file keeps all three.
+OpenCode left in 1.3.0 and came back as OpenCode 2 ([adr/0076](../adr/0076-opencode-2-alone.md)), so it is no retired agent: a machine that updates from before 1.3.0 in one step has the plugin that build wrote, which today's takes the place of ([opencode.md](opencode.md#what-is-written)).
+The kit takes out what it put on a machine for them, once, by ownership (`hide-kit/src/retired_agents.rs`): only a piece the record names is looked at, and then only what carries Hide's own marker, the skill stub's marker line and the hook entry's `hide-guidance` source.
 A file the operator wrote or edited stays, and a file that does not parse is left as it is and reported on the machine's retirement line; its record entry stays too, so the next pass tries again.
 Each piece leaves the record once it is out and an agent with nothing left in the record is not looked at again, so a second pass asks and rescans nothing.
 The shared skill stub stays while a supported agent that reads it is on and installed, or was switched on by the operator and has lost its program.
 Its record entry is what is retried, so a stub that could not be removed (a folder the account cannot write to) is removed by a later pass even after the retired agents that owned it have left the record.
-`hide-agent-hooks` keeps the layouts of the seven retired guidance hooks and OpenCode's plugin files (`hide_agent_hooks::plugin::RETIRED_OPENCODE`) so this removal can find them and so that Hide's plugin for OpenCode 2 can take their place ([opencode.md](opencode.md#what-is-written)), and a hook entry that an earlier build left behind prints nothing and writes nothing when it runs.
-This is a transition path: OpenCode's part of it goes with the change that lists OpenCode again, and its plugin then takes the old files out alone.
+`hide-agent-hooks` keeps the layouts of the seven retired guidance hooks so this removal can find them, and a hook entry that an earlier build left behind prints nothing and writes nothing when it runs.
+This is a transition path: a machine updates in one step from any build, and a hook left behind goes on running Hide's helper at each start of an agent Hide no longer knows, so it stays until the first release after 2027-06-01, six months after 1.3.0.

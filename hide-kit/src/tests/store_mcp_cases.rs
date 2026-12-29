@@ -565,10 +565,10 @@ fn a_failed_delete_keeps_the_row_reports_failure_and_can_be_retried() {
     }
 }
 
-/// 1.3.0 stops supporting OpenCode: the copy of a server an earlier build
-/// wrote into OpenCode's file stays there as the operator's, byte for byte,
-/// and the store's record lets go of it in the first pass, so no later pass
-/// tries to read a file whose shape Hide no longer knows; the other agents
+/// A build before 1.3.0 wrote servers into OpenCode's file, and none since
+/// does: the copy it wrote stays there as the operator's, byte for byte, and
+/// the store's record lets go of it in the first pass, so no later pass tries
+/// to read a file whose shape Hide does not know; the other agents
 /// keep the server.
 #[test]
 fn a_server_an_earlier_build_wrote_for_opencode_stays_there_and_the_store_lets_go_of_it() {

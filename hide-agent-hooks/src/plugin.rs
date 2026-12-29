@@ -855,17 +855,9 @@ fn remove_file(path: &Path) -> Result<(), String> {
 /// The plugin an earlier build wrote for an agent under names no build writes
 /// any more: the files it put in the agent's plugin folder, each by its name
 /// and the marker that proves it Hide's. The plugin that replaces it takes it
-/// out ([`Plugin::replaces`]), and so does the kit's one-time retirement of an
-/// agent Hide does not offer, from the default account and from every profile
-/// account it recorded (`hide_kit`'s `retired_agents`), by the rules every
-/// plugin is taken out by: only an unedited file of Hide's goes, an edit keeps
-/// every file, and Hide's own folder goes once empty.
+/// out ([`Plugin::replaces`]), in every account it is written in.
 #[derive(Debug)]
 pub struct RetiredPlugin {
-    /// The plugin folder in the default account, under its home.
-    pub default_folder: &'static str,
-    /// The plugin folder in a profile's account, under the account's folder.
-    pub profile_folder: &'static str,
     pub files: &'static [RetiredFile],
 }
 
@@ -880,12 +872,8 @@ pub struct RetiredFile {
 }
 
 /// What builds before 1.3.0 wrote for OpenCode: its 1.x file and the folder
-/// its 2.x loaded, the server's and the terminal's halves
-/// (`~/.config/opencode/plugins`, and `<account>/config/opencode/plugins` for a
-/// profile, OpenCode's `XDG_CONFIG_HOME` being `<account>/config`).
+/// its 2.x loaded, the server's and the terminal's halves.
 pub const RETIRED_OPENCODE: RetiredPlugin = RetiredPlugin {
-    default_folder: ".config/opencode/plugins",
-    profile_folder: "config/opencode/plugins",
     files: &[
         RetiredFile {
             own_folder: None,
@@ -923,22 +911,12 @@ impl RetiredFile {
 }
 
 impl RetiredPlugin {
-    /// The plugin folder of the default account under `home`.
-    pub fn default_folder(&self, home: &Path) -> PathBuf {
-        home.join(self.default_folder)
-    }
-
-    /// The plugin folder of the profile account whose folder is `account`.
-    pub fn profile_folder(&self, account: &Path) -> PathBuf {
-        account.join(self.profile_folder)
-    }
-
     /// Takes the installation `install`'s unedited files out of the plugin
     /// folder `folder`, unless one of them is edited, which makes the plugin
     /// the operator's, and Hide's own folder once nothing is left in it.
     /// Absent files and a folder that is gone are nothing to do. True when a
     /// file went.
-    pub fn remove(&self, folder: &Path, install: Option<&str>) -> Result<bool, String> {
+    fn remove(&self, folder: &Path, install: Option<&str>) -> Result<bool, String> {
         if self.owner(folder, install)? == Owner::Edited {
             return Ok(false);
         }

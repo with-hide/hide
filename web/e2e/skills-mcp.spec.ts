@@ -29,7 +29,7 @@ test("each kind is one table whose cells show state, a row unfolds below itself,
     const shared = machine.locator('[data-store-shared-hint="agents"]');
     await expect(shared).toHaveText("Shared");
     await shared.hover();
-    await expect(page.getByRole("tooltip")).toContainText("Codex · Grok · Pi · omp read this one folder. Grok · omp also read the Claude folder.");
+    await expect(page.getByRole("tooltip")).toContainText("Codex · Grok · Pi · omp · OpenCode read this one folder. Grok · omp · OpenCode also read the Claude folder.");
     // Hermes takes no MCP server of Hide's.
     await expect(machine.locator('[data-store-table="mcp"] [data-store-column]')).toHaveCount(6);
     // Hide's own skills never stand in the table (B35).
@@ -136,7 +136,7 @@ test("a skill is added from a git address and from a folder, picked and confirme
     await expect(confirm.locator("[data-store-confirm-skills]")).toContainText("archify");
     await expect(confirm).not.toContainText("▲");
     await expect(confirm).not.toContainText("render.py");
-    await expect(confirm.locator("[data-store-agent-chip]")).toHaveCount(7);
+    await expect(confirm.locator("[data-store-agent-chip]")).toHaveCount(8);
     await expect(confirm).toContainText("Every profile included");
     await screenshot(page, "store-add-confirm");
     await confirm.locator("[data-store-install]").click();

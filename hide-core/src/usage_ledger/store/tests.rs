@@ -106,9 +106,9 @@ fn claude_streaming_maxima_replace_one_call_and_its_context_band() {
     assert_eq!(saved, (old.session, old.cwd.unwrap()));
 }
 
-/// 1.3.0 stops reading OpenCode: days a build before it counted for OpenCode
-/// stay in the ledger until they age out, and the daily read leaves them
-/// out, so the usage view still projects the other agents' days rather than
+/// Days another build counted for an agent this one does not (Goose) stay in
+/// the ledger until they age out, and the daily read leaves them out, so the
+/// usage view still projects the other agents' days rather than
 /// refusing the whole ledger for an agent it no longer knows.
 #[test]
 fn days_counted_for_an_agent_hide_no_longer_reads_are_left_out_of_the_daily_read() {
@@ -128,7 +128,7 @@ fn days_counted_for_an_agent_hide_no_longer_reads_are_left_out_of_the_daily_read
         .unwrap();
     store.execute_for_test(
         "INSERT INTO daily(device,agent,day,model,totals) \
-         SELECT device,'opencode',day,model,totals FROM daily",
+         SELECT device,'goose',day,model,totals FROM daily",
     );
 
     let daily = store.daily().unwrap();

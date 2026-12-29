@@ -27,6 +27,14 @@ const VERSION_TEXT: &str = "1";
 /// an update is being written.
 pub const OLDEST_ANSWERED: u32 = 1;
 
+/// What a start hands over by: the model and the effort chosen for it with
+/// the file of its first prompt, and the conversation it forks, the words of
+/// the definition file's `[launch]`.
+const MODEL_VARIABLE: &str = "HIDE_OPENCODE_MODEL";
+const EFFORT_VARIABLE: &str = "HIDE_OPENCODE_EFFORT";
+const FORK_VARIABLE: &str = "HIDE_OPENCODE_FORK";
+const PROMPT_FILE_VARIABLE: &str = "HIDE_OPENCODE_PROMPT_FILE";
+
 /// The marker's name, one for both files, and none a build before 1.3.0 wrote
 /// ([`RETIRED_OPENCODE`]).
 pub const SOURCE_NAME: &str = "hide-opencode-2-plugin";
@@ -42,7 +50,13 @@ const SERVER: PluginFile = PluginFile {
     config: AgentId::OpenCode,
     file_name: "server.js",
     template: include_str!("opencode_plugin/server.js"),
-    constants: &[("__HIDE_VERSION__", VERSION_TEXT)],
+    constants: &[
+        ("__HIDE_VERSION__", VERSION_TEXT),
+        ("__HIDE_MODEL_NAME__", MODEL_VARIABLE),
+        ("__HIDE_EFFORT_NAME__", EFFORT_VARIABLE),
+        ("__HIDE_FORK_NAME__", FORK_VARIABLE),
+        ("__HIDE_PROMPT_FILE_NAME__", PROMPT_FILE_VARIABLE),
+    ],
 };
 
 /// The terminal's half, which takes the helper and all it shares with the
@@ -65,6 +79,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_terminal_reads_a_start_by_the_names_it_is_handed_over_by() {
+        let start = AgentId::OpenCode.adapter().start.unwrap();
+        let choice = hide_agent_adapter::LaunchChoice {
+            model: Some("m".to_owned()),
+            effort: Some("e".to_owned()),
+        };
+        let names = |fork| -> Vec<String> {
+            let handed = start.start_variables(&choice, fork, &[]);
+            handed.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(None), [MODEL_VARIABLE, EFFORT_VARIABLE]);
+        assert_eq!(names(Some("ses_1")), [FORK_VARIABLE]);
+        assert_eq!(start.prompt_file, Some(PROMPT_FILE_VARIABLE));
+    }
+
+    #[test]
     fn the_halves_carry_the_one_version_and_the_installations_name() {
         assert_eq!(VERSION_TEXT.parse::<u32>(), Ok(VERSION));
         let helper = std::path::Path::new("/kit/hide-agent-hooks");
@@ -84,23 +114,15 @@ mod tests {
         // The halves as this version writes them. Another text is another
         // version: raise `VERSION` with it, or a copy this one wrote reads as
         // edited.
-        for (half, pinned) in [
-            (
-                SERVER,
-                "cb20aed22f7353cb16ec3c23d30ff43629ab70e34978d3c802b86f0e767aa72b",
-            ),
-            (
-                TERMINAL,
-                "0f6f046b2854b187bc080d76a2e6710b898cb6c7ae14b88f98cef4fe0c42bcca",
-            ),
-        ] {
+        let written = [SERVER, TERMINAL].map(|half| {
             let text = half.text(helper);
-            assert_eq!(
-                text.lines().next(),
-                Some(format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}").as_str()),
-                "{}",
-                half.file_name
-            );
-        }
+            text.lines().next().unwrap_or_default().to_owned()
+        });
+        let pinned = [
+            "b036155ad4e3b582f6d2961e86990b186f7acdd2310f0ba12e278496a515ed2b",
+            "d3251df735f8ed51077afaa571bf7019c78d25788b8cb50db069878a61b4b2a8",
+        ]
+        .map(|pinned| format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}"));
+        assert_eq!(written, pinned);
     }
 }

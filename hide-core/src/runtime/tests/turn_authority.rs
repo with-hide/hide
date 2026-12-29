@@ -682,7 +682,7 @@ fn a_wait_whose_hook_sends_its_own_end_outlives_the_read_of_the_turn_under_it() 
     assert_eq!(seen.waited, Ok(()));
 }
 
-/// The bell rings Pi and omp only in a pane whose hook said it tells when
+/// The bell rings Pi, omp and OpenCode only in a pane whose hook said it tells when
 /// something covers the prompt: not one that never said so (an extension from
 /// before the word, an omp before 19.2.0, a pane after Hide restarted), nor
 /// one whose hook takes it back (an update under a running agent). Every
@@ -691,7 +691,7 @@ fn a_wait_whose_hook_sends_its_own_end_outlives_the_read_of_the_turn_under_it() 
 fn an_agent_whose_prompt_can_be_covered_unseen_is_rung_only_where_its_hook_tells() {
     for row in hide_agent_adapter::ADAPTERS {
         let Some(bell) = row.bell else { continue };
-        let covered = matches!(row.id, "pi" | "omp");
+        let covered = matches!(row.id, "pi" | "omp" | "opencode");
         assert_eq!(bell.covered_unseen, covered, "{}", row.id);
         let rested = Witnesses {
             kind: row.engine_kind,
