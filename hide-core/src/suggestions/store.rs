@@ -85,6 +85,10 @@ pub struct ProjectState {
     /// threshold (D-10).
     #[serde(default)]
     pub quiet_since: Option<u64>,
+    /// When suggestions were last turned back on: one open since before could
+    /// not be answered while they were off, so its two weeks begin here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at_unix_ms: Option<u64>,
     /// The last run failed, so nothing rose from it: the Project shows
     /// `조사 못 함` and the next run investigates even with no new records.
     #[serde(default)]
