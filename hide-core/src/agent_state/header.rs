@@ -411,7 +411,7 @@ fn own_ask(agent: &SidebarAgentSnapshot) -> Option<BandKind> {
         }),
         RequestVerb::Blocked => Some(BandKind::Blocked),
         RequestVerb::Stopped if agent.demand == "error" => Some(BandKind::Blocked),
-        RequestVerb::Stopped => Some(BandKind::Stopped),
+        RequestVerb::Stopped => not_moved().or(Some(BandKind::Stopped)),
         RequestVerb::Working => None,
         _ if agent.demand == "question" => Some(BandKind::Answer),
         _ => not_moved(),

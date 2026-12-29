@@ -718,8 +718,13 @@ impl Runtime {
         if moved {
             self.store_profiles_moved(device_id);
         }
-        // A pane's reported account is matched against the list it has now.
-        self.refresh_reported_accounts() || listed
+        // A pane's reported account is matched against the list it has now,
+        // and so is where an agent at its usage limit can go on.
+        let accounts = self.refresh_reported_accounts();
+        if listed {
+            self.lay_limit_stops(device_id);
+        }
+        accounts || listed
     }
 
     /// An agent that is on, whose pieces waited on something the operator

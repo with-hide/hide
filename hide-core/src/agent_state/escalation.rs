@@ -721,6 +721,10 @@ mod tests {
         row.blocked = false;
         row.blocked_since_unix_ms = Some(500_000);
         assert_eq!(grace_end(&row), None, "only a blocked row has a grace");
+        // One its account's usage limit stopped is held the same: only an
+        // account the operator has can take it on.
+        row.at_limit = true;
+        assert_eq!(grace_end(&row), Some(end));
     }
 
     /// During a blocked child's grace the other causes keep their own clocks:

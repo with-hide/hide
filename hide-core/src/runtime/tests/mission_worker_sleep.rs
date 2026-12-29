@@ -2815,6 +2815,23 @@ fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
     };
     let none: Vec<String> = Vec::new();
     assert_eq!(stop(&runtime), (none.clone(), None));
+    // The offer follows the machine's list at once: a profile in the account
+    // that is used up is none to go to.
+    let node = runtime.node.to_string();
+    let mut shared = runtime.kit_state(&node).profiles.unwrap();
+    shared.profiles[0].account_key = Some(hide_agent_adapter::AccountKey::Default);
+    let mut kit = runtime.kit_state(&node);
+    kit.profiles = Some(shared);
+    runtime.set_kit_state(&node, kit);
+    assert!(runtime.lay_limit_stops(&node));
+    let offered = runtime.agent_row(WORKER).unwrap().limit_stop.clone();
+    assert_eq!(offered.unwrap().elsewhere, none);
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    assert!(runtime.lay_limit_stops(&node));
 
     assert!(press(&mut runtime, "p-gone"));
     assert_eq!(

@@ -109,6 +109,16 @@ impl Runtime {
         self.refresh_sleep_rows_of(pane);
     }
 
+    /// Lays again what `이어하기` offers on `machine`'s rows, once its list of
+    /// profiles moved; answers whether a row did.
+    pub(in crate::runtime) fn lay_limit_stops(&mut self, machine: &str) -> bool {
+        if machine == self.node.as_str() {
+            self.refresh_agent_sleep_rows()
+        } else {
+            self.refresh_node_sleep_rows(machine)
+        }
+    }
+
     /// What `이어하기` on `agent` has to know: none unless Hide can carry its
     /// conversation and its usage limit holds it, or a move from it did not
     /// happen and it took no prompt since. An agent whose move was taken back

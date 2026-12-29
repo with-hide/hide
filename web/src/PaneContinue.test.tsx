@@ -7,6 +7,7 @@ import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { UsageSnapshot } from "./generated/hided-ws";
 import { initializeInterfaceI18n } from "./i18n/instance";
+import { PaneAskMark } from "./PaneAskRow";
 import { PaneHeaderBand } from "./PaneHeaderBand";
 import type { AgentLimitStop } from "./generated/snapshot";
 import type { PaneHeader, SnapshotRest } from "./snapshot";
@@ -30,7 +31,7 @@ const window = (kind: string, used_percent: number, resets_at_s: number) => ({ k
 const limits = (...windows: unknown[]) => ({ state: "reading", value: { windows } });
 
 /** The pane of a Claude at its limit in the account `first`, on a machine that also has `second` and the agent's own. */
-async function mount(stop: Partial<AgentLimitStop>) {
+async function mount(stop: Partial<AgentLimitStop>, mode: "one_line" | "off" = "one_line") {
   const accounts = ["first", "second"];
   const limit_stop = { current: "first", elsewhere: ["default", "second"], known: [], ...stop };
   vi.useFakeTimers({ now: NOW });
@@ -44,6 +45,7 @@ async function mount(stop: Partial<AgentLimitStop>) {
   const rest = {
     navigator: { siblings_shown: 5, devices: [{ id: agent.device_id, kind: "local", kit: { profiles: { state: "listed", version: 1, profiles, defaults: {} } } }] },
     status: { pane_focus_request: null },
+    ui_state: { pane_turn_row_mode: mode },
   } as unknown as SnapshotRest;
   const usage = { nodes: [{ node: agent.device_id, agents: [{ agent: "claude", limits: limits(window("weekly", 36, at(23, 0))), profiles: [
     { id: "first", limits: limits(window("five_hour", 100, at(14, 30)), window("weekly", 60, at(23, 0))) },
@@ -56,7 +58,7 @@ async function mount(stop: Partial<AgentLimitStop>) {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => root!.render(<TooltipProvider><PaneHeaderBand paneId="p1" header={header} actions={actions} /></TooltipProvider>));
+  await act(async () => root!.render(<TooltipProvider><PaneAskMark paneId="p1" header={header} actions={actions} /><PaneHeaderBand paneId="p1" header={header} actions={actions} /></TooltipProvider>));
   const button = () => container.querySelector<HTMLButtonElement>("[data-pane-continue]");
   const pick = async (profile: string) => {
     await act(async () => { button()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
@@ -94,4 +96,11 @@ it("says why the last move did not happen, and offers nothing where the agent ha
   expect(signedOut.said()).toBe("Not moved: second needs a sign-in");
   await unmount();
   expect((await mount({ elsewhere: [] })).button()).toBeNull();
+});
+
+it("stands on the head while the View menu draws no second row", async () => {
+  const { container, pick, events } = await mount({ known: ["second"] }, "off");
+  expect(container.querySelector("[data-pane-header-band]")).toBeNull();
+  await pick("second");
+  expect(events).toEqual(moved("second"));
 });
