@@ -167,7 +167,10 @@ impl Runtime {
     /// The plan's link and version, taking the one slot changes share.
     /// The link to the machine whose profiles are changed, or the code of why
     /// it cannot be asked now.
-    pub(super) fn profiles_node(&self, machine: &str) -> Result<Arc<dyn NodeLink>, &'static str> {
+    pub(super) fn profiles_node(
+        &self,
+        machine: &str,
+    ) -> Result<Arc<dyn crate::node_access::NodeLink>, &'static str> {
         if machine == self.node.as_str() {
             return Ok(self.own_node());
         }
