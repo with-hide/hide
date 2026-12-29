@@ -92,7 +92,9 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         logo_id: row.logo_id,
         can_start: row.start.is_some(),
         can_resume: row.start.is_some(),
-        can_carry: row.session.carries().is_some(),
+        can_carry: row
+            .session
+            .is_some_and(|session| session.carries().is_some()),
         efforts: row.efforts(),
         can_pick_model: row.start.is_some_and(|start| !start.model.is_empty()),
         program: row.executables[0],
