@@ -322,7 +322,12 @@ async function give(state, of, event, deadline) {
   const before = [...of.terminals];
   const answer = await ask(state, of, "prompt", question, deadline - Date.now());
   // A terminal that opens with a prompt sends it while its guidance is still being read.
-  if (answer?.pane) await terminalsAre(of, () => guidanceNow() !== null, deadline - Date.now());
+  if (answer?.pane) {
+    await terminalsAre(of, () => guidanceNow() !== null, deadline - Date.now());
+    // Waited for once, or a terminal this half never hears would hold up every prompt. Its own word brings it still.
+    const [at, terminal] = speaker(of) ?? [];
+    if (terminal?.guidance === null) change(of, at, { ...terminal, guidance: "" });
+  }
   // The guidance came with the terminal's own word, so a Hide that is late to take that word or to answer costs a first
   // prompt its letters, which come with a tool's result, and never its guidance.
   let guidance = guidanceNow();

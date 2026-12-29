@@ -162,6 +162,19 @@ test("a terminal no server half hears waits longer each time, and is heard once 
   assert.match(await host.prompt("ses_a"), /HIDE-GUIDANCE/);
 });
 
+test("a terminal the server half never hears holds up one prompt, and none after it", async (t) => {
+  const host = await OpenCode.start(t, 4000);
+  host.deaf = true;
+  host.create("ses_a");
+  await host.terminal("w1:p1", "ses_a");
+  await shows("w1:p1", "ses_a");
+  letters({ "w1:p1": ["1"] });
+  assert.match(await host.prompt("ses_a"), /LETTER-1\./);
+  const began = Date.now();
+  await host.prompt("ses_a");
+  assert.ok(Date.now() - began < 2000, `${Date.now() - began} ms`);
+});
+
 test("a part of OpenCode that is gone or fails takes nothing of the turn along", async (t) => {
   const broken = () => {
     throw new Error("gone");

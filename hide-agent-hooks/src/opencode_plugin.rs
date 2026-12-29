@@ -115,7 +115,7 @@ mod tests {
             text.lines().next().unwrap_or_default().to_owned()
         });
         let pinned = [
-            "6e80091b45bb1d497e4bcf8cb9c71f4fd68a0c4b884c07d0fda5cbdaf152e738",
+            "7b5c825d4b4f1e9347cc2f51ef68b79db6e1611f01dfdd862a836c1b9268fb70",
             "116437a7bd5a87d9c80e39b1f30b3a031b812041b57de655c8a4643d7c542013",
         ]
         .map(|pinned| format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}"));
