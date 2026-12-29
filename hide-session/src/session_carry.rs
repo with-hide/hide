@@ -22,12 +22,13 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::AccountKey;
+use hide_agent_adapter::definition::Carries;
 use serde::{Deserialize, Serialize};
 
 use crate::{Accounts, Agent, ReadRefusal, SessionIdentity, SessionLocator};
 
 /// The agent keeps no file per session that its own resume finds in an
-/// account folder by id (only Claude Code and Codex do).
+/// account folder by id (its definition's `[session] carries` is left out).
 pub const UNSUPPORTED: &str = "session_carry_unsupported";
 /// The target account already holds a different version of the session,
 /// one that went on by itself; nothing was written.
@@ -70,21 +71,13 @@ struct Planned {
     target: PathBuf,
 }
 
-/// Whether [`carry`] can move `agent`'s conversations: it keeps each in a file
-/// of its own that its resume finds by id in an account's folder.
-pub fn carries(agent: Agent) -> bool {
-    matches!(agent, Agent::Claude | Agent::Codex)
-}
-
 /// Carries the session `request` names; see the module documentation.
 pub fn carry(
     accounts: &Accounts,
     request: &SessionCarryRequest,
 ) -> Result<SessionCarried, ReadRefusal> {
     let agent = request.agent;
-    if !carries(agent) {
-        return Err(UNSUPPORTED.into());
-    }
+    let carries = agent.carries().ok_or(UNSUPPORTED)?;
     if !crate::valid_plain_id(&request.session_id) {
         return Err("session_id_invalid".into());
     }
@@ -117,7 +110,7 @@ pub fn carry(
         source: source.clone(),
         target: target.clone(),
     }];
-    if agent == Agent::Claude {
+    if carries == Carries::FileAndFolder {
         let companion = source.with_extension("");
         if fs::symlink_metadata(&companion).is_ok_and(|meta| meta.is_dir()) {
             companion_files(&companion, &target.with_extension(""), &mut plan)?;

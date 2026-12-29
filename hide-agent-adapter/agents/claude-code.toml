@@ -492,6 +492,9 @@ goal_command = true
 wake_devices = true
 background_ends = true
 background_known = true
+# `projects/<folder>/<id>.jsonl`, and `<id>/` beside it with the subagents'
+# conversations and long tool results.
+carries = "file_and_folder"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

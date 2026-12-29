@@ -343,6 +343,12 @@ impl SessionFormat {
     pub const fn knows_background(self) -> bool {
         self.records().background_known
     }
+
+    /// What Hide copies to carry one of its conversations to another account
+    /// (`[session] carries`); none for an agent whose conversations stay.
+    pub const fn carries(self) -> Option<definition::Carries> {
+        self.records().carries
+    }
     pub const fn reports_session_path(self) -> bool {
         self.records().reports_path
     }

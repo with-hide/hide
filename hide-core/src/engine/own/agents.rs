@@ -238,7 +238,8 @@ pub(super) fn with_carried(
         .unwrap_or(argv.len());
     let Some(at) = argv[..end].iter().rposition(|word| word == option) else {
         let value = serde_json::Value::Object(adds).to_string();
-        argv.splice(end..end, [option.clone(), value]);
+        argv.insert(end, value);
+        argv.insert(end, option.clone());
         return argv;
     };
     let Some(mut given) = argv

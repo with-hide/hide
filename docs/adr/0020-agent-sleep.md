@@ -144,7 +144,7 @@ A later `request`, `block` or reply tries the wake again.
 
 `hide agent switch <id> --profile <name> [--actor <id>]` (`runtime/agent_sleep/switch.rs`, with-hide/hide#3359) moves a registered agent to another profile of its agent, in the same pane and under the same registration, with its conversation: an agent whose account reached its usage limit goes on in another account.
 It is an end and a wake of the ones above run as one, with the authority of `hide agent sleep`, and there is no command that only wakes, since a letter that needs an answer already does.
-It refuses before it ends anything: an agent whose conversations are not files Hide can carry (`session_carry::carries`: Claude Code and Codex), one that works, asks the operator or cannot be read, and a profile that is gone, refused or signed out.
+It refuses before it ends anything: an agent whose conversations are not files Hide can carry (`[session] carries` in its definition: Claude Code and Codex), one that works, asks the operator or cannot be read, and a profile that is gone, refused or signed out.
 Two things a sleep refuses are what a switch is for.
 An agent on the operator's screen is moved, since it is back in a moment.
 An agent stopped at its account's usage limit (`agent_state::stopped_at_limit`) is moved though its engine screen reads at work while it waits for the reset (Claude Code) or blocked on the notice (Codex CLI); the end goes on only while the engine still reports the state it stopped with (`EndRule::limited_at`), so one that went on by itself is left alone.

@@ -173,12 +173,17 @@ fn session(session: Option<file::Session>) -> String {
         wake_devices,
         background_ends,
         background_known,
+        carries,
     }) = session
     else {
         return "None".to_owned();
     };
+    let carries = carries.map_or_else(
+        || "None".to_owned(),
+        |carries| format!("Some(Carries::{carries:?})"),
+    );
     format!(
-        "Some(Session {{ jsonl: {jsonl}, turns: {turns}, tool_failures: {tool_failures}, native_proof: {native_proof}, proof_reference: ProofReference::{proof_reference:?}, reports_path: {reports_path}, waits_while_working: {waits_while_working}, goal_command: {goal_command}, wake_devices: {wake_devices}, background_ends: {background_ends}, background_known: {background_known} }})"
+        "Some(Session {{ jsonl: {jsonl}, turns: {turns}, tool_failures: {tool_failures}, native_proof: {native_proof}, proof_reference: ProofReference::{proof_reference:?}, reports_path: {reports_path}, waits_while_working: {waits_while_working}, goal_command: {goal_command}, wake_devices: {wake_devices}, background_ends: {background_ends}, background_known: {background_known}, carries: {carries} }})"
     )
 }
 

@@ -50,7 +50,7 @@ impl Runtime {
         let actor = self.registered_agent_for(device, caller, expected, id, acting, false)?;
         let pane = actor.pane_id.clone();
         if !hide_session::Agent::from_kind(&actor.kind)
-            .is_some_and(hide_session::session_carry::carries)
+            .is_some_and(|agent| agent.carries().is_some())
         {
             return Err("agent_switch_unsupported".into());
         }
@@ -71,10 +71,7 @@ impl Runtime {
                 Err("agent_switch_running".into())
             };
         }
-        match self
-            .asleep_route(&actor)
-            .map(|(route, stage)| (route, stage))
-        {
+        match self.asleep_route(&actor) {
             None => {
                 if self.runs_on(&actor, to.as_ref())? {
                     return Ok((answer(id, "switched"), false));
@@ -84,7 +81,8 @@ impl Runtime {
             Some((Route::Dormant(_), _)) => return Err("agent_switch_unsupported".into()),
             Some((Route::Pane(_), Stage::Waking)) => return Err("agent_switch_waking".into()),
             Some((Route::Pane(_), stage)) => {
-                self.begin_switch(&pane, to, None);
+                self.note_switch(&pane, &to, None);
+                self.move_to_profile(&pane, to);
                 if stage != Stage::Ending {
                     self.wake_for_switch(&pane);
                 }
@@ -185,14 +183,7 @@ impl Runtime {
             return Err("agent_switch_unreachable".into());
         }
         // The end reads the rule from the switch, so it is there first.
-        self.agent_switches.insert(
-            pane.clone(),
-            AgentSwitch {
-                to: to.clone(),
-                limited_at,
-                ended: None,
-            },
-        );
+        self.note_switch(pane, &to, limited_at);
         self.begin_agent_sleep(pane, "switch", None, unix_milliseconds());
         if !self
             .snapshot
@@ -213,9 +204,8 @@ impl Runtime {
         Ok(())
     }
 
-    /// Notes the switch of the agent asleep in `pane`, whose record then
-    /// names the profile it wakes on.
-    fn begin_switch(&mut self, pane: &str, to: Option<LaunchProfile>, limited_at: Option<u64>) {
+    /// Notes that `pane`'s agent moves to `to`.
+    fn note_switch(&mut self, pane: &str, to: &Option<LaunchProfile>, limited_at: Option<u64>) {
         self.agent_switches.insert(
             pane.to_owned(),
             AgentSwitch {
@@ -224,7 +214,6 @@ impl Runtime {
                 ended: None,
             },
         );
-        self.move_to_profile(pane, to);
     }
 
     /// Has the agent that sleeps in `pane`, or is being put to sleep there,

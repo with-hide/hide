@@ -495,6 +495,23 @@ pub struct Session {
     /// for it; Codex's records hold a command only once it ended.
     #[serde(default)]
     pub background_known: bool,
+    /// What a conversation is on disk, when it is a file of its own that the
+    /// agent's resume finds by id in an account's folder, so Hide can carry
+    /// it to another account of the agent (`hide_session::session_carry`).
+    /// Left out where it cannot.
+    #[serde(default)]
+    pub carries: Option<Carries>,
+}
+
+/// What Hide copies to carry a conversation to another account
+/// (`[session] carries`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Carries {
+    /// The conversation's file.
+    File,
+    /// The file, and the folder beside it named as the file is.
+    FileAndFolder,
 }
 
 /// What a session's reported reference names (`[session] proof_reference`).

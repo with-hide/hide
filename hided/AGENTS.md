@@ -18,6 +18,7 @@ Do not copy those contracts here.
 | The position returned for the next search page | `--cursor <cursor>` on `thread search` | `--after`, which names an item on a thread read |
 | Direct talk with Hide Bot or a connection made in a bot overview | topic `bot` (`hide bot list\|send\|reply\|read` and the connection's own `join\|status\|leave`), variable `HIDE_BOT` | `access` and `HIDE_ACCESS` still work. The old `bot request` prints guidance. `connection` is no topic. |
 | A program name shown beside the operator on a local post or reply | `--from <name>` on `bot send` and `bot reply`, with the same naming rules as a new bot connection | `--name`. On `session read`, `--from` is a position and keeps its existing type. |
+| Moving an agent to another profile of its agent, its conversation with it | `hide agent switch <id> --profile <name>`, verb `switch`, as `device switch` moves a device to another connection | `move`, which moves a View; `wake`: a letter that needs an answer wakes a sleeping agent |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
 | The text an agent starts with | `--brief <text>` | `--task`, retired on `automation add` and `edit` |
 | A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |

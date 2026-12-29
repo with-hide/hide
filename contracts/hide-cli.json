@@ -6974,11 +6974,11 @@
                     }
                 }
             ],
-            "command": "agent wake",
+            "command": "agent switch",
             "options": [
                 {
                     "name": "--profile",
-                    "required": false,
+                    "required": true,
                     "requires": [],
                     "value": {
                         "type": "text"
@@ -7005,15 +7005,26 @@
                 "agent_ended",
                 "parent_authority_required",
                 "actor_identity_conflict",
-                "agent_wake_not_asleep",
-                "agent_wake_ending",
-                "agent_wake_waking",
-                "agent_wake_pane_closed",
-                "agent_wake_not_started",
-                "agent_wake_not_ready",
-                "agent_wake_launch_choice_refused",
+                "agent_switch_unsupported",
+                "agent_switch_working",
+                "agent_switch_waiting_for_you",
+                "agent_switch_activity_unknown",
+                "agent_switch_no_conversation",
+                "agent_switch_unsent_text",
+                "agent_switch_waking",
+                "agent_switch_running",
+                "agent_switch_busy",
+                "agent_switch_unreachable",
+                "agent_switch_not_ended",
+                "agent_switch_not_resumed",
+                "agent_switch_not_opened",
+                "agent_switch_not_started",
+                "agent_switch_folder_trust",
+                "agent_switch_sign_in",
+                "agent_switch_question",
                 "profile_gone",
                 "profile_refused",
+                "profile_signed_out",
                 "profile_invalid",
                 "profiles_unread",
                 "profile_unanswered",
@@ -15631,7 +15642,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:eeb14c20512725c238e04994775a1d9c5f44d839f5bfb5d2d5bea13e7bbb4519",
+    "digest": "sha256:f803f5f681d559c59c86713c89ec7b4ab23e64beff8db6aa5b5724d07defcab2",
     "envelopes": {
         "access": {
             "answer": "value",
