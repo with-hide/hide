@@ -655,6 +655,9 @@ pub(crate) fn settle_after_kit(env: &Env, reports: &[ProfileReport]) {
     let Ok(place) = place(env) else {
         return;
     };
+    // One the node ended in the middle of keeps its profile until its links
+    // are out.
+    unshare(&place);
     let judged = Judged {
         reports: Some(reports.to_vec()),
         unjudged: None,
@@ -1645,6 +1648,19 @@ mod tests {
         save(&place.file, &file).unwrap();
         launch(&node.env, "claude-code", &left.added.unwrap()).unwrap();
         assert!(links(&ours, &theirs).is_empty());
+
+        // A removal the node ended in the middle of is done by its next pass,
+        // with the default account's folder gone meanwhile.
+        hide_platform::fs::link::create_link(&ours.join("commands"), &theirs.join("commands"))
+            .unwrap();
+        let mut file = load(&place.file).unwrap();
+        (file.profiles[0].removing, file.profiles[0].linked) = (true, true);
+        save(&place.file, &file).unwrap();
+        std::fs::remove_dir_all(&ours).unwrap();
+        let judged = judge(&node.env, Some(BTreeSet::new()));
+        settle_after_kit(&node.env, &judged.reports.expect("the kit answers"));
+        assert!(std::fs::symlink_metadata(theirs.join("commands")).is_err());
+        assert!(load(&place.file).unwrap().profiles.is_empty());
     }
 
     /// An account a sign-in made is the operator's once a profile names it, by

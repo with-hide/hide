@@ -35,13 +35,15 @@ pub(crate) fn settle(home: &Path, profile: &Profile, shares: bool) -> bool {
     ) else {
         return true;
     };
-    // No folder on one side, or the default account's by another name, or one
-    // inside the other: nothing to link.
-    let (Ok(real), Ok(own)) = (canonical(&ours), canonical(&theirs)) else {
+    // No folder of its own, none to share, or the default account's by another
+    // name, or one inside the other: nothing to link.
+    let Ok(own) = canonical(&theirs) else {
         return true;
     };
-    if own.starts_with(&real) || real.starts_with(&own) {
-        return true;
+    match canonical(&ours) {
+        Ok(real) if own.starts_with(&real) || real.starts_with(&own) => return true,
+        Err(_) if shares => return true,
+        _ => {}
     }
     // Its reason names the folder, which is the operator's.
     if hide_kit::account_writable(home, profile).is_err() {
@@ -128,7 +130,12 @@ fn leads_to(at: &Path, of: &Path) -> bool {
         return false;
     };
     let folder = |path: &Path| canonical(path.parent()?).ok();
-    target.file_name() == of.file_name() && folder(&target).is_some_and(|at| folder(of) == Some(at))
+    target.file_name() == of.file_name()
+        && match (folder(&target), folder(of)) {
+            (Some(at), Some(of)) => at == of,
+            // The default account's folder is gone too.
+            _ => target.parent() == of.parent(),
+        }
 }
 
 fn reason_of(error: &Error) -> String {

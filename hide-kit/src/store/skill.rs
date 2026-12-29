@@ -127,7 +127,13 @@ impl Applier for SkillApplier {
     }
 
     fn entry(&self, place: &Place, name: &str) -> Result<Option<Entry>, String> {
-        entry_at(&place.path.join(name), place.fresh)
+        let at = place.path.join(name);
+        // The node takes a link out whose skill is gone at the account's next
+        // start; until then there is nothing at the name.
+        if is_shared(place, &at) && !at.exists() {
+            return Ok(None);
+        }
+        entry_at(&at, place.fresh)
     }
 
     fn entries(&self, place: &Place) -> Result<Vec<Listed>, String> {
