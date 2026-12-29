@@ -204,7 +204,9 @@ impl OscState {
                     *prompts = prompts.saturating_add(1);
                     *program_status = None;
                 }
-                b"7501" => {
+                // A report with an `id` is of one conversation the program
+                // holds (OpenCode's tabs), beside the program's own.
+                b"7501" if !payload.split(|b| *b == b':').any(|f| f.starts_with(b"id=")) => {
                     let next = parse_program_status(payload);
                     // Facts coalesce output: the program acknowledging its
                     // result must not erase its end before a watch can read it.
@@ -444,6 +446,11 @@ mod tests {
         assert_eq!(state.program_status().unwrap().state, ProgramState::Error);
         state.observe(b"\x1b]7501;state=working:app=codex\x07");
         assert_eq!(state.program_status().unwrap().state, ProgramState::Working);
+        // One conversation's report is not the program's, whatever it says.
+        for one in ["clear:id=ses_1", "idle:id=ses_1:app=codex"] {
+            state.observe(format!("\x1b]7501;state={one}\x07").as_bytes());
+            assert_eq!(state.program_status().unwrap().state, ProgramState::Working);
+        }
         state.observe(b"\x1b]7501;state=clear\x1b\\");
         assert_eq!(state.program_status(), None);
         for invalid in [

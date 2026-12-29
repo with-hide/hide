@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::usage::{Support, TokenSource};
 use hide_agent_adapter::{
-    AgentAdapter, HookDialect, HookInstall, PluginDialect, SessionFormat, declared,
+    ADAPTERS, AgentAdapter, HookDialect, HookInstall, PluginDialect, SessionFormat,
 };
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
 use hide_agent_hooks::hook_request::{HookCommand, PANE_OPENING, PullPoint};
@@ -121,9 +121,9 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The agents with a script, the ones Hide does not offer yet included.
+    /// The agents with a script.
     pub fn all() -> impl Iterator<Item = Self> {
-        Self::among(declared())
+        Self::among(ADAPTERS.iter())
     }
 
     /// The agents of `rows` whose hook is a script of Hide's.
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn a_new_row_with_a_script_is_all_the_helper_and_the_guards_know_an_agent_by() {
         assert!(Agent::parse("next-agent").is_none());
-        let agent = Agent::among(declared().chain([&NEXT]))
+        let agent = Agent::among(ADAPTERS.iter().chain([&NEXT]))
             .find(|agent| agent.runtime() == "next-agent")
             .expect("the row is the agent's whole entry");
         // The script is the one its `hook` names, not its `guard`'s.

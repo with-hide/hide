@@ -194,7 +194,10 @@ fn a_helper_path_that_spells_a_placeholder_keeps_it_and_the_constants_still_go_i
     let named =
         |file: &&PluginFile| file.language == Language::JavaScript && file.helper_line().is_some();
     for file in files().filter(named) {
-        let helper = Path::new("/kit/__HIDE_AGENT__/__HIDE_VERSION__/hide-agent-hooks");
+        let mut helper = PathBuf::from("/kit");
+        helper.extend(file.constants.iter().map(|(placeholder, _)| placeholder));
+        helper.push("hide-agent-hooks");
+        let helper = helper.as_path();
         let body = file.body(helper);
         assert_eq!(
             file.helper_of(&body).as_deref(),
@@ -206,7 +209,9 @@ fn a_helper_path_that_spells_a_placeholder_keeps_it_and_the_constants_still_go_i
                 1,
                 "{placeholder}: the path's own"
             );
-            assert!(body.contains(&format!("= {value};")), "{placeholder}");
+            // A name stands inside the script's own quotes.
+            let put = [format!("= {value};"), format!("\"{value}\"")];
+            assert!(put.iter().any(|put| body.contains(put)), "{placeholder}");
         }
     }
 }
@@ -676,79 +681,13 @@ fn todays_opencode_plugin_takes_the_place_of_an_earlier_builds() {
     assert_eq!(left(&fixture), ["hide.js", "hide/server.js", "hide/tui.js"]);
 }
 
-/// The retirement takes out exactly Hide's three unedited files and the
-/// folder of Hide's they leave empty; the operator's plugin and OpenCode's
-/// configuration stay byte for byte, and a second pass changes nothing.
-#[test]
-fn the_retired_opencode_plugin_goes_and_nothing_of_the_operators_does() {
-    let home = tempfile::tempdir().unwrap();
-    let folder = RETIRED_OPENCODE.default_folder(home.path());
-    assert_eq!(folder, home.path().join(".config/opencode/plugins"));
-    opencode_as_an_earlier_build_left_it(&folder);
-
-    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(true));
-
-    let mut left: Vec<String> = fs::read_dir(&folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["mine.js"]);
-    assert_eq!(
-        fs::read_to_string(folder.join("mine.js")).unwrap(),
-        "export default {};\n"
-    );
-    assert_eq!(
-        fs::read_to_string(home.path().join(".config/opencode/opencode.json")).unwrap(),
-        r#"{"model":"mine"}"#
-    );
-    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
-    // A machine OpenCode never ran on has nothing to take out.
-    let empty = tempfile::tempdir().unwrap();
-    assert_eq!(
-        RETIRED_OPENCODE.remove(&RETIRED_OPENCODE.default_folder(empty.path()), None),
-        Ok(false)
-    );
-}
-
-/// An edit makes the plugin the operator's, so every file of it stays; a
-/// `hide.js` without Hide's marker is someone else's and stays too.
-#[test]
-fn an_edited_or_foreign_opencode_file_keeps_what_the_operator_has() {
-    let home = tempfile::tempdir().unwrap();
-    let folder = RETIRED_OPENCODE.default_folder(home.path());
-    opencode_as_an_earlier_build_left_it(&folder);
-    let tui = folder.join("hide-opencode/tui.js");
-    let edited = format!(
-        "{}// the operator's line\n",
-        fs::read_to_string(&tui).unwrap()
-    );
-    fs::write(&tui, &edited).unwrap();
-
-    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
-    assert!(folder.join("hide.js").is_file());
-    assert!(folder.join("hide-opencode/server.js").is_file());
-    assert_eq!(fs::read_to_string(&tui).unwrap(), edited);
-
-    let other = tempfile::tempdir().unwrap();
-    let folder = RETIRED_OPENCODE.default_folder(other.path());
-    fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("hide.js"), "export default {};\n").unwrap();
-    assert_eq!(RETIRED_OPENCODE.remove(&folder, None), Ok(false));
-    assert_eq!(
-        fs::read_to_string(folder.join("hide.js")).unwrap(),
-        "export default {};\n"
-    );
-}
-
 /// Each installation takes out only the files under its own names: a device
 /// helper's marked files go with its own pass, and the app's stay for the
-/// app's; a profile account's folder is under the account's `config`.
+/// app's.
 #[test]
-fn each_installation_retires_only_its_own_opencode_files() {
+fn each_installation_takes_out_only_its_own_opencode_files() {
     let account = tempfile::tempdir().unwrap();
-    let folder = RETIRED_OPENCODE.profile_folder(account.path());
-    assert_eq!(folder, account.path().join("config/opencode/plugins"));
+    let folder = account.path().join("config/opencode/plugins");
     let device = "root:/helper-root";
     let mark = crate::route::mark(device).expect("a device installation carries a mark");
     old_opencode_file(

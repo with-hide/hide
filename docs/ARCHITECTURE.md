@@ -81,7 +81,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0073. A bot's room](adr/0073-bot-room.md) | `hide-holder/src/room.rs`, `hide-holder/src/kept.rs`, `hide-holder/src/opening.rs`, `hide-holder-protocol/src/room.rs`, `hide-kit/src/panes/rooms.rs`, `hide-desk/src/host.rs`, `hide-desk/src/rpc.rs`, `hide-core/src/desk/left_rooms.rs`, `hide-core/src/runtime/desk/take_over.rs`, `hide-core/src/runtime/desk/seat.rs` |
 | [0074. Work an end of Hide cut](adr/0074-cut-turns.md) | `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs` |
 | [0075. Whose certificates Hide's own connections accept](adr/0075-outbound-tls-trust.md) | `hide-tls/`, `hided/src/wss.rs` |
-| [0076. Hide supports OpenCode 2 alone](adr/0076-opencode-2-alone.md) | `hide-session/src/opencode.rs`, `hide-session/src/rows.rs`, `hide-session/src/thread/opencode.rs`, `hide-session/src/usage/opencode.rs`, `hide-agent-adapter/agents/opencode.toml`, `hide-agent-adapter/src/declarations.rs` |
+| [0076. Hide supports OpenCode 2 alone](adr/0076-opencode-2-alone.md) | `hide-session/src/opencode.rs`, `hide-session/src/rows.rs`, `hide-session/src/thread/opencode.rs`, `hide-session/src/usage/opencode.rs`, `hide-agent-hooks/src/opencode_plugin.rs`, `hide-agent-adapter/agents/opencode.toml`, `hide-agent-adapter/src/declarations.rs` |
 
 ## Product usage statistics
 

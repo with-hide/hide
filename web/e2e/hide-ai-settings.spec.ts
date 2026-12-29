@@ -1,8 +1,8 @@
 // Settings > Hide AI on an isolated engine and hided (PRD settings-cleanup B33 to B39, B64):
 // the Use Hide AI switch and what it stores, Runs on from the agent the fixture shim answers for, and the
 // fallback list built with Add agent from stand-in `grok` and `pi` programs (the machine has none of them):
-// selectable agents are offered, an installed CLI Hide no longer supports (Gemini CLI, OpenCode) is neither
-// offered nor run, the list keeps the order agents were added in, and every change is what ends up in `ai.json`.
+// selectable agents are offered, an installed CLI Hide no longer supports (Gemini CLI) is neither offered nor
+// run, an agent that is no provider (OpenCode) is not offered, the list keeps the order agents were added in, and every change is what ends up in `ai.json`.
 // How a state reads (who is answering, signed out, paused) is the component test's, on invented snapshots.
 
 import { expect, test, type Page } from "@playwright/test";
@@ -26,7 +26,8 @@ function standIns(engine: AgentFixture): string {
   // `pi --list-models` lists `provider/model` references; a Pi that lists any has a provider set up.
   fixtureProgram(dir, "pi", `if (process.argv.includes("--list-models")) { console.log("xai/pi-fixture\\nxai/pi-fixture-mini"); process.exit(0); }\nprocess.exit(1);\n`);
   // A retired CLI can still be installed. Finding it must never probe or run it.
-  for (const retired of ["gemini", "opencode"]) fixtureProgram(dir, retired, `require("node:fs").writeFileSync(${JSON.stringify(path.join(engine.root, "retired-invoked"))}, "${retired}"); process.exit(1);\n`);
+  fixtureProgram(dir, "gemini", `require("node:fs").writeFileSync(${JSON.stringify(path.join(engine.root, "retired-invoked"))}, "gemini"); process.exit(1);\n`);
+  fixtureProgram(dir, "opencode", `console.log("opencode v2.6.7");\n`);
   return dir;
 }
 
@@ -118,7 +119,7 @@ test("Add agent offers the agents Hide AI can use, never a retired one, and the 
     await expect(group).toContainText("your usage limit");
     await expect(group.getByRole("switch")).toHaveCount(0);
 
-    // B38: Grok and Pi are choosable; the installed retired CLIs are neither offered nor dimmed.
+    // B38: Grok and Pi are choosable; the installed retired CLI and OpenCode, no provider, are neither offered nor dimmed.
     await group.locator("[data-ai-add-agent]").click();
     const menu = page.locator("[data-ai-add-menu]");
     await expect(menu.locator("[data-ai-add-item]")).toHaveCount(2);
@@ -168,7 +169,7 @@ test("Add agent offers the agents Hide AI can use, never a retired one, and the 
   }
 });
 
-test("a saved retired Gemini or OpenCode choice stays unchosen, preserves model data and never invokes its installed CLI", async ({ page }) => {
+test("a saved Gemini or OpenCode choice, which are no providers, stays unchosen, preserves model data and never invokes a retired CLI", async ({ page }) => {
   const engine = await startFixture();
   const home = path.join(engine.root, "retired-ai-home");
   const settings = aiSettingsFile(home);

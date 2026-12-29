@@ -1258,9 +1258,7 @@ fn pass(
         .collect();
     if matches!(mode, Mode::Apply { .. }) {
         for (key, gone) in record.targets().clone() {
-            // A retired agent's targets are the retirement pass's
-            // (`retired_agents::retire`), which every full pass runs.
-            if wanted.contains_key(&key) || crate::retired_agents::is_retired(&gone.agent) {
+            if wanted.contains_key(&key) {
                 continue;
             }
             if profiles.copies_unread && gone.refs.iter().any(|id| id.copy().is_some()) {
@@ -1570,14 +1568,6 @@ pub(crate) fn remove(target: &KitTarget, record: &mut Record) -> Vec<(String, Re
         .clone()
         .into_iter()
         .map(|(key, known)| {
-            if crate::retired_agents::is_retired(&known.agent) {
-                let outcome = match crate::retired_agents::release_target(target, &known) {
-                    Ok(true) => RemoveOutcome::Removed,
-                    Ok(false) => RemoveOutcome::Absent,
-                    Err(reason) => RemoveOutcome::Failed { reason },
-                };
-                return (format!("profile:{key}"), outcome);
-            }
             let outcome = match locate(&target.home, &known.agent, &known.account) {
                 Ok(Located::Own(own)) if own.key == key => {
                     let places = Places::of(&own, &target.home, &target.install);

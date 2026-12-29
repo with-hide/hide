@@ -691,8 +691,8 @@ impl Store {
         let mut out = Vec::new();
         while let Some(row) = rows.next().map_err(failed)? {
             let agent: String = row.get(1).map_err(failed)?;
-            // An agent Hide stopped counting (OpenCode, before 1.3.0) left
-            // days this build does not show; they go with their days.
+            // An agent this build does not count, one a newer Hide does,
+            // left days it does not show; they go with their days.
             if !super::query::counted_agent(&agent) {
                 continue;
             }

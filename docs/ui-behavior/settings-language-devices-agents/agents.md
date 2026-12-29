@@ -5,7 +5,7 @@
 
 ## Agents
 
-Settings > Agents shows the seven agents Hide supports, Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes, in that order, for one machine at a time (PRD settings-cleanup B8 to B20, B67).
+Settings > Agents shows the eight agents Hide supports, Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and OpenCode, in that order, for one machine at a time (PRD settings-cleanup B8 to B20, B67).
 With a device registered, a switch at the top chooses This Mac or a device and the list below is that machine's; with none there is no switch.
 This Mac comes first, as in Devices, and each machine is listed once.
 A paired machine is not one of them: it runs its own Hide, so its agents, profiles and models are set in its own Settings, and Hide AI here offers none of its agents (PRD device-connect-iroh, Settings per machine).
@@ -46,7 +46,7 @@ When Settings › Hide AI's Runs on or fallback list names the profile on that m
 The dialog stays, its `삭제` disabled, until the core answers: an agent that started with the profile since the check refuses the delete, and the dialog then lists it with `보기` as the check would have, while an agent still starting is listed `시작 중` with nothing to show yet.
 The built-in row's form has no fields to change and no delete.
 The list, its states and every check are the core's (`hide-core/src/agent_profiles.rs`, `web/src/settings/AgentProfiles.tsx`), the same as `hide agent profile` (B11).
-A Claude Code, Codex, Grok, Pi, omp, Antigravity or Hermes row that is on, whose sessions Hide counts from their session files, says `N sessions` (`세션 N`, muted) for its sessions running on that machine now, and nothing when it has none: a healthy agent says nothing; a sleeping agent is not running and is not counted.
+A Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes or OpenCode row that is on, whose sessions Hide counts from their session files, says `N sessions` (`세션 N`, muted) for its sessions running on that machine now, and nothing when it has none: a healthy agent says nothing; a sleeping agent is not running and is not counted.
 The count is all the row says about sessions: it lists none and does not say whether Hide hears each one, because a session that runs without Hide is fixed from its own pane header (docs/status-model.md).
 Grok wears a `일부 기능` chip (`Some features`, `部分功能`, `一部の機能`), on or off; Claude Code, Codex, Pi, omp and Antigravity have both prompt intake and spawn refusal and wear no chip.
 Every other agent's row shows no status, on or off.
@@ -94,7 +94,7 @@ Idle agents (`Sleep after`) and Starting work (`Link the issue in pull requests`
 The note under it counts this machine's sleeping agents and says when an agent sleeps: `{{count}} sleeping now. A child agent sleeps as soon as it reports to its parent. Working and on-screen agents never sleep, and unread ones wait until you read them.`
 
 The first-run agent choice is the first step of the first-run wizard (see First run below), PRD agent-adapters-onboarding and PRD first-run-onboarding, shown when this Mac's kit has never run.
-It lists the seven agents Hide supports, Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes in that order, as tiles in a grid, each with the agent's own mark (or the neutral `>_` mark where none is bundled, `docs/BRAND.md`) and its state: the agents installed here are on and show a check, an agent not installed is dimmed, has no switch and links its official install page (`Install ↗`), an agent installed on a system where Hide has nothing to attach to yet (the kit's `unsupported_system`) is dimmed and says `Not on Windows yet` with that system's name, with no switch, no install link and no entry under `What changes` (D-25, B49), and a tile is a switch (`role="switch"`) pressed with Space or Enter.
+It lists the eight agents Hide supports, Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and OpenCode in that order, as tiles in a grid, each with the agent's own mark (or the neutral `>_` mark where none is bundled, `docs/BRAND.md`) and its state: the agents installed here are on and show a check, an agent not installed is dimmed, has no switch and links its official install page (`Install ↗`), an agent installed on a system where Hide has nothing to attach to yet (the kit's `unsupported_system`) is dimmed and says `Not on Windows yet` with that system's name, with no switch, no install link and no entry under `What changes` (D-25, B49), and a tile is a switch (`role="switch"`) pressed with Space or Enter.
 Claude Code and Codex are on when they are installed; every other installed agent is on too, since the operator chose the full set, and `Continue` installs what is left on.
 Under each name the tile says what Hide knows: `Checking…`, then `Ready` or `Not signed in` for the agents whose sign-in Hide checks (Claude Code, Codex, Grok, Pi and Antigravity; Antigravity says `Installed` until Hide AI's folder for it is made, because Hide reads agy's sign-in only once that folder is ready), and `Installed` for omp, whose sign-in Hide cannot read (`tileStatus` in `web/src/firstRun.ts`).
 With no agent installed, one line says so and links Claude Code's and Codex's install pages, and Continue still goes on.

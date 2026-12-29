@@ -1,7 +1,9 @@
 """Request counts from synthetic session records; no agent runs."""
 
+import contextlib
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -57,6 +59,19 @@ class Requests(unittest.TestCase):
         path = session(*([{"type": "event_msg", "payload": {"type": "token_count"}}] * 3),
                        {"type": "event_msg", "payload": {"type": "agent_message"}})
         self.assertEqual(model_requests("codex", [path, path]), 6)
+
+    def test_opencode_counts_a_sessions_own_answers_and_not_the_ones_a_fork_copied(self):
+        database = Path(FOLDER.name) / "opencode.db"
+        with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT)")
+            # The ids 2.6.7 wrote: a copy's ends in the place it had in its source.
+            connection.executemany("INSERT INTO session_message VALUES (?, ?, ?)", [
+                ("msg_2bacfaed2001", "ses_a", "user"), ("msg_2bacfaed3001", "ses_a", "assistant"),
+                ("msg_2bacfb133001", "ses_a", "assistant"), ("msg_2bacfb8d6001_2", "ses_b", "assistant"),
+                ("msg_2bacfb8d6001_3", "ses_b", "assistant"), ("msg_2bacfc055001", "ses_b", "assistant")])
+        self.assertEqual(model_requests("opencode", [database / "ses_a"]), 2)
+        self.assertEqual(model_requests("opencode", [database / "ses_a", database / "ses_b"]), 3)
+        self.assertEqual(model_requests("opencode", [database / "ses_none"]), 0)
 
 
 if __name__ == "__main__":

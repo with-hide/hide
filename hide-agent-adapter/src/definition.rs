@@ -3,9 +3,9 @@
 //! which of Hide's hook dialects reads it, and the rules its state is read
 //! from on the screen.
 //!
-//! The built-in files are `agents/*.toml` in this crate: the seven agents
+//! The built-in files are `agents/*.toml` in this crate: the eight agents
 //! with Hide's own features, whose identity `AgentAdapter` reads from the
-//! constants `build.rs` generates out of these files, and sixteen agents
+//! constants `build.rs` generates out of these files, and fifteen agents
 //! with screen rules taken from Herdr's manifests, which have the definition
 //! only. The operator's own files (`~/.hide/agents/*.toml`, read by
 //! `hide_kit::agent_definitions`) come after them in name order: a file with
@@ -313,9 +313,8 @@ pub struct Catalog {
     pub set_aside_total: usize,
 }
 
-/// The built-in definitions of the agents Hide knows, read and checked once:
-/// every built-in file but one whose agent waits to be offered
-/// (`crate::waits`). A built-in file that
+/// The built-in definitions of the agents Hide knows, read and checked once.
+/// A built-in file that
 /// fails a check is a bug this crate's tests catch, never an operator's
 /// problem, so it stops the process with the reason.
 pub fn builtins() -> &'static [Definition] {
@@ -326,7 +325,6 @@ static BUILTINS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     let mut claims = Claims::default();
     builtin::ALL
         .iter()
-        .filter(|builtin| !crate::waits(builtin.id))
         .map(|builtin| {
             let name = format!("{}.toml", builtin.id);
             read_file(&name, builtin.text, Origin::Builtin)
