@@ -304,6 +304,8 @@ mod tests {
             profile: hide_agent_adapter::ProfileId("p-0123456789abcdef".to_owned()),
             name: "work".to_owned(),
             version: 3,
+            variables: Vec::new(),
+            prompt_file: None,
         }
     }
 

@@ -2,7 +2,9 @@
 //! The input ladder): the engine has the pane's node keep it privately
 //! (`Call::PromptFile`) and types a line that runs the `hide` beside that
 //! node, `agent exec --prompt-file`, which reads the file, removes it and
-//! hands the text to the program as its last argument ([`read_by_hide`]).
+//! hands the text to the program as its last argument ([`read_by_hide`]);
+//! where the agent's own script sends that input, a variable of the start
+//! names the file to it instead ([`read_from`]).
 //! No shell reads the text, so no shell's syntax or locale can change it.
 //! The start owns the file: its executor removes it once read, the engine
 //! removes it when nothing was typed, and the node drops a file whose start
@@ -16,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::topology::refused;
 use super::{Answer, OwnEngine};
+use crate::launch::StartLine;
 use crate::node_access::{call_as, link_failure_code};
 
 /// How long the node has to write or remove a prompt file.
@@ -74,15 +77,28 @@ impl OwnEngine<'_> {
     }
 }
 
+/// The words that start `line` with the first input in `kept`'s file, which
+/// the agent's own script reads where the start names it by a variable
+/// ([`crate::launch::ExecAttempt::prompt_file`]), and the node's `hide`
+/// anywhere else.
+pub(super) fn read_from(line: &mut StartLine, kept: &PromptFileKept) -> Vec<String> {
+    let attempt = line.attempt.is_some();
+    if let Some(attempt) = &mut line.attempt
+        && let Some(variable) = attempt.prompt_file
+    {
+        attempt
+            .variables
+            .push((variable.to_owned(), kept.path.clone()));
+        return line.words.clone();
+    }
+    read_by_hide(line.words.clone(), attempt, kept)
+}
+
 /// `words`, a start line ([`crate::launch::StartLine`]), as the `hide` of
 /// `kept` runs it with the first input in `kept`'s file: a profile's line,
 /// which runs `hide agent exec` already, names the file after its attempt;
 /// any other runs the program through it.
-pub(super) fn read_by_hide(
-    mut words: Vec<String>,
-    attempt: bool,
-    kept: &PromptFileKept,
-) -> Vec<String> {
+fn read_by_hide(mut words: Vec<String>, attempt: bool, kept: &PromptFileKept) -> Vec<String> {
     let file = [AGENT_EXEC_PROMPT_FILE.to_owned(), kept.path.clone()];
     // `<hide> agent exec --attempt <id> -- <program> ...`
     if attempt && words.get(3).map(String::as_str) == Some(AGENT_EXEC_ATTEMPT) {
@@ -164,6 +180,37 @@ mod tests {
                 "claude",
                 "--",
             ])
+        );
+    }
+
+    /// An agent whose own script sends its first input is handed the file by
+    /// that start's variable, and its line names neither.
+    #[test]
+    fn a_first_input_the_agents_script_sends_is_named_by_a_variable_alone() {
+        let kept = PromptFileKept {
+            path: "/s/prompt-files/start-1".to_owned(),
+            exec: "/k/hide".to_owned(),
+        };
+        let started = words(&["/k/hide", "agent", "exec", "--attempt", "a1", "--", "x"]);
+        let mut line = StartLine {
+            words: started.clone(),
+            attempt: Some(crate::launch::ExecAttempt {
+                id: "a1".to_owned(),
+                kind: "x".to_owned(),
+                profile: hide_agent_adapter::ProfileId("p1".to_owned()),
+                name: "work".to_owned(),
+                version: 1,
+                variables: vec![("HIDE_X_MODEL".to_owned(), "m".to_owned())],
+                prompt_file: Some("HIDE_X_PROMPT_FILE"),
+            }),
+        };
+        assert_eq!(read_from(&mut line, &kept), started);
+        assert_eq!(
+            line.attempt.unwrap().variables,
+            [
+                ("HIDE_X_MODEL".to_owned(), "m".to_owned()),
+                ("HIDE_X_PROMPT_FILE".to_owned(), kept.path),
+            ]
         );
     }
 }

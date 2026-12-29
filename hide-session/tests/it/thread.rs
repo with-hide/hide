@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::usage::Support;
-use hide_agent_adapter::{SessionFormat, ThreadPart, ThreadReading};
+use hide_agent_adapter::{ADAPTERS, SessionFormat, ThreadPart, ThreadReading};
 use hide_session::thread::{
     Field, PageChoice, SessionChoice, THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor,
     ThreadPage, ThreadRead, ThreadRequest, Unread, read_pane_thread, read_thread, read_thread_from,
@@ -760,7 +760,7 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
         .iter()
         .map(|sample| sample.format)
         .collect::<Vec<_>>();
-    for row in hide_agent_adapter::declared() {
+    for row in ADAPTERS {
         let Some(format) = row.session else {
             assert!(
                 matches!(row.thread, Support::Unsupported(_)),

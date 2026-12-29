@@ -7,6 +7,8 @@
 //! declaration cannot place, is content or not found, so a misread screen
 //! holds a letter rather than ringing over the operator's words.
 
+use unicode_width::UnicodeWidthChar;
+
 /// The narrowest pane, in columns, in which every declared composer reads
 /// both empty and holding text, measured for each agent at this width
 /// (`tests/fixtures/composer/*-18-columns-*`); under 27 Codex cuts its
@@ -153,6 +155,18 @@ pub enum Region {
     AboveStatus {
         status: &'static str,
         covers: &'static [char],
+    },
+    /// The lines that begin with `side` right above the last line that begins
+    /// with `close`, but the last of them, which is the agent's own (OpenCode
+    /// names its agent and its model there). Where that line is `elsewhere`
+    /// alone, Enter hands what is typed to something else than the agent, and
+    /// no prompt of its is there. The run of one character after `close` says
+    /// how wide the lines are: what stands past it on the same rows is a panel
+    /// beside the prompt (OpenCode's in a pane wider than 120 columns).
+    Bar {
+        side: char,
+        close: char,
+        elsewhere: &'static str,
     },
 }
 
@@ -638,6 +652,38 @@ impl Composer {
                 let line = lines.iter().rposition(marked).ok_or(Miss::NoRegion)?;
                 Ok((vec![lines[line].clone()], line + 1))
             }
+            Region::Bar {
+                side,
+                close,
+                elsewhere,
+            } => {
+                let bottom = lines
+                    .iter()
+                    .rposition(|line| starts_with(line, close))
+                    .ok_or(Miss::NoRegion)?;
+                let top = lines[..bottom]
+                    .iter()
+                    .rposition(|line| !starts_with(line, side))
+                    .map_or(0, |row| row + 1);
+                let width = closed_width(&lines[bottom], close).ok_or(Miss::NoRegion)?;
+                let inner = |line: &Cells| -> Cells {
+                    let open = line.iter().position(|(c, _)| *c == side);
+                    let mut column = 0;
+                    line.iter()
+                        .take_while(|(c, _)| {
+                            column += c.width().unwrap_or(0);
+                            column <= width
+                        })
+                        .skip(open.map_or(0, |open| open + 1))
+                        .copied()
+                        .collect()
+                };
+                let (own, input) = lines[top..bottom].split_last().ok_or(Miss::NoRegion)?;
+                if visible(&inner(own)).trim() == elsewhere {
+                    return Err(Miss::NoRegion);
+                }
+                Ok((input.iter().map(inner).collect(), bottom + 1))
+            }
             Region::AboveStatus { status, covers } => {
                 let shows = |line: &Cells| !blank(line);
                 let last = lines.iter().rposition(shows).ok_or(Miss::NoRegion)?;
@@ -678,6 +724,15 @@ impl Composer {
             }
         }
     }
+}
+
+/// The columns up to the end of the run of one character that follows `close`,
+/// each one column wide; `None` for a line that draws none.
+fn closed_width(line: &Cells, close: char) -> Option<usize> {
+    let at = line.iter().position(|(c, _)| *c == close)?;
+    let (fill, _) = line.get(at + 1).filter(|(c, _)| !c.is_whitespace())?;
+    let run = line[at + 1..].iter().take_while(|(c, _)| c == fill).count();
+    Some(at + 1 + run)
 }
 
 /// The lines between the last line beginning with `close` and the line

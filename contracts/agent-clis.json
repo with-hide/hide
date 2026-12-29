@@ -52,6 +52,13 @@
         "install.sh": "4ce214a9ab9b862c1c950f2fa7fc5cb7d8da4e62fae82e3f775e82ce8ed0265c",
         "install.ps1": "7fb084a41f4cae4cbe215204815178b5ebac12482643c7105d1bc43c1439bcec"
       }
+    },
+    "opencode": {
+      "version": "2.6.7",
+      "installer": "npm",
+      "package": "@opencode/cli",
+      "program": "node_modules/@opencode/cli/bin/opencode.exe",
+      "install_scripts": "its postinstall puts the native program at bin/opencode.exe"
     }
   }
 }

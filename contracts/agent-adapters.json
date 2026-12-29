@@ -790,5 +790,111 @@
     "interrupt": true,
     "sign_in": "hermes setup",
     "sign_in_checked": false
+  },
+  {
+    "usage": {
+      "limits": {
+        "five_hour": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "weekly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "scoped": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "monthly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": "opencode_messages"
+      },
+      "cost": {
+        "support": "supported",
+        "detail": "recorded"
+      },
+      "models": {
+        "support": "supported",
+        "detail": "usage_record"
+      },
+      "attribution": {
+        "session": {
+          "support": "supported",
+          "detail": "usage_record"
+        },
+        "project": {
+          "support": "supported",
+          "detail": "usage_record"
+        }
+      }
+    },
+    "id": "opencode",
+    "aliases": [],
+    "label": "OpenCode",
+    "picker_label": "OpenCode",
+    "agent_cli": "opencode",
+    "doc_url": "https://opencode.ai/v2/docs/skills/",
+    "install_url": "https://opencode.ai/v2/docs/",
+    "logo_id": "opencode",
+    "can_start": true,
+    "can_resume": true,
+    "efforts": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "can_pick_model": true,
+    "program": "opencode",
+    "full_access": [
+      [
+        "--auto"
+      ]
+    ],
+    "hook_kind": "plugin",
+    "account_by": "folder",
+    "bell_echo": {
+      "prompt": [],
+      "chrome": [
+        "┃"
+      ]
+    },
+    "switch": null,
+    "interrupt": true,
+    "sign_in": "opencode auth login",
+    "sign_in_checked": false
   }
 ]
