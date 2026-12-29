@@ -2775,62 +2775,91 @@ fn a_switch_whose_agent_was_not_ended_says_why_and_an_unread_end_goes_on() {
     );
 }
 
-/// `자동 계정 전환`: with it on, an agent its usage limit stopped goes on in the
-/// next account by itself, its row reading as at work from the first look, so
-/// nobody hears of a stop. The next account refusing it too is passed over in
-/// turn, each once: with none left it stands at its limit, and says that every
-/// account is.
-#[test]
-fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
+/// The worker stopped at its account's usage limit, with one other account,
+/// `spare`, and `자동 계정 전환` turned on for its agent once `on`.
+fn worker_at_its_limit(on: bool) -> (Runtime, tempfile::TempDir, SessionSnapshotPayload) {
     use hide_agent_adapter::definition::Asks;
     let mut shown = session("w-order:t1", Some("blocked"));
-    let worker = shown
-        .agents
-        .iter_mut()
-        .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
-        .unwrap();
-    worker.screen_asks = Some(Asks::UsageLimit);
-    let (mut runtime, _views) = views(live(shown.clone()));
+    worker_in(&mut shown).screen_asks = Some(Asks::UsageLimit);
+    let (mut runtime, views) = views(live(shown.clone()));
     list_spare_profile(
         &mut runtime,
         hide_node_link::profiles::ProfileLogin::SignedIn,
         &[],
     );
     show(&mut runtime, shown.clone());
+    if on {
+        let on = serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true});
+        assert!(runtime.set_auto_switch(serde_json::from_value(on).unwrap()));
+    }
+    (runtime, views, shown)
+}
+
+fn worker_in(shown: &mut SessionSnapshotPayload) -> &mut crate::sidebar::SessionAgentPayload {
+    shown
+        .agents
+        .iter_mut()
+        .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
+        .unwrap()
+}
+
+/// What the worker's row says: its demand and activity, the account it moves
+/// to, why the last move did not happen, and whether every account is spent.
+fn limit_row(runtime: &Runtime) -> (String, String, Option<String>, Option<String>, bool) {
+    let row = runtime.agent_row(WORKER).unwrap();
+    let stop = row.limit_stop.clone().unwrap_or_default();
+    (
+        row.demand.clone(),
+        row.activity.clone(),
+        stop.moving.and_then(|moving| moving.to),
+        stop.failed.map(|failed| failed.code),
+        stop.spent,
+    )
+}
+
+fn stopped(
+    failed: Option<&str>,
+    spent: bool,
+) -> (String, String, Option<String>, Option<String>, bool) {
+    let failed = failed.map(str::to_owned);
+    ("error".into(), "stopped".into(), None, failed, spent)
+}
+
+fn moving() -> (String, String, Option<String>, Option<String>, bool) {
+    let to = Some("spare".to_owned());
+    ("none".into(), "working".into(), to, None, false)
+}
+
+/// `자동 계정 전환`: with it on, an agent its usage limit stopped goes on in the
+/// next account by itself, its row reading as at work from the first look, so
+/// nobody hears of a stop. The next account refusing it too is passed over:
+/// with none left it stands at its limit and says that every account is, until
+/// a turn of it finishes.
+#[test]
+fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
+    let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
     let set = |runtime: &mut Runtime, change: serde_json::Value| {
         assert!(runtime.set_auto_switch(serde_json::from_value(change).unwrap()));
     };
-    let row = |runtime: &Runtime| {
-        let row = runtime.agent_row(WORKER).unwrap();
-        let stop = row.limit_stop.clone();
-        let to = stop.as_ref().and_then(|stop| stop.moving.clone());
-        (
-            row.demand.clone(),
-            to.and_then(|to| to.to),
-            stop.is_some_and(|stop| stop.spent),
-        )
-    };
-    let stopped = ("error".to_owned(), None, false);
-    let moving = ("none".to_owned(), Some("spare".to_owned()), false);
-    assert_eq!(row(&runtime), stopped, "off at first");
+    assert_eq!(limit_row(&runtime), stopped(None, false), "off at first");
     assert!(!runtime.drive_auto_switches());
 
     let skip = |skipped: bool| serde_json::json!({"op": "skip", "agent": "claude-code", "profile": "p-spare", "skipped": skipped});
     set(&mut runtime, skip(true));
     let on = serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true});
     set(&mut runtime, on);
-    assert_eq!(row(&runtime), stopped, "the one other account is kept out");
+    assert_eq!(limit_row(&runtime), stopped(None, false), "it is kept out");
     assert!(!runtime.drive_auto_switches());
 
     set(&mut runtime, skip(false));
-    assert_eq!(row(&runtime), moving, "at work before the move begins");
+    assert_eq!(limit_row(&runtime), moving(), "before the move begins");
     assert_eq!(phase(&runtime, WORKER), None);
     assert!(runtime.drive_auto_switches());
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
-    assert_eq!(row(&runtime), moving);
+    assert_eq!(limit_row(&runtime), moving());
     runtime.ingest_agent_sleep_end(WORKER, Ok(4));
     assert_eq!(wakes_on(&runtime), (Some("spare"), true));
-    assert_eq!(row(&runtime), moving);
+    assert_eq!(limit_row(&runtime), moving());
     let sleeps = &runtime.snapshot.ui_state.agent_sleep;
     assert!(
         !sleeps.continued_to(true, "claude", "p-spare"),
@@ -2841,12 +2870,72 @@ fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
     assert!(runtime.input_queue_panes().contains(WORKER));
 
     // The next account refuses it too: the woken agent, seen anew.
-    for agent in &mut shown.agents {
-        agent.state_change_seq = Some(9);
-    }
+    worker_in(&mut shown).state_change_seq = Some(9);
     show(&mut runtime, shown);
-    assert_eq!(row(&runtime), ("error".to_owned(), None, true));
+    runtime.drive_auto_switches();
+    assert_eq!(limit_row(&runtime), stopped(None, true));
     assert!(!runtime.drive_auto_switches(), "it goes round no more");
+
+    // A turn that finished before it was told to go on is not one of the new
+    // account's; one after it is, and every account counts again.
+    for (number, kept) in [(1, true), (u64::MAX, false)] {
+        let agents = &mut runtime.snapshot.navigator.agents;
+        let row = agents.iter_mut().find(|row| row.pane_id == WORKER).unwrap();
+        row.at_limit = false;
+        row.limit_stop = None;
+        row.turn.phase = crate::model::TurnPhase::Resting;
+        row.turn.ended = Some(crate::model::TurnEnd::Done);
+        row.turn.number = number;
+        runtime.drive_auto_switches();
+        assert_eq!(runtime.auto_switch_tried.contains_key(WORKER), kept);
+    }
+}
+
+/// A move by itself that does not happen gives the row back what it said,
+/// with the reason, and the account it did not reach is not one that refused
+/// it. One that stops on the new account says what it stopped on.
+#[test]
+fn a_move_by_itself_that_fails_leaves_no_row_at_work() {
+    use hide_agent_adapter::definition::Asks;
+    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+    runtime.drive_auto_switches();
+    assert!(runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Unsent(String::new()))));
+    let unsent = stopped(Some("agent_switch_unsent_text"), false);
+    assert_eq!(limit_row(&runtime), unsent);
+    assert!(!runtime.drive_auto_switches(), "it waits for the operator");
+
+    let (mut runtime, _views, mut shown) = worker_at_its_limit(true);
+    runtime.drive_auto_switches();
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    let worker = worker_in(&mut shown);
+    worker.state_change_seq = Some(9);
+    worker.screen_asks = Some(Asks::SignIn);
+    show(&mut runtime, shown);
+    assert_eq!(limit_row(&runtime), moving());
+    assert!(runtime.end_agent_switch(WORKER, Err("agent_switch_sign_in")));
+    let row = runtime.agent_row(WORKER).unwrap();
+    assert_eq!((row.demand.as_str(), row.blocked), ("approval", true));
+    assert_ne!(row.activity, "working");
+}
+
+/// An agent whose children still work is not moved: it stands at its limit,
+/// no account counts as one that refused it, and it goes on once they finish.
+#[test]
+fn an_agent_with_children_at_work_waits_for_them_before_it_moves() {
+    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+    let children = |runtime: &mut Runtime, at_work: bool| {
+        let agents = &mut runtime.snapshot.navigator.agents;
+        let row = agents.iter_mut().find(|row| row.pane_id == WORKER).unwrap();
+        row.children_moving = at_work;
+        runtime.drive_auto_switches();
+    };
+    children(&mut runtime, true);
+    assert_eq!(phase(&runtime, WORKER), None);
+    assert_eq!(limit_row(&runtime), stopped(None, false));
+    assert!(runtime.auto_switch_tried.is_empty());
+    children(&mut runtime, false);
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
 }
 
 /// `이어하기` on an agent its account's usage limit stopped: the row offers the

@@ -205,6 +205,9 @@ impl Runtime {
         self.agent_switches.retain(|pane_id, _| {
             store.stamps.contains_key(pane_id) || store.records.contains_key(pane_id)
         });
+        self.auto_switch_tried.retain(|pane_id, _| {
+            store.stamps.contains_key(pane_id) || store.records.contains_key(pane_id)
+        });
         self.agent_sleep_backoff.retain(|pane_id, backoff| {
             backoff.until_unix_ms > now_unix_ms
                 && store
@@ -1628,6 +1631,8 @@ impl Runtime {
         self.agent_sleep_backoff
             .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
         self.agent_switches
+            .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
+        self.auto_switch_tried
             .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
         self.node_sleep_next_decision_unix_ms.remove(device);
         self.node_sleep_shown_tabs.remove(device);

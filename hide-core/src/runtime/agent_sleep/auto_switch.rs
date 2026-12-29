@@ -14,15 +14,15 @@
 //! mission, an automation, a parent and the operator hear of no stop that ends
 //! by itself.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use serde_json::json;
 
 use super::super::{Runtime, unix_milliseconds};
 use super::switch::Began;
-use crate::model::{AskSubject, SidebarAgentSnapshot, TurnEnd, TurnPhase};
-use hide_agent_adapter::ProfileId;
+use crate::model::{AgentTurnSnapshot, AskSubject, SidebarAgentSnapshot, TurnEnd, TurnPhase};
+use hide_agent_adapter::{AccountKey, ProfileId};
 
 /// `auto_switch_set`: one change of Settings › Agents' `자동 계정 전환`.
 #[derive(Debug, Deserialize)]
@@ -38,12 +38,12 @@ pub(in crate::runtime) enum AutoSwitchSetPayload {
     },
 }
 
-/// The profiles an agent tried by itself since a turn of it last finished, by
-/// id, and when it last moved.
+/// The accounts that refused an agent since a turn of it last finished, and
+/// when it was told to go on in the last one it moved to: none while it moves.
 #[derive(Debug, Default)]
 pub(in crate::runtime) struct Tried {
-    profiles: BTreeSet<String>,
-    moved_unix_ms: u64,
+    refused: BTreeSet<AccountKey>,
+    pub(super) went_on_unix_ms: Option<u64>,
 }
 
 impl Runtime {
@@ -89,46 +89,81 @@ impl Runtime {
         true
     }
 
-    /// The profile `agent` goes on in by itself, by id and by name, when its account's
-    /// limit stopped it: none with the switch off, after a move from here that
-    /// did not happen, and once every account it may use was tried.
+    /// The profile `agent` goes on in by itself, by id and by name, when its
+    /// account's limit stopped it: none with the switch off, after a move from
+    /// here that did not happen, while a stopped mission holds it or its
+    /// machine does not answer, and once every account it may use refused it.
     pub(super) fn next_account(
         &self,
         agent: &SidebarAgentSnapshot,
         stop: &crate::model::LimitStopSnapshot,
     ) -> Option<(String, Option<String>)> {
-        let kind = hide_agent_adapter::adapter(&agent.agent_kind)?.id;
-        let settings = &self.snapshot.ui_state.auto_switch;
-        if stop.failed.is_some() || !settings.agents.contains(kind) {
+        let device = crate::address::pane_device(&agent.pane_id);
+        let machine = device.unwrap_or(self.node.as_str());
+        if stop.failed.is_some()
+            || !self.switches_by_itself(agent)
+            || !self.device_answers(machine)
+            || self.halted_panes().contains(&agent.pane_id)
+        {
             return None;
         }
-        let tried = self.auto_switch_tried.get(&agent.pane_id);
-        let device = crate::address::pane_device(&agent.pane_id);
-        let own_machine = device.is_none();
-        let machine = device.unwrap_or(self.node.as_str());
-        // The one after its own first, then from the top of the list.
-        let (profiles, _) = self.agent_accounts(agent);
+        let refused = self
+            .auto_switch_tried
+            .get(&agent.pane_id)
+            .map(|tried| &tried.refused);
+        self.accounts_after(agent)
+            .into_iter()
+            .filter(|(_, key)| !refused.is_some_and(|refused| refused.contains(key)))
+            .find_map(|(id, _)| {
+                let to = self
+                    .switch_profile_by_id(machine, &agent.agent_kind, &id)
+                    .ok()?;
+                Some((id, to.map(|to| to.name)))
+            })
+    }
+
+    fn switches_by_itself(&self, agent: &SidebarAgentSnapshot) -> bool {
+        hide_agent_adapter::adapter(&agent.agent_kind).is_some_and(|adapter| {
+            self.snapshot
+                .ui_state
+                .auto_switch
+                .agents
+                .contains(adapter.id)
+        })
+    }
+
+    /// The profiles `agent` may go on in by itself, each with its account: the
+    /// one after its own first, then from the top of the list. An account is
+    /// kept out by any profile of it the operator kept out, and is known to be
+    /// signed out by its machine's list, or, the default one here, by Hide
+    /// AI's read.
+    fn accounts_after(&self, agent: &SidebarAgentSnapshot) -> Vec<(String, AccountKey)> {
+        let Some(kind) = hide_agent_adapter::adapter(&agent.agent_kind).map(|adapter| adapter.id)
+        else {
+            return Vec::new();
+        };
+        let settings = &self.snapshot.ui_state.auto_switch;
+        let here = crate::address::pane_device(&agent.pane_id).is_none();
+        let (profiles, account) = self.agent_accounts(agent);
+        let mut out: BTreeSet<AccountKey> = profiles
+            .iter()
+            .filter(|(id, _)| {
+                settings.skips(kind, id) || (here && self.default_signed_out(kind, id))
+            })
+            .filter_map(|(_, key)| key.clone())
+            .collect();
         let own = profiles
             .iter()
-            .position(|(id, _)| Some(id) == stop.current.as_ref())
+            .position(|(_, key)| key.as_ref() == Some(&account))
             .map_or(0, |at| at + 1);
+        out.insert(account);
         let (before, after) = profiles.split_at(own);
         after
             .iter()
             .chain(before)
-            .map(|(id, _)| id)
-            .filter(|id| {
-                stop.elsewhere.contains(id)
-                    && !settings.skips(kind, id)
-                    && !(own_machine && self.default_signed_out(kind, id))
-                    && !tried.is_some_and(|tried| tried.profiles.contains(id.as_str()))
-            })
-            .find_map(|id| {
-                let to = self
-                    .switch_profile_by_id(machine, &agent.agent_kind, id)
-                    .ok()?;
-                Some((id.clone(), to.map(|to| to.name)))
-            })
+            .filter_map(|(id, key)| Some((id.clone(), key.clone()?)))
+            .filter(|(_, key)| !out.contains(key))
+            .collect()
     }
 
     /// Whether `profile` is the built-in default of the agent `kind`, whose own
@@ -149,33 +184,32 @@ impl Runtime {
                 })
     }
 
-    /// Whether `agent` stands at its limit because every account it may go on
-    /// in by itself refused it too.
+    /// Whether `agent` stands at its limit, with no next account, because one
+    /// it may go on in by itself refused it too.
     pub(super) fn accounts_spent(&self, agent: &SidebarAgentSnapshot) -> bool {
-        self.auto_switch_tried.contains_key(&agent.pane_id)
-            && hide_agent_adapter::adapter(&agent.agent_kind).is_some_and(|adapter| {
-                self.snapshot
-                    .ui_state
-                    .auto_switch
-                    .agents
-                    .contains(adapter.id)
-            })
+        self.switches_by_itself(agent)
+            && self
+                .auto_switch_tried
+                .get(&agent.pane_id)
+                .is_some_and(|tried| {
+                    self.accounts_after(agent)
+                        .iter()
+                        .any(|(_, key)| tried.refused.contains(key))
+                })
     }
 
-    /// Begins the move of each agent whose limit stopped it, and forgets which
-    /// accounts one tried once a turn of it finished. Run by the coordinator's
-    /// tick; with the switch off for every agent it is two tests.
+    /// Begins the move of each agent its limit stopped that goes on by itself,
+    /// lays again what a limit leaves an agent where that moved since its row
+    /// was laid (its children finished, a mission's stop ended, its device
+    /// came back), and forgets which accounts refused one once a turn of it
+    /// finished. Run by the coordinator's tick: two tests a row but for the
+    /// rows a limit holds.
     pub(in crate::runtime) fn drive_auto_switches(&mut self) -> bool {
-        if self.snapshot.ui_state.auto_switch.agents.is_empty() && self.auto_switch_tried.is_empty()
-        {
-            return false;
-        }
         let mut due = Vec::new();
         let mut settled = Vec::new();
-        let mut panes = HashSet::new();
-        for row in self.agent_rows() {
-            panes.insert(row.pane_id.clone());
-            // A turn begun since the move that finished at no limit: the
+        let mut moved = Vec::new();
+        for row in self.reachable_agent_rows() {
+            // A turn begun since the go-on line that finished at no limit: the
             // account works, and every one counts again for the next stop.
             if !row.at_limit
                 && row.turn.ended == Some(TurnEnd::Done)
@@ -183,36 +217,39 @@ impl Runtime {
                 && self
                     .auto_switch_tried
                     .get(&row.pane_id)
-                    .is_some_and(|tried| row.last_prompt_at_unix_ms > Some(tried.moved_unix_ms))
+                    .and_then(|tried| tried.went_on_unix_ms)
+                    .is_some_and(|went_on| row.turn.number > went_on)
             {
                 settled.push(row.pane_id.clone());
             }
-            if let Some(stop) = &row.limit_stop
+            if !row.at_limit && row.limit_stop.is_none() {
+                continue;
+            }
+            let stop = self.limit_stop(row);
+            if stop != row.limit_stop {
+                moved.push(row.pane_id.clone());
+            }
+            if row.at_limit
                 && !self.agent_switch_runs(&row.pane_id)
-                && let Some((next, _)) = self.next_account(row, stop)
+                && let Some((next, _)) = stop.and_then(|stop| self.next_account(row, &stop))
             {
-                due.push((
-                    row.pane_id.clone(),
-                    row.agent_kind.clone(),
-                    stop.current.clone(),
-                    next,
-                ));
+                let (_, account) = self.agent_accounts(row);
+                due.push((row.pane_id.clone(), row.agent_kind.clone(), account, next));
             }
         }
         for pane in settled {
             self.auto_switch_tried.remove(&pane);
         }
-        self.auto_switch_tried
-            .retain(|pane, _| panes.contains(pane));
-        let changed = !due.is_empty();
-        for (pane, kind, current, next) in due {
-            let now = unix_milliseconds();
+        let mut changed = !due.is_empty();
+        for pane in moved {
+            changed |= self.refresh_sleep_rows_of(&pane);
+        }
+        for (pane, kind, account, next) in due {
             let tried = self.auto_switch_tried.entry(pane.clone()).or_default();
-            tried.profiles.extend(current);
-            tried.profiles.insert(next.clone());
-            tried.moved_unix_ms = now;
+            tried.refused.insert(account);
+            tried.went_on_unix_ms = None;
             let began = Began {
-                at_unix_ms: now,
+                at_unix_ms: unix_milliseconds(),
                 pressed: false,
             };
             self.continue_in(&pane, &kind, &next, began);
@@ -221,35 +258,53 @@ impl Runtime {
     }
 }
 
+/// What a row said before it was drawn as moving, which it says again once
+/// the move ends however it does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BeforeMove {
+    activity: String,
+    turn: AgentTurnSnapshot,
+    demand: String,
+    blocked: bool,
+    ask_subject: Option<AskSubject>,
+}
+
 /// Draws `agent` as at work while its conversation moves to another account,
-/// and as stopped at its limit again when it does not: the row is laid from
-/// the same one more than once.
+/// and as it was once it does not: the row is laid from the same one more
+/// than once.
 pub(super) fn read_as_moving(agent: &mut SidebarAgentSnapshot) {
-    let limit = AskSubject::Screen {
-        asks: hide_agent_adapter::definition::Asks::UsageLimit,
-    };
     let moving = agent
         .limit_stop
         .as_ref()
         .is_some_and(|stop| stop.moving.is_some());
-    if moving {
-        agent.activity = "working".into();
-        agent.turn.phase = TurnPhase::Working;
-        agent.demand = "none".into();
-        agent.blocked = false;
-        // The pane is woken on the other account: it sleeps for no one.
-        agent.sleep = None;
-        if agent.ask_subject.as_ref() == Some(&limit) {
-            agent.ask_subject = None;
+    if !moving {
+        if let Some(before) = agent.before_move.take() {
+            agent.activity = before.activity;
+            agent.turn = before.turn;
+            agent.demand = before.demand;
+            agent.blocked = before.blocked;
+            agent.ask_subject = before.ask_subject;
         }
-    } else if agent.at_limit {
-        agent.activity = "stopped".into();
-        agent.turn.phase = TurnPhase::Resting;
-        agent.demand = "error".into();
-        if agent.ask_subject.is_none() {
-            agent.ask_subject = Some(limit);
-        }
+        return;
     }
+    if agent.before_move.is_none() {
+        agent.before_move = Some(Box::new(BeforeMove {
+            activity: agent.activity.clone(),
+            turn: agent.turn,
+            demand: agent.demand.clone(),
+            blocked: agent.blocked,
+            ask_subject: agent.ask_subject.clone(),
+        }));
+    }
+    agent.activity = "working".into();
+    agent.turn.phase = TurnPhase::Working;
+    agent.turn.asks = None;
+    agent.demand = "none".into();
+    agent.blocked = false;
+    agent.ask_subject = None;
+    // The pane is woken on the other account: it sleeps for no one. The
+    // records say so again each time a row is laid.
+    agent.sleep = None;
 }
 
 /// The id a switch's end goes to: its profile's, or the built-in default's.

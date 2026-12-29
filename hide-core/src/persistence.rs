@@ -2377,6 +2377,10 @@ mod tests {
         state
             .agent_permissions
             .insert("claude-code".into(), AgentPermission::Ask);
+        state.auto_switch = crate::model::AutoSwitchSettings {
+            agents: ["codex".to_owned()].into(),
+            skipped: ["codex/p-work".to_owned()].into(),
+        };
         state.device_agent_permissions.insert(
             "mini".into(),
             [(
@@ -2389,6 +2393,7 @@ mod tests {
         let (restored, _sizes, disposition) = load(&path);
         assert_eq!(disposition, LoadDisposition::Loaded);
         assert_eq!(restored.agent_permissions, state.agent_permissions);
+        assert_eq!(restored.auto_switch, state.auto_switch);
         assert_eq!(
             restored.device_agent_permissions,
             state.device_agent_permissions

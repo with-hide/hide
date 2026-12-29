@@ -182,7 +182,12 @@ impl Runtime {
                     code: code.clone(),
                 })
             });
-        if failed.is_none() && !crate::agent_state::limit_holds(agent) {
+        // A row being laid has no lineage yet: whether its children still work
+        // is what the row in its place says.
+        let children = self
+            .agent_row(&agent.pane_id)
+            .is_some_and(|row| row.children_moving);
+        if failed.is_none() && (children || !crate::agent_state::limit_holds(agent)) {
             return None;
         }
         let (profiles, account) = self.agent_accounts(agent);
@@ -559,6 +564,9 @@ impl Runtime {
         switch.ended = Some(ended.map_err(str::to_owned));
         if told_on_row && ended.is_ok() {
             self.agent_switches.remove(pane);
+            if let Some(tried) = self.auto_switch_tried.get_mut(pane) {
+                tried.went_on_unix_ms = Some(unix_milliseconds());
+            }
             let line = crate::runtime::heal_letters::go_on_line(self.interface_language());
             if let Err(reason) = self.queue_go_on(pane, line.to_owned()) {
                 crate::diagnostic!(json!({

@@ -3212,6 +3212,11 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing)]
     #[cfg_attr(test, schemars(skip))]
     pub(crate) at_limit: bool,
+    /// What the row said before it was drawn as moving to another account
+    /// (`auto_switch::read_as_moving`).
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) before_move: Option<Box<crate::runtime::BeforeMove>>,
     /// Present while its account's used-up usage limit holds this agent and
     /// Hide can carry its conversation to another account, which `이어하기`
     /// does (`Runtime::lay_profiles`).
