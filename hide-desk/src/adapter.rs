@@ -1128,7 +1128,7 @@ pub(crate) mod tests {
         assert_eq!(
             names,
             [
-                "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "echo"
+                "claude", "codex", "grok", "pi", "omp", "agy", "gjc", "hermes", "echo"
             ]
         );
         assert_eq!(hermes.label(), "Hermes");
