@@ -327,19 +327,38 @@ it("signs a new account in in the browser, offers its email as the name, and add
   expect(document.activeElement?.id).toBe("account-sign-in-name");
   await tab.click(tab.q('[data-profile-switched-to="new"] [role="switch"]'));
   await tab.click(tab.q("[data-profile-submit]"));
-  const add = { op: "add", kind: "claude-code", name: "me@example.invalid", account: "/accounts/new", program: null, env: [] };
+  const add = { op: "add", kind: "claude-code", name: "me@example.invalid", account: "/accounts/new", program: null, env: [], shares: true };
   expect(tab.changes().at(-1)?.change).toEqual(add);
   // The name is refused under its field, and typed anew.
   await tab.answer({ state: "refused", code: "profile_refused", field: "name", reason: "name_taken" });
   expect(tab.q("[data-account-sign-in='named']")?.textContent).toContain("This agent already has a profile with this name.");
   await tab.type(tab.q("#account-sign-in-name"), "Personal 2");
+  await tab.click(tab.q('[data-profile-shares="new"] [role="switch"]'));
   await tab.click(tab.q("[data-profile-submit]"));
-  expect(tab.changes().at(-1)?.change).toEqual({ ...add, name: "Personal 2" });
+  expect(tab.changes().at(-1)?.change).toEqual({ ...add, name: "Personal 2", shares: false });
   await tab.answer({ added: "p-new" });
   expect(tab.q("[data-account-sign-in]")).toBeNull();
   expect(tab.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "skip", agent: "claude-code", profile: "p-new", skipped: true } });
   expect(tab.signIns()).toHaveLength(1);
   await tab.unmount();
+});
+
+it("shares the default account's rules and skills from an account's dialog, and only where an account can", async () => {
+  const agy = { ...work, id: "p-agy", kind: "antigravity", name: "agy", account: null };
+  const tab = await mount(listed([{ ...work, shares: true }, agy]));
+  await tab.click(tab.q('[data-profile-row="p-work"] button'));
+  await tab.answer({ values: [["A", "1"]] });
+  const at = tab.q('[data-profile-shares="p-work"] [role="switch"]');
+  expect(at?.getAttribute("aria-checked")).toBe("true");
+  await tab.click(at);
+  expect(tab.changes().at(-1)?.change).toEqual({ op: "share", id: "p-work", on: false });
+  await tab.unmount();
+
+  const other = await mount(listed([agy]));
+  await other.click(other.q('[data-profile-row="p-agy"] button'));
+  expect(other.q("[data-profile-dialog]")).not.toBeNull();
+  expect(other.q("[data-profile-shares]")).toBeNull();
+  await other.unmount();
 });
 
 it("signs a device's account in with the page opened here, and a code to paste or to type", async () => {

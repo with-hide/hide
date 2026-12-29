@@ -1037,6 +1037,10 @@ pub(crate) struct Place {
     /// read at while its stat fingerprint has not moved; a pass that may
     /// change the place reads it.
     pub(crate) fresh: bool,
+    /// For a profile account's skills, the default account's folder: a link
+    /// into it is what the account shares with it (`[account.shared]`), not
+    /// an entry of its own.
+    pub(crate) shares: Option<PathBuf>,
 }
 
 impl Place {
@@ -1595,6 +1599,7 @@ pub(crate) fn remove(target: &KitTarget) -> Vec<(String, crate::RemoveOutcome)> 
             profiles: Vec::new(),
             blocked: None,
             fresh: true,
+            shares: None,
         };
         let reason = match applier(entry.item.kind).put_back(&at, &entry.item.name, &from) {
             Ok(true) => continue,
@@ -1626,6 +1631,7 @@ pub(crate) fn remove(target: &KitTarget) -> Vec<(String, crate::RemoveOutcome)> 
             profiles: Vec::new(),
             blocked: None,
             fresh: true,
+            shares: None,
         };
         let applier = applier(item.kind);
         let reason = match applier.entry(&at, &item.name) {
@@ -2737,6 +2743,7 @@ fn recorded_place(key: &str, place: &PlaceRecord) -> Place {
         profiles: Vec::new(),
         blocked: None,
         fresh: true,
+        shares: None,
     }
 }
 

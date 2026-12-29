@@ -43,6 +43,7 @@ A machine whose profiles were never read draws nothing here, a device whose Hide
 
 - `로그인 주소 복사` copies the page for another browser or a private window, where the one in front is signed in to the account in use already; it is there once the agent said the page, which Claude Code on Windows does not.
 - Signed in, the dialog says as whom and asks for a name, which starts as that email; while the agent switches accounts by itself it also asks whether this one is to be switched to. `추가` is the ordinary add of a profile, its refusals under the name.
+- `내 규칙과 스킬 함께 쓰기` (`Share my rules and skills`), on at first, links the default account's rules, skills and commands into the new one, so a change on either side is the other's too ([ADR 0019](../../adr/0019-agent-profiles-and-accounts.md#what-an-account-shares-with-the-default-one)). A profile's dialog has the same switch, off for one added by the form, for an agent whose definition says what it shares (`can_share`: Claude Code and Codex).
 - An account the machine has already, the built-in one's too, is named with the profile that runs in it and not added: two of one account share its usage limit. `다시 로그인` starts over.
 - Closing the dialog before `추가`, or Settings with it, ends the sign-in and removes the account's folder with its sign-in. A sign-in ends by itself after ten minutes, and a window that signs in while another waits takes its place.
 - `직접 설정…` opens the form below, for a folder that is there already, a wrapper or a gateway.

@@ -39,6 +39,9 @@ pub enum ProfileOp {
         /// It becomes the agent's default profile on this machine.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         default: bool,
+        /// Its account shares the default one's rules, skills and commands.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shares: bool,
     },
     /// The profile's name, program and variables, each replaced whole.
     Edit {
@@ -49,6 +52,9 @@ pub enum ProfileOp {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         env: Vec<(String, String)>,
     },
+    /// Whether the profile's account shares the default one's rules, skills
+    /// and commands.
+    Share { id: ProfileId, on: bool },
     /// The profile a start of the agent `kind` uses when nothing else names
     /// one (D-10); the built-in default's id puts that one back.
     Default { kind: String, id: ProfileId },
@@ -112,6 +118,9 @@ pub struct ListedProfile {
     /// and the start itself still refuses such a program.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub program_words: bool,
+    /// Its account shares the default one's rules, skills and commands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares: bool,
 }
 
 /// What a node found of a profile account's sign-in.
@@ -307,6 +316,7 @@ mod tests {
             account_variables: variables,
             account_key: None,
             program_words: false,
+            shares: false,
         }
     }
 
@@ -325,6 +335,7 @@ mod tests {
         let newer = ListedProfile {
             account_key: Some(AccountKey::Folder("/accounts/claude-a".into())),
             program_words: false,
+            shares: false,
             ..listed(
                 Some(ProfileLogin::SignedOut),
                 vec![("CLAUDE_CONFIG_DIR".into(), "/accounts/claude-a".into())],

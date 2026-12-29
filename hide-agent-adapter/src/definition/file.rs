@@ -1854,6 +1854,21 @@ pub struct AccountRule {
     pub forbid: Vec<String>,
     pub login: Option<LoginRule>,
     pub sign_in: Option<SignInRule>,
+    pub shared: Option<SharedRule>,
+}
+
+/// What of the operator's own making another account of the agent may share
+/// with the default one (`[account.shared]`), by its name in the account's
+/// own folder (the `state` place). A settings file is none: it holds Hide's
+/// hooks and the account's own choices.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SharedRule {
+    /// Files and folders shared whole.
+    pub whole: Vec<String>,
+    /// Folders whose entries are shared one by one, since the agent or Hide
+    /// keeps some of its own there.
+    pub each: Vec<String>,
 }
 
 /// How the agent signs a new account in by itself, without its own screen
@@ -1966,6 +1981,8 @@ pub struct AccountFile {
     login: Option<LoginFile>,
     #[serde(default)]
     sign_in: Option<SignInRule>,
+    #[serde(default)]
+    shared: Option<SharedRule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2251,6 +2268,19 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             ));
         }
     }
+    if let Some(SharedRule { whole, each }) = &file.shared {
+        let plain = |name: &String| {
+            name.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        };
+        if file.by != By::Folder || !whole.iter().chain(each).all(plain) {
+            return Err(fail(
+                ".shared names files and folders of an account that is a folder".into(),
+            ));
+        }
+    }
     Ok(AccountRule {
         by: file.by,
         reason: file.reason,
@@ -2261,6 +2291,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         forbid,
         login,
         sign_in: file.sign_in,
+        shared: file.shared,
     })
 }
 

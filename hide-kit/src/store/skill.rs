@@ -90,6 +90,7 @@ impl Applier for SkillApplier {
                     columns: vec![dir.code().to_owned()],
                     profiles: Vec::new(),
                     fresh: ctx.fresh,
+                    shares: None,
                 },
             );
         }
@@ -110,6 +111,7 @@ impl Applier for SkillApplier {
                     profiles: account.profiles().to_vec(),
                     blocked,
                     fresh: ctx.fresh,
+                    shares: Some(real_folder(&account.adapter().skill_dir.path(home))),
                 },
             );
         }
@@ -123,7 +125,11 @@ impl Applier for SkillApplier {
     }
 
     fn entry(&self, place: &Place, name: &str) -> Result<Option<Entry>, String> {
-        entry_at(&place.path.join(name), place.fresh)
+        let at = place.path.join(name);
+        if is_shared(place, &at) {
+            return Ok(None);
+        }
+        entry_at(&at, place.fresh)
     }
 
     fn entries(&self, place: &Place) -> Result<Vec<Listed>, String> {
@@ -142,7 +148,10 @@ impl Applier for SkillApplier {
             let found = found
                 .map_err(|error| format!("{} could not be read: {error}", place.path.display()))?;
             let name = found.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || !found.path().join("SKILL.md").is_file() {
+            if name.starts_with('.')
+                || !found.path().join("SKILL.md").is_file()
+                || is_shared(place, &found.path())
+            {
                 continue;
             }
             match entry_at(&found.path(), place.fresh) {
@@ -418,6 +427,18 @@ pub(super) fn real_folder(path: &Path) -> PathBuf {
             _ => return path.to_path_buf(),
         }
     }
+}
+
+/// Whether `at` is a link to the default account's skill of the same name,
+/// which that account shares: Hide's own copy may take its place.
+fn is_shared(place: &Place, at: &Path) -> bool {
+    let (Some(default), Ok(target)) = (&place.shares, std::fs::read_link(at)) else {
+        return false;
+    };
+    target.file_name() == at.file_name()
+        && target
+            .parent()
+            .is_some_and(|folder| real_folder(folder) == *default)
 }
 
 /// What is at `at`: a skill folder, or a link to one, with its digest.

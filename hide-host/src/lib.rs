@@ -60,6 +60,7 @@ pub mod serve;
 pub mod session_watch;
 pub mod sessions;
 pub mod shared_process;
+mod shared_setup;
 pub mod shell_integration;
 pub mod usage;
 pub mod worktrees;

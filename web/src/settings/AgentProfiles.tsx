@@ -46,7 +46,7 @@ type Open =
   // A new account's own sign-in: the core's slot of this request says where
   // it stands, `name` is what the operator typed over the email it offers,
   // and `skipped` keeps it out of `자동 계정 전환`.
-  | { kind: "sign_in"; agent: string; request: string; name: string | null; skipped: boolean }
+  | { kind: "sign_in"; agent: string; request: string; name: string | null; skipped: boolean; shares: boolean }
   // `found` is what the core's last check, or a refused delete, says the
   // delete meets: kept while the delete itself is on its way.
   | { kind: "delete"; agent: string; id: string; found: Found | null };
@@ -147,7 +147,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   const startSignIn = (agent: string) => {
     if (!waiting) setSent(null);
     const id = profileRequestId();
-    setOpen({ kind: "sign_in", agent, request: id, name: null, skipped: false });
+    setOpen({ kind: "sign_in", agent, request: id, name: null, skipped: false, shares: true });
     actions.startAccountSignIn(device.id, id, agent, signInMachine !== null);
   };
   const signInStep = (agent: string): SignInStep => {
@@ -241,6 +241,8 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     ? { on: settings?.agents.includes(agent) ?? false, skipped: (id: string) => settings?.skipped.includes(`${agent}/${id}`) ?? false }
     : undefined);
 
+  const canShare = (agent: string) => agentAdapter(agent)?.can_share === true;
+
   const openAdd = (agent: string) => {
     if (!waiting) setSent(null);
     setOpen({ kind: "add", agent, draft: profileDraft(null) });
@@ -303,13 +305,15 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         switchedTo={autoSwitch(open.agent)?.on ? !open.skipped : undefined}
         onName={(typed) => setOpen({ ...open, name: typed })}
         onSwitchedTo={(on) => setOpen({ ...open, skipped: !on })}
+        shares={canShare(open.agent) ? open.shares : undefined}
+        onShares={(on) => setOpen({ ...open, shares: on })}
         onCopy={(text) => actions.copyText(text, "sign_in_address")}
         onOpen={(address) => actions.openLink(address, true)}
         onCode={(code) => actions.pasteAccountSignInCode(open.request, code)}
         onClose={() => { end(); close(); }}
         onManual={() => { end(); openAdd(open.agent); }}
         onAgain={() => startSignIn(open.agent)}
-        onSubmit={() => slot?.folder && send(addChange(open.agent, shown.way, { name, account: slot.folder, program: "", env: [] }))}
+        onSubmit={() => slot?.folder && send({ ...addChange(open.agent, shown.way, { name, account: slot.folder, program: "", env: [] }), shares: canShare(open.agent) && open.shares })}
       />
     );
   } else if (open && open.kind !== "sign_in" && shown && (open.kind === "add" || profile)) {
@@ -353,6 +357,8 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
           onSubmit={() => send(addChange(open.agent, shown.way, open.draft))}
           switchedTo={editing && autoSwitch(open.agent)?.on ? !autoSwitch(open.agent)?.skipped(editing.id) : undefined}
           onSwitchedTo={(on) => editing && actions.skipAutoSwitch(open.agent, editing.id, !on)}
+          shares={canShare(open.agent) && profile?.account ? profile.shares : undefined}
+          onShares={(on) => profile && !waiting && send({ op: "share", id: profile.id, on })}
           onMakeDefault={() => send({ op: "default", kind: open.agent, id: open.kind === "edit" ? open.id : "" })}
           onDelete={() => {
             if (open.kind !== "edit") return;

@@ -1141,6 +1141,10 @@
         "startable": {
           "type": "boolean",
           "description": "A new start may take it now: it is not being removed (D-30). The one\njudgment every start, the account a hook reported and the screen's\npreselection read (`ProfilesSnapshot::startable`); laid by the list\nand the kit's judgment of it ([`ProfilesSnapshot::judged`])."
+        },
+        "shares": {
+          "type": "boolean",
+          "description": "Its account shares the default one's rules, skills and commands."
         }
       },
       "required": [

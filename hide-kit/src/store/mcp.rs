@@ -226,6 +226,7 @@ fn join(
         profiles,
         blocked,
         fresh: ctx.fresh,
+        shares: None,
     });
 }
 

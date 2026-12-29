@@ -2587,6 +2587,7 @@ pub(super) fn list_spare_profile(
             login: Some(login),
             wrapper_folder: false,
             program_words: false,
+            shares: false,
             startable: true,
             account_key: Some(hide_agent_adapter::AccountKey::Folder(
                 "/accounts/spare".to_owned(),
