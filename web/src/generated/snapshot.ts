@@ -2710,7 +2710,7 @@ export type MemoryChange1 =
  * What a card is; the same words the extraction and `hide memory show`
  * use.
  */
-export type MemoryCardKind = "rule" | "decision" | "lesson" | "fact" | "preference";
+export type MemoryCardKind = ("rule" | "decision" | "lesson" | "fact" | "preference") | "habit";
 export type MemoryPromotionState =
   ("running" | "pr_open") | "merged" | "failed" | "unconfirmed" | "building" | "unbuilt" | "ready";
 /**
@@ -4153,6 +4153,7 @@ export interface SnapshotTypes {
   MemoryChange?: MemoryChange;
   MemoryDocument?: MemoryDocument;
   MemoryDocumentComparison?: MemoryDocumentComparison;
+  MemoryHabit?: MemoryHabit;
   MemoryPreviousSnapshot?: MemoryPreviousSnapshot;
   MemoryPromotionAgentSnapshot?: MemoryPromotionAgentSnapshot;
   MemoryPromotionSnapshot?: MemoryPromotionSnapshot;
@@ -14235,6 +14236,11 @@ export interface MemorySourceSnapshot {
    * The operator's own words.
    */
   human: boolean;
+  /**
+   * Where an agent lost time, as the end of its turn named it: a habit's
+   * source alone has one.
+   */
+  note?: string;
 }
 export interface MemoryPreviousSnapshot {
   body: string;
@@ -14262,6 +14268,27 @@ export interface MemoryDocument {
    * The sentence that replaces `document_sentence`.
    */
   replacement: string | null;
+}
+/**
+ * How a mistake agents kept making went since sessions are told of it.
+ */
+export interface MemoryHabit {
+  /**
+   * The sessions it was seen in.
+   */
+  sessions: number;
+  /**
+   * Every new session starts with it now; only so many do.
+   */
+  given: boolean;
+  /**
+   * Sessions that began with it and made it all the same.
+   */
+  repeated: number;
+  /**
+   * Told, and not seen again for longer than it used to take.
+   */
+  quiet: boolean;
 }
 export interface MemoryPromotionAgentSnapshot {
   name: string;
@@ -14343,6 +14370,10 @@ export interface MemoryRow {
   pull_count: number;
   updated_at_unix_ms: number;
   /**
+   * When Memory made the card, which its text's corrections do not move.
+   */
+  learned_at_unix_ms: number;
+  /**
    * The card waits to be checked against the repository again and is not
    * given to agents meanwhile (`확인 중`).
    */
@@ -14358,6 +14389,15 @@ export interface MemoryRow {
    */
   promotion: MemoryPromotionSnapshot | null;
   document_comparison?: MemoryDocument;
+  /**
+   * In how many sessions the operator asked for what the card says, once
+   * those are enough that every session starts with it.
+   */
+  asked_sessions?: number;
+  /**
+   * Present for a [`MemoryCardKind::Habit`] card alone.
+   */
+  habit?: MemoryHabit;
 }
 /**
  * The cards a `memory_search` matched, best first.

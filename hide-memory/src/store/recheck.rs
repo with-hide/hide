@@ -80,9 +80,9 @@ impl MemoryStore {
         if !enabled {
             return Err(MemoryError::Disabled);
         }
-        let Some((id, revision, verified, pending)) = transaction
+        let Some((id, revision, verified, pending, habit)) = transaction
             .query_row(
-                "SELECT i.id,i.current_revision,r.verified_at_ms,i.recheck_at_ms FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision WHERE i.project_id=?1 AND i.number=?2 AND i.lifecycle='active'",
+                "SELECT i.id,i.current_revision,r.verified_at_ms,i.recheck_at_ms,r.kind='habit' FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision WHERE i.project_id=?1 AND i.number=?2 AND i.lifecycle='active'",
                 params![project_id, number],
                 |row| {
                     Ok((
@@ -90,6 +90,7 @@ impl MemoryStore {
                         row.get::<_, u64>(1)?,
                         row.get::<_, Option<u64>>(2)?,
                         row.get::<_, Option<u64>>(3)?,
+                        row.get::<_, bool>(4)?,
                     ))
                 },
             )
@@ -97,6 +98,11 @@ impl MemoryStore {
         else {
             return Err(MemoryError::MemoryMissing);
         };
+        // It rests on what agents did, so there is no document or word of
+        // the operator's to read again.
+        if habit {
+            return Err(MemoryError::Refused("recheck_habit"));
+        }
         if pending.is_some() {
             return Ok(());
         }
