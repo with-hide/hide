@@ -121,11 +121,16 @@ enum Command {
         pane_id: String,
         expected: Context,
         command: hide_core::worktree_command::WorktreeRemove,
-        reply: Sender<Result<u64, String>>,
+        fresh: bool,
+        reply: Sender<Result<hide_core::worktree_command::RemoveTurn, String>>,
     },
     WorktreeRemovalAnswer {
         id: u64,
-        reply: Sender<Option<Result<serde_json::Value, String>>>,
+        reply: Sender<Option<hide_core::worktree_command::RemovalEnd>>,
+    },
+    WorktreesReadLanded {
+        read: hide_core::worktree_command::WorktreesRead,
+        reply: Sender<bool>,
     },
     Mission {
         device_id: String,
@@ -848,10 +853,12 @@ impl CoreHandle {
 
     /// `hide checkout remove`: starts the removal on the owner thread,
     /// then reads its record there again on each change the core announces,
-    /// until it ends. The wait runs on the caller's blocking task, which is
-    /// inside the daemon's runtime, and holds no lock between reads; a
-    /// removal that outlasts it keeps running, and the same command waits
-    /// for it again.
+    /// until it ends. Where the core's last read of the worktrees does not
+    /// settle the command, it is judged once more on a read made after it
+    /// ([`hide_core::worktree_command::RemoveTurn`]). The wait runs on the
+    /// caller's blocking task, which is inside the daemon's runtime, and
+    /// holds no lock between reads; a removal that outlasts it keeps
+    /// running, and the same command waits for it again.
     pub fn worktree_remove(
         &self,
         device: &str,
@@ -859,36 +866,73 @@ impl CoreHandle {
         expected: &Context,
         command: hide_core::worktree_command::WorktreeRemove,
     ) -> Result<serde_json::Value, String> {
+        use hide_core::worktree_command::{READ_WAIT, REMOVE_WAIT, RemoveTurn};
         let unavailable = || "worktree_remove_worker_unavailable".to_owned();
         // Subscribed before the start, so the change that ends the removal
         // cannot land between a read and the wait for the next one.
         let mut changes = self.notify.subscribe();
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| unavailable())?;
-        let (reply, result) = mpsc::channel();
-        self.commands
-            .send(Command::WorktreeRemove {
-                device_id: device.to_owned(),
-                pane_id: pane.to_owned(),
-                expected: expected.clone(),
-                command,
-                reply,
-            })
-            .map_err(|_| unavailable())?;
-        let id = result.recv().map_err(|_| unavailable())??;
-        let deadline = std::time::Instant::now() + hide_core::worktree_command::REMOVE_WAIT;
+        let deadline = std::time::Instant::now() + REMOVE_WAIT;
+        // Whether a change was announced before `until`.
+        let mut changed = |until: std::time::Instant| -> Result<bool, String> {
+            let remaining = until.saturating_duration_since(std::time::Instant::now());
+            match runtime.block_on(tokio::time::timeout(remaining, changes.recv())) {
+                Err(_) => Ok(false),
+                Ok(Ok(()) | Err(broadcast::error::RecvError::Lagged(_))) => Ok(true),
+                Ok(Err(broadcast::error::RecvError::Closed)) => Err(unavailable()),
+            }
+        };
+        let mut fresh = false;
         loop {
             let (reply, result) = mpsc::channel();
             self.commands
-                .send(Command::WorktreeRemovalAnswer { id, reply })
+                .send(Command::WorktreeRemove {
+                    device_id: device.to_owned(),
+                    pane_id: pane.to_owned(),
+                    expected: expected.clone(),
+                    command: command.clone(),
+                    fresh,
+                    reply,
+                })
                 .map_err(|_| unavailable())?;
-            if let Some(answer) = result.recv().map_err(|_| unavailable())? {
-                return answer;
-            }
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            match runtime.block_on(tokio::time::timeout(remaining, changes.recv())) {
-                Err(_) => return Err("worktree_remove_pending".to_owned()),
-                Ok(Ok(()) | Err(broadcast::error::RecvError::Lagged(_))) => {}
-                Ok(Err(broadcast::error::RecvError::Closed)) => return Err(unavailable()),
+            match result.recv().map_err(|_| unavailable())?? {
+                RemoveTurn::Read(read) => {
+                    let until = deadline.min(std::time::Instant::now() + READ_WAIT);
+                    loop {
+                        let (reply, result) = mpsc::channel();
+                        self.commands
+                            .send(Command::WorktreesReadLanded {
+                                read: read.clone(),
+                                reply,
+                            })
+                            .map_err(|_| unavailable())?;
+                        if result.recv().map_err(|_| unavailable())? {
+                            break;
+                        }
+                        // Nothing says whether the folder is there.
+                        if !changed(until)? {
+                            return Err("worktree_remove_result_unknown".to_owned());
+                        }
+                    }
+                    fresh = true;
+                }
+                RemoveTurn::Removal(id) => {
+                    let end = loop {
+                        let (reply, result) = mpsc::channel();
+                        self.commands
+                            .send(Command::WorktreeRemovalAnswer { id, reply })
+                            .map_err(|_| unavailable())?;
+                        if let Some(end) = result.recv().map_err(|_| unavailable())? {
+                            break end;
+                        }
+                        if !changed(deadline)? {
+                            return Err("worktree_remove_pending".to_owned());
+                        }
+                    };
+                    if fresh || !end.misread {
+                        return end.answer;
+                    }
+                }
             }
         }
     }
@@ -2696,12 +2740,17 @@ fn serve(
                 pane_id,
                 expected,
                 command,
+                fresh,
                 reply,
             } => {
-                let _ = reply.send(core.worktree_remove(&device_id, &pane_id, &expected, &command));
+                let _ = reply
+                    .send(core.worktree_remove(&device_id, &pane_id, &expected, &command, fresh));
             }
             Command::WorktreeRemovalAnswer { id, reply } => {
                 let _ = reply.send(core.worktree_removal_answer(id));
+            }
+            Command::WorktreesReadLanded { read, reply } => {
+                let _ = reply.send(core.worktrees_read_landed(&read));
             }
             Command::Mission {
                 device_id,

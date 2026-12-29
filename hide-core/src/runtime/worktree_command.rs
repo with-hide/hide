@@ -9,7 +9,7 @@ use crate::model::{
     AgentStatusCode, WorktreeDeletionBlock, WorktreeRemovalSnapshot, WorktreeSnapshot,
 };
 use crate::workspace_control::{Caller, Context};
-use crate::worktree_command::WorktreeRemove;
+use crate::worktree_command::{RemoveTurn, WorktreeRemove, WorktreesRead};
 
 /// How a removal request was taken: started now, or the same checkout's
 /// removal already running, which the caller waits for instead.
@@ -30,6 +30,9 @@ pub(crate) type RemovalConsent<'a> =
 pub(crate) struct RemovalRefused {
     pub(crate) kind: &'static str,
     pub(crate) message: String,
+    /// It rests on what the last read of the worktrees said, which was asked
+    /// again: the new answer may not refuse it.
+    pub(crate) read_again: bool,
 }
 
 impl RemovalRefused {
@@ -37,6 +40,14 @@ impl RemovalRefused {
         Self {
             kind,
             message: message.into(),
+            read_again: false,
+        }
+    }
+
+    pub(crate) fn read_again(self) -> Self {
+        Self {
+            read_again: true,
+            ..self
         }
     }
 
@@ -161,14 +172,18 @@ fn discard_words(discard: &crate::model::WorktreeDiscard, unread: &str) -> Strin
 impl Runtime {
     /// Admits `hide checkout remove` for `caller` on `device` whose checkout
     /// is `expected`, and starts the removal of the worktree it names on the
-    /// caller's machine: the id of the removal record to wait for.
+    /// caller's machine. Where the last read of that machine's worktrees does
+    /// not settle the command, it asks for a new one and starts nothing;
+    /// `fresh` says the caller waited for it, and the command is judged on
+    /// what is known now.
     pub(crate) fn worktree_remove_command(
         &mut self,
         device: &str,
         caller: &str,
         expected: &Context,
         command: &WorktreeRemove,
-    ) -> Result<u64, String> {
+        fresh: bool,
+    ) -> Result<RemoveTurn, String> {
         if !command.valid() {
             return Err("worktree_remove_unknown".into());
         }
@@ -194,14 +209,32 @@ impl Runtime {
         if context.checkout_path == command.path {
             return Err("worktree_remove_own_checkout".into());
         }
-        // A retry of a removal that already ended finds no row to remove:
-        // the record of its end answers it, so the same command converges.
-        if let Some(ended) = self.snapshot.worktree_removal.as_ref().filter(|removal| {
+        let linked = (device != self.node.as_str()).then_some(device);
+        let root = self
+            .listed_worktree(linked, &command.path)
+            .map(|(root, _, _)| root);
+        if let Some(last) = self.snapshot.worktree_removal.clone().filter(|removal| {
             removal.checkout_path == command.path
-                && removal.phase == "finished"
                 && removal.device_id.as_deref().unwrap_or(self.node.as_str()) == device
         }) {
-            return Ok(ended.id);
+            // A retry of a removal that already ended finds no row to remove:
+            // the record of its end answers it, so the same command
+            // converges. Only a list read after the command says so: a
+            // worktree made again at the path since is not in an older one.
+            if last.phase == "finished" && root.is_none() {
+                return Ok(if fresh {
+                    RemoveTurn::Removal(last.id)
+                } else {
+                    self.reread_worktrees_on(linked, Some(&last.repository_root));
+                    RemoveTurn::Read(self.asked_worktrees(linked, Some(&last.repository_root)))
+                });
+            }
+            // The host found it changed and had the worktrees read again.
+            if !fresh && crate::worktree_command::misread(&last) {
+                return Ok(RemoveTurn::Read(
+                    self.asked_worktrees(linked, Some(&last.repository_root)),
+                ));
+            }
         }
         let payload = RemoveWorktreePayload {
             device_id: Some(device.to_owned()),
@@ -222,9 +255,81 @@ impl Runtime {
             "refused": started.as_ref().err().map(|refused| refused.kind),
         }));
         match started {
-            Ok(RemovalStart::Started(id) | RemovalStart::Running(id)) => Ok(id),
+            Ok(RemovalStart::Started(id) | RemovalStart::Running(id)) => {
+                Ok(RemoveTurn::Removal(id))
+            }
+            Err(refused) if refused.read_again && !fresh => Ok(RemoveTurn::Read(
+                self.asked_worktrees(linked, root.as_deref()),
+            )),
             Err(refused) => Err(refused.code()),
         }
+    }
+
+    /// The read that holds everything asked of `device`'s worktrees up to
+    /// now, or of this machine's for none, remembered so that its landing is
+    /// announced even where it changed nothing.
+    fn asked_worktrees(&mut self, device: Option<&str>, root: Option<&str>) -> WorktreesRead {
+        let read = match device {
+            Some(device) => WorktreesRead {
+                device: Some(device.to_owned()),
+                at: self.device_worktrees.get(device).map_or(0, |entry| {
+                    entry.landed + u64::from(entry.in_flight.is_some()) + u64::from(entry.again)
+                }),
+                project: None,
+            },
+            None => WorktreesRead {
+                device: None,
+                at: self.worktree_generation,
+                project: root.and_then(|root| {
+                    let count = self.worktree_project_generations.get(root)?;
+                    Some((root.to_owned(), *count))
+                }),
+            },
+        };
+        self.awaited_worktrees
+            .retain(|awaited| awaited.device != read.device);
+        self.awaited_worktrees.push(read.clone());
+        read
+    }
+
+    /// Whether `read` landed, or nothing is left that could land it: a device
+    /// that went away or whose read could not start.
+    pub(crate) fn worktrees_read_landed(&self, read: &WorktreesRead) -> bool {
+        match read.device.as_deref() {
+            Some(device) => self
+                .device_worktrees
+                .get(device)
+                .is_none_or(|entry| entry.landed >= read.at || entry.in_flight.is_none()),
+            None => self.worktrees_answered.as_ref().is_some_and(|answered| {
+                answered.generation >= read.at
+                    && read.project.as_ref().is_none_or(|(root, count)| {
+                        answered
+                            .projects
+                            .iter()
+                            .find(|project| project.root_path == std::path::Path::new(root))
+                            .is_none_or(|project| project.generation >= *count)
+                    })
+            }),
+        }
+    }
+
+    /// Forgets the awaited reads that landed; answers whether any did, so
+    /// whoever waits is told.
+    pub(super) fn settle_awaited_worktrees(&mut self) -> bool {
+        let mut awaited = std::mem::take(&mut self.awaited_worktrees);
+        let asked = awaited.len();
+        awaited.retain(|read| !self.worktrees_read_landed(read));
+        self.awaited_worktrees = awaited;
+        self.awaited_worktrees.len() < asked
+    }
+
+    /// Takes which request the worktree catalog stored now answers.
+    pub(crate) fn worktrees_answered(
+        &mut self,
+        request: crate::worktrees::WorktreeRequest,
+    ) -> bool {
+        self.worktrees_answered = Some(request);
+        self.settle_awaited_worktrees()
     }
 
     /// The removal record `id`, while it is the one the runtime holds.

@@ -2368,11 +2368,12 @@ impl Runtime {
                     payload,
                 )));
             }
-            self.reread_worktrees_on(device.as_deref());
+            self.reread_worktrees_on(device.as_deref(), None);
             return Err(RemovalRefused::new(
                 "worktree.remove_unknown",
                 format!("Worktree is no longer listed: {}", payload.checkout_path),
-            ));
+            )
+            .read_again());
         };
         let judged = consent
             .map_or(Ok(()), |consent| consent(&worktree, &mut payload))
@@ -2384,7 +2385,8 @@ impl Runtime {
             if worktree.deletion_gate.discard.is_some()
                 || worktree.ignored_scan_unavailable.is_some()
             {
-                self.reread_worktrees_on(device.as_deref());
+                self.reread_worktrees_on(device.as_deref(), Some(&repository_root));
+                return Err(refused.read_again());
             }
             return Err(refused);
         }
@@ -2403,13 +2405,21 @@ impl Runtime {
         Ok(RemovalStart::Started(id))
     }
 
-    /// Has every worktree of `device`, or of this machine for none, measured
-    /// again after a removal there was refused.
-    fn reread_worktrees_on(&mut self, device: Option<&str>) {
-        match device {
-            Some(device) => {
-                self.request_device_worktrees(device, true);
-            }
+    /// Has the worktrees of `root` measured again where a removal's answer
+    /// rests on them: on `device` every repository's, as its helper reads
+    /// them, and on this machine every one's when no row reads that one.
+    pub(super) fn reread_worktrees_on(&mut self, device: Option<&str>, root: Option<&str>) {
+        if let Some(device) = device {
+            self.request_device_worktrees(device, true);
+            return;
+        }
+        let read = root.filter(|root| {
+            self.snapshot.navigator.workspaces.iter().any(|workspace| {
+                workspace.remote_target_id.is_none() && workspace.is_git && workspace.path == *root
+            })
+        });
+        match read {
+            Some(root) => self.refresh_project_worktrees(root),
             None => self.refresh_worktrees(),
         }
     }
@@ -2582,7 +2592,8 @@ impl Runtime {
             removal.phase = "failed".to_owned();
             removal.notice = Some(failure.notice);
             let device = removal.device_id.clone();
-            self.reread_worktrees_on(device.as_deref());
+            let root = removal.repository_root.clone();
+            self.reread_worktrees_on(device.as_deref(), Some(&root));
             return true;
         }
         removal.phase = "closing".to_owned();

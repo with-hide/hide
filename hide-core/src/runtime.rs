@@ -2312,6 +2312,11 @@ pub struct Runtime {
     /// count it started under, so the core can tell a read that began before
     /// a removal from one that began after it.
     worktree_removals: u64,
+    /// What the stored worktree catalog of this machine answers.
+    worktrees_answered: Option<crate::worktrees::WorktreeRequest>,
+    /// The reads of worktrees a command waits for, at most one a machine:
+    /// what is asked later holds what was asked before.
+    awaited_worktrees: Vec<crate::worktree_command::WorktreesRead>,
     /// Checkouts a settled removal dropped from the catalog, with the count
     /// that dropped them. A read that started earlier still lists them; a
     /// read that started later retires the entry.
@@ -3056,6 +3061,8 @@ impl Runtime {
             review_merge_proofs: BTreeMap::new(),
             worktree_generation: 0,
             worktree_removals: 0,
+            worktrees_answered: None,
+            awaited_worktrees: Vec::new(),
             removed_worktrees: Vec::new(),
             next_worktree_removal_id: 0,
             unlisted_worktree_removal: None,

@@ -1842,20 +1842,24 @@ impl Core {
     }
 
     /// Starts `hide checkout remove`: the delete dialog's removal of a
-    /// worktree on the caller's machine, admitted under the lock. The id is
-    /// the removal record [`Self::worktree_removal_answer`] reads.
+    /// worktree on the caller's machine, admitted under the lock, or asks for
+    /// the worktrees to be read again before it is judged. The id is the
+    /// removal record [`Self::worktree_removal_answer`] reads, and the read
+    /// the one [`Self::worktrees_read_landed`] follows; `fresh` says the
+    /// caller waited for it.
     pub fn worktree_remove(
         &self,
         device: &str,
         caller: &str,
         expected: &crate::workspace_control::Context,
         command: &crate::worktree_command::WorktreeRemove,
-    ) -> Result<u64, String> {
+        fresh: bool,
+    ) -> Result<crate::worktree_command::RemoveTurn, String> {
         if !check_owner_thread(self, "worktree.remove") {
             return Err("worktree_remove_worker_unavailable".into());
         }
-        let started =
-            lock_recover(&self.runtime).worktree_remove_command(device, caller, expected, command);
+        let started = lock_recover(&self.runtime)
+            .worktree_remove_command(device, caller, expected, command, fresh);
         // A refusal can still have asked for a fresh worktree list.
         notify_change(self);
         started
@@ -1863,15 +1867,32 @@ impl Core {
 
     /// How the removal `id` ended, `None` while it runs. A record another
     /// removal replaced answers that its result is unknown.
-    pub fn worktree_removal_answer(&self, id: u64) -> Option<Result<serde_json::Value, String>> {
+    pub fn worktree_removal_answer(&self, id: u64) -> Option<crate::worktree_command::RemovalEnd> {
+        use crate::worktree_command::{RemovalEnd, answer, misread};
+        let refused = |code: &str| {
+            Some(RemovalEnd {
+                answer: Err(code.into()),
+                misread: false,
+            })
+        };
         if !check_owner_thread(self, "worktree.removal_answer") {
-            return Some(Err("worktree_remove_worker_unavailable".into()));
+            return refused("worktree_remove_worker_unavailable");
         }
         let runtime = lock_recover(&self.runtime);
         match runtime.worktree_removal_record(id) {
-            Some(removal) => crate::worktree_command::answer(removal),
-            None => Some(Err("worktree_remove_result_unknown".into())),
+            Some(removal) => answer(removal).map(|answer| RemovalEnd {
+                answer,
+                misread: misread(removal),
+            }),
+            None => refused("worktree_remove_result_unknown"),
         }
+    }
+
+    /// Whether the read of worktrees a command waits for has landed, or none
+    /// is left to land.
+    pub fn worktrees_read_landed(&self, read: &crate::worktree_command::WorktreesRead) -> bool {
+        !check_owner_thread(self, "worktree.read_landed")
+            || lock_recover(&self.runtime).worktrees_read_landed(read)
     }
 
     /// Runs a `hide task` command (PRD hide-plan D-27): one change under the

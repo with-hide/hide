@@ -22,6 +22,46 @@ use crate::schema::answer_schema;
 /// close in between, so the core's own answer arrives before the wait ends.
 pub const REMOVE_WAIT: Duration = Duration::from_secs(280);
 
+/// How long the daemon waits, inside [`REMOVE_WAIT`], for the worktrees to
+/// be read again before it judges a command. Past it nothing is known.
+pub const READ_WAIT: Duration = Duration::from_secs(90);
+
+/// What the daemon does next with a command.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RemoveTurn {
+    /// Waits for this removal's end, which answers it.
+    Removal(u64),
+    /// Waits for this read, then has the command judged again: what the
+    /// worktrees said last does not settle it. A worktree made, removed or
+    /// moved since is not in that list, and an answer from it would name a
+    /// folder that is still there as removed, or one that is there as
+    /// unknown.
+    Read(WorktreesRead),
+}
+
+/// A read of a machine's worktrees that was asked for: everything asked up
+/// to it is in the answer that lands it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorktreesRead {
+    /// A connected device, or none for the core's own machine.
+    pub(crate) device: Option<String>,
+    /// The machine-wide count the answer has to reach: this machine's read
+    /// generation, a device's landed reads.
+    pub(crate) at: u64,
+    /// This machine's repository whose own count it has to reach too.
+    pub(crate) project: Option<(String, u64)>,
+}
+
+/// How a removal's record answers now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemovalEnd {
+    pub answer: Result<Value, String>,
+    /// The host found the worktree on another commit or branch than the last
+    /// read said, and nothing was closed: the command is judged again on a
+    /// new read, once.
+    pub misread: bool,
+}
+
 /// One command, as the CLI sends it to the daemon.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -144,6 +184,19 @@ pub fn answer(removal: &WorktreeRemovalSnapshot) -> Option<Result<Value, String>
         ("finished" | "failed", _) => Some(refused("worktree_remove_result_unknown", None)),
         _ => None,
     }
+}
+
+/// Whether the removal stopped because the worktree was not what the last
+/// read of it said, with nothing closed ([`RemovalEnd::misread`]).
+pub(crate) fn misread(removal: &WorktreeRemovalSnapshot) -> bool {
+    removal.phase == "failed"
+        && matches!(
+            removal.notice,
+            Some(WorktreeRemovalNotice::Stopped {
+                stop: hide_node_link::worktrees::RemovalStop::IdentityChanged,
+                panes_closed: false,
+            })
+        )
 }
 
 /// The next action a refusal of `hide checkout remove` names.

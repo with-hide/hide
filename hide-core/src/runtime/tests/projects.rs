@@ -4418,6 +4418,63 @@ fn a_removal_refused_for_what_the_row_last_saw_has_the_worktrees_read_again() {
     );
 }
 
+/// The record of a removal that ended answers a retry only on a list read
+/// after the retry was asked: an answer that was already on its way does not
+/// say whether a worktree was made again at the path.
+#[test]
+fn an_ended_removal_answers_a_retry_only_on_a_list_read_after_it() {
+    use crate::worktree_command::{RemoveTurn, WorktreeRemove};
+
+    let mut runtime = runtime();
+    let path = "/repo.worktrees/left".to_owned();
+    let ended = crate::model::WorktreeRemovalSnapshot {
+        id: 7,
+        device_id: None,
+        repository_root: "/repo".to_owned(),
+        checkout_path: path.clone(),
+        expected_head_sha: None,
+        expected_branch: None,
+        protected_base_branch: None,
+        branch: None,
+        delete_branch: false,
+        force_delete_branch: false,
+        discard_changes: false,
+        expected_ignored_repositories: Vec::new(),
+        phase: "finished".to_owned(),
+        notice: Some(crate::model::WorktreeRemovalNotice::Removed {
+            branch: hide_node_link::worktrees::RemovalBranch::Kept,
+        }),
+    };
+    runtime.snapshot.worktree_removal = Some(ended);
+    runtime.open_test_desk();
+    let command = |runtime: &mut Runtime, fresh| {
+        runtime
+            .worktree_remove_command(
+                crate::node::TEST_NODE,
+                &crate::runtime::desk::test_desk_caller(),
+                &crate::desk::desk_context(crate::node::TEST_NODE),
+                &WorktreeRemove {
+                    path: path.clone(),
+                    delete_branch: false,
+                    force: false,
+                },
+                fresh,
+            )
+            .unwrap()
+    };
+    let on_its_way = runtime.worktrees_request();
+    let RemoveTurn::Read(read) = command(&mut runtime, false) else {
+        panic!("answered from a list read before it");
+    };
+    assert!(!runtime.worktrees_answered(on_its_way));
+    assert!(!runtime.worktrees_read_landed(&read));
+
+    let asked = runtime.worktrees_request();
+    assert!(runtime.worktrees_answered(asked), "whoever waits is told");
+    assert!(runtime.worktrees_read_landed(&read));
+    assert_eq!(command(&mut runtime, true), RemoveTurn::Removal(7));
+}
+
 /// The check before a removal looks into the ignored folders itself, so it
 /// can find a repository the catalog's row does not name. The refusal has
 /// every worktree measured again, so the next confirmation names it.
