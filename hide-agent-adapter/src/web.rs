@@ -14,6 +14,9 @@ pub struct WebAdapter {
     pub logo_id: &'static str,
     pub can_start: bool,
     pub can_resume: bool,
+    /// Whether Hide can carry the agent's conversation to another account of
+    /// it (`[session] carries`).
+    pub can_carry: bool,
     /// Reasoning efforts the start command takes; empty means the CLI default only.
     pub efforts: &'static [&'static str],
     /// Whether the start command takes a model.
@@ -89,6 +92,9 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         logo_id: row.logo_id,
         can_start: row.start.is_some(),
         can_resume: row.start.is_some(),
+        can_carry: row
+            .session
+            .is_some_and(|session| session.carries().is_some()),
         efforts: row.efforts(),
         can_pick_model: row.start.is_some_and(|start| !start.model.is_empty()),
         program: row.executables[0],

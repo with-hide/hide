@@ -104,3 +104,15 @@ it("stands on the head while the View menu draws no second row", async () => {
   await pick("second");
   expect(events).toEqual(moved("second"));
 });
+
+it("says only where the conversation goes while it moves", async () => {
+  const { container, button } = await mount({ moving: { to: "second" } });
+  expect(container.querySelector("[data-pane-own-progress]")!.textContent).toBe("Moving to second");
+  expect(button()).toBeNull();
+});
+
+it("says that every account is at its limit once each refused the agent", async () => {
+  const { said, button } = await mount({ spent: true });
+  expect(said()).toBe("Every account is at its limit");
+  expect(button()).not.toBeNull();
+});

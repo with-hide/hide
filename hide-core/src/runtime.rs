@@ -207,6 +207,8 @@ pub(crate) use store_cli::StoreAskWhat;
 
 use agent_areas::AgentLayoutPayload;
 use agent_groups::AgentGroupPayload;
+use agent_sleep::auto_switch::AutoSwitchSetPayload;
+pub(crate) use agent_sleep::auto_switch::BeforeMove;
 use agent_sleep::switch::AgentContinuePayload;
 use agent_sleep::{AgentSleepSetPayload, AgentWakePayload, SleepingSessionPayload};
 use control_lane::ControlLane;
@@ -2145,6 +2147,9 @@ pub struct Runtime {
     /// The panes whose agent moves to another profile of its own, and how
     /// each move ended until its caller is told (`hide agent switch`).
     agent_switches: HashMap<String, agent_sleep::switch::AgentSwitch>,
+    /// The accounts that refused each pane's agent, one a pane, dropped with
+    /// it.
+    auto_switch_tried: HashMap<String, agent_sleep::auto_switch::Tried>,
     /// Each machine's last memory pressure answer, by device id (the core's
     /// own under its node id), which each machine's coordinator reads off
     /// the lock and the minute decision acts on: one entry per machine.
@@ -3009,6 +3014,7 @@ impl Runtime {
             node_sleep_shown_tabs: HashMap::new(),
             agent_sleep_backoff: HashMap::new(),
             agent_switches: HashMap::new(),
+            auto_switch_tried: HashMap::new(),
             memory_pressure: HashMap::new(),
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),

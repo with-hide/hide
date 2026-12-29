@@ -61,6 +61,7 @@
     "logo_id": "claude-code",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
     "efforts": [
       "low",
       "medium",
@@ -172,6 +173,7 @@
     "logo_id": "codex",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
     "efforts": [
       "minimal",
       "low",
@@ -302,6 +304,7 @@
     "logo_id": "grok",
     "can_start": true,
     "can_resume": true,
+    "can_carry": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "grok",
@@ -415,6 +418,7 @@
     "logo_id": "pi",
     "can_start": true,
     "can_resume": true,
+    "can_carry": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "pi",
@@ -519,6 +523,7 @@
     "logo_id": "omp",
     "can_start": true,
     "can_resume": true,
+    "can_carry": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "omp",
@@ -626,6 +631,7 @@
     "logo_id": "antigravity",
     "can_start": true,
     "can_resume": true,
+    "can_carry": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "agy",
@@ -745,6 +751,7 @@
     "logo_id": "hermes",
     "can_start": true,
     "can_resume": true,
+    "can_carry": false,
     "efforts": [
       "none",
       "minimal",
@@ -868,6 +875,7 @@
     "logo_id": "opencode",
     "can_start": true,
     "can_resume": true,
+    "can_carry": false,
     "efforts": [
       "none",
       "minimal",

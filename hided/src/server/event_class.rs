@@ -188,6 +188,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("attachment_cancel", Screen),
     ("attachment_commit", Screen),
     ("attachment_stage", Screen),
+    ("auto_switch_set", Screen),
     ("automation_add", Screen),
     ("automation_call", Screen),
     ("automation_edit", Screen),

@@ -1719,6 +1719,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_continue", payload: { pane_id: paneId, profile } });
     },
 
+    /** `자동 계정 전환` of `agent`, by its adapter's id: at its usage limit it goes on in the next account by itself, on every machine. */
+    setAutoSwitch(agent: string, enabled: boolean) {
+      dispatch({ schema_version: 2, kind: "auto_switch_set", payload: { op: "enable", agent, enabled } });
+    },
+
+    /** Keeps one profile of `agent` out of `자동 계정 전환`, or lets it in again. */
+    skipAutoSwitch(agent: string, profile: string, skipped: boolean) {
+      dispatch({ schema_version: 2, kind: "auto_switch_set", payload: { op: "skip", agent, profile, skipped } });
+    },
+
     /**
      * Done on a person's turn (PRD ask-human B18): the core sends the agent
      * that declared `declaration` one letter and takes the declaration down;

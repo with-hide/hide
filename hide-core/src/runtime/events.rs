@@ -1979,6 +1979,7 @@ pub(super) enum Event {
     PaneViewing(super::pane_viewing::PaneViewingPayload),
     AgentWake(AgentWakePayload),
     AgentContinue(AgentContinuePayload),
+    AutoSwitchSet(AutoSwitchSetPayload),
     WakeSleepingSession(SleepingSessionPayload),
     CheckSleepingSession(SleepingSessionPayload),
     PaneReopen(PaneTargetPayload),
@@ -2329,6 +2330,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "pane_viewing" => decode!(super::pane_viewing::PaneViewingPayload, PaneViewing),
         "agent_wake" => decode!(AgentWakePayload, AgentWake),
         "agent_continue" => decode!(AgentContinuePayload, AgentContinue),
+        "auto_switch_set" => decode!(AutoSwitchSetPayload, AutoSwitchSet),
         "wake_sleeping_session" => decode!(SleepingSessionPayload, WakeSleepingSession),
         "check_sleeping_session" => decode!(SleepingSessionPayload, CheckSleepingSession),
         "pane_reopen" => decode!(PaneTargetPayload, PaneReopen),
@@ -2905,6 +2907,7 @@ impl Runtime {
             Event::PaneViewing(payload) => self.view_pane(payload, crate::observed::now_unix_ms()),
             Event::AgentWake(payload) => self.request_agent_wake(payload),
             Event::AgentContinue(payload) => self.request_agent_continue(payload),
+            Event::AutoSwitchSet(payload) => self.set_auto_switch(payload),
             Event::WakeSleepingSession(payload) => self.request_dormant_wake(&payload.sleep_id),
             Event::CheckSleepingSession(payload) => self.request_dormant_status(&payload.sleep_id),
             Event::PaneReopen(payload) => self.request_pane_reopen(&payload.pane_id),
@@ -5332,6 +5335,8 @@ impl Runtime {
                     // `agent_sleep_set` owns the setting and the core owns
                     // the sleep records; a shared save carries both through.
                     agent_sleep_after_hours: current.agent_sleep_after_hours,
+                    // `auto_switch_set` owns it.
+                    auto_switch: current.auto_switch,
                     // Settings › Issues owns these through their own events.
                     project_issue_sources: current.project_issue_sources,
                     issue_settings: current.issue_settings,
