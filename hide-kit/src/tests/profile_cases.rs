@@ -238,6 +238,77 @@ fn a_missing_profile_folder_is_made_private_and_gets_the_hook() {
     );
 }
 
+/// Pi and Gajae-Code each load the `hide.ts` of their account's folder, so one
+/// folder is one agent's: its own default's first, then the agents' order. The
+/// other is told whose it is and gets nothing there, whichever came first.
+#[test]
+fn a_folder_two_agents_would_load_one_script_from_stays_the_first_ones() {
+    use hide_agent_adapter::{AccountPath, AgentId};
+    let of = |kind: &str, id: &str, folder: &Path| Profile {
+        id: ProfileId(id.to_owned()),
+        name: id.to_owned(),
+        account: Some(AccountRef::Folder(folder.display().to_string())),
+        version: 1,
+        ..Profile::builtin_default(kind)
+    };
+    for gjc_first in [true, false] {
+        let mut fixture = Fixture::new();
+        let mut record = record::load(fixture.home(), &fixture.target.install).unwrap();
+        for (id, program) in [("pi", "pi"), ("gjc", "gjc")] {
+            installed(&fixture.home().join(".local/bin"), program);
+            record.set_agent_choice(id, true);
+        }
+        record::save(fixture.home(), &record).unwrap();
+        let state = |agent: AgentId| {
+            let place = agent.adapter().place_in(fixture.home(), AccountPath::State);
+            std::fs::create_dir_all(&place).unwrap();
+            place
+        };
+        let (pis, gjcs) = (state(AgentId::Pi), state(AgentId::Gjc));
+        let both = fixture.root.join("both");
+        prepare_account(fixture.home(), &of("pi", "p", &both)).unwrap();
+        let gjc = [of("gjc", "gjc-on-pis", &pis), of("gjc", "gjc-both", &both)];
+        let pi = [of("pi", "pi-on-gjcs", &gjcs), of("pi", "pi-both", &both)];
+        let mut order: Vec<&Profile> = gjc.iter().chain(&pi).collect();
+        if !gjc_first {
+            order.rotate_left(2);
+        }
+        // The first two alone, then all: what is there already decides nothing.
+        with_profiles(&mut fixture, &order[..2], &[]);
+        crate::apply(&fixture.target, &Scope::default());
+        with_profiles(&mut fixture, &order, &[]);
+        crate::apply(&fixture.target, &Scope::default());
+        let applied = crate::apply_profiles(&fixture.target, &BTreeSet::new()).unwrap();
+
+        assert_eq!(
+            hook_state(&applied.profiles, "pi-both"),
+            ComponentState::Installed
+        );
+        for (refused, owner) in [
+            ("gjc-on-pis", "Pi's folder"),
+            ("gjc-both", "Pi's folder"),
+            ("pi-on-gjcs", "Gajae-Code's folder"),
+        ] {
+            let told = format!(
+                "{:?}",
+                applied.profiles.iter().find(|row| row.id.0 == refused)
+            );
+            assert!(
+                told.contains(owner),
+                "gjc first {gjc_first}: {refused}: {told}"
+            );
+        }
+        for (folder, agent) in [(&pis, "\"pi\""), (&gjcs, "\"gjc\""), (&both, "\"pi\"")] {
+            let script = std::fs::read_to_string(folder.join("extensions/hide.ts")).unwrap();
+            assert!(
+                script.contains(&format!("const AGENT = {agent};")),
+                "gjc first {gjc_first}: {}",
+                folder.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn a_folder_another_account_can_change_is_refused_and_left_alone() {
     let mut fixture = Fixture::new();

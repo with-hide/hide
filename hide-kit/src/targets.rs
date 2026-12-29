@@ -632,6 +632,63 @@ fn default_files(home: &Path, install: &str) -> BTreeSet<PathBuf> {
     skills.chain(pieces).map(|path| real(&path)).collect()
 }
 
+/// Whose each script file is that several agents would write under one name:
+/// Pi, omp and Gajae-Code each keep theirs as `hide.ts` and load whatever is
+/// there, so in one folder each would run the other's. The agent whose own
+/// default account the folder is comes first, then the profiles, in the order
+/// of the agents. What is on the disk says nothing here, so which was put in
+/// first does not either.
+fn script_owners(home: &Path, profiles: &KitProfiles) -> BTreeMap<PathBuf, &'static AgentAdapter> {
+    let mut owners = BTreeMap::new();
+    for adapter in ADAPTERS {
+        if let Some(at) = script_at(adapter, AccountAt::Home(home)) {
+            owners.entry(at).or_insert(adapter);
+        }
+    }
+    for adapter in ADAPTERS {
+        for profile in profiles.live.iter().filter(|one| one.kind == adapter.id) {
+            let Some(spelled) = &profile.account else {
+                continue;
+            };
+            if let Ok(Located::Own(own)) = locate(home, &profile.kind, spelled)
+                && let Some(at) = script_at(own.adapter, own.at(home))
+            {
+                owners.entry(at).or_insert(own.adapter);
+            }
+        }
+    }
+    owners
+}
+
+/// The real place of the script `adapter` has in the account `at`.
+fn script_at(adapter: &'static AgentAdapter, at: AccountAt<'_>) -> Option<PathBuf> {
+    match hook_at(adapter, at)? {
+        (HookKind::Plugin(_), _, location) => Some(real(&location)),
+        _ => None,
+    }
+}
+
+/// `located` unless its script would stand in another agent's place.
+fn owned_alone(
+    home: &Path,
+    located: Located,
+    owners: &BTreeMap<PathBuf, &'static AgentAdapter>,
+) -> Result<Located, Reason> {
+    if let Located::Own(own) = &located
+        && let Some(at) = script_at(own.adapter, own.at(home))
+        && let Some(owner) = owners.get(&at)
+        && owner.id != own.adapter.id
+    {
+        return Err(Reason::not_changed(format!(
+            "{} is {}'s folder too, and each would run the other's script there: give {} a folder of its own",
+            own.spelled.display(),
+            owner.label,
+            own.adapter.label,
+        )));
+    }
+    Ok(located)
+}
+
 /// One piece of a profile account: where it is, as a report names it, and
 /// every path it writes or takes out ([`written`]).
 struct Spot {
@@ -1202,11 +1259,13 @@ fn pass(
     let mut placed: Vec<(&Profile, Result<Option<String>, Reason>)> = Vec::new();
     let mut wanted: BTreeMap<String, (Own, BTreeSet<ProfileId>, Option<&str>)> = BTreeMap::new();
     let mut waiting: Vec<ProfileReport> = Vec::new();
+    let scripts = script_owners(home, profiles);
     for profile in &profiles.live {
         let copy = profile.id.copy().and(profile.program.as_deref());
         let located = match &profile.account {
             None => Ok(Located::Default),
-            Some(spelled) => locate(home, &profile.kind, spelled),
+            Some(spelled) => locate(home, &profile.kind, spelled)
+                .and_then(|located| owned_alone(home, located, &scripts)),
         };
         match located {
             Ok(Located::Default) => placed.push((profile, Ok(None))),
