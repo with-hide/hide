@@ -1260,10 +1260,10 @@ mod tests {
         );
     }
 
-    /// A machine whose profile is gone answers every ask that way.
-    struct ProfileGone;
+    /// A machine that answers every ask for how a profile starts this way.
+    struct Answers(hide_node_link::profiles::ProfileLaunch);
 
-    impl crate::node_access::NodeLink for ProfileGone {
+    impl crate::node_access::NodeLink for Answers {
         fn call(
             &self,
             call: hide_node_link::protocol::Call,
@@ -1273,11 +1273,7 @@ mod tests {
                 call,
                 hide_node_link::protocol::Call::ProfileLaunch { .. }
             ));
-            Ok(
-                serde_json::to_value(hide_node_link::profiles::ProfileLaunch::Gone)
-                    .unwrap()
-                    .into(),
-            )
+            Ok(serde_json::to_value(&self.0).unwrap().into())
         }
     }
 
@@ -1304,6 +1300,17 @@ mod tests {
             }
             other => panic!("unexpected {other}"),
         });
+        // The built-in default's start, as the machine gives it.
+        let machine = Answers(hide_node_link::profiles::ProfileLaunch::Ready(
+            hide_node_link::profiles::ProfileStart {
+                name: "default".into(),
+                account: hide_agent_adapter::AccountKey::Default,
+                version: 1,
+                env: Vec::new(),
+                program: None,
+                exec: "/kit/hide".into(),
+            },
+        ));
         let mut runtime = crate::runtime::tests::runtime();
         runtime.set_kit_state(
             crate::node::TEST_NODE,
@@ -1315,7 +1322,7 @@ mod tests {
         let mut notices = Vec::new();
         let started = start_or_degrade_agent(
             fake.engine().as_ref(),
-            None,
+            Some(&machine),
             &Ok,
             &|agent| runtime.start_choice(crate::node::TEST_NODE, agent),
             "key",
@@ -1351,7 +1358,7 @@ mod tests {
         let mut notices = Vec::new();
         let started = start_or_degrade_agent(
             fake.engine().as_ref(),
-            Some(&ProfileGone),
+            Some(&Answers(hide_node_link::profiles::ProfileLaunch::Gone)),
             &Ok,
             &|_| Ok(()),
             "key",
