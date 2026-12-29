@@ -38988,6 +38988,12 @@
             "$ref": "#/$defs/SuggestionEvidence"
           }
         },
+        "sessions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The sessions the problem was seen in, each once: all of them, where\n`evidence` holds the newest records alone."
+        },
         "attempt": {
           "anyOf": [
             {
@@ -39060,6 +39066,7 @@
         "returned_after_skip",
         "escalated",
         "evidence",
+        "sessions",
         "attempt",
         "watch",
         "local",

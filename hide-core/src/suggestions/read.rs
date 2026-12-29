@@ -416,6 +416,9 @@ pub fn project(input: &ReadInput<'_>) -> ProjectSuggestionsSnapshot {
                         previous_pr_reference: reference_at(&pr.url),
                     }),
                 evidence: evidence(line, input),
+                sessions: super::scoring::evidence(line, input.index, |_| true)
+                    .sessions
+                    .len(),
                 attempt: attempt(life),
                 watch: life
                     .watch

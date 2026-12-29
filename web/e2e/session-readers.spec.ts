@@ -11,7 +11,7 @@ import {
   GROK_ID, GROK_PLAN, GROK_TITLE, OMP_ID, OMP_TITLE, OMP_UPDATED_TITLE, PI_ID,
   PI_TITLE, type NativeFileReader, appendOmpQuestion, nativeSessionId, prepareEngineWriter, setGrokPlanApproval, updateOmpTitle,
 } from "./session-reader-fixture";
-import { enterWorkspace, openSleepingProject, screenshot } from "./wire";
+import { enterWorkspace, openHideAiDetails, openSleepingProject, screenshot } from "./wire";
 import { afterCleanup } from "./worker-owned";
 import { onRest } from "./rest-frames";
 import type { AgentRow } from "../src/snapshot";
@@ -73,6 +73,7 @@ async function showNativeRow(page: Page, pane: string): Promise<Locator> {
 async function disableAgentSummaries(page: Page): Promise<void> {
   await page.locator("[data-open-settings]").click();
   await page.locator('[data-settings-tab="hideAi"]').click();
+  await openHideAiDetails(page);
   const summaries = page.locator("[data-ai-agent-summary]");
   await expect(summaries).toHaveAttribute("data-ai-agent-summary", "true");
   await summaries.click();
