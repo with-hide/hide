@@ -28,15 +28,17 @@ from collections import OrderedDict, deque
 HELPER = __HIDE_HELPER__
 ROUTE = __HIDE_ROUTE__
 # What a pane's own shell gives a `hide` command, which a conversation's commands would find the first pane's of.
-PANE_NAMES = ["HIDE_PANE_ID", "HIDE_SESSION", "HIDE_INSTALL", "HIDE_CAP_REF", "HIDE_STATE_DIR"]
+PANE_NAMES = __HIDE_PANE_NAMES__
 VERSION = __HIDE_VERSION__
 
-# The limits of the other agents' hooks: a prompt, a tool call, a tool's result, the guidance and a report.
-PROMPT_BUDGET = 1.85
-TOOL_BUDGET = 2.5
-LETTERS_BUDGET = 1.5
-START_BUDGET = 8.0
-REPORT_BUDGET = 2.0
+# The limits every script of Hide's keeps, in milliseconds (`hide_agent_hooks::plugin::BUDGETS`): a prompt, a tool call,
+# a tool's result, the guidance and a report.
+BUDGETS = __HIDE_BUDGETS__
+PROMPT_BUDGET = BUDGETS["prompt"] / 1000
+TOOL_BUDGET = BUDGETS["tool"] / 1000
+LETTERS_BUDGET = BUDGETS["letters"] / 1000
+START_BUDGET = BUDGETS["start"] / 1000
+REPORT_BUDGET = BUDGETS["report"] / 1000
 # How long a report no helper answered waits before it is told again, each time; past the last it is given up.
 REPORT_WAITS = (0.5, 2.0, 5.0, 10.0)
 # How often a client looks whether it shows another conversation: well inside the waits below.

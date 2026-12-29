@@ -1,4 +1,4 @@
-# OpenCode 2, whose conversations Hide reads and nothing more yet: its row
+# OpenCode 2, which Hide does not start yet: its row
 # stands outside `ADAPTERS` (`src/declarations.rs`), so no pane is known by this
 # file, and one of an operator's own named `opencode` is read as before.
 schema = 1
@@ -8,7 +8,7 @@ name = "OpenCode"
 executables = ["opencode", "opencode2"]
 packages = ["@opencode/cli"]
 home = "~/.config/opencode"
-hooks = "none"
+hooks = "opencode"
 
 # How Hide reads its conversations and what they prove
 # (docs/adr/0018-agent-definition-files.md), measured on OpenCode 2.1.0 and
@@ -22,6 +22,11 @@ proof_reference = "id"
 reports_path = false
 # A subagent and a command left running end in a message OpenCode writes itself.
 background_ends = true
+
+# One server runs every conversation of the account, whichever terminal shows
+# it, so its hooks and commands descend from no pane but the one that started it
+# (measured on 2.6.7, 2026-12-28). Both are the one program.
+[shared]
 
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts), the same under the home on every system (2.6.7): OpenCode moves
@@ -45,6 +50,7 @@ login = false
 state = "{XDG_CONFIG_HOME}/opencode"
 usage = false
 mcp = false
+process = "{XDG_STATE_HOME}/opencode/service.json"
 
 [account.forbid]
 vars = ["OPENCODE_CONFIG_DIR", "OPENCODE_DB"]

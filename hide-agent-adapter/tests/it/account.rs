@@ -73,13 +73,13 @@ struct Agent {
     /// Its own folder below the home on Windows, looked up there; `state` of
     /// `default` is the one on macOS and Linux.
     windows: &'static str,
-    default: [At; 10],
-    profile: [At; 10],
+    default: [At; 11],
+    profile: [At; 11],
 }
 
 // The order of AccountPath::ALL: hooks, hook_trust, plugins, skills,
-// folder_trust, sessions, login, state, usage, mcp. The MCP files are
-// each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
+// folder_trust, sessions, login, state, usage, mcp, and process, the file that
+// names the one an agent's conversations share. The MCP files are each agent's own documentation's (PRD skill-mcp-manager D-27, D-28).
 const AGENTS: [Agent; 7] = [
     Agent {
         kind: "claude-code",
@@ -98,6 +98,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".claude"),
             At::Home(".claude/.credentials.json"),
             At::Home(".claude.json"),
+            At::None,
         ],
         profile: [
             At::Account("settings.json"),
@@ -110,6 +111,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::Account(".credentials.json"),
             At::Account(".claude.json"),
+            At::None,
         ],
     },
     Agent {
@@ -129,6 +131,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".codex"),
             At::Home(".codex/archived_sessions"),
             At::Home(".codex/config.toml"),
+            At::None,
         ],
         profile: [
             At::Account("hooks.json"),
@@ -141,6 +144,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::Account("archived_sessions"),
             At::Account("config.toml"),
+            At::None,
         ],
     },
     Agent {
@@ -160,6 +164,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".pi/agent"),
             At::None,
             At::Home(".pi/agent/mcp.json"),
+            At::None,
         ],
         profile: [
             At::None,
@@ -172,6 +177,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::None,
             At::Account("mcp.json"),
+            At::None,
         ],
     },
     Agent {
@@ -191,6 +197,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".omp/agent"),
             At::None,
             At::Home(".omp/agent/mcp.json"),
+            At::None,
         ],
         profile: [
             At::None,
@@ -203,6 +210,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".omp/profiles/work/agent"),
             At::None,
             At::Home(".omp/profiles/work/agent/mcp.json"),
+            At::None,
         ],
     },
     Agent {
@@ -222,6 +230,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".grok"),
             At::None,
             At::Home(".grok/config.toml"),
+            At::None,
         ],
         profile: [
             At::Account("hooks/hide.json"),
@@ -234,6 +243,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::None,
             At::Account("config.toml"),
+            At::None,
         ],
     },
     Agent {
@@ -253,9 +263,10 @@ const AGENTS: [Agent; 7] = [
             At::Home(".gemini/config"),
             At::None,
             At::Home(".gemini/config/mcp_config.json"),
+            At::None,
         ],
         // agy has no profile of its own account (D-14).
-        profile: [At::None; 10],
+        profile: [At::None; 11],
     },
     // Its folder is in the local application data on Windows
     // (`_platform_default_hermes_home`, 1.1.1).
@@ -276,6 +287,7 @@ const AGENTS: [Agent; 7] = [
             At::Home(".hermes"),
             At::None,
             At::None,
+            At::Home(".hermes/gateway.lock"),
         ],
         profile: [
             At::None,
@@ -288,6 +300,7 @@ const AGENTS: [Agent; 7] = [
             At::Account(""),
             At::None,
             At::None,
+            At::Account("gateway.lock"),
         ],
     },
 ];
@@ -874,6 +887,7 @@ const OPENCODE: Agent = Agent {
         At::Home(".config/opencode"),
         At::None,
         At::None,
+        At::Home(".local/state/opencode/service.json"),
     ],
     profile: [
         At::None,
@@ -886,6 +900,7 @@ const OPENCODE: Agent = Agent {
         At::Account("config/opencode"),
         At::None,
         At::None,
+        At::Account("state/opencode/service.json"),
     ],
 };
 

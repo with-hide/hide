@@ -200,8 +200,9 @@ fn every_installed_plugin_runs_its_host_contract() {
         let HookInstall::Plugin(dialect) = row.hook else {
             continue;
         };
-        // Hermes's is Python, run by `hermes_plugin.rs`.
-        if dialect == PluginDialect::Hermes {
+        // Hermes's is Python and OpenCode's has two halves: `hermes_plugin.rs`
+        // and `opencode_plugin.rs` run them.
+        if matches!(dialect, PluginDialect::Hermes | PluginDialect::OpenCode) {
             continue;
         }
         let file = hide_agent_hooks::plugin::of(dialect).entry();
