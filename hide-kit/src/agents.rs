@@ -49,10 +49,19 @@ pub enum SkillDir {
     /// `skills` in Hermes's own folder, the one it reads unless its settings
     /// name another (Hermes 1.1.1).
     Hermes,
+    /// `skills` in Gajae-Code's own agent folder: it reads neither shared one
+    /// (gjc 0.24.1).
+    Gjc,
 }
 
 impl SkillDir {
-    pub const ALL: [SkillDir; 4] = [Self::Shared, Self::Claude, Self::Antigravity, Self::Hermes];
+    pub const ALL: [SkillDir; 5] = [
+        Self::Shared,
+        Self::Claude,
+        Self::Antigravity,
+        Self::Hermes,
+        Self::Gjc,
+    ];
 
     /// The stable name the record carries.
     pub fn code(self) -> &'static str {
@@ -61,6 +70,7 @@ impl SkillDir {
             Self::Claude => "claude",
             Self::Antigravity => "antigravity",
             Self::Hermes => "hermes",
+            Self::Gjc => "gjc",
         }
     }
 
@@ -89,6 +99,7 @@ impl SkillDir {
             Self::Claude => Some(hide_agent_adapter::AgentId::ClaudeCode),
             Self::Antigravity => Some(hide_agent_adapter::AgentId::Antigravity),
             Self::Hermes => Some(hide_agent_adapter::AgentId::Hermes),
+            Self::Gjc => Some(hide_agent_adapter::AgentId::Gjc),
         }
     }
 
@@ -113,7 +124,8 @@ pub enum HookSupport {
     /// guidance (`hide_agent_hooks::guidance`).
     Guidance(GuidanceAgent),
     /// A script file of Hide's own in the agent's plugin or extension folder
-    /// (`hide_agent_hooks::plugin`): Pi's and omp's extension and Hermes's
+    /// (`hide_agent_hooks::plugin`): Pi's, omp's and
+    /// Gajae-Code's extension and Hermes's
     /// plugin, each judged like the skill stub.
     Plugin(hide_agent_adapter::PluginDialect),
     /// No hook: the agent gets the skill only. `docs/agent-hooks.md` carries
@@ -168,6 +180,7 @@ const fn project(declaration: &'static hide_agent_adapter::AgentAdapter) -> Agen
             SkillLocation::Claude => SkillDir::Claude,
             SkillLocation::Antigravity => SkillDir::Antigravity,
             SkillLocation::Hermes => SkillDir::Hermes,
+            SkillLocation::Gjc => SkillDir::Gjc,
         },
         hook: match declaration.hook {
             HookInstall::Runtime(HookDialect::ClaudeCode) => {
@@ -426,6 +439,7 @@ impl AgentAdapter {
                 SkillLocation::Claude => SkillDir::Claude,
                 SkillLocation::Antigravity => SkillDir::Antigravity,
                 SkillLocation::Hermes => SkillDir::Hermes,
+                SkillLocation::Gjc => SkillDir::Gjc,
             }
         })
     }

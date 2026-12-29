@@ -64,42 +64,42 @@ it.each([null, undefined])("has no product name for %s", (kind) => {
 
 // A copy (`based_on`) is its base's runtime under its own name, and is started and resumed as itself only once its file gives it a folder of its own (ADR 0018).
 describe("a copy of a built-in agent", () => {
-  const copy = { id: "gjc", name: "GJC", based_on: "codex", start: "no_folder" as const };
+  const copy = { id: "mycx", name: "MYCX", based_on: "codex", start: "no_folder" as const };
   afterEach(() => setAgentCopies(undefined));
 
   it("is named by its own definition while the core lists the copy", () => {
     setAgentCopies([copy]);
-    expect(agentProductName("gjc")).toBe("GJC");
-    expect(agentProductName("codex")).not.toBe("GJC");
+    expect(agentProductName("mycx")).toBe("MYCX");
+    expect(agentProductName("codex")).not.toBe("MYCX");
     setAgentCopies([]);
-    expect(agentProductName("gjc")).toBe("gjc");
+    expect(agentProductName("mycx")).toBe("mycx");
   });
 
   it("draws its base's mark and offers its base's model switch, under its own name", () => {
     setAgentCopies([copy]);
-    expect(renderToStaticMarkup(<AgentMark kind=" GJC " />)).toContain('data-agent-mark="codex"');
-    expect(agentMarkOf("gjc")?.label).toBe("GJC");
-    expect(agentSwitch("gjc")).not.toBeNull();
-    expect(agentSwitch("gjc")).toEqual(agentSwitch("codex"));
+    expect(renderToStaticMarkup(<AgentMark kind=" MYCX " />)).toContain('data-agent-mark="codex"');
+    expect(agentMarkOf("mycx")?.label).toBe("MYCX");
+    expect(agentSwitch("mycx")).not.toBeNull();
+    expect(agentSwitch("mycx")).toEqual(agentSwitch("codex"));
   });
 
   it("is never resumed or picked as its base", () => {
     setAgentCopies([copy]);
-    expect(resumeProvider("gjc")).toBeNull();
-    expect(candidateAgent("gjc")).toBeNull();
+    expect(resumeProvider("mycx")).toBeNull();
+    expect(candidateAgent("mycx")).toBeNull();
     expect(startKinds()).toEqual(PROVIDER_KINDS);
   });
 
   it("is started and resumed as itself once its file gives it a folder of its own", () => {
     setAgentCopies([{ ...copy, start: "starts" }]);
-    expect(startKinds()).toEqual([...PROVIDER_KINDS, "gjc"]);
-    expect(resumeProvider("GJC")).toBe("gjc");
-    expect(candidateAgent("gjc")).toBe("gjc");
-    expect(rememberedSelection({ kind: "gjc", models: { gjc: "m1" } })).toEqual({ kind: "gjc", model: "m1", effort: null });
+    expect(startKinds()).toEqual([...PROVIDER_KINDS, "mycx"]);
+    expect(resumeProvider("MYCX")).toBe("mycx");
+    expect(candidateAgent("mycx")).toBe("mycx");
+    expect(rememberedSelection({ kind: "mycx", models: { mycx: "m1" } })).toEqual({ kind: "mycx", model: "m1", effort: null });
   });
 
   it("draws its base's mark on the phone from the computer's list", () => {
-    const agent = { mark: "going", tone: "working", agent_kind: "gjc", title: "작업", emphasized: false } as unknown as PhoneAgent;
+    const agent = { mark: "going", tone: "working", agent_kind: "mycx", title: "작업", emphasized: false } as unknown as PhoneAgent;
     applyFrame({ type: "agents", groups: [], devices: [], interface_language: null, color_theme: null, agent_copies: [copy] });
     expect(renderToStaticMarkup(<AgentLead agent={agent} />)).toContain('data-agent-mark="codex"');
     // A computer before the copies sends none, and its copies draw the neutral mark.
@@ -119,7 +119,7 @@ it.each(["future-agent", "cursor", "opencode"])("keeps %s ineligible for resume"
   expect(resumeProvider(kind)).toBeNull();
 });
 
-it.each(["grok", "pi", "omp"])("enables the completed exact resume reader of %s", (kind) => {
+it.each(["grok", "pi", "omp", "gjc"])("enables the completed exact resume reader of %s", (kind) => {
   expect(resumeProvider(` ${kind.toUpperCase()} `)).toBe(kind);
 });
 
@@ -130,6 +130,7 @@ it("derives every supported phone start and the existing default from the genera
     { id: "grok", label: "Grok" },
     { id: "pi", label: "Pi" }, { id: "omp", label: "omp" },
     { id: "agy", label: "Antigravity" }, { id: "hermes", label: "Hermes" },
+    { id: "gjc", label: "Gajae-Code" },
   ]);
   expect(offered.map((row) => row.id)).toEqual(PROVIDER_KINDS);
   expect(offered).toEqual(AGENT_ADAPTERS.filter((row) => row.can_start).map((row) => ({ id: row.agent_cli, label: row.picker_label })));
@@ -137,7 +138,7 @@ it("derives every supported phone start and the existing default from the genera
   expect(agentAdapter("future-agent")).toBeUndefined();
 });
 
-it.each([[" CLAUDE_CODE ", "claude", "Claude Code"], [" CODEX ", "codex", "Codex"], [" GROK ", "grok", "Grok"], [" PI ", "pi", "Pi"], [" OMP ", "omp", "omp"], [" AGY ", "agy", "Antigravity"], [" HERMES ", "hermes", "Hermes"]])("dispatches a canonical resume from the actual %s session button", async (kind, canonical, product) => {
+it.each([[" CLAUDE_CODE ", "claude", "Claude Code"], [" CODEX ", "codex", "Codex"], [" GROK ", "grok", "Grok"], [" PI ", "pi", "Pi"], [" OMP ", "omp", "omp"], [" AGY ", "agy", "Antigravity"], [" HERMES ", "hermes", "Hermes"], [" GJC ", "gjc", "Gajae-Code"]])("dispatches a canonical resume from the actual %s session button", async (kind, canonical, product) => {
   const saved = useShellStore.getState();
   const checkout = { id: "checkout", workspace_id: "project", path: "/project/task", branch: "task", exists: true } as Checkout;
   const project = { id: "project", device_id: "local", path: "/project", label: "Project", checkouts: [checkout] } as Workspace;

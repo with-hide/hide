@@ -107,7 +107,7 @@ describe("the echo each agent declares", () => {
   const echoes = AGENT_ADAPTERS.flatMap((adapter) => (adapter.bell_echo ? [{ id: adapter.id, ...adapter.bell_echo }] : []));
 
   it("is declared by the agents that type the line", () => {
-    expect(echoes.map((echo) => echo.id).sort()).toEqual(["antigravity", "claude-code", "codex", "grok", "hermes", "omp", "pi"]);
+    expect(echoes.map((echo) => echo.id).sort()).toEqual(["antigravity", "claude-code", "codex", "gjc", "grok", "hermes", "omp", "pi"]);
   });
 
   for (const echo of echoes) {

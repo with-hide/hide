@@ -9,7 +9,7 @@ use super::*;
 use hide_agent_adapter::definition::{Catalog, UserFile, builtins};
 use serde_json::Value;
 
-const STARTED: [&str; 7] = [
+const STARTED: [&str; 8] = [
     "claude-code",
     "codex",
     "grok",
@@ -17,6 +17,7 @@ const STARTED: [&str; 7] = [
     "omp",
     "antigravity",
     "hermes",
+    "gjc",
 ];
 /// The fields every catalog row carries.
 const ROW_FIELDS: [&str; 18] = [

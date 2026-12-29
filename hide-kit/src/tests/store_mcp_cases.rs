@@ -11,12 +11,13 @@ use hide_agent_hooks::mcp::{self as files, Keys, McpFile, Reach, Remote, Server}
 
 const KEY: &str = "ghp_s3cr3t-key-value";
 
-/// The six agents' MCP files in a default account, by column.
-const FILES: [(&str, &str); 6] = [
+/// The seven agents' MCP files in a default account, by column.
+const FILES: [(&str, &str); 7] = [
     ("claude-code", ".claude.json"),
     ("codex", ".codex/config.toml"),
     ("pi", ".pi/agent/mcp.json"),
     ("omp", ".omp/agent/mcp.json"),
+    ("gjc", ".gjc/agent/mcp.json"),
     ("grok", ".grok/config.toml"),
     ("antigravity", ".gemini/config/mcp_config.json"),
 ];
@@ -30,6 +31,7 @@ fn mcp_agents() -> Fixture {
         ".codex",
         ".pi/agent",
         ".omp/agent",
+        ".gjc/agent",
         ".grok",
         ".gemini/config",
     ] {
@@ -346,7 +348,7 @@ fn an_agent_that_takes_no_sse_server_reads_unsupported_and_gets_nothing() {
     let report = add(&fixture, asana, &[]);
     let cells = cells(&report, "mcp:asana");
     for (agent, _) in FILES {
-        let takes = matches!(agent, "claude-code" | "omp" | "grok");
+        let takes = matches!(agent, "claude-code" | "omp" | "gjc" | "grok");
         assert_eq!(
             cells[agent],
             if takes {

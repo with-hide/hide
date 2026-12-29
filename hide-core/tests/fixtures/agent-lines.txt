@@ -571,6 +571,97 @@ hermes reports its session's path: false
 hermes is jsonl: false
 hermes needs a native proof: true
 hermes proof reference: id
+gjc start asks default macos: gjc
+gjc start asks default windows: & gjc
+gjc start-with-prompt asks default macos: gjc -- '-x @y'
+gjc start-with-prompt asks default windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '-- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume asks default macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001
+gjc resume asks default windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork asks default macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001
+gjc fork asks default windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+gjc start asks model macos: gjc --model m-1
+gjc start asks model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1' -NoNewWindow -PassThru).WaitForExit()}
+gjc start-with-prompt asks model macos: gjc --model m-1 -- '-x @y'
+gjc start-with-prompt asks model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1 '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume asks model macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+gjc resume asks model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork asks model macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+gjc fork asks model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+gjc start asks effort macos: gjc --thinking high
+gjc start asks effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start-with-prompt asks effort macos: gjc --thinking high -- '-x @y'
+gjc start-with-prompt asks effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--thinking' high '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '--thinking high -- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume asks effort macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001 --thinking high
+gjc resume asks effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork asks effort macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001 --thinking high
+gjc fork asks effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start asks model+effort macos: gjc --model m-1 --thinking high
+gjc start asks model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start-with-prompt asks model+effort macos: gjc --model m-1 --thinking high -- '-x @y'
+gjc start-with-prompt asks model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1 '--thinking' high '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1 --thinking high -- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume asks model+effort macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high
+gjc resume asks model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork asks model+effort macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high
+gjc fork asks model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start full default macos: gjc
+gjc start full default windows: & gjc
+gjc start-with-prompt full default macos: gjc -- '-x @y'
+gjc start-with-prompt full default windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '-- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume full default macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001
+gjc resume full default windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork full default macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001
+gjc fork full default windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+gjc start full model macos: gjc --model m-1
+gjc start full model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1' -NoNewWindow -PassThru).WaitForExit()}
+gjc start-with-prompt full model macos: gjc --model m-1 -- '-x @y'
+gjc start-with-prompt full model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1 '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1 -- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume full model macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+gjc resume full model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork full model macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+gjc fork full model windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+gjc start full effort macos: gjc --thinking high
+gjc start full effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start-with-prompt full effort macos: gjc --thinking high -- '-x @y'
+gjc start-with-prompt full effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--thinking' high '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '--thinking high -- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume full effort macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001 --thinking high
+gjc resume full effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork full effort macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001 --thinking high
+gjc fork full effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start full model+effort macos: gjc --model m-1 --thinking high
+gjc start full model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc start-with-prompt full model+effort macos: gjc --model m-1 --thinking high -- '-x @y'
+gjc start-with-prompt full model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--model' m-1 '--thinking' high '--' '-x @y'}else{(Start-Process -FilePath gjc -ArgumentList '--model m-1 --thinking high -- "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+gjc resume full model+effort macos: gjc --resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high
+gjc resume full model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--resume' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--resume 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc fork full model+effort macos: gjc --fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high
+gjc fork full model+effort windows: if((Get-Command gjc -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& gjc '--fork' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1 '--thinking' high}else{(Start-Process -FilePath gjc -ArgumentList '--fork 3f2b1c00-0000-4000-8000-000000000001 --model m-1 --thinking high' -NoNewWindow -PassThru).WaitForExit()}
+gjc efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"]
+gjc full access options: NotAsked
+gjc ["--", "x"] carries a prompt: true
+gjc ["-i", "x"] carries a prompt: false
+gjc ["--prompt-interactive=x"] carries a prompt: false
+gjc closes its pane when sleeping: true
+gjc quit key: None
+gjc quit again: None
+gjc sleeps without a session: false
+gjc resume reports the session: true
+gjc brief after session: false
+gjc takes one paste, macos and windows: true true
+gjc turn takes brief: false
+gjc prompt hook records: false
+gjc switch: Switch { model: None, effort: Some("/effort {effort}"), efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"], model_resets_effort: false }
+gjc wire name: "gjc"
+gjc engine kind: gjc
+gjc reads turns: true
+gjc waits while working: false
+gjc reads tool failures: true
+gjc wake devices: false
+gjc background ends: true
+gjc knows background: false
+gjc reports its session's path: true
+gjc is jsonl: true
+gjc needs a native proof: true
+gjc proof reference: path
 cursor wire name: "cursor"
 cursor engine kind: cursor
 cursor reads turns: false
@@ -597,5 +688,7 @@ antigravity typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 antigravity typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 hermes typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 hermes typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
+gjc typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+gjc typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 copilot typed prompt, windows=false: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]
 copilot typed prompt, windows=true: [Bytes([27, 91, 73]), Paste([98, 114, 105, 101, 102])]

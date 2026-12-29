@@ -3423,7 +3423,7 @@ export type SessionsProviderFilter = "all" | SessionFormat;
  * Hermes's and OpenCode's, one database of every session.
  */
 export type SessionFormat =
-  "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes" | "opencode";
+  "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes" | "gjc" | "opencode";
 /**
  * The right panel's persisted sections. AgentSessions never opens Memory.
  */

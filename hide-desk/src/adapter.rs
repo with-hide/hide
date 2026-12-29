@@ -710,8 +710,8 @@ fn route(key: AgentId) -> Option<Route> {
         AgentId::Grok => native(&["agent", "--no-leader", "stdio"]),
         // Retired: Hide starts no Cursor.
         AgentId::Cursor => return None,
-        // Its definition file's `[acp]` adds it ([`added_of`]).
-        AgentId::Hermes => return None,
+        // Their definition files' `[acp]` add them ([`added_of`]).
+        AgentId::Hermes | AgentId::Gjc => return None,
         // Read and not started yet, by a bot either.
         AgentId::OpenCode => return None,
     })

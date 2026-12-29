@@ -36,13 +36,14 @@ use crate::agents::{ADAPTERS, SkillDir};
 pub(crate) struct SkillApplier;
 
 /// The columns in the order the table shows them: Claude, the shared
-/// folder, agy, Hermes; a folder no agent Hide offers reads has none.
+/// folder, agy, Hermes, Gajae-Code; a folder no agent Hide offers reads has none.
 fn columns() -> impl Iterator<Item = SkillDir> {
     [
         SkillDir::Claude,
         SkillDir::Shared,
         SkillDir::Antigravity,
         SkillDir::Hermes,
+        SkillDir::Gjc,
     ]
     .into_iter()
     .filter(|dir| ADAPTERS.iter().any(|adapter| adapter.skill_dir == *dir))

@@ -74,7 +74,7 @@
         "type": { "const": "memory_hook" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
         "event": { "enum": ["SessionStart", "UserPromptSubmit"] },
-        "runtime": { "enum": ["claude", "codex", "pi", "omp", "antigravity", "hermes"] },
+        "runtime": { "enum": ["claude", "codex", "pi", "omp", "antigravity", "hermes", "gjc"] },
         "session": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "prompt": { "type": "string", "maxLength": 8192 }
       }

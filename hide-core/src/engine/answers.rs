@@ -340,6 +340,7 @@ mod tests {
         ("devin", &["folder_trust"]),
         ("droid", &[]),
         ("gemini", &[]),
+        ("gjc", &[]),
         ("grok", &[]),
         ("hermes", &[]),
         ("kilo", &[]),

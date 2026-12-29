@@ -54,6 +54,15 @@
       "modification": "as published: apps/desktop/public/nous-girl.png of release 1.1.1 byte for byte, saved as hermes.png",
       "note": "The 256 px picture rather than the same mark's SVG (apps/docs/public/img/favicon.svg): that one is a 116 KB trace.",
       "retrieved": "2026-12-27"
+    },
+    {
+      "id": "gjc",
+      "file": "gjc.png",
+      "source_url": "https://raw.githubusercontent.com/Yeachan-Heo/gajae-code/v0.24.1/assets/character.png",
+      "license": "MIT (repository license, https://github.com/Yeachan-Heo/gajae-code/blob/main/LICENSE); the vendor's own character from its brand assets (docs/brand-assets.md), with no separate brand terms published",
+      "modification": "cropped to the character's head (1130 px square from 330,0), without the wordmark under it, and scaled to 128 px",
+      "note": "The whole picture is 3 MB and its wordmark cannot be read at 18 px; the site's own icon is an emoji.",
+      "retrieved": "2026-12-29"
     }
   ],
   "existing": [

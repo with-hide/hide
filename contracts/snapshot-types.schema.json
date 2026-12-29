@@ -33802,6 +33802,7 @@
         "cursor",
         "antigravity",
         "hermes",
+        "gjc",
         "opencode"
       ],
       "description": "The local agent session formats Hide reads, each a file per session but\nHermes's and OpenCode's, one database of every session."
