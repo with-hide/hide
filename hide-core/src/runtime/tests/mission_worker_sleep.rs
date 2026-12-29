@@ -2799,12 +2799,12 @@ fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
         &[],
     );
     let press = |runtime: &mut Runtime, profile: &str| {
-        let payload = json!({"pane_id": WORKER, "profile": profile});
+        let payload = serde_json::json!({"pane_id": WORKER, "profile": profile});
         assert!(runtime.request_agent_continue(serde_json::from_value(payload).unwrap()));
         show(runtime, at_limit());
     };
     let stop = |runtime: &Runtime| {
-        let row = agent_row(runtime, WORKER);
+        let row = runtime.agent_row(WORKER).unwrap();
         assert_eq!((row.demand.as_str(), row.blocked), ("error", false));
         let stop = row.limit_stop.clone().expect("the row offers it");
         (
