@@ -9,7 +9,6 @@
 //! (`xai-grok-shell/src/session/`, `xai-grok-config/src/paths.rs`) and the
 //! bundled user guide, `17-sessions.md` and `19-plan-mode.md`.
 
-use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow};
@@ -20,6 +19,7 @@ use crate::catalog::{Catalog, Files, SessionCatalogError, Walk, header_folder, r
 use crate::label_owner::prove_file;
 use crate::links::Links;
 use crate::native_file::{Checkouts, inside_root, root_holding};
+use crate::source::SessionFile;
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
 use crate::store::{Records, SessionFiles, Standing, Store};
 use crate::turns::{TurnMark, UserTurnContent};
@@ -161,12 +161,12 @@ fn sibling(path: &Path, name: &str, limit: u64, read_bytes: &mut u64) -> Result<
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(anyhow!("label_session_metadata_read_failed")),
     }
-    let file: File = match crate::source::open(&file_path) {
+    let file: SessionFile = match crate::source::open(&file_path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(anyhow!("label_session_metadata_read_failed")),
     };
-    if hide_platform::fs::identity::link_count(&file).ok() != Some(1) {
+    if hide_platform::fs::identity::link_count(file.disk()).ok() != Some(1) {
         return Err(anyhow!("label_session_linked"));
     }
     let bytes = crate::source::window::read_up_to(&file, limit)
@@ -335,7 +335,12 @@ fn collect(
 
 /// Grok's current title and plan wait live beside its conversation, each
 /// replaced whole by Grok; every byte read is charged to this poll.
-fn standing(path: &Path, _: &File, budget: u64, read_bytes: &mut u64) -> crate::Result<Standing> {
+fn standing(
+    path: &Path,
+    _: &SessionFile,
+    budget: u64,
+    read_bytes: &mut u64,
+) -> crate::Result<Standing> {
     let refused = |error: anyhow::Error| crate::SessionError::Checkpoint(error.to_string());
     let summary = summary(path, read_bytes).map_err(refused)?;
     let hold = plan_hold(path, read_bytes).map_err(refused)?;

@@ -421,7 +421,9 @@ fn a_record_that_is_not_json_is_counted_and_reading_goes_on() {
 }
 
 /// A file replaced at its path (an editor's or a tool's atomic write) is
-/// read again from its start, and the read says so.
+/// read again from its start, and the read says so. A `Codex` rollout is not
+/// told apart by its file: `Codex` itself writes a new one to append again to
+/// a session it compressed, so a reader goes on from where it stood.
 #[test]
 fn a_replaced_file_is_read_again_from_its_start() {
     for agent in FILE_AGENTS {
@@ -431,8 +433,13 @@ fn a_replaced_file_is_read_again_from_its_start() {
         fs::copy(session.path(), &copy).unwrap();
         fs::rename(&copy, session.path()).unwrap();
         let again = session.read_from(first.next.clone());
-        assert_eq!(again.rescanned, ["replaced"], "{agent:?}");
-        assert_eq!(again.events, first.events, "{agent:?} reads it whole again");
+        if agent == Agent::Codex {
+            assert!(again.rescanned.is_empty(), "{agent:?}");
+            assert!(again.events.is_empty(), "{agent:?} goes on");
+        } else {
+            assert_eq!(again.rescanned, ["replaced"], "{agent:?}");
+            assert_eq!(again.events, first.events, "{agent:?} reads it whole again");
+        }
     }
 }
 
