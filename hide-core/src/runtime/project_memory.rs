@@ -467,6 +467,7 @@ impl Runtime {
                 }
             }
             Ok(path) => {
+                self.settle_opened_memory(&path);
                 self.project_memory.path = Some(path);
                 self.refresh_project_memory();
             }
@@ -485,13 +486,19 @@ impl Runtime {
             .catalog_workspaces()
             .find(|workspace| workspace.id == workspace_id)
             .ok_or(MemoryUnavailableSnapshot::Unregistered)?;
-        let node = match self.linked_node(&workspace.device_id) {
-            Ok((node, _)) => Some(node),
-            Err("link_down") => crate::node::NodeId::parse(&workspace.device_id).ok(),
-            Err(_) => None,
-        };
-        let node = node.ok_or(MemoryUnavailableSnapshot::Unregistered)?;
+        let node = self
+            .memory_folder_node(&workspace.device_id)
+            .ok_or(MemoryUnavailableSnapshot::Unregistered)?;
         Ok((node, workspace.path.clone()))
+    }
+
+    /// The machine a catalog Project's folder is on, its link down or not.
+    pub(super) fn memory_folder_node(&self, device_id: &str) -> Option<crate::node::NodeId> {
+        match self.linked_node(device_id) {
+            Ok((node, _)) => Some(node),
+            Err("link_down") => crate::node::NodeId::parse(device_id).ok(),
+            Err(_) => None,
+        }
     }
 
     /// Shows one card of the opened Project in full, or none.

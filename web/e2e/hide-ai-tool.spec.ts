@@ -8,10 +8,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { openProject, withControl } from "./daemon-actions";
 import { startEngine } from "./engine-fixture";
-import { startHided } from "./hided-fixture";
+import { aiSettingsFile, startHided, type Daemon } from "./hided-fixture";
 import { countSent, projectOpener, showProjectMemory, showProjectRow } from "./wire";
 
 test.describe.configure({ timeout: 90_000 });
+
+/** What Hide's own file says the operator answered of Memory. */
+function memoryAnswer(daemon: Daemon): { memory?: boolean; memory_told?: number } {
+  const { memory, memory_told } = JSON.parse(fs.readFileSync(aiSettingsFile(daemon.home), "utf8")) as { memory?: boolean; memory_told?: number };
+  return { memory, memory_told };
+}
 
 test("Hide AI opens the front checkout's Project with its two tabs, and its head switch turns all of it off", async ({ page }) => {
   const engine = await startEngine();
@@ -22,7 +28,7 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     const repo = fs.realpathSync(repoDir);
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
 
-    daemon = await startHided(engine, "hide-ai-tool");
+    daemon = await startHided(engine, "hide-ai-tool", undefined, {}, false, { memory: "untold" });
     await withControl(daemon, (control) => openProject(control, repo, "hide-ai-repo"));
     const last = new Map<string, Record<string, unknown>>();
     const sent = countSent(page, last);
@@ -36,6 +42,17 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     const tool = page.locator('aside[data-lane="memory"] [data-hide-ai-tool]');
     await expect(tool.locator("[data-lane-header]")).toContainText("Hide AI");
     await expect(tool.locator("[data-lane-header]")).toContainText("hide-ai-repo");
+
+    // Until the operator answered, the corner and the tool say what Memory does
+    // and sends, and nothing of it is on. One answer settles both and is kept,
+    // and this Project's Memory turns on with no switch of its own pressed.
+    await expect(page.locator("[data-notice] [data-notice-memory='keep']")).toBeVisible({ timeout: 15_000 });
+    await expect(tool.locator("[data-memory-intro]")).toContainText("your own Claude Code login");
+    expect(memoryAnswer(daemon)).toEqual({ memory: undefined, memory_told: undefined });
+    await tool.locator("[data-memory-intro-answer='keep']").click();
+    await expect(page.locator("[data-notice-memory]")).toHaveCount(0);
+    await expect.poll(() => memoryAnswer(daemon!).memory_told).toBeGreaterThan(0);
+    await expect(tool.locator('[data-memory="on"]')).toBeVisible({ timeout: 20_000 });
 
     // A Project that was never investigated is on and opens on Memory, shows
     // the one-time line once, which it marks seen, and its suggestions say
@@ -51,12 +68,8 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     await expect(tool.locator("[data-hide-ai-tool-tab-count]")).toHaveCount(0);
     await expect(page.locator('[data-lane-tool="memory"] [data-lane-todo-count]')).toHaveCount(0);
 
-    // The Memory tab keeps Memory's own switch: a Project that never turned
-    // Memory on shows its disclosure and the button that turns it on.
     await tool.locator('[data-hide-ai-tool-tab="memory"]').click();
-    await expect(tool.locator('[data-memory="off"]')).toBeVisible({ timeout: 15_000 });
-    await expect(tool.locator('[data-memory-switch="off"]')).toContainText("Turn on Memory");
-    await expect(tool.locator("[data-memory-cards]")).toHaveCount(0);
+    await expect(tool.locator('[data-memory="on"]')).toBeVisible();
 
     // The head switch is one `hide_ai_switch`; off, the tool says so and counts nothing.
     await tool.locator("[data-hide-ai-switch]").click();
@@ -70,6 +83,7 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     await expect.poll(() => last.get("hide_ai_switch")).toEqual({ workspace_id: workspaceId, on: true });
     await expect(tool).toHaveAttribute("data-hide-ai", "on", { timeout: 15_000 });
     await expect(tool.locator('[data-hide-ai-tool-tab="memory"]')).toBeVisible();
+    await expect(tool.locator('[data-memory="on"]')).toBeVisible({ timeout: 15_000 });
   } finally {
     daemon?.stop();
     engine.stop();

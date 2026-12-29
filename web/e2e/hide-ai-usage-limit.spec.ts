@@ -74,7 +74,7 @@ async function start(label: string, percent: number) {
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
   const usage = usageShim(engine);
   usage.setWeek(percent);
-  const daemon = await startHided(engine, label, undefined, { PATH: `${grokStandIn(engine)}${path.delimiter}${usage.path}`, CODEX_HOME: undefined });
+  const daemon = await startHided(engine, label, undefined, { PATH: `${grokStandIn(engine)}${path.delimiter}${usage.path}`, CODEX_HOME: undefined }, false, { memory: "on" });
   const stop = () => {
     daemon.stop();
     engine.stop();
@@ -116,14 +116,12 @@ async function captureSettings(page: Page, name: string) {
   }
 }
 
-/** Closes Settings and turns Auto memory on for the front Project, leaving the Hide AI tool on its Memory tab. */
+/** Closes Settings and opens the front Project's Memory, which is on by itself, leaving the Hide AI tool on that tab. */
 async function openMemory(page: Page) {
   await page.keyboard.press("Escape");
   await showProjectMemory(page);
   const memory = page.locator('[data-lane="memory"]');
   await memory.locator('[data-hide-ai-tool-tab="memory"]').click();
-  await expect(memory.locator('[data-memory-switch="off"]')).toBeEnabled({ timeout: 20_000 });
-  await memory.locator('[data-memory-switch="off"]').click();
   await expect(memory.locator('[data-memory="on"]')).toBeVisible({ timeout: 20_000 });
   return memory;
 }

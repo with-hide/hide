@@ -871,6 +871,10 @@ fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
         (ai.memory, ai.memory_notice)
     };
     assert_eq!(shown(&runtime), (true, true));
+    assert!(
+        runtime.memory_unchosen_folders().is_empty(),
+        "nothing turns on before the operator was told"
+    );
     let answer = |runtime: &mut Runtime, on: bool| {
         super::device_catalog::dispatch(runtime, "ai_settings", serde_json::json!({"memory": on}));
     };
@@ -878,6 +882,10 @@ fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
     answer(&mut runtime, true);
     assert_eq!(shown(&runtime), (true, false));
     assert!(runtime.memory_on());
+    assert!(
+        !runtime.memory_unchosen_folders().is_empty(),
+        "the registered project's Memory is asked about once the operator was told"
+    );
 
     answer(&mut runtime, false);
     assert_eq!(shown(&runtime), (false, false));

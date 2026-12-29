@@ -112,10 +112,11 @@ function keepHolderLogs(stateDir: string, file: string): void {
  * the fixture's private HOME and nowhere else.
  * `seedHideAi: false` leaves Hide AI unchosen, as a Mac that has never been asked is, for a spec
  * about the first-run rule.
+ * `memory` is what the operator here answered of Memory for every project (`seededHideAi`), off when not given.
  * `tied: false` starts the daemon without this worker's owner channel, for a spec whose daemon starts
  * its own successor; the spec then stops that successor itself.
  */
-export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean; tied?: boolean } = {}): Promise<Daemon> {
+export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean; memory?: MemoryAnswer; tied?: boolean } = {}): Promise<Daemon> {
   // The daemon places pane-bootstrap.sock below this directory. Keep the
   // fixture root short enough for macOS's Unix socket path limit.
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hde-")));
@@ -130,7 +131,7 @@ export async function startHided(engine: DaemonEngine, label = "s2", homeOverrid
   const aiFile = aiSettingsFile(home);
   if (options.seedHideAi !== false && !fs.existsSync(aiFile)) {
     fs.mkdirSync(path.dirname(aiFile), { recursive: true });
-    fs.writeFileSync(aiFile, JSON.stringify({ provider: "claude" }));
+    fs.writeFileSync(aiFile, seededHideAi(options.memory));
   }
   if (bundled) linkBundle();
   const daemon = await launch(engine, label, dir, home, "0", extraEnv, options.tied !== false, bundled ? bundledExecutable("hided") : undefined);
@@ -153,6 +154,21 @@ export function hookRecords(daemon: Pick<Daemon, "home" | "stateDir">): string {
   const account = path.join(daemon.home, ".hide", "agent-hooks");
   return daemon.stateDir === path.join(daemon.home, ".hide", "state") ? account : path.join(daemon.stateDir, "agent-hooks");
 }
+
+/** What a fixture's operator answered when Hide told them Memory is on for every project: let it stand, turned it off, or not asked yet. */
+export type MemoryAnswer = "on" | "off" | "untold";
+
+/**
+ * Hide AI's choice as a fixture's home starts with it: the `claude` shim, and Memory answered `off` unless the spec is
+ * about Memory. Untold, every page would carry the notice in its corner; on, each project would send its conversations
+ * to the shim beside what the spec asks of it.
+ */
+export function seededHideAi(memory: MemoryAnswer = "off"): string {
+  return JSON.stringify({ provider: "claude", ...(memory === "untold" ? {} : { memory: memory === "on", memory_told: MEMORY_DISCLOSURE_VERSION }) });
+}
+
+/** `hide_memory::MEMORY_DISCLOSURE_VERSION`, the disclosure an answer is for. */
+const MEMORY_DISCLOSURE_VERSION = 3;
 
 /** Where the daemon keeps Hide AI's choice under a home: the platform's state folder, `hide/ai.json`. */
 /**

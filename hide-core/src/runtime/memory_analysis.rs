@@ -83,7 +83,7 @@ const FAILED_READS_LIMIT: usize = 4096;
 type FailedReads = HashMap<(&'static str, MemorySession), (u64, Option<u64>)>;
 
 /// A registered project's folder on its machine.
-type ProjectFolder = (crate::node::NodeId, String);
+pub(super) type ProjectFolder = (crate::node::NodeId, String);
 
 /// Memory's background state on the runtime, owned by this module.
 #[derive(Default)]
@@ -703,13 +703,21 @@ impl Runtime {
                 .is_some_and(|settings| settings.memory && !memory_told(settings))
     }
 
+    /// A Project whose Memory is opened before a pass settled it does not
+    /// wait for the next minute's pass to turn on.
+    pub(super) fn settle_opened_memory(&mut self, folder: &ProjectFolder) {
+        if self.memory_unchosen_folders().contains(folder) {
+            self.memory_work.next_pass_unix_ms = 0;
+        }
+    }
+
     /// The registered folders whose Project Memory may still be turned on by
     /// default: none before the operator was told, or while it is off.
-    fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
+    pub(super) fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
         let registered = self
             .catalog_workspaces()
             .filter_map(|workspace| {
-                let node = crate::node::NodeId::parse(&workspace.device_id).ok()?;
+                let node = self.memory_folder_node(&workspace.device_id)?;
                 Some((node, workspace.path.clone()))
             })
             .collect::<BTreeSet<_>>();
