@@ -3430,6 +3430,13 @@ pub struct AccountSignInSnapshot {
     /// While it waits: the page it signs in on, once the agent named one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The operator sits at another machine than the one that signs in: they
+    /// open the page themselves, and a code goes between the two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<SignInElsewhere>,
+    /// The code the page asks for, once the agent said it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_code: Option<String>,
     /// Signed in: the account's folder, which the add of its profile names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -3439,9 +3446,21 @@ pub struct AccountSignInSnapshot {
     /// The same account: the profile that runs in it already, by id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
-    /// Failed: why, as a code the web words.
+    /// Failed: why, as a code the web words; while it waits: why the last
+    /// pasted code was not taken.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+}
+
+/// Which way the code of a sign-in elsewhere goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SignInElsewhere {
+    /// The page shows it, and the operator pastes it in Hide.
+    PasteCode,
+    /// Hide shows it, and the operator types it in the page.
+    TypeCode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -3450,6 +3469,8 @@ pub struct AccountSignInSnapshot {
 pub enum AccountSignInState {
     /// The operator signs in in the browser.
     Waiting,
+    /// The pasted code is with the agent.
+    Checking,
     /// It waits for its name.
     SignedIn,
     /// The machine has the account already; nothing was kept.

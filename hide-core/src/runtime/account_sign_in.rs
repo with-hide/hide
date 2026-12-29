@@ -6,20 +6,25 @@
 //! is given up by [`AccountSignInPayload::End`], a next start, or this
 //! process's end, after which its node removes it at a later sign-in.
 //!
-//! The page's address, the email and the folder are the operator's, so none
-//! of them reaches a log line.
+//! An operator who sits at another machine than the one that signs in (a
+//! connected device, or this one from a window elsewhere) opens the page
+//! themselves, and a code goes between the page and the agent.
+//!
+//! The page's address, the code, the email and the folder are the operator's,
+//! so none of them reaches a log line.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hide_agent_adapter::AccountRef;
+use hide_agent_adapter::definition::ElsewhereRule;
 use hide_node_link::account_sign_in::{SIGN_IN_WITHIN, SignInAnswer, SignInFailure, SignInReport};
 use hide_node_link::protocol::Call;
 use serde::Deserialize;
 
 use super::*;
 use crate::agent_profiles::Change;
-use crate::model::{AccountSignInSnapshot, AccountSignInState};
+use crate::model::{AccountSignInSnapshot, AccountSignInState, SignInElsewhere};
 use crate::node_access::{NodeLink, call_as, call_as_with_progress};
 use crate::recover::lock;
 
@@ -41,7 +46,12 @@ pub(super) enum AccountSignInPayload {
         request_id: String,
         device_id: String,
         agent: String,
+        /// The window sits at another machine than this one.
+        #[serde(default)]
+        away: bool,
     },
+    /// The code the page gave the operator.
+    Code { request_id: String, code: String },
     /// The window is done with it: one that waits ends, and an account with no
     /// name yet is removed.
     End { request_id: String },
@@ -70,7 +80,11 @@ impl Runtime {
                 request_id,
                 device_id,
                 agent,
-            } => self.start_account_sign_in(request_id, device_id, agent),
+                away,
+            } => self.start_account_sign_in(request_id, device_id, agent, away),
+            AccountSignInPayload::Code { request_id, code } => {
+                self.paste_account_code(&request_id, code.trim())
+            }
             AccountSignInPayload::End { request_id } => {
                 let shown = self.snapshot.status.account_sign_in.as_ref();
                 shown.is_some_and(|shown| shown.request_id == request_id)
@@ -84,39 +98,42 @@ impl Runtime {
         request_id: String,
         device_id: String,
         agent: String,
+        away: bool,
     ) -> bool {
         let shown = self.snapshot.status.account_sign_in.as_ref();
         if shown.is_some_and(|shown| shown.request_id == request_id) {
             return false;
         }
         self.end_account_sign_in();
+        let elsewhere = (away || device_id != self.node.as_str()).then(|| {
+            match elsewhere_rule(&agent).and_then(|rule| rule.pasted_code_has.as_ref()) {
+                Some(_) => SignInElsewhere::PasteCode,
+                None => SignInElsewhere::TypeCode,
+            }
+        });
+        let node = self.profiles_node(&device_id);
         let mut slot = AccountSignInSnapshot {
             request_id: request_id.clone(),
             device_id,
             agent,
             state: AccountSignInState::Waiting,
             address: None,
+            elsewhere,
+            page_code: None,
             folder: None,
             who: None,
             profile: None,
             code: None,
         };
-        // The browser's answer comes back to the machine that signs in, so a
-        // connected device's cannot be made from here.
-        let refused = if slot.device_id != self.node.as_str() {
-            Some("other_machine")
-        } else if self.worker_context.is_none() {
-            Some("unanswered")
-        } else {
-            None
+        let node = match node {
+            Ok(node) if self.worker_context.is_some() => node,
+            refused => {
+                slot.state = AccountSignInState::Failed;
+                slot.code = Some(refused.err().unwrap_or("unanswered").to_owned());
+                self.snapshot.status.account_sign_in = Some(slot);
+                return true;
+            }
         };
-        if let Some(code) = refused {
-            slot.state = AccountSignInState::Failed;
-            slot.code = Some(code.to_owned());
-            self.snapshot.status.account_sign_in = Some(slot);
-            return true;
-        }
-        let node = self.own_node();
         let ended = Arc::new(AtomicBool::new(false));
         log_sign_in(&slot.agent, "started", None);
         let kind = slot.agent.clone();
@@ -125,7 +142,11 @@ impl Runtime {
             node: Arc::clone(&node),
             ended: Arc::clone(&ended),
         });
-        if let Err(error) = self.spawn_account_sign_in(node, kind, request_id.clone(), ended) {
+        let call = Call::AccountSignIn {
+            kind,
+            elsewhere: elsewhere.is_some(),
+        };
+        if let Err(error) = self.spawn_account_sign_in(node, call, request_id.clone(), ended) {
             crate::diagnostic!(serde_json::json!({
                 "component": "agent_profiles", "kind": "account_sign_in.not_started",
                 "reason": error,
@@ -153,13 +174,80 @@ impl Runtime {
         true
     }
 
-    /// The machine named the page the agent signs in on.
-    pub(crate) fn note_account_sign_in(&mut self, request_id: &str, address: String) -> bool {
+    /// Hands the code the page gave to the agent. One that is not whole never
+    /// reaches it: a wrong code ends the sign-in, and a new one is needed.
+    fn paste_account_code(&mut self, request_id: &str, code: &str) -> bool {
+        let shown = self.snapshot.status.account_sign_in.as_mut();
+        let shown = shown.filter(|shown| {
+            shown.request_id == request_id && shown.state == AccountSignInState::Waiting
+        });
+        let (Some(shown), Some(job)) = (shown, &self.account_sign_in_job) else {
+            return false;
+        };
+        if !elsewhere_rule(&shown.agent).is_some_and(|rule| rule.takes(code)) {
+            shown.code = Some("code_not_whole".to_owned());
+            return true;
+        }
+        shown.state = AccountSignInState::Checking;
+        shown.code = None;
+        let call = Call::AccountSignInCode {
+            kind: shown.agent.clone(),
+            code: code.to_owned(),
+        };
+        let node = Arc::clone(&job.node);
+        let request = request_id.to_owned();
+        let context = self.worker_context.as_ref();
+        let context = context.map(|context| (context.runtime.clone(), context.notifier.clone()));
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-account-code".to_owned())
+            .spawn(move || {
+                // Taken or not, how the sign-in ends says the rest; one that
+                // did not arrive can be pasted again.
+                let sent = call_as::<bool>(node.as_ref(), call, DISCARD_WITHIN);
+                if matches!(sent, Ok(true)) {
+                    return;
+                }
+                let Some((runtime, notifier)) = context else {
+                    return;
+                };
+                if let Some(runtime) = runtime.upgrade()
+                    && lock(&runtime).account_code_unsent(&request)
+                {
+                    notifier.notify();
+                }
+            });
+        if spawned.is_err() {
+            self.account_code_unsent(request_id);
+        }
+        true
+    }
+
+    fn account_code_unsent(&mut self, request_id: &str) -> bool {
+        let shown = self.snapshot.status.account_sign_in.as_mut();
+        let Some(shown) = shown.filter(|shown| {
+            shown.request_id == request_id && shown.state == AccountSignInState::Checking
+        }) else {
+            return false;
+        };
+        shown.state = AccountSignInState::Waiting;
+        shown.code = Some("code_unsent".to_owned());
+        true
+    }
+
+    /// The machine named the page the agent signs in on, and the code that
+    /// page asks for.
+    pub(crate) fn note_account_sign_in(
+        &mut self,
+        request_id: &str,
+        address: String,
+        code: Option<String>,
+    ) -> bool {
         let shown = self.snapshot.status.account_sign_in.as_mut();
         let Some(shown) = shown.filter(|shown| shown.request_id == request_id) else {
             return false;
         };
         shown.address = Some(address);
+        shown.page_code = code;
         true
     }
 
@@ -175,6 +263,8 @@ impl Runtime {
             return false;
         };
         shown.address = None;
+        shown.page_code = None;
+        let pasted = shown.state == AccountSignInState::Checking;
         let (state, code) = match answer {
             Ok(SignInAnswer::SignedIn { folder, who }) => {
                 shown.folder = Some(folder);
@@ -186,6 +276,9 @@ impl Runtime {
                 shown.who = who;
                 (AccountSignInState::SameAccount, None)
             }
+            Ok(SignInAnswer::Failed {
+                failure: SignInFailure::Refused,
+            }) if pasted => (AccountSignInState::Failed, Some("code_refused")),
             Ok(SignInAnswer::Failed { failure }) => {
                 (AccountSignInState::Failed, Some(failure.code()))
             }
@@ -245,7 +338,7 @@ impl Runtime {
     fn spawn_account_sign_in(
         &self,
         node: Arc<dyn NodeLink>,
-        kind: String,
+        call: Call,
         request_id: String,
         ended: Arc<AtomicBool>,
     ) -> Result<(), String> {
@@ -266,10 +359,14 @@ impl Runtime {
                     changed
                 };
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    ask(node.as_ref(), &kind, &mut |report| {
-                        if let SignInReport::Address { address } = report {
+                    ask(node.as_ref(), &call, &mut |report| {
+                        if let SignInReport::Address { address, code } = report {
                             publish(&mut |guard| {
-                                guard.note_account_sign_in(&request_id, address.clone())
+                                guard.note_account_sign_in(
+                                    &request_id,
+                                    address.clone(),
+                                    code.clone(),
+                                )
                             });
                         }
                         // The runtime going away ends the sign-in with it.
@@ -286,7 +383,10 @@ impl Runtime {
                             .is_some_and(|answer| guard.settle_account_sign_in(&request_id, answer))
                 });
                 // Signed in just as the window let go of it.
-                if !taken && let Some(Ok(SignInAnswer::SignedIn { folder, .. })) = left {
+                if !taken
+                    && let Some(Ok(SignInAnswer::SignedIn { folder, .. })) = left
+                    && let Call::AccountSignIn { kind, .. } = call
+                {
                     discard(node, kind, folder);
                 }
             })
@@ -300,17 +400,14 @@ impl Runtime {
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn ask(
     node: &dyn NodeLink,
-    kind: &str,
+    call: &Call,
     report: &mut dyn FnMut(SignInReport) -> bool,
 ) -> Result<SignInAnswer, &'static str> {
     let began = Instant::now();
     loop {
-        let call = Call::AccountSignIn {
-            kind: kind.to_owned(),
-        };
         let answer = call_as_with_progress::<SignInAnswer, SignInReport>(
             node,
-            call,
+            call.clone(),
             ASK_WITHIN,
             &mut *report,
         )
@@ -334,6 +431,12 @@ fn ask(
             });
         }
     }
+}
+
+/// How `agent` signs an account in for an operator at another machine.
+fn elsewhere_rule(agent: &str) -> Option<&'static ElsewhereRule> {
+    let rule = hide_agent_adapter::adapter(agent)?.account_rule()?;
+    Some(&rule.sign_in.as_ref()?.elsewhere)
 }
 
 /// Has the node take the account in `folder` away again. One it cannot now it

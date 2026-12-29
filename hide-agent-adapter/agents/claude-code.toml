@@ -108,6 +108,12 @@ run = ["auth", "login", "--claudeai"]
 without = ["CLAUDE_SECURESTORAGE_CONFIG_DIR"]
 browser_variable = true
 
+# Measured without a terminal (2026-12-30): it reads the code from its input,
+# waits on after one with no `#` and ends at a wrong one.
+[account.sign_in.elsewhere]
+run = ["auth", "login", "--claudeai"]
+pasted_code_has = "#"
+
 [account.sign_in.who]
 id = ["/oauthAccount/accountUuid", "/oauthAccount/organizationUuid"]
 name = "/oauthAccount/emailAddress"

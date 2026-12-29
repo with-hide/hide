@@ -114,6 +114,8 @@ Decided in #2271.
 A definition's `[account.sign_in]` says how the agent signs a new account in without its own screen: `run`, its arguments that open the page and wait; `without`, the variables of the operator's terminal it runs without, since they would keep the sign-in elsewhere (Claude Code's `CLAUDE_SECURESTORAGE_CONFIG_DIR` names the keychain item, so a new sign-in would replace the one in use); `browser_variable`, for an agent that hands its page to the program `BROWSER` names; and `who`, where the account's login file says whose it is (`id`, the values that together tell two accounts apart, and `name`, the email the operator knows it by, read under `/claims` when they stand in a signed token).
 Claude Code and Codex have one; another agent gets one once its own sign-in was measured.
 
+`elsewhere` is the same for an operator who sits at another machine: its own `run`, and `pasted_code_has`, what stands inside a whole code of a page that gives one (Claude Code's `#`); without it the agent prints the code its page asks for (Codex's `--device-auth`).
+
 The node runs it (`Call::AccountSignIn`, protocol 117, `hide-host/src/account_sign_in.rs`) in a new private folder under `~/.hide/accounts/<agent>` (`hide_kit::layout::accounts`), one at a time, for at most ten minutes, reporting at least once a second; a report answered with false, or the node's end, ends the agent's whole process tree.
 The agent opens the browser itself. On macOS and Linux a script of the folder stands in `BROWSER`, which keeps the address for the window to copy and then opens it: the address Claude Code prints is another one, which wants a code pasted back.
 Two sign-ins are one account when every `id` is the same: Claude Code's person and organization, since a limit is one organization's, and Codex's team and email, since a team's id is every member's.
@@ -124,7 +126,9 @@ A folder is removed on every end but a new account's, on `Call::AccountSignInDis
 The core keeps the one sign-in in the `account_sign_in` slot and gives the account its name through the ordinary add (`ProfileApply`), and gives up no account whose add is on its way (`AddedAccount`): a refused add of a closed dialog does. So an account made this way is a profile like any other; deleting it leaves its folder and its sign-in, as deleting any profile does.
 No address, email or folder of a sign-in is logged.
 
-A connected device is refused for now (`other_machine`): the page answers to `localhost` of the machine that signs in, so a device's needs the pasted code or a device code instead.
+The page the agent opens answers to `localhost` of the machine that signs in, so for an operator at another machine (a connected device, or the core's own from a window elsewhere, `away`) the node runs `elsewhere` (protocol 118): `BROWSER` opens nothing, the page is the printed one, and the window opens it.
+A pasted code goes to the agent's input through `Call::AccountSignInCode`, which the node hands to the one sign-in that runs. The core sends only a whole one, since a wrong one ends the sign-in and Claude Code answers a short one with a line of its own words alone.
+A device whose node does not answer is refused before anything runs (`machine_unavailable`).
 
 #### The node's profile file
 

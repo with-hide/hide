@@ -1718,10 +1718,14 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
 }
 
 /// A node whose sign-in names its page, then waits until it is let go of or
-/// `finish` is raised, and answers with an account in `FOLDER`.
+/// `finish` is raised, and answers with an account in `FOLDER`, or that
+/// nobody signed in while it `refuses`. It takes the code its page gave once
+/// `reads_codes`.
 #[derive(Default)]
 struct SignsIn {
     finish: std::sync::atomic::AtomicBool,
+    reads_codes: std::sync::atomic::AtomicBool,
+    refuses: std::sync::atomic::AtomicBool,
     asked: Mutex<Vec<hide_node_link::protocol::Call>>,
 }
 
@@ -1734,8 +1738,18 @@ impl crate::node_access::NodeLink for SignsIn {
         call: hide_node_link::protocol::Call,
         _: std::time::Duration,
     ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+        let code = matches!(
+            call,
+            hide_node_link::protocol::Call::AccountSignInCode { .. }
+        );
         self.asked.lock().unwrap().push(call);
-        Ok(serde_json::Value::Null.into())
+        let reads = self.reads_codes.load(std::sync::atomic::Ordering::SeqCst);
+        Ok(if code {
+            reads.into()
+        } else {
+            serde_json::Value::Null
+        }
+        .into())
     }
 
     fn call_with_progress(
@@ -1745,13 +1759,17 @@ impl crate::node_access::NodeLink for SignsIn {
         progress: &mut dyn FnMut(serde_json::Value) -> bool,
     ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
         self.asked.lock().unwrap().push(call);
-        progress(serde_json::json!({"report": "address", "address": PAGE}));
+        progress(serde_json::json!({"report": "address", "address": PAGE, "code": "ABCD-123"}));
         while !self.finish.load(std::sync::atomic::Ordering::SeqCst) {
             if !progress(serde_json::json!({"report": "waiting"})) {
                 let ended = serde_json::json!({"answer": "failed", "failure": "cancelled"});
                 return Ok(ended.into());
             }
             std::thread::yield_now();
+        }
+        if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
+            let refused = serde_json::json!({"answer": "failed", "failure": "refused"});
+            return Ok(refused.into());
         }
         let signed_in = serde_json::json!({"answer": "signed_in", "folder": FOLDER, "who": "me@example.invalid"});
         Ok(signed_in.into())
@@ -1836,7 +1854,7 @@ fn added(
 /// takes nothing away.
 #[test]
 fn a_new_account_waits_for_its_name_or_is_taken_away_again() {
-    use crate::model::AccountSignInState::{Failed, SignedIn, Waiting};
+    use crate::model::AccountSignInState::{SignedIn, Waiting};
     let answers = [
         (None, 1),
         (Some(Ok(())), 0),
@@ -1891,14 +1909,101 @@ fn a_new_account_waits_for_its_name_or_is_taken_away_again() {
         assert_eq!(runtime.snapshot.status.account_sign_in.is_some(), waits);
     }
     assert_eq!(discards(&node), 0);
+}
 
-    // The browser comes back to the machine that signs in, so a device's
-    // account is not made from here.
-    let (shared, node) = signing_in();
+/// A device's account is signed in on the device, by an operator who sits
+/// here: the slot carries the page and its code, and hands the device the code
+/// they paste. One that is not whole goes nowhere, and one that did not arrive
+/// can be pasted again.
+#[test]
+fn a_devices_account_is_signed_in_with_a_code_between_its_page_and_its_agent() {
+    use crate::model::{
+        AccountSignInState::{Checking, Failed, SignedIn, Waiting},
+        SignInElsewhere,
+    };
+    use hide_node_link::protocol::Call;
+    use std::sync::atomic::Ordering::SeqCst;
+    let (shared, here) = signing_in();
     start_sign_in(&shared, "one", Some("device"));
     let refused = sign_in_reads(&shared, Failed);
-    assert_eq!(refused.code.as_deref(), Some("other_machine"));
-    assert!(node.asked.lock().unwrap().is_empty());
+    assert_eq!(refused.code.as_deref(), Some("machine_unknown"));
+
+    let device = Arc::new(SignsIn::default());
+    let ready = hosts::HostPhase::Ready {
+        host: Arc::clone(&device) as _,
+        platform: "linux x86_64".to_owned(),
+        helper_path: None,
+        windows_drives: None,
+    };
+    shared
+        .lock()
+        .unwrap()
+        .device_hosts
+        .insert("device".to_owned(), hosts::DeviceHost::new(ready, 1));
+    start_sign_in(&shared, "two", Some("device"));
+    let waits = sign_in_reads(&shared, Waiting);
+    assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));
+    assert_eq!(waits.page_code.as_deref(), Some("ABCD-123"));
+
+    let paste = |code: &str| {
+        let paste = serde_json::json!({"op": "code", "request_id": "two", "code": code});
+        assert!(sign_in(&shared, paste));
+    };
+    let why = || {
+        let runtime = shared.lock().unwrap();
+        let shown = runtime.snapshot.status.account_sign_in.clone().unwrap();
+        (shown.state, shown.code)
+    };
+    paste("abc");
+    assert_eq!(why(), (Waiting, Some("code_not_whole".to_owned())));
+    paste("abc#def");
+    wait_for("the code's way back", || {
+        why() == (Waiting, Some("code_unsent".to_owned()))
+    });
+    device.reads_codes.store(true, SeqCst);
+    paste(" abc#def\n");
+    assert_eq!(why(), (Checking, None));
+    device.finish.store(true, SeqCst);
+    assert_eq!(
+        sign_in_reads(&shared, SignedIn).folder.as_deref(),
+        Some(FOLDER)
+    );
+
+    let kind = || "claude-code".to_owned();
+    let code = || Call::AccountSignInCode {
+        kind: kind(),
+        code: "abc#def".to_owned(),
+    };
+    let start = Call::AccountSignIn {
+        kind: kind(),
+        elsewhere: true,
+    };
+    assert_eq!(
+        *device.asked.lock().unwrap(),
+        [start.clone(), code(), code()]
+    );
+    assert!(here.asked.lock().unwrap().is_empty());
+
+    // This machine's from a window at another one goes the same way, and a
+    // code the agent refuses says so.
+    here.reads_codes.store(true, SeqCst);
+    here.refuses.store(true, SeqCst);
+    let node = shared.lock().unwrap().node.to_string();
+    let away = serde_json::json!({"op": "start", "request_id": "two", "device_id": node,
+        "agent": "claude-code", "away": true});
+    assert!(sign_in(
+        &shared,
+        serde_json::json!({"op": "end", "request_id": "two"})
+    ));
+    assert!(sign_in(&shared, away));
+    let waits = sign_in_reads(&shared, Waiting);
+    assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));
+    paste("abc#def");
+    assert_eq!(why(), (Checking, None));
+    here.finish.store(true, SeqCst);
+    let refused = sign_in_reads(&shared, Failed);
+    assert_eq!(refused.code.as_deref(), Some("code_refused"));
+    assert_eq!(*here.asked.lock().unwrap(), [start, code()]);
 }
 
 /// Letting go of a sign-in that waits ends it, and a new start takes its

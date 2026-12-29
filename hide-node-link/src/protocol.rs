@@ -526,7 +526,11 @@ use crate::error::HostError;
 /// sign-in and says who it is (`AccountSignIn`, `AccountSignInDiscard`); a
 /// node on 116 does not know the calls, so it is refused at Hello and
 /// upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 117;
+/// 118: that sign-in can be one of an operator who sits at another machine
+/// (`AccountSignIn::elsewhere`), with the code its page gives
+/// (`AccountSignInCode`) or asks for; a node on 117 would open a browser
+/// nobody sits at, so it is refused at Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 118;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1118,8 +1122,18 @@ pub enum Call {
     /// sign-in (`account_sign_in::SignInAnswer`), reporting while it waits
     /// (`account_sign_in::SignInReport`); a report answered with false ends
     /// it and leaves nothing behind.
+    ///
+    /// `elsewhere` when the operator sits at another machine: nothing opens
+    /// here, and a code goes between the page and the agent.
     AccountSignIn {
         kind: String,
+        elsewhere: bool,
+    },
+    /// Hands the code the page gave to the sign-in that runs; answers whether
+    /// one of `kind` waits for it.
+    AccountSignInCode {
+        kind: String,
+        code: String,
     },
     /// Removes the account an `AccountSignIn` left in `folder`, with its
     /// sign-in, unless a profile runs in it by now.
@@ -1579,12 +1593,16 @@ pub enum Call {
 
 impl Call {
     /// Whether this request reports until it is told to stop rather than
-    /// finish (the Git watch). A link that drains stops these; any other
+    /// finish (the Git watch), or waits on an operator who is gone with the
+    /// link (an account's sign-in). A link that drains stops these; any other
     /// call, a clone included, settles to its own result.
     pub fn runs_until_stopped(&self) -> bool {
         matches!(
             self,
-            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::PaneWatch
+            Self::GitWatch { .. }
+                | Self::SessionWatch { .. }
+                | Self::PaneWatch
+                | Self::AccountSignIn { .. }
         )
     }
 
@@ -1601,8 +1619,9 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, a pane's proof answer or stream, or the stop of a run
-    /// (`RunStop`), which must not wait behind runs. Each is short on the
+    /// greeting, a pane's proof answer or stream, the stop of a run
+    /// (`RunStop`), which must not wait behind runs, or the code a sign-in
+    /// under way waits for. Each is short on the
     /// node, so both ends run them in a lane of their own, and four slow
     /// machine calls (a port scan, a disk walk) never hold a pane's reply or
     /// a stream write behind them.
@@ -1614,17 +1633,22 @@ impl Call {
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
                 | Self::RunStop { .. }
+                | Self::AccountSignInCode { .. }
         )
     }
 
     /// Background work a core keeps out on a link for long: a device's Git
-    /// watch, a session watch and a background fetch. It runs on a lane of
+    /// watch, a session watch, a background fetch and an account's sign-in,
+    /// which waits for the operator. It runs on a lane of
     /// its own at both ends, so it never takes a worker an ordinary call
     /// needs.
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::FetchRemote { .. }
+            Self::GitWatch { .. }
+                | Self::SessionWatch { .. }
+                | Self::FetchRemote { .. }
+                | Self::AccountSignIn { .. }
         )
     }
 
@@ -1688,6 +1712,7 @@ impl Call {
             | Self::ProfileInstall { .. }
             | Self::ProfileLaunch { .. }
             | Self::AccountSignIn { .. }
+            | Self::AccountSignInCode { .. }
             | Self::AccountSignInDiscard { .. }
             | Self::HookDiagnosis
             | Self::OwedConfirmations { .. }

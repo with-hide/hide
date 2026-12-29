@@ -132,8 +132,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     else if (change.op === "remove") setOpen(answer.code === "profile_in_use" ? { ...open, found: { inUse: answer.in_use ?? [], uses: [] } } : null);
   }, [sent?.id, answer?.state]);
 
-  // The sign-in's browser is the core's machine's, so it is offered for that machine at that machine.
-  const signsIn = useShellStore((s) => isCoreMachine(s.rest?.navigator?.devices, device.id)) && live && signInMachine === null;
+  // The agent opens its page where it runs, so an operator who sits elsewhere opens it themselves.
+  const here = useShellStore((s) => isCoreMachine(s.rest?.navigator?.devices, device.id)) && signInMachine === null;
+  const away = here ? undefined : name;
   const request = open?.kind === "sign_in" ? open.request : null;
   const slot = useShellStore((s) => (request && s.rest?.status?.account_sign_in?.request_id === request ? s.rest.status.account_sign_in : null));
   // Once seen, a slot that is gone is one another window or a new start of Hide took.
@@ -147,19 +148,24 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     if (!waiting) setSent(null);
     const id = profileRequestId();
     setOpen({ kind: "sign_in", agent, request: id, name: null, skipped: false });
-    actions.startAccountSignIn(device.id, id, agent);
+    actions.startAccountSignIn(device.id, id, agent, signInMachine !== null);
   };
   const signInStep = (agent: string): SignInStep => {
-    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null };
+    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: here ? undefined : { way: "type_code", code: null, checking: false, refused: null } };
     const who = slot.who ?? null;
     switch (slot.state) {
-      case "waiting": return { step: "waiting", address: slot.address ?? null };
+      case "waiting":
+      case "checking": return {
+        step: "waiting",
+        address: slot.address ?? null,
+        elsewhere: slot.elsewhere && { way: slot.elsewhere, code: slot.page_code ?? null, checking: slot.state === "checking", refused: slot.code ?? null },
+      };
       case "signed_in": return { step: "named", who };
       case "same_account": {
         const same = view(agent)?.profiles.find((row) => row.id === slot.profile);
         return { step: "same", who, profile: same ? profileName(same, t) : t("agentProfiles.builtIn") };
       }
-      case "failed": return { step: "failed", code: slot.code ?? null };
+      case "failed": return { step: "failed", code: slot.code === "machine_unknown" ? "machine_unavailable" : (slot.code ?? null) };
     }
   };
 
@@ -251,7 +257,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         autoSwitch={autoSwitch(agent.id)}
         onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
-        onAdd={() => (signsIn && agentAdapter(agent.id)?.can_sign_in ? startSignIn(agent.id) : openAdd(agent.id))}
+        onAdd={() => (live && agentAdapter(agent.id)?.can_sign_in ? startSignIn(agent.id) : openAdd(agent.id))}
         onOpen={(id) => {
           const profile = shown.profiles.find((row) => row.id === id);
           if (profile) openEdit(agent.id, profile);
@@ -288,6 +294,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <AccountSignInDialog
         key={open.request}
         view={shown}
+        machine={away}
         step={step}
         name={name}
         refusal={fieldRefusals.find((row) => row.field === "name")?.text}
@@ -296,7 +303,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         switchedTo={autoSwitch(open.agent)?.on ? !open.skipped : undefined}
         onName={(typed) => setOpen({ ...open, name: typed })}
         onSwitchedTo={(on) => setOpen({ ...open, skipped: !on })}
-        onCopy={(address) => actions.copyText(address, "sign_in_address")}
+        onCopy={(text) => actions.copyText(text, "sign_in_address")}
+        onOpen={(address) => actions.openLink(address, true)}
+        onCode={(code) => actions.pasteAccountSignInCode(open.request, code)}
         onClose={() => { end(); close(); }}
         onManual={() => { end(); openAdd(open.agent); }}
         onAgain={() => startSignIn(open.agent)}

@@ -2083,8 +2083,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** Signs a new account of `agent` in by the agent's own sign-in in the browser; `account_sign_in` with this request id says how it goes. */
-    startAccountSignIn(deviceId: string, requestId: string, agent: string) {
-      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "start", request_id: requestId, device_id: deviceId, agent } });
+    startAccountSignIn(deviceId: string, requestId: string, agent: string, away: boolean) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "start", request_id: requestId, device_id: deviceId, agent, away } });
+    },
+
+    /** The code the sign-in's page gave, for an account made on another machine than this window's. */
+    pasteAccountSignInCode(requestId: string, code: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "code", request_id: requestId, code } });
     },
 
     /** Lets go of that sign-in: one that waits ends, and an account with no name yet is removed. */

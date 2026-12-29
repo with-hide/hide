@@ -90,6 +90,10 @@ any = ["/OPENAI_API_KEY", "/tokens/access_token"]
 [account.sign_in]
 run = ["login"]
 
+# It prints a page and a code to type there, and asks by itself whether it was.
+[account.sign_in.elsewhere]
+run = ["login", "--device-auth"]
+
 [account.sign_in.who]
 claims = "/tokens/id_token"
 id = ["/tokens/account_id", "/claims/email"]

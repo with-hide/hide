@@ -2,7 +2,8 @@
 //! (`[account.sign_in]` in its definition): the agent's program runs in a new
 //! folder of Hide's (`hide_kit::layout::accounts`), opens its page in the
 //! operator's browser and waits there, and what it leaves in the folder says
-//! who signed in. An account the machine has already, the agent's own among
+//! who signed in. For an operator at another machine it opens nothing: it
+//! prints the page, and a code goes between the two ([`take_code`]). An account the machine has already, the agent's own among
 //! them, is not made twice, since two of one account share its usage limit.
 //!
 //! Until a profile names the folder it carries a mark ([`MARK`]), and only a
@@ -13,7 +14,7 @@
 //! keeps it in the macOS keychain.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError, TryLockError, mpsc};
@@ -44,11 +45,45 @@ const LINE_LIMIT: usize = 8 * 1024;
 /// One sign-in at a time: Codex waits for its browser on one fixed port.
 static RUNNING: Mutex<()> = Mutex::new(());
 
-/// Signs a new account of `kind` in; `report` hears it wait and answers
-/// whether it goes on.
+/// Where the code a page gave goes: the agent of the sign-in that runs, while
+/// it reads one.
+static CODES: Mutex<Option<(String, mpsc::Sender<String>)>> = Mutex::new(None);
+
+fn codes() -> std::sync::MutexGuard<'static, Option<(String, mpsc::Sender<String>)>> {
+    CODES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The codes a sign-in under way reads, for as long as it is held.
+struct Codes(mpsc::Receiver<String>);
+
+impl Codes {
+    fn of(kind: &str) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        *codes() = Some((kind.to_owned(), sender));
+        Self(receiver)
+    }
+}
+
+impl Drop for Codes {
+    fn drop(&mut self) {
+        *codes() = None;
+    }
+}
+
+/// Hands the code the page gave to the sign-in of `kind` that runs; whether
+/// one waits for it.
+pub fn take_code(kind: &str, code: String) -> bool {
+    codes()
+        .as_ref()
+        .is_some_and(|(waits, sender)| waits == kind && sender.send(code).is_ok())
+}
+
+/// Signs a new account of `kind` in, for an operator at this machine or
+/// `elsewhere`; `report` hears it wait and answers whether it goes on.
 pub fn sign_in(
     env: &Env,
     kind: &str,
+    elsewhere: bool,
     report: &mut dyn FnMut(SignInReport) -> bool,
 ) -> HostResult<SignInAnswer> {
     let agent = agent(kind)?;
@@ -73,6 +108,7 @@ pub fn sign_in(
                         environment: &terminal_environment(),
                         opener: OPENER,
                         within: SIGN_IN_WITHIN,
+                        elsewhere,
                     };
                     run(&agent, &machine, report)
                 })
@@ -147,6 +183,8 @@ struct Machine<'a> {
     environment: &'a [(OsString, OsString)],
     opener: &'a str,
     within: Duration,
+    /// The operator sits at another machine.
+    elsewhere: bool,
 }
 
 /// What a terminal of the operator's has: a daemon the Dock started lacks what
@@ -189,7 +227,12 @@ fn run(
         environment,
         opener,
         within,
+        elsewhere,
     } = *machine;
+    let away = elsewhere.then(|| (&agent.rule.elsewhere, Codes::of(agent.adapter.id)));
+    let arguments = away.as_ref().map_or(&agent.rule.run, |(rule, _)| &rule.run);
+    // Nothing opens where nobody sits.
+    let opener = if elsewhere { "true" } else { opener };
     let io = |step: &str, error: &dyn std::fmt::Display| {
         failed(agent, step, &error.to_string(), SignInFailure::Io)
     };
@@ -201,7 +244,7 @@ fn run(
     };
     let account = account_at(agent, home, &folder).map_err(|error| io("account", &error))?;
     let mut command = Command::new(&program.file);
-    command.args(&program.leading).args(&agent.rule.run);
+    command.args(&program.leading).args(arguments);
     command.envs(environment.iter().map(|(name, value)| (name, value)));
     command.envs(account.env.iter().map(|(name, value)| (name, value)));
     for name in &agent.rule.without {
@@ -221,31 +264,45 @@ fn run(
     // Its whole tree ends with this process and on every way out of here.
     let mut child = OwnedChild::spawn_tied(&mut command).map_err(|error| io("start", &error))?;
     // Held open: a sign-in that reads a pasted code ends at an empty input.
-    let _input = child.take_stdin();
+    let mut input = child.take_stdin();
     let (sender, lines) = mpsc::channel();
     read_lines(child.take_stdout(), sender.clone());
     read_lines(child.take_stderr(), sender);
     let began = Instant::now();
     let mut heard = None::<Instant>;
     let mut told = false;
+    let (mut printed, mut asked) = (None, None);
     let status = loop {
-        let mut printed = None;
         while let Ok(line) = lines.try_recv() {
+            let line = without_colour(&line);
             printed = printed.or_else(|| address_in(&line));
+            asked = asked.or_else(|| code_in(&line));
         }
         if !told {
-            let address = match (&browser, agent.rule.browser_variable) {
-                (Some(browser), _) => browser.address(),
-                (None, true) => None,
-                (None, false) => printed,
+            let page = match (&away, &browser) {
+                (Some((rule, _)), _) if rule.pasted_code_has.is_none() => {
+                    printed.clone().zip(asked.clone().map(Some))
+                }
+                (Some(_), _) => printed.clone().map(|address| (address, None)),
+                (None, Some(browser)) => browser.address().map(|address| (address, None)),
+                (None, None) if agent.rule.browser_variable => None,
+                (None, None) => printed.clone().map(|address| (address, None)),
             };
-            if let Some(address) = address {
+            if let Some((address, code)) = page {
                 told = true;
                 heard = Some(Instant::now());
-                if !report(SignInReport::Address { address }) {
+                if !report(SignInReport::Address { address, code }) {
                     return Err(SignInFailure::Cancelled);
                 }
             }
+        }
+        if let Some((_, Codes(codes))) = &away
+            && let Ok(code) = codes.try_recv()
+            && let Some(input) = &mut input
+            && let Err(error) = writeln!(input, "{code}").and_then(|()| input.flush())
+        {
+            // It ended meanwhile, which the wait below answers.
+            log("code_not_read", agent.adapter.id, &error.to_string());
         }
         if heard.is_none_or(|heard| heard.elapsed() >= HEARTBEAT) {
             heard = Some(Instant::now());
@@ -382,6 +439,30 @@ fn address_in(line: &str) -> Option<String> {
     line.split_whitespace()
         .find(|word| word.starts_with("https://"))
         .map(str::to_owned)
+}
+
+/// The code in a line an agent printed for its page to ask for: capitals and
+/// digits in groups, alone on the line.
+fn code_in(line: &str) -> Option<String> {
+    let code = line.trim();
+    let groups = code.split('-').collect::<Vec<_>>();
+    let group = |group: &&str| {
+        group.len() >= 3
+            && group
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    };
+    (groups.len() > 1 && groups.iter().all(group)).then(|| code.to_owned())
+}
+
+/// A printed line without its colours (`ESC [ … m`).
+fn without_colour(line: &str) -> String {
+    let mut parts = line.split("\u{1b}[");
+    let mut plain = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        plain.push_str(part.split_once('m').map_or(part, |(_, rest)| rest));
+    }
+    plain
 }
 
 fn read_lines(pipe: Option<impl Read + Send + 'static>, lines: mpsc::Sender<String>) {
@@ -537,8 +618,11 @@ mod tests {
             let script = format!(
                 "#!/bin/sh\nset -e\nroot='{at}'\ngo() {{ while [ ! -f \"$root/go\" ]; do sleep 0.05; done; }}\n{script}\n"
             );
-            std::fs::write(&file, script).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let open = format!("#!/bin/sh\n: > '{at}/opened'\n");
+            for (file, script) in [(&file, script), (&root.join("open"), open)] {
+                std::fs::write(file, script).unwrap();
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
             Self {
                 _dir: dir,
                 agent: agent(kind).unwrap(),
@@ -573,6 +657,16 @@ mod tests {
             known: &[Known],
             go_on: &dyn Fn(&SignInReport) -> bool,
         ) -> (Result<SignInAnswer, SignInFailure>, Vec<SignInReport>) {
+            self.sign_in_for(false, known, go_on)
+        }
+
+        /// The same, `elsewhere` for an operator at another machine.
+        fn sign_in_for(
+            &self,
+            elsewhere: bool,
+            known: &[Known],
+            go_on: &dyn Fn(&SignInReport) -> bool,
+        ) -> (Result<SignInAnswer, SignInFailure>, Vec<SignInReport>) {
             let mut heard = Vec::new();
             let machine = Machine {
                 home: &self.home(),
@@ -582,8 +676,9 @@ mod tests {
                     ("FROM_TERMINAL".into(), "yes".into()),
                     ("CLAUDE_SECURESTORAGE_CONFIG_DIR".into(), "/mine".into()),
                 ],
-                opener: "true",
+                opener: &self.root.join("open").display().to_string(),
                 within: Duration::from_secs(20),
+                elsewhere,
             };
             let answer = run(&self.agent, &machine, &mut |report| {
                 let goes_on = go_on(&report);
@@ -591,6 +686,11 @@ mod tests {
                 goes_on
             });
             (answer, heard)
+        }
+
+        /// Whether a page was opened in this machine's browser.
+        fn opened(&self) -> bool {
+            self.root.join("opened").exists()
         }
 
         fn folders(&self) -> usize {
@@ -609,6 +709,13 @@ login) [ "$FROM_TERMINAL" = yes ]; [ -z "${CLAUDE_SECURESTORAGE_CONFIG_DIR+set}"
   go; cp "$root"/left/.[a-z]* "$CLAUDE_CONFIG_DIR" ;;
 *) echo "$*" >> "$root/log" ;;
 esac"#;
+
+    fn page(address: &str, code: Option<&str>) -> SignInReport {
+        SignInReport::Address {
+            address: address.to_owned(),
+            code: code.map(str::to_owned),
+        }
+    }
 
     fn claude() -> Fixture {
         let fixture = Fixture::new("claude-code", CLAUDE);
@@ -642,8 +749,8 @@ esac"#;
             }
             true
         });
-        let address = "https://sign.in/here?state=1".to_owned();
-        assert!(heard.contains(&SignInReport::Address { address }));
+        assert!(heard.contains(&page("https://sign.in/here?state=1", None)));
+        assert!(fixture.opened());
         let Ok(SignInAnswer::SignedIn { folder, who }) = answer else {
             panic!("{answer:?}");
         };
@@ -738,6 +845,54 @@ esac"#;
         assert!(!young.exists());
     }
 
+    /// For an operator at another machine Claude Code's page is the one it
+    /// prints, none opens here, and the code they bring back is its input.
+    /// Nobody waits for a code before or after.
+    #[test]
+    fn a_code_from_the_page_signs_an_operator_elsewhere_in() {
+        let script = r#""$BROWSER" "https://sign.in/here"; echo "visit:"; echo "https://sign.in/other"
+read -r code; [ "$code" = "abc#def" ] && cp "$root"/left/.[a-z]* "$CLAUDE_CONFIG_DIR""#;
+        let paste = |code: &str| take_code("claude-code", code.to_owned());
+        for (code, signs_in) in [("abc#def", true), ("abc#other", false)] {
+            let fixture = Fixture::new("claude-code", script);
+            fixture.write(
+                "left/.credentials.json",
+                r#"{"claudeAiOauth":{"accessToken":"t"}}"#,
+            );
+            fixture.write("left/.claude.json", &claude_account("a", "org-1"));
+            assert!(!paste(code));
+            let (answer, heard) = fixture.sign_in_for(true, &fixture.known(&[]), &|report| {
+                if matches!(report, SignInReport::Address { .. }) {
+                    assert!(!take_code("codex", code.to_owned()));
+                    assert!(paste(code));
+                }
+                true
+            });
+            assert!(!paste(code));
+            assert!(heard.contains(&page("https://sign.in/other", None)));
+            assert!(!fixture.opened());
+            let signed_in = matches!(answer, Ok(SignInAnswer::SignedIn { .. }));
+            assert_eq!(signed_in, signs_in, "{answer:?}");
+            assert_eq!(fixture.folders(), usize::from(signs_in));
+        }
+    }
+
+    /// Codex prints, in colours, the page and the code to type there.
+    #[test]
+    fn codex_says_the_code_its_page_asks_an_operator_elsewhere_for() {
+        let script = r#"[ "$*" = "login --device-auth" ]
+printf '1. Open this link\n   \033[94mhttps://sign.in/device\033[0m\n\n2. Enter this code \033[90m(ONE-TIME)\033[0m\n   \033[94mABCD-12345\033[0m\n'
+go; exit 1"#;
+        let fixture = Fixture::new("codex", script);
+        let (_, heard) = fixture.sign_in_for(true, &fixture.known(&[]), &|report| {
+            !matches!(report, SignInReport::Address { .. })
+        });
+        assert_eq!(
+            heard.last(),
+            Some(&page("https://sign.in/device", Some("ABCD-12345")))
+        );
+    }
+
     /// Codex prints the page it opens, and says who signed in in the claims of
     /// its token: two people of one team are two accounts.
     #[test]
@@ -768,8 +923,7 @@ esac"#;
                 }
                 true
             });
-            let address = "https://sign.in/codex".to_owned();
-            assert!(heard.contains(&SignInReport::Address { address }));
+            assert!(heard.contains(&page("https://sign.in/codex", None)));
             let same = matches!(&answer, Ok(SignInAnswer::SameAccount { profile, .. }) if profile.0 == "p-there");
             assert_eq!(same, again, "{answer:?}");
             assert_eq!(fixture.folders(), usize::from(!again));
