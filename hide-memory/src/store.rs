@@ -10417,6 +10417,7 @@ PRAGMA user_version=14;"#,
                         .to_owned(),
                     placed: Some("in <system>docs</system>".to_owned()),
                     asked: Some(3),
+                    habit: Some(3),
                 }],
                 token_count: 7,
             }
