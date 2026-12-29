@@ -103,7 +103,9 @@ impl Runtime {
             return None;
         }
         let tried = self.auto_switch_tried.get(&agent.pane_id);
-        let machine = crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
+        let device = crate::address::pane_device(&agent.pane_id);
+        let own_machine = device.is_none();
+        let machine = device.unwrap_or(self.node.as_str());
         // The one after its own first, then from the top of the list.
         let (profiles, _) = self.agent_accounts(agent);
         let own = profiles
@@ -118,6 +120,7 @@ impl Runtime {
             .filter(|id| {
                 stop.elsewhere.contains(id)
                     && !settings.skips(kind, id)
+                    && !(own_machine && self.default_signed_out(kind, id))
                     && !tried.is_some_and(|tried| tried.profiles.contains(id.as_str()))
             })
             .find_map(|id| {
@@ -126,6 +129,24 @@ impl Runtime {
                     .ok()?;
                 Some((id.clone(), to.map(|to| to.name)))
             })
+    }
+
+    /// Whether `profile` is the built-in default of the agent `kind`, whose own
+    /// account Hide AI's read of this machine found signed out: nothing would
+    /// go on there. The machine's list says it of every other profile.
+    fn default_signed_out(&self, kind: &str, profile: &str) -> bool {
+        ProfileId(profile.to_owned()).is_default()
+            && self
+                .snapshot
+                .status
+                .background_ai
+                .providers
+                .iter()
+                .any(|provider| {
+                    provider.agent == kind
+                        && provider.device_id.is_none()
+                        && provider.state == "needs_login"
+                })
     }
 
     /// Whether `agent` stands at its limit because every account it may go on

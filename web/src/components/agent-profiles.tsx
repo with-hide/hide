@@ -183,7 +183,7 @@ export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onA
         </div>
       ) : null}
       {readOnly ? null : <AddProfileButton onAdd={onAdd} />}
-      {autoSwitch && own.length > 0 && !readOnly ? <AutoSwitchRow note={t("agents.autoSwitch.note")} on={autoSwitch.on} onChange={onAutoSwitch} data-auto-switch={view.agent} /> : null}
+      {autoSwitch && own.length > 0 && !readOnly ? <div className="px-sm"><AutoSwitchRow note={t("agents.autoSwitch.note")} on={autoSwitch.on} onChange={onAutoSwitch} data-auto-switch={view.agent} /></div> : null}
     </div>
   );
 }
@@ -192,7 +192,7 @@ export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onA
 function AutoSwitchRow({ note, on, onChange, ...data }: { note: string; on: boolean; onChange?: (on: boolean) => void } & { [data: `data-${string}`]: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <label className="flex min-w-0 items-center justify-between gap-md px-sm py-xs" {...data}>
+    <label className="flex min-w-0 items-center justify-between gap-md py-xs" {...data}>
       <span className="flex min-w-0 flex-col">
         <span className="text-subhead text-foreground">{t("agents.autoSwitch.title")}</span>
         <span className="break-keep text-caption text-muted-foreground">{note}</span>

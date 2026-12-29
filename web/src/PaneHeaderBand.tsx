@@ -137,7 +137,7 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
     return plan ? planWorkLine(plan) : null;
   });
   const ownProgress = moving ? moving : band || off ? null : mission ? missionLine?.text ?? null : planLine ?? header?.progress ?? null;
-  const request = off ? null : header?.request ?? null;
+  const request = off || moving ? null : header?.request ?? null;
   const finished = !band && !off && (header?.finished ?? false);
   // A Conductor's mission line already names the work its children do.
   const waitingOnChildren = band || off || missionLine ? null : header?.waiting_on_children ?? null;
