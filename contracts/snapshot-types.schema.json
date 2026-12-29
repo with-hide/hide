@@ -74,13 +74,13 @@
           "description": "Failed: why, as a code the web words."
         }
       },
-      "description": "A new account of an agent, signed in by the agent itself in the browser\n(`runtime/account_sign_in.rs`).",
       "required": [
         "request_id",
         "device_id",
         "agent",
         "state"
-      ]
+      ],
+      "description": "A new account of an agent, signed in by the agent itself in the browser\n(`runtime/account_sign_in.rs`)."
     },
     "AccountSignInState": {
       "oneOf": [
@@ -239,10 +239,10 @@
           "description": "The profile's name; `None` for the agent's built-in default."
         }
       },
-      "description": "Where a conversation, or the work in it, moves to.",
       "required": [
         "to"
-      ]
+      ],
+      "description": "Where a conversation, or the work in it, moves to."
     },
     "AgentActionRefusal": {
       "oneOf": [
@@ -789,12 +789,12 @@
           "description": "Every account it may go on in by itself was at its limit too."
         }
       },
-      "description": "What `이어하기` on an agent its usage limit stopped has to know.",
       "required": [
         "current",
         "elsewhere",
         "known"
-      ]
+      ],
+      "description": "What `이어하기` on an agent its usage limit stopped has to know."
     },
     "AgentLogoMode": {
       "type": "string",
@@ -2729,11 +2729,11 @@
           "type": "string"
         }
       },
-      "description": "A move to another account that did not happen: where it was to go, and why\nnot, as the code `hide agent switch` answers, which the web words.",
       "required": [
         "to",
         "code"
-      ]
+      ],
+      "description": "A move to another account that did not happen: where it was to go, and why\nnot, as the code `hide agent switch` answers, which the web words."
     },
     "AgentTreeRow": {
       "type": "object",
@@ -16056,11 +16056,17 @@
       ]
     },
     "DocumentAuthority": {
-      "type": "string",
-      "enum": [
-        "outdated",
-        "card_newer",
-        "ask"
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "outdated",
+          "description": "The document holds: the card is kept, dimmed, and given to no agent.\nA contradiction whose words settle nothing is this one too, since the\nrepository's own text was reviewed and Hide asks the operator nothing\n(operator decision 2026-12-29); `ask` is how a store of before then\nwrote it."
+        },
+        {
+          "type": "string",
+          "const": "card_newer",
+          "description": "The operator clearly corrected the document: the card is given, and\ngoes into the document with the Project's next bundle."
+        }
       ]
     },
     "DocumentKind": {
@@ -20684,9 +20690,7 @@
             "disable",
             "delete",
             "forget",
-            "undo",
-            "card_right",
-            "doc_right"
+            "undo"
           ]
         },
         {
@@ -20698,6 +20702,11 @@
           "type": "string",
           "const": "dismiss",
           "description": "\"안 올림\": not until the card changes (B29)."
+        },
+        {
+          "type": "string",
+          "const": "card_right",
+          "description": "The card holds over the document Hide went by."
         },
         {
           "type": "string",
@@ -21306,146 +21315,10 @@
         },
         {
           "type": "string",
-          "const": "unbuilt",
-          "description": "The card's decision is not built and no branch builds it; the card is\nasked about once."
-        },
-        {
-          "type": "string",
           "const": "ready",
           "description": "The card is committed on its batch's branch, which waits for the\noperator's decision (PRD hide-ai-branch-first-apply D-13)."
         }
       ]
-    },
-    "MemoryQuestion": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "docs_disagree"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "document": {
-              "$ref": "#/$defs/MemoryDocument"
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "document"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "promote"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "human_session_count": {
-              "type": "integer",
-              "format": "uint",
-              "minimum": 0,
-              "description": "Distinct sessions that carried the operator's own words."
-            },
-            "pulled_session_count": {
-              "type": "integer",
-              "format": "uint",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "human_session_count",
-            "pulled_session_count"
-          ],
-          "description": "\"저장소 문서로 올릴까요?\" with the counts that crossed the bar."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "failed"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "start_failure": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/MemoryStartFailure"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "start_failure"
-          ],
-          "description": "The attempt ended with no pull request, try again: \"PR 없이 끝남\", or,\nwhen its agent never started, why."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unbuilt"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "reason"
-          ],
-          "description": "The card's decision is not built and no branch builds it: \"아직 안\n만든 결정\", with what the agent saw, until the operator leaves it."
-        }
-      ],
-      "description": "One thing the Memory tab asks the operator (B28-B32)."
     },
     "MemoryRow": {
       "type": "object",
@@ -21622,56 +21495,6 @@
         "human"
       ],
       "description": "Where a card came from: one event of one session."
-    },
-    "MemoryStartFailure": {
-      "type": "object",
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/MemoryStartFailureCode"
-        },
-        "detail": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The last line the new pane's shell showed for `shell_starting`, at\nmost [`MemoryStartFailure::DETAIL_CHARS`] characters, or the reason\na worker could not process a card; the other\nanswers' words are the diagnostic log's (`promotion.start_failed`)."
-        }
-      },
-      "required": [
-        "code",
-        "detail"
-      ],
-      "description": "Why a failed promotion's agent never started, as its spawn answered."
-    },
-    "MemoryStartFailureCode": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "card_not_processed"
-          ]
-        },
-        {
-          "type": "string",
-          "const": "shell_starting",
-          "description": "The new pane's shell stopped in its startup files (a question)."
-        },
-        {
-          "type": "string",
-          "const": "agent_not_started",
-          "description": "The agent's start ended at the shell without the agent, twice."
-        },
-        {
-          "type": "string",
-          "const": "agent_hook_not_ready",
-          "description": "Hide's hook for the agent is not in place where it would run; that\nmachine's row in Settings says why."
-        },
-        {
-          "type": "string",
-          "const": "other",
-          "description": "Any other answer: the device, the lock, the engine's refusal."
-        }
-      ]
     },
     "MemoryUnavailableSnapshot": {
       "oneOf": [
@@ -30336,13 +30159,6 @@
           },
           "description": "Live cards, the most recently changed first."
         },
-        "questions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MemoryQuestion"
-          },
-          "description": "What the operator is asked about (B28): cards suggested for a\nrepository file, then promotions that ended without a pull request."
-        },
         "analysis": {
           "$ref": "#/$defs/MemoryAnalysisState"
         },
@@ -30438,7 +30254,6 @@
         "evicted_cards",
         "evicted_through_unix_ms",
         "rows",
-        "questions",
         "analysis",
         "checking_card",
         "check_resume_at_unix_ms",
@@ -38318,7 +38133,7 @@
         "confirm",
         "auto_pr"
       ],
-      "description": "How a raised suggestion is applied (D-28): the operator confirms each,\nor Hide opens its pull request or issue by itself. Hide never merges."
+      "description": "How a raised suggestion is applied (D-28): Hide fixes it ahead on its own\nbranch, or asks the operator before each. Hide never merges."
     },
     "SuggestionAttemptPhase": {
       "oneOf": [
@@ -38626,19 +38441,12 @@
           "format": "uint",
           "minimum": 0,
           "description": "What the operator has to do in the 제안 tab: new suggestions and\nrows that are the operator's turn."
-        },
-        "rail": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "The 제안 tab's number plus the Memory tab's own; none while the head\nswitch is off."
         }
       },
       "required": [
-        "suggestions",
-        "rail"
+        "suggestions"
       ],
-      "description": "The tab's number and the rail's (D-01)."
+      "description": "The tab's number, which the rail shows too (D-01)."
     },
     "SuggestionDismissedSnapshot": {
       "type": "object",
@@ -39021,35 +38829,23 @@
       ],
       "description": "Why a press on a global instruction line wrote nothing (B5, B8-B10,\nB29), as the row says it."
     },
-    "SuggestionMemory": {
+    "SuggestionMemoryCard": {
       "type": "object",
       "properties": {
-        "body": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The card's text, cut as the Memory list cuts it."
-        },
-        "human_sessions": {
+        "number": {
           "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "Sessions that carried the operator's own words for it."
+          "format": "uint64",
+          "minimum": 0
         },
-        "pulled_sessions": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "Sessions whose agent read it in full."
+        "title": {
+          "type": "string"
         }
       },
       "required": [
-        "body",
-        "human_sessions",
-        "pulled_sessions"
+        "number",
+        "title"
       ],
-      "description": "A Memory card offered for the documents, as its row opens: the card's\ntext and its evidence. The document it goes into is the agent's choice,\nshown as a branch before it merges."
+      "description": "One Memory card of a bundle, as its row lists it. The document it goes\ninto is the agent's choice, shown as a branch before it merges."
     },
     "SuggestionOutcome": {
       "oneOf": [
@@ -39248,25 +39044,12 @@
           "type": "boolean",
           "description": "The row's evidence was opened and none of its words could be read,\nso it cannot be applied (B7)."
         },
-        "memory_cards": {
+        "cards": {
           "type": "array",
           "items": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
+            "$ref": "#/$defs/SuggestionMemoryCard"
           },
-          "description": "The Memory cards a promotion batch's row carries, which the row\nnames `정정 N개 문서에 반영` (PRD hide-ai-branch-first-apply B20);\nempty for a notebook line."
-        },
-        "memory": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SuggestionMemory"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "A Memory card offered for the documents: what it says and how much\nthe operator leaned on it; none for other rows."
+          "description": "The Memory cards a bundle's row puts into the documents, which the\nrow counts in its title and lists; empty for a notebook line."
         }
       },
       "required": [
@@ -39290,8 +39073,7 @@
         "watch",
         "local",
         "evidence_unconfirmed",
-        "memory_cards",
-        "memory"
+        "cards"
       ]
     },
     "SuggestionSettings": {

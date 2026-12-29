@@ -6,9 +6,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentAuthority {
+    /// The document holds: the card is kept, dimmed, and given to no agent.
+    /// A contradiction whose words settle nothing is this one too, since the
+    /// repository's own text was reviewed and Hide asks the operator nothing
+    /// (operator decision 2026-12-29); `ask` is how a store of before then
+    /// wrote it.
+    #[serde(alias = "ask")]
     Outdated,
+    /// The operator clearly corrected the document: the card is given, and
+    /// goes into the document with the Project's next bundle.
     CardNewer,
-    Ask,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -93,5 +100,12 @@ mod tests {
         let old = r#"{"authority":"card_newer","document":"AGENTS.md","document_text":"a","document_at_unix_ms":null,"operator_text":"b","operator_at_unix_ms":1,"source_session":null}"#;
         let read: DocumentComparison = serde_json::from_str(old).unwrap();
         assert_eq!((read.document_sentence, read.replacement), (None, None));
+    }
+
+    #[test]
+    fn a_disagreement_stored_as_a_question_reads_as_the_documents() {
+        let old = r#"{"authority":"ask","document":"AGENTS.md","document_text":"a","document_at_unix_ms":null,"operator_text":"b","operator_at_unix_ms":1,"source_session":null}"#;
+        let read: DocumentComparison = serde_json::from_str(old).unwrap();
+        assert_eq!(read.authority, DocumentAuthority::Outdated);
     }
 }

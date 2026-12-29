@@ -346,7 +346,7 @@ fn settings(
     SuggestionSettingsSnapshot {
         suggestions_enabled: settings.suggestions_enabled,
         quantity: settings.quantity,
-        apply_mode: settings.apply_mode,
+        apply_mode: settings.mode(),
         signals: Signal::ALL
             .into_iter()
             .map(|signal| SuggestionSignalSnapshot {
@@ -383,7 +383,7 @@ pub fn unreviewed_auto_pr(notebook: &Notebook, lives: &BTreeMap<LineId, LineLife
 /// The tab, as the worker reads it.
 pub fn project(input: &ReadInput<'_>) -> ProjectSuggestionsSnapshot {
     let empty = LineLife::default();
-    let auto_held = input.state.settings.apply_mode == ApplyMode::AutoPr
+    let auto_held = input.state.settings.mode() == ApplyMode::AutoPr
         && unreviewed_auto_pr(input.notebook, input.lives);
     let mut rows = input
         .notebook
@@ -404,7 +404,7 @@ pub fn project(input: &ReadInput<'_>) -> ProjectSuggestionsSnapshot {
                 outcome: line.outcome.unwrap_or(Outcome::Pr),
                 basis: basis(line),
                 auto: life.attempt.as_ref().is_some_and(|attempt| attempt.auto),
-                hold: (state == SuggestionState::New && auto_held)
+                hold: (state == SuggestionState::New && auto_held && line.is_document_fix())
                     .then_some(SuggestionHold::AutoPrUnreviewed),
                 returned_after_skip: state == SuggestionState::New && life.rose_after_skip(),
                 escalated: life
@@ -430,8 +430,7 @@ pub fn project(input: &ReadInput<'_>) -> ProjectSuggestionsSnapshot {
                     }),
                 local: local(line, life, input.index, input.global),
                 evidence_unconfirmed: false,
-                memory_cards: Vec::new(),
-                memory: None,
+                cards: Vec::new(),
             })
         })
         .collect::<Vec<_>>();

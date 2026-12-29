@@ -539,6 +539,35 @@ pub struct Promotion {
     pub building_branch: Option<String>,
 }
 
+/// The code a card's failure begins with when its agent said the card belongs
+/// in no document, its reason after a unit separator.
+const CARD_SKIPPED: &str = "card_not_processed";
+
+impl Promotion {
+    /// Whether the agent that read the card and the documents said it belongs
+    /// in none of them: that is its answer, and nobody is asked about it.
+    pub fn skipped(&self) -> bool {
+        self.state == PromotionState::Failed
+            && self
+                .failure
+                .as_deref()
+                .is_some_and(|failure| failure.split('\u{1f}').next() == Some(CARD_SKIPPED))
+    }
+
+    /// Whether Hide may start this failed attempt again by itself: a recent
+    /// one that left nothing behind, until it was started
+    /// [`crate::PROMOTION_ATTEMPTS`] times. A card already on its branch
+    /// failed on the way to a pull request the operator pressed for, who sees
+    /// that at once.
+    pub fn retries_itself(&self, now_unix_ms: u64) -> bool {
+        self.state == PromotionState::Failed
+            && !self.skipped()
+            && self.target_path.is_none()
+            && self.attempt < crate::PROMOTION_ATTEMPTS
+            && now_unix_ms < self.started_at_unix_ms + crate::PROMOTION_REST_MS
+    }
+}
+
 /// What a promotion batch's agent is asked to do on its branch (PRD
 /// hide-ai-branch-first-apply D-01, D-06, B12).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3399,7 +3428,11 @@ impl MemoryStore {
         )? == 1)
     }
 
-    /// A skipped card returns to To ask while its peers retain their shared PR.
+    /// A card its agent says belongs in no document, or left without a word
+    /// while it finished the others, leaves the attempt while its peers keep
+    /// their shared branch; it stays an ordinary card and is asked about no
+    /// more until its text changes. An attempt that ended as a whole is
+    /// `failed` alone ([`Self::move_promotion`]).
     pub fn skip_promotion(
         &mut self,
         project_id: &str,
@@ -3411,7 +3444,7 @@ impl MemoryStore {
     ) -> Result<bool, MemoryError> {
         self.require_writer()?;
         let failure = format!(
-            "card_not_processed\u{1f}{}",
+            "{CARD_SKIPPED}\u{1f}{}",
             reason
                 .chars()
                 .take(crate::OUTDATED_REASON_LIMIT_CHARS)
@@ -3499,6 +3532,100 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<PromotionSuggestion>, MemoryError> {
         self.promotion_candidates(project_id, now_unix_ms, limit, true)
+    }
+
+    /// The cards the Project's documents should take next, as one bundle of
+    /// at most [`crate::PROMOTION_BATCH_LIMIT`]: first the documents the
+    /// operator corrected, the latest first, then the strongest suggestions.
+    /// None while an earlier bundle is under way or waits for its branch or
+    /// pull request, nor for [`crate::PROMOTION_REST_MS`] after one started or
+    /// was passed over, so what a press takes away uncovers nothing new.
+    pub fn promotion_bundle(
+        &self,
+        project_id: &str,
+        now_unix_ms: u64,
+    ) -> Result<Vec<u64>, MemoryError> {
+        // A pointer the background check wrote (`merged` with no attempt) is
+        // no bundle of the operator's.
+        let resting: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM card_promotions p JOIN memory_items i ON i.id=p.item_id WHERE i.project_id=?1 \
+             AND ((p.attempt>0 AND p.state IN ('running','pr_open','ready')) \
+             OR ((p.attempt>0 OR p.state='dismissed') AND p.started_at_ms>?2)))",
+            params![
+                project_id,
+                now_unix_ms.saturating_sub(crate::PROMOTION_REST_MS)
+            ],
+            |row| row.get(0),
+        )?;
+        if resting {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT i.number FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+             JOIN card_comparisons c ON c.item_id=i.id AND c.revision=i.current_revision \
+             LEFT JOIN card_promotions p ON p.item_id=i.id AND (p.revision=i.current_revision OR p.state IN ('running','pr_open','building','ready')) \
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.planned=0 AND r.kind IN ('rule','lesson','decision') AND NOT {} \
+             AND json_extract(c.data,'$.authority')='card_newer' AND (p.item_id IS NULL OR p.state='outdated') \
+             ORDER BY COALESCE(json_extract(c.data,'$.operator_at_unix_ms'),0) DESC,i.number DESC LIMIT ?2",
+            hold::held(3)
+        ))?;
+        let mut bundle = statement
+            .query_map(
+                params![project_id, crate::PROMOTION_BATCH_LIMIT as u64, now_unix_ms],
+                |row| row.get::<_, u64>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        bundle.extend(
+            self.promotion_suggestions(
+                project_id,
+                now_unix_ms,
+                crate::PROMOTION_BATCH_LIMIT - bundle.len(),
+            )?
+            .into_iter()
+            .map(|suggestion| suggestion.number),
+        );
+        Ok(bundle)
+    }
+
+    /// When an agent last started to put cards into any Project's documents,
+    /// whatever came of it; 0 for never. An attempt none started for has no
+    /// agent.
+    pub fn last_promotion_start(&self) -> Result<u64, MemoryError> {
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(MAX(started_at_ms),0) FROM card_promotions WHERE agent_id IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The bundle Hide starts again by itself: the cards of one failed
+    /// attempt a day after it failed, up to [`crate::PROMOTION_ATTEMPTS`]
+    /// starts. A card its agent said belongs in no document is not one.
+    pub fn promotion_retry(
+        &self,
+        project_id: &str,
+        now_unix_ms: u64,
+    ) -> Result<Vec<u64>, MemoryError> {
+        let failed = self
+            .promotions(project_id)?
+            .into_iter()
+            .filter(|(_, promotion)| {
+                promotion.retries_itself(now_unix_ms)
+                    && promotion.updated_at_unix_ms + crate::PROMOTION_RETRY_MS <= now_unix_ms
+            })
+            .collect::<Vec<_>>();
+        let Some(branch) = failed
+            .first()
+            .and_then(|(_, promotion)| promotion.branch.clone())
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(failed
+            .into_iter()
+            .filter(|(_, promotion)| promotion.branch.as_ref() == Some(&branch))
+            .map(|(number, _)| number)
+            .take(crate::PROMOTION_BATCH_LIMIT)
+            .collect())
     }
 
     /// The cards that cross the bar but whose text the check before a
@@ -3601,23 +3728,16 @@ impl MemoryStore {
         Ok(changed == 1)
     }
 
-    pub fn resolve_document_comparison(
-        &mut self,
-        project_id: &str,
-        number: u64,
-        card_right: bool,
-    ) -> Result<bool, MemoryError> {
+    /// The operator says the card holds over the document Hide went by: it is
+    /// given again and goes into the document with the next bundle.
+    pub fn uphold_card(&mut self, project_id: &str, number: u64) -> Result<bool, MemoryError> {
         let item = self
             .item_by_number(project_id, number)?
             .ok_or(MemoryError::ProjectMissing)?;
         let mut comparison = self
             .document_comparison(project_id, number)?
             .ok_or_else(|| MemoryError::InvalidState("card_has_no_document_comparison".into()))?;
-        comparison.authority = if card_right {
-            crate::DocumentAuthority::CardNewer
-        } else {
-            crate::DocumentAuthority::Outdated
-        };
+        comparison.authority = crate::DocumentAuthority::CardNewer;
         self.set_document_comparison(project_id, number, item.revision, &comparison)
     }
 
@@ -7229,7 +7349,7 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             assert!(store.retrieve(&query).unwrap().items.is_empty());
         }
         let comparison = crate::DocumentComparison {
-            authority: crate::DocumentAuthority::Ask,
+            authority: crate::DocumentAuthority::Outdated,
             document: "AGENTS.md".into(),
             document_text: "Run tests before lint".into(),
             document_at_unix_ms: None,
@@ -7298,7 +7418,7 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             1
         );
         let mut comparison = crate::DocumentComparison {
-            authority: crate::DocumentAuthority::Ask,
+            authority: crate::DocumentAuthority::Outdated,
             document: "AGENTS.md".into(),
             document_text: "Run tests before lint".into(),
             document_at_unix_ms: None,
@@ -7309,7 +7429,6 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             replacement: None,
         };
         for authority in [
-            crate::DocumentAuthority::Ask,
             crate::DocumentAuthority::CardNewer,
             crate::DocumentAuthority::Outdated,
         ] {
@@ -8224,6 +8343,158 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             .map(|item| item.text)
             .collect::<Vec<_>>();
         assert_eq!(given, ["Use blue buttons"]);
+    }
+
+    #[test]
+    fn a_projects_documents_take_one_bundle_a_week_corrections_first() {
+        // Operator decision 2026-12-29: a press or a pass over uncovers no
+        // other card, and a document the operator corrected goes in first.
+        let (_temp, mut store, project) = store();
+        let now = 30 * 86_400_000;
+        let day = 86_400_000;
+        for (index, text) in [
+            "Lint before tests",
+            "Bound worker queues",
+            "Keep one owner for every process",
+            "Name every port",
+            "Close every file",
+            "Log every refusal",
+            "Reply in the language typed",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let number = index as u64 + 1;
+            for session in ["s1", "s2"] {
+                let relation = match store.item_by_number(&project, number).unwrap() {
+                    Some(card) => CandidateRelation::Same { target_id: card.id },
+                    None => CandidateRelation::New,
+                };
+                store
+                    .apply_candidates(
+                        &sourced_batch(&project, &format!("{number}-{session}"), session),
+                        &[candidate(text, relation)],
+                    )
+                    .unwrap();
+            }
+            assert!(store.mark_promotion_checked(&project, number, 1).unwrap());
+        }
+        let bundle = |store: &MemoryStore, at| store.promotion_bundle(&project, at).unwrap();
+        assert_eq!(bundle(&store, now), [1, 2, 3, 4, 5]);
+        let comparison = |authority| crate::DocumentComparison {
+            authority,
+            document: "AGENTS.md".into(),
+            document_text: "Reply in English".into(),
+            document_at_unix_ms: None,
+            operator_text: "Reply in the language typed".into(),
+            operator_at_unix_ms: Some(90),
+            source_session: None,
+            document_sentence: None,
+            replacement: None,
+        };
+        for (number, authority) in [
+            (6, crate::DocumentAuthority::Outdated),
+            (7, crate::DocumentAuthority::CardNewer),
+        ] {
+            assert!(
+                store
+                    .set_document_comparison(&project, number, 1, &comparison(authority))
+                    .unwrap()
+            );
+        }
+        assert_eq!(bundle(&store, now), [7, 1, 2, 3, 4]);
+
+        let attempt = |state, attempt, failure: Option<&str>| Promotion {
+            state,
+            revision: 1,
+            attempt,
+            agent_id: None,
+            branch: Some("bundle".into()),
+            pr_number: None,
+            repository: None,
+            target_path: None,
+            started_at_unix_ms: now,
+            updated_at_unix_ms: now,
+            failure: failure.map(str::to_owned),
+            building_branch: None,
+        };
+        // A pointer the background check wrote holds nothing.
+        store
+            .set_promotion(&project, 5, &attempt(PromotionState::Merged, 0, None))
+            .unwrap();
+        assert_eq!(bundle(&store, now), [7, 1, 2, 3, 4]);
+        // Started, and still waiting for its branch past the week.
+        store
+            .set_promotion(&project, 1, &attempt(PromotionState::Ready, 1, None))
+            .unwrap();
+        for at in [now, now + 8 * day] {
+            assert_eq!(bundle(&store, at), Vec::<u64>::new());
+        }
+        // Settled, the next one waits out the week.
+        for settled in [
+            attempt(PromotionState::Merged, 1, None),
+            attempt(PromotionState::Dismissed, 0, None),
+        ] {
+            store.set_promotion(&project, 1, &settled).unwrap();
+            assert_eq!(bundle(&store, now + 6 * day), Vec::<u64>::new());
+            assert_eq!(bundle(&store, now + 8 * day), [7, 2, 3, 4]);
+        }
+
+        // One attempt's cards start again together a day after it failed,
+        // three starts at most; what an agent left out starts never.
+        let retry = |store: &MemoryStore, at| store.promotion_retry(&project, at).unwrap();
+        for (number, failed) in [
+            (
+                1,
+                attempt(PromotionState::Failed, 2, Some("agent_not_started")),
+            ),
+            (2, attempt(PromotionState::Failed, 2, None)),
+            (
+                3,
+                attempt(
+                    PromotionState::Failed,
+                    2,
+                    Some("card_not_processed\u{1f}The operator's own choice"),
+                ),
+            ),
+        ] {
+            store.set_promotion(&project, number, &failed).unwrap();
+        }
+        assert_eq!(retry(&store, now + day - 1), Vec::<u64>::new());
+        assert_eq!(retry(&store, now + day), [1, 2]);
+        assert_eq!(retry(&store, now + 8 * day), Vec::<u64>::new());
+        // A card already on its branch failed on the way to a pull request
+        // the operator pressed for: that is theirs to see.
+        store
+            .set_promotion(
+                &project,
+                2,
+                &Promotion {
+                    target_path: Some("AGENTS.md".into()),
+                    ..attempt(PromotionState::Failed, 2, None)
+                },
+            )
+            .unwrap();
+        assert_eq!(retry(&store, now + day), [1]);
+        // Only an attempt an agent started for takes the day.
+        assert_eq!(store.last_promotion_start().unwrap(), 0);
+        store
+            .set_promotion(
+                &project,
+                4,
+                &Promotion {
+                    agent_id: Some("agent-1".into()),
+                    ..attempt(PromotionState::Merged, 1, None)
+                },
+            )
+            .unwrap();
+        assert_eq!(store.last_promotion_start().unwrap(), now);
+        for number in [1, 2] {
+            store
+                .set_promotion(&project, number, &attempt(PromotionState::Failed, 3, None))
+                .unwrap();
+        }
+        assert_eq!(retry(&store, now + day), Vec::<u64>::new());
     }
 
     #[test]

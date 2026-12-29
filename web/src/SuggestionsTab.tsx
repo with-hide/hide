@@ -165,8 +165,10 @@ function Card({ row, project, actions }: { row: SuggestionRow; project: ProjectS
   const ready = branch !== null && !row.attempt?.failure;
   const working = row.state === "hide_ai_working";
   const title = suggestionProblem(t, row);
-  const better = row.plan?.title ?? (row.local || row.memory ? null : row.fix ?? (row.outcome === "issue" ? t("suggestions.issueFix") : null));
+  const better = row.plan?.title ?? (row.local ? null : row.fix ?? (row.outcome === "issue" ? t("suggestions.issueFix") : null));
   const sessions = row.sessions;
+  // A bundle lists its cards from the start, so only its branch has more to unfold.
+  const folds = row.cards.length === 0 || branch !== null;
   useEffect(() => {
     if (open) self.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
@@ -179,12 +181,11 @@ function Card({ row, project, actions }: { row: SuggestionRow; project: ProjectS
           {row.auto ? <Badge data-suggestion-auto="true">{t("suggestions.auto")}</Badge> : null}
         </div>
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-xs text-caption text-muted-foreground">
-          {row.source === "memory" ? <span className="font-mono text-subtle-foreground" data-suggestion-memory={row.id}>{row.id}</span> : null}
           {sessions > 0 ? <span data-suggestion-seen={sessions}>{t("suggestions.seen", { count: sessions })}</span> : null}
-          {sessions > 0 || row.source === "memory" ? <span aria-hidden="true">·</span> : null}
-          <Button variant="text-link" size="inline" aria-expanded={open} onClick={() => useUiStore.getState().showHideAiTab("suggestions", open ? null : row.id)} data-suggestion-toggle={row.id}>
+          {sessions > 0 ? <span aria-hidden="true">·</span> : null}
+          {folds ? <Button variant="text-link" size="inline" aria-expanded={open} onClick={() => useUiStore.getState().showHideAiTab("suggestions", open ? null : row.id)} data-suggestion-toggle={row.id}>
             {t(open ? "suggestions.fold" : sessions > 0 ? "suggestions.seeSessions" : "suggestions.unfold")}
-          </Button>
+          </Button> : null}
           {branch ? <AgentLink pane={row.attempt?.agent_pane ?? null} actions={actions} /> : null}
         </span>
       </header>
@@ -207,7 +208,8 @@ function Card({ row, project, actions }: { row: SuggestionRow; project: ProjectS
           ) : null}
         </dl>
       ) : null}
-      {offer && (row.local || row.memory || (open && row.plan)) ? <Fix row={row} open={open} /> : null}
+      {row.cards.length > 0 ? <BundleCards row={row} /> : null}
+      {offer && (row.local || (open && row.plan)) ? <Fix row={row} open={open} /> : null}
       {branch && !open ? <BranchSummary branch={branch} /> : null}
       {open ? <Detail row={row} project={project} actions={actions} card /> : null}
       {open && branch ? <BranchFiles row={row} branch={branch} project={project} actions={actions} /> : null}
@@ -263,13 +265,13 @@ function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSu
       <div className="pointer-events-none relative grid min-w-0 grid-cols-[auto_1fr] gap-x-sm gap-y-xs px-xs py-sm">
         <SuggestionMarkIcon mark={mark} />
         <div className={cn("flex min-w-0 items-start gap-xs", working && "opacity-(--opacity-dimmed)")}>
-          {row.source === "memory" ? <span className="mt-xxs shrink-0 font-mono text-caption text-subtle-foreground" data-suggestion-memory={row.id}>{row.id}</span> : null}
           <span className={cn("min-w-0 flex-1 break-keep text-body", row.group === "applied" ? "text-subtle-foreground" : "text-foreground", !open && "line-clamp-2")} title={title}>{title}</span>
           {row.auto ? <span className="mt-xxs shrink-0 rounded-sm bg-secondary px-xs text-micro font-medium text-subtle-foreground" data-suggestion-auto="true">{t("suggestions.auto")}</span> : null}
         </div>
         <Lines row={row} open={open} project={project} actions={actions} />
         {!offered(row) && row.group !== "applied" ? <AgentAsk pane={row.attempt?.agent_pane ?? null} actions={actions} /> : null}
         <Fix row={row} open={open} />
+        {open && row.cards.length > 0 ? <BundleCards row={row} /> : null}
         {open ? <Detail row={row} project={project} actions={actions} /> : null}
         {open && row.attempt?.phase === "ready" && row.attempt.branch ? <BranchFiles row={row} branch={row.attempt.branch} project={project} actions={actions} /> : null}
         <Buttons row={row} project={project} actions={actions} />
@@ -428,7 +430,6 @@ function Fix({ row, open }: { row: SuggestionRow; open: boolean }) {
   if (!offered(row)) return null;
   if (row.local) return <LocalFix row={row} line={row.local.line} open={open} />;
   if (row.plan) return <PlanFix row={row} plan={row.plan} open={open} />;
-  if (row.memory) return <MemoryFix row={row} open={open} />;
   const text = row.fix ?? (row.outcome === "issue" ? t("suggestions.issueFix") : null);
   if (!text) return null;
   return (
@@ -454,29 +455,17 @@ function PlanFix({ row, plan, open }: { row: SuggestionRow; plan: SuggestionPlan
   );
 }
 
-/**
- * A Memory card offered for the documents: how often the operator said it
- * and agents read it, and, opened, the card itself and that the agent picks
- * the document and shows the branch before it merges.
- */
-function MemoryFix({ row, open }: { row: SuggestionRow; open: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const memory = row.memory!;
-  const counts = [
-    memory.human_sessions > 0 ? t("suggestions.memory.said", { count: memory.human_sessions }) : null,
-    memory.pulled_sessions > 0 ? t("suggestions.memory.pulled", { count: memory.pulled_sessions }) : null,
-  ].filter(Boolean).join(" · ");
+/** What a Memory bundle puts into the documents, one line a card; a row under way keeps it, so what merges is known without its diff. */
+function BundleCards({ row }: { row: SuggestionRow }) {
   return (
-    <div className="col-start-2 flex min-w-0 flex-col gap-xxs text-caption" data-suggestion-fix={row.id} data-suggestion-memory-card={row.id}>
-      {counts ? <span className="text-muted-foreground">{counts}</span> : null}
-      {open && memory.body ? (
-        <>
-          <span className="text-micro text-muted-foreground">{t("suggestions.memory.body")}</span>
-          <p className="whitespace-pre-wrap break-keep rounded-xs bg-secondary px-xs py-xxs text-foreground" data-suggestion-memory-body="true">{memory.body}</p>
-        </>
-      ) : null}
-      {open ? <span className="text-muted-foreground" data-suggestion-memory-where="true">{t("suggestions.memory.where")}</span> : null}
-    </div>
+    <ul className="col-start-2 flex min-w-0 flex-col gap-xxs text-caption text-foreground" data-suggestion-cards={row.cards.length}>
+      {row.cards.map((card) => (
+        <li key={card.number} className="flex min-w-0 items-baseline gap-xs">
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
+          <span className="min-w-0 break-keep">{card.title}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -2379,7 +2379,7 @@ export type DeviceCatalogState = "resolving" | "ready" | "unavailable";
  * Where a review and its confirmation stand.
  */
 export type DiskCleanupPhase = "loading" | "review" | "removing" | "complete" | "failed";
-export type DocumentAuthority = "outdated" | "card_newer" | "ask";
+export type DocumentAuthority = "outdated" | "card_newer";
 export type DormantPhase =
   | (
       | "saving_close"
@@ -2650,9 +2650,10 @@ export type MachineProfilesState = "idle" | "loading" | "ready" | "failed";
  * One operator action on a Project's Memory (`memory_action`).
  */
 export type MemoryAction =
-  | ("enable" | "disable" | "delete" | "forget" | "undo" | "card_right" | "doc_right")
+  | ("enable" | "disable" | "delete" | "forget" | "undo")
   | "promote"
   | "dismiss"
+  | "card_right"
   | "revive"
   | "recheck"
   | "undo_change";
@@ -2712,42 +2713,7 @@ export type MemoryChange1 =
  * use.
  */
 export type MemoryCardKind = ("rule" | "decision" | "lesson" | "fact" | "preference") | "habit";
-export type MemoryPromotionState =
-  ("running" | "pr_open") | "merged" | "failed" | "unconfirmed" | "building" | "unbuilt" | "ready";
-/**
- * One thing the Memory tab asks the operator (B28-B32).
- */
-export type MemoryQuestion =
-  | {
-      kind: "docs_disagree";
-      number: number;
-      title: string;
-      document: MemoryDocument;
-    }
-  | {
-      kind: "promote";
-      number: number;
-      title: string;
-      /**
-       * Distinct sessions that carried the operator's own words.
-       */
-      human_session_count: number;
-      pulled_session_count: number;
-    }
-  | {
-      kind: "failed";
-      number: number;
-      title: string;
-      start_failure: MemoryStartFailure | null;
-    }
-  | {
-      kind: "unbuilt";
-      number: number;
-      title: string;
-      reason: string | null;
-    };
-export type MemoryStartFailureCode =
-  "card_not_processed" | "shell_starting" | "agent_not_started" | "agent_hook_not_ready" | "other";
+export type MemoryPromotionState = ("running" | "pr_open") | "merged" | "failed" | "unconfirmed" | "building" | "ready";
 /**
  * Why a Project's Memory cannot be read.
  */
@@ -3215,8 +3181,8 @@ export type SuggestionsGithub = "connected" | "missing";
  */
 export type SuggestionQuantity = "few" | "normal" | "many";
 /**
- * How a raised suggestion is applied (D-28): the operator confirms each,
- * or Hide opens its pull request or issue by itself. Hide never merges.
+ * How a raised suggestion is applied (D-28): Hide fixes it ahead on its own
+ * branch, or asks the operator before each. Hide never merges.
  */
 export type SuggestionApplyMode = "confirm" | "auto_pr";
 /**
@@ -4165,13 +4131,10 @@ export interface SnapshotTypes {
   MemoryPromotionAgentSnapshot?: MemoryPromotionAgentSnapshot;
   MemoryPromotionSnapshot?: MemoryPromotionSnapshot;
   MemoryPromotionState?: MemoryPromotionState;
-  MemoryQuestion?: MemoryQuestion;
   MemoryRow?: MemoryRow;
   MemorySearchSnapshot?: MemorySearchSnapshot;
   MemorySection?: MemorySection;
   MemorySourceSnapshot?: MemorySourceSnapshot;
-  MemoryStartFailure?: MemoryStartFailure;
-  MemoryStartFailureCode?: MemoryStartFailureCode;
   MemoryUnavailableSnapshot?: MemoryUnavailableSnapshot;
   MemoryUndoBlocked?: MemoryUndoBlocked;
   MemoryUnread?: MemoryUnread;
@@ -4602,7 +4565,7 @@ export interface SnapshotTypes {
   SuggestionImprovementKind?: SuggestionImprovementKind;
   SuggestionLocal?: SuggestionLocal;
   SuggestionLocalFailure?: SuggestionLocalFailure;
-  SuggestionMemory?: SuggestionMemory;
+  SuggestionMemoryCard?: SuggestionMemoryCard;
   SuggestionOutcome?: SuggestionOutcome;
   SuggestionPlan?: SuggestionPlan;
   SuggestionQuantity?: SuggestionQuantity;
@@ -14456,19 +14419,6 @@ export interface MemoryPromotionSnapshot {
   github_failure: GithubFailureCategory | null;
 }
 /**
- * Why a failed promotion's agent never started, as its spawn answered.
- */
-export interface MemoryStartFailure {
-  code: MemoryStartFailureCode;
-  /**
-   * The last line the new pane's shell showed for `shell_starting`, at
-   * most [`MemoryStartFailure::DETAIL_CHARS`] characters, or the reason
-   * a worker could not process a card; the other
-   * answers' words are the diagnostic log's (`promotion.start_failed`).
-   */
-  detail: string | null;
-}
-/**
  * One card of a Project's Memory list (B21).
  */
 export interface MemoryRow {
@@ -14582,11 +14532,6 @@ export interface ProjectMemory {
    * Live cards, the most recently changed first.
    */
   rows: MemoryRow[];
-  /**
-   * What the operator is asked about (B28): cards suggested for a
-   * repository file, then promotions that ended without a pull request.
-   */
-  questions: MemoryQuestion[];
   analysis: MemoryAnalysisState;
   /**
    * Only the card admitted by the running check, never the whole backlog.
@@ -17536,16 +17481,10 @@ export interface SuggestionRow {
    */
   evidence_unconfirmed: boolean;
   /**
-   * The Memory cards a promotion batch's row carries, which the row
-   * names `정정 N개 문서에 반영` (PRD hide-ai-branch-first-apply B20);
-   * empty for a notebook line.
+   * The Memory cards a bundle's row puts into the documents, which the
+   * row counts in its title and lists; empty for a notebook line.
    */
-  memory_cards: number[];
-  /**
-   * A Memory card offered for the documents: what it says and how much
-   * the operator leaned on it; none for other rows.
-   */
-  memory: SuggestionMemory | null;
+  cards: SuggestionMemoryCard[];
 }
 /**
  * What a document fix changes, written by the investigation once it has
@@ -17737,26 +17676,15 @@ export interface SuggestionLocal {
   failure: SuggestionLocalFailure | null;
 }
 /**
- * A Memory card offered for the documents, as its row opens: the card's
- * text and its evidence. The document it goes into is the agent's choice,
- * shown as a branch before it merges.
+ * One Memory card of a bundle, as its row lists it. The document it goes
+ * into is the agent's choice, shown as a branch before it merges.
  */
-export interface SuggestionMemory {
-  /**
-   * The card's text, cut as the Memory list cuts it.
-   */
-  body: string | null;
-  /**
-   * Sessions that carried the operator's own words for it.
-   */
-  human_sessions: number;
-  /**
-   * Sessions whose agent read it in full.
-   */
-  pulled_sessions: number;
+export interface SuggestionMemoryCard {
+  number: number;
+  title: string;
 }
 /**
- * The tab's number and the rail's (D-01).
+ * The tab's number, which the rail shows too (D-01).
  */
 export interface SuggestionCountsSnapshot {
   /**
@@ -17764,11 +17692,6 @@ export interface SuggestionCountsSnapshot {
    * rows that are the operator's turn.
    */
   suggestions: number;
-  /**
-   * The 제안 tab's number plus the Memory tab's own; none while the head
-   * switch is off.
-   */
-  rail: number;
 }
 /**
  * The Hide global instruction, as the 제안 tab shows it: its file, which
