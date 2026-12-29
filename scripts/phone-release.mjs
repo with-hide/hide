@@ -226,13 +226,22 @@ export async function preparePhone({ source, dist, stage, secrets, fetcher = fet
   return manifest;
 }
 
-export async function confirmPhone(stage, fetcher = fetch) {
+// The host's edge can go on serving the site before for a while after it says the upload is live, so the lists that name
+// a release are read again until they name this one; every file is then checked once.
+const LISTS_READ = 40;
+const betweenReads = () => new Promise(done => setTimeout(done, 3_000));
+async function serves(expected, numbers, fetcher) {
+  return JSON.stringify(await json(`${ORIGIN}/phone-site.json`, fetcher)) === JSON.stringify(expected) &&
+    JSON.stringify(await json(`${ORIGIN}/protocols.json`, fetcher)) === JSON.stringify(numbers);
+}
+export async function confirmPhone(stage, fetcher = fetch, pause = betweenReads) {
   const root = resolve(stage, '.vercel/output/static');
   const expected = JSON.parse(await readFile(resolve(root, 'phone-site.json'), 'utf8'));
   const numbers = inventory(expected);
-  const actual = await json(`${ORIGIN}/phone-site.json`, fetcher);
-  if (JSON.stringify(actual) !== JSON.stringify(expected) ||
-      JSON.stringify(await json(`${ORIGIN}/protocols.json`, fetcher)) !== JSON.stringify(numbers)) throw new Error('Production phone site does not match this release.');
+  for (let read = 1; !(await serves(expected, numbers, fetcher)); read++) {
+    if (read === LISTS_READ) throw new Error('Production phone site does not match this release.');
+    await pause();
+  }
   for (const [path, entry] of Object.entries(expected.files)) {
     const { bytes, headers } = await get(`${ORIGIN}/${path}`, fetcher);
     if (sha256(bytes) !== entry.sha256 || bytes.length !== entry.size) throw new Error(`Production phone file differs: ${path}`);
