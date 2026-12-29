@@ -65,7 +65,7 @@ function ContinueMenu({ agent, known, actions }: { agent: AgentRow; known: reado
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (asking) go(asking); }}>{t("agents.continue.action")}</AlertDialogAction>
+            <AlertDialogAction variant="default" onClick={() => { if (asking) go(asking); }}>{t("agents.continue.action")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
