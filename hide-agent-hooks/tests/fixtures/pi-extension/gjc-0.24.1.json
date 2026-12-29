@@ -1,0 +1,766 @@
+{
+ "host": "gjc 0.24.1",
+ "captured": "2026-12-29, a private HOME, a scripted OpenAI-compatible model, a capture extension",
+ "sequence": [
+  "session_start",
+  "before_agent_start",
+  "agent_start",
+  "message_end.custom",
+  "message_end.user",
+  "message_end.custom",
+  "message_end.assistant",
+  "tool_call.bash",
+  "tool_result.bash",
+  "message_end.toolResult",
+  "message_end.assistant",
+  "tool_call.search_tool_bm25",
+  "tool_result.search_tool_bm25",
+  "message_end.toolResult",
+  "message_end.assistant",
+  "tool_call.search_tool_bm25",
+  "tool_result.search_tool_bm25",
+  "message_end.toolResult",
+  "message_end.assistant",
+  "tool_call.ask",
+  "tool_result.ask",
+  "message_end.toolResult",
+  "message_end.assistant",
+  "tool_call.task",
+  "tool_result.task",
+  "message_end.toolResult",
+  "message_end.assistant",
+  "agent_end",
+  "sub.session_start",
+  "sub.before_agent_start",
+  "sub.agent_start",
+  "sub.message_end.custom",
+  "sub.message_end.custom",
+  "sub.message_end.user",
+  "sub.message_end.custom",
+  "sub.message_end.assistant",
+  "sub.tool_call.bash",
+  "sub.tool_result.bash",
+  "sub.message_end.toolResult",
+  "sub.message_end.assistant",
+  "sub.tool_call.yield",
+  "sub.tool_result.yield",
+  "sub.session_shutdown",
+  "agent_start",
+  "message_end.custom",
+  "message_end.assistant",
+  "agent_end",
+  "session_context_clear",
+  "session_switch"
+ ],
+ "samples": {
+  "session_start": {
+   "event": {
+    "type": "session_start"
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "before_agent_start": {
+   "event": {
+    "type": "before_agent_start",
+    "prompt": "go @@samples"
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "agent_start": {
+   "event": {
+    "type": "agent_start",
+    "lifecycleScope": {
+     "attemptId": "60f43906-d534-499b-af48-5d8a2a25c610",
+     "generation": 1,
+     "lineage": "main"
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "message_end.custom": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "custom",
+     "customType": "hide-capture",
+     "display": false,
+     "attribution": "agent",
+     "timestamp": 1798508090174
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "message_end.user": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "user",
+     "attribution": "user",
+     "timestamp": 1798508090156
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "message_end.assistant": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Shell."
+      },
+      {
+       "type": "toolCall",
+       "id": "call_2_0",
+       "name": "bash",
+       "arguments": {
+        "command": "echo hide-sample"
+       }
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "journey",
+     "model": "journey-model",
+     "usage": {
+      "input": 902,
+      "output": 20,
+      "cacheRead": 100,
+      "cacheWrite": 0,
+      "totalTokens": 1022,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     },
+     "stopReason": "toolUse",
+     "timestamp": 1798508090189,
+     "responseId": "ced1b6fbc",
+     "duration": 113,
+     "ttft": 5,
+     "promptPrefix": {
+      "hash": "0b011bc6a2a966ba",
+      "messages": 3,
+      "reusedMessages": 0,
+      "previousMessages": 0,
+      "change": "initial"
+     }
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_call.bash": {
+   "event": {
+    "type": "tool_call",
+    "toolName": "bash",
+    "toolCallId": "call_2_0",
+    "input": {
+     "command": "echo hide-sample",
+     "timeout": 300
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_result.bash": {
+   "event": {
+    "type": "tool_result",
+    "toolName": "bash",
+    "toolCallId": "call_2_0",
+    "input": {
+     "command": "echo hide-sample",
+     "timeout": 300
+    },
+    "isError": false
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "message_end.toolResult": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "toolResult",
+     "toolCallId": "call_2_0",
+     "toolName": "bash",
+     "isError": false,
+     "timestamp": 1798508090622
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_call.search_tool_bm25": {
+   "event": {
+    "type": "tool_call",
+    "toolName": "search_tool_bm25",
+    "toolCallId": "call_3_0",
+    "input": {
+     "query": "ask the user a clarifying question"
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_result.search_tool_bm25": {
+   "event": {
+    "type": "tool_result",
+    "toolName": "search_tool_bm25",
+    "toolCallId": "call_3_0",
+    "input": {
+     "query": "ask the user a clarifying question"
+    },
+    "isError": false
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_call.ask": {
+   "event": {
+    "type": "tool_call",
+    "toolName": "ask",
+    "toolCallId": "call_5_0",
+    "input": {
+     "questions": [
+      {
+       "id": "color",
+       "question": "Which color?",
+       "options": [
+        {
+         "label": "Red"
+        },
+        {
+         "label": "Blue"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_result.ask": {
+   "event": {
+    "type": "tool_result",
+    "toolName": "ask",
+    "toolCallId": "call_5_0",
+    "input": {
+     "questions": [
+      {
+       "id": "color",
+       "question": "Which color?",
+       "options": [
+        {
+         "label": "Red"
+        },
+        {
+         "label": "Blue"
+        }
+       ]
+      }
+     ]
+    },
+    "isError": false
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_call.task": {
+   "event": {
+    "type": "tool_call",
+    "toolName": "task",
+    "toolCallId": "call_6_0",
+    "input": {
+     "agent": "executor",
+     "tasks": [
+      {
+       "id": "Look",
+       "description": "look",
+       "assignment": "@@sub Read the parser and say what it does."
+      }
+     ]
+    }
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "tool_result.task": {
+   "event": {
+    "type": "tool_result",
+    "toolName": "task",
+    "toolCallId": "call_6_0",
+    "input": {
+     "agent": "executor",
+     "tasks": [
+      {
+       "id": "Look",
+       "description": "look",
+       "assignment": "@@sub Read the parser and say what it does."
+      }
+     ]
+    },
+    "isError": false
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "agent_end": {
+   "event": {
+    "type": "agent_end",
+    "stopReason": "completed",
+    "messages": "[omitted]"
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "sub.session_start": {
+   "event": {
+    "type": "session_start"
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.before_agent_start": {
+   "event": {
+    "type": "before_agent_start",
+    "prompt": "Complete the assignment below, thoroughly:\n\n@@sub Read the parser and say what it does."
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.agent_start": {
+   "event": {
+    "type": "agent_start",
+    "lifecycleScope": {
+     "attemptId": "f31aaeb3-11f3-44b8-a468-a8bd5265bbd6",
+     "generation": 1,
+     "lineage": "main"
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.message_end.custom": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "custom",
+     "customType": "volatile-project-context",
+     "display": false,
+     "attribution": "agent",
+     "timestamp": 1798508097006
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.message_end.user": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "user",
+     "attribution": "agent",
+     "timestamp": 1798508097001
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.message_end.assistant": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Sub working."
+      },
+      {
+       "type": "toolCall",
+       "id": "call_8_0",
+       "name": "bash",
+       "arguments": {
+        "command": "sleep 2; echo sub"
+       }
+      }
+     ],
+     "api": "openai-completions",
+     "provider": "journey",
+     "model": "journey-model",
+     "usage": {
+      "input": 908,
+      "output": 20,
+      "cacheRead": 100,
+      "cacheWrite": 0,
+      "totalTokens": 1028,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     },
+     "stopReason": "toolUse",
+     "timestamp": 1798508097026,
+     "responseId": "c000d6c10",
+     "duration": 9,
+     "ttft": 2,
+     "promptPrefix": {
+      "hash": "1536f79972ade6cb",
+      "messages": 4,
+      "reusedMessages": 0,
+      "previousMessages": 0,
+      "change": "initial"
+     }
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.tool_call.bash": {
+   "event": {
+    "type": "tool_call",
+    "toolName": "bash",
+    "toolCallId": "call_8_0",
+    "input": {
+     "command": "sleep 2; echo sub",
+     "timeout": 300
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.tool_result.bash": {
+   "event": {
+    "type": "tool_result",
+    "toolName": "bash",
+    "toolCallId": "call_8_0",
+    "input": {
+     "command": "sleep 2; echo sub",
+     "timeout": 300
+    },
+    "isError": false
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.message_end.toolResult": {
+   "event": {
+    "type": "message_end",
+    "message": {
+     "role": "toolResult",
+     "toolCallId": "call_8_0",
+     "toolName": "bash",
+     "isError": false,
+     "timestamp": 1798508099329
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.tool_call.yield": {
+   "event": {
+    "type": "tool_call",
+    "toolName": "yield",
+    "toolCallId": "call_9_0",
+    "input": {
+     "result": {
+      "data": {
+       "ok": true
+      }
+     }
+    }
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.tool_result.yield": {
+   "event": {
+    "type": "tool_result",
+    "toolName": "yield",
+    "toolCallId": "call_9_0",
+    "input": {
+     "result": {
+      "data": {
+       "ok": true
+      }
+     }
+    },
+    "isError": false
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "sub.session_shutdown": {
+   "event": {
+    "type": "session_shutdown"
+   },
+   "ctx": {
+    "hasUI": false,
+    "sessionMetadata": {
+     "kind": "sub",
+     "taskDepth": 1,
+     "parentTaskPrefix": "0-Look",
+     "currentAgentType": "executor"
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+    "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+   }
+  },
+  "session_context_clear": {
+   "event": {
+    "type": "session_context_clear",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+    "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+   }
+  },
+  "session_switch": {
+   "event": {
+    "type": "session_switch",
+    "reason": "new",
+    "previousSessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl"
+   },
+   "ctx": {
+    "hasUI": true,
+    "sessionMetadata": {
+     "kind": "main",
+     "taskDepth": 0
+    },
+    "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-35-06-469Z_01a2bf6f-d2e5-703a-b06f-1d4309b673f7.jsonl",
+    "sessionId": "01a2bf6f-d2e5-703a-b06f-1d4309b673f7"
+   }
+  }
+ }
+}

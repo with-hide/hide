@@ -39,7 +39,7 @@ __HIDE_GUARD_LOOK__
 // counts live here, and the main session's binding reports them. `asked` holds the tasks a `task` call asked for that
 // no subagent has taken yet, oldest first.
 // `planRecord` is where Hide keeps the pane's plan, once a prompt's answer said, and `plan` what was read there last.
-const shared = { children: new Map(), asked: [], publish: null, rootSession: null, rootNative: null, planRecord: null, plan: {} };
+const shared = __HIDE_SHARED__{ children: new Map(), asked: [], publish: null, rootSession: null, rootNative: null, planRecord: null, plan: {} }__HIDE_SHARED_END__;
 
 /**
  * Whether this process is a Hide Bot seat's agent (ADR 0068): it names no pane and carries the reference the core
@@ -55,7 +55,7 @@ function managed(env) {
   if (!env.HIDE_PANE_ID && !seat(env)) return false;
   // omp marks every shell it starts with OMPCODE=1 and Pi with PI_SESSION_ID: an agent started there is not
   // the pane's agent, and its prompts must not take the pane's letters.
-  if (env.OMPCODE === "1" || env.PI_SESSION_ID) return false;
+  if (__HIDE_NESTED__env.OMPCODE === "1" || env.PI_SESSION_ID) return false;
   return helperPresent();
 }
 
@@ -238,7 +238,7 @@ function child(id) {
  */
 function noteAsked(event) {
   const input = event?.input;
-  if (AGENT !== "omp" || event?.toolName !== "task" || !Array.isArray(input?.tasks)) return;
+  if (__HIDE_NO_COUNTS__ || event?.toolName !== "task" || !Array.isArray(input?.tasks)) return;
   const words = (value) => (typeof value === "string" ? value.trim() : "");
   for (const task of input.tasks) {
     const text = words(task?.task);
@@ -487,7 +487,7 @@ function onSessionStart(state, ctx) {
     state.told = null;
     if (state.dialog) tellTurn(state, ctx);
   }
-  if (AGENT === "omp") {
+  if (__HIDE_COUNTS_START__) {
     // A new session in the pane starts its counts at zero, as Claude Code's SessionStart does.
     shared.children.clear();
     shared.asked = [];
@@ -507,7 +507,7 @@ function quiet(handler) {
   };
 }
 
-export default function hide(pi) {
+__HIDE_EXPORT__function hide(pi) {
   if (typeof pi?.on !== "function") return;
   // Outside the pane's own agent Hide has no letters, counts or guidance for the session, but a guarded project's
   // protections hold there too (PRD agent-guardrails B22).
@@ -549,7 +549,7 @@ export default function hide(pi) {
   };
   on("session_start", (_event, ctx) => onSessionStart(state, ctx));
   // omp reports a session the operator switched to with its own event.
-  on("session_switch", (_event, ctx) => onSessionStart(state, ctx));
+  on("session_switch", (_event, ctx) => onSessionStart(state, ctx));__HIDE_MORE_EVENTS__
   // Past the budget the prompt goes on unchanged, and letters it would have carried stay pending in Hide.
   on("before_agent_start", async (event, ctx) => {
     if (subagent(ctx)) takeAsked(ctx.agent.id, event?.prompt);
@@ -582,9 +582,9 @@ export default function hide(pi) {
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
     if (aborted(event)) setTurn(state, ctx, "idle");
-    else if (AGENT === "omp") setTurn(state, ctx, "done");
+    else if (__HIDE_ENDS_TURN__) setTurn(state, ctx, "done");
     // Each turn's end reports the counts again, as Claude Code's Stop does.
-    if (AGENT === "omp") void publishCounts(state, true);
+    if (__HIDE_COUNTS_REST__) void publishCounts(state, true);
   });
   on("agent_settled", (_event, ctx) => {
     if (!root(ctx)) return;
@@ -609,7 +609,7 @@ export default function hide(pi) {
     }
     if (!state.root) return;
     state.closed = true;
-    if (shared.publish && AGENT === "omp") shared.publish = null;
+    if (shared.publish && __HIDE_COUNTS_CLOSE__) shared.publish = null;
     // A prompt or tool call still asking has no one to answer; a confirmation or a count finishes on its own budget.
     for (const running of state.running) {
       if (["prompt", "tool", "start"].includes(running.hideOperation)) {
@@ -647,4 +647,4 @@ function guardOnly(pi) {
       }),
     );
   } catch {}
-}
+}__HIDE_HOST__

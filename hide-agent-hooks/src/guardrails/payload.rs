@@ -254,6 +254,56 @@ pub const OMP_UNJUDGED: [&str; 26] = [
     "yield",
 ];
 
+/// gjc 0.24.1's tools whose calls Hide's extension hands on as another tool's
+/// (`pi_extension/gjc_host.js`), so the lists above judge them: `monitor` and
+/// `bisect` as `bash`, `python` as `eval` and `vim` as `edit`.
+pub const GJC_READ_AS_ANOTHER: [&str; 4] = ["bisect", "monitor", "python", "vim"];
+
+/// gjc 0.24.1's other built-in tools, its hidden ones last, which no guard
+/// judges: they search, ask, plan, wait, drive a page or a screen, talk to a
+/// service (`github` can push there, `ssh` runs a command on another machine)
+/// or keep gjc's own notes, goals and skills. `task` starts an agent whose own
+/// calls are judged, `cron` keeps a prompt whose turn is judged as any, and
+/// `recipe` and `debug` run a project's own program as a script a shell runs
+/// does.
+pub const GJC_UNJUDGED: [&str; 35] = [
+    "ask",
+    "ast_grep",
+    "browser",
+    "calc",
+    "checkpoint",
+    "computer",
+    "cron",
+    "debug",
+    "find",
+    "github",
+    "goal",
+    "irc",
+    "job",
+    "move_session",
+    "recall",
+    "recipe",
+    "reflect",
+    "render_mermaid",
+    "report_issue",
+    "retain",
+    "rewind",
+    "search",
+    "search_tool_bm25",
+    "skill",
+    "skill_discovery",
+    "ssh",
+    "subagent",
+    "task",
+    "telegram_send",
+    "todo_write",
+    "web_search",
+    "report_finding",
+    "report_metric",
+    "resolve",
+    "yield",
+];
+
 /// OpenCode 2.6.7's other built-in tools, which no guard judges: they search,
 /// read, ask, reach the web, or name, list and make things of OpenCode's own.
 /// Four kinds of them make others act, and what those do is judged by itself:
@@ -677,6 +727,7 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
         ),
         ("Pi", script(HookDialect::Pi, "bash")),
         ("omp", script(HookDialect::Omp, "bash")),
+        ("Gajae-Code", script(HookDialect::Gjc, "bash")),
         ("Hermes", script(HookDialect::Hermes, "terminal")),
         ("OpenCode", script(HookDialect::OpenCode, "shell")),
     ];
@@ -737,7 +788,7 @@ pub(crate) fn every_runtimes_file_write(path: &str) -> Vec<(&'static str, Option
                     json!({"toolCall": {"name": "write_to_file", "args": {"TargetFile": path, "CodeContent": "x"}}, "workspacePaths": ["/r"]}),
                     dialect,
                 ),
-                HookDialect::Pi | HookDialect::Omp | HookDialect::OpenCode => {
+                HookDialect::Pi | HookDialect::Omp | HookDialect::Gjc | HookDialect::OpenCode => {
                     action(dialect, "write", &named)
                 }
                 HookDialect::Hermes => action(dialect, "write_file", &named),

@@ -80,7 +80,11 @@ fn the_scripts_start_the_helper_by_its_path_and_carry_its_guidance() {
     std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_hide-agent-hooks"), &helper).unwrap();
 
-    for (agent, file) in [("pi", &pi_extension::PI), ("omp", &pi_extension::OMP)] {
+    for (agent, file) in [
+        ("pi", &pi_extension::PI),
+        ("omp", &pi_extension::OMP),
+        ("gjc", &pi_extension::GJC),
+    ] {
         let record = home
             .join(".hide")
             .join("agent-hooks")

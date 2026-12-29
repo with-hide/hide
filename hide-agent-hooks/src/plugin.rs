@@ -1,5 +1,5 @@
 //! The script files Hide owns in an agent's own extension folder: the one
-//! extension Pi and omp share (`crate::pi_extension`), Hermes's plugin
+//! extension Pi, omp and Gajae-Code share (`crate::pi_extension`), Hermes's plugin
 //! (`crate::hermes_plugin`), OpenCode's (`crate::opencode_plugin`), and the
 //! one builds before 1.3.0 wrote for OpenCode, which today's takes the place
 //! of ([`RetiredPlugin`]).
@@ -168,6 +168,7 @@ pub fn of(dialect: PluginDialect) -> &'static Plugin {
     match dialect {
         PluginDialect::Pi => &crate::pi_extension::PI_PLUGIN,
         PluginDialect::Omp => &crate::pi_extension::OMP_PLUGIN,
+        PluginDialect::Gjc => &crate::pi_extension::GJC_PLUGIN,
         PluginDialect::Hermes => &crate::hermes_plugin::PLUGIN,
         PluginDialect::OpenCode => &crate::opencode_plugin::PLUGIN,
     }

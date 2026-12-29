@@ -1,7 +1,8 @@
-// Hide's extension for Pi and omp, run in Node the way both hosts run it: the
+// Hide's extension for Pi, omp and Gajae-Code, run in Node the way each host runs it: the
 // file the helper crate generates (`hide_agent_hooks::pi_extension`), loaded as
 // a module whose default export receives the host's API, its handlers called
-// with the event and context shapes captured from Pi 1.0.4 and omp 18.7.0
+// with the event and context shapes captured from Pi 1.0.4, omp 18.7.0 and
+// gjc 0.24.1
 // (`tests/fixtures/pi-extension/`), and a stand-in helper that records each
 // call and answers as the test says (PRD pi-omp-extension D-11).
 //
@@ -19,15 +20,17 @@ import { pathToFileURL } from "node:url";
 import { writeAnswers } from "../stand-in-answers.mjs";
 
 const AGENT = process.env.HIDE_EXTENSION_AGENT;
-const FIXTURE = AGENT === "pi" ? "pi-1.0.4.json" : "omp-18.7.0.json";
+const FIXTURE = { pi: "pi-1.0.4.json", omp: "omp-18.7.0.json", gjc: "gjc-0.24.1.json" }[AGENT];
 const SAMPLES = JSON.parse(readFileSync(new URL(`../fixtures/pi-extension/${FIXTURE}`, import.meta.url), "utf8")).samples;
+// The extension's own version, which it tells the helper with each call: gjc's file has its own.
+const VERSION = AGENT === "gjc" ? 1 : 21;
 const LOG = process.env.HIDE_EXTENSION_HELPER_LOG;
 const ANSWERS = process.env.HIDE_EXTENSION_HELPER_ANSWERS;
 
 const PANE = { HIDE_PANE_ID: "w1:p1" };
 // A Hide Bot seat's agent names no pane and carries the reference the core handed the seat (ADR 0068).
 const SEAT = { HIDE_CAP_REF: "/state/pane-capabilities/seat.json" };
-const NESTED = ["OMPCODE", "PI_SESSION_ID"];
+const NESTED = ["OMPCODE", "PI_SESSION_ID", ...(AGENT === "gjc" ? ["GJCCODE"] : [])];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The global instruction guard's corpus, which the helper's guard is run on too (`src/global_guard.rs`), with
 // `{state}` as this account's state folder.
@@ -98,11 +101,13 @@ async function until(operation, count = 1, matches = () => true) {
 /** The context a handler receives, built from a captured one: the pane's own agent runs with a UI. */
 function context(name, overrides = {}) {
   const facts = sample(name).ctx;
-  const ui = overrides.hasUI ?? facts.agent?.kind !== "sub";
+  // gjc has no `mode`: only its own screen has a UI.
+  const screen = AGENT === "gjc" && overrides.mode ? overrides.mode === "tui" : undefined;
+  const ui = screen ?? overrides.hasUI ?? (facts.agent ?? facts.sessionMetadata)?.kind !== "sub";
   const file = overrides.sessionFile === undefined ? facts.sessionFile : overrides.sessionFile;
   return {
     hasUI: ui,
-    mode: overrides.mode ?? (ui ? "tui" : facts.mode),
+    ...(AGENT === "gjc" ? { sessionMetadata: facts.sessionMetadata } : { mode: overrides.mode ?? (ui ? "tui" : facts.mode) }),
     cwd: "/checkouts/fixture",
     ...(facts.agent ? { agent: facts.agent } : {}),
     sessionManager: {
@@ -135,6 +140,11 @@ function bind(module, host = {}) {
     },
     /** Another session's binding of the same module, as omp makes for each subagent. */
     session: () => bind(module),
+    /** Another session's own load of the module in the same process, as gjc makes for each subagent. */
+    async loaded() {
+      loads += 1;
+      return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`));
+    },
   };
 }
 
@@ -147,6 +157,8 @@ async function extension(env = PANE, host = {}) {
   Object.assign(process.env, env);
   // A fresh module per test: omp shares the module between its sessions, and a test must not.
   loads += 1;
+  // What gjc's sessions share is kept on the process, which is another one for each test.
+  delete globalThis[Symbol.for("hide.extension")];
   return bind(await import(`${pathToFileURL(process.env.HIDE_EXTENSION).href}?load=${loads}`), host);
 }
 
@@ -239,7 +251,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start", ...(AGENT === "gjc" ? ["agent_failed", "session_branch", "session_context_clear"] : [])].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
@@ -345,7 +357,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 21 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: VERSION });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -803,7 +815,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
   const native_session = sample("session_start").ctx.sessionId;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 21 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: VERSION });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -830,7 +842,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
     const native_session = sample("session_start").ctx.sessionId;
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 21 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: VERSION });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).
@@ -921,6 +933,108 @@ if (AGENT === "omp") {
     await host.emit("agent_end", sample("agent_end").event, context("agent_end"));
     await until("subagents", before + 1);
     assert.equal(counts().at(-1), "0/1");
+  });
+} else if (AGENT === "gjc") {
+  const session = async (host, name, event = {}, overrides = {}) =>
+    host.emit(name, { type: name, ...event }, context("agent_end", overrides));
+  const file = (name) => `/fixture-home/.gjc/agent/sessions/v2-other/${name}.jsonl`;
+
+  test("gjc's subagent, which loads the module anew, counts for the pane from its start to its shutdown", async () => {
+    const host = await extension();
+    answer({ start: { context: "" }, subagents: { reported: true } });
+    await host.emit("session_start", sample("session_start").event, context("session_start"));
+    await until("subagents", 1, (input) => input.working === 0 && input.done === 0);
+    await host.emit("tool_call", sample("tool_call.task").event, context("tool_call.task"));
+
+    const sub = await host.loaded();
+    await sub.emit("session_start", sample("sub.session_start").event, context("sub.session_start"));
+    await until("subagents", 1, (input) => input.working === 1);
+    const prompt = await sub.emit("before_agent_start", sample("sub.before_agent_start").event, context("sub.before_agent_start"));
+    assert.equal(prompt, undefined, "a subagent's prompt carries nothing");
+    await sub.emit("agent_start", sample("sub.agent_start").event, context("sub.agent_start"));
+    const [named] = await until("subagents", 1, (input) => input.running?.[0]?.kind !== undefined);
+    const [running] = named.input.running;
+    assert.deepEqual([running.id, running.kind, running.task], ["0-Look", "executor", "look"]);
+    await sub.emit("session_shutdown", sample("sub.session_shutdown").event, context("sub.session_shutdown"));
+    await until("subagents", 1, (input) => input.working === 0 && input.done === 1);
+    assert.equal(made("prompt").length, 0);
+  });
+
+  test("a subagent's write is held by the plan of the pane's own session", async () => {
+    const record = path.join(homedir(), "plan-record.json");
+    const host = await extension();
+    await started(host, "");
+    answer({ prompt: { context: "", letters: [], plan_record: record }, tool: { deny: "Not run: plan" } });
+    await prompt(host);
+    writeFileSync(record, JSON.stringify({ version: 1, session: "s", bounds: { write: true, shell: true }, context: {} }));
+    const sub = await host.loaded();
+    const write = { ...sample("tool_call.bash").event, toolName: "write", input: { path: "a.txt", content: "x" } };
+    assert.deepEqual(await sub.emit("tool_call", write, context("sub.session_start")), { block: true, reason: "Not run: plan" });
+    rmSync(record, { force: true });
+  });
+
+  test("a tool of gjc's own is asked about as the call the guards know", async () => {
+    policy({ files: true });
+    try {
+      const host = await extension();
+      await started(host, "");
+      const asked = async (toolName, input) => {
+        const before = made("tool").length;
+        await host.emit("tool_call", { type: "tool_call", toolName, toolCallId: toolName, input }, context("tool_call.bash"));
+        return made("tool").slice(before).map(({ input: { tool, command, args } }) => [tool, command ?? args]);
+      };
+      assert.deepEqual(await asked("monitor", { command: "tail -f .env", kind: "log", description: "d" }), [["bash", "tail -f .env"]]);
+      assert.deepEqual(await asked("bisect", { good: "a", bad: "b", run: "cat .env" }), [["bash", "cat .env"]]);
+      assert.deepEqual(await asked("python", { action: "execute", code: "open('.env')" }), [["eval", { code: "open('.env')", language: "py" }]]);
+      const cells = [{ language: "py", code: "1" }, { language: "js", code: "2" }];
+      assert.deepEqual(await asked("eval", { cells }), [["eval", { code: "1", language: "py" }], ["eval", { code: "2", language: "js" }]]);
+      assert.deepEqual(await asked("vim", { file: ".env", steps: [] }), [["edit", { path: ".env" }]]);
+      const moved = { path: "a.txt", edits: [{ op: "update", rename: ".env", diff: "x" }] };
+      assert.deepEqual(await asked("edit", moved), [["edit", { path: "a.txt", paths: [".env"] }]]);
+      assert.deepEqual(await asked("ask", { questions: [] }), []);
+      // The first cell a guard refuses ends the call.
+      answer({ tool: { deny: "Not run" } });
+      const refused = { type: "tool_call", toolName: "eval", toolCallId: "e", input: { cells } };
+      const before = made("tool").length;
+      assert.deepEqual(await host.emit("tool_call", refused, context("tool_call.bash")), { block: true, reason: "Not run" });
+      assert.equal(made("tool").length, before + 1);
+    } finally {
+      policy({});
+    }
+  });
+
+  test("a cleared context is given the guidance again, and a forked or moved session is told to Hide", async () => {
+    const host = await extension();
+    await started(host);
+    answer({ prompt: { context: "", letters: [], memory_start: false } });
+    const first = await prompt(host);
+    assert.match(first.message.content, /HIDE-GUIDANCE/);
+    await written(host, first.message);
+    assert.equal(await prompt(host), undefined, "the guidance is given once");
+    await session(host, "session_context_clear", { sessionId: "s" });
+    assert.match((await prompt(host)).message.content, /HIDE-GUIDANCE/);
+
+    answer({ session: { reported: true } });
+    await session(host, "session_branch", { previousSessionFile: "x" }, { sessionFile: file("forked") });
+    await until("session", 1, (input) => input.session_id === file("forked"));
+    // `move_session` fires no event of its own: the message after it names the new file.
+    await host.emit("message_end", sample("message_end.toolResult").event, context("message_end.toolResult", { sessionFile: file("moved") }));
+    await until("session", 1, (input) => input.session_id === file("moved"));
+    await host.emit("message_end", sample("message_end.toolResult").event, context("message_end.toolResult", { sessionFile: file("moved") }));
+    await settled(host);
+    assert.equal(made("session").filter((call) => call.input.session_id === file("moved")).length, 1);
+  });
+
+  test("a run that only makes room goes on, and one that failed is over", async () => {
+    const host = await extension();
+    answer({ turn: { reported: true } });
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    await until("turn", 1, (input) => input.turn === "working");
+    await session(host, "agent_end", { stopReason: "maintenance", maintenanceOutcome: "compacted", messages: [] });
+    await settled(host);
+    assert.deepEqual(made("turn").map((call) => call.input.turn), ["working"]);
+    await session(host, "agent_failed", { error: { code: "x", message: "y" } });
+    await until("turn", 1, (input) => input.turn === "done");
   });
 } else {
   test("Pi reports no subagent count and asks no question guard", async () => {

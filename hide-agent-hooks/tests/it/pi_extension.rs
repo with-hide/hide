@@ -1,4 +1,4 @@
-//! Hide's extension for Pi and omp as this build writes it, run in Node by
+//! Hide's extension for Pi, omp and Gajae-Code as this build writes it, run in Node by
 //! `tests/pi-extension/extension.test.mjs` once per agent against a stand-in
 //! helper and the event shapes captured from each host (PRD pi-omp-extension
 //! D-11), and its bytes pinned like the other hooks'.
@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hide_agent_hooks::pi_extension::{OMP, PI};
+use hide_agent_hooks::pi_extension::{GJC, OMP, PI};
 use hide_agent_hooks::plugin::PluginFile;
 
 fn crate_dir() -> PathBuf {
@@ -28,6 +28,11 @@ fn each_extension_keeps_its_pinned_bytes() {
         OMP.text(crate::hook_target(helper)),
         crate::routed_script(include_str!("../fixtures/hook-bytes/omp-extension.ts")),
         "the extension changed: raise pi_extension::VERSION and regenerate the fixture"
+    );
+    assert_eq!(
+        GJC.text(crate::hook_target(helper)),
+        crate::routed_script(include_str!("../fixtures/hook-bytes/gjc-extension.ts")),
+        "the extension changed: raise pi_extension::GJC_VERSION and regenerate the fixture"
     );
 }
 
@@ -67,6 +72,7 @@ pub(super) fn behaves_as_the_host_runs_it(file: &PluginFile, agent: &str) {
         )
         .env_remove("OMPCODE")
         .env_remove("PI_SESSION_ID")
+        .env_remove("GJCCODE")
         .output()
         .expect("node runs Hide's Pi and omp extension test; install Node 22 or later");
     assert!(

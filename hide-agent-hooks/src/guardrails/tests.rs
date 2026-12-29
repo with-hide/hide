@@ -1613,6 +1613,8 @@ fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_sam
                 payload::HERMES_UNJUDGED.as_slice(),
                 &payload::PI_UNJUDGED,
                 &payload::OMP_UNJUDGED,
+                &payload::GJC_UNJUDGED,
+                &payload::GJC_READ_AS_ANOTHER,
                 &payload::OPENCODE_UNJUDGED,
             ] {
                 assert!(!unjudged.contains(&tool), "{tool}");

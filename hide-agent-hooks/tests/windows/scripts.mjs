@@ -1,4 +1,4 @@
-// Hide's Pi and omp extension as this build writes it, loaded on Windows the way each host loads it and run against
+// Hide's Pi, omp and Gajae-Code extension as this build writes it, loaded on Windows the way each host loads it and run against
 // the real helper, so the path the file names, the spawn with no shell, stdin and stdout all cross Windows as they will
 // on an operator's machine.
 //
@@ -21,7 +21,7 @@ Object.assign(process.env, { HIDE_PANE_ID: "w1:p1" });
 const module = await import(pathToFileURL(process.env.HIDE_SCRIPT).href);
 
 async function extension() {
-  const samples = fixture(`pi-extension/${AGENT === "pi" ? "pi-1.0.4.json" : "omp-18.7.0.json"}`).samples;
+  const samples = fixture(`pi-extension/${{ pi: "pi-1.0.4.json", omp: "omp-18.7.0.json", gjc: "gjc-0.24.1.json" }[AGENT]}`).samples;
   const sample = (name) => structuredClone(samples[name]);
   // Both hosts name a session file by a Windows path here, `C:\...`, not the fixture's POSIX one.
   const sessionFile = win32.join(process.cwd(), ".pi", "agent", "sessions", "fixture", "session.jsonl");
@@ -59,7 +59,7 @@ async function extension() {
   const calling = { type: "message_end", message: { role: "assistant", content: [{ type: "toolCall", id: tool.toolCallId, name: "bash", arguments: {} }] } };
   await emit("message_end", calling, context("message_end.assistant"));
   const result = await emit("tool_result", tool, context("tool_result.bash"));
-  await emit("session_shutdown", sample("session_shutdown").event, context("session_shutdown"));
+  await emit("session_shutdown", { type: "session_shutdown" }, context("message_end.assistant"));
   // The extension answers nothing for a result it leaves as it is.
   return { prompts: added, tool_result: result === undefined ? tool.content[0].text : JSON.stringify(result) };
 }
