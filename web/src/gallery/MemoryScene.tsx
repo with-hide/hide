@@ -38,7 +38,7 @@ const ROWS: MemoryRow[] = [
   asked(row(2, "설명은 쉬운 말과 예시로 먼저 한다", "preference", 4, 1, 14, 1440 * MINUTE), 12),
   asked(row(4, "CI가 초록이면 묻지 않고 합친다", "rule", 5, 2, 11, 3 * 1440 * MINUTE), 9),
   habit(41, "SSH·백그라운드 명령은 표준 입력 닫기", 5, 0, true),
-  habit(42, "테스트 필터는 파일 경로로 지정하기", 4),
+  habit(42, "테스트 필터는 파일 경로로 지정하기", 3),
   habit(43, "zsh 변수는 단어로 나뉘지 않음", 10, 2),
   row(17, "스크린샷이 큰 세션을 읽다 막히면 종 알림이 멈추므로, 먼저 tool_result 크기를 확인한다", "lesson", 0, 0, 1, 60 * MINUTE),
   row(7, "앱 교체는 운영자가 요청할 때만 한다", "rule", 6, 4, 2, 5 * 1440 * MINUTE, { state: "running", agent: { name: "memory-promote-m7", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
@@ -94,6 +94,7 @@ export function memorySceneProject(state: MemorySceneState): ProjectMemory {
         sources: [
           { provider_label: "Claude Code", at_unix_ms: Date.now() - 1440 * MINUTE, human: false, note: "필터 'memory'가 폴더 이름에 걸려 e2e 400개가 모두 돌았어요" },
           { provider_label: "Codex", at_unix_ms: Date.now() - 3 * 1440 * MINUTE, human: false, note: "테스트 한 개를 고르려다 전체를 20분 돌렸어요" },
+          { provider_label: "Claude Code", at_unix_ms: Date.now() - 6 * 1440 * MINUTE, human: false, note: "단어로 고른 시험에 다른 시험 30개가 섞였어요" },
         ],
         previous: null, changes: [],
       },
