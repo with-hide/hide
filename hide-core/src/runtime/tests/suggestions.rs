@@ -103,6 +103,7 @@ fn the_tab_shows_the_workers_read_with_hide_ai_and_github_laid_on_it() {
         returned_after_skip: false,
         escalated: None,
         evidence: Vec::new(),
+        sessions: 0,
         attempt: None,
         watch: None,
         local: None,

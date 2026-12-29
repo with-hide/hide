@@ -7,7 +7,7 @@
 import { expect, test } from "@playwright/test";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot } from "./wire";
+import { enterWorkspace, openHideAiDetails, screenshot } from "./wire";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -138,6 +138,7 @@ test("Sleep after, the issue link and the worktree names live in Agents and Hide
 
     // D-24: Let AI name worktrees is a Hide AI feature now.
     await page.locator('[data-settings-tab="hideAi"]').click();
+    await openHideAiDetails(page);
     const features = page.locator('[data-settings-group="hide-ai-features"]');
     const names = features.locator("[data-issue-ai-worktree-name]");
     await expect(names).toHaveAttribute("data-issue-ai-worktree-name", "true");

@@ -3,7 +3,9 @@
 use crate::env::Env;
 use hide_core::{coordination::Command, delivery::Command as Delivery};
 use std::collections::BTreeMap;
-pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent adopt <id>\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
+use std::time::{Duration, Instant};
+
+pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent adopt <id>\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent switch <id> --profile <name> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
 
 pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
 
@@ -354,6 +356,91 @@ pub fn run_sleep(env: &Env, id: String, actor: Option<String>) -> Result<(), Str
     run_action(env, "agent_sleep", &id, actor.as_deref())
 }
 
+/// `hide agent switch <id> --profile <name> [--actor <id>]`: the registration
+/// to move, the profile of its agent it goes on in (with-hide/hide#3359), and
+/// the caller's own registration when it names one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwitchCli {
+    pub id: String,
+    pub profile: String,
+    pub actor: Option<String>,
+}
+
+/// Reads `hide agent switch`'s words after `switch`, in any order.
+pub fn parse_switch(args: &[String]) -> Result<SwitchCli, String> {
+    let value = |value: &String| {
+        (!value.is_empty()
+            && value.len() <= 256
+            && !value.starts_with("--")
+            && !value.chars().any(char::is_control))
+        .then(|| value.clone())
+    };
+    let (mut id, mut profile, mut actor) = (None, None, None);
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let slot = match word.as_str() {
+            "--profile" => &mut profile,
+            "--actor" => &mut actor,
+            _ => {
+                if id.is_some() {
+                    return Err(USAGE.to_owned());
+                }
+                id = Some(value(word).ok_or_else(|| USAGE.to_owned())?);
+                continue;
+            }
+        };
+        if slot.is_some() {
+            return Err(USAGE.to_owned());
+        }
+        *slot = Some(
+            words
+                .next()
+                .and_then(value)
+                .ok_or_else(|| USAGE.to_owned())?,
+        );
+    }
+    Ok(SwitchCli {
+        id: id.ok_or_else(|| USAGE.to_owned())?,
+        profile: profile.ok_or_else(|| USAGE.to_owned())?,
+        actor,
+    })
+}
+
+/// How long `hide agent switch` waits for the conversation to open: the
+/// agent's own quit, the copy and a start's own wait, each bounded in the
+/// core. Past it the answer says the move still runs.
+const SWITCH_WAIT: Duration = Duration::from_secs(300);
+/// How often it asks.
+const SWITCH_POLL: Duration = Duration::from_millis(500);
+
+/// Runs `hide agent switch`, printed in the same envelope as every `hide
+/// agent` answer once the conversation is open on the profile or the move
+/// failed.
+#[allow(clippy::disallowed_methods)] // a bounded production wait: the daemon answers each question at once
+pub fn run_switch(env: &Env, cli: SwitchCli) -> Result<(), String> {
+    let result = (|| {
+        let deadline = Instant::now() + SWITCH_WAIT;
+        let mut check = false;
+        loop {
+            // A pane's credential ends with the request it was made for.
+            let mut credential = crate::workspace_cli::Credential::acquire(env)?;
+            let answer = crate::workspace_cli::request_agent_switch(
+                &mut credential,
+                &cli.id,
+                cli.actor.as_deref(),
+                &cli.profile,
+                check,
+            )?;
+            if answer["result"]["state"] != "switching" || Instant::now() >= deadline {
+                return Ok(answer);
+            }
+            check = true;
+            std::thread::sleep(SWITCH_POLL);
+        }
+    })();
+    print_answer(result)
+}
+
 /// Runs `hide agent archive`, printed in the same envelope as every `hide
 /// agent` answer.
 pub fn run_archive(env: &Env, id: String, actor: Option<String>) -> Result<(), String> {
@@ -629,6 +716,56 @@ mod tests {
                 id: "agent-2".into(),
                 actor: None
             })
+        );
+    }
+
+    /// `hide agent switch` takes the id, the profile it goes on in, which it
+    /// cannot leave out, and the caller's own registration, in any order,
+    /// each once.
+    #[test]
+    fn switch_takes_an_id_a_profile_and_an_optional_actor() {
+        let args = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        for order in [
+            &["agent-2", "--profile", "work", "--actor", "agent-1"][..],
+            &["--actor", "agent-1", "--profile", "work", "agent-2"],
+            &["--profile", "work", "agent-2", "--actor", "agent-1"],
+        ] {
+            assert_eq!(
+                parse_switch(&args(order)),
+                Ok(SwitchCli {
+                    id: "agent-2".into(),
+                    profile: "work".into(),
+                    actor: Some("agent-1".into())
+                }),
+                "{order:?}"
+            );
+        }
+        for refused in [
+            &[][..],
+            &["agent-2"],
+            &["--profile", "work"],
+            &["agent-2", "agent-3", "--profile", "work"],
+            &["agent-2", "--profile"],
+            &["agent-2", "--profile", "--actor"],
+            &["agent-2", "--profile", "a", "--profile", "b"],
+            &["--now"],
+        ] {
+            assert!(parse_switch(&args(refused)).is_err(), "{refused:?}");
+        }
+        assert_eq!(
+            crate::cli::parse_args(&args(&[
+                "hide",
+                "agent",
+                "switch",
+                "agent-2",
+                "--profile",
+                "work"
+            ])),
+            Ok(crate::cli::CommandKind::AgentSwitch(SwitchCli {
+                id: "agent-2".into(),
+                profile: "work".into(),
+                actor: None
+            }))
         );
     }
 

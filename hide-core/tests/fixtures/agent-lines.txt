@@ -69,7 +69,7 @@ claude-code ["-i", "x"] carries a prompt: false
 claude-code ["--prompt-interactive=x"] carries a prompt: false
 claude-code closes its pane when sleeping: false
 claude-code quit key: Some("ctrl+c")
-claude-code quit again: Some("Press Ctrl-C again to exit")
+claude-code quit again: Some("again to exit")
 claude-code sleeps without a session: false
 claude-code resume reports the session: true
 claude-code brief after session: false

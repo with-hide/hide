@@ -259,6 +259,16 @@ enum Command {
         actor: Option<String>,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    AgentSwitch {
+        device_id: String,
+        pane_id: String,
+        expected: Context,
+        id: String,
+        actor: Option<String>,
+        profile: String,
+        check: bool,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Device {
         device_id: String,
         command: hide_core::device_command::DeviceCommand,
@@ -1188,6 +1198,35 @@ impl CoreHandle {
                 expected: expected.clone(),
                 id,
                 actor,
+                reply,
+            })
+            .map_err(|_| "agent_unavailable".to_owned())?;
+        result.recv().map_err(|_| "agent_unavailable".to_owned())?
+    }
+
+    /// `hide agent switch`, run on the owner thread; `check` only asks how the
+    /// caller's switch stands.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_switch(
+        &self,
+        device: &str,
+        pane: &str,
+        expected: &Context,
+        id: String,
+        actor: Option<String>,
+        profile: String,
+        check: bool,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::AgentSwitch {
+                device_id: device.to_owned(),
+                pane_id: pane.to_owned(),
+                expected: expected.clone(),
+                id,
+                actor,
+                profile,
+                check,
                 reply,
             })
             .map_err(|_| "agent_unavailable".to_owned())?;
@@ -2829,6 +2868,27 @@ fn serve(
                     &expected,
                     &id,
                     actor.as_deref(),
+                ));
+            }
+
+            Command::AgentSwitch {
+                device_id,
+                pane_id,
+                expected,
+                id,
+                actor,
+                profile,
+                check,
+                reply,
+            } => {
+                let _ = reply.send(core.agent_switch(
+                    &device_id,
+                    &pane_id,
+                    &expected,
+                    &id,
+                    actor.as_deref(),
+                    &profile,
+                    check,
                 ));
             }
 

@@ -1388,6 +1388,30 @@ pub fn request_agent_action(
     })
 }
 
+/// `hide agent switch`'s request: the registration, the caller's own when it
+/// names one, the profile it goes on in, and whether to ask only how that
+/// stands.
+pub fn request_agent_switch(
+    credential: &mut Credential,
+    id: &str,
+    actor: Option<&str>,
+    profile: &str,
+    check: bool,
+) -> Result<Value, String> {
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange(
+            path,
+            &reference,
+            json!({"type":"agent_switch","request_id":request_id,"id":id,"actor":actor,"profile":profile,"check":check}),
+            &request_id,
+            false,
+            after,
+        )
+    })
+}
+
 /// Losing the final capability claim cannot turn durable success into retry.
 pub fn request_delivery(
     credential: &mut Credential,

@@ -503,6 +503,55 @@ impl Runtime {
             .ok_or_else(|| Refusal::detailed(profiles::GONE, format!("{agent} {name}")))
     }
 
+    /// The profile a switch of the `kind` agent on `machine` names (`hide
+    /// agent switch --profile`, with-hide/hide#3359): the built-in default by
+    /// its own name (`None`), else a profile the machine lists that a start
+    /// may take now and whose account is not known to be signed out, with the
+    /// account its node keyed it by, which the conversation is carried to.
+    pub(super) fn switch_profile(
+        &self,
+        machine: &str,
+        kind: &str,
+        name: &str,
+    ) -> Result<Option<crate::launch::LaunchProfile>, Refusal> {
+        let agent = agent_of(kind)?;
+        let builtin = hide_agent_adapter::Profile::builtin_default(&agent);
+        if name.eq_ignore_ascii_case(&builtin.name) {
+            return Ok(None);
+        }
+        let listed = self.listed_profiles(machine)?;
+        let profile = listed
+            .profiles
+            .iter()
+            .find(|profile| profile.kind == agent && profile.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| Refusal::detailed(profiles::GONE, format!("{agent} {name}")))?;
+        if !profile.startable {
+            return Err(Refusal::detailed(
+                profiles::REFUSED,
+                format!("{agent} {name} cannot be started now"),
+            ));
+        }
+        // A profile with variables of its own may sign in by one of them,
+        // which the look at its account does not see.
+        if profile.env_keys.is_empty()
+            && profile.login == Some(hide_node_link::profiles::ProfileLogin::SignedOut)
+        {
+            return Err(Refusal::detailed(
+                profiles::SIGNED_OUT,
+                format!("{agent} {name} is signed out"),
+            ));
+        }
+        let account = profile
+            .account_key
+            .clone()
+            .ok_or_else(|| Refusal::detailed(profiles::UNANSWERED, format!("{agent} {name}")))?;
+        Ok(Some(crate::launch::LaunchProfile {
+            id: ProfileId(profile.id.clone()),
+            name: profile.name.clone(),
+            account,
+        }))
+    }
+
     /// The profile `id` as `machine` lists it.
     fn listed_profile(&self, machine: &str, id: &str) -> Result<ProfileId, Refusal> {
         if ProfileId(id.to_owned()).is_default() {

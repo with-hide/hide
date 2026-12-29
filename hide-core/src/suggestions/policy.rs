@@ -56,8 +56,9 @@ pub(crate) const DECAY_HALF_LIFE_MS: u64 = 30 * DAY_MS;
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "SuggestionQuantity"))]
 pub enum Quantity {
-    Few,
+    // One at a time (operator decision 2026-12-29).
     #[default]
+    Few,
     Normal,
     Many,
 }
@@ -271,6 +272,6 @@ mod tests {
             "D-42: few, normal, many"
         );
         assert!(Quantity::ALL.iter().all(|q| q.open_cap() <= STORED_NEW_CAP));
-        assert_eq!(Quantity::default(), Quantity::Normal);
+        assert_eq!(Quantity::default(), Quantity::Few);
     }
 }

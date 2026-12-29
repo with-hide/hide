@@ -1657,6 +1657,87 @@ pub fn sleep_next_action(code: &str) -> &'static str {
     }
 }
 
+/// What a caller does about each refusal `hide agent switch` gives
+/// (with-hide/hide#3359): its own codes, a profile's, and the codes for who
+/// may ask and for which registration.
+pub fn switch_next_action(code: &str) -> &'static str {
+    match code {
+        "agent_switch_unsupported" => {
+            "Hide carries only Claude Code and Codex conversations between profiles; start a new agent on the other profile instead"
+        }
+        "agent_switch_working" => {
+            "The agent is working or was just written to, so nothing was moved; run the command again once it rests"
+        }
+        "agent_switch_waiting_for_you" => {
+            "The agent asks the operator something, so nothing was moved; have that answered first"
+        }
+        "agent_switch_activity_unknown" => {
+            "Hide cannot tell whether the agent works; check it with hide agent show <id> and retry in a moment"
+        }
+        "agent_switch_no_conversation" => {
+            "The agent has no conversation to carry yet; start a new agent on the other profile instead"
+        }
+        "agent_switch_unsent_text" => {
+            "Text stands unsent in the agent's input box, so nothing was moved; have it sent or cleared, then retry"
+        }
+        "agent_switch_not_ended" => {
+            "The agent did not quit and runs on where it was; look at it with hide agent read <id>, then retry"
+        }
+        "agent_switch_not_resumed" => {
+            "The agent did not open its conversation on the profile; look at its pane with hide agent read <id>. Retry, or name the profile it came from to go back"
+        }
+        "agent_switch_not_copied" => {
+            "The conversation could not be copied to the profile's account, so the agent stays where it was; the reason is in Hide's diagnostic log"
+        }
+        "agent_switch_diverged" => {
+            "The profile's account already holds this conversation with turns of its own, so nothing was overwritten and the agent stays where it was; name another profile, or start a new agent there"
+        }
+        "agent_switch_not_opened" => {
+            "The agent was started on the profile but did not open its conversation; look at it with hide agent read <id>"
+        }
+        "agent_switch_folder_trust" => {
+            "The conversation was moved; the agent now asks whether to trust its folder in the new account. Tell the operator to answer in its pane"
+        }
+        "agent_switch_sign_in" => {
+            "The conversation was moved, but the profile's account is not signed in; tell the operator to sign in in its pane"
+        }
+        "agent_switch_question" => {
+            "The conversation was moved; the agent now waits at a question on its screen. Look at it with hide agent read <id> and tell the operator"
+        }
+        "agent_switch_waking" => "The agent is waking; ask again once it is awake",
+        "agent_switch_running" => {
+            "The agent is already moving to another profile; ask again once that is done"
+        }
+        "agent_switch_not_started" => {
+            "No move to that profile runs now; check the agent with hide agent show <id>, then run the command again"
+        }
+        "agent_switch_busy" => "The agent's pane is moving or reopening; ask again in a moment",
+        "agent_switch_unreachable" => "The agent's machine is not connected; retry once it is",
+        crate::agent_profiles::GONE => {
+            "No profile of the agent has that name on its machine; list them with hide agent profile list"
+        }
+        crate::agent_profiles::REFUSED => {
+            "The profile cannot be started now, so the agent stays where it was; check it with hide agent profile list"
+        }
+        crate::agent_profiles::SIGNED_OUT => {
+            "The profile's account is signed out, so nothing was moved; tell the operator to sign in to it in Settings, Agents"
+        }
+        crate::agent_profiles::UNREAD | crate::agent_profiles::UNANSWERED => {
+            "Hide has not read the machine's profiles yet; retry in a moment"
+        }
+        crate::agent_profiles::UNSUPPORTED => {
+            "The agent's machine keeps no profiles; update Hide there"
+        }
+        crate::agent_profiles::INVALID => "This kind of agent keeps no profiles",
+        "agent_ended" => "The registration has ended; there is no agent to move",
+        "agent_unavailable" => "Check the id with hide agent list",
+        "parent_authority_required" => "Only the agent's parent can move it; ask its parent",
+        "actor_identity_conflict" => "--actor must name your own registration; leave it out",
+        "agent_pane_required" => "Run hide agent switch from an agent's own Hide pane",
+        _ => "Retry; the reason is in Hide's diagnostic log",
+    }
+}
+
 /// What a caller does about each refusal `hide agent archive` gives: the
 /// screen's `archive.*` error kinds written with an underscore for the dot,
 /// then the codes for who may ask and for which registration.

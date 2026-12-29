@@ -1107,7 +1107,10 @@ impl Worker {
                 }
             }
             SettingsChange::Suggestions(on) => settings.suggestions_enabled = on,
-            SettingsChange::Quantity(quantity) => settings.quantity = quantity,
+            SettingsChange::Quantity(quantity) => {
+                settings.quantity = quantity;
+                settings.quantity_picked = true;
+            }
             SettingsChange::ApplyMode(mode) => settings.apply_mode = mode,
             SettingsChange::SignalGroup(group, on) => {
                 if on {
@@ -2271,6 +2274,11 @@ mod tests {
             self.next_read()
         }
 
+        /// The operator chose 보통: more than one suggestion rises in a week.
+        fn three_a_week(&self) {
+            self.settings(SettingsChange::Quantity(Quantity::Normal));
+        }
+
         fn fail_in_sessions(&self, tag: &str, sessions: &[&str]) {
             let at = self.clock.load(Ordering::SeqCst);
             self.send(Command::Observe {
@@ -2404,6 +2412,7 @@ mod tests {
         )
         .unwrap();
         fixture.open();
+        fixture.three_a_week();
         let observe = |facts| {
             fixture.send(Command::ObserveProject {
                 project_id: "project/repo".into(),
@@ -2471,6 +2480,7 @@ mod tests {
         let path = hide_kit::layout::global_instruction(&state_dir);
         std::fs::write(&path, "My own line.\n").unwrap();
         fixture.open();
+        fixture.three_a_week();
         let observe = |facts| {
             fixture.send(Command::ObserveProject {
                 project_id: "project/repo".into(),
@@ -2563,6 +2573,7 @@ mod tests {
     fn evidence_whose_session_is_gone_is_drawn_gone_and_a_pull_request_has_its_address() {
         let fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         let at = fixture.clock.load(Ordering::SeqCst);
         fixture.send(Command::Observe {
@@ -2635,6 +2646,7 @@ mod tests {
     fn a_weak_line_waits_fourteen_quiet_days_from_the_first_look() {
         let fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1"]);
         fixture.wake_and_wait_out_the_delay();
         let read = fixture.read_until(|read| read.status == SuggestionsStatus::NoneToday);
@@ -2818,6 +2830,7 @@ mod tests {
     fn a_pressed_line_is_handed_on_and_its_moves_are_kept() {
         let mut fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         fixture.read_until(|read| !chosen(read).is_empty());
@@ -2953,6 +2966,7 @@ mod tests {
     fn a_skipped_line_comes_back_once_when_its_evidence_doubles() {
         let fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         let read = fixture.read_until(|read| !chosen(read).is_empty());
@@ -3060,6 +3074,7 @@ mod tests {
     fn a_skip_without_kept_evidence_stays_skipped() {
         let mut fixture = Fixture::new();
         fixture.open();
+        fixture.three_a_week();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         fixture.read_until(|read| !chosen(read).is_empty());

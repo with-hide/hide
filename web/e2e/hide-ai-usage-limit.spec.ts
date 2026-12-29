@@ -14,7 +14,7 @@ import { startEngine, type EngineServer } from "./engine-fixture";
 import { openProject, withControl } from "./daemon-actions";
 import { aiSettingsFile, startHided, type Daemon } from "./hided-fixture";
 import { fixtureExecutable, fixtureProgram, fixtureToolPath } from "./platform-fixture";
-import { enterWorkspace, screenshot, showProjectMemory } from "./wire";
+import { enterWorkspace, openHideAiDetails, screenshot, showProjectMemory } from "./wire";
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -90,6 +90,7 @@ async function openHideAi(page: Page, daemon: Daemon) {
   await enterWorkspace(page, "limit-repo");
   await page.locator("[data-open-settings]").click();
   await page.locator('[data-settings-tab="hideAi"]').click();
+  await openHideAiDetails(page);
   return page.locator("[data-hide-ai-tab]");
 }
 
@@ -110,6 +111,7 @@ async function captureSettings(page: Page, name: string) {
   for (const theme of ["light", "dark"] as const) {
     await chooseTheme(page, theme);
     await page.locator('[data-settings-tab="hideAi"]').click();
+    await openHideAiDetails(page);
     await expect(page.locator("[data-hide-ai-tab]")).toBeVisible();
     await settle(page);
     await screenshot(page, `usage-limit-${name}-${theme}`);
@@ -161,6 +163,7 @@ test("a week under the limit shows its percent, and a lower limit moves Hide AI 
     await captureMemory(page, "runs-memory");
     await page.locator("[data-open-settings]").click();
     await page.locator('[data-settings-tab="hideAi"]').click();
+    await openHideAiDetails(page);
 
     // B2: 80 is stored and takes effect on the running daemon: 86 is past it.
     await tab.locator("[data-ai-usage-limit]").click();
@@ -206,6 +209,7 @@ test("Runs on past the limit hands Hide AI to the next listed agent, which shows
     await page.locator('[data-language-option="ko"]').click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ko");
     await page.locator('[data-settings-tab="hideAi"]').click();
+    await openHideAiDetails(page);
     await page.setViewportSize({ width: 560, height: 1100 });
     await expect(tab.locator("[data-ai-state='claude:ready']")).toContainText("한도 초과 · 이번 주 93%");
     await expect(tab.locator("[data-ai-using='grok']")).toContainText("Claude Code");

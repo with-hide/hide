@@ -61,6 +61,8 @@ The built-in tools of gjc 0.24.1; what being judged means and what no guard sees
 - gjc puts a new file in the old one's place with each record it adds, so every reader knows the file by its header rather than by the filesystem's name for it (`Store::replaces_file`).
   A reader's place carries a digest of the 4 KiB before it and the file's length (`source::window::Witness`), so a file written anew under the same header is read from its start; a change of older bytes alone is not seen.
 
+A conversation is not carried to another profile of gjc (`hide agent switch`): its definition leaves out `[session] carries`, as Pi's and omp's do, since whether gjc opens one that was put into another account's folder was not measured.
+
 A session is written by one process at a time.
 `--resume` of a session open elsewhere asks whether to fork it, or ends in a pane too narrow for the question; `--fork` works beside the open source, and a `--resume` right after its process ended opens it.
 

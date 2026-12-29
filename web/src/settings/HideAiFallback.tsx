@@ -3,7 +3,7 @@ import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { Button } from "../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
-import { Group, Row } from "../components/settings-rows";
+import { Note, Row } from "../components/settings-rows";
 import { addableItems, fallbackItems, itemKey, itemRef, runsOnItem, unusableItems, type AiItem, type ProfileLists } from "../hideAi";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { BackgroundAi } from "../snapshot";
@@ -26,16 +26,16 @@ export function HideAiFallback({ ai, lists, actions, onChange }: { ai: Backgroun
   const entries = fallbackItems(ai, lists);
   const agent = name(chosen);
   return (
-    <Group
-      title={t("hideAi.fallbackTitle", { agent })}
-      note={[t("hideAi.fallbackNote", { agent }), entries.length === 0 ? t("hideAi.fallbackEmpty", { agent }) : null].filter(Boolean).join(" ")}
-      data-settings-group="hide-ai-fallback"
-    >
+    <div className="divide-y divide-border" data-settings-group="hide-ai-fallback">
+      <Row
+        label={t("hideAi.fallbackTitle", { agent })}
+        detail={<Note>{[t("hideAi.fallbackNote", { agent }), entries.length === 0 ? t("hideAi.fallbackEmpty", { agent }) : null].filter(Boolean).join(" ")}</Note>}
+      />
       {entries.map((entry, index) => (
         <FallbackRow key={itemKey(entry.item)} index={index} item={entry.item} model={entry.model} actions={actions} onChange={onChange} />
       ))}
       <AddAgent ai={ai} lists={lists} actions={actions} onChange={onChange} />
-    </Group>
+    </div>
   );
 }
 
