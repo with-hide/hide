@@ -710,14 +710,17 @@ mod tests {
         all.extend([passed, fresh.clone()]);
         assert_eq!(
             store.unsettled_notes(P, all.clone()).unwrap(),
-            [fresh.clone()]
+            std::slice::from_ref(&fresh)
         );
         // The operator forgot it: no session is told, and the same mistake
         // still lands on it instead of being found as new.
         let id = id_of(&store, number);
         store.forget(P, &id).unwrap();
         assert!(start(&store).is_empty());
-        assert_eq!(store.unsettled_notes(P, all).unwrap(), [fresh.clone()]);
+        assert_eq!(
+            store.unsettled_notes(P, all).unwrap(),
+            std::slice::from_ref(&fresh)
+        );
         assert_eq!(store.known_habits(P).unwrap()[0].item_id, id);
         let again = FoundHabits {
             again: vec![(id, vec![fresh.clone(), fresh])],
