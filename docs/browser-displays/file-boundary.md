@@ -102,7 +102,8 @@ Those answers are the local page rules above, so the comment world adds nothing 
 A device file keeps its remote path through the UI boundary.
 The core confirms that the current View belongs to the connected device and checkout, and hided reads the HTML and its declared relative assets through that device's consented `hide-host` channel.
 The channel pins the checkout root, refuses traversal and links outside that root, and caps each response at 16 MiB.
-The route serves the opened HTML plus at most 128 declared relative stylesheets, images, scripts, and CSS image or font URLs.
+The route serves the opened HTML plus at most 128 declared relative stylesheets, images, scripts, CSS image or font URLs, and the videos and sounds its `video`, `audio` and `source` tags name, a video's poster included (`contracts/outside-kinds.json` lists the extensions).
+A video or a sound is answered in the part the player asks for (`Range`), read 512 KiB at a time as it plays and up to the 256 MiB a video's own View reads, and each read looks again at the View, its owner and the file, so an answer under way ends once the page goes or the file changes (`serve_media` in `hided/src/browser_routes.rs`); one of an outside file's page is read whole within that page's 16 MiB.
 It refuses undeclared checkout files, including same-directory secrets, and sends a restrictive content security policy that prevents a remote HTML preview from contacting another origin.
 The native page receives a random loopback route for its own View and load stamp; it stays live through same-load fragment, query and sibling-path moves within its checkout, without granting undeclared files or requiring the core's address report to arrive before a request.
 The route URL does not replace the remote address stored in the core or shown in the toolbar.

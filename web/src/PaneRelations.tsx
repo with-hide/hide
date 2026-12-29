@@ -234,9 +234,11 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
     const html = found.kind === "file" && isHtmlFile(found.real);
     items.push({ id: "link_open", icon: "record", label: translate(html ? "documents.openInBrowser" : "common.open"), unavailable: null });
     if (html && context.link?.sourceInHide) items.push({ id: "link_source", icon: "source", label: translate("panes.menu.openSource"), unavailable: null });
-    items.push({ id: "link_external", icon: "external", label: translate("panes.menu.openDefaultApp"), unavailable: null });
+    // Another machine's file is none this computer's system can open or show.
+    const here = found.device === undefined;
+    if (here) items.push({ id: "link_external", icon: "external", label: translate("panes.menu.openDefaultApp"), unavailable: null });
     const host = context.reveal === undefined ? revealHost() : context.reveal;
-    if (host) items.push({ id: "link_reveal", icon: "external", label: translate(host.label), unavailable: null });
+    if (here && host) items.push({ id: "link_reveal", icon: "external", label: translate(host.label), unavailable: null });
     items.push({ id: "link_copy", icon: "copy", label: translate("workspace.menu.copyPath"), unavailable: null });
   }
   const editingStart = items.length;

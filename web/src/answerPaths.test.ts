@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadFolders, writtenPaths } from "./answerPaths";
+import { findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadFolders, writtenPaths } from "./answerPaths";
 import type { DeskOutput } from "./desk";
 import { requestFileBytesWithTotal } from "./fileBytes";
 import { pathHost, type ProbedPath } from "./host";
+import { CHECK_WAIT_MS, CHECKING, clearProjectPathChecks } from "./projectPaths";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { clearProbeCache } from "./terminalLinkProvider";
@@ -50,7 +51,7 @@ describe("findAnswerPaths", () => {
   const probe = vi.fn(async (paths: string[]) => paths.map((path) => outside[path] ?? null));
 
   beforeEach(() => {
-    clearAnswerPathChecks();
+    clearProjectPathChecks();
     clearProbeCache();
     probe.mockClear();
     useShellStore.setState({ rest });

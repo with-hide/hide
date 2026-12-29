@@ -32,7 +32,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hide_core::node_access::{self, NodeLink};
@@ -67,6 +67,10 @@ const MAX_SCREEN_ROUTE_BUILDS: usize = 4;
 const MAX_DEVICE_ENDPOINTS: usize = 8;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_REQUESTS: usize = 8;
+/// What one read of a page's video or sound asks its node for. A player reads
+/// on only as it plays, so this much is held and no more; a slow link brings
+/// the first of it within a second.
+const MEDIA_READ_BYTES: u64 = 512 * 1024;
 /// Outside-file reads every view's routes ask for at once; a further one
 /// waits for one of them. Eight run at once on this machine, and its window
 /// answers as many requests (`browser_control`) for a file only it may read,
@@ -1348,7 +1352,65 @@ struct FileRoute {
     requests: Arc<Semaphore>,
 }
 
-async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
+impl FileRoute {
+    /// Whether the route still serves: its owner is alive and its View still
+    /// shows the page at the load the route was made for. Blocks.
+    fn still_shown(&self) -> Result<(), &'static str> {
+        if !owner_alive(self.screens.as_deref(), &self.key.owner) {
+            // A view that ended has nothing more of this machine's.
+            return Err(match self.key.owner {
+                Owner::Process { .. } => "browser_owner_unavailable",
+                Owner::Screen { .. } => "view_unavailable",
+            });
+        }
+        if self
+            .pages
+            .source(
+                &self.key.device,
+                &self.key.checkout,
+                &self.key.view,
+                self.source.load,
+            )
+            .ok()
+            .flatten()
+            .is_none_or(|current| !same_source(&self.source, &current, false))
+        {
+            return Err("view_unavailable");
+        }
+        Ok(())
+    }
+}
+
+/// The answer to a file the route did not read, and its line in the log.
+fn file_refused(reason: &'static str) -> Response {
+    hide_core::diagnostic!(
+        serde_json::json!({"component":"browser_routes","kind":"file.refused","reason":reason})
+    );
+    match reason {
+        "view_unavailable" => StatusCode::GONE,
+        "file_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        "file_changed" => StatusCode::CONFLICT,
+        // The window here is answering other requests; the page's Reload
+        // asks again.
+        "browser_control_busy" => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::FORBIDDEN,
+    }
+    .into_response()
+}
+
+/// The head of every file a route answers.
+fn file_answer(status: StatusCode, path: &str) -> axum::http::response::Builder {
+    Response::builder()
+        .status(status)
+        .header(
+            header::CONTENT_TYPE,
+            crate::server::mime_for(Path::new(path)),
+        )
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, FILE_PAGE_POLICY)
+}
+
+async fn serve_file(State(route): State<FileRoute>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(path) = uri.path().strip_prefix(&format!("/{}/", route.secret)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -1370,6 +1432,13 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
     if !is_entry && asset.is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let decoded = decoded.into_owned();
+    if asset == Some(Asset::Media)
+        && let FileReader::Node(channel) = &route.reader
+    {
+        let channel = Arc::clone(channel);
+        return serve_media(route, channel, decoded, &headers).await;
+    }
     let Ok(permit) = route.requests.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
@@ -1381,43 +1450,24 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
         },
         FileReader::Node(_) => None,
     };
-    let check = Arc::clone(&route.pages);
-    let screens = route.screens.clone();
-    let source = route.source.clone();
-    let key = route.key.clone();
-    let reader = route.reader.clone();
-    let decoded = decoded.into_owned();
-    let entry = route.entry.clone();
+    let reading = route.clone();
+    let path = decoded.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if !owner_alive(screens.as_deref(), &key.owner) {
-            // A view that ended has nothing more of this machine's.
-            return Err(match key.owner {
-                Owner::Process { .. } => "browser_owner_unavailable",
-                Owner::Screen { .. } => "view_unavailable",
-            });
-        }
-        if check
-            .source(&key.device, &key.checkout, &key.view, source.load)
-            .ok()
-            .flatten()
-            .is_none_or(|current| !same_source(&source, &current, false))
-        {
-            return Err("view_unavailable");
-        }
-        let bytes = match &reader {
+        reading.still_shown()?;
+        let bytes = match &reading.reader {
             // The page's own checkout, which holds its file even when
             // another checkout's Workspace shows it.
             FileReader::Node(channel) => {
-                read_checkout_file(channel.as_ref(), &source.checkout_path, &decoded)?
+                read_checkout_file(channel.as_ref(), &reading.source.checkout_path, &path)?
             }
             // The granted file itself, or one in its folder by the same
             // path the route serves it at, its folder standing for the root.
             FileReader::Outside { grant, .. } => {
                 let _turn = outside_turn;
-                let read = check.outside_read(
+                let read = reading.pages.outside_read(
                     grant,
-                    (!is_entry).then_some(decoded.as_str()),
+                    (!is_entry).then_some(path.as_str()),
                     MAX_EXTERNAL_READ_BYTES,
                 )?;
                 if read.total > MAX_EXTERNAL_READ_BYTES {
@@ -1427,9 +1477,9 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
             }
         };
         let additions = if is_entry {
-            browser_assets::html_assets(&entry, &bytes)
+            browser_assets::html_assets(&path, &bytes)
         } else if asset == Some(Asset::Css) {
-            browser_assets::css_assets(&decoded, &bytes)
+            browser_assets::css_assets(&path, &bytes)
         } else {
             HashMap::new()
         };
@@ -1458,34 +1508,191 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
                 allowed.extend(additions);
             }
             drop(allowed);
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(
-                    "content-type",
-                    crate::server::mime_for(Path::new(&decoded_path_for_mime(uri.path()))),
-                )
-                .header("x-content-type-options", "nosniff")
-                .header("content-security-policy", FILE_PAGE_POLICY)
+            let total = bytes.len() as u64;
+            if asset == Some(Asset::Media) {
+                let Some((status, part)) = media_part(&headers, total) else {
+                    return past_the_end(total);
+                };
+                let bytes = bytes[part.start as usize..part.end as usize].to_vec();
+                return media_answer(status, &decoded, &part, total, Body::from(bytes));
+            }
+            file_answer(StatusCode::OK, &decoded)
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
-        Ok(Err(reason)) => {
-            hide_core::diagnostic!(
-                serde_json::json!({"component":"browser_routes","kind":"file.refused","reason":reason})
-            );
-            match reason {
-                "view_unavailable" => StatusCode::GONE,
-                "file_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
-                "file_changed" => StatusCode::CONFLICT,
-                // The window here is answering other requests; the page's
-                // Reload asks again.
-                "browser_control_busy" => StatusCode::SERVICE_UNAVAILABLE,
-                _ => StatusCode::FORBIDDEN,
-            }
-            .into_response()
-        }
+        Ok(Err(reason)) => file_refused(reason),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// The part of a media file of `total` bytes a request asks for, and the
+/// status that says so: the whole of it with no `Range`, or with one this
+/// route does not read (several ranges, another unit), as HTTP lets a server
+/// answer. `None` for a range that starts past the end.
+fn media_part(headers: &HeaderMap, total: u64) -> Option<(StatusCode, std::ops::Range<u64>)> {
+    let whole = Some((StatusCode::OK, 0..total));
+    let Some((first, last)) = headers
+        .get(header::RANGE)
+        .and_then(|range| range.to_str().ok())
+        .and_then(|range| range.trim().strip_prefix("bytes="))
+        .filter(|range| !range.contains(','))
+        .and_then(|range| range.split_once('-'))
+    else {
+        return whole;
+    };
+    let part = match (first.trim().parse::<u64>(), last.trim()) {
+        (Ok(first), "") => first..total,
+        (Ok(first), last) => match last.parse::<u64>() {
+            Ok(last) if last >= first => first..last.saturating_add(1).min(total),
+            _ => return whole,
+        },
+        // The last so many bytes.
+        (Err(_), last) if first.trim().is_empty() => match last.parse::<u64>() {
+            Ok(0) => return None,
+            Ok(length) => total.saturating_sub(length)..total,
+            Err(_) => return whole,
+        },
+        _ => return whole,
+    };
+    (part.start < total).then_some((StatusCode::PARTIAL_CONTENT, part))
+}
+
+fn past_the_end(total: u64) -> Response {
+    (
+        StatusCode::RANGE_NOT_SATISFIABLE,
+        [(header::CONTENT_RANGE, format!("bytes */{total}"))],
+    )
+        .into_response()
+}
+
+fn media_answer(
+    status: StatusCode,
+    path: &str,
+    part: &std::ops::Range<u64>,
+    total: u64,
+    body: Body,
+) -> Response {
+    let mut answer = file_answer(status, path)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, part.end - part.start);
+    if status == StatusCode::PARTIAL_CONTENT {
+        answer = answer.header(
+            header::CONTENT_RANGE,
+            format!("bytes {}-{}/{total}", part.start, part.end - 1),
+        );
+    }
+    answer
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// A video or a sound of a checkout's page on its way to a player.
+struct MediaRead {
+    route: FileRoute,
+    channel: Arc<dyn NodeLink>,
+    path: String,
+    /// The file the answer began with; another at its path ends the answer.
+    file: hide_node_link::bytes::FileStamp,
+    at: u64,
+    end: u64,
+}
+
+/// One read of a page's media file, up to `length` bytes from `offset`, once
+/// one of the route's reads is free.
+async fn read_media(
+    route: &FileRoute,
+    channel: &Arc<dyn NodeLink>,
+    path: &str,
+    offset: u64,
+    length: u64,
+) -> Result<hide_node_link::bytes::Range, &'static str> {
+    let permit = Arc::clone(&route.requests)
+        .acquire_owned()
+        .await
+        .map_err(|_| "file_unavailable")?;
+    let (route, channel, path) = (route.clone(), Arc::clone(channel), path.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        route.still_shown()?;
+        node_access::read_bytes(
+            channel.as_ref(),
+            &route.source.checkout_path,
+            &path,
+            offset,
+            length,
+        )
+        .map_err(|_| "file_unavailable")
+    })
+    .await
+    .map_err(|_| "file_unavailable")?
+}
+
+/// Answers a video or a sound the page declares, any part of it, a read at a
+/// time as the player takes it: up to the size a video's own View reads
+/// (`boundary::MAX_FILE_BYTES`), with one read of it held. The View, its owner
+/// and the file are looked at again before each read, so a page that closed
+/// reads nothing more.
+async fn serve_media(
+    route: FileRoute,
+    channel: Arc<dyn NodeLink>,
+    path: String,
+    headers: &HeaderMap,
+) -> Response {
+    let found = match read_media(&route, &channel, &path, 0, 0).await {
+        Ok(found) if found.total > crate::boundary::MAX_FILE_BYTES => {
+            return file_refused("file_too_large");
+        }
+        Ok(found) => found,
+        Err(reason) => return file_refused(reason),
+    };
+    let total = found.total;
+    let Some((status, part)) = media_part(headers, total) else {
+        return past_the_end(total);
+    };
+    let read = MediaRead {
+        route,
+        channel,
+        path: path.clone(),
+        file: found.file,
+        at: part.start,
+        end: part.end,
+    };
+    let body = Body::from_stream(futures_util::stream::try_unfold(
+        read,
+        |mut read| async move {
+            if read.at >= read.end {
+                return Ok(None);
+            }
+            match next_media(&read).await {
+                Ok(bytes) => {
+                    read.at += bytes.len() as u64;
+                    Ok(Some((bytes, read)))
+                }
+                // The answer has begun, so a cut body is what says it: the
+                // player asks again from there and hears the reason's status.
+                Err(reason) => {
+                    hide_core::diagnostic!(
+                        serde_json::json!({"component":"browser_routes","kind":"media.cut","reason":reason})
+                    );
+                    Err(std::io::Error::other(reason))
+                }
+            }
+        },
+    ));
+    media_answer(status, &path, &part, total, body)
+}
+
+async fn next_media(read: &MediaRead) -> Result<Vec<u8>, &'static str> {
+    let wanted = (read.end - read.at).min(MEDIA_READ_BYTES);
+    let range = read_media(&read.route, &read.channel, &read.path, read.at, wanted).await?;
+    if range.file != read.file {
+        return Err("file_changed");
+    }
+    let bytes = range.bytes().map_err(|_| "file_unavailable")?;
+    if range.offset != read.at || bytes.is_empty() || bytes.len() as u64 > wanted {
+        return Err("file_unavailable");
+    }
+    Ok(bytes)
 }
 
 /// A checkout file a route serves, whole, read through the node that holds
@@ -1523,10 +1730,6 @@ fn read_checkout_file(
             return Ok(bytes);
         }
     }
-}
-
-fn decoded_path_for_mime(path: &str) -> String {
-    percent_decode_str(path).decode_utf8_lossy().into_owned()
 }
 
 #[cfg(test)]
@@ -2674,24 +2877,61 @@ mod tests {
         (routes, pages, views)
     }
 
-    /// The status a GET of `url`'s `path` (the route's own prefix and on)
-    /// answers, with the body and its policy header.
-    async fn fetch(url: &str, path: &str) -> (u16, Vec<u8>, Option<String>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    /// A GET of `url`'s `path` (the route's own prefix and on), asking for
+    /// `range` where one is given, with its answer still to be read.
+    async fn asked(url: &str, path: &str, range: Option<&str>) -> tokio::net::TcpStream {
+        use tokio::io::AsyncWriteExt;
         let address = url
             .strip_prefix("http://")
             .and_then(|rest| rest.split('/').next())
             .expect("an http route");
+        let range = range.map_or(String::new(), |range| format!("Range: {range}\r\n"));
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         stream
             .write_all(
-                format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
-                    .as_bytes(),
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: {address}\r\n{range}Connection: close\r\n\r\n"
+                )
+                .as_bytes(),
             )
             .await
             .unwrap();
+        stream
+    }
+
+    /// The status a part of a media file answers with, its `Content-Range`
+    /// and the body.
+    async fn part(url: &str, path: &str, range: Option<&str>) -> (u16, Option<String>, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
         let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).await.unwrap();
+        asked(url, path, range)
+            .await
+            .read_to_end(&mut answer)
+            .await
+            .unwrap();
+        let end = answer
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("a head");
+        let head = String::from_utf8_lossy(&answer[..end]).into_owned();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        let of = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-range: "))
+            .map(str::to_owned);
+        (status, of, answer[end + 4..].to_vec())
+    }
+
+    /// The status a GET of `url`'s `path` (the route's own prefix and on)
+    /// answers, with the body and its policy header.
+    async fn fetch(url: &str, path: &str) -> (u16, Vec<u8>, Option<String>) {
+        use tokio::io::AsyncReadExt;
+        let mut answer = Vec::new();
+        asked(url, path, None)
+            .await
+            .read_to_end(&mut answer)
+            .await
+            .unwrap();
         let end = answer
             .windows(4)
             .position(|window| window == b"\r\n\r\n")
@@ -3078,6 +3318,106 @@ mod tests {
                 .await
                 .err(),
             Some("view_unavailable")
+        );
+    }
+
+    // docs/browser-displays/file-boundary.md, The file boundary: a video or a
+    // sound a page declares plays through its route, whole or from any point,
+    // past the size an image may have; another file beside it stays refused,
+    // and once the View shows another load an answer under way ends short.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_s_video_plays_from_any_point_until_its_view_ends() {
+        use tokio::io::AsyncReadExt;
+        const LONG: u64 = 64 * 1024 * 1024;
+        let place = tempfile::tempdir().unwrap();
+        let checkout = place.path().join("repo");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(
+            checkout.join("compare.html"),
+            r#"<video src="./clip.mp4" controls></video>
+               <video><source src="long.mp4"></video><a href="other.mp4">other</a>"#,
+        )
+        .unwrap();
+        // More than one read of it, and no two reads alike.
+        let clip: Vec<u8> = (0..MEDIA_READ_BYTES as u32 / 4 * 5 / 2)
+            .flat_map(u32::to_be_bytes)
+            .collect();
+        std::fs::write(checkout.join("clip.mp4"), &clip).unwrap();
+        std::fs::write(checkout.join("other.mp4"), b"other").unwrap();
+        let long = std::fs::File::create(checkout.join("long.mp4")).unwrap();
+        long.set_len(LONG).unwrap();
+        let root = hide_platform::path::to_wire_lossy(&checkout);
+        let page = hide_platform::path::to_file_url(&format!("{root}/compare.html"), "");
+        let (routes, pages, _views) = registry(display("host", &root, &page, 3), &[1]);
+        let (resolved, _) = routes
+            .resolve_for_screen("host".into(), root, "d1".into(), 3, screen(1, 1))
+            .await
+            .expect("a route for the view");
+        let at = prefix(&resolved.url);
+        let (clip_at, long_at) = (format!("{at}clip.mp4"), format!("{at}long.mp4"));
+        assert_eq!(
+            fetch(&resolved.url, &format!("{at}compare.html")).await.0,
+            200
+        );
+
+        let total = clip.len();
+        assert_eq!(
+            part(&resolved.url, &clip_at, None).await,
+            (200, None, clip.clone())
+        );
+        assert_eq!(
+            part(&resolved.url, &clip_at, Some("bytes=0-")).await,
+            (
+                206,
+                Some(format!("bytes 0-{}/{total}", total - 1)),
+                clip.clone()
+            )
+        );
+        assert_eq!(
+            part(&resolved.url, &clip_at, Some("bytes=1000-1999")).await,
+            (
+                206,
+                Some(format!("bytes 1000-1999/{total}")),
+                clip[1000..2000].to_vec()
+            )
+        );
+        assert_eq!(
+            part(&resolved.url, &clip_at, Some("bytes=-8")).await,
+            (
+                206,
+                Some(format!("bytes {}-{}/{total}", total - 8, total - 1)),
+                clip[total - 8..].to_vec()
+            )
+        );
+        assert_eq!(
+            part(&resolved.url, &clip_at, Some(&format!("bytes={total}-"))).await,
+            (416, Some(format!("bytes */{total}")), Vec::new())
+        );
+        assert_eq!(
+            part(&resolved.url, &long_at, Some("bytes=-4")).await,
+            (
+                206,
+                Some(format!("bytes {}-{}/{LONG}", LONG - 4, LONG - 1)),
+                vec![0; 4]
+            )
+        );
+        assert_eq!(
+            fetch(&resolved.url, &format!("{at}other.mp4")).await.0,
+            403,
+            "a video the page only links to"
+        );
+
+        let mut playing = asked(&resolved.url, &long_at, Some("bytes=0-")).await;
+        let mut first = [0; 1024];
+        playing.read_exact(&mut first).await.unwrap();
+        assert!(first.starts_with(b"HTTP/1.1 206 "));
+        pages.source.lock().unwrap().as_mut().unwrap().load = 4;
+        let mut rest = Vec::new();
+        let _ = playing.read_to_end(&mut rest).await;
+        assert!(
+            (rest.len() as u64) < LONG / 2,
+            "read on after its page went: {}",
+            rest.len()
         );
     }
 
