@@ -36,9 +36,9 @@ const SIGNAL_GROUPS: readonly { group: SuggestionSignalGroup; signals: readonly 
 /**
  * The Hide AI tool's ⚙ (PRD hide-ai-suggestions D-26, D-27, B5, B13, B16,
  * B19), in three areas: what both share (the AI it uses, which Settings ›
- * Hide AI chooses, and what is sent to it); 제안, under its own head and
- * switch (how many, how fixes are applied, where it reads, the skipped lines);
- * and Memory, under its own head and switch (deleting its memories). With the
+ * Hide AI chooses, and what is sent to it); Memory, under its own head and
+ * switch (deleting its memories); and 제안, under its own head and switch (how
+ * many, how fixes are applied, where it reads, the skipped lines). With the
  * head switch off every switch here is dimmed: nothing is read either way.
  */
 export function HideAiSettings({ project, actions }: { project: ProjectSuggestions; actions: Actions }) {
@@ -65,6 +65,7 @@ export function HideAiSettings({ project, actions }: { project: ProjectSuggestio
           <span className="min-w-0 truncate font-normal text-subtle-foreground">· {label}</span>
         </h4>
         <Provider project={project} actions={actions} onLeave={() => setOpen(false)} />
+        <MemoryGroup project={project} actions={actions} />
         <Section icon={LightbulbIcon} name={t("suggestions.settings.suggestions")} note={t("suggestions.settings.suggestionsNote")} checked={settings.suggestions_enabled} disabled={off} dimmed={off} onChange={(on) => actions.suggestionSettings(id, { suggestions_enabled: on })} data="suggestions">
           <Choice
             name={t("suggestions.settings.quantity")}
@@ -85,7 +86,6 @@ export function HideAiSettings({ project, actions }: { project: ProjectSuggestio
           <ReadFrom project={project} actions={actions} disabled={suggestionsOff} />
           <Dismissed project={project} actions={actions} disabled={suggestionsOff} />
         </Section>
-        <MemoryGroup project={project} actions={actions} />
       </PopoverContent>
     </Popover>
   );
@@ -223,11 +223,13 @@ function MemoryGroup({ project, actions }: { project: ProjectSuggestions; action
   const memory = useShellStore((state) => (state.memory?.project?.workspace_id === project.workspace_id ? state.memory.project : null));
   const label = useShellStore((state) => catalogWorkspaces(state.rest).find((row) => row.id === project.workspace_id)?.label ?? project.workspace_id);
   const [deleting, setDeleting] = useState(false);
-  const off = !project.enabled;
+  // Off for every project in Settings › Hide AI, this one's switch turns nothing on.
+  const offForAll = useShellStore((state) => state.rest?.status?.background_ai?.memory === false);
+  const off = !project.enabled || offForAll;
   const busy = !memory || memory.loading || memory.pending_action !== null || memory.unavailable !== null;
   const count = memory?.rows.length ?? 0;
   return (
-    <Section icon={BookMarkedIcon} name={t("suggestions.settings.memory")} note={t("suggestions.settings.memoryNote")} checked={memory?.enabled ?? false} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
+    <Section icon={BookMarkedIcon} name={t("suggestions.settings.memory")} note={t(offForAll ? "hideAi.memoryOff" : "suggestions.settings.memoryNote")} checked={!offForAll && (memory?.enabled ?? false)} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
       {count > 0 ? (
         <Button size="sm" variant="ghost" disabled={busy} className="self-start text-destructive" onClick={() => setDeleting(true)} data-memory-delete="settings">
           <Trash2Icon aria-hidden="true" />

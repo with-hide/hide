@@ -82,11 +82,11 @@ const FAILED_READS_LIMIT: usize = 4096;
 /// size and modification time).
 type FailedReads = HashMap<(&'static str, MemorySession), (u64, Option<u64>)>;
 
-/// Memory's background state on the runtime, owned by this module.
-#[derive(Default)]
 /// A registered project's folder on its machine.
 type ProjectFolder = (crate::node::NodeId, String);
 
+/// Memory's background state on the runtime, owned by this module.
+#[derive(Default)]
 pub(super) struct MemoryWork {
     pass_in_flight: bool,
     pub(super) next_pass_unix_ms: u64,

@@ -109,6 +109,25 @@ export function HideAiTab({ actions }: { actions: Actions }) {
             data-ai-use={String(enabled)}
           />
         </Row>
+        <Row
+          label={
+            <span className="flex min-w-0 flex-col gap-xxs">
+              <span>{t("hideAi.memory")}</span>
+              <span className="text-body text-muted-foreground">{t("hideAi.memoryDescription")}</span>
+            </span>
+          }
+        >
+          <Switch
+            checked={ai?.memory ?? true}
+            disabled={!ai || !enabled}
+            onCheckedChange={(next) => {
+              changed();
+              actions.setMemoryForAll(next);
+            }}
+            aria-label={t("hideAi.memory")}
+            data-ai-memory={String(ai?.memory ?? true)}
+          />
+        </Row>
       </Group>
       {!ai ? <Note tone="pending">{t("hideAi.reading")}</Note> : null}
       {/* Off dims the rest and takes it out of reach; the values stay stored and come back as they were (B33). */}
@@ -140,11 +159,16 @@ export function HideAiTab({ actions }: { actions: Actions }) {
             {selected && !selected.missing ? <ProviderState provider={selected} /> : null}
           </Row>
           {selected ? (
-            <Row label={t("hideAi.model")} detail={modelsFailed(selected) ? <Note data-ai-models-failed="true">{t("hideAi.modelsFailed")}</Note> : null}>
+            <Row label={t("hideAi.model")} detail={modelsFailed(selected) ? <Note data-ai-models-failed="true">{t("hideAi.modelsFailed")}</Note> : ai && !ai.model_picked && !selected.cli_default ? <Note data-ai-model-auto="true">{t("hideAi.modelAutoNote")}</Note> : null}>
               <HideAiModel
                 item={selected}
                 model={model}
                 label={t("hideAi.modelAria")}
+                picked={ai?.model_picked ?? true}
+                onAuto={() => {
+                  changed();
+                  actions.chooseAiModelAuto(itemRef(selected));
+                }}
                 onChoose={(next) => {
                   changed();
                   actions.chooseAi(itemRef(selected), next);
