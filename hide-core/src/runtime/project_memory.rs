@@ -34,6 +34,9 @@ pub(super) struct ProjectMemoryWork {
     path: Option<(crate::node::NodeId, String)>,
     /// Memory's id for the opened Project, once a read resolved it.
     pub(super) project_id: Option<String>,
+    /// The Project whose Memory the running action turns off with the whole
+    /// of its Hide AI (`memory_turned_off_with_hide_ai`).
+    head_off: Option<String>,
     /// The opened Project's own switch as the last read found it, whatever
     /// the one for every project says.
     pub(super) row_on: bool,
@@ -421,6 +424,7 @@ impl Runtime {
             if open {
                 self.project_memory = ProjectMemoryWork {
                     action: self.project_memory.action.take(),
+                    head_off: self.project_memory.head_off.take(),
                     failure: self.project_memory.failure.take(),
                     enable_after_hook_update: self.project_memory.enable_after_hook_update.take(),
                     enable_after_hook_read: self.project_memory.enable_after_hook_read.take(),
@@ -1188,6 +1192,35 @@ impl Runtime {
         Ok(())
     }
 
+    /// Turns a Project's Memory off with the whole of its Hide AI, whatever
+    /// the screen knew of it. One that cannot be turned off now (another
+    /// change runs, its machine is away) keeps its switch, and every pass
+    /// passes it over while its Hide AI is off.
+    pub(super) fn turn_memory_off_with_hide_ai(&mut self, workspace_id: String) -> bool {
+        // The pass it may be read by stops even when the switch cannot be written.
+        self.cancel_memory_pass();
+        let begun = self.begin_memory_action(events::MemoryActionPayload {
+            numbers: Vec::new(),
+            workspace_id: workspace_id.clone(),
+            action: MemoryAction::Disable,
+            number: None,
+            change: None,
+        });
+        match begun {
+            Ok(()) => {
+                self.project_memory.head_off = Some(workspace_id);
+                true
+            }
+            Err(refusal) => {
+                crate::diagnostic!(json!({
+                    "component": "memory", "kind": "hide_ai_off.switch_kept",
+                    "workspace_id": workspace_id, "reason": refusal.kind,
+                }));
+                false
+            }
+        }
+    }
+
     pub(super) fn memory_action_failed(
         &mut self,
         workspace: &str,
@@ -1229,12 +1262,19 @@ impl Runtime {
             });
         }
         let refused = result.as_ref().err().cloned();
+        let head_off = self
+            .project_memory
+            .head_off
+            .take_if(|_| action == MemoryAction::Disable);
         match result {
             Ok(outcome) => {
                 if let Some((kind, message)) = outcome.diagnostic {
                     self.push_diagnostic(kind, message);
                 }
                 let project_id = outcome.project_id;
+                if let Some(head_off) = head_off {
+                    self.memory_turned_off_with_hide_ai(head_off, outcome.was);
+                }
                 match (action, number) {
                     (MemoryAction::Enable, _) => self.wake_project_memory(&project_id),
                     // A pass that started between the request and the store
@@ -1373,6 +1413,9 @@ impl MemoryRefusal {
 
 struct MemoryActionOutcome {
     project_id: String,
+    /// What the switch said before it was turned off, none for a Project the
+    /// store never held.
+    was: Option<bool>,
     diagnostic: Option<(String, String)>,
     /// A promotion whose agent was started but not seen yet: the card, the
     /// attempt and its start, for the tracker to ask again.
@@ -1458,6 +1501,7 @@ fn mutate_memory(
         super::memory::open_memory_store(database).map_err(|error| error.to_string())?;
     let outcome = || MemoryActionOutcome {
         project_id: identity.id.clone(),
+        was: None,
         diagnostic: None,
         unseen: None,
     };
@@ -1469,8 +1513,11 @@ fn mutate_memory(
             // A deletion takes the cards, not the switch: a Project that was
             // on begins again from now, never from the conversations it just
             // let go, and one that was off is not turned on by default.
-            let kept = (payload.action == MemoryAction::Delete)
-                .then(|| store.project_enabled(&identity.id).unwrap_or(false));
+            let was = match store.project_enabled(&identity.id) {
+                Ok(on) => Some(on),
+                Err(hide_memory::MemoryError::ProjectMissing) => None,
+                Err(error) => return Err(error.to_string()),
+            };
             let diagnostic = switch_project(
                 &mut store,
                 &identity.id,
@@ -1478,13 +1525,16 @@ fn mutate_memory(
                 node,
                 payload.action,
             )?;
-            if let Some(on) = kept {
+            if payload.action == MemoryAction::Delete
+                && let Some(on) = was
+            {
                 store
                     .ensure_project(&identity.id, &identity.root, node.as_str())
                     .and_then(|()| store.set_enabled(&identity.id, on, on))
                     .map_err(|error| error.to_string())?;
             }
             Ok(MemoryActionOutcome {
+                was,
                 diagnostic,
                 ..outcome()
             })

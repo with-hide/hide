@@ -82,6 +82,9 @@ const FAILED_READS_LIMIT: usize = 4096;
 /// size and modification time).
 type FailedReads = HashMap<(&'static str, MemorySession), (u64, Option<u64>)>;
 
+/// How long what the catalog's folders resolved to is kept.
+const FOLDERS_FOR_MS: u64 = 60 * 60_000;
+
 /// A registered project's folder on its machine.
 pub(super) type ProjectFolder = (crate::node::NodeId, String);
 
@@ -105,6 +108,11 @@ pub(super) struct MemoryWork {
     /// could not read; both hold only folders the catalog showed then.
     folder_projects: BTreeMap<ProjectFolder, String>,
     unread_folders: BTreeSet<ProjectFolder>,
+    /// When the folders are resolved again.
+    folders_due_unix_ms: u64,
+    /// The last pass could not read which Projects have their whole Hide AI
+    /// off, which is logged once.
+    switches_unread: bool,
     /// The version of each profile item those settings ask, as its machine
     /// listed it when the pass started (`crate::ai::ItemProfiles::versions`).
     pass_profiles: Vec<Option<u64>>,
@@ -227,6 +235,7 @@ struct PassOutcome {
     settled_folders: Vec<ProjectFolder>,
     folder_projects: BTreeMap<ProjectFolder, String>,
     unread_folders: BTreeSet<ProjectFolder>,
+    switches_unread: bool,
 }
 
 /// Whether the operator was told of Memory at the disclosure this build
@@ -559,6 +568,13 @@ impl Runtime {
                     .map(hide_ai::AiSettings::for_memory)
             })
             .flatten();
+        // A folder can come to be another Project's, as when its parent
+        // becomes a repository: what was resolved is asked again hourly.
+        if now_unix_ms >= self.memory_work.folders_due_unix_ms {
+            self.memory_work.folders_due_unix_ms = now_unix_ms.saturating_add(FOLDERS_FOR_MS);
+            self.memory_work.folder_projects.clear();
+            self.memory_work.settled_folders.clear();
+        }
         let unchosen = self.memory_unchosen_folders();
         let catalog = self.memory_catalog(|_, _| true);
         let on = self.memory_on();
@@ -607,6 +623,7 @@ impl Runtime {
             catalog,
             folder_projects: work.folder_projects.clone(),
             unread_folders: work.unread_folders.clone(),
+            switches_unread: work.switches_unread,
             unchosen,
             nodes,
             unreached,
@@ -674,6 +691,7 @@ impl Runtime {
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
+        work.switches_unread = outcome.switches_unread;
         work.settled_folders.extend(outcome.settled_folders);
         // A pass that ended before it read the catalog learned nothing of it.
         if !outcome.folder_projects.is_empty() || !outcome.unread_folders.is_empty() {
@@ -743,23 +761,32 @@ impl Runtime {
             .collect()
     }
 
-    /// Whether the next pass may turn the Memory of `workspace_id`'s Project
-    /// on by default, so its switch is on for the operator already.
-    pub(super) fn memory_turns_on(&mut self, workspace_id: &str) -> bool {
-        let Ok(folder) = self.memory_folder(workspace_id) else {
-            return false;
-        };
-        self.memory_unchosen_folders().contains(&folder)
+    /// Whether `workspace_id`'s Memory is on for the operator by default: a
+    /// Project of theirs here, once they were told and while Memory is on.
+    pub(super) fn memory_defaults_on(&self, workspace_id: &str) -> bool {
+        self.ai_settings
+            .as_ref()
+            .is_some_and(|settings| settings.memory && memory_told(settings))
+            && self
+                .catalog_workspaces()
+                .any(|workspace| workspace.id == workspace_id && self.memory_is_theirs(workspace))
+    }
+
+    /// Whether a catalog row is a project of the operator's that this core
+    /// reads: not one a pane's folder made, one an agent added for itself
+    /// (`temporary`), or an automation's own folder (`unlisted`); and not a
+    /// paired machine's, whose own Hide reads its projects.
+    fn memory_is_theirs(&self, workspace: &crate::model::WorkspaceSnapshot) -> bool {
+        workspace.registered
+            && !workspace.temporary
+            && !workspace.unlisted
+            && !self.keeps_own_settings(&workspace.device_id)
     }
 
     /// The registered folders whose Project Memory may still be turned on by
     /// default: none before the operator was told, or while it is off.
     pub(super) fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
-        // A row a pane's folder made is nobody's project, and a paired machine
-        // runs its own Hide, which reads its own projects.
-        let registered = self.memory_catalog(|runtime, workspace| {
-            workspace.registered && !runtime.keeps_own_settings(&workspace.device_id)
-        });
+        let registered = self.memory_catalog(Self::memory_is_theirs);
         self.memory_work
             .settled_folders
             .retain(|folder| registered.contains(folder));
@@ -1136,6 +1163,8 @@ struct PassInput {
     catalog: BTreeSet<ProjectFolder>,
     folder_projects: BTreeMap<ProjectFolder, String>,
     unread_folders: BTreeSet<ProjectFolder>,
+    /// The last pass could not read the Projects' Hide AI switches.
+    switches_unread: bool,
     /// Registered folders no pass settled yet: a Project of theirs nobody
     /// chose for is turned on.
     unchosen: Vec<ProjectFolder>,
@@ -1223,8 +1252,32 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             return outcome;
         }
     };
+    // Which Projects have their whole Hide AI off, read before any of them:
+    // their own Memory switch is turned off with it, but a write that could
+    // not be made then must not leave their conversations read. Unreadable,
+    // nothing is read in this pass.
+    let off = input
+        .database
+        .parent()
+        .ok_or_else(|| "state_folder_missing".to_owned())
+        .and_then(|state| {
+            crate::suggestions::store::turned_off(&crate::suggestions::store::path(state))
+        });
+    let off = match off {
+        Ok(off) => off,
+        Err(message) => {
+            if !input.switches_unread {
+                crate::diagnostic!(json!({
+                    "component": "memory", "kind": "pass.hide_ai_switches_unread",
+                    "message": message,
+                }));
+            }
+            outcome.switches_unread = true;
+            return outcome;
+        }
+    };
     let shown = resolve_catalog(input, &mut outcome);
-    turn_on_by_default(input, &store, &shown, &mut outcome, report);
+    turn_on_by_default(input, &store, &shown, &off, &mut outcome, report);
     let mut projects = Vec::new();
     for (node, link) in &input.nodes {
         match store.enabled_projects(node.as_str()) {
@@ -1263,9 +1316,8 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             walked_all = false;
             break;
         }
-        if !shown.holds(node, &project_id, &root)
-            && !hide_memory::own_folder(&input.database, std::path::Path::new(&root))
-        {
+        let own = hide_memory::own_folder(&input.database, std::path::Path::new(&root));
+        if off.contains(&project_id) || !(own || shown.holds(node, &project_id, &root)) {
             continue;
         }
         let mut tally = ProjectTally::default();
@@ -1400,7 +1452,11 @@ fn resolve_catalog(input: &PassInput, outcome: &mut PassOutcome) -> Shown {
             continue;
         }
         let (node, path) = folder;
-        let Some((_, link)) = input.nodes.iter().find(|(linked, _)| linked == node) else {
+        let link = input
+            .nodes
+            .iter()
+            .find(|(linked, _)| linked == node && !input.cancel.is_cancelled());
+        let Some((_, link)) = link else {
             shown.unread.push(folder.clone());
             continue;
         };
@@ -1432,34 +1488,19 @@ fn turn_on_by_default(
     input: &PassInput,
     store: &MemoryStore,
     shown: &Shown,
+    off: &BTreeSet<String>,
     outcome: &mut PassOutcome,
     report: &mut dyn FnMut(PassReport),
 ) {
-    if input.unchosen.is_empty() {
-        return;
-    }
-    let off = input
-        .database
-        .parent()
-        .ok_or_else(|| "state_folder_missing".to_owned())
-        .and_then(|state| {
-            crate::suggestions::store::turned_off(&crate::suggestions::store::path(state))
-        });
-    let off = match off {
-        Ok(off) => off,
-        Err(message) => {
-            crate::diagnostic!(json!({
-                "component": "memory", "kind": "project.on_by_default_held",
-                "message": message,
-            }));
+    for folder in &input.unchosen {
+        if input.cancel.is_cancelled() {
             return;
         }
-    };
-    for folder in &input.unchosen {
         let Some(project_id) = shown.projects.get(folder) else {
             continue;
         };
-        if off.contains(project_id) {
+        let linked = input.nodes.iter().any(|(node, _)| *node == folder.0);
+        if !linked || off.contains(project_id) {
             continue;
         }
         match turn_on(input, store, folder, project_id) {
@@ -1482,9 +1523,9 @@ fn turn_on_by_default(
 }
 
 /// Turns one Project on unless the store knows it, and answers whether it
-/// did. A switch the operator turned off meanwhile cancels the pass before
-/// its own write is made, so a row made after that is taken back here, and
-/// one made before it is turned off by that write.
+/// did. The operator turning the Project's Hide AI off cancels the pass
+/// before Memory's switch is written, so a row made after that is taken back
+/// here, and one made before it is turned off by that write.
 fn turn_on(
     input: &PassInput,
     store: &MemoryStore,
@@ -4397,6 +4438,7 @@ mod tests {
                 },
                 folder_projects: Default::default(),
                 unread_folders: Default::default(),
+                switches_unread: false,
                 unchosen: self.unchosen.borrow().clone(),
                 nodes,
                 unreached,
@@ -4491,6 +4533,7 @@ mod tests {
                 catalog: whole_catalog(&self.database),
                 folder_projects: Default::default(),
                 unread_folders: Default::default(),
+                switches_unread: false,
                 unchosen: Vec::new(),
                 nodes: vec![],
                 unreached: vec![],
@@ -5605,6 +5648,43 @@ mod tests {
         ));
     }
 
+    /// The head switch was turned off while Memory's own switch could not be
+    /// written: the Project's row still says on, and nothing of it is read.
+    #[test]
+    fn a_project_whose_hide_ai_is_off_is_not_read_though_its_row_is_on() {
+        let fixture = Fixture::with_state_in("state");
+        let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+        let hide_ai = |on: bool| {
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            let mut state = store.state(&fixture.project_id).unwrap();
+            state.settings.hide_ai_enabled = on;
+            store.save_state(&fixture.project_id, &state).unwrap();
+        };
+        hide_ai(false);
+        assert!(fixture.pass(false, true).is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+
+        hide_ai(true);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    /// Which Projects are off cannot be read: none is taken to be on.
+    #[test]
+    fn a_pass_that_cannot_read_the_hide_ai_switches_reads_nothing() {
+        let fixture = Fixture::with_state_in("state");
+        let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+        std::fs::write(&path, "not a store").unwrap();
+        let (reports, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert!(reports.is_empty());
+        assert!(outcome.switches_unread);
+        assert!(
+            outcome.settled.is_empty(),
+            "the closed session waits for a pass that can read them"
+        );
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn a_project_taken_out_of_hide_is_not_read_and_keeps_its_switch() {
         let fixture = Fixture::with_state_in("state");
@@ -6422,6 +6502,7 @@ mod tests {
             catalog: whole_catalog(&fixture.database),
             folder_projects: Default::default(),
             unread_folders: Default::default(),
+            switches_unread: false,
             unchosen: Vec::new(),
             nodes: vec![(crate::node::test_node(), fixture.node.clone())],
             unreached: vec![],
@@ -6746,6 +6827,7 @@ mod tests {
             catalog: whole_catalog(&full.database),
             folder_projects: Default::default(),
             unread_folders: Default::default(),
+            switches_unread: false,
             unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),
@@ -6872,6 +6954,7 @@ mod tests {
                 catalog: whole_catalog(&full.database),
                 folder_projects: Default::default(),
                 unread_folders: Default::default(),
+                switches_unread: false,
                 unchosen: Vec::new(),
                 nodes: vec![
                     (crate::node::test_node(), full.node.clone()),
@@ -7032,6 +7115,7 @@ mod tests {
             catalog: whole_catalog(&full.database),
             folder_projects: Default::default(),
             unread_folders: Default::default(),
+            switches_unread: false,
             unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),

@@ -424,22 +424,37 @@ impl Runtime {
             });
             return false;
         }
-        // A pass can be turning this Project's Memory on right now: it counts
-        // as on, so it is turned off here and given back with the switch.
-        let memory_on = self.memory_switch_on(&payload.workspace_id)
-            || self.memory_turns_on(&payload.workspace_id);
         self.send_suggestions(Command::Settings {
             project,
-            change: SettingsChange::HideAiOff { memory_on },
+            change: SettingsChange::HideAiOff,
         });
-        if memory_on {
-            return self.set_memory_enabled(payload.workspace_id, false);
-        }
-        false
+        // Whether Memory was on is its store's to say, not the screen's: the
+        // read this tool shows may not have landed, and a pass may be turning
+        // the Project on right now (`memory_turned_off_with_hide_ai`).
+        self.turn_memory_off_with_hide_ai(payload.workspace_id)
     }
 
-    /// Whether this Project's own Memory switch is on; the head switch is
-    /// pressed from the tool that reads it, so it is the Project in hand.
+    /// Memory's store turned a Project's switch off with the whole of its
+    /// Hide AI: `was` is what the switch said, none for a Project the store
+    /// never held, whose Memory is on when it would turn on by itself.
+    pub(super) fn memory_turned_off_with_hide_ai(
+        &mut self,
+        workspace_id: String,
+        was: Option<bool>,
+    ) {
+        if !was.unwrap_or_else(|| self.memory_defaults_on(&workspace_id)) {
+            return;
+        }
+        if let Some(project) = self.suggestion_target(&workspace_id, "hide_ai_switch") {
+            self.send_suggestions(Command::Settings {
+                project,
+                change: SettingsChange::MemoryWasOn { workspace_id },
+            });
+        }
+    }
+
+    /// Whether the opened Project's own Memory switch is on, for what its
+    /// suggestions can read.
     fn memory_switch_on(&self, workspace_id: &str) -> bool {
         self.project_memory.row_on
             && self

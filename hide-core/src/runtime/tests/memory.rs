@@ -884,24 +884,34 @@ fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
     assert!(runtime.memory_on());
     // The fixture's rows are folders panes stand in, nobody's projects.
     assert!(runtime.memory_unchosen_folders().is_empty());
-    assert!(!runtime.memory_turns_on(&workspace));
-    runtime
-        .snapshot
-        .navigator
-        .workspaces
-        .iter_mut()
-        .find(|row| row.id == workspace)
-        .unwrap()
-        .registered = true;
-    assert_eq!(runtime.memory_unchosen_folders().len(), 1);
+    assert!(!runtime.memory_defaults_on(&workspace));
+    let mut theirs = |change: fn(&mut crate::model::WorkspaceSnapshot)| {
+        let rows = &mut runtime.snapshot.navigator.workspaces;
+        change(rows.iter_mut().find(|row| row.id == workspace).unwrap());
+        let on = runtime.memory_defaults_on(&workspace);
+        assert_eq!(runtime.memory_unchosen_folders().len(), usize::from(on));
+        on
+    };
     assert!(
-        runtime.memory_turns_on(&workspace),
+        theirs(|row| row.registered = true),
         "a registered project's Memory turns on once the operator was told"
     );
+    assert!(
+        !theirs(|row| row.temporary = true),
+        "an agent added it for itself"
+    );
+    assert!(
+        !theirs(|row| {
+            row.temporary = false;
+            row.unlisted = true;
+        }),
+        "an automation's own folder"
+    );
+    assert!(theirs(|row| row.unlisted = false));
 
     answer(&mut runtime, false);
     assert_eq!(shown(&runtime), (false, false));
-    assert!(!runtime.memory_turns_on(&workspace));
+    assert!(!runtime.memory_defaults_on(&workspace));
     let context = crate::workspace_control::Context {
         device_id: runtime.node.as_str().to_owned(),
         workspace_id: "w".into(),
