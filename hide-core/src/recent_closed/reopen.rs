@@ -263,11 +263,20 @@ pub fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<
                     }),
                 }
             };
+            let chooses = |agent: &ClosedAgent| match context.runtime.upgrade() {
+                Some(runtime) => {
+                    let guard = lock(&runtime);
+                    guard.start_choice(guard.node().as_str(), agent)
+                }
+                // The start itself says that the core stopped.
+                None => Ok(()),
+            };
             let asks = ReopenNode {
                 link: Some(node),
                 folders: &folders,
                 program: &program,
                 hold: &hold,
+                chooses: &chooses,
             };
             // The letters the close owed end before anything comes back.
             let settled = match context.runtime.upgrade() {
@@ -346,6 +355,9 @@ struct ReopenNode<'a> {
     hold: &'a dyn Fn(
         crate::launch::Request,
     ) -> Result<crate::launch::Request, crate::launch::Refusal>,
+    /// Whether what reads an agent's model and effort for a new conversation
+    /// is in place there (`Runtime::start_choice`).
+    chooses: &'a dyn Fn(&ClosedAgent) -> Result<(), crate::launch::Refusal>,
     /// The file a start of the agent of a kind names there
     /// (`start_prompt::start_program_of`).
     program: &'a dyn Fn(&str) -> Option<crate::engine::StartProgram>,
@@ -738,6 +750,7 @@ fn reopen_pane(
                 engine,
                 node.link,
                 node.hold,
+                node.chooses,
                 key,
                 0,
                 &restored_pane_id,
@@ -892,6 +905,7 @@ fn reopen_tab(
                 engine,
                 node.link,
                 node.hold,
+                node.chooses,
                 key,
                 index,
                 new_id,
@@ -958,6 +972,7 @@ fn start_or_degrade_agent(
     engine: &dyn Engine,
     node: Option<&dyn crate::node_access::NodeLink>,
     hold: &dyn Fn(crate::launch::Request) -> Result<crate::launch::Request, crate::launch::Refusal>,
+    chooses: &dyn Fn(&ClosedAgent) -> Result<(), crate::launch::Refusal>,
     key: &str,
     index: usize,
     pane_id: &str,
@@ -1057,6 +1072,15 @@ fn start_or_degrade_agent(
         }
         if result.is_ok() || (pane_was_clear && agent_is_running(engine, pane_id, &agent.kind)) {
             return Some(started(true));
+        }
+        // A resumed conversation keeps its own model; a new one would run on
+        // the agent's default where nothing reads the recorded one.
+        if let Err(refusal) = chooses(agent) {
+            notices.push(format!(
+                "Agent could not be started; the shell was kept: {}",
+                refusal.detail
+            ));
+            return None;
         }
         let preparation = interrupted_reused_agent
             .as_ref()
@@ -1187,6 +1211,7 @@ mod tests {
             fake.engine().as_ref(),
             None,
             &Ok,
+            &|_| Ok(()),
             "key",
             0,
             "pane",
@@ -1256,6 +1281,67 @@ mod tests {
         }
     }
 
+    /// OpenCode's recorded model is Hide's plugin's to choose: with the
+    /// plugin gone its resume is still tried, and the new conversation that
+    /// would run on another model is not started.
+    #[test]
+    fn a_new_conversation_nothing_would_give_its_model_is_not_started() {
+        let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&starts);
+        let fake = FakeEngine::start(move |method, params| match method {
+            "session" => reply(session(json!({"type": "session_snapshot", "snapshot": {
+                "workspaces": [], "tabs": [], "panes": [], "layouts": [], "agents": []
+            }}))),
+            "pane_processes" => reply(processes(
+                &json!({"type": "pane_process_info", "process_info": {
+                    "pane_id": "pane", "shell_pid": 42, "foreground_process_group_id": 42,
+                    "foreground_processes": []
+                }}),
+            )),
+            "start_agent" => {
+                seen.lock().unwrap().push(params["args"].clone());
+                refused("agent_start_failed", "resume refused")
+            }
+            other => panic!("unexpected {other}"),
+        });
+        let mut runtime = crate::runtime::tests::runtime();
+        runtime.set_kit_state(
+            crate::node::TEST_NODE,
+            crate::model::KitSnapshot {
+                unavailable: Some(crate::model::KitUnavailable::NoConsent),
+                ..Default::default()
+            },
+        );
+        let mut notices = Vec::new();
+        let started = start_or_degrade_agent(
+            fake.engine().as_ref(),
+            None,
+            &Ok,
+            &|agent| runtime.start_choice(crate::node::TEST_NODE, agent),
+            "key",
+            0,
+            "pane",
+            &ClosedAgent {
+                kind: "opencode".into(),
+                session_id: Some("ses_1".into()),
+                launch: hide_agent_adapter::LaunchChoice {
+                    model: Some("router/m-1".into()),
+                    effort: None,
+                },
+                profile: None,
+                registration: None,
+            },
+            crate::codex_launch::CodexDaemon::Unsupported,
+            &Default::default(),
+            None,
+            &mut notices,
+        );
+        assert_eq!(started, None);
+        assert_eq!(starts.lock().unwrap().len(), 1);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("the shell was kept"), "{notices:?}");
+    }
+
     /// A closed agent whose profile is gone keeps its shell and says so
     /// once, touching nothing in the pane: no resume that reads as failed,
     /// and no new conversation in another account (PRD agent-profiles B20).
@@ -1267,6 +1353,7 @@ mod tests {
             fake.engine().as_ref(),
             Some(&ProfileGone),
             &Ok,
+            &|_| Ok(()),
             "key",
             0,
             "pane",
@@ -1325,6 +1412,7 @@ mod tests {
                 fake.engine().as_ref(),
                 None,
                 &Ok,
+                &|_| Ok(()),
                 "key",
                 0,
                 "pane",
@@ -1477,6 +1565,7 @@ mod tests {
                 folders: &|path| Path::new(path).is_dir(),
                 program: &|_| None,
                 hold: &Ok,
+                chooses: &|_| Ok(()),
             },
             "nested-intent",
             &context,
@@ -1670,6 +1759,7 @@ mod tests {
                 folders: &|path| Path::new(path).is_dir(),
                 program: &|_| None,
                 hold: &Ok,
+                chooses: &|_| Ok(()),
             },
             "first-attempt",
             &context,

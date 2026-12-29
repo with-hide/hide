@@ -1281,13 +1281,7 @@ fn start_task_agent(
             let profile = start.profile.as_ref().map(|(id, _)| id.0.as_str());
             let held = guard
                 .start_choice_hook(&machine, &start.kind, profile, &choice, None)
-                .map_err(|refusal| crate::launch::Refusal {
-                    code: refusal.code(),
-                    detail: format!(
-                        "{} takes the model and the effort through Hide's own plugin, which is not in place on this machine",
-                        start.kind
-                    ),
-                })
+                .map_err(|refusal| refusal.of_choice(&start.kind))
                 .and_then(|()| {
                     guard.hold_profile_start(
                         &machine,

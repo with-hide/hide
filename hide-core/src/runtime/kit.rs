@@ -2016,7 +2016,7 @@ impl Runtime {
         self.set_kit_state(device_id, state);
     }
 
-    pub(super) fn set_kit_state(&mut self, device_id: &str, snapshot: KitSnapshot) -> bool {
+    pub(crate) fn set_kit_state(&mut self, device_id: &str, snapshot: KitSnapshot) -> bool {
         if self.kit_states.get(device_id) == Some(&snapshot) {
             return false;
         }

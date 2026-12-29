@@ -87,6 +87,16 @@ impl HookRefusal {
             Self::Unchecked => "agent_hook_unchecked",
         }
     }
+
+    /// Why a start of `kind` with a model or an effort is refused.
+    pub(crate) fn of_choice(self, kind: &str) -> crate::launch::Refusal {
+        crate::launch::Refusal {
+            code: self.code(),
+            detail: format!(
+                "{kind} takes the model and the effort through Hide's own plugin, which is not in place on this machine"
+            ),
+        }
+    }
 }
 
 /// What a start of one agent needs from its machine's kit.
@@ -360,6 +370,24 @@ impl Runtime {
             return Err(HookRefusal::Missing);
         }
         self.start_hook(machine, kind, profile).after_pass()
+    }
+
+    /// `start_choice_hook` for a closed agent that starts a new conversation,
+    /// in the words its reopen says.
+    pub(crate) fn start_choice(
+        &self,
+        machine: &str,
+        agent: &crate::recent_closed::ClosedAgent,
+    ) -> Result<(), crate::launch::Refusal> {
+        let profile = agent.profile.as_ref();
+        self.start_choice_hook(
+            machine,
+            &agent.kind,
+            profile.map(|profile| profile.id.0.as_str()),
+            &agent.launch,
+            None,
+        )
+        .map_err(|refusal| refusal.of_choice(&agent.kind))
     }
 
     pub(crate) fn start_hook_proof(
