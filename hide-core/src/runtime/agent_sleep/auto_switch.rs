@@ -21,7 +21,7 @@ use serde_json::json;
 
 use super::super::{Runtime, unix_milliseconds};
 use super::switch::Began;
-use crate::model::{AskSubject, SidebarAgentSnapshot};
+use crate::model::{AskSubject, SidebarAgentSnapshot, TurnEnd, TurnPhase};
 use hide_agent_adapter::ProfileId;
 
 /// `auto_switch_set`: one change of Settings › Agents' `자동 계정 전환`.
@@ -157,8 +157,8 @@ impl Runtime {
             // A turn begun since the move that finished at no limit: the
             // account works, and every one counts again for the next stop.
             if !row.at_limit
-                && row.turn.ended == Some(crate::model::TurnEnd::Done)
-                && row.turn.phase == crate::model::TurnPhase::Resting
+                && row.turn.ended == Some(TurnEnd::Done)
+                && row.turn.phase == TurnPhase::Resting
                 && self
                     .auto_switch_tried
                     .get(&row.pane_id)
@@ -212,7 +212,8 @@ pub(super) fn read_as_moving(agent: &mut SidebarAgentSnapshot) {
         .as_ref()
         .is_some_and(|stop| stop.moving.is_some());
     if moving {
-        agent.set_activity("working");
+        agent.activity = "working".into();
+        agent.turn.phase = TurnPhase::Working;
         agent.demand = "none".into();
         agent.blocked = false;
         // The pane is woken on the other account: it sleeps for no one.
@@ -221,7 +222,8 @@ pub(super) fn read_as_moving(agent: &mut SidebarAgentSnapshot) {
             agent.ask_subject = None;
         }
     } else if agent.at_limit {
-        agent.set_activity("stopped");
+        agent.activity = "stopped".into();
+        agent.turn.phase = TurnPhase::Resting;
         agent.demand = "error".into();
         if agent.ask_subject.is_none() {
             agent.ask_subject = Some(limit);
