@@ -60,7 +60,7 @@ So every review covers the perspectives below, and names the perspective of each
 - A test asserts what a caller observes, with the expected answer taken from outside the implementation.
 - A test that costs more to keep than it returns, or that would still pass with the fix reverted, is a finding.
   Apply [Choosing what to keep](testing/strategy.md#choosing-what-to-keep) to each disputed assertion.
-- Dropping a distinct failure path, OS or device check without equivalent protection or a retired requirement is a finding.
+- Dropping a distinct failure path, OS or device check is a finding unless equivalent protection remains, the requirement is retired, or the pull request shows that the fault would do a user little harm.
   For a replacement, check that the surviving test fails on the fault and runs where needed.
   Treat an unexplained loss of input or data as a possible product defect even when a retry passed.
 - A mission plan's verification row that rests on a weaker check than its claim needs (a unit test for a flow a user performs, an isolated-app row missing on a node that changes what a user runs) is an ordinary finding; `docs/VERIFICATION.md`, Pick the check by the claim, names the check each claim needs.

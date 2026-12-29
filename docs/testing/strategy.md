@@ -25,15 +25,16 @@ It earns its place when a plausible bug would make it fail and a change that kee
 ### Choosing what to keep
 
 Name a plausible regression, who would notice it and which existing test would fail.
-Check the failing assertion before spending time repairing a flaky test.
+Do not repair flaky tests one by one, because repairing all of them costs more than it returns.
+Check first what the failing assertion protects: delete a test of little value, and repair only one that guards behavior whose loss does a user real harm.
 A test can protect a valuable outcome and still contain a redundant assertion.
 
 | Decision | When to use it | Evidence to keep |
 | --- | --- | --- |
-| Delete | The requirement is retired, the assertion only mirrors implementation, or another test catches the same fault at the same boundary. | Cite the retired requirement, explain why no caller relies on the detail, or point to the surviving test and show it catches the fault. |
+| Delete | The requirement is retired, the assertion only mirrors implementation, another test catches the same fault at the same boundary, or the fault would do a user too little harm to be worth the upkeep. | Cite the retired requirement, explain why no caller relies on the detail, point to the surviving test and show it catches the fault, or say what a user would notice if it broke. |
 | Combine | Cases repeat the same setup and protect the same outcome. | Keep distinct inputs and failure messages, with independent state for each case. |
 | Move | A rule can fail independently of the UI or process that exercises it. | Prove the rule at the cheapest layer that observes it and retain the flow that proves the boundary works. |
-| Keep and fix | The test uniquely protects a user action, stored data, permissions, delivery, or an OS or device contract. | Reproduce the first failure, fix the product or the observation order, and repeat the affected check. |
+| Keep and fix | The test uniquely protects a user action or its input, stored data, permissions, mission state, delivery, or an OS or device contract. | Reproduce the first failure, fix the product or the observation order, and repeat the affected check. |
 
 For example, after rapid pane switches, type once and verify that only the last pane receives the text.
 Use the focus trace to investigate an unexpected request before dismissing a count as incidental.
@@ -201,7 +202,7 @@ When the behavior depends on the order of two events, the test fixes that order;
 
 ## Reviewing a pull request that adds or changes a test
 
-- [ ] For a removal, consolidation or move, the `Tests` block explains [what remains protected](#choosing-what-to-keep) or why the requirement ended.
+- [ ] For a removal, consolidation or move, the `Tests` block explains [what remains protected](#choosing-what-to-keep), why the requirement ended or why the fault does a user little harm.
   Apply the repeat and fixture checks below to the tests added or changed, including replacements.
 - [ ] The test asserts a result a caller observes, and the pull request names a plausible bug it would catch.
 - [ ] The expected answer comes from a requirement or contract outside the implementation; a changed expectation names that source.
