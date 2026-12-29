@@ -8108,6 +8108,9 @@ mod tests {
                 // The other pane's record names an agent it no longer runs.
                 (other.clone(), record("someone-else")),
             ])),
+            // Its conversation was carried here from another account
+            // (with-hide/hide#3359).
+            carried: Arc::new(BTreeSet::from(["s-2".to_owned()])),
             ..place
         };
         let holders = Arc::new(Holders::default());
@@ -8130,7 +8133,9 @@ mod tests {
         assert!(
             holders
                 .wait_typed(&other)
-                .starts_with("claude --resume s-2 || printf"),
+                .starts_with(
+                    r#"claude --resume s-2 --settings '{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}' || printf"#
+                ),
             "{:?}",
             holders.typed(&other)
         );

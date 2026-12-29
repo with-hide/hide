@@ -460,6 +460,9 @@ pub(super) struct Live {
     /// could not make. The agent's projection carries it, for the row that
     /// says why the agent stopped.
     pub(super) asks: Option<Asks>,
+    /// Whether the notice of a used-up usage limit on its screen is the one
+    /// its conversation already held when it was resumed.
+    pub(super) old_limit: OldLimit,
     pub(super) status: Status,
     /// Blocked by a fallback rule without a visible prompt or a program report.
     pub(super) inferred_blocker: bool,
@@ -478,6 +481,10 @@ pub(super) struct Live {
 impl PaneAgent {
     /// An agent the engine starts now.
     pub(super) fn started(kind: &str, name: Option<&str>, session: Option<String>) -> Self {
+        let old_limit = match session {
+            Some(_) => OldLimit::Expected,
+            None => OldLimit::Past,
+        };
         Self {
             kind: kind.to_owned(),
             name: name.map(str::to_owned),
@@ -487,6 +494,7 @@ impl PaneAgent {
                 Live {
                     started: Some(now),
                     settles_from: Some(now),
+                    old_limit,
                     ..Live::default()
                 }
             },
@@ -663,6 +671,34 @@ impl PaneAgent {
             && self.live.ready != StartReady::Waiting
             && (matches!(self.live.status, Status::Idle | Status::Done) || self.live.rest_unread)
             && self.settle_passed(now)
+    }
+}
+
+/// A resumed conversation that stopped at its account's usage limit draws
+/// that notice again as its last block (Codex CLI 0.180.0, seen 2026-12-29),
+/// though the agent has taken no turn since: in another account, or after the
+/// reset, nothing stops it. Read as a stop, it held the row in Needs You and
+/// kept every letter from the agent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum OldLimit {
+    /// A notice is this run's own.
+    #[default]
+    Past,
+    /// The start resumed a conversation, which may draw one.
+    Expected,
+    /// The screen shows one, until it reads anything else.
+    Shown,
+}
+
+impl OldLimit {
+    /// Where it stands after a read that shows the notice (`limit`) or the
+    /// agent at work.
+    fn after(self, limit: bool, working: bool) -> Self {
+        match self {
+            Self::Expected | Self::Shown if limit => Self::Shown,
+            Self::Expected if !working => Self::Expected,
+            _ => Self::Past,
+        }
     }
 }
 
@@ -1079,12 +1115,21 @@ pub(super) fn apply(
             current.live.ready = ready;
             applied.changed |= current.live.started.is_some();
         }
-        if let ScreenRead::Read { rule, .. } = &facts.screen {
+        // The notice of a limit the conversation stopped at before it was
+        // resumed here stops nothing now.
+        let mut old_notice = false;
+        if let ScreenRead::Read { rule, state } = &facts.screen {
             let asks = rule.as_deref().and_then(|rule| {
                 known
                     .and_then(|definition| definition.screen.as_ref())
                     .and_then(|screen| screen.rules.asks_of(rule))
             });
+            current.live.old_limit = current.live.old_limit.after(
+                asks == Some(Asks::UsageLimit),
+                *state == ScreenState::Working,
+            );
+            old_notice = current.live.old_limit == OldLimit::Shown;
+            let asks = asks.filter(|_| !old_notice);
             // The projection carries it, so a change of it alone publishes,
             // as a move from one stop to another the status does not show.
             if asks != current.live.asks {
@@ -1121,7 +1166,11 @@ pub(super) fn apply(
             current.live.line_editing = facts.line_editing;
             applied.changed |= current.live.started.is_some();
         }
-        let screen_status = status_of(&facts.screen, current.live.status);
+        let screen_status = if old_notice {
+            at_rest(current.live.status)
+        } else {
+            status_of(&facts.screen, current.live.status)
+        };
         let reported = reported_status(facts, &current.kind, known, current.live.status);
         let inferred_blocker = screen_status == Status::Blocked
             && reported != Some(Status::Blocked)
@@ -1195,7 +1244,7 @@ fn reported_status(
     })
 }
 
-/// The fallback screen state: at rest after work is inferred completion.
+/// The fallback screen state.
 fn status_of(screen: &ScreenRead, before: Status) -> Status {
     let read = match screen {
         ScreenRead::Read {
@@ -1222,9 +1271,17 @@ fn status_of(screen: &ScreenRead, before: Status) -> Status {
         | ScreenRead::NoRules
         | ScreenRead::Unknown { .. } => Status::Unknown,
     };
-    match (before, read) {
-        (Status::Working | Status::Done, Status::Idle) => Status::Done,
-        (_, read) => read,
+    match read {
+        Status::Idle => at_rest(before),
+        read => read,
+    }
+}
+
+/// A rest read after `before`: at rest after work is inferred completion.
+fn at_rest(before: Status) -> Status {
+    match before {
+        Status::Working | Status::Done => Status::Done,
+        _ => Status::Idle,
     }
 }
 
@@ -2033,6 +2090,51 @@ mod tests {
     /// not show still publishes, since the row says which stop it is, a
     /// read the holder could not make keeps it, and its next screen clears
     /// it.
+    /// with-hide/hide#3359: a conversation that stopped at its usage limit and
+    /// is resumed, in another account or after the reset, draws the old notice
+    /// again and is at rest, so it takes letters; a notice its own next turn
+    /// brings stops it, as does one an agent started anew meets.
+    #[test]
+    fn a_limit_notice_the_resumed_conversation_draws_again_stops_nothing() {
+        let read = |state: ScreenState, rule: Option<&str>| PaneFacts {
+            foreground: program("codex"),
+            screen: ScreenRead::Read {
+                state,
+                rule: rule.map(str::to_owned),
+            },
+            line_editing: Some(false),
+            ..PaneFacts::default()
+        };
+        let limit = || read(ScreenState::Blocked, Some("usage_limit_reached"));
+        let now = |pane: &Pane| {
+            let live = &pane.agent.as_ref().unwrap().live;
+            (live.status, live.asks)
+        };
+        let mut pane = Pane::new();
+        pane.agent = Some(PaneAgent::started(
+            "codex",
+            Some("worker"),
+            Some("s-1".to_owned()),
+        ));
+        pane.facts(read(ScreenState::Unknown, None));
+        pane.facts(limit());
+        assert_eq!(now(&pane), (Status::Idle, None));
+        // Its next turn, even one too short to be read at work.
+        pane.facts(read(ScreenState::Unknown, None));
+        pane.facts(limit());
+        assert_eq!(now(&pane), (Status::Blocked, Some(Asks::UsageLimit)));
+
+        let mut worked = Pane::new();
+        worked.agent = Some(PaneAgent::started(
+            "codex",
+            Some("worker"),
+            Some("s-1".to_owned()),
+        ));
+        worked.facts(read(ScreenState::Working, None));
+        worked.facts(limit());
+        assert_eq!(now(&worked), (Status::Blocked, Some(Asks::UsageLimit)));
+    }
+
     #[test]
     fn a_screen_asks_what_its_matched_rule_names() {
         let at = |screen: ScreenRead| PaneFacts {

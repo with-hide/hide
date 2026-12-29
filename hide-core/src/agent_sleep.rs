@@ -328,6 +328,15 @@ pub enum WakeMode {
 }
 
 /// One sleeping agent, as much of its row as it takes to draw it again.
+/// The profile a switch moves a sleeping agent from
+/// ([`SleepRecord::moved_from`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MovedFrom {
+    /// `None` for the built-in default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::launch::LaunchProfile>,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SleepRecord {
     pub phase: SleepPhase,
@@ -430,13 +439,13 @@ pub struct SleepRecord {
     /// hours, a finish, a report or a person asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<SleepCause>,
-    /// The account its conversation is in while a wake on another profile
-    /// (`profile`, already that profile) has not carried it over yet
-    /// (with-hide/hide#3359): the wake copies the conversation from here to
-    /// the profile's account before it resumes it. None once a wake started
-    /// after carrying it, and for a wake on the profile it slept with.
+    /// The profile a switch moves it from, while no start on `profile`,
+    /// already the one it moves to, has been typed (with-hide/hide#3359): its
+    /// conversation is still in that profile's account, which the wake
+    /// carries it from, and a move that fails before its start goes back
+    /// there. None for a wake on the profile it slept with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub carry_from: Option<hide_agent_adapter::AccountKey>,
+    pub moved_from: Option<MovedFrom>,
 }
 
 impl SleepRecord {
@@ -454,7 +463,7 @@ impl SleepRecord {
             hide_session::label_reference_token(&agent.agent_kind, "id", session_id)
         });
         Some(Self {
-            carry_from: None,
+            moved_from: None,
             phase: SleepPhase::Ending,
             kind: agent.agent_kind.clone(),
             session_id,
@@ -1039,17 +1048,6 @@ pub fn sleep_refusal(
         return Some(AgentActionRefusal::NoConversation);
     }
     None
-}
-
-/// Whether `refusal` is about where the agent's turn stands, which an agent
-/// stopped at its account's usage limit is past (`agent_state::stopped_at_limit`).
-pub(crate) fn is_about_the_turn(refusal: AgentActionRefusal) -> bool {
-    matches!(
-        refusal,
-        AgentActionRefusal::Working
-            | AgentActionRefusal::WaitingForYou
-            | AgentActionRefusal::UnknownActivity
-    )
 }
 
 /// The pane menu's Sleep agent item for an awake agent.

@@ -727,23 +727,18 @@ pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
         && !has_work_in_progress(agent)
 }
 
-/// Whether the agent stopped at its account's usage limit and nothing it
-/// started still runs: its provider refused the turn for it, or its screen
-/// stands on the notice that says so. Its engine screen may read at work or
-/// blocked all the same (an agent that waits for the reset on its screen, one
-/// that stops there until a person changes the account).
+/// Whether the agent's screen stands on the notice that its account's usage
+/// limit is used up (Codex CLI's) and nothing it started still runs: it reads
+/// as waiting for the operator, whose other account may take it over. An agent
+/// that shows its limit and goes on taking input (Claude Code) is at rest.
 pub(crate) fn stopped_at_limit(agent: &SidebarAgentSnapshot) -> bool {
-    let refused = agent
-        .refused
-        .as_ref()
-        .is_some_and(|refused| refused.refusal.kind == hide_node_link::panes::RefusalKind::Limit);
     let noticed = matches!(
         agent.ask_subject,
         Some(crate::model::AskSubject::Screen {
             asks: hide_agent_adapter::definition::Asks::UsageLimit
         })
     );
-    (refused || noticed) && !has_work_in_progress(agent)
+    noticed && !has_work_in_progress(agent)
 }
 
 /// Whether the row waits on someone: a question or approval of its own, a

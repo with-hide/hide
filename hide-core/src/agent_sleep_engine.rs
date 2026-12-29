@@ -75,7 +75,7 @@ const QUIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) enum EndError {
     Busy(String),
     /// Text stands unsent in the agent's input box, which its quit would
-    /// clear, and the end keeps it ([`EndRule::keeps_unsent`]); nothing was
+    /// clear, and the end keeps it ([`EndFor::Switch`]); nothing was
     /// signalled.
     Unsent(String),
     Unread(String),
@@ -93,19 +93,17 @@ impl std::fmt::Display for EndError {
     }
 }
 
-/// What an end does beside ending an agent at rest, as a switch to another
-/// profile asks (`runtime::agent_sleep::switch`); none of it for a sleep.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct EndRule {
-    /// The state sequence the agent stopped at its account's usage limit
-    /// with. Its screen then reads at work (Claude Code waits for the reset
-    /// and goes on by itself) or blocked (Codex CLI's notice) though its turn
-    /// is over, so the end goes on while the engine still reports that
-    /// sequence, and not once the agent moved on from it.
-    pub(crate) limited_at: Option<u64>,
-    /// Whether text left unsent in the agent's input box refuses the end
-    /// ([`EndError::Unsent`]) rather than being cleared by its quit.
-    pub(crate) keeps_unsent: bool,
+/// What an agent is ended for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EndFor {
+    /// A sleep or a Reopen: only an agent at rest is ended, and what its
+    /// input box still holds goes with it.
+    Rest,
+    /// A switch to another profile (`runtime::agent_sleep::switch`): an agent
+    /// its screen says stopped at the account's usage limit is ended too, the
+    /// one a switch is for, and text left unsent in its input box refuses the
+    /// end ([`EndError::Unsent`]), since the agent is meant to go on.
+    Switch,
 }
 
 /// [`end_agent_by`] for an agent at rest, as a sleep and a Reopen end one.
@@ -115,7 +113,7 @@ pub(crate) fn end_agent(
     pane_id: &str,
     kind: &str,
 ) -> Result<u64, EndError> {
-    end_agent_by(engine, node, pane_id, kind, EndRule::default())
+    end_agent_by(engine, node, pane_id, kind, EndFor::Rest)
 }
 
 /// Ends the agent in `pane_id` and returns the state change sequence the engine
@@ -144,14 +142,20 @@ pub(crate) fn end_agent_by(
     node: &dyn NodeLink,
     pane_id: &str,
     kind: &str,
-    rule: EndRule,
+    wanted: EndFor,
 ) -> Result<u64, EndError> {
     let state = engine
         .agent_state(Wait::Each(REQUEST_TIMEOUT), pane_id)
         .map_err(|error| EndError::Failed(error.within("agent.get failed")))?;
-    if !crate::agent_state::agent_turn::screen_at_rest(&state.status)
-        && rule.limited_at != Some(state.state_change_seq)
-    {
+    let at_limit = || {
+        wanted == EndFor::Switch
+            && engine
+                .delivery_agent(Wait::Each(REQUEST_TIMEOUT), pane_id)
+                .is_ok_and(|agent| {
+                    agent.asks == Some(hide_agent_adapter::definition::Asks::UsageLimit)
+                })
+    };
+    if !crate::agent_state::agent_turn::screen_at_rest(&state.status) && !at_limit() {
         return Err(EndError::Busy(format!("the agent is {} now", state.status)));
     }
     if !state.agent.as_deref().is_some_and(|agent| {
@@ -183,7 +187,7 @@ pub(crate) fn end_agent_by(
         ));
     }
     let quit = Quit::of(kind);
-    if rule.keeps_unsent
+    if wanted == EndFor::Switch
         && let Some(composer) = quit.as_ref().and_then(|quit| quit.composer.as_ref())
         && composer.judge(&screen(engine, pane_id).map_err(EndError::Failed)?)
             == hide_agent_adapter::composer::Verdict::Holds
@@ -463,6 +467,29 @@ pub(crate) const WAKE_NOT_RESUMED: &str = "agent_wake.not_resumed";
 pub(crate) const WAKE_NOT_STARTED: &str = "agent_wake.not_started";
 pub(crate) const WAKE_NOT_READY: &str = "agent_wake.not_ready";
 pub(crate) const WAKE_LAUNCH_CHOICE: &str = "agent_wake.launch_choice_refused";
+/// A switch's conversation did not reach the account it moves to, so the
+/// agent goes back to the profile it came from ([`stayed`]); neither code is
+/// ever left on a record.
+pub(crate) const WAKE_NOT_CARRIED: &str = "agent_wake.not_carried";
+/// The same, because that account holds the conversation with turns of its
+/// own.
+pub(crate) const WAKE_DIVERGED: &str = "agent_wake.diverged";
+
+/// Whether a wake on another profile that failed with `reason` typed nothing
+/// and left the conversation where it was: its copy was refused, or its
+/// profile was, before the copy was asked for.
+pub(crate) fn stayed(reason: &str) -> bool {
+    use crate::launch::{PROFILE_GONE, PROFILE_REFUSED, PROFILE_UNANSWERED, PROFILES_UNSUPPORTED};
+    [
+        WAKE_NOT_CARRIED,
+        WAKE_DIVERGED,
+        PROFILE_GONE,
+        PROFILE_REFUSED,
+        PROFILE_UNANSWERED,
+        PROFILES_UNSUPPORTED,
+    ]
+    .contains(&reason)
+}
 
 /// How a wake ended. `reason` is the code the pane words (B14); `detail` is
 /// what only the diagnostic carries, the engine's own code and message among it
@@ -526,8 +553,9 @@ pub(crate) fn start_agent(
 /// machine answered for the profile, before anything is typed
 /// (with-hide/hide#3359): the agent's own resume then finds it there. Only
 /// the conversation moves (`hide_session::session_carry`); a carry the
-/// machine refuses wakes nothing, so the conversation is never started
-/// empty in its place. The worktree the agent works in is trusted in the
+/// machine refuses wakes nothing there, so the conversation is never started
+/// empty in its place, and the agent goes back where it came from
+/// ([`stayed`]). The worktree the agent works in is trusted in the
 /// account it moves to as a spawn trusts one there, so the resume does not
 /// wait unseen on the agent's trust question; any other folder stays the
 /// operator's to trust.
@@ -545,11 +573,12 @@ pub(crate) fn carry_conversation(
     if *from == to {
         return Ok(());
     }
-    let failed = |detail: String| WakeOutcome::Failed {
-        reason: WAKE_NOT_RESUMED.to_owned(),
+    let refused = |reason: &str, detail: String| WakeOutcome::Failed {
+        reason: reason.to_owned(),
         detail,
         passing: false,
     };
+    let failed = |detail: String| refused(WAKE_NOT_CARRIED, detail);
     let agent = hide_session::Agent::from_kind(&request.kind)
         .ok_or_else(|| failed(format!("{} keeps no session Hide carries", request.kind)))?;
     let carried = crate::node_access::call_as::<hide_session::session_carry::SessionCarried>(
@@ -566,9 +595,18 @@ pub(crate) fn carry_conversation(
         CARRY_TIMEOUT,
     )
     .map_err(|error| {
-        failed(format!(
-            "the conversation was not carried to the profile's account: {error}"
-        ))
+        let reason = match &error {
+            LinkError::Refused(refusal)
+                if refusal.message == hide_session::session_carry::DIVERGED =>
+            {
+                WAKE_DIVERGED
+            }
+            _ => WAKE_NOT_CARRIED,
+        };
+        refused(
+            reason,
+            format!("the conversation was not carried to the profile's account: {error}"),
+        )
     })?;
     crate::diagnostic!(serde_json::json!({
         "component": "agent_sleep",
@@ -763,8 +801,7 @@ const OPEN_LOOKS: usize = 4;
 /// Waits until the agent a switch started in `pane_id` has opened its
 /// conversation and takes input, or says why it does not: it stopped on a
 /// screen only a person ends (the folder's trust, a sign-in, any other
-/// question), ended, or took longer than [`OPEN_DEADLINE`]. A conversation
-/// that opens on the notice of the limit it stopped at is open. `wanted` is
+/// question), ended, or took longer than [`OPEN_DEADLINE`]. `wanted` is
 /// asked before each look, and the wait ends once nobody wants its answer.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn wait_until_open(
@@ -772,22 +809,20 @@ fn wait_until_open(
     pane_id: &str,
     wanted: &dyn Fn() -> bool,
 ) -> Option<Result<(), &'static str>> {
-    use hide_agent_adapter::definition::Asks;
     let deadline = Instant::now() + OPEN_DEADLINE;
     let mut same: (Option<&'static str>, usize) = (None, 0);
     while wanted() {
         let stopped = match engine.delivery_agent(Wait::Each(REQUEST_TIMEOUT), pane_id) {
-            Ok(agent)
-                if agent.readiness.accepts_input() || agent.asks == Some(Asks::UsageLimit) =>
-            {
-                return Some(Ok(()));
-            }
+            Ok(agent) if agent.readiness.accepts_input() => return Some(Ok(())),
             Ok(agent) => agent.asking().map(|asks| match asks {
                 "folder_trust" => "agent_switch_folder_trust",
                 "sign_in" => "agent_switch_sign_in",
                 _ => "agent_switch_question",
             }),
-            Err(_) => Some("agent_switch_not_opened"),
+            // The engine lists no agent there: its program ended.
+            Err(EngineError::Refused { .. }) => Some("agent_switch_not_opened"),
+            // A look that did not reach the pane's machine says nothing.
+            Err(_) => None,
         };
         same = match stopped {
             Some(code) if same.0 == Some(code) => (Some(code), same.1 + 1),
@@ -831,9 +866,9 @@ pub(crate) fn spawn_end(
     context: SleepTarget,
     pane_id: String,
     kind: String,
-    rule: EndRule,
+    wanted: EndFor,
 ) -> Result<(), String> {
-    spawn_end_within(context, pane_id, kind, rule, WRITE_DRAIN_LIMIT)
+    spawn_end_within(context, pane_id, kind, wanted, WRITE_DRAIN_LIMIT)
 }
 
 /// Waits for the writes admitted before the pane closed, and ends the agent
@@ -844,7 +879,7 @@ fn end_after_drain(
     context: &SleepTarget,
     pane_id: &str,
     kind: &str,
-    rule: EndRule,
+    wanted: EndFor,
     drain_limit: Duration,
 ) -> Result<u64, EndError> {
     if context.input_gate.wait_drained(pane_id, drain_limit) == Drain::Stalled {
@@ -863,7 +898,7 @@ fn end_after_drain(
         context.node.as_ref(),
         &context.engine_pane_id,
         kind,
-        rule,
+        wanted,
     )
 }
 
@@ -871,13 +906,13 @@ fn spawn_end_within(
     context: SleepTarget,
     pane_id: String,
     kind: String,
-    rule: EndRule,
+    wanted: EndFor,
     drain_limit: Duration,
 ) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-agent-sleep".into())
         .spawn(move || {
-            let result = end_after_drain(&context, &pane_id, &kind, rule, drain_limit);
+            let result = end_after_drain(&context, &pane_id, &kind, wanted, drain_limit);
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
@@ -913,23 +948,22 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let started = outcome == WakeOutcome::Started;
             let changed = lock(&runtime).ingest_agent_wake(&request.pane_id, request.mode, outcome);
             drop(runtime);
             if changed {
                 context.notifier.notify();
             }
             // Whoever asked for a switch is told once the conversation is
-            // open, or what it stopped on.
+            // open, or what it stopped on. A wake that failed has ended its
+            // switch, unless its agent showed all the same.
             let switches = || {
                 context
                     .runtime
                     .upgrade()
                     .is_some_and(|runtime| lock(&runtime).agent_switch_runs(&request.pane_id))
             };
-            if started
-                && let Some(opened) =
-                    wait_until_open(context.engine.as_ref(), &context.engine_pane_id, &switches)
+            if let Some(opened) =
+                wait_until_open(context.engine.as_ref(), &context.engine_pane_id, &switches)
                 && let Some(runtime) = context.runtime.upgrade()
             {
                 lock(&runtime).end_agent_switch(&request.pane_id, opened);
@@ -1101,7 +1135,7 @@ mod tests {
             sleep_target(&fake, &gate),
             "w1:p1".into(),
             "claude".into(),
-            EndRule::default(),
+            EndFor::Rest,
         )
         .expect("the worker starts");
         // The write is released once the worker is at its wait, not at its spawn.
@@ -1134,7 +1168,7 @@ mod tests {
             &sleep_target(&fake, &gate),
             "w1:p1",
             "claude",
-            EndRule::default(),
+            EndFor::Rest,
             Duration::from_millis(50),
         )
         .expect_err("the drain did not finish");
@@ -1515,17 +1549,20 @@ mod tests {
         assert_eq!(fake.methods(), ["agent_state"]);
     }
 
-    /// with-hide/hide#3359: an agent that stopped at its account's usage
-    /// limit reads at work on its screen while it waits for the reset, and a
-    /// switch ends it all the same, though not once it went on; and text a
+    /// with-hide/hide#3359: an agent stopped at its account's usage limit reads
+    /// blocked on its screen, and a switch ends it where a sleep does not;
+    /// any other agent that is not at rest is left alone by both. Text a
     /// person left unsent in its input box is kept, where a sleep's quit
     /// clears it.
     #[test]
     fn a_switch_ends_an_agent_at_its_limit_and_keeps_text_left_unsent() {
-        let ended = |status: &'static str, drawn: &'static str, limited_at: Option<u64>| {
+        let ended = |wanted: EndFor, status: &'static str, asks: Value, drawn: &'static str| {
             let pressed = Arc::new(AtomicBool::new(false));
             let fake = FakeEngine::start(move |method, _| match method {
                 "agent_state" => agent_of("codex", status, 3),
+                "delivery_agent" => reply(delivery_agent(&json!({
+                    "pane_id": "w1:p1", "agent": "codex", "agent_status": status, "asks": asks
+                }))),
                 "pane_processes" if pressed.load(Ordering::SeqCst) => process_info(42, 42),
                 "pane_processes" => process_info(42, 9),
                 "read_screen" => screen(drawn),
@@ -1535,19 +1572,28 @@ mod tests {
                 }
                 other => panic!("unexpected {other}"),
             });
-            let rule = EndRule {
-                limited_at,
-                keeps_unsent: true,
-            };
-            let ended = end_agent_by(fake.engine().as_ref(), &NoNode, "w1:p1", "codex", rule);
+            let ended = end_agent_by(fake.engine().as_ref(), &NoNode, "w1:p1", "codex", wanted);
             (ended, fake.methods().contains(&"send_keys"))
         };
-        assert_eq!(ended("working", CODEX_EMPTY, Some(3)), (Ok(3), true));
-        let (went_on, pressed) = ended("working", CODEX_EMPTY, Some(2));
-        assert!(matches!(went_on, Err(EndError::Busy(_))), "{went_on:?}");
-        assert!(!pressed);
+        let limit = || json!("usage_limit");
+        assert_eq!(
+            ended(EndFor::Switch, "blocked", limit(), CODEX_EMPTY),
+            (Ok(3), true)
+        );
+        for (wanted, status, asks) in [
+            (EndFor::Rest, "blocked", limit()),
+            (EndFor::Switch, "blocked", Value::Null),
+            (EndFor::Switch, "working", Value::Null),
+        ] {
+            let (left, pressed) = ended(wanted, status, asks, CODEX_EMPTY);
+            assert!(
+                matches!(left, Err(EndError::Busy(_))),
+                "{wanted:?} {status}"
+            );
+            assert!(!pressed, "{wanted:?} {status}");
+        }
 
-        let (unsent, pressed) = ended("idle", CODEX_DRAFT, None);
+        let (unsent, pressed) = ended(EndFor::Switch, "idle", Value::Null, CODEX_DRAFT);
         assert!(matches!(unsent, Err(EndError::Unsent(_))), "{unsent:?}");
         assert!(!pressed, "its text is still there");
     }
@@ -1581,12 +1627,6 @@ mod tests {
         let starting = agent("working", false, Value::Null);
         assert_eq!(
             opens(&[starting.clone(), agent("idle", true, Value::Null)]),
-            Some(Ok(()))
-        );
-        // The notice of the limit it left behind is drawn again with the
-        // conversation, which is open.
-        assert_eq!(
-            opens(&[agent("blocked", false, json!("usage_limit"))]),
             Some(Ok(()))
         );
         for (asks, code) in [
@@ -1921,7 +1961,8 @@ mod tests {
         else {
             panic!("{outcome:?}");
         };
-        assert_eq!(reason, WAKE_NOT_RESUMED);
+        assert_eq!(reason, WAKE_DIVERGED);
+        assert!(stayed(&reason), "the agent goes back where it came from");
         assert!(!passing);
         assert!(
             detail.contains(hide_session::session_carry::DIVERGED),

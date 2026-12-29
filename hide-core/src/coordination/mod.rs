@@ -1666,7 +1666,7 @@ pub fn switch_next_action(code: &str) -> &'static str {
             "Hide carries only Claude Code and Codex conversations between profiles; start a new agent on the other profile instead"
         }
         "agent_switch_working" => {
-            "The agent is working, so nothing was moved; run the command again once its turn ends"
+            "The agent is working or was just written to, so nothing was moved; run the command again once it rests"
         }
         "agent_switch_waiting_for_you" => {
             "The agent asks the operator something, so nothing was moved; have that answered first"
@@ -1684,7 +1684,13 @@ pub fn switch_next_action(code: &str) -> &'static str {
             "The agent did not quit and runs on where it was; look at it with hide agent read <id>, then retry"
         }
         "agent_switch_not_resumed" => {
-            "The agent sleeps in its pane with its conversation kept; hide agent show <id> says why it did not open. Retry, or name the profile it came from to go back"
+            "The conversation was moved but the agent did not start on the profile; look at its pane with hide agent read <id>. Retry, or name the profile it came from to go back"
+        }
+        "agent_switch_not_copied" => {
+            "The conversation could not be copied to the profile's account, so the agent goes on where it was; the reason is in Hide's diagnostic log"
+        }
+        "agent_switch_diverged" => {
+            "The profile's account already holds this conversation with turns of its own, so nothing was overwritten and the agent goes on where it was; name another profile, or start a new agent there"
         }
         "agent_switch_not_opened" => {
             "The agent was started on the profile but did not open its conversation; look at it with hide agent read <id>"
@@ -1703,7 +1709,7 @@ pub fn switch_next_action(code: &str) -> &'static str {
             "The agent is already moving to another profile; ask again once that is done"
         }
         "agent_switch_not_started" => {
-            "The agent is not on that profile and no move to it runs; check it with hide agent show <id>, then run the command again"
+            "No move to that profile runs now; check the agent with hide agent show <id>, then run the command again"
         }
         "agent_switch_busy" => "The agent's pane is moving or reopening; ask again in a moment",
         "agent_switch_unreachable" => "The agent's machine is not connected; retry once it is",
@@ -1711,7 +1717,7 @@ pub fn switch_next_action(code: &str) -> &'static str {
             "No profile of the agent has that name on its machine; list them with hide agent profile list"
         }
         crate::agent_profiles::REFUSED => {
-            "The profile cannot be started now; check it with hide agent profile list"
+            "The profile cannot be started now, so the agent stays where it was; check it with hide agent profile list"
         }
         crate::agent_profiles::SIGNED_OUT => {
             "The profile's account is signed out, so nothing was moved; tell the operator to sign in to it in Settings, Agents"

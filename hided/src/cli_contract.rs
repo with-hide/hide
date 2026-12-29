@@ -1476,6 +1476,8 @@ pub const COMMANDS: &[Spec] = &[
             "agent_switch_busy",
             "agent_switch_unreachable",
             "agent_switch_not_ended",
+            "agent_switch_not_copied",
+            "agent_switch_diverged",
             "agent_switch_not_resumed",
             "agent_switch_not_opened",
             "agent_switch_not_started",
@@ -6515,6 +6517,20 @@ mod tests {
         assert_eq!(verb(&["agent", "show", "here"]), Some("show"));
         assert_eq!(verb(&["inbox", "--hook"]), None);
         assert_eq!(verb(&["ps"]), None);
+    }
+
+    /// Every refusal `hide agent switch` lists tells its caller what to do
+    /// about that one, never the words an unknown code gets.
+    #[test]
+    fn every_refusal_of_agent_switch_says_what_to_do_about_it() {
+        use hide_core::coordination::switch_next_action;
+        let switch = COMMANDS
+            .iter()
+            .find(|spec| spec.words == ["agent", "switch"])
+            .unwrap();
+        for code in switch.refusals {
+            assert_ne!(switch_next_action(code), switch_next_action("?"), "{code}");
+        }
     }
 
     #[test]

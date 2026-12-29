@@ -531,7 +531,11 @@ impl Runtime {
                 format!("{agent} {name} cannot be started now"),
             ));
         }
-        if profile.login == Some(hide_node_link::profiles::ProfileLogin::SignedOut) {
+        // A profile with variables of its own may sign in by one of them,
+        // which the look at its account does not see.
+        if profile.env_keys.is_empty()
+            && profile.login == Some(hide_node_link::profiles::ProfileLogin::SignedOut)
+        {
             return Err(Refusal::detailed(
                 profiles::SIGNED_OUT,
                 format!("{agent} {name} is signed out"),

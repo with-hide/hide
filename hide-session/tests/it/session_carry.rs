@@ -299,3 +299,29 @@ fn a_link_in_the_target_account_refuses_the_carry() {
     );
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
+
+/// The companion folder a carry copies is bounded, by how many entries it
+/// holds and by how deep it goes: past either the carry is refused whole, with
+/// nothing written in the target account.
+#[test]
+fn a_companion_folder_past_its_bounds_refuses_the_carry_and_writes_nothing() {
+    for (entries, below) in [(4097, ""), (1, "a/b/c/d/")] {
+        let fixture = fixture("claude-code");
+        let place = fixture.home.join(".claude/projects/-work");
+        write(&place.join(format!("{ID}.jsonl")), &claude_line("/work"));
+        for number in 0..entries {
+            write(&place.join(format!("{ID}/{below}{number}")), "");
+        }
+        assert_eq!(
+            session_carry::carry(
+                &fixture.accounts,
+                &request(Agent::Claude, AccountKey::Default, key(&fixture.work)),
+            )
+            .unwrap_err()
+            .reason(),
+            session_carry::TOO_LARGE,
+            "{entries} {below}"
+        );
+        assert!(!fixture.work.join("projects").exists(), "{entries} {below}");
+    }
+}

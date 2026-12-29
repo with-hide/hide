@@ -7016,6 +7016,8 @@
                 "agent_switch_busy",
                 "agent_switch_unreachable",
                 "agent_switch_not_ended",
+                "agent_switch_not_copied",
+                "agent_switch_diverged",
                 "agent_switch_not_resumed",
                 "agent_switch_not_opened",
                 "agent_switch_not_started",
@@ -15642,7 +15644,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:f803f5f681d559c59c86713c89ec7b4ab23e64beff8db6aa5b5724d07defcab2",
+    "digest": "sha256:0ff919b748f9f525e8a1240f102e04f7fd17afd0bafe68363b3f65f9c7afbea4",
     "envelopes": {
         "access": {
             "answer": "value",

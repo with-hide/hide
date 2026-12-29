@@ -2559,8 +2559,13 @@ fn switch(
 }
 
 /// This machine lists one Claude Code profile, `spare`, whose account is
-/// `/accounts/spare`, signed in or not.
-fn list_spare_profile(runtime: &mut Runtime, login: hide_node_link::profiles::ProfileLogin) {
+/// `/accounts/spare`, signed in or not as its machine found it, with the
+/// variables `env`.
+fn list_spare_profile(
+    runtime: &mut Runtime,
+    login: hide_node_link::profiles::ProfileLogin,
+    env: &[&str],
+) {
     let node = runtime.node.to_string();
     let mut kit = runtime.kit_state(&node);
     kit.profiles = Some(crate::model::ProfilesSnapshot {
@@ -2572,7 +2577,7 @@ fn list_spare_profile(runtime: &mut Runtime, login: hide_node_link::profiles::Pr
             name: "spare".to_owned(),
             account: Some("/accounts/spare".to_owned()),
             program: None,
-            env_keys: Vec::new(),
+            env_keys: env.iter().map(|&key| key.to_owned()).collect(),
             empty_env_keys: Vec::new(),
             version: 1,
             install: None,
@@ -2593,30 +2598,43 @@ fn list_spare_profile(runtime: &mut Runtime, login: hide_node_link::profiles::Pr
     runtime.set_kit_state(&node, kit);
 }
 
-/// The profile the worker's sleep record wakes on, and the account its
-/// conversation is still to be carried from.
-fn wakes_on(runtime: &Runtime) -> (Option<String>, Option<hide_agent_adapter::AccountKey>) {
+/// The profile the worker's sleep record wakes on, and whether it is still
+/// on its way there from another.
+fn wakes_on(runtime: &Runtime) -> (Option<&str>, bool) {
     let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
     (
-        record.profile.as_ref().map(|profile| profile.name.clone()),
-        record.carry_from.clone(),
+        record.profile.as_ref().map(|profile| profile.name.as_str()),
+        record.moved_from.is_some(),
     )
+}
+
+/// The worker at rest beside the lead, with a signed-in `spare` profile.
+fn worker_with_spare_profile() -> (Runtime, tempfile::TempDir) {
+    let (mut runtime, views) = views(live(session("w-order:t1", Some("idle"))));
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    (runtime, views)
+}
+
+fn failed_wake(reason: &str) -> WakeOutcome {
+    WakeOutcome::Failed {
+        reason: reason.to_owned(),
+        detail: String::new(),
+        passing: false,
+    }
 }
 
 /// with-hide/hide#3359: `hide agent switch <id> --profile <name>` ends the
 /// resting child, on the operator's screen too, and wakes it on the other
 /// profile in the same pane with its conversation to carry. Its caller reads
-/// `switching` until the conversation is open, then `switched` once; the
-/// conversation is kept as a carried one; and a move that fails says why and
-/// can be taken back.
+/// `switching` until the conversation is open, then `switched`, and the
+/// conversation is kept as a carried one.
 #[test]
 fn hide_agent_switch_moves_a_resting_agent_to_another_profile_with_its_conversation() {
-    use hide_agent_adapter::AccountKey;
-    let (mut runtime, _views) = views(live(session("w-order:t1", Some("idle"))));
-    list_spare_profile(
-        &mut runtime,
-        hide_node_link::profiles::ProfileLogin::SignedIn,
-    );
+    let (mut runtime, _views) = worker_with_spare_profile();
     visit(&mut runtime, "w-order:t2");
 
     assert_eq!(
@@ -2635,10 +2653,7 @@ fn hide_agent_switch_moves_a_resting_agent_to_another_profile_with_its_conversat
         "switching"
     );
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
-    assert_eq!(
-        wakes_on(&runtime),
-        (Some("spare".to_owned()), Some(AccountKey::Default))
-    );
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
     assert_eq!(
         switch(&mut runtime, "agent-2", "spare", false).unwrap(),
         "switching",
@@ -2655,42 +2670,12 @@ fn hide_agent_switch_moves_a_resting_agent_to_another_profile_with_its_conversat
         runtime.snapshot.ui_state.agent_sleep.carried,
         [native(WORKER)]
     );
-    assert_eq!(
-        switch(&mut runtime, "agent-2", "spare", true).unwrap(),
-        "switching"
-    );
-
-    // The copy was refused: the move failed, told once, and the record still
-    // says where the conversation is, so it goes back there.
-    let refused = || WakeOutcome::Failed {
-        reason: crate::agent_sleep_engine::WAKE_NOT_RESUMED.to_owned(),
-        detail: "session_carry_diverged".to_owned(),
-        passing: false,
-    };
-    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, refused());
-    assert_eq!(
-        switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
-        "agent_switch_not_resumed"
-    );
-    assert_eq!(
-        switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
-        "agent_switch_not_started"
-    );
-    assert_eq!(
-        switch(&mut runtime, "agent-2", "default", false).unwrap(),
-        "switching"
-    );
-    assert_eq!(wakes_on(&runtime), (None, None));
-    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, refused());
-
-    // Started on the spare profile, the conversation is in that account from
-    // now on; the caller hears of it once it is open there.
-    switch(&mut runtime, "agent-2", "spare", false).unwrap();
     runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
-    assert_eq!(wakes_on(&runtime), (Some("spare".to_owned()), None));
+    assert_eq!(wakes_on(&runtime), (Some("spare"), false));
     assert_eq!(
         switch(&mut runtime, "agent-2", "spare", true).unwrap(),
-        "switching"
+        "switching",
+        "started, and not open yet"
     );
     runtime.end_agent_switch(WORKER, Ok(()));
     assert_eq!(
@@ -2699,15 +2684,107 @@ fn hide_agent_switch_moves_a_resting_agent_to_another_profile_with_its_conversat
     );
 }
 
+/// with-hide/hide#3359: a move that fails before anything starts on the other
+/// profile is taken back, the agent waking again where it was, so its next
+/// wake does not fail the same way; one whose start failed there stays, and
+/// goes back when it is asked to.
+#[test]
+fn a_switch_that_could_not_carry_the_conversation_wakes_the_agent_where_it_was() {
+    use crate::agent_sleep_engine::{WAKE_DIVERGED, WAKE_NOT_CARRIED, WAKE_NOT_RESUMED};
+    let (mut runtime, _views) = worker_with_spare_profile();
+    switch(&mut runtime, "agent-2", "spare", false).unwrap();
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    for (reason, code) in [
+        (WAKE_DIVERGED, "agent_switch_diverged"),
+        (WAKE_NOT_CARRIED, "agent_switch_not_copied"),
+        ("profile_refused", "profile_refused"),
+    ] {
+        runtime.ingest_agent_wake(WORKER, WakeMode::Resume, failed_wake(reason));
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{code}");
+        assert_eq!(wakes_on(&runtime), (None, false), "{code}");
+        assert_eq!(
+            switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+            code
+        );
+        assert_eq!(
+            switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+            "agent_switch_not_started",
+            "told once"
+        );
+        // It did not wake there either, and is moved again from its sleep.
+        runtime.ingest_agent_wake(WORKER, WakeMode::Resume, failed_wake(WAKE_NOT_RESUMED));
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Failed), "{code}");
+        assert_eq!(
+            switch(&mut runtime, "agent-2", "spare", false).unwrap(),
+            "switching"
+        );
+    }
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, failed_wake(WAKE_NOT_RESUMED));
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+        "agent_switch_not_resumed"
+    );
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
+    switch(&mut runtime, "agent-2", "default", false).unwrap();
+    assert_eq!(wakes_on(&runtime), (None, false));
+}
+
+/// with-hide/hide#3359: an agent that was not ended for its switch runs on
+/// where it was, and its caller hears why; an end nobody could read is no
+/// answer yet, and the pane's next session finishes the switch or says that
+/// the agent runs on.
+#[test]
+fn a_switch_whose_agent_was_not_ended_says_why_and_an_unread_end_goes_on() {
+    for (error, code) in [
+        (EndError::Busy(String::new()), "agent_switch_working"),
+        (EndError::Unsent(String::new()), "agent_switch_unsent_text"),
+        (EndError::Failed(String::new()), "agent_switch_not_ended"),
+    ] {
+        let (mut runtime, _views) = worker_with_spare_profile();
+        switch(&mut runtime, "agent-2", "spare", false).unwrap();
+        runtime.ingest_agent_sleep_end(WORKER, Err(error));
+        assert_eq!(phase(&runtime, WORKER), None);
+        assert_eq!(
+            switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+            code
+        );
+    }
+
+    let unread = || {
+        let (mut runtime, views) = worker_with_spare_profile();
+        switch(&mut runtime, "agent-2", "spare", false).unwrap();
+        runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Unread(String::new())));
+        assert_eq!(
+            switch(&mut runtime, "agent-2", "spare", true).unwrap(),
+            "switching"
+        );
+        (runtime, views)
+    };
+    // The agent is gone from the pane: it had ended.
+    let (mut runtime, _views) = unread();
+    show(&mut runtime, session("w-order:t1", None));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
+    // It is still there: it runs on.
+    let (mut runtime, _views) = unread();
+    show(&mut runtime, session("w-order:t1", Some("idle")));
+    assert_eq!(phase(&runtime, WORKER), None);
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+        "agent_switch_not_ended"
+    );
+}
+
 /// with-hide/hide#3359: a switch refuses before it ends anything: an agent at
 /// work, one that asks the operator, and a profile nothing can go on in. An
 /// agent its account's usage limit stopped is the one a switch exists for,
-/// though its screen reads as waiting for the operator.
+/// though its screen reads as waiting for the operator, and a profile that
+/// signs in by a variable is not signed out.
 #[test]
 fn hide_agent_switch_takes_an_agent_at_its_limit_and_no_other_that_is_busy() {
     use hide_agent_adapter::definition::Asks;
-    use hide_node_link::profiles::ProfileLogin;
-    let row = |status: &str, asks: Option<Asks>, login: ProfileLogin| {
+    use hide_node_link::profiles::ProfileLogin::{SignedIn, SignedOut};
+    let answer = |status: &str, asks: Option<Asks>, login, env: &[&str]| {
         let mut shown = session("w-order:t1", Some(status));
         let worker = shown
             .agents
@@ -2715,32 +2792,28 @@ fn hide_agent_switch_takes_an_agent_at_its_limit_and_no_other_that_is_busy() {
             .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
             .unwrap();
         worker.screen_asks = asks;
-        let (mut runtime, views) = views(live(shown));
-        list_spare_profile(&mut runtime, login);
+        let (mut runtime, _views) = views(live(shown));
+        list_spare_profile(&mut runtime, login, env);
         let answer = switch(&mut runtime, "agent-2", "spare", false);
-        let ending = phase(&runtime, WORKER);
-        drop(views);
-        (answer, ending)
+        (answer, phase(&runtime, WORKER))
     };
-    for (status, asks, login, code) in [
-        (
-            "working",
-            None,
-            ProfileLogin::SignedIn,
-            "agent_switch_working",
-        ),
-        (
-            "blocked",
-            None,
-            ProfileLogin::SignedIn,
-            "agent_switch_waiting_for_you",
-        ),
-        ("idle", None, ProfileLogin::SignedOut, "profile_signed_out"),
+    for (status, login, code) in [
+        ("working", SignedIn, "agent_switch_working"),
+        ("blocked", SignedIn, "agent_switch_waiting_for_you"),
+        ("idle", SignedOut, "profile_signed_out"),
     ] {
-        assert_eq!(row(status, asks, login), (Err(code.to_owned()), None));
+        assert_eq!(
+            answer(status, None, login, &[]),
+            (Err(code.to_owned()), None)
+        );
     }
+    let begun = (Ok("switching".into()), Some(SleepPhase::Ending));
     assert_eq!(
-        row("blocked", Some(Asks::UsageLimit), ProfileLogin::SignedIn),
-        (Ok("switching".into()), Some(SleepPhase::Ending))
+        answer("blocked", Some(Asks::UsageLimit), SignedIn, &[]),
+        begun
+    );
+    assert_eq!(
+        answer("idle", None, SignedOut, &["ANTHROPIC_API_KEY"]),
+        begun
     );
 }
