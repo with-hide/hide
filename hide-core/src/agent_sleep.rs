@@ -253,6 +253,16 @@ pub struct AgentSleepStore {
     /// (`Engine::set_carried_sessions`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<String>,
+    /// Where `이어하기` took a conversation by the operator's word, as
+    /// [`AgentSleepStore::note_continued`] keys it, the last one last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continued: Vec<String>,
+}
+
+/// How [`AgentSleepStore::continued`] names a profile: a profile's id is its
+/// machine's own, and the built-in default's is every agent's.
+fn continued_key(machine: &str, kind: &str, profile: &str) -> String {
+    format!("{machine}/{kind}/{profile}")
 }
 
 /// The most conversations [`AgentSleepStore::carried`] keeps, one for each
@@ -654,6 +664,28 @@ impl AgentSleepStore {
     /// them.
     pub(crate) fn carried_sessions(&self) -> std::collections::BTreeSet<String> {
         self.carried.iter().cloned().collect()
+    }
+
+    /// Keeps `profile` of `machine`'s agent `kind` as one the operator let a
+    /// conversation go to, at most [`CARRIED_LIMIT`] of them: past it the one
+    /// used longest ago is asked about again.
+    pub(crate) fn note_continued(&mut self, machine: &str, kind: &str, profile: &str) {
+        let key = continued_key(machine, kind, profile);
+        self.continued.retain(|kept| *kept != key);
+        self.continued.push(key);
+        let past = self.continued.len().saturating_sub(CARRIED_LIMIT);
+        self.continued.drain(..past);
+    }
+
+    /// The profiles of `machine`'s agent `kind` a conversation went to by the
+    /// operator's word, by id.
+    pub(crate) fn continued_to(&self, machine: &str, kind: &str) -> Vec<String> {
+        let before = continued_key(machine, kind, "");
+        self.continued
+            .iter()
+            .filter_map(|key| key.strip_prefix(&before))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Keeps `session` as one Hide carried to another account.
@@ -1207,6 +1239,7 @@ mod tests {
             raised_hint: None,
             spawn_origin_pane_id: None,
             lineage_collapsed: false,
+            limit_stop: None,
             sleep: None,
             row_facts: None,
             hook: crate::agent_state::agent_turn::Hook::default(),

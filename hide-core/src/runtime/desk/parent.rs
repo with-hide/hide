@@ -1767,6 +1767,7 @@ fn read_by_ai(row: &SidebarAgentSnapshot) -> bool {
 fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
+        || crate::agent_state::stopped_at_limit(row)
         || matches!(
             demand,
             crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval

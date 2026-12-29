@@ -964,6 +964,9 @@ impl Runtime {
         {
             return Some(HaltPlan::Conductor);
         }
+        if crate::agent_state::stopped_at_limit(row) {
+            return Some(HaltPlan::Limit);
+        }
         if let Some(refused) = &row.refused {
             return Some(match refused.refusal.kind {
                 hide_node_link::panes::RefusalKind::Limit => HaltPlan::Limit,

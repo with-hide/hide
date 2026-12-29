@@ -337,6 +337,7 @@ fn wait_words(node: &Value, now: u64) -> Option<String> {
 fn cause_words(cause: &Value) -> String {
     let line = cause["line"].as_str().unwrap_or_default();
     match cause["kind"].as_str() {
+        Some("limit") if line.is_empty() => "usage limit".to_owned(),
         Some("limit") => format!("usage limit · {line}"),
         Some("error") => format!("API error · {line}"),
         _ => "no report".to_owned(),

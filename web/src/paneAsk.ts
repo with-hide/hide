@@ -89,7 +89,7 @@ export function bandWord(t: T, band: PaneBand): string {
 export function bandText(t: T, band: PaneBand): string {
   if (band.raised) return askWhat(t, band.raised.verb, band.raised.what, band.raised.subject);
   if (band.kind === "approval" || band.kind === "answer") return askWhat(t, band.kind, band.reason, band.subject);
-  return band.reason ?? "";
+  return band.subject ? askWhat(t, "answer", null, band.subject) : band.reason ?? "";
 }
 
 /** The band's person's turn, whose Done settles it: a raised child's from its lead, the pane's own from its row. */

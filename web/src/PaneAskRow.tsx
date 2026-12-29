@@ -18,6 +18,7 @@ import { agentsByPane, allAgents } from "./paneAgents";
 import { answersOf } from "./paneAnswers";
 import { answerWaits, bandHumanTurn, bandText, bandWord, laidAsk, ownQuestion, unfinished, usePaneQuestions, useTakenBack } from "./paneAsk";
 import { AnswersWaiting, AskEnd, AskSheet, BringBack, OpenAsker, useBandUnreachable } from "./PaneAskSheet";
+import { ContinueElsewhere, useLimitWords } from "./PaneContinue";
 import { PaneLayer, PaneTurnCard, requestWords, usePaneLayer, type TurnCardTrigger } from "./PaneTurnCard";
 import { askingSession } from "./sessionWork";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
@@ -148,7 +149,10 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
 
   const next = band ? null : asks.open[0] ?? null;
   const gone = band || next ? null : undo ?? away.at(-1) ?? null;
-  const text = band ? (laid && !band.subject ? laid.text : bandText(t, band)) : (next ?? gone)?.text ?? "";
+  // The pane's own stop at its account's usage limit, which another account can take over.
+  const limited = band?.kind === "blocked" && !band.raised ? agent : undefined;
+  const limitWords = useLimitWords(limited);
+  const text = band ? (limitWords ?? (laid && !band.subject ? laid.text : bandText(t, band))) : (next ?? gone)?.text ?? "";
   const folds = band ? laid : next;
   const putAway = (ask: AskLine) => {
     hold.putAway(ask);
@@ -199,6 +203,7 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
           : <AskEnd at={band ? band.since_unix_ms : next?.at_unix_ms ?? null} onAway={folds ? () => putAway(folds) : null} />}
         {!gone && (band ? laid : next) ? <span aria-hidden="true" className="shrink-0 text-subtle-foreground group-hover/ask:text-foreground" data-pane-ask-answer="true">{t("desk.asks.answer")}</span> : null}
         {band ? <OpenAsker paneId={paneId} band={band} actions={actions} /> : null}
+        {limited ? <ContinueElsewhere agent={limited} actions={actions} /> : null}
         {human ? <span className="pointer-events-auto flex shrink-0"><HumanTurnDone turn={human} actions={actions} variant="outline" reason={unreachable === null} /></span> : null}
       </div>
     </div>

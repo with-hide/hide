@@ -45,11 +45,12 @@ pub(crate) const CHILD_BLOCKED_GRACE_MS: u64 = 60_000;
 
 /// When a blocked child's grace ends: its block's start as the core first
 /// read it (`SidebarAgentSnapshot::blocked_since_unix_ms`) plus the grace.
-/// `None` for a row that is not blocked or carries no start.
+/// `None` for a row that is not blocked or carries no start. A child its
+/// account's usage limit stopped is held the same.
 pub(crate) fn grace_end(child: &SidebarAgentSnapshot) -> Option<u64> {
     child
         .blocked_since_unix_ms
-        .filter(|_| child.blocked)
+        .filter(|_| child.blocked || super::stopped_at_limit(child))
         .map(|since| since.saturating_add(CHILD_BLOCKED_GRACE_MS))
 }
 

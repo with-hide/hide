@@ -2775,6 +2775,69 @@ fn a_switch_whose_agent_was_not_ended_says_why_and_an_unread_end_goes_on() {
     );
 }
 
+/// `이어하기` on an agent its account's usage limit stopped: the row offers it,
+/// a move that did not happen says where to and why on the row and leaves the
+/// agent where it was, and the next press moves it. The account picked once is
+/// known from then, so the window asks no second time.
+#[test]
+fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
+    use hide_agent_adapter::definition::Asks;
+    let at_limit = || {
+        let mut shown = session("w-order:t1", Some("blocked"));
+        let worker = shown
+            .agents
+            .iter_mut()
+            .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
+            .unwrap();
+        worker.screen_asks = Some(Asks::UsageLimit);
+        shown
+    };
+    let (mut runtime, _views) = views(live(at_limit()));
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    let press = |runtime: &mut Runtime, profile: &str| {
+        let payload = json!({"pane_id": WORKER, "profile": profile});
+        assert!(runtime.request_agent_continue(serde_json::from_value(payload).unwrap()));
+        show(runtime, at_limit());
+    };
+    let stop = |runtime: &Runtime| {
+        let row = agent_row(runtime, WORKER);
+        assert_eq!((row.demand.as_str(), row.blocked), ("error", false));
+        let stop = row.limit_stop.clone().expect("the row offers it");
+        (
+            stop.known,
+            stop.failed.map(|failed| (failed.to, failed.code)),
+        )
+    };
+    assert_eq!(stop(&runtime), (vec![], None));
+
+    press(&mut runtime, "p-gone");
+    assert_eq!(
+        stop(&runtime),
+        (vec![], Some((None, "profile_gone".into())))
+    );
+    assert_eq!(phase(&runtime, WORKER), None);
+
+    press(&mut runtime, "p-spare");
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Unsent(String::new())));
+    show(&mut runtime, at_limit());
+    assert_eq!(
+        stop(&runtime),
+        (
+            vec!["p-spare".to_owned()],
+            Some((Some("spare".into()), "agent_switch_unsent_text".into()))
+        )
+    );
+
+    press(&mut runtime, "p-spare");
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
+}
+
 /// with-hide/hide#3359: a switch refuses before it ends anything: an agent at
 /// work, one that asks the operator, and a profile nothing can go on in. An
 /// agent its account's usage limit stopped is the one a switch exists for,

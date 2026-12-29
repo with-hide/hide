@@ -733,6 +733,7 @@ impl Runtime {
     /// it, is named by its agent alone (B24).
     pub(crate) fn lay_profiles(&self, agents: &mut [SidebarAgentSnapshot]) {
         for agent in agents {
+            agent.limit_stop = self.limit_stop(agent);
             let shared = self
                 .reported_account(&agent.pane_id, &agent.agent_kind)
                 .is_some_and(|reported| !reported.key.is_default() && reported.named.is_none());

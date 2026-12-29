@@ -393,6 +393,15 @@ pub(crate) fn of(
 fn own_ask(agent: &SidebarAgentSnapshot) -> Option<BandKind> {
     use super::RequestVerb;
     use super::escalation::Verb;
+    // A move to another account that did not happen is said until the next
+    // prompt, also over an agent that opened again at rest.
+    if agent
+        .limit_stop
+        .as_ref()
+        .is_some_and(|stop| stop.failed.is_some())
+    {
+        return Some(BandKind::Blocked);
+    }
     match agent.state.verb {
         RequestVerb::Answer => Some(match super::turn::demand_verb(agent) {
             Some(Verb::Approval) => BandKind::Approval,

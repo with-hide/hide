@@ -2525,7 +2525,11 @@ impl Runtime {
         // going and skip the times after it (with-hide/hide#3854). Its
         // terminal still waits for the reply (`close_hold`).
         match crate::agent_state::rest_refusal(&row) {
-            Some(_) if !(row.completed && crate::agent_state::rests_on_a_reply(&row)) => {
+            // A used-up limit ends the run below, whatever it asks of a person.
+            Some(_)
+                if !crate::agent_state::stopped_at_limit(&row)
+                    && !(row.completed && crate::agent_state::rests_on_a_reply(&row)) =>
+            {
                 return changed;
             }
             None if row.blocked => return changed,
@@ -2751,14 +2755,18 @@ impl Runtime {
         key: &RunKey,
         row: &crate::model::SidebarAgentSnapshot,
     ) -> Option<&'static str> {
-        if crate::agent_state::rest_refusal(row).is_some() {
-            return Some("refusal");
-        }
-        if row.blocked {
-            return Some("blocked");
-        }
-        if row.group == crate::agent_state::AgentGroup::NeedsYou.name() {
-            return Some("needs_you");
+        // A run a used-up limit ended is told in its record: its terminal
+        // holds nothing for a person.
+        if !crate::agent_state::stopped_at_limit(row) {
+            if crate::agent_state::rest_refusal(row).is_some() {
+                return Some("refusal");
+            }
+            if row.blocked {
+                return Some("blocked");
+            }
+            if row.group == crate::agent_state::AgentGroup::NeedsYou.name() {
+                return Some("needs_you");
+            }
         }
         if self.automations.viewing.contains_key(key) {
             return Some("viewing");

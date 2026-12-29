@@ -167,6 +167,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("agent_definition_restore", Screen),
     ("agent_definitions_read", Screen),
     ("agent_group", Screen),
+    ("agent_continue", Screen),
     ("agent_layout", Screen),
     ("agent_logo_mode_set", Screen),
     ("agent_onboarding_apply", Screen),
