@@ -48,8 +48,9 @@ const OUTER_TERMINAL: [&str; 13] = [
 
 /// Variables that make a program a child of the agent that started the
 /// daemon; a new pane is nobody's child agent.
-const PARENT_AGENT: [&str; 8] = [
+const PARENT_AGENT: [&str; 9] = [
     "CODEX_THREAD_ID",
+    "PI_SESSION_ID",
     "OMPCODE",
     "GJCCODE",
     "CLAUDECODE",

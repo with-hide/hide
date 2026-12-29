@@ -149,7 +149,7 @@ impl Agent {
 
     /// Whether the agent's conversations share one background process, so its
     /// script runs in no pane.
-    fn shares_a_process(&self) -> bool {
+    pub fn shares_a_process(&self) -> bool {
         self.adapter.definition.shared.is_some()
     }
 

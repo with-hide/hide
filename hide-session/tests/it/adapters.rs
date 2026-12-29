@@ -1491,6 +1491,20 @@ pub(crate) mod omp {
         }
     }
 
+    /// What an omp question of several answers reads as is not changed by gjc's
+    /// reading the same word (`turns::native::gjc`).
+    #[test]
+    fn an_omp_question_marked_multi_reads_as_it_did_before_gjc() {
+        let mut native = Native::new();
+        native.append(json!({"type":"message","timestamp":"2026-10-03T02:00:01Z","message":{"role":"assistant","content":[
+            {"type":"toolCall","name":"ask","id":"q-1","arguments":{"questions":[
+                {"id":"c","question":"Which?","options":[{"label":"A"},{"label":"B"}],"multi":true}]}}]}}));
+        let asked = native.read().unwrap();
+        let content = asked.turns.unwrap().user_turn().unwrap().content.unwrap();
+        assert_eq!(content.choices(), ["A", "B"]);
+        assert!(content.pick_one());
+    }
+
     #[test]
     fn native_ask_waits_with_choices_and_only_correlated_answers_clear_it() {
         let mut native = Native::new();

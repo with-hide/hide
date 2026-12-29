@@ -1623,6 +1623,40 @@ fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_sam
     }
 }
 
+/// gjc opens the file behind a selector, a shorthand or an address, so the
+/// default protection of `.env` holds for each of them.
+#[test]
+fn a_gjc_call_is_judged_by_the_file_it_opens() {
+    let fixture = Fixture::new();
+    fixture.policy(rules(|rules| rules.files = true), None);
+    let env = fixture.repo.join(".env");
+    let judged = |tool: &str, input: serde_json::Value| {
+        let action = payload::action(HookDialect::Gjc, tool, &input)?;
+        refused(fixture.decide_in(&fixture.repo, action, Some(false)))
+    };
+    for path in [
+        ".env".to_owned(),
+        ".env:1-50".to_owned(),
+        ".env:raw".to_owned(),
+        ".env:raw:1-5".to_owned(),
+        ".env:1-5:raw".to_owned(),
+        format!("@{}:3", env.display()),
+        hide_platform::path::to_file_url(&env.to_string_lossy(), ""),
+    ] {
+        assert_eq!(
+            judged("read", serde_json::json!({ "path": path })),
+            Some(Rule::Files),
+            "{path}"
+        );
+    }
+    for (tool, input) in [
+        ("read", serde_json::json!({"path": "a.txt:1-50"})),
+        ("read", serde_json::json!({"path": ".env.example:raw"})),
+    ] {
+        assert_eq!(judged(tool, input.clone()), None, "{tool} {input}");
+    }
+}
+
 /// Every agent whose row says its calls are guarded has its shell call and its
 /// file write read here, and a protected file is refused in both: a new row
 /// with `guard` and no tools in the lists fails this before it guards nothing.

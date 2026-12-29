@@ -89,6 +89,17 @@ fn answer_call(started: Instant) -> ExitCode {
     if agent_call(&arguments) && hide_agent_hooks::route::foreign_pane() {
         return nothing_to_say(&arguments);
     }
+    // An agent started in a shell of gjc's is not the pane's: of its calls
+    // only the ones the guards judge are answered. The inner hook inherits
+    // the shell its outer one was started in.
+    let own = arguments.first().is_some_and(|first| {
+        first.starts_with("hook")
+            || plugin_helper::Agent::parse(first).is_some_and(|agent| !agent.shares_a_process())
+    });
+    if own && hide_agent_hooks::pane::stands_outside_in_a_gjc_shell() && !judges_a_call(&arguments)
+    {
+        return nothing_to_say(&arguments);
+    }
     match arguments.first().map(String::as_str) {
         Some("hook") => {
             if argument_value("--event", &arguments)
@@ -204,6 +215,20 @@ fn agent_call(arguments: &[String]) -> bool {
     arguments
         .first()
         .is_some_and(|first| first == "hook" || plugin_helper::Agent::parse(first).is_some())
+}
+
+/// Whether an agent's call asks about a tool call before it runs.
+fn judges_a_call(arguments: &[String]) -> bool {
+    match arguments.first().map(String::as_str) {
+        Some("hook") => {
+            cursor_permission_hook(arguments)
+                || argument_value("--event", arguments).as_deref()
+                    == Some(HookEvent::PreToolUse.name())
+        }
+        _ => arguments
+            .get(1)
+            .is_some_and(|operation| operation == "tool"),
+    }
 }
 
 /// The answer of an agent's call that has nothing to say: none, which every

@@ -67,7 +67,33 @@ pub fn from_env() -> Option<String> {
 /// a conversation it is only that claim, and [`from_env`] says whom it speaks
 /// for.
 pub fn named() -> Option<String> {
+    if NOBODYS.get().is_some() {
+        return None;
+    }
     named_by(|key| std::env::var(key).ok())
+}
+
+/// The variable gjc 0.24.1 sets in every shell it starts, and in no process
+/// of its own.
+const GJC_SHELL: &str = "GJCCODE";
+
+static NOBODYS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Has an agent's call from a shell of gjc's speak for no pane and no seat:
+/// the variables there are the outer conversation's, and an agent started in
+/// it is neither. The guards, which ask for no pane, hold there; whether the
+/// call stands outside is the answer, for the caller to say nothing else.
+/// Said here and not in each agent's script, so a script an earlier Hide
+/// installed is held to it too.
+///
+/// Not for an agent whose conversations share one background process: that
+/// process keeps the shell it was first started from, whoever asks later.
+/// A `hide` command asks nothing here, since gjc itself runs it there.
+pub fn stands_outside_in_a_gjc_shell() -> bool {
+    if std::env::var_os(GJC_SHELL).is_some() {
+        let _ = NOBODYS.set(());
+    }
+    NOBODYS.get().is_some()
 }
 
 /// The pane `get` names, by the same rule as [`from_env`].
@@ -131,7 +157,7 @@ pub const SEAT: &str = "hide-bot-seat";
 /// a claim, as a pane's name is: the daemon proves it by the seat's process
 /// before it answers as that seat.
 pub fn in_seat() -> bool {
-    seat_named_by(|key| std::env::var(key).ok())
+    NOBODYS.get().is_none() && seat_named_by(|key| std::env::var(key).ok())
 }
 
 /// Whether `get` names a Hide Bot seat, by the same rule as [`in_seat`].

@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 
 mod facts;
 mod git;
+mod gjc_path;
 pub mod host;
 pub mod payload;
 #[cfg(test)]

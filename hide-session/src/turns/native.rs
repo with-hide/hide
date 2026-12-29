@@ -86,8 +86,8 @@ pub(crate) fn record_questions(input: &Value) -> Option<Vec<RecordQuestion<'_>>>
                 text,
                 choices,
                 // Claude Code's `multiSelect`, Antigravity's `is_multi_select`,
-                // OpenCode's `multiple`, omp's and Gajae-Code's `multi`.
-                several: ["multiSelect", "is_multi_select", "multiple", "multi"]
+                // OpenCode's `multiple`.
+                several: ["multiSelect", "is_multi_select", "multiple"]
                     .iter()
                     .any(|key| question.get(key).and_then(Value::as_bool) == Some(true)),
             })
@@ -349,6 +349,24 @@ pub(crate) fn claude(item: &Value) -> Mark {
 /// records its native ask calls inside assistant message blocks and their
 /// toolResult correlation separately. Audit/custom records are not turns.
 pub(crate) fn omp(item: &Value) -> Mark {
+    pi_shaped(item, question_content)
+}
+
+/// gjc's records are omp's; its `ask` marks a question of several answers
+/// `multi`, and a choice in its dialog is then a toggle (0.24.1).
+pub(crate) fn gjc(item: &Value) -> Mark {
+    pi_shaped(item, |input| {
+        let mut input = input.clone();
+        for question in input["questions"].as_array_mut().into_iter().flatten() {
+            if question["multi"] == true {
+                question["multiple"] = Value::Bool(true);
+            }
+        }
+        question_content(&input)
+    })
+}
+
+fn pi_shaped(item: &Value, content: fn(&Value) -> Option<UserTurnContent>) -> Mark {
     if item["type"] != "message" {
         return Ok(None);
     }
@@ -379,7 +397,7 @@ pub(crate) fn omp(item: &Value) -> Mark {
         let call = id(block.get("id"))?.ok_or(SkipReason::UserTurnInvalid)?;
         marks.push(ToolTurnMark::Asked {
             call,
-            content: block.get("arguments").and_then(question_content),
+            content: block.get("arguments").and_then(content),
         });
     }
     Ok((!marks.is_empty()).then_some(TurnMark::Tools(marks)))

@@ -174,6 +174,10 @@ impl Machine {
     }
 
     fn run_command(&self, command: &mut Command, input: &[u8], who: impl Into<Who>) -> Vec<u8> {
+        // Said by a test alone: these tests may themselves run in such a shell.
+        if !command.get_envs().any(|(name, _)| name == "GJCCODE") {
+            command.env_remove("GJCCODE");
+        }
         command
             .env(hide_platform::host::HOME_VARIABLE, &self.home)
             .env("PATH", "/usr/bin:/bin")
@@ -490,6 +494,64 @@ fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
     let record = answer["plan_record"].as_str().unwrap();
     assert!(record.ends_with("w1_p1.json"), "{record}");
     assert!(machine.calls().is_empty(), "no protection asks the daemon");
+}
+
+/// gjc 0.24.1 hands its shells the pane's variables with `GJCCODE=1`. A Pi, an
+/// omp or a gjc started there, whatever version of its script it runs, is not
+/// the pane's agent: nothing of it is reported and no letter or context comes
+/// to it, while a protected file stays refused.
+#[test]
+fn an_agent_started_in_a_gjc_shell_speaks_for_no_pane_and_is_still_guarded() {
+    for agent in ["pi", "omp", "gjc"] {
+        for who in [Who::Pane, Who::Seat] {
+            let machine = Machine::new();
+            let project = machine.guarded_project(".env");
+            let version = match agent {
+                "gjc" => hide_agent_hooks::pi_extension::GJC_VERSION,
+                _ => hide_agent_hooks::pi_extension::VERSION,
+            };
+            let run = |operation: &str, mut input: Value| {
+                input["version"] = json!(version);
+                input["session_id"] = json!("/s/inner.jsonl");
+                let output = machine.run_command(
+                    Command::new(&machine.helper)
+                        .args([agent, operation])
+                        .env("GJCCODE", "1"),
+                    input.to_string().as_bytes(),
+                    who,
+                );
+                output
+            };
+            // No output is no answer, which each script goes on without.
+            for (operation, input) in [
+                ("session", json!({})),
+                ("start", json!({"cwd": project})),
+                ("turn", json!({"turn": "working"})),
+                ("subagents", json!({"working": 1, "done": 0, "running": []})),
+                ("letters", json!({})),
+                (
+                    "prompt",
+                    json!({"prompt": "x", "first": true, "memory_first": true, "cwd": project}),
+                ),
+            ] {
+                assert_eq!(run(operation, input), b"", "{agent}: {operation}");
+            }
+            assert!(machine.calls().is_empty(), "{agent}: {:?}", machine.calls());
+
+            let refused: Value = serde_json::from_slice(&run(
+                "tool",
+                json!({"tool": "write", "args": {"path": project.join(".env")},
+                "cwd": project}),
+            ))
+            .unwrap();
+            assert!(
+                refused["deny"]
+                    .as_str()
+                    .is_some_and(|why| why.contains("Guard files")),
+                "{agent}: {refused}"
+            );
+        }
+    }
 }
 
 /// Pi and omp name a session by its file for letters and by its own id for

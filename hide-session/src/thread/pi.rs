@@ -1,4 +1,4 @@
-//! Pi's session files, omp's and gjc's, which keep Pi's shape: a `session` record
+//! Pi's session files and omp's, which keep Pi's shape: a `session` record
 //! naming the checkout, then `message` records whose `message.role` is
 //! `user`, `assistant` (text, thinking and `toolCall` blocks) or
 //! `toolResult` (the call's id, its tool's name, its content and `details`).
@@ -21,11 +21,18 @@ use super::{Lines, Session, absolute};
 
 pub(super) const LINES: Lines = Lines {
     header: Some(|record| record["type"] == "session"),
-    record,
+    record: |item, session, thread| record(item, session, tool_call, thread),
     may_start_page: |_| true,
 };
 
-fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
+/// One record; `call` draws a reply's tool call, which gjc has words of its
+/// own for (`thread/gjc.rs`).
+pub(super) fn record(
+    record: &Value,
+    session: &Session<'_>,
+    call: fn(&Value, &str, &mut Thread),
+    thread: &mut Thread,
+) {
     if record["type"] == "custom_message" {
         if record["customType"] == "async-result" {
             async_results(record, thread);
@@ -50,9 +57,8 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
             None => name_model(&record["provider"], &record["modelId"], thread),
         },
         Some("thinking_level_change") => match record["thinkingLevel"].as_str() {
-            // gjc's word for the level of the model's own, which names none.
-            Some("inherit") | None => thread.effort_unnamed(),
             Some(level) => thread.named_effort(level),
+            None => thread.effort_unnamed(),
         },
         _ => {}
     }
@@ -70,8 +76,6 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     let id = record["id"].as_str();
     let cwd = session.header["cwd"].as_str().unwrap_or_default();
     match (message["role"].as_str(), &message["content"]) {
-        // What gjc itself asks of the model, never the operator's words.
-        (Some("user"), _) if message["attribution"] == "agent" => {}
         (Some("user"), Value::String(text)) => {
             thread.user(id, Origin::Operator, [Part::Text(text)])
         }
@@ -91,7 +95,7 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
                     Some("thinking") => {
                         thread.thought(id, block["thinking"].as_str().unwrap_or_default())
                     }
-                    Some("toolCall") => tool_call(block, cwd, thread),
+                    Some("toolCall") => call(block, cwd, thread),
                     _ => thread.skip("pi_block_unknown"),
                 }
             }
@@ -165,16 +169,12 @@ fn name_model(provider: &Value, model: &Value, thread: &mut Thread) {
 /// `<task-result status="…">` holds its `<output>`.
 fn async_results(record: &Value, thread: &mut Thread) {
     let content = record["content"].as_str().unwrap_or_default();
-    let jobs = record["details"]["jobs"].as_array();
-    let alone = jobs.is_some_and(|jobs| jobs.len() == 1);
-    for job in jobs.into_iter().flatten() {
+    for job in record["details"]["jobs"].as_array().into_iter().flatten() {
         let Some(id) = job["jobId"].as_str() else {
             thread.skip("omp_background_end_unknown");
             continue;
         };
-        let section = job_section(content, id)
-            // gjc marks no section when one job ended alone.
-            .or_else(|| alone.then(|| untrusted(content)).flatten());
+        let section = job_section(content, id);
         let mut end = match (job["type"].as_str(), section) {
             (Some("bash"), Some(section)) => command_end(id, section),
             (Some("task"), Some(section)) => match subagent_end(id, section) {
@@ -196,31 +196,18 @@ fn async_results(record: &Value, thread: &mut Thread) {
 }
 
 /// The text under job `id`'s mark, up to the next mark.
-fn job_section<'a>(content: &'a str, id: &str) -> Option<&'a str> {
+pub(super) fn job_section<'a>(content: &'a str, id: &str) -> Option<&'a str> {
     content.split(JOB_MARK).skip(1).find_map(|section| {
         let rest = section.strip_prefix(id)?;
         rest.starts_with([' ', '\n']).then_some(rest)
     })
 }
 
-/// What gjc 0.24.1 puts between its marks around a job's own words, with
-/// `<`, `>`, `"` and `&` written as entities.
-fn untrusted(content: &str) -> Option<&str> {
-    let (_, rest) = content.split_once("<untrusted-content>")?;
-    Some(rest.split_once("</untrusted-content>")?.0)
-}
-
-fn command_end(id: &str, section: &str) -> BackgroundEnd {
+pub(super) fn command_end(id: &str, section: &str) -> BackgroundEnd {
     let last = section
         .lines()
         .map(str::trim)
-        .rfind(|line| {
-            !line.is_empty()
-                && !matches!(
-                    *line,
-                    "</system-notice>" | "</untrusted-content>" | "<untrusted-content>"
-                )
-        })
+        .rfind(|line| !line.is_empty() && *line != "</system-notice>")
         .unwrap_or_default();
     let exit_code = last
         .strip_prefix("Command exited with code ")
@@ -238,16 +225,8 @@ fn command_end(id: &str, section: &str) -> BackgroundEnd {
 }
 
 fn subagent_end(id: &str, section: &str) -> Option<BackgroundEnd> {
-    // gjc 0.24.1 names the status in a tag of its own, written as entities,
-    // and the subagent's words in a file beside the session.
-    let gjc = || {
-        let (_, rest) = section.split_once("&lt;status&gt;")?;
-        Some(rest.split_once("&lt;/status&gt;")?.0)
-    };
-    let (tag, status) = match section.split_once("<task-result ") {
-        Some((_, tag)) => (tag, tag.split_once("status=\"")?.1.split_once('"')?.0),
-        None => ("", gjc()?),
-    };
+    let tag = section.split_once("<task-result ")?.1;
+    let status = tag.split_once("status=\"")?.1.split_once('"')?.0;
     let result = match status {
         "completed" => BackgroundResult::Ended,
         "failed" | "error" => BackgroundResult::Failed,
@@ -308,7 +287,7 @@ fn blob(session_path: &Path, hash: &str) -> Option<String> {
     Some(agent.join("blobs").join(hash).to_str()?.to_owned())
 }
 
-fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
+pub(super) fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
     let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
         thread.unreadable("pi_tool_shape");
         return;
@@ -318,7 +297,7 @@ fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
     let shown = arguments["path"].as_str().unwrap_or_default();
     let call = match name {
         // The to-do list's result draws the plan (B5).
-        "todo" | "todo_write" => return,
+        "todo" => return,
         "bash" => Call::new(id, name, ToolKind::Execute)
             .title(arguments["command"].as_str().unwrap_or_default())
             .shell(HookDialect::Pi)
@@ -343,13 +322,9 @@ fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
             // Pi states each replacement; omp's patch is drawn from the
             // file sides its result reports.
             for edit in arguments["edits"].as_array().into_iter().flatten() {
-                // gjc's words for the two sides are `old_text` and `new_text`.
-                let side = |pi: &str, gjc: &str| edit[pi].as_str().or(edit[gjc].as_str());
-                if let (Some(path), Some(before), Some(after)) = (
-                    &path,
-                    side("oldText", "old_text"),
-                    side("newText", "new_text"),
-                ) {
+                if let (Some(path), Some(before), Some(after)) =
+                    (&path, edit["oldText"].as_str(), edit["newText"].as_str())
+                {
                     call = call.diff(FileDiff {
                         path: path.clone(),
                         before: Some(before.to_owned()),
@@ -359,7 +334,7 @@ fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
             }
             call
         }
-        "grep" | "search" | "find" | "glob" | "ls" => Call::new(id, name, ToolKind::Search),
+        "grep" | "find" | "glob" | "ls" => Call::new(id, name, ToolKind::Search),
         _ => Call::new(id, name, ToolKind::Other),
     };
     let call = match path {
@@ -376,7 +351,7 @@ fn result(message: &Value, blocks: &[Value], session: &Session<'_>, thread: &mut
     };
     let tool = message["toolName"].as_str().unwrap_or_default();
     let details = &message["details"];
-    if matches!(tool, "todo" | "todo_write") {
+    if tool == "todo" {
         thread.plan(todos(details));
         return;
     }
@@ -385,17 +360,14 @@ fn result(message: &Value, blocks: &[Value], session: &Session<'_>, thread: &mut
     if details["async"]["state"] == "running"
         && let Some(job) = details["async"]["jobId"].as_str()
     {
-        let kind = match details["async"]["type"].as_str() {
+        let mut start = BackgroundStart::new(job);
+        start.kind = match details["async"]["type"].as_str() {
             Some("bash") => Some(BackgroundKind::Command),
             Some("task") => Some(BackgroundKind::Subagent),
             _ => None,
         };
-        for job in jobs_of(details, job) {
-            let mut start = BackgroundStart::new(&job);
-            start.kind = kind;
-            start.call = Some(id.to_owned());
-            thread.background_started(start);
-        }
+        start.call = Some(id.to_owned());
+        thread.background_started(start);
     }
     let failed = message["isError"] == true;
     let mut outcome = Outcome {
@@ -426,29 +398,6 @@ fn result(message: &Value, blocks: &[Value], session: &Session<'_>, thread: &mut
         });
     }
     thread.result(id, outcome);
-}
-
-/// The jobs one call started, `first` the one its result names. gjc 0.24.1
-/// starts one for each task of a `task` call and names the first alone; each
-/// is named by its place and its task's id (`0-Alpha`).
-fn jobs_of(details: &Value, first: &str) -> Vec<String> {
-    let named: Vec<String> = details["progress"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|task| {
-            Some(format!(
-                "{}-{}",
-                task["index"].as_u64()?,
-                task["id"].as_str()?
-            ))
-        })
-        .collect();
-    if named.first().is_some_and(|job| job == first) {
-        named
-    } else {
-        vec![first.to_owned()]
-    }
 }
 
 /// omp's to-do list as its result reports it: phases of tasks.

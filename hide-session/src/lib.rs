@@ -1196,7 +1196,7 @@ impl Format {
                 extract: |item, _| gjc::parse_line(item),
                 link: links::pi_line,
                 turns: Turns {
-                    parser: Some(turns::native::omp),
+                    parser: Some(turns::native::gjc),
                     wake: None,
                     tools: Some(tools::pi as tools::Parser),
                     human_starts_turn: true,

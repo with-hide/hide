@@ -118,7 +118,11 @@ pub const GJC: PluginFile = PluginFile {
     constants: &[
         ("__HIDE_AGENT__", "\"gjc\""),
         ("__HIDE_VERSION__", GJC_VERSION_TEXT),
-        ("__HIDE_NESTED__", "env.GJCCODE === \"1\" || "),
+        (
+            // A shell of gjc's, of Claude Code's or of Codex's.
+            "__HIDE_NESTED__",
+            "env.GJCCODE === \"1\" || env.CLAUDECODE === \"1\" || env.CODEX_THREAD_ID || ",
+        ),
         ("__HIDE_NO_COUNTS__", "false"),
         ("__HIDE_COUNTS_START__", "true"),
         ("__HIDE_COUNTS_REST__", "true"),
@@ -130,7 +134,8 @@ pub const GJC: PluginFile = PluginFile {
   // `/fork` in the pane goes on in a session of its own.
   on("session_branch", (_event, ctx) => onSessionStart(state, ctx));
   on("session_context_clear", (_event, ctx) => onCleared(state, ctx));
-  for (const name of ["message_end", "agent_end"]) on(name, (_event, ctx) => onMaybeMoved(state, ctx));"#,
+  // Before the prompt's own handler looks for the letters and the guidance of the file the session is in.
+  for (const name of ["before_agent_start", "message_end", "agent_end"]) on(name, (_event, ctx) => onMaybeMoved(state, ctx));"#,
         ),
         ("__HIDE_EXPORT__", ""),
         ("__HIDE_HOST__", include_str!("pi_extension/gjc_host.js")),

@@ -19,9 +19,11 @@ const omp = (ctx) => {
 };
 
 /**
- * A tool call as the calls in omp's words the guards are asked about: one, but for an `eval` of several cells. A
- * `task` names its words `assignment` and itself by an `id`; `monitor` runs a shell command and `bisect` one at each
- * commit; `python` and each cell of `eval` run a text of code; `vim` is an `edit` that names its file `file`, and the name a patch moves a file to in the edit itself.
+ * A tool call as the calls in omp's words the guards are asked about: one, but for an `eval` whose cells are in
+ * several languages, which is one for each. A `task` names its words `assignment` and itself by an `id`; `monitor`
+ * runs a shell command and `bisect` one at each commit; `python` and each cell of `eval` run a text of code; `vim` is
+ * an `edit` that names its file `file`, and `edit` keeps the name a patch moves a file to in the edit itself.
+ * `generate_image` reads the pictures it starts from, all of them in one question.
  */
 function ompCalls(event) {
   const input = event?.input ?? {};
@@ -40,7 +42,11 @@ function ompCalls(event) {
       return [as("eval", { language: "py", code: input.code })];
     case "eval":
       if (!Array.isArray(input.cells)) break;
-      return input.cells.map((cell) => as("eval", { language: cell?.language, code: cell?.code }));
+      return inOneLanguage(input.cells).map(([language, code]) => as("eval", { language, code }));
+    case "generate_image": {
+      const named = (Array.isArray(input.input) ? input.input : []).map((image) => image?.path).filter((name) => typeof name === "string" && name);
+      return named.length > 0 ? [as("bash", { command: `cat ${named.map(quoted).join(" ")}` })] : [];
+    }
     case "vim":
     case "edit": {
       const list = (value) => (Array.isArray(value) ? value : []);
@@ -50,6 +56,19 @@ function ompCalls(event) {
   }
   return [event];
 }
+
+/** The code of `cells` by its language, in the order each language first comes: a call may hold any number of cells. */
+function inOneLanguage(cells) {
+  const texts = new Map();
+  for (const cell of cells) {
+    if (typeof cell?.code !== "string") continue;
+    texts.set(cell.language, [...(texts.get(cell.language) ?? []), cell.code]);
+  }
+  return [...texts].map(([language, codes]) => [language, codes.join("\n")]);
+}
+
+/** `text` as one word of a POSIX shell, which gjc's `bash` runs on every system. */
+const quoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** Whether a run's end is a stop on the way: gjc makes room in the context and goes on with the same run. */
 function goesOn(event) {
@@ -69,11 +88,12 @@ function onCleared(state, ctx) {
 
 /**
  * A session moved to another folder (`move_session`, `/move`) goes on in a file of another folder, which no event
- * says: the first message or rest after it does.
+ * says: the next prompt, message or rest does. It is the same conversation only while its own id is; another id is
+ * another conversation, which its own event tells.
  */
 function onMaybeMoved(state, ctx) {
   const session = root(ctx) ? sessionFile(ctx) : null;
-  if (!session || session === shared.rootSession) return;
+  if (!session || session === shared.rootSession || nativeSession(ctx) !== shared.rootNative) return;
   for (const given of [state.guided, state.memoryStarted]) {
     if (given.delete(shared.rootSession)) remember(given, session);
   }
@@ -91,11 +111,9 @@ export default function gjc(pi) {
       const told = (event, ctx) => handler(event, omp(ctx));
       if (name === "tool_call") {
         pi.on(name, async (event, ctx) => {
-          for (const call of ompCalls(event)) {
-            const refused = await told(call, ctx);
-            if (refused) return refused;
-          }
-          return undefined;
+          // Asked together, so a call waits for one question's time however many it is.
+          const answers = await Promise.all(ompCalls(event).map((call) => told(call, ctx)));
+          return answers.find((refused) => refused);
         });
         return;
       }

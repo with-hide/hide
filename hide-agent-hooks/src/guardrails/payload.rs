@@ -257,7 +257,7 @@ pub const OMP_UNJUDGED: [&str; 26] = [
 /// gjc 0.24.1's tools whose calls Hide's extension hands on as another tool's
 /// (`pi_extension/gjc_host.js`), so the lists above judge them: `monitor` and
 /// `bisect` as `bash`, `python` as `eval` and `vim` as `edit`.
-pub const GJC_READ_AS_ANOTHER: [&str; 4] = ["bisect", "monitor", "python", "vim"];
+pub const GJC_READ_AS_ANOTHER: [&str; 5] = ["bisect", "generate_image", "monitor", "python", "vim"];
 
 /// gjc 0.24.1's other built-in tools, its hidden ones last, which no guard
 /// judges: they search, ask, plan, wait, drive a page or a screen, talk to a
@@ -464,7 +464,12 @@ pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action>
     if REMOVE_TOOLS.contains(&tool) {
         return text(&REMOVE_KEYS).map(|folder| Action::Rewrite(vec![folder.to_owned()]));
     }
-    let paths = paths(input);
+    let mut paths = paths(input);
+    if dialect == HookDialect::Gjc {
+        for path in &mut paths {
+            *path = super::gjc_path::named(tool, path);
+        }
+    }
     if REWRITE_TOOLS.contains(&tool) {
         return Some(match paths.is_empty() {
             true => Action::UnreadWrite,

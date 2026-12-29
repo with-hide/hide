@@ -82,9 +82,11 @@ impl Machine {
             .stderr(Stdio::piped());
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
-            if ["HERDR_", "HIDE_", "HCOORD_", "CURSOR_", "OPENCODE", "GROK_"]
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
+            if [
+                "HERDR_", "HIDE_", "HCOORD_", "CURSOR_", "OPENCODE", "GROK_", "GJCCODE",
+            ]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
                 && name != "HIDE_PANE_ID"
             {
                 command.env_remove(key);
@@ -209,6 +211,32 @@ fn cursor_and_opencode_silence_the_whole_hook() {
         machine.run("SubagentStart", origin);
         assert!(machine.calls().is_empty(), "{origin:?}");
         assert!(machine.files().is_empty(), "{origin:?}");
+    }
+}
+
+/// A Claude Code or a Codex started in a shell of gjc's, which hands on the
+/// pane's variables, is not the pane's agent: it takes no letter and counts
+/// and reports nothing for it.
+#[test]
+fn an_agent_started_in_a_gjc_shell_takes_and_counts_nothing_for_the_pane() {
+    for runtime in ["claude-code", "codex"] {
+        let machine = Machine::new();
+        for event in ["SessionStart", "UserPromptSubmit", "SubagentStart", "Stop"] {
+            machine.run_as(runtime, event, &[("GJCCODE", "1"), ("CLAUDECODE", "1")]);
+        }
+        assert!(
+            machine.calls().is_empty(),
+            "{runtime}: {:?}",
+            machine.calls()
+        );
+        let kept = machine.files();
+        assert!(
+            !kept
+                .keys()
+                .any(|path| path.to_string_lossy().contains("w1_p1")),
+            "{runtime}: {:?}",
+            kept.keys()
+        );
     }
 }
 

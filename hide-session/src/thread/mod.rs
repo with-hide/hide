@@ -41,6 +41,7 @@ mod choice;
 mod claude;
 mod codex;
 mod cursor;
+mod gjc;
 mod grok;
 mod hermes;
 mod hide_call;
@@ -239,7 +240,8 @@ const fn reader(format: SessionFormat) -> Reader {
         SessionFormat::Claude => Reader::Lines(claude::LINES),
         SessionFormat::Codex => Reader::Lines(codex::LINES),
         SessionFormat::Grok => Reader::Lines(grok::LINES),
-        SessionFormat::Pi | SessionFormat::Omp | SessionFormat::Gjc => Reader::Lines(pi::LINES),
+        SessionFormat::Pi | SessionFormat::Omp => Reader::Lines(pi::LINES),
+        SessionFormat::Gjc => Reader::Lines(gjc::LINES),
         SessionFormat::Antigravity => Reader::Lines(antigravity::LINES),
         SessionFormat::Cursor => Reader::Cursor,
         SessionFormat::Hermes => {
