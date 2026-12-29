@@ -121,7 +121,7 @@ enum Command {
         pane_id: String,
         expected: Context,
         command: hide_core::worktree_command::WorktreeRemove,
-        fresh: bool,
+        waited: Option<hide_core::worktree_command::WorktreesRead>,
         reply: Sender<Result<hide_core::worktree_command::RemoveTurn, String>>,
     },
     WorktreeRemovalAnswer {
@@ -882,7 +882,7 @@ impl CoreHandle {
                 Ok(Err(broadcast::error::RecvError::Closed)) => Err(unavailable()),
             }
         };
-        let mut fresh = false;
+        let mut waited = None;
         loop {
             let (reply, result) = mpsc::channel();
             self.commands
@@ -891,7 +891,7 @@ impl CoreHandle {
                     pane_id: pane.to_owned(),
                     expected: expected.clone(),
                     command: command.clone(),
-                    fresh,
+                    waited: waited.clone(),
                     reply,
                 })
                 .map_err(|_| unavailable())?;
@@ -914,7 +914,7 @@ impl CoreHandle {
                             return Err("worktree_remove_result_unknown".to_owned());
                         }
                     }
-                    fresh = true;
+                    waited = Some(read);
                 }
                 RemoveTurn::Removal(id) => {
                     let end = loop {
@@ -929,7 +929,7 @@ impl CoreHandle {
                             return Err("worktree_remove_pending".to_owned());
                         }
                     };
-                    if fresh || !end.misread {
+                    if waited.is_some() || !end.misread {
                         return end.answer;
                     }
                 }
@@ -2740,11 +2740,16 @@ fn serve(
                 pane_id,
                 expected,
                 command,
-                fresh,
+                waited,
                 reply,
             } => {
-                let _ = reply
-                    .send(core.worktree_remove(&device_id, &pane_id, &expected, &command, fresh));
+                let _ = reply.send(core.worktree_remove(
+                    &device_id,
+                    &pane_id,
+                    &expected,
+                    &command,
+                    waited.as_ref(),
+                ));
             }
             Command::WorktreeRemovalAnswer { id, reply } => {
                 let _ = reply.send(core.worktree_removal_answer(id));

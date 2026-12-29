@@ -505,7 +505,11 @@ fn desk_removes_a_worktree_through_the_removal_gate_but_never_forces_it() {
                 delete_branch: false,
                 force,
             },
-            true,
+            Some(&crate::worktree_command::WorktreesRead {
+                device: None,
+                at: 0,
+                project: None,
+            }),
         )
     };
     let mut runtime = fixture.runtime.lock().unwrap();

@@ -3,6 +3,7 @@ use super::*;
 use crate::model::GithubReadOutcome;
 use crate::recover::lock;
 use crate::worktree_cleanup::{CleanupOutcome, DiskCleanupPhase};
+use crate::worktree_command::WorktreesRead;
 
 /// How old a good answer must be before the operator looking at its project
 /// asks for another (`read_when_looked_at`): a burst of window focuses inside
@@ -2368,12 +2369,12 @@ impl Runtime {
                     payload,
                 )));
             }
-            self.reread_worktrees_on(device.as_deref(), None);
+            let read = self.reread_worktrees_on(device.as_deref(), None);
             return Err(RemovalRefused::new(
                 "worktree.remove_unknown",
                 format!("Worktree is no longer listed: {}", payload.checkout_path),
             )
-            .read_again());
+            .until(read));
         };
         let judged = consent
             .map_or(Ok(()), |consent| consent(&worktree, &mut payload))
@@ -2385,8 +2386,8 @@ impl Runtime {
             if worktree.deletion_gate.discard.is_some()
                 || worktree.ignored_scan_unavailable.is_some()
             {
-                self.reread_worktrees_on(device.as_deref(), Some(&repository_root));
-                return Err(refused.read_again());
+                let read = self.reread_worktrees_on(device.as_deref(), Some(&repository_root));
+                return Err(refused.until(read));
             }
             return Err(refused);
         }
@@ -2408,10 +2409,25 @@ impl Runtime {
     /// Has the worktrees of `root` measured again where a removal's answer
     /// rests on them: on `device` every repository's, as its helper reads
     /// them, and on this machine every one's when no row reads that one.
-    pub(super) fn reread_worktrees_on(&mut self, device: Option<&str>, root: Option<&str>) {
+    /// Answers the read that holds this request, by the count it brings its
+    /// machine to; one a device could not start is never reached.
+    pub(super) fn reread_worktrees_on(
+        &mut self,
+        device: Option<&str>,
+        root: Option<&str>,
+    ) -> WorktreesRead {
         if let Some(device) = device {
+            // A read in flight may have begun before this request, so the
+            // one after it is the one that holds it.
+            let at = self.device_worktrees.get(device).map_or(1, |entry| {
+                entry.landed + 1 + u64::from(entry.in_flight.is_some())
+            });
             self.request_device_worktrees(device, true);
-            return;
+            return WorktreesRead {
+                device: Some(device.to_owned()),
+                at,
+                project: None,
+            };
         }
         let read = root.filter(|root| {
             self.snapshot.navigator.workspaces.iter().any(|workspace| {
@@ -2421,6 +2437,14 @@ impl Runtime {
         match read {
             Some(root) => self.refresh_project_worktrees(root),
             None => self.refresh_worktrees(),
+        }
+        WorktreesRead {
+            device: None,
+            at: self.worktree_generation,
+            project: read.and_then(|root| {
+                let count = self.worktree_project_generations.get(root)?;
+                Some((root.to_owned(), *count))
+            }),
         }
     }
 

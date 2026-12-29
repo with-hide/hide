@@ -4447,23 +4447,21 @@ fn an_ended_removal_answers_a_retry_only_on_a_list_read_after_it() {
     };
     runtime.snapshot.worktree_removal = Some(ended);
     runtime.open_test_desk();
-    let command = |runtime: &mut Runtime, fresh| {
-        runtime
-            .worktree_remove_command(
-                crate::node::TEST_NODE,
-                &crate::runtime::desk::test_desk_caller(),
-                &crate::desk::desk_context(crate::node::TEST_NODE),
-                &WorktreeRemove {
-                    path: path.clone(),
-                    delete_branch: false,
-                    force: false,
-                },
-                fresh,
-            )
-            .unwrap()
+    let command = |runtime: &mut Runtime, waited: Option<&_>| {
+        runtime.worktree_remove_command(
+            crate::node::TEST_NODE,
+            &crate::runtime::desk::test_desk_caller(),
+            &crate::desk::desk_context(crate::node::TEST_NODE),
+            &WorktreeRemove {
+                path: path.clone(),
+                delete_branch: false,
+                force: false,
+            },
+            waited,
+        )
     };
     let on_its_way = runtime.worktrees_request();
-    let RemoveTurn::Read(read) = command(&mut runtime, false) else {
+    let Ok(RemoveTurn::Read(read)) = command(&mut runtime, None) else {
         panic!("answered from a list read before it");
     };
     assert!(!runtime.worktrees_answered(on_its_way));
@@ -4472,7 +4470,24 @@ fn an_ended_removal_answers_a_retry_only_on_a_list_read_after_it() {
     let asked = runtime.worktrees_request();
     assert!(runtime.worktrees_answered(asked), "whoever waits is told");
     assert!(runtime.worktrees_read_landed(&read));
-    assert_eq!(command(&mut runtime, true), RemoveTurn::Removal(7));
+    let listed = |unavailable_reason: Option<&str>| crate::model::WorktreeCatalogSnapshot {
+        projects: vec![crate::model::ProjectWorktreesSnapshot {
+            root_path: "/repo".to_owned(),
+            unavailable_reason: unavailable_reason.map(str::to_owned),
+            ..Default::default()
+        }],
+    };
+    // A read that failed names no worktree either, and says nothing.
+    runtime.ingest_worktrees(listed(Some("git worktree list timed out")), 0);
+    assert_eq!(
+        command(&mut runtime, Some(&read)),
+        Err("worktree_remove_result_unknown".to_owned())
+    );
+    runtime.ingest_worktrees(listed(None), 0);
+    assert_eq!(
+        command(&mut runtime, Some(&read)),
+        Ok(RemoveTurn::Removal(7))
+    );
 }
 
 /// The check before a removal looks into the ignored folders itself, so it

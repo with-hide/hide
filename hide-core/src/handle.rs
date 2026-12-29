@@ -1845,21 +1845,21 @@ impl Core {
     /// worktree on the caller's machine, admitted under the lock, or asks for
     /// the worktrees to be read again before it is judged. The id is the
     /// removal record [`Self::worktree_removal_answer`] reads, and the read
-    /// the one [`Self::worktrees_read_landed`] follows; `fresh` says the
-    /// caller waited for it.
+    /// the one [`Self::worktrees_read_landed`] follows; `waited` is that read
+    /// once the caller waited for it.
     pub fn worktree_remove(
         &self,
         device: &str,
         caller: &str,
         expected: &crate::workspace_control::Context,
         command: &crate::worktree_command::WorktreeRemove,
-        fresh: bool,
+        waited: Option<&crate::worktree_command::WorktreesRead>,
     ) -> Result<crate::worktree_command::RemoveTurn, String> {
         if !check_owner_thread(self, "worktree.remove") {
             return Err("worktree_remove_worker_unavailable".into());
         }
         let started = lock_recover(&self.runtime)
-            .worktree_remove_command(device, caller, expected, command, fresh);
+            .worktree_remove_command(device, caller, expected, command, waited);
         // A refusal can still have asked for a fresh worktree list.
         notify_change(self);
         started

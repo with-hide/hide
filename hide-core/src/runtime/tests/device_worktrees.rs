@@ -961,7 +961,7 @@ fn judge(
     shared: &Arc<Mutex<Runtime>>,
     repo: &Repo,
     command: &crate::worktree_command::WorktreeRemove,
-    fresh: bool,
+    waited: Option<&crate::worktree_command::WorktreesRead>,
 ) -> Result<crate::worktree_command::RemoveTurn, String> {
     let caller = format!("remote:{DEVICE}:pane:w1:p1");
     let expected = crate::workspace_control::Context {
@@ -973,7 +973,7 @@ fn judge(
     shared
         .lock()
         .unwrap()
-        .worktree_remove_command(DEVICE, &caller, &expected, command, fresh)
+        .worktree_remove_command(DEVICE, &caller, &expected, command, waited)
 }
 
 /// `hide checkout remove` as the daemon runs it: judged again on a new read
@@ -985,15 +985,15 @@ fn remove_command(
     command: crate::worktree_command::WorktreeRemove,
 ) -> Result<serde_json::Value, String> {
     use crate::worktree_command::RemoveTurn;
-    let mut fresh = false;
+    let mut waited = None;
     loop {
-        match judge(shared, repo, &command, fresh)? {
+        match judge(shared, repo, &command, waited.as_ref())? {
             RemoveTurn::Read(read) => {
-                assert!(!fresh, "a command is judged again once");
+                assert_eq!(waited, None, "a command is judged again once");
                 wait(shared, "the worktrees to be read again", |runtime| {
                     runtime.worktrees_read_landed(&read)
                 });
-                fresh = true;
+                waited = Some(read);
             }
             RemoveTurn::Removal(id) => {
                 let ended = |runtime: &Runtime| {
@@ -1005,12 +1005,29 @@ fn remove_command(
                     ended(runtime).is_some()
                 });
                 let (answer, misread) = ended(&shared.lock().unwrap()).unwrap();
-                if fresh || !misread {
+                if waited.is_some() || !misread {
                     return answer;
                 }
             }
         }
     }
+}
+
+fn commit(folder: &str) {
+    git(
+        folder,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "moved on",
+        ],
+    );
 }
 
 /// What the last read says is not the answer: a worktree made again at a
@@ -1020,6 +1037,8 @@ fn remove_command(
 /// until something else had the worktrees read.
 #[test]
 fn the_remove_command_answers_for_the_worktrees_as_they_are_now() {
+    use crate::worktree_command::RemoveTurn;
+
     let repo = repo();
     let fake = closing_engine();
     let shared = command_runtime(&repo, &fake);
@@ -1050,21 +1069,18 @@ fn the_remove_command_answers_for_the_worktrees_as_they_are_now() {
     let moved = format!("{}-moved", repo.linked);
     add(&moved);
     read_now(&shared);
-    git(
-        &moved,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "moved on",
-        ],
-    );
-    removed(&moved, "one that moved to another commit");
+    commit(&moved);
+    // Moved once more after a removal stopped on the first move: the read
+    // that stop asked for is an old one by now.
+    let RemoveTurn::Removal(stopped) = judge(&shared, &repo, &kept(&moved), None).unwrap() else {
+        panic!("the worktree is listed");
+    };
+    wait(&shared, "the removal to stop", |runtime| {
+        runtime.worktree_removal_record(stopped).unwrap().phase == "failed"
+            && runtime.device_worktrees[DEVICE].in_flight.is_none()
+    });
+    commit(&moved);
+    removed(&moved, "one that moved to another commit, twice");
 
     let cleaned = format!("{}-cleaned", repo.linked);
     add(&cleaned);
@@ -1157,8 +1173,13 @@ fn the_remove_command_refuses_what_the_dialog_refuses_and_closes_nothing() {
     let fake = closing_engine();
     let shared = command_runtime(&repo, &fake);
     // Judged on what is known now, as after the command's own read.
+    let waited = crate::worktree_command::WorktreesRead {
+        device: Some(DEVICE.to_owned()),
+        at: 0,
+        project: None,
+    };
     let refused = |command| {
-        let code = judge(&shared, &repo, &command, true).unwrap_err();
+        let code = judge(&shared, &repo, &command, Some(&waited)).unwrap_err();
         let (code, detail) = crate::coordination::split_refusal(&code);
         assert!(
             crate::worktree_command::next_action(code).is_some(),
