@@ -14,7 +14,7 @@ export const THIS_MACHINE = process.platform === "darwin" ? "This Mac" : process
 
 /** Where the page's connection to its daemon stands, which the screen says only once a loss lasted (`web/src/connection.ts`); null without the probe. */
 export function connection(page: Page): Promise<string | null> {
-  return page.evaluate(() => window.__hideProbe?.connection() ?? null);
+  return page.evaluate(() => (window as Window & { __hideProbe?: { connection: () => string } }).__hideProbe?.connection() ?? null);
 }
 
 /**

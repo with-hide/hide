@@ -88,7 +88,7 @@ export async function pageSide(page: Page): Promise<unknown> {
       mounted: (document.getElementById("root")?.childElementCount ?? 0) > 0,
       center: document.querySelector("[data-center-screen]")?.getAttribute("data-center-screen") ?? null,
       main: document.querySelector("[data-main-screen]") !== null,
-      connection: window.__hideProbe?.connection() ?? null,
+      connection: (window as Window & { __hideProbe?: { connection: () => string } }).__hideProbe?.connection() ?? null,
       projects: [...document.querySelectorAll("nav[data-sidebar] [data-project] [data-row-name]")].map((row) => row.textContent?.trim() ?? ""),
       renderFailures: [...document.querySelectorAll("[data-render-failed]")].map((node) => node.getAttribute("data-render-failed")),
       renderDiagnostics: (window as Window & { __hideProbe?: { diagnostics: () => string[] } }).__hideProbe?.diagnostics().filter((line) => line.startsWith("render_failed ")).slice(-8) ?? [],

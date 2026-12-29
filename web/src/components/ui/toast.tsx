@@ -84,8 +84,8 @@ export function Toast({ level, busy, actions, onDismiss, dismissLabel, timeout, 
       )}
       {...props}
     >
-      {level === "important" ? <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-warning" /> : null}
-      {busy ? <LoaderCircleIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : null}
+      {level === "important" ? <CircleAlertIcon aria-hidden="true" className="mt-xs size-(--size-icon-sm) shrink-0 text-warning" /> : null}
+      {busy ? <LoaderCircleIcon aria-hidden="true" className="mt-xs size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : null}
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xxs">
         <div className="break-keep">{children}</div>
         {actions ? <div className="flex flex-wrap items-center gap-md">{actions}</div> : null}
