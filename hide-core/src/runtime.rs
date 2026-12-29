@@ -95,6 +95,7 @@ pub(crate) mod memory;
 pub(crate) mod memory_analysis;
 mod memory_branch;
 pub(crate) mod memory_evidence;
+mod memory_habits;
 pub(crate) mod memory_promotion;
 mod memory_verify;
 pub(crate) mod mission_asks;

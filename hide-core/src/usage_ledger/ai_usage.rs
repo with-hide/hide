@@ -67,6 +67,7 @@ impl Feature {
             "project_memory"
             | "project_memory_verify"
             | "project_memory_promote_check"
+            | hide_memory::HABITS_FEATURE
             | "project_memory_creation_docs"
             | "suggestions_investigation" => (Self::Memory, true),
             "worktree_name" => (Self::Issue, true),
