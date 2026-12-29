@@ -98,7 +98,8 @@ impl Runtime {
     }
 
     /// The profile `agent` goes on in by itself, by id and by name, when its
-    /// account's limit stopped it: none with the switch off, after a move from
+    /// account's limit stopped it: none with the switch off or no other
+    /// account its conversation can go to, after a move from
     /// here that did not happen, while a stopped mission holds it or its
     /// machine does not answer, and once every account it may use refused it.
     pub(super) fn next_account(
@@ -109,6 +110,7 @@ impl Runtime {
         let device = crate::address::pane_device(&agent.pane_id);
         let machine = device.unwrap_or(self.node.as_str());
         if stop.failed.is_some()
+            || stop.elsewhere.is_empty()
             || !self.switches_by_itself(agent)
             || !self.device_answers(machine)
             || self.halted_panes().contains(&agent.pane_id)
@@ -273,7 +275,7 @@ impl Runtime {
                 at_unix_ms: unix_milliseconds(),
                 pressed: false,
             };
-            self.continue_in(&pane, &kind, &next, began);
+            self.continue_in(&pane, &kind, None, &next, began);
         }
         changed
     }

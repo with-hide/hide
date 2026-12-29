@@ -163,9 +163,16 @@ export function leadWord(t: TFunction<"translation">, agent: Pick<AgentRow, "sta
   return LEAD_WORDS.has(agent.status_code) ? statusText(t, agent.status_code) : null;
 }
 
-/** Where an agent's conversation moves to while it does, in place of anything else its row says; null while it stays. */
+/** What `이어하기` calls where it goes: another agent by its name and its profile's, an account of the agent's own by the profile's alone. */
+export function continueName(t: TFunction<"translation">, to: { agent?: string | null; to: string | null }): string {
+  if (!to.agent) return to.to ?? t("agentProfiles.builtIn");
+  return to.to ? `${agentProductName(to.agent)} ${to.to}` : agentProductName(to.agent);
+}
+
+/** Where an agent's conversation, or its work, moves to while it does, in place of anything else its row says; null while it stays. */
 export function movingWords(t: TFunction<"translation">, stop: AgentRow["limit_stop"]): string | null {
-  return stop?.moving ? t("agents.continue.moving", { name: stop.moving.to ?? t("agentProfiles.builtIn") }) : null;
+  if (!stop?.moving) return null;
+  return t(stop.moving.agent ? "agents.continue.movingAgent" : "agents.continue.moving", { name: continueName(t, stop.moving) });
 }
 
 /** What `lineText` reads off a row: a desktop row, or the phone's. */

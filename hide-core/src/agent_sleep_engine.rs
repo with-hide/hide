@@ -458,6 +458,9 @@ pub(crate) struct WakeRequest {
     /// profile than the agent slept with: the wake copies it from there to
     /// the account of `profile` before it resumes it (with-hide/hide#3359).
     pub(crate) carry_from: Option<hide_agent_adapter::AccountKey>,
+    /// Whether the agent takes over the work of another that ran in the pane,
+    /// so it may never have worked in this folder.
+    pub(crate) takes_over: bool,
 }
 
 /// Why a wake failed, as the codes the screen words (`web/src/startReason.ts`);
@@ -541,7 +544,12 @@ pub(crate) fn start_agent(
 ) -> WakeOutcome {
     match wake_launch(node, request) {
         Ok(launch) => match carry_conversation(node, request, &launch) {
-            Ok(()) => start_launched(engine, node, request, launch),
+            Ok(()) => {
+                if request.takes_over {
+                    trust_taken_over(node, request, &launch);
+                }
+                start_launched(engine, node, request, launch)
+            }
             Err(failed) => failed,
         },
         Err(failed) => failed,
@@ -615,23 +623,40 @@ pub(crate) fn carry_conversation(
         "provider": request.kind,
         "written": carried.written,
     }));
+    trust_linked_worktree(node, request, launch).map_err(|refusal| failed(String::from(refusal)))
+}
+
+/// Trusts the linked worktree `request` starts its agent in, in the account
+/// the start runs in; any other folder stays the operator's to trust.
+fn trust_linked_worktree(
+    node: &dyn NodeLink,
+    request: &WakeRequest,
+    launch: &crate::launch::Launch,
+) -> Result<(), crate::agent_start::TrustRefusal> {
     let Some(cwd) = request.cwd.as_deref() else {
         return Ok(());
     };
+    if !crate::agent_start::linked_worktree(Some(node), &request.kind, cwd, REQUEST_TIMEOUT)? {
+        return Ok(());
+    }
     let profile = launch.record().map(|profile| profile.id);
-    crate::agent_start::linked_worktree(Some(node), &request.kind, cwd, REQUEST_TIMEOUT)
-        .and_then(|linked| {
-            if linked {
-                crate::agent_start::trust_worktree(
-                    Some(node),
-                    &request.kind,
-                    cwd,
-                    profile.as_ref(),
-                )?;
-            }
-            Ok(())
-        })
-        .map_err(|refusal| failed(String::from(refusal)))
+    crate::agent_start::trust_worktree(Some(node), &request.kind, cwd, profile.as_ref())
+}
+
+/// [`trust_linked_worktree`] for an agent that takes over another's work. One
+/// whose trust could not be recorded starts all the same: it asks in its
+/// pane, where its first line waits for the answer.
+fn trust_taken_over(node: &dyn NodeLink, request: &WakeRequest, launch: &crate::launch::Launch) {
+    if let Err(refusal) = trust_linked_worktree(node, request, launch) {
+        crate::diagnostic!(serde_json::json!({
+            "component": "agent_sleep",
+            "kind": "agent_sleep.worktree_not_trusted",
+            "pane_id": request.pane_id,
+            "provider": request.kind,
+            "reason": refusal.code,
+            "detail": refusal.detail,
+        }));
+    }
 }
 
 /// The start a wake of `request` makes, with the profile the agent ran with
@@ -798,41 +823,66 @@ const OPEN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// still being drawn says neither for long.
 const OPEN_LOOKS: usize = 4;
 
+/// What the wait on an agent a switch started found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Opened {
+    /// It takes input.
+    Open,
+    /// It stopped on a screen only a person ends (the folder's trust, a
+    /// sign-in, any other question), by the code a switch says it with.
+    Asks(&'static str),
+    /// The engine lists no agent there: its program ended.
+    Ended,
+    /// None of these within [`OPEN_DEADLINE`].
+    Late,
+}
+
+impl Opened {
+    /// How a switch to another profile that found it ended.
+    pub(crate) fn result(self) -> Result<(), &'static str> {
+        match self {
+            Self::Open => Ok(()),
+            Self::Asks(code) => Err(code),
+            Self::Ended | Self::Late => Err("agent_switch_not_opened"),
+        }
+    }
+}
+
 /// Waits until the agent a switch started in `pane_id` has opened its
-/// conversation and takes input, or says why it does not: it stopped on a
-/// screen only a person ends (the folder's trust, a sign-in, any other
-/// question), ended, or took longer than [`OPEN_DEADLINE`]. `wanted` is
-/// asked before each look, and the wait ends once nobody wants its answer.
+/// conversation and takes input, or says why it does not ([`Opened`]).
+/// `wanted` is asked before each look, and the wait ends once nobody wants
+/// its answer.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn wait_until_open(
     engine: &dyn Engine,
     pane_id: &str,
     wanted: &dyn Fn() -> bool,
-) -> Option<Result<(), &'static str>> {
+) -> Option<Opened> {
     let deadline = Instant::now() + OPEN_DEADLINE;
-    let mut same: (Option<&'static str>, usize) = (None, 0);
+    let mut same: (Option<Opened>, usize) = (None, 0);
     while wanted() {
         let stopped = match engine.delivery_agent(Wait::Each(REQUEST_TIMEOUT), pane_id) {
-            Ok(agent) if agent.readiness.accepts_input() => return Some(Ok(())),
-            Ok(agent) => agent.asking().map(|asks| match asks {
-                "folder_trust" => "agent_switch_folder_trust",
-                "sign_in" => "agent_switch_sign_in",
-                _ => "agent_switch_question",
+            Ok(agent) if agent.readiness.accepts_input() => return Some(Opened::Open),
+            Ok(agent) => agent.asking().map(|asks| {
+                Opened::Asks(match asks {
+                    "folder_trust" => "agent_switch_folder_trust",
+                    "sign_in" => "agent_switch_sign_in",
+                    _ => "agent_switch_question",
+                })
             }),
-            // The engine lists no agent there: its program ended.
-            Err(EngineError::Refused { .. }) => Some("agent_switch_not_opened"),
+            Err(EngineError::Refused { .. }) => Some(Opened::Ended),
             // A look that did not reach the pane's machine says nothing.
             Err(_) => None,
         };
         same = match stopped {
-            Some(code) if same.0 == Some(code) => (Some(code), same.1 + 1),
+            Some(found) if same.0 == Some(found) => (Some(found), same.1 + 1),
             _ => (stopped, 1),
         };
-        if let (Some(code), OPEN_LOOKS..) = same {
-            return Some(Err(code));
+        if let (Some(found), OPEN_LOOKS..) = same {
+            return Some(found);
         }
         if Instant::now() >= deadline {
-            return Some(Err("agent_switch_not_opened"));
+            return Some(Opened::Late);
         }
         thread::sleep(OPEN_POLL_INTERVAL);
     }
@@ -966,7 +1016,7 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
                 wait_until_open(context.engine.as_ref(), &context.engine_pane_id, &switches)
                 && let Some(runtime) = context.runtime.upgrade()
             {
-                let changed = lock(&runtime).end_agent_switch(&request.pane_id, opened);
+                let changed = lock(&runtime).agent_switch_opened(&request.pane_id, opened);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1043,6 +1093,7 @@ mod tests {
                     &hide_node::Local::of_process(),
                     &WakeRequest {
                         carry_from: None,
+                        takes_over: false,
                         pane_id: "w1:p1".into(),
                         name: "wake".into(),
                         kind: kind.into(),
@@ -1631,7 +1682,7 @@ mod tests {
         let starting = agent("working", false, Value::Null);
         assert_eq!(
             opens(&[starting.clone(), agent("idle", true, Value::Null)]),
-            Some(Ok(()))
+            Some(Opened::Open)
         );
         for (asks, code) in [
             (json!("folder_trust"), "agent_switch_folder_trust"),
@@ -1640,13 +1691,10 @@ mod tests {
         ] {
             assert_eq!(
                 opens(&[starting.clone(), agent("blocked", false, asks)]),
-                Some(Err(code))
+                Some(Opened::Asks(code))
             );
         }
-        assert_eq!(
-            opens(&[starting.clone(), Value::Null]),
-            Some(Err("agent_switch_not_opened"))
-        );
+        assert_eq!(opens(&[starting.clone(), Value::Null]), Some(Opened::Ended));
         let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
         assert_eq!(
             wait_until_open(untouched.engine().as_ref(), "w1:p1", &|| false),
@@ -1663,6 +1711,7 @@ mod tests {
             &hide_node::Local::of_process(),
             &WakeRequest {
                 carry_from: None,
+                takes_over: false,
                 codex_daemon: crate::codex_launch::CodexDaemon::Unknown,
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1699,6 +1748,7 @@ mod tests {
             &hide_node::Local::of_process(),
             &WakeRequest {
                 carry_from: None,
+                takes_over: false,
                 codex_daemon: Default::default(),
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1772,6 +1822,7 @@ mod tests {
                 &hide_node::Local::of_process(),
                 &WakeRequest {
                     carry_from: None,
+                    takes_over: false,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1842,6 +1893,7 @@ mod tests {
                 &Starts(form),
                 &WakeRequest {
                     carry_from: None,
+                    takes_over: false,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -2024,6 +2076,7 @@ mod tests {
     fn resume_in(cwd: &str) -> WakeRequest {
         WakeRequest {
             carry_from: None,
+            takes_over: false,
             codex_daemon: Default::default(),
             profile: None,
             pane_id: "w1:p1".into(),
@@ -2185,6 +2238,7 @@ mod tests {
                 &node,
                 &WakeRequest {
                     carry_from: None,
+                    takes_over: false,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -2211,6 +2265,7 @@ mod tests {
             &hide_node::Local::of_process(),
             &WakeRequest {
                 carry_from: None,
+                takes_over: false,
                 codex_daemon: Default::default(),
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -2287,6 +2342,7 @@ mod tests {
                     cwd: None,
                     session_id: None,
                     carry_from: None,
+                    takes_over: false,
                 },
             );
             match expected_args {

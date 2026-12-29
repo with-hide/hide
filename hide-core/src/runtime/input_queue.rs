@@ -320,15 +320,47 @@ impl Runtime {
         let observation = self.delivery_observations.get(pane).ok_or("pane_gone")?;
         let kind = observation.actor.kind.clone();
         let seq = observation.state_change_seq;
+        let id = self.push_go_on(pane, &kind, text, seq)?;
+        self.input_queue_changed();
+        Ok(id)
+    }
+
+    fn push_go_on(
+        &mut self,
+        pane: &str,
+        kind: &str,
+        text: String,
+        seq: Option<u64>,
+    ) -> Result<u64, &'static str> {
         let id = self
             .input_queue
             .queues
-            .push_go_on(pane, &kind, text, seq, unix_milliseconds())?;
+            .push_go_on(pane, kind, text, seq, unix_milliseconds())?;
         crate::diagnostic!(serde_json::json!({
             "component": "input_queue", "kind": "input_queue.go_on_queued",
             "pane_id": pane, "line_id": id,
         }));
         self.input_queue.seen.insert(pane.to_owned());
+        Ok(id)
+    }
+
+    /// [`Self::queue_go_on`] for a `kind` agent just started in `pane` to
+    /// take over the work of the one before it: the line is its first, which
+    /// goes once it takes input, whatever its start asks before that
+    /// ([`crate::input_queue::Line::start`]). The pane may not be read again
+    /// since that start, so the agent is named.
+    pub(super) fn queue_first_go_on(
+        &mut self,
+        pane: &str,
+        kind: &str,
+        text: String,
+    ) -> Result<u64, &'static str> {
+        let seq = self
+            .delivery_observations
+            .get(pane)
+            .and_then(|observation| observation.state_change_seq);
+        let id = self.push_go_on(pane, kind, text, seq)?;
+        self.input_queue.queues.mark_start(pane, id);
         self.input_queue_changed();
         Ok(id)
     }

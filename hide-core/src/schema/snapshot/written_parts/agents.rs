@@ -542,11 +542,14 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
             current: Some(text("current")),
             elsewhere: vec![text("elsewhere")],
             known: vec![text("known")],
+            known_agents: vec![text("known_agents")],
             failed: Some(crate::model::AgentSwitchFailedSnapshot {
+                agent: Some(text("agent")),
                 to: Some(text("to")),
                 code: text("code"),
             }),
             moving: Some(crate::model::AccountMoveSnapshot {
+                agent: Some(text("agent")),
                 to: Some(text("to")),
             }),
             spent: true,

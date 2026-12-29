@@ -846,6 +846,7 @@ impl Runtime {
         outcome: WakeOutcome,
     ) -> bool {
         self.letter_wakes.touch();
+        let hands_over = self.hands_over(pane_id);
         let Some(record) = self.snapshot.ui_state.agent_sleep.records.get_mut(pane_id) else {
             crate::diagnostic!(serde_json::json!({
                 "component": "agent_sleep",
@@ -906,6 +907,21 @@ impl Runtime {
                         self.refresh_sleep_rows_of(pane_id);
                     }
                     return true;
+                }
+                if hands_over {
+                    // The other agent did not start, so the one that had the
+                    // work goes on having it, unless the start may have been
+                    // typed: a second one could start both.
+                    let typed = reason == agent_sleep_engine::WAKE_NOT_READY;
+                    record.reason = Some(agent_sleep_engine::WAKE_NOT_READY.to_owned());
+                    let code = match agent_sleep_engine::stayed(&reason) {
+                        true => switch::stayed_code(&reason),
+                        false => "agent_switch_not_opened",
+                    };
+                    self.end_agent_switch(pane_id, Err(code));
+                    if !typed && self.begin_agent_wake(pane_id, WakeMode::Resume, "switch_back") {
+                        return true;
+                    }
                 }
                 self.letter_wakes.failed_wake(pane_id, passing);
                 self.end_agent_switch(pane_id, Err("agent_switch_not_resumed"));
@@ -1257,10 +1273,27 @@ impl Runtime {
             return false;
         };
         let codex_daemon = self.codex_daemon_for_pane(pane_id);
-        let permission = match self.snapshot.ui_state.agent_sleep.records.get(pane_id) {
-            Some(record) => self.agent_permission_for_pane(pane_id, &record.kind),
-            None => return false,
+        let Some(record) = self.snapshot.ui_state.agent_sleep.records.get(pane_id) else {
+            return false;
         };
+        // Another agent takes the sleeper's work over: it starts new in the
+        // pane, on its own defaults, and the record stays the sleeper's until
+        // the pane shows it.
+        let taker = self
+            .agent_switches
+            .get_mut(pane_id)
+            .filter(|_| mode == WakeMode::Fresh)
+            .and_then(|switch| switch.start_for(record));
+        let takes_over = taker.is_some();
+        let (kind, choice, profile) = match taker {
+            Some((kind, profile)) => (kind, Default::default(), profile),
+            None => (
+                record.kind.clone(),
+                record.launch.clone(),
+                record.profile.clone(),
+            ),
+        };
+        let permission = self.agent_permission_for_pane(pane_id, &kind);
         let store = &mut self.snapshot.ui_state.agent_sleep;
         let Some(record) = store.records.get_mut(pane_id) else {
             return false;
@@ -1297,8 +1330,8 @@ impl Runtime {
             mode
         };
         let launch = match crate::runtime::agent_choice::launch_arguments(
-            &record.kind,
-            &record.launch,
+            &kind,
+            &choice,
             &permission,
         ) {
             Ok(launch) => launch,
@@ -1314,7 +1347,6 @@ impl Runtime {
                 );
             }
         };
-        let choice = record.launch.clone();
         let mut args = match mode {
             WakeMode::Resume => {
                 let Some(args) = crate::recent_closed::resume_arguments(&ClosedAgent {
@@ -1343,8 +1375,9 @@ impl Runtime {
         args.extend(launch);
         let request = WakeRequest {
             carry_from,
+            takes_over,
             pane_id: pane_id.to_owned(),
-            kind: record.kind.clone(),
+            kind,
             name: record
                 .agent_name
                 .clone()
@@ -1354,7 +1387,7 @@ impl Runtime {
             cwd: record.cwd.clone(),
             session_id: record.session_id.clone(),
             codex_daemon,
-            profile: record.profile.clone(),
+            profile,
         };
         crate::diagnostic!(serde_json::json!({
             "component": "agent_sleep",
