@@ -72,7 +72,7 @@ async function mount(tab: "hideAi" | "agents") {
     root.render(<TooltipProvider>{tab === "hideAi" ? <HideAiTab actions={actions} /> : <AgentsTab actions={actions} />}</TooltipProvider>);
   });
   const q = (selector: string) => container.querySelector(selector) as HTMLElement | null;
-  return { q, unmount: async () => { await act(async () => root.unmount()); useShellStore.setState(saved, true); } };
+  return { q, events, unmount: async () => { await act(async () => root.unmount()); useShellStore.setState(saved, true); } };
 }
 
 describe.each(Object.entries(WORDS))("in %s", (lang, words) => {
@@ -96,6 +96,24 @@ describe.each(Object.entries(WORDS))("in %s", (lang, words) => {
     expect(row.querySelector(`button[aria-label="${words.copy}"]`)).not.toBeNull();
     await tab.unmount();
   });
+});
+
+it("says it on the default account's own row where there are others, and signs in to that account whichever starts by default", async () => {
+  await clientI18n.changeLanguage("en");
+  const work = { id: "p-work", kind: "codex", name: "work", account: "/a/work", program: null, env_keys: [], version: 1, install: "own", folder: "/a/work", hook: ok, skill: ok, startable: true, login: "signed_in" };
+  const tab = await mount("agents");
+  await act(async () => {
+    const rest = structuredClone(useShellStore.getState().rest) as never as ReturnType<typeof state>["rest"];
+    Object.assign(rest.navigator.devices[0]!.kit.profiles, { profiles: [work], defaults: { codex: "p-work" } });
+    Object.assign(rest.navigator, { workspaces: [{ agent_scope: emptyScope(), id: "w", label: "blog", path: "/blog", device_id: "local", temporary: false, registered: true, checkouts: [{ id: "c", workspace_id: "w", label: "main", path: "/blog", exists: true, is_primary: true }] }] });
+    useShellStore.setState({ rest } as never);
+  });
+  expect(tab.q("[data-profile-sign-in]")).toBeNull();
+  expect(tab.q('[data-profile-row="p-work"] [data-profile-state]')).toBeNull();
+  await act(async () => tab.q('[data-profile-row="default"] [data-profile-action="open"]')!.click());
+  const starts = tab.events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);
+  expect(starts).toEqual([expect.objectContaining({ checkout_path: "/blog", provider: "codex", profile: "default" })]);
+  await tab.unmount();
 });
 
 it("shows no command line where Hide AI reads the agent as signed in", async () => {
