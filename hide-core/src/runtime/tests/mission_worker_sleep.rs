@@ -3085,6 +3085,26 @@ fn worker_handed_to_codex() -> (Runtime, tempfile::TempDir, SessionSnapshotPaylo
     (runtime, views, shown)
 }
 
+/// Codex shows in the worker's pane, before its first turn names a session.
+fn codex_starts(shown: &mut SessionSnapshotPayload) {
+    let worker = worker_in(shown);
+    worker.agent = Some("codex".into());
+    worker.state_change_seq = Some(9);
+    worker.agent_session = None;
+    worker.lineage_session = None;
+    worker.screen_asks = None;
+}
+
+/// The worker's pane as its shell alone, its agent having ended.
+fn exited(shown: &mut SessionSnapshotPayload) {
+    let other = |pane: Option<&str>| pane != Some(WORKER);
+    shown.agents.retain(|agent| other(agent.pane_id.as_deref()));
+    let panes = shown.panes.iter_mut();
+    for pane in panes.filter(|pane| pane.pane_id == WORKER) {
+        pane.no_agent = Some(crate::session_sync::NoAgent::Exited);
+    }
+}
+
 /// The line that waits first in the worker's pane, and whether it is the first
 /// of the agent that takes its work over.
 fn first_words(runtime: &Runtime) -> (String, bool) {
@@ -3148,10 +3168,8 @@ fn an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane() {
     // question of its start, costs it the line.
     runtime.send_queued_lines(unix_milliseconds());
     assert_eq!(first_words(&runtime), (first.clone(), true));
-    let worker = worker_in(&mut shown);
-    worker.agent = Some("codex".into());
-    worker.state_change_seq = Some(9);
-    worker.screen_asks = Some(Asks::FolderTrust);
+    codex_starts(&mut shown);
+    worker_in(&mut shown).screen_asks = Some(Asks::FolderTrust);
     show(&mut runtime, shown);
     assert_eq!(phase(&runtime, WORKER), None);
     assert_eq!(handed(&runtime), (None, None), "its row asks for itself");
@@ -3196,24 +3214,30 @@ fn an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again() {
         let (mut runtime, _views, mut shown) = worker_handed_to_codex();
         runtime.ingest_agent_sleep_end(WORKER, Ok(4));
         runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, WakeOutcome::Started);
-        let worker = worker_in(&mut shown);
-        worker.agent = Some("codex".into());
-        worker.state_change_seq = Some(9);
+        codex_starts(&mut shown);
         show(&mut runtime, shown.clone());
         assert_eq!(phase(&runtime, WORKER), None, "the pane shows it");
         assert!(!asked || runtime.taker_asks(WORKER));
-        let gone =
-            |agent: &crate::sidebar::SessionAgentPayload| agent.pane_id.as_deref() != Some(WORKER);
-        shown.agents.retain(gone);
-        show(&mut runtime, shown);
+        exited(&mut shown);
+        show(&mut runtime, shown.clone());
         runtime.send_queued_lines(unix_milliseconds());
+        let gone = runtime.delivery_registrations_gone();
+        assert!(!gone.contains_key("agent-2"), "it may come back: {asked}");
         assert!(runtime.agent_switch_opened(WORKER, Opened::Ended));
         assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{asked}");
         let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
         assert_eq!(record.session_id.as_deref(), Some(native(WORKER).as_str()));
+        show(&mut runtime, shown);
+        let gone = runtime.delivery_registrations_gone();
+        assert!(!gone.contains_key("agent-2"), "it comes back: {asked}");
         assert_eq!(handed(&runtime), not_opened("agent_switch_not_opened"));
         assert_eq!(first_words(&runtime), ("and mine".into(), false));
     }
+    let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+    exited(&mut shown);
+    show(&mut runtime, shown);
+    let gone = runtime.delivery_registrations_gone();
+    assert!(gone.contains_key("agent-2"), "any other agent's end is one");
 }
 
 /// An agent whose conversation Hide cannot carry has no other account to go

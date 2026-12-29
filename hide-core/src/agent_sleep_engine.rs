@@ -899,7 +899,11 @@ fn wait_until_open(
         if Instant::now() >= deadline {
             return Some(Opened::Late);
         }
-        thread::sleep(interval);
+        // One that may have ended is looked at again at once.
+        thread::sleep(match same.0 {
+            Some(Opened::Ended) => OPEN_POLL_INTERVAL,
+            _ => interval,
+        });
     }
     None
 }

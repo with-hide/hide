@@ -627,6 +627,18 @@ impl Runtime {
             .is_some_and(|switch| switch.ended.is_none() && switch.hand_over.is_some())
     }
 
+    /// Whether the agent whose work goes to another in `pane` is brought back
+    /// should that one end now, so its registration stands meanwhile.
+    pub(crate) fn work_may_come_back(&self, pane: &str) -> bool {
+        self.agent_switches
+            .get(pane)
+            .filter(|switch| switch.ended.is_none())
+            .and_then(|switch| switch.hand_over.as_ref())
+            .is_some_and(|other| {
+                other.former.is_some() && (!other.told || self.takes_over_unsaid(pane))
+            })
+    }
+
     /// What the agent in `pane` is ended for.
     pub(super) fn ends_for(&self, pane: &str) -> EndFor {
         if self.agent_switch_runs(pane) {
@@ -731,14 +743,11 @@ impl Runtime {
         let Some(hand_over) = running.and_then(|switch| switch.hand_over.as_ref()) else {
             return self.end_agent_switch(pane, opened.result());
         };
-        let took = hand_over.told && !self.takes_over_unsaid(pane);
-        let Some(former) = hand_over
-            .former
-            .clone()
-            .filter(|_| opened == Opened::Ended && !took)
-            // A pane that closed meanwhile has nobody to bring back.
-            .filter(|_| self.agent_sleep_pane_cwd(pane).is_some())
-        else {
+        // A pane that closed meanwhile has nobody to bring back.
+        let back = opened == Opened::Ended
+            && self.work_may_come_back(pane)
+            && self.agent_sleep_pane_cwd(pane).is_some();
+        let Some(former) = hand_over.former.clone().filter(|_| back) else {
             return self.end_agent_switch(pane, Ok(()));
         };
         self.drop_first_go_on(pane);
@@ -746,6 +755,8 @@ impl Runtime {
         sleeps.records.insert(pane.to_owned(), *former);
         self.end_agent_switch(pane, opened.result());
         self.begin_agent_wake(pane, WakeMode::Resume, "switch_back");
+        // The pane listed no agent since the other ended: its row comes back.
+        self.read_session_of(pane);
         true
     }
 
