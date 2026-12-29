@@ -2940,6 +2940,24 @@ fn an_agent_moves_while_its_children_work_and_waits_for_its_own_subagents() {
     }
 }
 
+/// Once an agent was told to go on in an account, only a stop of a turn begun
+/// since is that account's: an older one still on the row moves nothing, and
+/// reads as stopped with the button rather than as moving.
+#[test]
+fn a_stop_from_before_the_go_on_line_moves_nothing() {
+    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+    runtime.drive_auto_switches();
+    runtime.end_agent_switch(WORKER, Ok(()));
+    let mut row = runtime.agent_row(WORKER).unwrap().clone();
+    row.at_limit = true;
+    for (number, moves) in [(1, false), (u64::MAX, true)] {
+        row.turn.number = number;
+        let stop = runtime.limit_stop(&row).expect("a limit holds it");
+        assert_eq!((stop.moving.is_some(), stop.spent), (moves, false));
+        assert_eq!(stop.elsewhere, ["p-spare"]);
+    }
+}
+
 /// Two profiles in one account are one place to go: kept out by either, a
 /// conversation never reaches the account through the other.
 #[test]

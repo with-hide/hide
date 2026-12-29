@@ -115,10 +115,16 @@ impl Runtime {
         {
             return None;
         }
-        let refused = self
-            .auto_switch_tried
-            .get(&agent.pane_id)
-            .map(|tried| &tried.refused);
+        let tried = self.auto_switch_tried.get(&agent.pane_id);
+        // A stop from before the go-on line is the last account's, on a row not
+        // read again since; until a turn of this one is, the button is there.
+        if tried
+            .and_then(|tried| tried.went_on_unix_ms)
+            .is_some_and(|went_on| agent.turn.number <= went_on)
+        {
+            return None;
+        }
+        let refused = tried.map(|tried| &tried.refused);
         self.accounts_after(agent)
             .into_iter()
             .find(|to| !refused.is_some_and(|refused| refused.contains(&to.account)))
@@ -244,15 +250,7 @@ impl Runtime {
             if stop != row.limit_stop {
                 moved.push(row.pane_id.clone());
             }
-            // A stop from before the go-on line is the last account's, on a row
-            // not read again since.
-            let answered = self
-                .auto_switch_tried
-                .get(&row.pane_id)
-                .and_then(|tried| tried.went_on_unix_ms)
-                .is_some_and(|went_on| row.turn.number <= went_on);
             if row.at_limit
-                && !answered
                 && !self.agent_switch_runs(&row.pane_id)
                 && let Some((next, _)) = stop.and_then(|stop| self.next_account(row, &stop))
             {
