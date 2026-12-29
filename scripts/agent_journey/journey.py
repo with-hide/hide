@@ -182,6 +182,9 @@ def brief(value):
     return f"# Journey brief\n\n## Notes\n{BRIEF_NOTES}\n\n## Request\n{prompt(value)}\n"
 
 
+# How long a pane has to show the conversation its next prompt opened.
+NEXT_CONVERSATION_SECONDS = 60
+
 # A brief's cap in bytes (hide-core `delivery::BODY_LIMIT`, `invalid_brief`).
 BRIEF_CAP = 16 * 1024
 
@@ -720,10 +723,20 @@ class Journey:
         command = fake_lane.NEW_CONVERSATION.get(self.row["agent_cli"])
         if not (self.asked and command):
             return cells.PASS, "no other conversation is opened after it"
-        record["next"] = {}
-        if not self.type_prompt(record["next"], command):
+        following, before = {"token": token()}, self.reference
+        record["next"] = following
+        if not self.type_prompt(following, command):
             return cells.FAIL, "the pane's terminal never took this screen's keys"
-        turn, _, _ = self.turn_in(self.pane, record["next"])
+        self.wait_ready()
+        since = self.daemon.mark(self.pane)
+        self.type_prompt(following, prompt(following["token"]))
+
+        def moved():
+            self.reference = (self.engine_agent() or {}).get("agent_session")
+            return self.reference not in (None, before)
+        # The pane is the earlier conversation's until the next one's first prompt.
+        self.runtime.wait(moved, NEXT_CONVERSATION_SECONDS)
+        turn, _, following["activities"] = self.wait_turn(since, following["token"])
         return turn if turn[0] != cells.PASS else cells.once_verdict(self.model_log(), value)
 
     def launch_brief(self, repository):
