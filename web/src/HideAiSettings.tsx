@@ -1,4 +1,4 @@
-import { ChevronRightIcon, SettingsIcon, Trash2Icon } from "lucide-react";
+import { ChevronRightIcon, SettingsIcon } from "lucide-react";
 import { servesSuggestions, useProjectHost } from "./codeHost";
 import { useState, type ReactNode } from "react";
 import type { Actions, SuggestionSignalGroup } from "./actions";
@@ -214,8 +214,7 @@ function MemoryGroup({ project, actions }: { project: ProjectSuggestions; action
   return (
     <Section name={t("suggestions.settings.memory")} note={t(offForAll ? "hideAi.memoryOff" : "suggestions.settings.memoryNote")} checked={memory?.enabled ?? false} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
       {count > 0 ? (
-        <Button size="sm" variant="ghost" disabled={busy} className="self-start text-destructive" onClick={() => setDeleting(true)} data-memory-delete="settings">
-          <Trash2Icon aria-hidden="true" />
+        <Button size="inline" variant="text" disabled={busy} className="self-start text-caption text-destructive hover:text-destructive" onClick={() => setDeleting(true)} data-memory-delete="settings">
           {t("suggestions.settings.deleteMemory")}
         </Button>
       ) : null}
