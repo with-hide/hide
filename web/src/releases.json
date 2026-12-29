@@ -36,6 +36,33 @@
         {
           "kind": "change",
           "text": {
+            "en": "New conversations are told what agents keep getting wrong in that project, so the same mistake is not made again. The Memory tab shows each one and whether it came back.",
+            "ko": "새 대화가 그 프로젝트에서 에이전트들이 자주 하는 실수를 미리 알고 시작해요. 메모리 탭에서 무엇을 알려 주는지, 그 뒤로 또 했는지 볼 수 있어요.",
+            "zh-CN": "新对话一开始就知道智能体在该项目里常犯的错误，避免再犯。在记忆标签页可以看到每一条，以及之后有没有再出现。",
+            "ja": "新しい会話は、そのプロジェクトでエージェントがよくする間違いを知った状態で始まります。メモリのタブで、内容とその後また起きたかを確かめられます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hide AI asks one suggestion at a time, starting with what keeps going wrong and why.",
+            "ko": "Hide AI 제안이 한 번에 하나씩 나오고, 무엇이 왜 계속 잘못되는지부터 보여 줘요.",
+            "zh-CN": "Hide AI 的建议每次只出现一条，先说明什么问题反复出现以及原因。",
+            "ja": "Hide AI の提案は一度にひとつだけ表示され、何がなぜ繰り返しうまくいかないのかから伝えます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Move an agent to another profile with its conversation: hide agent switch, for when one account reaches its limit.",
+            "ko": "에이전트를 대화 그대로 다른 프로필로 옮길 수 있어요. 한 계정의 사용 한도가 찼을 때 hide agent switch 명령을 쓰면 돼요.",
+            "zh-CN": "可以把智能体连同对话一起换到另一个配置。某个账户达到用量上限时，使用 hide agent switch 命令即可。",
+            "ja": "エージェントを会話ごと別のプロファイルに移せます。アカウントの上限に達したときは hide agent switch を使います。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
             "en": "Pin a session, and it stays at the top of its project.",
             "ko": "자주 쓰는 세션을 고정하면 프로젝트 맨 위에 계속 있어요.",
             "zh-CN": "固定一个会话后，它会一直留在项目的最上面。",
