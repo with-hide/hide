@@ -20624,13 +20624,22 @@
       "description": "One card in full, as a row expanded in place shows it (B19, B21)."
     },
     "MemoryCardKind": {
-      "type": "string",
-      "enum": [
-        "rule",
-        "decision",
-        "lesson",
-        "fact",
-        "preference"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "rule",
+            "decision",
+            "lesson",
+            "fact",
+            "preference"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "habit",
+          "description": "What agents here keep getting wrong; its row carries `habit`."
+        }
       ],
       "description": "What a card is; the same words the extraction and `hide memory show`\nuse."
     },
@@ -20909,6 +20918,38 @@
         "document_sentence",
         "replacement"
       ]
+    },
+    "MemoryHabit": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The sessions it was seen in."
+        },
+        "given": {
+          "type": "boolean",
+          "description": "Every new session starts with it now; only so many do."
+        },
+        "repeated": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Sessions that began with it and made it all the same."
+        },
+        "quiet": {
+          "type": "boolean",
+          "description": "Told, and not seen again for longer than it used to take."
+        }
+      },
+      "required": [
+        "sessions",
+        "given",
+        "repeated",
+        "quiet"
+      ],
+      "description": "How a mistake agents kept making went since sessions are told of it."
     },
     "MemoryPreviousSnapshot": {
       "type": "object",
@@ -21240,6 +21281,12 @@
           "format": "uint64",
           "minimum": 0
         },
+        "learned_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When Memory made the card, which its text's corrections do not move."
+        },
         "verifying": {
           "type": "boolean",
           "description": "The card waits to be checked against the repository again and is not\ngiven to agents meanwhile (`확인 중`)."
@@ -21265,6 +21312,20 @@
               "$ref": "#/$defs/MemoryDocument"
             }
           ]
+        },
+        "asked_sessions": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "In how many sessions the operator asked for what the card says, once\nthose are enough that every session starts with it."
+        },
+        "habit": {
+          "description": "Present for a [`MemoryCardKind::Habit`] card alone.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/MemoryHabit"
+            }
+          ]
         }
       },
       "required": [
@@ -21275,6 +21336,7 @@
         "provided_session_count",
         "pull_count",
         "updated_at_unix_ms",
+        "learned_at_unix_ms",
         "verifying",
         "stale",
         "promotion"
@@ -21340,6 +21402,10 @@
         "human": {
           "type": "boolean",
           "description": "The operator's own words."
+        },
+        "note": {
+          "type": "string",
+          "description": "Where an agent lost time, as the end of its turn named it: a habit's\nsource alone has one."
         }
       },
       "required": [

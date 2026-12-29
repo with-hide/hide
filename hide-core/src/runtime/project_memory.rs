@@ -1696,6 +1696,12 @@ fn load_opened_memory(
         }))
         .collect::<std::collections::HashSet<_>>();
     let mut revisions = HashMap::new();
+    let asked = store
+        .asked_cards(&identity.id)
+        .map_err(|error| error.to_string())?;
+    let habits = store
+        .habit_states(&identity.id, super::memory::now_ms())
+        .map_err(|error| error.to_string())?;
     let rows = store
         .list_memories(&identity.id)
         .map_err(|error| error.to_string())?
@@ -1711,6 +1717,15 @@ fn load_opened_memory(
             row.document_comparison = comparison
                 .as_ref()
                 .map(crate::model::MemoryDocumentSnapshot::from);
+            row.asked_sessions = asked.get(&row.number).copied();
+            row.habit = habits
+                .get(&row.number)
+                .map(|habit| crate::model::MemoryHabitSnapshot {
+                    sessions: habit.sessions,
+                    given: habit.given,
+                    repeated: habit.repeated,
+                    quiet: habit.quiet,
+                });
             Ok(row)
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1738,6 +1753,9 @@ fn load_opened_memory(
                             provider_label: provider_label(&source.provider),
                             at_unix_ms: source.at_unix_ms,
                             human: source.human,
+                            note: source.quote.filter(|_| {
+                                !source.human && item.kind == hide_memory::CandidateKind::Habit
+                            }),
                         })
                         .collect(),
                     previous: detail.previous.map(|previous| MemoryPreviousSnapshot {
@@ -1849,10 +1867,13 @@ fn memory_row(item: hide_memory::MemoryItem, preview: bool) -> MemoryRowSnapshot
         provided_session_count: item.provided_session_count,
         pull_count: item.pull_count,
         updated_at_unix_ms: item.updated_at_unix_ms,
+        learned_at_unix_ms: item.learned_at_unix_ms,
         verifying: item.verifying,
         stale: item.aging == hide_memory::Aging::Stale,
         promotion: None,
         document_comparison: None,
+        asked_sessions: None,
+        habit: None,
     }
 }
 
@@ -1863,6 +1884,7 @@ pub(crate) fn card_kind(kind: hide_memory::CandidateKind) -> MemoryCardKind {
         hide_memory::CandidateKind::Lesson => MemoryCardKind::Lesson,
         hide_memory::CandidateKind::Fact => MemoryCardKind::Fact,
         hide_memory::CandidateKind::Preference => MemoryCardKind::Preference,
+        hide_memory::CandidateKind::Habit => MemoryCardKind::Habit,
     }
 }
 
@@ -1966,6 +1988,7 @@ mod tests {
                     provider_label: "cursor".to_owned(),
                     at_unix_ms: Some(77),
                     human: true,
+                    note: None,
                 }],
                 previous: None,
                 changes: Vec::new(),

@@ -6,11 +6,11 @@ use super::pulls::change_request_ref;
 use super::{Written, assert_described, text, value};
 use crate::model::{
     MemoryAction, MemoryAnalysisState, MemoryArchivedSnapshot, MemoryCardKind, MemoryCardSnapshot,
-    MemoryChange, MemoryChangeSnapshot, MemoryDocumentSnapshot, MemoryPreviousSnapshot,
-    MemoryPromotionAgentSnapshot, MemoryPromotionSnapshot, MemoryPromotionState,
-    MemoryQuestionSnapshot, MemoryRowSnapshot, MemorySearchSnapshot, MemorySnapshot,
-    MemorySourceSnapshot, MemoryStartFailure, MemoryStartFailureCode, MemoryUnavailableSnapshot,
-    MemoryUndoBlocked, ProjectMemorySnapshot,
+    MemoryChange, MemoryChangeSnapshot, MemoryDocumentSnapshot, MemoryHabitSnapshot,
+    MemoryPreviousSnapshot, MemoryPromotionAgentSnapshot, MemoryPromotionSnapshot,
+    MemoryPromotionState, MemoryQuestionSnapshot, MemoryRowSnapshot, MemorySearchSnapshot,
+    MemorySnapshot, MemorySourceSnapshot, MemoryStartFailure, MemoryStartFailureCode,
+    MemoryUnavailableSnapshot, MemoryUndoBlocked, ProjectMemorySnapshot,
 };
 use hide_memory::{DocumentAuthority, DocumentComparison};
 use hide_node_link::gh::GithubFailureCategory;
@@ -127,10 +127,18 @@ fn memory_row_snapshot() -> MemoryRowSnapshot {
         provided_session_count: 1,
         pull_count: 1,
         updated_at_unix_ms: 1,
+        learned_at_unix_ms: 1,
         verifying: true,
         stale: true,
         promotion: Some(memory_promotion_snapshot()),
         document_comparison: Some(memory_document_snapshot()),
+        asked_sessions: Some(1),
+        habit: Some(MemoryHabitSnapshot {
+            sessions: 1,
+            given: true,
+            repeated: 1,
+            quiet: true,
+        }),
     }
 }
 
@@ -160,6 +168,7 @@ fn memory_source_snapshot() -> MemorySourceSnapshot {
         provider_label: text("provider_label"),
         at_unix_ms: Some(1),
         human: true,
+        note: Some(text("note")),
     }
 }
 

@@ -62,6 +62,10 @@ describe("the answer sheet scene", () => {
     ]);
     expect(document.querySelector("[data-scene-message]")?.textContent).toBe("> [Replied to a question] Toss or KakaoPay first?\n\nToss first\n\n> [Replied to a question] Fill the missing photos with placeholders?\n\nPlease decide this yourself");
   });
+
+  it("says the question left for later has waited minutes", async () => {
+    expect((await draw("answer-sheet", 2_000)).textContent).toMatch(/3m/);
+  });
 });
 
 describe("the devices scene", () => {
