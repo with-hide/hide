@@ -324,6 +324,7 @@ it("signs a new account in in the browser, offers its email as the name, and add
   await tab.signedIn({ state: "signed_in", folder: "/accounts/new", who: "me@example.invalid" });
   expect(tab.q("[data-account-sign-in-who]")?.textContent).toContain("Signed in as me@example.invalid");
   expect((tab.q("#account-sign-in-name") as HTMLInputElement).value).toBe("me@example.invalid");
+  expect(document.activeElement?.id).toBe("account-sign-in-name");
   await tab.click(tab.q('[data-profile-switched-to="new"] [role="switch"]'));
   await tab.click(tab.q("[data-profile-submit]"));
   const add = { op: "add", kind: "claude-code", name: "me@example.invalid", account: "/accounts/new", program: null, env: [] };

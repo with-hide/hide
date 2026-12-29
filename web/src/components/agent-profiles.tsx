@@ -413,7 +413,8 @@ export function AccountSignInDialog({ view, step, name, refusal, error, busy = f
             <form className="flex flex-col gap-lg" id="account-sign-in" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) onSubmit?.(); }}>
               <Status tone="ok" data-account-sign-in-who="true">{step.who ? t("agentProfiles.signIn.done", { who: step.who }) : t("agentProfiles.signIn.doneUnnamed")}</Status>
               <Field label={t("agentProfiles.field.name")} htmlFor="account-sign-in-name" refusal={refusal}>
-                <Input id="account-sign-in-name" value={name} onChange={(event) => onName?.(event.target.value)} onFocus={(event) => event.target.select()} disabled={busy} aria-invalid={refusal ? true : undefined} data-profile-input="name" />
+                {/* The dialog is open since the browser: the cursor comes to the name with it. */}
+                <Input id="account-sign-in-name" autoFocus value={name} onChange={(event) => onName?.(event.target.value)} onFocus={(event) => event.target.select()} disabled={busy} aria-invalid={refusal ? true : undefined} data-profile-input="name" />
               </Field>
               {switchedTo === undefined ? null : <AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={switchedTo} onChange={onSwitchedTo} data-profile-switched-to="new" />}
               {error ? <Note tone="error" data-profile-error="true">{error}</Note> : null}
