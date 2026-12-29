@@ -1370,15 +1370,22 @@ impl Runtime {
             WakeMode::Fresh => Vec::new(),
         };
         args.extend(launch);
+        // A name Hide made up from the pane names its agent, which another
+        // agent there is not.
+        let engine_pane = &context.engine_pane_id;
+        let name = record.agent_name.clone().filter(|name| {
+            !takes_over || !crate::fork::hide_made_name(name, &record.kind, engine_pane)
+        });
+        let name = name.unwrap_or_else(|| match takes_over {
+            true => crate::fork::task_agent_name(&kind, engine_pane),
+            false => crate::fork::wake_name(engine_pane),
+        });
         let request = WakeRequest {
             carry_from,
             takes_over,
             pane_id: pane_id.to_owned(),
             kind,
-            name: record
-                .agent_name
-                .clone()
-                .unwrap_or_else(|| crate::fork::wake_name(&context.engine_pane_id)),
+            name,
             mode,
             args,
             cwd: record.cwd.clone(),

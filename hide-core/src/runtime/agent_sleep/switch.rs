@@ -735,8 +735,9 @@ impl AgentSwitch {
 
 /// The first line of an agent that takes over the work of `former`, in the
 /// operator's language, since it stands in the conversation as theirs: whose
-/// work it is, where its conversation is read and what else there is to look
-/// at. None for one with no conversation to read.
+/// work it is, with its title where it has one of its own, where its
+/// conversation is read and what else there is to look at. None for one with
+/// no conversation to read.
 fn hand_over_line(
     language: crate::model::InterfaceLanguage,
     former: &SleepRecord,
@@ -746,20 +747,25 @@ fn hand_over_line(
     let agent = hide_agent_adapter::adapter(&former.kind)
         .map_or(former.kind.as_str(), |adapter| adapter.label);
     let title = &former.identity_label;
+    let titled = if *title == crate::sidebar::provider_name(Some(&former.kind)) {
+        String::new()
+    } else {
+        format!(": {title}")
+    };
     let show = format!("`hide session show {session}`");
     let read = format!("`hide session read {session} --request <n>`");
     Some(match language {
         Korean => format!(
-            "{agent}에서 하던 일을 이어서 하세요: {title}\n\n사용 한도에 닿아 멈춘 일이에요. 먼저 {show}로 지난 대화를 읽고, 정확한 말이나 결과가 필요하면 {read}로 그 부분을 읽으세요. 작업 폴더에 남은 변경도 확인한 다음, 멈춘 곳부터 이어서 하세요."
+            "{agent}에서 하던 일을 이어서 하세요{titled}\n\n사용 한도에 닿아 멈춘 일이에요. 먼저 {show}로 지난 대화를 읽고, 정확한 말이나 결과가 필요하면 {read}로 그 부분을 읽으세요. 작업 폴더에 남은 변경도 확인한 다음, 멈춘 곳부터 이어서 하세요."
         ),
         Japanese => format!(
-            "{agent} で進めていた作業を続けてください: {title}\n\n使用上限に達して止まった作業です。まず {show} でこれまでの会話を読み、正確な発言や結果が必要なら {read} でその部分を読んでください。作業フォルダに残っている変更も確認してから、止まったところから続けてください。"
+            "{agent} で進めていた作業を続けてください{titled}\n\n使用上限に達して止まった作業です。まず {show} でこれまでの会話を読み、正確な発言や結果が必要なら {read} でその部分を読んでください。作業フォルダに残っている変更も確認してから、止まったところから続けてください。"
         ),
         SimplifiedChinese => format!(
-            "请继续在 {agent} 中进行的工作：{title}\n\n这项工作因达到用量上限而停止。请先用 {show} 阅读之前的对话，需要确切的原话或结果时用 {read} 阅读那一部分。再查看工作文件夹里留下的改动，然后从停下的地方继续。"
+            "请继续在 {agent} 中进行的工作{titled}\n\n这项工作因达到用量上限而停止。请先用 {show} 阅读之前的对话，需要确切的原话或结果时用 {read} 阅读那一部分。再查看工作文件夹里留下的改动，然后从停下的地方继续。"
         ),
         English => format!(
-            "Carry on with the work started in {agent}: {title}\n\nIt stopped at its usage limit. Read the conversation so far first with {show}, and the exact words or results you need with {read}. Look at the changes left in the working folder too, then go on from where it stopped."
+            "Carry on with the work started in {agent}{titled}\n\nIt stopped at its usage limit. Read the conversation so far first with {show}, and the exact words or results you need with {read}. Look at the changes left in the working folder too, then go on from where it stopped."
         ),
     })
 }

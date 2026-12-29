@@ -3098,6 +3098,8 @@ fn an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane() {
     let (mut runtime, _views) = worker_handed_to_codex();
     assert_eq!(handed(&runtime), (Some("codex".into()), None));
     assert_eq!(runtime.agent_row(WORKER).unwrap().activity, "working");
+    let records = &mut runtime.snapshot.ui_state.agent_sleep.records;
+    records.get_mut(WORKER).unwrap().identity_label = "Fix the retry".to_owned();
     runtime.ingest_agent_sleep_end(WORKER, Ok(4));
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
     assert_eq!(handed(&runtime), (Some("codex".into()), None));
@@ -3123,7 +3125,8 @@ fn an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane() {
     assert_eq!(queues.panes[WORKER].kind, "codex");
     let read = format!("hide session show {}", native(WORKER));
     assert!(line.text.contains(&read), "{}", line.text);
-    assert!(line.text.contains("Claude Code"), "{}", line.text);
+    let whose = "Claude Code: Fix the retry\n";
+    assert!(line.text.contains(whose), "{}", line.text);
     assert!(!runtime.agent_switch_runs(WORKER));
 }
 
