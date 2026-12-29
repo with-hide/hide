@@ -52,6 +52,12 @@ REFRESH_LEAD_SECONDS = 10 * 60
 # each: its default ones under a home.
 OPENCODE_FOLDERS = {"XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"}
 
+# gjc starts a broker for its account, which no command of its own ends and which
+# outlives the run by its grace of two minutes. Told to attach alone, gjc 0.24.1
+# starts none, so a run leaves no process of gjc's behind however it ends, and
+# has none to tell from the operator's. Nothing Hide does goes through it.
+GJC_NO_BROKER = {"GJC_SDK_BROKER_AUTOSTART": "0"}
+
 ROUTES = {
     "claude": {
         "args": lambda home: [],
@@ -198,7 +204,7 @@ ROUTES = {
         "args": lambda home: [],
         # gjc names a checkout's session folder the same in every home, and its
         # agent folder by one variable, so both name the daemon's private HOME.
-        "env": lambda home: {"HOME": str(home), "GJC_CODING_AGENT_DIR": str(home / ".gjc/agent")},
+        "env": lambda home: {"HOME": str(home), "GJC_CODING_AGENT_DIR": str(home / ".gjc/agent"), **GJC_NO_BROKER},
         "unset": ["PI_CODING_AGENT_DIR", "GJC_CONFIG_DIR", "PI_CONFIG_DIR"],
         "sessions": lambda operator, home: home,
         # Nothing of the operator's own gjc is read, copied or linked.

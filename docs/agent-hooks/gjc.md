@@ -26,6 +26,10 @@ The file has a version of its own, starting at 1.
   Its `ask` tool's question is read from the session file, where the call stands open until it is answered, and from the screen; an extension's dialog is seen on the screen alone, in the prompt's place.
 - **Approvals.** gjc asks before no tool call, so there is none to report and no full-access option.
 - **Its shells** carry `GJCCODE=1`, by which an agent started there is known not to be the pane's own; they carry `CLAUDECODE=1` too.
+  The helper itself reads it (`pane::stands_outside_in_a_gjc_shell`), so a Pi, an omp, a Claude Code or a Codex started there with an older script of Hide's reports nothing, takes no letter and gets no context, and is still guarded.
+  gjc's own extension stands back the same way in Claude Code's and Codex's shells; Pi and omp do not yet.
+- **A helper that fails.** One that cannot be run, crashes, hangs, exits with a failure or answers no JSON leaves gjc as it was: the prompt goes as typed and each tool runs, after a hang once its budget is over (0.24.1 with six such helpers, macOS, 2026-12-29).
+- **Whose folder.** Pi, omp and gjc each load the `hide.ts` of their account's folder, so a folder is one agent's: a profile on another's is refused with its owner's name (`hide_kit::targets`, `script_owners`), and a script that finds itself in another agent only guards.
 - **Its background process.** A `gjc sdk broker-internal` process starts with the first `gjc` of an account and ends by itself some time after the last (`sdk.brokerAbandonedGraceMs`); it runs no extension, and each pane's conversation runs in that pane's own process.
 - **ACP.** `gjc --mode acp` hands each session to a process of its own that descends from neither the pane nor the seat and has none of its variables, so the extension there takes the session for no pane's and no bot's: it keeps the project's protections and gives neither guidance nor Memory.
   A Hide Bot on gjc answers so ([systems.md](../install/systems.md)).
@@ -40,10 +44,11 @@ The built-in tools of gjc 0.24.1; what being judged means and what no guard sees
 | Tool | Judged as |
 | --- | --- |
 | `bash`, `monitor` (its command), `bisect` (the command it runs at each commit) | a shell command |
-| `python`, each cell of `eval` | code run inline, by its language's `python3 -c` or `node -e` |
+| `python`, the cells of `eval` | code run inline, by its language's `python3 -c` or `node -e`: one question for each language, however many cells |
 | `edit`, `write`, `vim` | a write of the files it names, a patch's new name among them |
 | `ast_edit`; `lsp` where it renames, applies a code action or sends a request of its own | as omp's |
-| `read` | a read of that file |
+| `read` | a read of the file gjc opens: without the lines asked for (`.env:1-50`, `:raw`), and behind an `@` or a `file:` address (`guardrails/gjc_path.rs`) |
+| `generate_image` | a read of the pictures it starts from; what it makes goes to a temporary folder |
 | the others (`GJC_UNJUDGED`) | not judged; `github` can push, `ssh` runs a command on another machine, and `recipe` and `debug` run a project's own program |
 
 ## Its sessions
@@ -54,7 +59,7 @@ The built-in tools of gjc 0.24.1; what being judged means and what no guard sees
   On Windows gjc takes the path by its volume's name (`hide_platform::fs::identity::volume_path`), read from its source and not yet measured there.
 - A title given later stands in a `header_patch` record; the header is not written over.
 - gjc puts a new file in the old one's place with each record it adds, so every reader knows the file by its header rather than by the filesystem's name for it (`Store::replaces_file`).
-  A file written anew whole under the same header is told by a reader's place no longer starting a record.
+  A reader's place carries a digest of the 4 KiB before it and the file's length (`source::window::Witness`), so a file written anew under the same header is read from its start; a change of older bytes alone is not seen.
 
 A session is written by one process at a time.
 `--resume` of a session open elsewhere asks whether to fork it, or ends in a pane too narrow for the question; `--fork` works beside the open source, and a `--resume` right after its process ended opens it.

@@ -117,6 +117,7 @@ A server is local (a command, its arguments and its variables) or remote (an add
 | Codex | `~/.codex/config.toml`, `[mcp_servers.<name>]` | `$CODEX_HOME/config.toml` | `codex`: `command`, `args`, `env`, or `url` and `http_headers` | stdio, HTTP; Codex reads a `transport = "sse"` entry as Streamable HTTP, so an SSE server is not written |
 | Pi | `~/.pi/agent/mcp.json`, `mcpServers` | `$PI_CODING_AGENT_DIR/mcp.json` | `pi`: no `type`; `command`, `args`, `env`, or `url` and `headers` | stdio, HTTP; Pi refuses SSE ("legacy SSE transport is not supported") |
 | omp | `~/.omp/agent/mcp.json`, `mcpServers` | `~/.omp/profiles/<name>/agent/mcp.json` | `claude` | stdio, HTTP, SSE |
+| Gajae-Code | `~/.gjc/agent/mcp.json`, `mcpServers` | `$GJC_CODING_AGENT_DIR/mcp.json` | `claude` | stdio, HTTP, SSE, by gjc 0.24.1's own schema (`config/mcp-schema.json`); no server was started from it yet |
 | Grok | `~/.grok/config.toml`, `[mcp_servers.<name>]` | `$GROK_HOME/config.toml` | `grok`: no `type` for a local server or Streamable HTTP, `type = "sse"` for SSE, `headers` | stdio, HTTP, SSE |
 | Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` | none: agy has no profile of its own account | `agy`: `command`, `args`, `env`, or `serverUrl` and `headers` | stdio, HTTP; `agy mcp add -t sse` fails |
 

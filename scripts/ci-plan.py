@@ -1270,6 +1270,7 @@ NAMED_LANES = (
     # Asked of the installed Hermes by the installer alone.
     ("scripts/agent_journey/hermes_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
     ("scripts/agent_journey/opencode_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
+    ("scripts/agent_journey/gjc_words.py", JOURNEY_LANES | AGENT_CLI_LANES),
     ("scripts/agent_journey/*", JOURNEY_LANES),
     ("scripts/agent-journey-check.py", JOURNEY_LANES),
     ("scripts/agent-journey-lane.py", JOURNEY_LANES),

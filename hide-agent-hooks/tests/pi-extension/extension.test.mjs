@@ -1104,6 +1104,53 @@ if (AGENT === "omp") {
     }
   });
 
+  // Each is another conversation, or one the model forgot: it is given the start again under its own name, and a letter
+  // the old one was handed and never wrote comes again there and is confirmed there alone.
+  test("letters and the start of Memory follow a cleared, a forked and a resumed session", async () => {
+    const at = (name, place, id) => ({
+      ...context(name),
+      sessionManager: { getSessionFile: () => file(place), getSessionId: () => id },
+    });
+    const ways = [
+      { event: "session_context_clear", place: "first", id: "one", reports: 0 },
+      { event: "session_branch", place: "forked", id: "two", reports: 1 },
+      { event: "session_switch", place: "resumed", id: "three", reports: 1 },
+    ];
+    for (const { event, place, id, reports } of ways) {
+      const host = await extension();
+      answer({ start: { context: "HIDE-GUIDANCE" }, session: { reported: true } });
+      await host.emit("session_start", sample("session_start").event, at("session_start", "first", "one"));
+      await until("start");
+      answer({ prompt: { context: "MEMORY", letters: [], memory_start: true } });
+      const first = await prompt(host, "one", at("before_agent_start", "first", "one"));
+      await host.emit("message_end", { type: "message_end", message: { role: "custom", ...first.message } }, at("message_end.custom", "first", "one"));
+      await host.emit("message_end", sample("message_end.assistant").event, at("message_end.assistant", "first", "one"));
+      // This one is handed a letter, and the run ends before gjc wrote it.
+      answer({ prompt: { context: "LETTER", letters: ["l1"], memory_start: false } });
+      assert.match((await prompt(host, "two", at("before_agent_start", "first", "one"))).message.content, /LETTER/);
+      await settled(host);
+      rmSync(LOG, { force: true });
+
+      await host.emit(event, { type: event }, at("session_start", place, id));
+      if (reports) await until("session", 1, (input) => input.session_id === file(place));
+      answer({ prompt: { context: "LETTER", letters: ["l1"], memory_start: true } });
+      const again = await prompt(host, "three", at("before_agent_start", place, id));
+      assert.match(again.message.content, /HIDE-GUIDANCE/, event);
+      assert.match(again.message.content, /LETTER/, event);
+      const [asked] = await until("prompt");
+      const { session_id, native_session, first: start, memory_first } = asked.input;
+      assert.deepEqual([session_id, native_session, start, memory_first], [file(place), id, true, true], event);
+      assert.equal(made("confirm").length, 0, `${event}: nothing is confirmed before it is written`);
+      await host.emit("message_end", { type: "message_end", message: { role: "custom", ...again.message } }, at("message_end.custom", place, id));
+      await host.emit("message_end", sample("message_end.assistant").event, at("message_end.assistant", place, id));
+      const [confirmed] = await until("confirm");
+      assert.deepEqual([confirmed.input.session_id, confirmed.input.letters], [file(place), ["l1"]], event);
+      await settled(host);
+      assert.equal(made("confirm").length, 1, event);
+      assert.equal(made("session").length, reports, event);
+    }
+  });
+
   test("a run that only makes room goes on, and one that failed is over", async () => {
     const host = await extension();
     answer({ turn: { reported: true } });

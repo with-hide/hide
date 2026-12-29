@@ -21,7 +21,7 @@ from agent_live_check.runtime import XDG_FOLDERS
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
 from . import cells
-from .local import OPENCODE_FOLDERS, QUIET, agy_used, profile_root
+from .local import GJC_NO_BROKER, OPENCODE_FOLDERS, QUIET, agy_used, profile_root
 
 # The folders each agent is named in the disposable HOME, relative to it.
 AGENT_ENV = {
@@ -35,7 +35,7 @@ AGENT_ENV = {
     # The daemon's own XDG folders are the probe's, and a pane has them: these
     # are where the kit and Hide's reader have OpenCode's account.
     "opencode": OPENCODE_FOLDERS,
-    "gjc": {},
+    "gjc": GJC_NO_BROKER,
 }
 
 # A stand-in asks no folder question, so its start anywhere says nothing of one.

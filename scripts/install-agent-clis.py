@@ -47,7 +47,7 @@ import time
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
-from agent_journey import account, fake_lane, hermes_words, opencode_words  # noqa: E402
+from agent_journey import account, fake_lane, gjc_words, hermes_words, opencode_words  # noqa: E402
 from agent_journey.clis import AGY_SYSTEMS, HERMES_SCRIPTS, TABLE, matches, table as pins  # noqa: E402
 from agent_live_check.system import home_env  # noqa: E402
 
@@ -57,6 +57,7 @@ WORDS = {
     "hermes": lambda prefix, _program, env: hermes_words.check(
         prefix / "hermes" / ("AppData/Local/hermes" if WINDOWS else ".hermes"), env),
     "opencode": lambda _prefix, program, env: opencode_words.check(program, env),
+    "gjc": lambda _prefix, program, env: gjc_words.check(program, env),
 }
 # Where each pinned release comes from: the vendor's installer, or its release files.
 GROK_INSTALLER = "https://x.ai/cli/install.sh"

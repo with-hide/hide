@@ -309,6 +309,47 @@ fn a_folder_two_agents_would_load_one_script_from_stays_the_first_ones() {
     }
 }
 
+/// The same folder by another spelling, or through a link, is the same folder.
+#[test]
+#[cfg(unix)]
+fn another_agents_folder_is_known_by_every_way_to_it() {
+    use hide_agent_adapter::{AccountPath, AgentId};
+    let mut fixture = Fixture::new();
+    let mut record = record::load(fixture.home(), &fixture.target.install).unwrap();
+    installed(&fixture.home().join(".local/bin"), "gjc");
+    record.set_agent_choice("gjc", true);
+    record::save(fixture.home(), &record).unwrap();
+    let pis = AgentId::Pi
+        .adapter()
+        .place_in(fixture.home(), AccountPath::State);
+    std::fs::create_dir_all(&pis).unwrap();
+    let link = fixture.root.join("linked");
+    std::os::unix::fs::symlink(&pis, &link).unwrap();
+    let spelled = [
+        format!("{}/", pis.display()),
+        format!("{}/./", pis.display()),
+        link.display().to_string(),
+    ];
+    for folder in spelled {
+        let profile = Profile {
+            id: ProfileId("p".to_owned()),
+            name: "p".to_owned(),
+            account: Some(AccountRef::Folder(folder.clone())),
+            version: 1,
+            ..Profile::builtin_default("gjc")
+        };
+        with_profiles(&mut fixture, &[&profile], &[]);
+        let applied = crate::apply_profiles(&fixture.target, &BTreeSet::new()).unwrap();
+        assert!(
+            !matches!(place(&applied.profiles, "p"), ProfilePlace::Own { hook: Some(hook), .. }
+                if hook.state == ComponentState::Installed),
+            "{folder}: {:?}",
+            applied.profiles
+        );
+        assert!(!pis.join("extensions/hide.ts").exists(), "{folder}");
+    }
+}
+
 #[test]
 fn a_folder_another_account_can_change_is_refused_and_left_alone() {
     let mut fixture = Fixture::new();

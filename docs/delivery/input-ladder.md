@@ -68,6 +68,7 @@ Each send logs `input.rung` with its route and pane identity, never the text.
 | Cursor | typed | none declared | yes | yes | yes |
 
 The launch prompt carries only a start's first input, as the agent's start argument, and only in the cells of the standard above, each an agent measured to hold it through its own start screens; every later input goes through the next rung.
+The declaration is one for every system, since the agent journey reads it to know what to measure there: a cell that says `unverified` closes with that run.
 Measured 2026-11-01 on macOS with an isolated HOME, a private terminal server and the fake model:
 
 - Codex 0.166.0 holds a start prompt through its "Hooks need review" screen and submits it once that is answered; its prompt hook records the argument's U+2028 line breaks.

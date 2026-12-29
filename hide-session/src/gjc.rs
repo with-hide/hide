@@ -180,4 +180,18 @@ mod tests {
             assert_eq!(digest("posix", &format!("{RUN}/{path}")), name);
         }
     }
+
+    /// A Windows checkout is named by its volume. No gjc was run there: the
+    /// name was computed apart from this code (Python's hashlib and base64) by
+    /// the rule of gjc 0.24.1's source.
+    #[test]
+    fn a_windows_checkouts_folder_is_named_by_its_volume() {
+        assert_eq!(
+            digest(
+                "win32",
+                r"\\?\Volume{0b1c2d3e-0000-4000-8000-00000000000a}\work\app"
+            ),
+            "jylembdvrhmnnnnrj4zeu5cipgm33ihbfam6pxucgyv32s74s4kq"
+        );
+    }
 }

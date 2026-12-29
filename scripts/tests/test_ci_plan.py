@@ -915,7 +915,7 @@ class NamedPaths(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.lanes(path), {"policy", "agy-contract", "agent-clis", "holder-restart"})
         self.assertEqual(plan(".github/workflows/agent-clis.yml")["lanes"], ALL)
-        for words in ("hermes_words", "opencode_words"):
+        for words in ("hermes_words", "opencode_words", "gjc_words"):
             self.assertEqual(self.lanes(f"scripts/agent_journey/{words}.py"), {"policy", "agent-journey", "agent-clis"})
         self.assertEqual(self.lanes("scripts/agent_journey/clis.py"),
                          {"policy", "agent-journey", "agent-clis", "agy-contract", "holder-restart"})
