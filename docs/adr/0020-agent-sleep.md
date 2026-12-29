@@ -158,6 +158,12 @@ The store keeps the conversations Hide carried by session id (`AgentSleepStore::
 A resumed conversation that ended on the limit's notice draws it again, which the engine reads as rest until the agent has taken a turn, as its screen or its hook says (`own::agents::Live::unturned`), or the row would ask for the operator and take no letter in an account with room left.
 The command answers `switching` at once and asks again until the switch ended (`AgentSwitch`): `switched` only once the agent takes input on the profile, or the code of what stopped it, a question on its screen among them.
 
+`이어하기` can hand the work of an agent at its limit to another agent, whose program cannot open the conversation (`HandOver`).
+It is the same end, then a fresh start of the other agent in the pane rather than a wake of the one that slept; the sleep record stays the stopped agent's, untouched, until the pane shows the other, so whatever fails before that, a daemon that goes down included, leaves its conversation asleep there to open again.
+A start that is refused, or an agent that ends before it takes input, wakes the stopped one again; one whose answer was lost may still come, so nothing is started after it.
+The other agent gets where to read the conversation (`hide session show`), not a copy or a summary of it: every agent on every system and device can run the command, and a summary would need an AI account at the moment one ran out.
+Its registration follows by the pane (`coordination::succeed`), as for any agent that starts after another in it.
+
 The panes of every other machine sleep as the core's own do (PRD core-host-node-remote-core B13), whichever way its link was made: a node that dials the core (A core on another machine) and a device the core dials, over SSH or as a WSL distribution, alike, on macOS, Linux and Windows (`SleepMachine::Node`).
 The device was left out at first because a wake could start an agent only through the core's own Herdr connection; the core's own engine now runs every machine's panes, and a device's engine starts an agent in its pane (`Engine::start_agent`, as `hide agent spawn --device` does), and its node ends a process group (`Call::TerminateGroup`), so nothing an in-pane sleep does is the core's machine's alone.
 That machine's coordinator's tick runs the same minute decision for its panes, with its own minute; the four ends in flight are counted over every machine.
