@@ -202,6 +202,7 @@ fn suggestion_row_snapshot() -> SuggestionRowSnapshot {
         returned_after_skip: true,
         escalated: Some(suggestion_escalation_snapshot()),
         evidence: vec![suggestion_evidence_snapshot()],
+        sessions: 1,
         attempt: Some(suggestion_attempt_snapshot()),
         watch: Some(suggestion_watch_snapshot()),
         local: Some(suggestion_local_snapshot()),

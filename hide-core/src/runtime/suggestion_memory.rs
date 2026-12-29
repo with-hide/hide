@@ -591,6 +591,7 @@ fn row(
         returned_after_skip: false,
         escalated: None,
         evidence: Vec::new(),
+        sessions: 0,
         attempt: None,
         watch: None,
         local: None,

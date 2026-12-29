@@ -37,7 +37,7 @@ export function suggestionRow(id: string, overrides: Partial<SuggestionRow> = {}
     hold: null,
     escalated: null,
     returned_after_skip: false,
-    evidence: [],
+    evidence: [], sessions: 0,
     attempt: null,
     watch: null,
     plan: null, local: null, evidence_unconfirmed: false, memory_cards: [], memory: null, ...overrides,

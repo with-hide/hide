@@ -20,7 +20,7 @@ import { pullName, servesSuggestions, useProjectHost } from "./codeHost";
 import { catalogWorkspaces, type AgentRow, type ChangeRequestRef, type RowMark, type ProjectSuggestions, type SuggestionBranch, type SuggestionEvidence, type SuggestionPlan, type SuggestionRow } from "./snapshot";
 import { suggestionSteps } from "./hideAiSteps";
 import { useShellStore } from "./store";
-import { applyOffer, appliedSummary, attemptLine, fileName, localLine, offered, suggestionGroups, suggestionMark, suggestionProblem, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
+import { applyOffer, appliedSummary, attemptLine, fileName, leadSuggestion, localLine, offered, suggestionGroups, suggestionMark, suggestionProblem, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
 import { useUiStore } from "./ui";
 import { RowOverlayButton, RowButton } from "./components/ui/row-button";
 
@@ -37,8 +37,7 @@ import { RowOverlayButton, RowButton } from "./components/ui/row-button";
 export function SuggestionsTab({ project, actions }: { project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const waiting = suggestionGroups(project.rows);
-  // One at a time: the first that waits, in the core's order, is the card; what is open beside it stays a row.
-  const lead = waiting.choose[0] ?? waiting.applying[0] ?? null;
+  const lead = leadSuggestion(waiting);
   const groups = { ...waiting, choose: waiting.choose.filter((row) => row !== lead), applying: waiting.applying.filter((row) => row !== lead) };
   const [folded, setFolded] = useState(true);
   const applied = appliedSummary(groups.applied);
@@ -53,7 +52,7 @@ export function SuggestionsTab({ project, actions }: { project: ProjectSuggestio
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-md pb-lg" data-suggestions={project.status}>
       <GlobalInstruction project={project} actions={actions} />
-      {project.status === "none_today" && !lead ? (
+      {!line && !lead ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-xs py-lg text-center" data-suggestions-status={project.status}>
           <BrandOwl pose="ai" className="size-(--size-owl-intro)" />
           <span className="break-keep text-body font-medium text-foreground">{t("suggestions.status.noneToday")}</span>
@@ -167,7 +166,7 @@ function Card({ row, project, actions }: { row: SuggestionRow; project: ProjectS
   const working = row.state === "hide_ai_working";
   const title = suggestionProblem(t, row);
   const better = row.plan?.title ?? (row.local || row.memory ? null : row.fix ?? (row.outcome === "issue" ? t("suggestions.issueFix") : null));
-  const sessions = new Set(row.evidence.flatMap((evidence) => (evidence.kind === "session" && evidence.session_id ? [`${evidence.agent}:${evidence.session_id}`] : []))).size;
+  const sessions = row.sessions;
   useEffect(() => {
     if (open) self.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
@@ -214,7 +213,7 @@ function Card({ row, project, actions }: { row: SuggestionRow; project: ProjectS
       {open && branch ? <BranchFiles row={row} branch={branch} project={project} actions={actions} /> : null}
       <Buttons row={row} project={project} actions={actions} card />
       {offer && applyOffer(row) === "pr" ? <p className="break-keep text-caption text-muted-foreground" data-suggestion-hint="fix">{t("suggestions.fixHint")}</p> : null}
-      {ready ? <p className="break-keep text-caption text-muted-foreground" data-suggestion-hint="ready">{t("suggestions.readyHint")}</p> : null}
+      {ready && row.source === "notebook" ? <p className="break-keep text-caption text-muted-foreground" data-suggestion-hint="ready">{t("suggestions.readyHint")}</p> : null}
     </article>
   );
 }
