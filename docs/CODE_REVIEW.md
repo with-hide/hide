@@ -4,6 +4,9 @@ This document says what every review of a change in this repository looks at, ho
 It applies to anyone who reviews: a person, a mission's reviewer agent, a reviewer started by hand, and the author reading their own diff before opening a pull request.
 `CONTRIBUTING.md` owns the gates a pull request must pass; this document owns the judgment a gate cannot make.
 
+A new review or verification agent in this repository is a Claude one, never a Codex one, whichever agent wrote the change.
+That replaces, for this repository only, the advice in `hide mission help review` and `hide task help` to prefer a different kind of agent than the author's; how a worker is chosen does not change.
+
 ## Why this exists
 
 Most of the bugs this repository has shipped did not come from a wrong line.
