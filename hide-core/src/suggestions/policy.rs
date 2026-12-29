@@ -56,7 +56,7 @@ pub(crate) const DECAY_HALF_LIFE_MS: u64 = 30 * DAY_MS;
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "SuggestionQuantity"))]
 pub enum Quantity {
-    /// One at a time (operator decision 2026-12-29).
+    // One at a time (operator decision 2026-12-29).
     #[default]
     Few,
     Normal,
