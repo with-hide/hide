@@ -416,6 +416,7 @@ const SWITCH_POLL: Duration = Duration::from_millis(500);
 /// Runs `hide agent switch`, printed in the same envelope as every `hide
 /// agent` answer once the conversation is open on the profile or the move
 /// failed.
+#[allow(clippy::disallowed_methods)] // a bounded production wait: the daemon answers each question at once
 pub fn run_switch(env: &Env, cli: SwitchCli) -> Result<(), String> {
     let result = (|| {
         let deadline = Instant::now() + SWITCH_WAIT;
