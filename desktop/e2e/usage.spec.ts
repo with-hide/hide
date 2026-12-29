@@ -60,12 +60,12 @@ test("three usage chips, View, Help and Settings fit the minimum native window i
       const settings = page.locator('[data-usage-settings]');
       await settings.getByText("Grok", { exact: true }).scrollIntoViewIfNeeded();
       await capture(`usage-settings-unsupported-${language}-electron`);
-      // Retired agents have no settings row; omp is the last current row.
-      for (const retired of ["Cursor", "OpenCode"]) await expect(settings.getByText(retired, { exact: true })).toHaveCount(0);
-      for (const label of ["Grok", "Pi", "omp"]) {
+      // A retired agent has no settings row; OpenCode is the last current row.
+      await expect(settings.getByText("Cursor", { exact: true })).toHaveCount(0);
+      for (const label of ["Grok", "Pi", "omp", "OpenCode"]) {
         await expect(settings.locator("[data-usage-unsupported]").getByText(label, { exact: true })).toHaveCount(1);
       }
-      await settings.getByText("omp", { exact: true }).scrollIntoViewIfNeeded();
+      await settings.getByText("OpenCode", { exact: true }).scrollIntoViewIfNeeded();
       expect(await settings.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await capture(`usage-settings-bottom-${language}-electron`);
       await page.keyboard.press("Escape");
