@@ -57,8 +57,10 @@ The job counts as watched once the watch's answer came back; a refused ask is lo
 
 ### Delegating from the conversation
 
-The bot answers short questions in the lasting conversation.
-For edits or longer work it runs `hide thread open --brief <text> --intent <key>` while answering the operator.
+The bot works in the lasting conversation by default: answers, research, a table, a note on how work goes, a small edit.
+A thread is for complex or long work only, since each needless one makes the bot harder to follow: the bot opens one when the operator asks for it, or when the work is a code change carried to its merge, goes on for days, or takes several agents or a mission (`hide-desk/src/instructions.md`).
+Unsure, it begins in the conversation and moves the work with its findings once it grows that big.
+It opens a thread with `hide thread open --brief <text> --intent <key>` while answering the operator.
 The thread belongs to that bot and points to the bot reply of that turn, even before the first word.
 The handover ends at the operator message and the brief carries the bot's authorship.
 A retry with the same brief and intent during that turn recovers the original number.
