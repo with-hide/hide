@@ -1,6 +1,6 @@
 # The page, its keyboard, popups, size, overlays and states
 
-- Code: `desktop/src/main/browserSync.ts`, `desktop/src/main/pageKeys.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
+- Code: `desktop/src/main/browserSync.ts`, `desktop/src/main/pageIdentity.ts`, `desktop/src/main/pageKeys.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## The page and its limits
@@ -9,6 +9,9 @@ This computer's web pages share one persistent session across Workspaces for log
 A connected device's web pages, including loopback and LAN pages, use its existing persistent session per device, and HTML file previews keep a separate session per Workspace; a paired machine's screen keeps one per machine and key for its own web pages and separate in-memory sessions for its files and each device's web pages ([A page in another computer's screen](other-computer.md#a-page-in-another-computers-screen)); none uses the shell's session.
 This keeps localhost cookies of this Mac, each device, and remote HTML previews apart even when their host names are equal.
 Pages run in a sandboxed renderer with context isolation, no Node and no preload, so nothing in a page reaches the `hideHost` bridge or the daemon's token.
+A page, its popups and workers included, says Electron's own user agent without its `Electron/<version>` token, keeping `hide/<version>` and `Chrome/<version>` (`desktop/src/main/pageIdentity.ts`, the app's default user agent set in `index.ts`).
+Google sends a browser whose user agent carries that token down its embedded-browser sign-in, which ends at its unsupported-browser page, and turns away one that claims to be plain Chrome at the email step, so a page neither names Electron nor pretends to be Chrome; it sends no client hints, as Electron sends none (electron/electron#34762).
+Hide's own pages, the shell's window and another computer's screen, name Electron's whole user agent on their sessions.
 Existing Workspace-specific web sessions are not copied into the shared session, so an upgrade may require one new login per site.
 A page gets no permission but writing the clipboard, because a prompt it would raise has nowhere to show; a download follows Chromium's default and is logged as `browser.download`.
 A page may navigate to `http`, `https`, `file` and `about:blank`; a local file page hands an `http` or `https` address to a display beside it instead ([Opening a page](ownership-and-opening.md#opening-a-page)).
