@@ -116,6 +116,9 @@ pub(crate) struct Place {
     /// describes it, so a mission worker does not come back on another
     /// model (PRD engine-bundle-4-herdr-removal D-24).
     pub(crate) launches: Arc<BTreeMap<String, crate::model::PaneLaunch>>,
+    /// The conversations Hide carried between accounts, as the core keeps
+    /// them (`Engine::set_carried_sessions`), for the resumes a restore types.
+    pub(crate) carried: Arc<BTreeSet<String>>,
     /// The open that follows a device's switch to its machine's own
     /// connection (PRD device-connect-iroh D-49, B36): a saved pane the new
     /// link holds no holder for closes, where a restore otherwise starts it
@@ -143,6 +146,9 @@ struct Shared {
     restored: Arc<Restored>,
     /// The agent definitions agents are started, resumed and recognized by.
     definitions: agents::Definitions,
+    /// The conversations Hide carried between accounts, which a start that
+    /// resumes one is typed for (`Engine::set_carried_sessions`).
+    carried: Mutex<Arc<BTreeSet<String>>>,
     /// Gives panes' holders their screen rules off every lock.
     rules: rules::RulesWorker,
     /// Whether the machine whose holders run the panes runs Windows: the
@@ -169,6 +175,13 @@ struct Shared {
     /// panes waiting for that first answer so they are never ended as
     /// `NotResumed` before the kit answers.
     codex_resumes: Mutex<restore::CodexResumeGate>,
+}
+
+impl Shared {
+    /// The conversations Hide carried between accounts, as last told.
+    fn carried(&self) -> Arc<BTreeSet<String>> {
+        Arc::clone(&self.carried.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// A prompt file as long as a node's may name it, for the bound a start line
@@ -276,6 +289,7 @@ pub(crate) fn open_device(
     link: DeviceLink,
     definitions: Arc<hide_agent_adapter::definition::Catalog>,
     launches: Arc<BTreeMap<String, crate::model::PaneLaunch>>,
+    carried: Arc<BTreeSet<String>>,
 ) -> Result<OwnEngine<'static>, String> {
     let engine_dir = hide_kit::layout::device_engine_dir(state_dir, device)?;
     OwnEngine::open(
@@ -287,6 +301,7 @@ pub(crate) fn open_device(
             windows: link.windows,
             definitions,
             launches,
+            carried,
             switched: link.switched,
         },
     )
@@ -409,6 +424,10 @@ impl OwnEngine<'static> {
             |place| Arc::clone(&place.definitions),
         );
         let windows = place.as_ref().map_or(cfg!(windows), |place| place.windows);
+        let carried = place
+            .as_ref()
+            .map(|place| Arc::clone(&place.carried))
+            .unwrap_or_default();
         let engine = Self {
             shared: Arc::new(Shared {
                 windows,
@@ -426,6 +445,7 @@ impl OwnEngine<'static> {
                     finished: Condvar::new(),
                 }),
                 definitions: agents::Definitions::new(definitions),
+                carried: Mutex::new(carried),
                 early: Mutex::default(),
                 healed: Mutex::default(),
                 resumed: Mutex::default(),
@@ -1929,6 +1949,18 @@ impl<'g> Engine for OwnEngine<'g> {
         self.set_codex_daemon_now(daemon);
     }
 
+    fn set_carried_sessions(&self, carried: Arc<BTreeSet<String>>) {
+        *self
+            .shared
+            .carried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = carried;
+    }
+
+    fn turn_taken(&self, pane: &str) {
+        self.topology().turn_taken(pane);
+    }
+
     fn hook_session(
         &self,
         pane: &str,
@@ -2871,12 +2903,17 @@ impl<'g> Engine for OwnEngine<'g> {
         let definition = agents::definition(&catalog, kind)
             .ok_or_else(|| format!("no agent definition names {kind}"))?;
         let (args, prompt) = launch.first_input();
-        let mut line = launch.launch.line(agents::start_argv(
+        let argv = agents::start_argv(
             definition,
             launch.launch.agent_file(launch.program.as_ref()),
             launch.codex_daemon,
             args,
-        )?)?;
+        )?;
+        let mut line = launch.launch.line(agents::with_carried(
+            definition,
+            argv,
+            &self.shared.carried(),
+        ))?;
         // A first input is read from a file by the node's `hide`, whose
         // words are bounded by the state folder's.
         let argv = match prompt {
@@ -2911,6 +2948,7 @@ impl<'g> Engine for OwnEngine<'g> {
             args,
         )
         .map_err(|message| refused("agent_start_refused", message))?;
+        let argv = agents::with_carried(definition, argv, &self.shared.carried());
         // A start needs the shell to hold the terminal alone.
         let processes = self.processes(pane)?;
         if !processes.shell_holds_terminal() {
@@ -4412,6 +4450,7 @@ mod tests {
         let next = OwnEngine::open(
             Arc::clone(&holders) as Arc<dyn PaneHolders>,
             Place {
+                carried: Default::default(),
                 switched: true,
                 ..place.clone()
             },
@@ -5091,6 +5130,7 @@ mod tests {
             home: wire(&home),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         }
     }
@@ -8070,6 +8110,9 @@ mod tests {
                 // The other pane's record names an agent it no longer runs.
                 (other.clone(), record("someone-else")),
             ])),
+            // Its conversation was carried here from another account
+            // (with-hide/hide#3359).
+            carried: Arc::new(BTreeSet::from(["s-2".to_owned()])),
             ..place
         };
         let holders = Arc::new(Holders::default());
@@ -8092,7 +8135,9 @@ mod tests {
         assert!(
             holders
                 .wait_typed(&other)
-                .starts_with("claude --resume s-2 || printf"),
+                .starts_with(
+                    r#"claude --resume s-2 --settings '{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}' || printf"#
+                ),
             "{:?}",
             holders.typed(&other)
         );

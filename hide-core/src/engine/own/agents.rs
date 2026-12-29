@@ -210,6 +210,58 @@ pub(super) fn start_argv(
     ))
 }
 
+/// `argv`, a start's words, with what `definition` adds when they resume a
+/// conversation in `carried` (`[resume.carried]`), before any `--`. An option
+/// the start already gives a JSON object keeps it, joined with this one,
+/// since a CLI may read only the last of two; one given anything else, such
+/// as a file the operator named in their own options, is left as it is, and
+/// the agent then asks as it would without Hide.
+pub(super) fn with_carried(
+    definition: &Definition,
+    mut argv: Vec<String>,
+    carried: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    type Object = serde_json::Map<String, serde_json::Value>;
+    let Some(hide_agent_adapter::definition::Carried { option, json }) = &definition.resume_carried
+    else {
+        return argv;
+    };
+    if !resumed_in(definition, &argv).is_some_and(|session| carried.contains(&session)) {
+        return argv;
+    }
+    let Ok(serde_json::Value::Object(adds)) = serde_json::to_value(json) else {
+        return argv;
+    };
+    let end = argv
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(argv.len());
+    let Some(at) = argv[..end].iter().rposition(|word| word == option) else {
+        let value = serde_json::Value::Object(adds).to_string();
+        argv.insert(end, value);
+        argv.insert(end, option.clone());
+        return argv;
+    };
+    let Some(mut given) = argv
+        .get(at + 1)
+        .and_then(|value| serde_json::from_str::<Object>(value).ok())
+    else {
+        return argv;
+    };
+    for (key, value) in adds {
+        match (given.get_mut(&key), value) {
+            (Some(serde_json::Value::Object(held)), serde_json::Value::Object(value)) => {
+                held.extend(value);
+            }
+            (_, value) => {
+                given.insert(key, value);
+            }
+        }
+    }
+    argv[at + 1] = serde_json::Value::Object(given).to_string();
+    argv
+}
+
 /// `argv` with its program, its first word, replaced by the file `file`
 /// names and the words before its arguments, when the node read that file
 /// for this program's name (`AgentLaunch::program`,
@@ -408,6 +460,13 @@ pub(super) struct Live {
     /// could not make. The agent's projection carries it, for the row that
     /// says why the agent stopped.
     pub(super) asks: Option<Asks>,
+    /// The conversation it was started to resume has taken no turn here yet
+    /// ([`PaneAgent::turn_taken`]), so the notice of a used-up usage limit on
+    /// its screen is the one it stopped at before: Codex CLI 0.180.0 draws it
+    /// again as the last block (seen 2026-12-29). In another account, or
+    /// after the reset, that stops nothing; read as a stop, it held the row
+    /// in Needs You and kept every letter from the agent.
+    pub(super) unturned: bool,
     pub(super) status: Status,
     /// Blocked by a fallback rule without a visible prompt or a program report.
     pub(super) inferred_blocker: bool,
@@ -426,6 +485,7 @@ pub(super) struct Live {
 impl PaneAgent {
     /// An agent the engine starts now.
     pub(super) fn started(kind: &str, name: Option<&str>, session: Option<String>) -> Self {
+        let unturned = session.is_some();
         Self {
             kind: kind.to_owned(),
             name: name.map(str::to_owned),
@@ -435,10 +495,17 @@ impl PaneAgent {
                 Live {
                     started: Some(now),
                     settles_from: Some(now),
+                    unturned,
                     ..Live::default()
                 }
             },
         }
+    }
+
+    /// The agent takes a turn of its own, as its screen or its hook says: a
+    /// notice its screen shows from now on is this run's.
+    pub(super) fn turn_taken(&mut self) {
+        self.live.unturned = false;
     }
 
     /// An agent of `kind` the pane shows running: a program a definition
@@ -1027,12 +1094,20 @@ pub(super) fn apply(
             current.live.ready = ready;
             applied.changed |= current.live.started.is_some();
         }
-        if let ScreenRead::Read { rule, .. } = &facts.screen {
+        // The notice of a limit the conversation stopped at before it was
+        // resumed here stops nothing now.
+        let mut old_notice = false;
+        if let ScreenRead::Read { rule, state } = &facts.screen {
             let asks = rule.as_deref().and_then(|rule| {
                 known
                     .and_then(|definition| definition.screen.as_ref())
                     .and_then(|screen| screen.rules.asks_of(rule))
             });
+            if *state == ScreenState::Working {
+                current.turn_taken();
+            }
+            old_notice = current.live.unturned && asks == Some(Asks::UsageLimit);
+            let asks = asks.filter(|_| !old_notice);
             // The projection carries it, so a change of it alone publishes,
             // as a move from one stop to another the status does not show.
             if asks != current.live.asks {
@@ -1069,7 +1144,11 @@ pub(super) fn apply(
             current.live.line_editing = facts.line_editing;
             applied.changed |= current.live.started.is_some();
         }
-        let screen_status = status_of(&facts.screen, current.live.status);
+        let screen_status = if old_notice {
+            at_rest(current.live.status)
+        } else {
+            status_of(&facts.screen, current.live.status)
+        };
         let reported = reported_status(facts, &current.kind, known, current.live.status);
         let inferred_blocker = screen_status == Status::Blocked
             && reported != Some(Status::Blocked)
@@ -1143,7 +1222,7 @@ fn reported_status(
     })
 }
 
-/// The fallback screen state: at rest after work is inferred completion.
+/// The fallback screen state.
 fn status_of(screen: &ScreenRead, before: Status) -> Status {
     let read = match screen {
         ScreenRead::Read {
@@ -1170,15 +1249,77 @@ fn status_of(screen: &ScreenRead, before: Status) -> Status {
         | ScreenRead::NoRules
         | ScreenRead::Unknown { .. } => Status::Unknown,
     };
-    match (before, read) {
-        (Status::Working | Status::Done, Status::Idle) => Status::Done,
-        (_, read) => read,
+    match read {
+        Status::Idle => at_rest(before),
+        read => read,
+    }
+}
+
+/// A rest read after `before`: at rest after work is inferred completion.
+fn at_rest(before: Status) -> Status {
+    match before {
+        Status::Working | Status::Done => Status::Done,
+        _ => Status::Idle,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// with-hide/hide#3359: Claude Code stops a conversation that opens under
+    /// another account than it began in, each time, and reads only the last
+    /// `--settings` it is given (2.1.358, measured 2026-12-29). So the resume
+    /// of a conversation Hide carried says it was moved on purpose inside the
+    /// settings the start already gives; any other start is typed as before,
+    /// and settings the operator keeps in a file are not replaced.
+    #[test]
+    fn the_resume_of_a_carried_conversation_joins_its_setting_to_the_starts_own() {
+        const MOVED: &str = r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#;
+        let claude = hide_agent_adapter::definition::find(
+            hide_agent_adapter::definition::builtins(),
+            "claude",
+        )
+        .unwrap();
+        let carried = std::collections::BTreeSet::from(["s-1".to_owned()]);
+        let typed = |args: &[&str]| {
+            let argv = std::iter::once("claude")
+                .chain(args.iter().copied())
+                .map(str::to_owned)
+                .collect();
+            with_carried(claude, argv, &carried)[1..].to_vec()
+        };
+        assert_eq!(
+            typed(&["--resume", "s-1", "--model", "opus"]),
+            ["--resume", "s-1", "--model", "opus", "--settings", MOVED]
+        );
+        assert_eq!(
+            typed(&["--resume", "s-1", "--", "go on"]),
+            ["--resume", "s-1", "--settings", MOVED, "--", "go on"]
+        );
+        let joined = typed(&[
+            "--resume",
+            "s-1",
+            "--settings",
+            r#"{"skipDangerousModePermissionPrompt":true,"env":{"A":"b"}}"#,
+        ]);
+        assert_eq!(joined.len(), 4);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&joined[3]).unwrap(),
+            serde_json::json!({
+                "skipDangerousModePermissionPrompt": true,
+                "env": {"A": "b", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}
+            })
+        );
+        for untouched in [
+            &["--resume", "s-2"][..],
+            &["--resume", "s-1", "--fork-session"],
+            &["--resume", "s-1", "--settings", "/work/settings.json"],
+            &["--model", "opus"],
+        ] {
+            assert_eq!(typed(untouched), untouched);
+        }
+    }
 
     fn catalog() -> Catalog {
         Catalog::read(Vec::new())
@@ -1927,6 +2068,56 @@ mod tests {
     /// not show still publishes, since the row says which stop it is, a
     /// read the holder could not make keeps it, and its next screen clears
     /// it.
+    /// with-hide/hide#3359: a conversation that stopped at its usage limit and
+    /// is resumed, in another account or after the reset, draws the old notice
+    /// again and is at rest, so it takes letters, whatever else its screen
+    /// shows in between; a notice its own turn brings stops it, whether its
+    /// screen or only its hook showed that turn, as does one a new
+    /// conversation meets.
+    #[test]
+    fn a_limit_notice_the_resumed_conversation_draws_again_stops_nothing() {
+        let read = |state: ScreenState, rule: Option<&str>| PaneFacts {
+            foreground: program("codex"),
+            screen: ScreenRead::Read {
+                state,
+                rule: rule.map(str::to_owned),
+            },
+            line_editing: Some(false),
+            ..PaneFacts::default()
+        };
+        let limit = || read(ScreenState::Blocked, Some("usage_limit_reached"));
+        let started = |session: Option<&str>| {
+            let mut pane = Pane::new();
+            let session = session.map(str::to_owned);
+            pane.agent = Some(PaneAgent::started("codex", Some("worker"), session));
+            pane.facts(read(ScreenState::Unknown, None));
+            pane.facts(limit());
+            pane
+        };
+        let now = |pane: &Pane| {
+            let live = &pane.agent.as_ref().unwrap().live;
+            (live.status, live.asks)
+        };
+        let rests = (Status::Idle, None);
+        let stopped = (Status::Blocked, Some(Asks::UsageLimit));
+
+        let mut worked = started(Some("s-1"));
+        assert_eq!(now(&worked), rests);
+        worked.facts(read(ScreenState::Unknown, None));
+        worked.facts(limit());
+        assert_eq!(now(&worked), rests, "a menu opened over it and closed");
+        worked.facts(read(ScreenState::Working, None));
+        worked.facts(limit());
+        assert_eq!(now(&worked), stopped);
+
+        let mut refused_at_once = started(Some("s-1"));
+        refused_at_once.agent.as_mut().unwrap().turn_taken();
+        refused_at_once.facts(limit());
+        assert_eq!(now(&refused_at_once), stopped);
+
+        assert_eq!(now(&started(None)), stopped);
+    }
+
     #[test]
     fn a_screen_asks_what_its_matched_rule_names() {
         let at = |screen: ScreenRead| PaneFacts {

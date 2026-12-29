@@ -62,7 +62,9 @@ full_access = [
 prompt = ["--"]
 fork = ["--resume", "{session}", "--fork-session"]
 # 2.1.312 shows this for 800 ms (measured 2026-10-29).
-quit = { key = "ctrl+c", again = "Press Ctrl-C again to exit" }
+# 2.1.358 writes `ctrl+c again to exit` where 2.1.312 wrote `Press Ctrl-C
+# again to exit` (2026-12-29), so the hint is the words both share.
+quit = { key = "ctrl+c", again = "again to exit" }
 sleeps_without_session = false
 resume_reports_session = true
 brief_after_session = false
@@ -73,6 +75,17 @@ one_paste = "every"
 
 [resume]
 session = ["--resume", "{session}"]
+
+# Claude Code (2.1.339 on) stops a conversation that opens under another
+# account than it began in at `This session belongs to another account`, each
+# time it opens, with Exit preselected. A conversation Hide carried to this
+# account was moved on purpose, so its resumes turn that one dialog off with
+# the setting Claude Code has for it. 2.1.358 reads only the last `--settings`
+# it is given, so a start that names the option already carries both in one
+# (both measured 2026-12-29).
+[resume.carried]
+option = "--settings"
+json = { env = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1" } }
 
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts). The default profile sets no CLAUDE_CONFIG_DIR: Claude keys its
@@ -103,9 +116,9 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.12.09.1"
+version = "2026.12.29.1"
 min_engine_version = 2
-updated_at = "2026-12-09T00:00:00Z"
+updated_at = "2026-12-29T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_working"
@@ -252,7 +265,8 @@ all = [
   { regex = ['(?m)^\s*This session belongs to another account\s*$'] },
   { regex = ['(?m)^\s*(?:❯\s*)?Exit Claude Code\s*$'] },
   { regex = ['(?m)^\s*(?:❯\s*)?Change login\s*$'] },
-  { regex = ['(?:^|\n)[ \t]*Enter\s+to\s+confirm\s+·\s+Esc\s+to\s+exit[ \t]*(?:\n[ \t]*)*\z'] },
+  # 2.1.358 writes the keys in lower case.
+  { regex = ['(?:^|\n)[ \t]*(?i:enter\s+to\s+confirm\s+·\s+esc\s+to\s+exit)[ \t]*(?:\n[ \t]*)*\z'] },
 ]
 
 [[screen.rules]]
@@ -480,6 +494,9 @@ goal_command = true
 wake_devices = true
 background_ends = true
 background_known = true
+# `projects/<folder>/<id>.jsonl`, and `<id>/` beside it with the subagents'
+# conversations and long tool results.
+carries = "file_and_folder"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

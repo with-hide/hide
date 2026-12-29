@@ -211,6 +211,12 @@ pub(crate) trait Engine: Send + Sync {
     /// the kit worker, handing any restored Codex panes waiting on this answer
     /// to an engine restore thread.
     fn set_codex_daemon(&self, _daemon: crate::codex_launch::CodexDaemon) {}
+    /// The conversations Hide carried from one account of an agent to
+    /// another (`AgentSleepStore::carried`), by session id: a start that
+    /// resumes one says what its agent's definition adds for it
+    /// (`[resume.carried]`). Told before the first such start; an engine opened later
+    /// reads them as it opens (`own::Place::carried`).
+    fn set_carried_sessions(&self, _carried: Arc<std::collections::BTreeSet<String>>) {}
     /// The program a start of the `kind` agent types: its definition's first
     /// executable, as this engine reads the definitions now, which is also
     /// what the pane's node is asked how it starts (`start_prompt::program_of`).
@@ -238,6 +244,11 @@ pub(crate) trait Engine: Send + Sync {
     ) -> Answer<bool> {
         Ok(false)
     }
+
+    /// The agent in `pane` began a turn, as its hook reported: one too short
+    /// for its screen to be read at work is a turn all the same
+    /// (`own::agents::Live::unturned`).
+    fn turn_taken(&self, _pane: &str) {}
 
     /// The resumes a heal typed since the last call, each given once, in
     /// the order typed (PRD letters-missions-simplify B17, B18): the core
@@ -822,11 +833,12 @@ impl EngineHandle {
         // with the engine resumes its agents with them (PRD
         // engine-bundle-4-herdr-removal D-24). This machine's panes are keyed
         // by their own ids there, as the engine's are.
-        let launches =
-            crate::persistence::pane_launches(&state_dir.join(crate::node_migration::CORE_STATE))
-                .into_iter()
-                .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
-                .collect();
+        let (launches, carried) =
+            crate::persistence::resumes(&state_dir.join(crate::node_migration::CORE_STATE));
+        let launches = launches
+            .into_iter()
+            .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
+            .collect();
         let engine = own::OwnEngine::open(
             own::link_panes(Arc::clone(&node)),
             own::Place {
@@ -837,6 +849,7 @@ impl EngineHandle {
                 windows: cfg!(windows),
                 definitions: Arc::new(definitions),
                 launches: Arc::new(launches),
+                carried: Arc::new(carried),
                 switched: false,
             },
         )?;

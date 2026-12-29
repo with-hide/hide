@@ -2341,6 +2341,15 @@ enum ScopedRequest {
         id: String,
         actor: Option<String>,
     },
+    /// `hide agent switch <id> --profile <name> [--actor <id>]`: the runtime's
+    /// own move of a registered agent to another profile of its agent, or,
+    /// with `check`, how the caller's move stands (with-hide/hide#3359).
+    AgentSwitch {
+        id: String,
+        actor: Option<String>,
+        profile: String,
+        check: bool,
+    },
     /// `hide device`: the core's own device registrations.
     Device(hide_core::device_command::DeviceCommand),
     /// `hide pane`, `hide agent read` and `hide checkout purpose`: run
@@ -2381,6 +2390,7 @@ impl ScopedRequest {
                 | Self::Store(..)
                 | Self::Ps { .. }
                 | Self::AgentSleep { .. }
+                | Self::AgentSwitch { .. }
                 | Self::AgentArchive { .. }
                 | Self::Device(..)
                 | Self::Pane(..)
@@ -2415,6 +2425,7 @@ impl ScopedRequest {
             // profiles, automations and opening a project are local work.
             Self::Ps { .. }
             | Self::AgentSleep { .. }
+            | Self::AgentSwitch { .. }
             | Self::AgentArchive { .. }
             | Self::AgentCatalog(..)
             | Self::Query(..)
@@ -2660,6 +2671,33 @@ async fn scoped_client_loop(
                                     ScopedRequest::AgentArchive { id, actor }
                                 }
                             })
+                        }
+                        Some("agent_switch") => {
+                            let text = |value: &Value| -> Option<String> {
+                                value
+                                    .as_str()
+                                    .filter(|text| {
+                                        !text.is_empty()
+                                            && text.len() <= 256
+                                            && !text.chars().any(char::is_control)
+                                    })
+                                    .map(str::to_owned)
+                            };
+                            let actor = match &value["actor"] {
+                                Value::Null => Some(None),
+                                given => text(given).map(Some),
+                            };
+                            match (text(&value["id"]), actor, text(&value["profile"])) {
+                                (Some(id), Some(actor), Some(profile)) => {
+                                    Some(ScopedRequest::AgentSwitch {
+                                        id,
+                                        actor,
+                                        profile,
+                                        check: value["check"] == true,
+                                    })
+                                }
+                                _ => None,
+                            }
                         }
                         Some("device") => serde_json::from_value::<
                             hide_core::device_command::DeviceCommand,
@@ -3114,6 +3152,26 @@ async fn scoped_client_loop(
                                         .map_err(|code| {
                                             let next =
                                                 hide_core::coordination::sleep_next_action(&code);
+                                            (code, next)
+                                        })?,
+                                    ScopedRequest::AgentSwitch {
+                                        id,
+                                        actor,
+                                        profile,
+                                        check,
+                                    } => core
+                                        .agent_switch(
+                                            &cap.context.device_id,
+                                            &cap.pane_id,
+                                            &cap.context,
+                                            id,
+                                            actor,
+                                            profile,
+                                            check,
+                                        )
+                                        .map_err(|code| {
+                                            let next =
+                                                hide_core::coordination::switch_next_action(&code);
                                             (code, next)
                                         })?,
                                     ScopedRequest::AgentArchive { id, actor } => core

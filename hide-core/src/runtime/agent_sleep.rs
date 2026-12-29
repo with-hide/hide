@@ -20,6 +20,7 @@ mod command;
 mod dormant;
 pub(in crate::runtime) mod letters;
 pub(in crate::runtime) mod missions;
+pub(in crate::runtime) mod switch;
 use dormant::SleepRefusal;
 pub(in crate::runtime) use dormant::{Takeover, WOKEN_BINDING_LIMIT_MS};
 
@@ -198,6 +199,10 @@ impl Runtime {
         let on_screen = self.agent_sleep_on_screen(device);
         let store = &mut self.snapshot.ui_state.agent_sleep;
         let seen = store.mark_seen(on_screen.iter().map(String::as_str), now_unix_ms);
+        // One whose pane went while it was not asleep has nobody to tell.
+        self.agent_switches.retain(|pane_id, _| {
+            store.stamps.contains_key(pane_id) || store.records.contains_key(pane_id)
+        });
         self.agent_sleep_backoff.retain(|pane_id, backoff| {
             backoff.until_unix_ms > now_unix_ms
                 && store
@@ -424,21 +429,25 @@ impl Runtime {
                 }
                 Settled::Closed { .. } => {
                     self.agent_sleep_backoff.remove(pane_id);
+                    self.agent_switches.remove(pane_id);
                 }
                 // One that runs on rests its hour, as after a failed end.
-                Settled::RunsOn { .. } | Settled::Ended { .. } => {}
+                Settled::RunsOn { .. } => {
+                    self.end_agent_switch(pane_id, Err("agent_switch_not_ended"));
+                }
+                Settled::Ended { .. } => {}
             }
         }
         self.persist_ui_state();
         // A woken agent's pane takes keys again (B16).
         self.sync_terminal_intents();
         for event in settled {
-            if let Settled::Ended {
-                pane_id,
-                wake: Some(mode),
-            } = event
-            {
-                self.begin_agent_wake(&pane_id, mode, "visit_during_end");
+            if let Settled::Ended { pane_id, wake } = event {
+                if self.agent_switch_runs(&pane_id) {
+                    self.wake_for_switch(&pane_id);
+                } else if let Some(mode) = wake {
+                    self.begin_agent_wake(&pane_id, mode, "visit_during_end");
+                }
             }
         }
     }
@@ -560,8 +569,10 @@ impl Runtime {
             if self.failed_terminal_id(&pane_id).is_some() {
                 continue;
             }
+            // An agent a switch ends is back in a moment by itself.
+            let switches = self.agent_switch_runs(&pane_id);
             match self.snapshot.ui_state.agent_sleep.records.get_mut(&pane_id) {
-                Some(record) if record.end_waits_for_save => {
+                Some(record) if record.end_waits_for_save && !switches => {
                     changed |= self.keep_awake(&pane_id);
                 }
                 Some(record) if record.phase == SleepPhase::Ending => {
@@ -710,11 +721,15 @@ impl Runtime {
         result: Result<u64, EndError>,
     ) -> bool {
         let now = unix_milliseconds();
+        if let Err(error) = &result {
+            self.switch_end_failed(pane_id, error);
+        }
         // A letter that came while the agent was ending may wake it now.
         self.letter_wakes.touch();
         let store = &mut self.snapshot.ui_state.agent_sleep;
         let Some(record) = store.records.get_mut(pane_id) else {
             // The pane closed while its agent was ending.
+            self.agent_switches.remove(pane_id);
             crate::diagnostic!(serde_json::json!({
                 "component": "agent_sleep",
                 "kind": "agent_sleep.slept",
@@ -740,7 +755,9 @@ impl Runtime {
                     "provider": provider,
                     "outcome": "slept",
                 }));
-                if let Some(mode) = pending_wake {
+                if self.agent_switch_runs(pane_id) {
+                    self.wake_for_switch(pane_id);
+                } else if let Some(mode) = pending_wake {
                     self.begin_agent_wake(pane_id, mode, "visit_during_end");
                 } else {
                     self.persist_ui_state();
@@ -775,7 +792,7 @@ impl Runtime {
                 self.read_session_of(pane_id);
                 true
             }
-            Err(EndError::Busy(reason) | EndError::Failed(reason)) => {
+            Err(EndError::Busy(reason) | EndError::Unsent(reason) | EndError::Failed(reason)) => {
                 store.records.remove(pane_id);
                 // The agent is awake still, so its pane takes input again.
                 self.sync_terminal_intents();
@@ -845,6 +862,10 @@ impl Runtime {
                 }));
                 self.agent_wake_started
                     .insert(pane_id.to_owned(), unix_milliseconds());
+                // The start was typed after its conversation was carried
+                // (`carry_conversation`), so the conversation is in the
+                // account of the profile it runs with now.
+                record.moved_from = None;
                 false
             }
             WakeOutcome::Failed {
@@ -864,7 +885,23 @@ impl Runtime {
                     "detail": detail,
                     "passing": passing,
                 }));
+                if agent_sleep_engine::stayed(&reason)
+                    && let Some(from) = record.moved_from.take()
+                {
+                    // Should it not wake there at once either, it reads as
+                    // any wake that did not start, and is asked again.
+                    record.profile = from.profile;
+                    record.reason = Some(agent_sleep_engine::WAKE_NOT_READY.to_owned());
+                    self.end_agent_switch(pane_id, Err(switch::stayed_code(&reason)));
+                    if !self.begin_agent_wake(pane_id, mode, "switch_back") {
+                        self.letter_wakes.failed_wake(pane_id, true);
+                        self.persist_ui_state();
+                        self.refresh_sleep_rows_of(pane_id);
+                    }
+                    return true;
+                }
                 self.letter_wakes.failed_wake(pane_id, passing);
+                self.end_agent_switch(pane_id, Err("agent_switch_not_resumed"));
                 self.persist_ui_state();
                 self.refresh_sleep_rows_of(pane_id);
                 true
@@ -1076,7 +1113,8 @@ impl Runtime {
         let context = self.sleep_target(pane_id).ok_or_else(|| {
             EndError::Failed("the pane's machine is no longer reachable".to_owned())
         })?;
-        agent_sleep_engine::spawn_end(context, pane_id.to_owned(), kind).map_err(EndError::Failed)
+        agent_sleep_engine::spawn_end(context, pane_id.to_owned(), kind, self.ends_for(pane_id))
+            .map_err(EndError::Failed)
     }
 
     /// Gives up a sleep whose end has not begun, because a person came to
@@ -1216,7 +1254,29 @@ impl Runtime {
             Some(record) => self.agent_permission_for_pane(pane_id, &record.kind),
             None => return false,
         };
-        let Some(record) = self.snapshot.ui_state.agent_sleep.records.get_mut(pane_id) else {
+        let store = &mut self.snapshot.ui_state.agent_sleep;
+        let Some(record) = store.records.get_mut(pane_id) else {
+            return false;
+        };
+        // The conversation is about to be carried to another account: every
+        // resume of it from now on opens one that began elsewhere, this one
+        // first, so the pane's engine is told before the start is typed.
+        let account_of = crate::launch::LaunchProfile::account_of;
+        let carry_from = record
+            .moved_from
+            .as_ref()
+            .map(|from| account_of(from.profile.as_ref()))
+            .filter(|from| *from != account_of(record.profile.as_ref()));
+        if mode == WakeMode::Resume
+            && carry_from.is_some()
+            && let Some(session) = record.session_id.clone()
+        {
+            store.note_carried(&session);
+            context
+                .engine
+                .set_carried_sessions(Arc::new(store.carried_sessions()));
+        }
+        let Some(record) = store.records.get_mut(pane_id) else {
             return false;
         };
         record.phase = SleepPhase::Waking;
@@ -1275,6 +1335,7 @@ impl Runtime {
         };
         args.extend(launch);
         let request = WakeRequest {
+            carry_from,
             pane_id: pane_id.to_owned(),
             kind: record.kind.clone(),
             name: record
@@ -1560,6 +1621,8 @@ impl Runtime {
             .stamps
             .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
         self.agent_sleep_backoff
+            .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
+        self.agent_switches
             .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
         self.node_sleep_next_decision_unix_ms.remove(device);
         self.node_sleep_shown_tabs.remove(device);

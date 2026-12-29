@@ -887,10 +887,10 @@ fn engine_session(agent: &SessionAgentPayload) -> Option<&str> {
 
 /// Ends the hook's running or waiting turn when the session read, made under
 /// a later engine state than the one the turn was first laid under, finds
-/// the session's last turn ended while the engine reads the agent at rest
-/// (`agent_turn::read_ends_hook_turn`). The turn stands until the session's
-/// next hook event or that read; how it ended is the turn's to say
-/// (`agent_turn`, from the same read). A wait whose hook reports its own end
+/// the session's last turn ended while the engine reads the agent at rest or
+/// stopped on a screen it names (`agent_turn::read_ends_hook_turn`). The turn
+/// stands until the session's next hook event or that read; how it ended is
+/// the turn's to say (`agent_turn`, from the same read). A wait whose hook reports its own end
 /// (`Hooks::ends_waits`) may stand over that finished turn, so a read of the
 /// turn's end says nothing of it.
 fn end_by_session_read(fact: &mut SessionFact, agent: &SessionAgentPayload) {
@@ -1287,6 +1287,30 @@ mod tests {
         facts.record("w1:p1", &ended, 130).unwrap();
         facts.record("w1:p1", &asking("call-1"), 140).unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Waiting), None));
+    }
+
+    /// Codex at its usage limit sends no hook event for the turn it refused:
+    /// its record ends the turn while its screen shows the notice, which the
+    /// engine reads blocked. The row stood working for ever, so nothing could
+    /// be sent and the agent could not be moved to another account. A
+    /// permission dialog, which the screen reads blocked too, ends no turn.
+    #[test]
+    fn a_turn_refused_at_the_usage_limit_ends_on_the_read_under_its_notice() {
+        use hide_agent_adapter::definition::Asks;
+        use hide_session::turns::TurnEnded;
+        for (asks, turn) in [
+            (Some(Asks::UsageLimit), HookTurn::Done),
+            (None, HookTurn::Working),
+        ] {
+            let mut facts = HookFacts::default();
+            facts
+                .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 10)
+                .unwrap();
+            lay(&mut facts, &mut read("working", 9, None, &[]));
+            let mut refused = read("blocked", 10, Some(TurnEnded::Completed), &[]);
+            refused.agents[0].screen_asks = asks;
+            assert_eq!(after(&mut facts, refused).0, Some(turn), "{asks:?}");
+        }
     }
 
     /// A pane's Claude Code moved its conversation to its background sessions
