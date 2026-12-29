@@ -4,34 +4,17 @@
     {
       "version": "1.5.5",
       "date": "2026-12-29",
-      "highlights": [
-        {
-          "drawing": "answer-sheet",
-          "measure": "hide_feature_used:pane_answer",
-          "chapter": null,
-          "settings": null,
-          "links": [],
-          "text": {
-            "en": {
-              "title": "Answer an agent's questions right where you see them",
-              "line": "Press To check over a terminal: each question says why it was asked and takes your answer there. Send several answers at once, and the ones you leave stay."
-            },
-            "ko": {
-              "title": "에이전트가 물으면 그 자리에서 바로 답하세요",
-              "line": "터미널 위의 확인할 것을 누르면 왜 묻는지 보이고, 바로 밑에 답을 쓸 수 있어요. 여러 답을 한 번에 보내고, 답하지 않은 질문은 그대로 남아요."
-            },
-            "zh-CN": {
-              "title": "智能体提问时，当场就能回答",
-              "line": "点一下终端上方的待确认，就能看到为什么问，并直接在下面写回答。多个回答可以一起发送，没回答的问题会留着。"
-            },
-            "ja": {
-              "title": "エージェントの質問に、その場で答えましょう",
-              "line": "ターミナルの上の「確認すること」を押すと、質問の理由が見え、すぐ下に答えを書けます。いくつかの答えをまとめて送れ、答えていない質問は残ります。"
-            }
-          }
-        }
-      ],
+      "highlights": [],
       "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Answer an agent's questions where you see them: press To check over a terminal, read why each was asked, and send several answers at once. The ones you leave stay.",
+            "ko": "터미널 위의 확인할 것을 누르면 왜 묻는지 보면서 그 자리에서 답할 수 있어요. 여러 답을 한 번에 보내고, 답하지 않은 질문은 그대로 남아요.",
+            "zh-CN": "点一下终端上方的待确认，就能看到为什么问，并当场回答。多个回答可以一起发送，没回答的问题会留着。",
+            "ja": "ターミナルの上の「確認すること」を押すと、質問の理由を見ながらその場で答えられます。いくつかの答えをまとめて送れ、答えていない質問は残ります。"
+          }
+        },
         {
           "kind": "change",
           "text": {
@@ -129,6 +112,15 @@
             "ko": "Hide를 업데이트해도 열어 둔 Pi와 omp에 편지와 프로젝트 보호가 계속 이어져요.",
             "zh-CN": "Hide 更新时保持打开的 Pi 和 omp，仍会收到信件并受到项目保护。",
             "ja": "Hide を更新しても、開いたままの Pi や omp に手紙とプロジェクトの保護が続きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The screen no longer jumps each time a connection drops for a moment. One that lasts over five seconds is said in the corner.",
+            "ko": "연결이 잠깐 끊길 때마다 화면이 밀리지 않아요. 5초 넘게 끊기면 구석에 알려 줘요.",
+            "zh-CN": "连接短暂中断时，屏幕不会再跳动。中断超过五秒才会在角落提示。",
+            "ja": "接続が一瞬切れるたびに画面がずれることがなくなりました。五秒を超えたときだけ隅でお知らせします。"
           }
         },
         {
