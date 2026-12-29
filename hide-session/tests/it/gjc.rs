@@ -252,7 +252,7 @@ fn a_file_rewritten_under_its_header_is_read_from_its_start() {
         };
         let drawn = page(None, false).unwrap();
         let mut text = format!("{base}{}\n", said_at(after));
-        for record in added {
+        if let Some(record) = added {
             text.push_str(&format!("{}\n", said_at(record)));
         }
         text.push_str(&format!("{}\n", said_at(&end)));
