@@ -5326,10 +5326,13 @@ mod tests {
             .unwrap();
         fixture.unchosen.borrow_mut().push(folder.clone());
         let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
-        let (mut suggestions, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
-        let mut state = suggestions.state(&fixture.project_id).unwrap();
-        state.settings.hide_ai_enabled = false;
-        suggestions.save_state(&fixture.project_id, &state).unwrap();
+        let hide_ai = |on: bool| {
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            let mut state = store.state(&fixture.project_id).unwrap();
+            state.settings.hide_ai_enabled = on;
+            store.save_state(&fixture.project_id, &state).unwrap();
+        };
+        hide_ai(false);
 
         let key = ("claude", SESSION.to_owned());
         let (_, outcome) = fixture.pass_for(key.clone(), false, true);
@@ -5339,8 +5342,7 @@ mod tests {
             Err(hide_memory::MemoryError::ProjectMissing)
         ));
 
-        state.settings.hide_ai_enabled = true;
-        suggestions.save_state(&fixture.project_id, &state).unwrap();
+        hide_ai(true);
         let (_, outcome) = fixture.pass_for(key, false, true);
         assert_eq!(outcome.settled_folders, std::slice::from_ref(&folder));
         assert!(

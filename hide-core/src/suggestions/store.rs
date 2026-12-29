@@ -113,13 +113,15 @@ pub struct SuggestionStore {
 
 /// The Projects whose Hide AI the operator turned off as a whole, read beside
 /// the worker that writes the store. A store not made yet holds none; one that
-/// cannot be read is an error, never "none".
+/// cannot be read is an error, never "none". It is opened for writing though
+/// it only reads: a read-only connection cannot open a WAL store that no
+/// writer holds open.
 pub fn turned_off(path: &Path) -> Result<BTreeSet<String>, String> {
     if !path.exists() {
         return Ok(BTreeSet::new());
     }
     let connection =
-        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(failed)?;
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
     connection
         .busy_timeout(Duration::from_secs(2))
         .map_err(failed)?;
