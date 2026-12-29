@@ -141,6 +141,21 @@ test("complete fresh draft posts every matching asset without PATCH or DELETE; r
   assert.deepEqual(f.state.writes, []);
 });
 
+test("an installer may take minutes to send, while a read that hangs still ends in half a minute", async (t) => {
+  const { directory } = await fixture(t);
+  const file = path.join(directory, names[0]), { size } = await fs.stat(file);
+  // A thousand times faster than the clock: the server answers after two of its minutes.
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => real(ms / 1000));
+  const fetchImpl = (_url, { signal }) => new Promise((resolve, reject) => {
+    const answer = setTimeout(() => resolve(new Response("{}")), 120);
+    signal.addEventListener("abort", () => { clearTimeout(answer); reject(signal.reason); });
+  });
+  const github = createGitHubClient({ repository: "o/r", writeToken: "fixture-write", fetchImpl });
+  assert.deepEqual(await github.upload(1, { name: names[0], file, size }), {});
+  await assert.rejects(github.release(1), { name: "TimeoutError" });
+});
+
 test("published, legacy and ambiguous drafts stop without mutation", async (t) => {
   for (const options of [{ release: { ...draft(), draft: false } }, { release: { ...draft(), body: "old draft" } }, { pages: [[{ ...draft(), assets: [] }, { ...draft(), assets: [] }]] }]) {
     const f = await fixture(t, options);
