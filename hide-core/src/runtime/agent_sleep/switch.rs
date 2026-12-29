@@ -182,12 +182,12 @@ impl Runtime {
                     code: code.clone(),
                 })
             });
-        // A row being laid has no lineage yet: whether its children still work
-        // is what the row in its place says.
-        let children = self
+        // A row being laid has no subagents yet: the row in its place says how
+        // many there were, and the next tick lays it again once they ended.
+        let subagents = self
             .agent_row(&agent.pane_id)
-            .is_some_and(|row| row.children_moving);
-        if failed.is_none() && (children || !crate::agent_state::limit_holds(agent)) {
+            .is_some_and(|row| row.subagents > 0);
+        if failed.is_none() && (subagents || !crate::agent_state::limit_holds(agent)) {
             return None;
         }
         let (profiles, account) = self.agent_accounts(agent);

@@ -101,6 +101,8 @@ It is one switch an agent for every machine, and turning it on is the operator's
 An account known to be signed out is no next account; a device's built-in default is not known, so one never signed in stops the agent on its own first screen.
 An account that refuses the agent too is passed over in turn, each once until a turn of the agent finishes; with none left the row says `모든 계정이 한도예요` with `이어하기`.
 A move by itself that did not happen reads as a pressed one: its reason and the button.
+An agent whose own subagents still run waits for them, since they would end with it; the children it delegated run on in their panes and hold nothing.
+A stopped mission's agents and a device that does not answer wait too, and an account is one place to go whichever profile names it, so one kept-out profile keeps out its account.
 
 Regression owners: `web/src/PaneContinue.test.tsx`, `an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
 

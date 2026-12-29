@@ -46,6 +46,14 @@ pub(in crate::runtime) struct Tried {
     pub(super) went_on_unix_ms: Option<u64>,
 }
 
+/// A profile an agent may go on in by itself: its id, its name (none for the
+/// built-in default) and the account it runs in.
+struct NextAccount {
+    profile: String,
+    name: Option<String>,
+    account: AccountKey,
+}
+
 impl Runtime {
     pub(in crate::runtime) fn set_auto_switch(&mut self, payload: AutoSwitchSetPayload) -> bool {
         let settings = &mut self.snapshot.ui_state.auto_switch;
@@ -113,13 +121,8 @@ impl Runtime {
             .map(|tried| &tried.refused);
         self.accounts_after(agent)
             .into_iter()
-            .filter(|(_, key)| !refused.is_some_and(|refused| refused.contains(key)))
-            .find_map(|(id, _)| {
-                let to = self
-                    .switch_profile_by_id(machine, &agent.agent_kind, &id)
-                    .ok()?;
-                Some((id, to.map(|to| to.name)))
-            })
+            .find(|to| !refused.is_some_and(|refused| refused.contains(&to.account)))
+            .map(|to| (to.profile, to.name))
     }
 
     fn switches_by_itself(&self, agent: &SidebarAgentSnapshot) -> bool {
@@ -137,13 +140,15 @@ impl Runtime {
     /// kept out by any profile of it the operator kept out, and is known to be
     /// signed out by its machine's list, or, the default one here, by Hide
     /// AI's read.
-    fn accounts_after(&self, agent: &SidebarAgentSnapshot) -> Vec<(String, AccountKey)> {
+    fn accounts_after(&self, agent: &SidebarAgentSnapshot) -> Vec<NextAccount> {
         let Some(kind) = hide_agent_adapter::adapter(&agent.agent_kind).map(|adapter| adapter.id)
         else {
             return Vec::new();
         };
         let settings = &self.snapshot.ui_state.auto_switch;
-        let here = crate::address::pane_device(&agent.pane_id).is_none();
+        let device = crate::address::pane_device(&agent.pane_id);
+        let here = device.is_none();
+        let machine = device.unwrap_or(self.node.as_str());
         let (profiles, account) = self.agent_accounts(agent);
         let mut out: BTreeSet<AccountKey> = profiles
             .iter()
@@ -161,8 +166,17 @@ impl Runtime {
         after
             .iter()
             .chain(before)
-            .filter_map(|(id, key)| Some((id.clone(), key.clone()?)))
-            .filter(|(_, key)| !out.contains(key))
+            .filter_map(|(id, key)| {
+                let account = key.clone().filter(|key| !out.contains(key))?;
+                let to = self
+                    .switch_profile_by_id(machine, &agent.agent_kind, id)
+                    .ok()?;
+                Some(NextAccount {
+                    profile: id.clone(),
+                    name: to.map(|to| to.name),
+                    account,
+                })
+            })
             .collect()
     }
 
@@ -184,24 +198,25 @@ impl Runtime {
                 })
     }
 
-    /// Whether `agent` stands at its limit, with no next account, because one
-    /// it may go on in by itself refused it too.
+    /// Whether every account `agent` may go on in by itself refused it too.
     pub(super) fn accounts_spent(&self, agent: &SidebarAgentSnapshot) -> bool {
         self.switches_by_itself(agent)
             && self
                 .auto_switch_tried
                 .get(&agent.pane_id)
                 .is_some_and(|tried| {
-                    self.accounts_after(agent)
-                        .iter()
-                        .any(|(_, key)| tried.refused.contains(key))
+                    let accounts = self.accounts_after(agent);
+                    !accounts.is_empty()
+                        && accounts
+                            .iter()
+                            .all(|to| tried.refused.contains(&to.account))
                 })
     }
 
     /// Begins the move of each agent its limit stopped that goes on by itself,
     /// lays again what a limit leaves an agent where that moved since its row
-    /// was laid (its children finished, a mission's stop ended, its device
-    /// came back), and forgets which accounts refused one once a turn of it
+    /// was laid (its subagents ended, a mission's stop ended, its device came
+    /// back), and forgets which accounts refused one once a turn of it
     /// finished. Run by the coordinator's tick: two tests a row but for the
     /// rows a limit holds.
     pub(in crate::runtime) fn drive_auto_switches(&mut self) -> bool {
@@ -229,7 +244,15 @@ impl Runtime {
             if stop != row.limit_stop {
                 moved.push(row.pane_id.clone());
             }
+            // A stop from before the go-on line is the last account's, on a row
+            // not read again since.
+            let answered = self
+                .auto_switch_tried
+                .get(&row.pane_id)
+                .and_then(|tried| tried.went_on_unix_ms)
+                .is_some_and(|went_on| row.turn.number <= went_on);
             if row.at_limit
+                && !answered
                 && !self.agent_switch_runs(&row.pane_id)
                 && let Some((next, _)) = stop.and_then(|stop| self.next_account(row, &stop))
             {

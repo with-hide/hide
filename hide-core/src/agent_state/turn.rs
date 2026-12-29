@@ -742,10 +742,11 @@ pub(crate) fn stopped_at_limit(agent: &SidebarAgentSnapshot) -> bool {
     agent.at_limit && !has_work_in_progress(agent)
 }
 
-/// [`stopped_at_limit`], also for an agent already drawn as at work because it
-/// moves to another account by itself: nothing it started still runs.
+/// Whether an agent its usage limit stopped may be ended to go on in another
+/// account: no subagent runs inside its program, which would end with it. The
+/// children it delegated run on in panes of their own.
 pub(crate) fn limit_holds(agent: &SidebarAgentSnapshot) -> bool {
-    agent.at_limit && !agent.children_moving && !super::axes::subagents_running(agent)
+    agent.at_limit && agent.subagents == 0
 }
 
 /// Whether the row waits on someone: a question or approval of its own, a

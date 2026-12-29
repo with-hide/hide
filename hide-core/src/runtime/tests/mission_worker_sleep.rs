@@ -2561,7 +2561,7 @@ fn switch(
 /// This machine lists one Claude Code profile, `spare`, whose account is
 /// `/accounts/spare`, signed in or not as its machine found it, with the
 /// variables `env`.
-fn list_spare_profile(
+pub(super) fn list_spare_profile(
     runtime: &mut Runtime,
     login: hide_node_link::profiles::ProfileLogin,
     env: &[&str],
@@ -2919,23 +2919,49 @@ fn a_move_by_itself_that_fails_leaves_no_row_at_work() {
     assert_ne!(row.activity, "working");
 }
 
-/// An agent whose children still work is not moved: it stands at its limit,
-/// no account counts as one that refused it, and it goes on once they finish.
+/// The children an agent delegated run on in panes of their own, so it moves
+/// while they work; a subagent inside its program would end with it, so it
+/// waits for that one.
 #[test]
-fn an_agent_with_children_at_work_waits_for_them_before_it_moves() {
-    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
-    let children = |runtime: &mut Runtime, at_work: bool| {
+fn an_agent_moves_while_its_children_work_and_waits_for_its_own_subagents() {
+    for (children, subagents, begun) in [(true, 0, true), (false, 1, false), (false, 0, true)] {
+        let (mut runtime, _views, _shown) = worker_at_its_limit(true);
         let agents = &mut runtime.snapshot.navigator.agents;
         let row = agents.iter_mut().find(|row| row.pane_id == WORKER).unwrap();
-        row.children_moving = at_work;
+        row.children_moving = children;
+        row.subagents = subagents;
         runtime.drive_auto_switches();
-    };
-    children(&mut runtime, true);
-    assert_eq!(phase(&runtime, WORKER), None);
+        let ending = begun.then_some(SleepPhase::Ending);
+        assert_eq!(phase(&runtime, WORKER), ending, "{children} {subagents}");
+        if !begun {
+            assert_eq!(limit_row(&runtime), stopped(None, false));
+            assert!(runtime.auto_switch_tried.is_empty());
+        }
+    }
+}
+
+/// Two profiles in one account are one place to go: kept out by either, a
+/// conversation never reaches the account through the other.
+#[test]
+fn a_kept_out_account_is_kept_out_through_every_profile_of_it() {
+    let (mut runtime, _views, _shown) = worker_at_its_limit(false);
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    let listed = kit.profiles.as_mut().unwrap();
+    let mut wrapper = listed.profiles[0].clone();
+    wrapper.id = "p-wrapper".to_owned();
+    wrapper.name = "wrapper".to_owned();
+    listed.profiles.push(wrapper);
+    runtime.set_kit_state(&node, kit);
+    for change in [
+        serde_json::json!({"op": "skip", "agent": "claude-code", "profile": "p-wrapper", "skipped": true}),
+        serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true}),
+    ] {
+        assert!(runtime.set_auto_switch(serde_json::from_value(change).unwrap()));
+    }
+    runtime.drive_auto_switches();
     assert_eq!(limit_row(&runtime), stopped(None, false));
-    assert!(runtime.auto_switch_tried.is_empty());
-    children(&mut runtime, false);
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    assert_eq!(phase(&runtime, WORKER), None);
 }
 
 /// `이어하기` on an agent its account's usage limit stopped: the row offers the
