@@ -192,7 +192,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
 
   const settings = useShellStore((s) => s.rest?.ui_state?.auto_switch);
   const autoSwitch = (agent: string) => (agentAdapter(agent)?.can_carry
-    ? { on: settings?.agents?.includes(agent) ?? false, skipped: (id: string) => settings?.skipped?.includes(`${agent}/${id}`) ?? false }
+    ? { on: settings?.agents.includes(agent) ?? false, skipped: (id: string) => settings?.skipped.includes(`${agent}/${id}`) ?? false }
     : undefined);
 
   const inline = (agent: KitAgent) => {

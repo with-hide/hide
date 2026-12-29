@@ -7571,12 +7571,12 @@ export interface AsyncOperation {
  * every agent at first.
  */
 export interface AutoSwitchSettings {
-  agents?: string[];
+  agents: string[];
   /**
    * `<adapter id>/<profile id>` each: a profile's id is one machine's
    * alone, and the built-in default's is every machine's.
    */
-  skipped?: string[];
+  skipped: string[];
 }
 export interface Automation {
   id: string;

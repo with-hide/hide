@@ -3832,17 +3832,23 @@
           "uniqueItems": true,
           "items": {
             "type": "string"
-          }
+          },
+          "default": []
         },
         "skipped": {
-          "description": "`<adapter id>/<profile id>` each: a profile's id is one machine's\nalone, and the built-in default's is every machine's.",
           "type": "array",
           "uniqueItems": true,
           "items": {
             "type": "string"
-          }
+          },
+          "description": "`<adapter id>/<profile id>` each: a profile's id is one machine's\nalone, and the built-in default's is every machine's.",
+          "default": []
         }
       },
+      "required": [
+        "agents",
+        "skipped"
+      ],
       "description": "Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,\non every machine, and the profiles the operator kept out of it. Off for\nevery agent at first."
     },
     "Automation": {
@@ -41500,6 +41506,10 @@
           "default": 12
         },
         "auto_switch": {
+          "default": {
+            "agents": [],
+            "skipped": []
+          },
           "description": "Which agents go on in another account by themselves at a usage limit.",
           "allOf": [
             {

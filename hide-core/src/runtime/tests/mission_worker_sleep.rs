@@ -2840,7 +2840,10 @@ fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
     runtime.end_agent_switch(WORKER, Ok(()));
     assert!(runtime.input_queue_panes().contains(WORKER));
 
-    // The next account refuses it too.
+    // The next account refuses it too: the woken agent, seen anew.
+    for agent in &mut shown.agents {
+        agent.state_change_seq = Some(9);
+    }
     show(&mut runtime, shown);
     assert_eq!(row(&runtime), ("error".to_owned(), None, true));
     assert!(!runtime.drive_auto_switches(), "it goes round no more");
