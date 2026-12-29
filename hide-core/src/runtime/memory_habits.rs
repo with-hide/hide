@@ -577,7 +577,12 @@ mod tests {
         let card = format!("m{number}");
         assert_eq!(
             named,
-            [(Signal::MemoryIgnored, card.as_str(), "told", Some("/p/tree"))]
+            [(
+                Signal::MemoryIgnored,
+                card.as_str(),
+                "told",
+                Some("/p/tree")
+            )]
         );
     }
 

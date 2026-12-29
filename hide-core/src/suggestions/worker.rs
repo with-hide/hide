@@ -10,8 +10,8 @@
 //! so the worker stays free to record and answer while a run takes minutes.
 
 use super::analysis::{
-    Analysis, AnalysisBudget, AnalysisEnd, AnalysisInput, NotebookPen, PartialReason, PenRefused, Told,
-    StopFlag, TagGrouping, Written,
+    Analysis, AnalysisBudget, AnalysisEnd, AnalysisInput, NotebookPen, PartialReason, PenRefused,
+    StopFlag, TagGrouping, Told, Written,
 };
 use super::apply::{self as applying, ApplyOrder, Begin, FollowedAttempt};
 use super::ledger::{Observation, RecordIndex, SessionRef, SignalGroup};
@@ -3247,7 +3247,10 @@ mod tests {
             }],
             ..Default::default()
         };
-        let number = store.keep_habits("p", "claude", &found, now).unwrap().created[0];
+        let number = store
+            .keep_habits("p", "claude", &found, now)
+            .unwrap()
+            .created[0];
         assert_eq!(
             told_by_memory(&suggestions, "p"),
             Some(vec![Told {
