@@ -36,7 +36,7 @@ const RETRY_AFTER_MS: u64 = 60 * 60 * 1_000;
 /// passes.
 pub(super) type HabitWaits = HashMap<String, HabitWait>;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct HabitWait {
     since_unix_ms: u64,
     for_ms: u64,
