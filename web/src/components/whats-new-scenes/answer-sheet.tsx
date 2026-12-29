@@ -6,7 +6,7 @@
 // goes on. The sheet is the pane's own (`AskSheet`), drawn from an example,
 // and the work is invented, never the operator's.
 
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { sessionAnswers } from "../../deskQuote";
@@ -38,6 +38,9 @@ const MOVED = 9_300;
 /** The moment a still picture shows: one question answered, the next open with why it is asked. */
 export const ANSWER_SHEET_STILL_MS = 5_200;
 
+/** How long the questions have waited, in ms: the second one's line says it. */
+const WAITED = 3 * 60_000;
+
 const NONE = () => undefined;
 const NO_ACTIONS = {} as Actions;
 
@@ -53,9 +56,10 @@ export function exampleAsks(items: AskLine[], lead: string, more: Partial<PaneAs
 export function AnswerSheetScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const scene = useRef<HTMLDivElement>(null);
+  const asked = useMemo(() => Date.now() - WAITED, []);
   const beat = at >= MOVED ? "moved" : at >= SEND ? "sent" : at >= OPEN ? "open" : "asked";
   // Each message ends in the question it asks, which is the sentence the sheet lights.
-  const asks: AskLine[] = (["1", "2"] as const).map((id) => ({ id, text: t(`whatsNewScene.answerSheet.question${id}`), at_unix_ms: 0 }));
+  const asks: AskLine[] = (["1", "2"] as const).map((id) => ({ id, text: t(`whatsNewScene.answerSheet.question${id}`), at_unix_ms: asked }));
   const words = t("whatsNewScene.answerSheet.answer");
   const letters = [...words];
   const typed = letters.slice(0, Math.max(0, Math.ceil(((at - TYPE) / (TYPED - TYPE)) * letters.length))).join("");
