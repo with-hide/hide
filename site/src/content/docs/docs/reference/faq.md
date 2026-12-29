@@ -115,7 +115,7 @@ A program built on Claude Code, Codex, Grok or Pi is added the same way with the
 Leave the `[screen]` part out: those lines read omo's screen, and without them hide reads the program's screen as it reads the agent it is built on.
 
 This was checked with omo 5.1.193 and 5.1.194 on macOS. Windows and Linux use the same file and have not been tried yet.
-The older omo, a plugin for OpenCode (`oh-my-opencode`), is not covered: hide does not run OpenCode.
+The older omo, a plugin for OpenCode (`oh-my-opencode`), needs no file: hide runs OpenCode itself. How the two work together in hide has not been tried yet.
 
 ## How do I connect my phone?
 
