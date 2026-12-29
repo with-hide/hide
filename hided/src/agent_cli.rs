@@ -418,10 +418,11 @@ const SWITCH_POLL: Duration = Duration::from_millis(500);
 /// failed.
 pub fn run_switch(env: &Env, cli: SwitchCli) -> Result<(), String> {
     let result = (|| {
-        let mut credential = crate::workspace_cli::Credential::acquire(env)?;
         let deadline = Instant::now() + SWITCH_WAIT;
         let mut check = false;
         loop {
+            // A pane's credential ends with the request it was made for.
+            let mut credential = crate::workspace_cli::Credential::acquire(env)?;
             let answer = crate::workspace_cli::request_agent_switch(
                 &mut credential,
                 &cli.id,
