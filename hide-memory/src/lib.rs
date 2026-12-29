@@ -63,7 +63,7 @@ pub use store::{
 };
 pub use store::{
     FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitSearch, HabitState, HabitSummary,
-    KnownHabit, NewHabit,
+    KnownHabit, NewHabit, ToldRepeat,
 };
 pub use verify::{
     Correction, DOCUMENT_EXCERPT_BYTES, DOCUMENT_LIMIT, EXCERPT_SOURCE_BYTES, Excerpt,
