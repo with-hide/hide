@@ -8,6 +8,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { AgentPickerView } from "../components/agent-picker";
 import {
+  AccountSignInDialog,
   InlineProfiles,
   ProfileDeleteDialog,
   ProfileFormDialog,
@@ -32,6 +33,10 @@ import { useShellStore } from "../store";
 export const AGENT_PROFILES_STATES = [
   "list-a",
   "list-a-edit",
+  "sign-in-waiting",
+  "sign-in-named",
+  "sign-in-same",
+  "sign-in-failed",
   "form-folder",
   "form-name",
   "form-none",
@@ -110,6 +115,16 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
       return <>{machines}{list()}</>;
     case "list-a-edit":
       return <>{machines}{list()}<ProfileFormDialog open view={claude} mode="edit" profile={work} draft={workDraft} /></>;
+    case "sign-in-waiting":
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "waiting", address: "https://sign.in/example" }} name="" /></>;
+    case "sign-in-named": {
+      const who = long ? "a.very.long.name.of.someone@department.company.example.test" : "me.two@example.test";
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "named", who }} name={who} switchedTo /></>;
+    }
+    case "sign-in-same":
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "same", who: "me@example.test", profile: long ? "회사-고객사-프로젝트-전용-계정" : "work" }} name="" /></>;
+    case "sign-in-failed":
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "failed", code: "refused" }} name="" /></>;
     case "form-folder":
       return <>{list()}<ProfileFormDialog open view={claude} mode="add" draft={{ name: long ? "회사-고객사-프로젝트-전용-계정" : "client", account: long ? "~/accounts/회사-고객사-프로젝트-전용-계정-폴더/claude" : "~/accounts/claude-client", program: "", env: [] }} /></>;
     case "form-name":
