@@ -1443,6 +1443,56 @@ pub const COMMANDS: &[Spec] = &[
             "agent_sleep_not_started",
         ],
     },
+    // The answer is `{id, state}` (with-hide/hide#3359): `switched` once the
+    // conversation is open on the profile, or `switching` when that took
+    // longer than the command waits. The same command again answers how it
+    // stands, and starts nothing twice.
+    Spec {
+        words: &["agent", "switch"],
+        arguments: AGENT_ID,
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--profile", Text),
+            optional("--actor", Text),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &["agent"],
+        refusals: &[
+            "agent_pane_required",
+            "agent_unavailable",
+            "agent_ended",
+            "parent_authority_required",
+            "actor_identity_conflict",
+            "agent_switch_unsupported",
+            "agent_switch_working",
+            "agent_switch_waiting_for_you",
+            "agent_switch_activity_unknown",
+            "agent_switch_no_conversation",
+            "agent_switch_unsent_text",
+            "agent_switch_waking",
+            "agent_switch_running",
+            "agent_switch_busy",
+            "agent_switch_unreachable",
+            "agent_switch_not_ended",
+            "agent_switch_not_copied",
+            "agent_switch_diverged",
+            "agent_switch_not_resumed",
+            "agent_switch_not_opened",
+            "agent_switch_not_started",
+            "agent_switch_folder_trust",
+            "agent_switch_sign_in",
+            "agent_switch_question",
+            "profile_gone",
+            "profile_refused",
+            "profile_signed_out",
+            "profile_invalid",
+            "profiles_unread",
+            "profile_unanswered",
+            "profiles_unsupported",
+        ],
+    },
     // The answer is `{archived, pane_id}`: the archive has begun, its save
     // first and its closes after. A working session is refused
     // `archive_confirmation_required`, for the operator to confirm from
@@ -4679,7 +4729,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "show where a connection stands, or every connection",
     ),
     ("stop", "stop a watch or a thread"),
-    ("switch", "switch a device to another connection"),
+    (
+        "switch",
+        "move a thing to another of what it runs on: a device to another connection, an agent to another profile",
+    ),
     ("take", "take a mission over as its Conductor"),
     ("type", "type text into a page or an app window"),
     (
@@ -5599,6 +5652,7 @@ mod tests {
                 | CommandKind::AgentProfile(_)
                 | CommandKind::Ps(_)
                 | CommandKind::AgentSleep { .. }
+                | CommandKind::AgentSwitch(_)
                 | CommandKind::AgentArchive { .. }
                 | CommandKind::FoldAsk { .. }
                 | CommandKind::Device(_)
@@ -6463,6 +6517,20 @@ mod tests {
         assert_eq!(verb(&["agent", "show", "here"]), Some("show"));
         assert_eq!(verb(&["inbox", "--hook"]), None);
         assert_eq!(verb(&["ps"]), None);
+    }
+
+    /// Every refusal `hide agent switch` lists tells its caller what to do
+    /// about that one, never the words an unknown code gets.
+    #[test]
+    fn every_refusal_of_agent_switch_says_what_to_do_about_it() {
+        use hide_core::coordination::switch_next_action;
+        let switch = COMMANDS
+            .iter()
+            .find(|spec| spec.words == ["agent", "switch"])
+            .unwrap();
+        for code in switch.refusals {
+            assert_ne!(switch_next_action(code), switch_next_action("?"), "{code}");
+        }
     }
 
     #[test]

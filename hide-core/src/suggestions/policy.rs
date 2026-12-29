@@ -56,8 +56,9 @@ pub(crate) const DECAY_HALF_LIFE_MS: u64 = 30 * DAY_MS;
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "SuggestionQuantity"))]
 pub enum Quantity {
-    Few,
+    // One at a time (operator decision 2026-12-29).
     #[default]
+    Few,
     Normal,
     Many,
 }
@@ -120,6 +121,11 @@ pub(crate) const STORED_NEW_CAP: usize = 5;
 /// the sessions and pull requests first seen after the skip reach this
 /// share of those seen up to it: as many again, so its evidence doubles.
 pub(crate) const SKIP_RETURN_SHARE: f64 = 1.0;
+
+/// A suggestion the operator answered neither way for this long is taken
+/// down as skipped, so one nobody wants does not keep the next from rising
+/// (operator decision 2026-12-29).
+pub(crate) const UNANSWERED_MS: u64 = 14 * DAY_MS;
 
 /// How long a record is kept, and how many lines a notebook holds (D-46).
 pub(crate) const RECORD_RETENTION_MS: u64 = 90 * DAY_MS;
@@ -271,6 +277,6 @@ mod tests {
             "D-42: few, normal, many"
         );
         assert!(Quantity::ALL.iter().all(|q| q.open_cap() <= STORED_NEW_CAP));
-        assert_eq!(Quantity::default(), Quantity::Normal);
+        assert_eq!(Quantity::default(), Quantity::Few);
     }
 }

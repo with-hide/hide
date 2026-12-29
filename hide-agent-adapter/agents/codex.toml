@@ -361,6 +361,8 @@ proof_reference = "path"
 reports_path = false
 goal_command = true
 background_ends = true
+# The dated rollout file.
+carries = "file"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

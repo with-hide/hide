@@ -46,6 +46,22 @@ export function suggestionTitle(t: TFunction<"translation">, row: Pick<Suggestio
   return reasonText(t, row) ?? row.id;
 }
 
+/**
+ * The one suggestion drawn as the card (operator decision 2026-12-29): what
+ * waits for the operator, then what Hide AI is fixing, so a fix keeps the
+ * card from its press to its merge whatever is offered meanwhile, then the
+ * first new one, then what waits elsewhere, such as an open pull request.
+ */
+export function leadSuggestion({ choose, applying }: { choose: SuggestionRow[]; applying: SuggestionRow[] }): SuggestionRow | null {
+  return choose.find((row) => row.state !== "new") ?? applying.find((row) => row.state === "hide_ai_working") ?? choose[0] ?? applying[0] ?? null;
+}
+
+/** What a suggestion is about, as the card's title: the problem before what a press changes, which stands under it. */
+export function suggestionProblem(t: TFunction<"translation">, row: SuggestionRow): string {
+  if (row.memory_cards && row.memory_cards.length > 0) return suggestionTitle(t, row);
+  return reasonText(t, row) ?? suggestionTitle(t, row);
+}
+
 /** Why a row is there: the discomfort in a person's words, else the signal and tag the grouping wrote it from. */
 function reasonText(t: TFunction<"translation">, row: Pick<SuggestionRow, "discomfort" | "basis">): string | null {
   if (row.discomfort) return row.discomfort;

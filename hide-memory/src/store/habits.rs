@@ -149,6 +149,17 @@ pub struct HabitState {
     pub quiet: bool,
 }
 
+/// A session that began with a habit and made it all the same.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToldRepeat {
+    /// The habit's card.
+    pub number: u64,
+    pub provider: String,
+    pub session_id: String,
+    pub checkout: String,
+    pub at_unix_ms: u64,
+}
+
 /// A card that is or was a habit: a correction the operator asked for can
 /// make it another kind.
 const WAS_HABIT: &str =
@@ -373,6 +384,44 @@ impl MemoryStore {
         transaction.commit()?;
         certify_projection(&self.connection)?;
         Ok(summary)
+    }
+
+    /// The sessions told of a habit that made it all the same, each once a
+    /// habit: knowing it did not stop it there.
+    pub fn told_repeats(&self, project_id: &str) -> Result<Vec<ToldRepeat>, MemoryError> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT i.number,s.provider,s.session_id,(SELECT ss.checkout_path FROM session_sources ss WHERE ss.project_id=i.project_id AND ss.provider=s.provider AND ss.id=s.session_id),MIN(COALESCE(s.at_ms,i.created_at_ms)) \
+             FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision JOIN memory_sources s ON s.item_id=i.id AND s.human=0 \
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND r.kind='habit' AND {} \
+             GROUP BY i.id,s.provider,s.session_id ORDER BY i.number,5",
+            began_told("s.provider", "s.session_id")
+        ))?;
+        Ok(statement
+            .query_map([project_id], |row| {
+                Ok(ToldRepeat {
+                    number: row.get(0)?,
+                    provider: row.get(1)?,
+                    session_id: row.get(2)?,
+                    checkout: row.get(3)?,
+                    at_unix_ms: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What every new session of the Project starts with against agents'
+    /// habits: each card's number and line.
+    pub fn told_habits(
+        &self,
+        project_id: &str,
+        now_unix_ms: u64,
+    ) -> Result<Vec<(u64, String)>, MemoryError> {
+        Ok(self
+            .habit_lines(project_id, now_unix_ms, &|| false)?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|line| (line.number, line.text))
+            .collect())
     }
 
     /// How each habit of the Project went, by card number.
@@ -829,6 +878,21 @@ mod tests {
         }
         assert_eq!(seen("d").repeated, 1);
         assert_eq!(seen("d").sessions, 7);
+        // Its one session that knew is named once, with where it worked.
+        assert_eq!(
+            store.told_repeats(P).unwrap(),
+            [ToldRepeat {
+                number,
+                provider: "claude".into(),
+                session_id: "d".into(),
+                checkout: "/repo".into(),
+                at_unix_ms: at + DAY_MS,
+            }]
+        );
+        assert_eq!(
+            store.told_habits(P, through).unwrap(),
+            [(number, "Close standard input".to_owned())]
+        );
     }
 
     #[test]

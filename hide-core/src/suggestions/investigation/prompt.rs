@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use hide_ai::{AiRequest, AnswerMode, OutputLanguage, Phase, ProviderId, RequestId, Turn};
 use serde_json::{Value, json};
 
+use super::super::analysis::Told;
 use super::super::ledger::{RecordEntry, RecordIndex};
 use super::super::notebook::{Line, Notebook, Stage};
 use super::super::policy;
@@ -15,7 +16,7 @@ use super::super::policy;
 pub(crate) const FEATURE: &str = "suggestions_investigation";
 pub(crate) const SCHEMA_VERSION: &str = "suggestions_investigation.v3";
 
-const SYSTEM: &str = r#"You keep a notebook of recurring problems in one software project, for the person who runs its coding agents. Each line of the notebook is one problem. Each day you are handed the notebook as it stands and the fresh records: facts Hide counted without reading anything, each with a number, its signal and a tag (a command that still failed when its turn ended, an agent stopped to wait on the person, a correction the person made, a problem a turn left over, a point where a turn lost time though nothing failed, a failed CI check, a review change request merged after). Edit the notebook so that each line is one problem with one root cause, the kind the person reads and says: I missed that, fix it.
+const SYSTEM: &str = r#"You keep a notebook of recurring problems in one software project, for the person who runs its coding agents. Each line of the notebook is one problem. Each day you are handed the notebook as it stands and the fresh records: facts Hide counted without reading anything, each with a number, its signal and a tag (a command that still failed when its turn ended, an agent stopped to wait on the person, a correction the person made, a problem a turn left over, a point where a turn lost time though nothing failed, a memory a session was given and went against, a failed CI check, a review change request merged after). Edit the notebook so that each line is one problem with one root cause, the kind the person reads and says: I missed that, fix it.
 
 You open nothing yourself. Each turn you answer one JSON object. Hide runs the reads you ask for with its own read-only tools and shows you their results in the next turn, and it saves every edit you make at once. Nothing you write runs a command or changes a file.
 
@@ -39,6 +40,8 @@ Rules:
 - A tag is the key Hide grouped records by, not a problem. A line with a basis and no cause was grouped by its tag alone before anyone looked: check it before you keep it, split off records that are a different problem, and strike it with the reason when its records share no cause you can name. Hide offers a pr line to the person only once write_cause gave it a title, a path and a draft, so write them for every line you keep.
 - A CI check's name, such as a lane or a job, says where it failed, not why. Read the log, put each failure on the line of its own cause, and pass failures that are only the pull request's unfinished work.
 - An improvement record's tag is how the analysis at that turn's end described where the agent lost time though nothing failed, and its kind says how: no_doc, searched_again, wrong_guess or tool_friction. Records in different words can share one cause, so read their sessions before you join them.
+- When the input has told, Memory works beside you: it reads the improvement records too, finds the mistakes agents repeat in them, and starts every new session with a sentence against each; told lists those sentences now. An improvement record of a mistake an agent would not make had it known one sentence is Memory's, whether told has it yet or not: pass it, and strike a line that holds nothing else. Keep a problem that ends only when something in the repository changes: a script or check that fails whatever the agent knows, a document that is wrong, a step nothing guards. Memory reads no other signal, so judge records of the others as you would without it.
+- A memory_ignored record's tag names the memory, whose sentence told may show. Its sessions had that memory and went against it all the same, so telling is not enough: its fix is a script, a check or a hook that catches the mistake, or a change that makes the step unnecessary, and another document with the same sentence only when nothing else can work.
 - A shell command's head (cat, rg, grep, sed, ls, head, find and the like) is usually a search that found nothing while the agent was exploring, which is normal work. Pass such records unless the session shows the agent was stuck on them, and strike a line that holds only those.
 - Prefer attaching to an existing line over writing a new one. A struck line still takes new sightings of its problem, and Hide decides from them whether it comes back. A line struck by the operator is one the person skipped for now, not one found to be no problem.
 - Write a cause only when one root cause fits in one sentence and one pull request or one issue would deal with it.
@@ -395,18 +398,22 @@ pub(crate) fn input(
     turn: &Turn,
     carried: &Carried,
     index: &RecordIndex,
+    told: Option<&[Told]>,
     book: &Notebook,
     now_unix_ms: u64,
 ) -> String {
     let mut reads = carried.reads.clone();
     loop {
-        let value = json!({
+        let mut value = json!({
             "turn": {"number": turn.number, "turns_left": turn.left, "phase": turn.phase.as_str()},
             "notes": carried.notes,
             "last_turn": {"edits": carried.edits, "reads": reads},
             "records": records(index, now_unix_ms),
             "notebook": notebook(book),
         });
+        if let Some(told) = told {
+            value["told"] = json!(told);
+        }
         let text = serde_json::to_string(&value).expect("the input serializes");
         if text.len() <= policy::TURN_INPUT_BYTES || reads.is_empty() {
             return text;
@@ -480,7 +487,13 @@ mod tests {
             left: 27,
             phase: Phase::Explore,
         };
-        let text = input(&turn, &carried, &index, &book, 0);
+        let told = (1..=5)
+            .map(|number| Told {
+                memory: format!("m{number}"),
+                line: "가".repeat(200),
+            })
+            .collect::<Vec<_>>();
+        let text = input(&turn, &carried, &index, Some(&told), &book, 0);
         assert!(text.len() <= policy::TURN_INPUT_BYTES, "{}", text.len());
         let value: Value = serde_json::from_str(&text).unwrap();
         assert!(value["records"]["groups_not_shown"].as_u64().unwrap() > 0);

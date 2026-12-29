@@ -60,6 +60,7 @@ hide agent show <id|here|spawn id|intent>
 hide agent catalog [--device <device id>]
 hide agent adopt <id>
 hide agent sleep <id> [--actor <id>]
+hide agent switch <id> --profile <name> [--actor <id>]
 hide agent archive <id> [--actor <id>]
 hide agent end <id> [--actor <id>] [--keep-pane]
 ```
@@ -89,6 +90,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 - `hide agent sleep <id>` puts a resting child of yours (or yourself) to sleep: its process ends, its conversation is kept, and a `request` or `block` letter, or a reply to its own, wakes it; it answers `{"state":"ending"}`, or `asleep` when asked again, and refuses with a reason while the agent works, waits for the operator or is on the operator's screen.
   `hide agent end <id>` instead ends its registration and closes its pane, which ends the agent and every program it started; its conversation waits under Archived, where Resume brings it back, and `--keep-pane` ends only the registration.
   To end yourself, run `hide agent end <your id> --keep-pane`: without it your own pane closes, and the command never gets its answer.
+- `hide agent switch <id> --profile <name>` moves a Claude Code or Codex child of yours to another profile of its agent (`hide agent profile list`; `default` is the built-in one) and goes on there with the same conversation, id, pane and mission node: use it when its account reached its usage limit (`hide agent catalog`). It works on a resting, sleeping or limit-stopped agent and answers `{"state":"switched"}` once the conversation is open, which can take a minute; a refusal says what to do. Then tell the agent to go on with a `request` letter. The conversation and the files the agent read go to the other account, so switch only to an account the operator named or agreed to.
 - `hide agent archive <id>` does what the screen's `Archive session` does for that session: its conversation is saved, its panes close, and the operator resumes it from Archived; it answers `{"archived":"<id>","pane_id":"<pane>"}`, and refuses a session that is working with `archive_confirmation_required`, which only the operator confirms, from Hide's screen.
 
 ## Waiting

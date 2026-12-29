@@ -727,6 +727,20 @@ pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
         && !has_work_in_progress(agent)
 }
 
+/// Whether the agent's screen stands on the notice that its account's usage
+/// limit is used up (Codex CLI's) and nothing it started still runs: it reads
+/// as waiting for the operator, whose other account may take it over. An agent
+/// that shows its limit and goes on taking input (Claude Code) is at rest.
+pub(crate) fn stopped_at_limit(agent: &SidebarAgentSnapshot) -> bool {
+    let noticed = matches!(
+        agent.ask_subject,
+        Some(crate::model::AskSubject::Screen {
+            asks: hide_agent_adapter::definition::Asks::UsageLimit
+        })
+    );
+    noticed && !has_work_in_progress(agent)
+}
+
 /// Whether the row waits on someone: a question or approval of its own, a
 /// block, a wait it declared, a person's turn or a sleep.
 fn asks(agent: &SidebarAgentSnapshot) -> bool {

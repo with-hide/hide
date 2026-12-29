@@ -33,6 +33,8 @@ pub struct Settings {
     /// the head back on gives each part back what it had.
     pub memory_was_on: bool,
     pub quantity: Quantity,
+    /// Whether the operator chose it, or it is only the default.
+    pub quantity_picked: bool,
     pub apply_mode: ApplyMode,
     /// The places ⚙'s 읽을 곳 turned off (B5, D-52); a new record of a
     /// signal read there is not kept, a signal added later included.
@@ -48,6 +50,10 @@ struct StoredSettings {
     suggestions_enabled: bool,
     memory_was_on: bool,
     quantity: Quantity,
+    /// Absent from a store of before the default became `Few`, whose
+    /// `Normal` was the default and no choice.
+    #[serde(default)]
+    quantity_picked: Option<bool>,
     apply_mode: ApplyMode,
     #[serde(default)]
     groups_off: Option<BTreeSet<SignalGroup>>,
@@ -66,11 +72,19 @@ impl From<StoredSettings> for Settings {
                 .map(|signal| signal.group())
                 .collect()
         });
+        let quantity_picked = stored
+            .quantity_picked
+            .unwrap_or(stored.quantity != Quantity::Normal);
         Self {
             hide_ai_enabled: stored.hide_ai_enabled,
             suggestions_enabled: stored.suggestions_enabled,
             memory_was_on: stored.memory_was_on,
-            quantity: stored.quantity,
+            quantity: if quantity_picked {
+                stored.quantity
+            } else {
+                Quantity::default()
+            },
+            quantity_picked,
             apply_mode: stored.apply_mode,
             groups_off,
         }
@@ -84,6 +98,7 @@ impl Default for Settings {
             suggestions_enabled: true,
             memory_was_on: false,
             quantity: Quantity::default(),
+            quantity_picked: false,
             apply_mode: ApplyMode::default(),
             groups_off: BTreeSet::new(),
         }

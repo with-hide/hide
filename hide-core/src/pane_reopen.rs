@@ -113,6 +113,7 @@ pub(crate) fn reopen(
         ));
     }
     let wake = WakeRequest {
+        carry_from: None,
         pane_id: request.pane_id.clone(),
         kind: request.kind.clone(),
         name: request.name.clone(),
@@ -135,7 +136,9 @@ pub(crate) fn reopen(
                 // agent that started working since is told as busy, and
                 // nothing was signalled.
                 EndError::Busy(_) => PaneReopenFailure::AgentBusy,
-                EndError::Unread(_) | EndError::Failed(_) => PaneReopenFailure::EndRefused,
+                EndError::Unsent(_) | EndError::Unread(_) | EndError::Failed(_) => {
+                    PaneReopenFailure::EndRefused
+                }
             },
             detail: error.to_string(),
             end: Some(Err(error)),

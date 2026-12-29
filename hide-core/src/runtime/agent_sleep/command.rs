@@ -154,7 +154,8 @@ impl Runtime {
     }
 }
 
-fn refusal_code(refused: SleepRefused) -> &'static str {
+/// The code `hide agent sleep` answers a refused sleep with.
+pub(super) fn refusal_code(refused: SleepRefused) -> &'static str {
     match refused {
         SleepRefused::NoAgent => "agent_unavailable",
         SleepRefused::Unreachable => "agent_sleep_unreachable",
