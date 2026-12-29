@@ -1192,6 +1192,9 @@ pub fn next_action(code: &str) -> &'static str {
         "memory_recheck_full" => {
             "This Project already has 20 cards waiting to be checked; try again once some are checked"
         }
+        "memory_recheck_habit" => {
+            "This card says what agents kept getting wrong, which no document can confirm; if it is wrong, forget it with hide memory forget"
+        }
         "memory_stale_index_only" => {
             "A card seen only in the session-start list cannot be reported; only a card a prompt gave this session in full can be reported"
         }
@@ -1605,6 +1608,7 @@ mod tests {
             "memory_recheck_ai_off",
             "memory_recheck_not_given",
             "memory_recheck_full",
+            "memory_recheck_habit",
             "memory_stale_receipts_full",
             "memory_stale_session_limit",
             "memory_stale_project_limit",

@@ -524,6 +524,10 @@ mod tests {
         // Nothing asks the repository about it, or offers it a document.
         assert_eq!(store.due_checks(Some(P), now(), 8).unwrap(), 0);
         assert!(store.promotion_suggestions(P, now(), 8).unwrap().is_empty());
+        assert!(matches!(
+            store.recheck(P, summary.created[0], Requester::Operator, now()),
+            Err(MemoryError::Refused("recheck_habit"))
+        ));
     }
 
     #[test]

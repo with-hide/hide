@@ -1,4 +1,4 @@
-import { ArchiveRestoreIcon, ChevronDownIcon, ChevronRightIcon, FileIcon, LoaderCircleIcon, MoreHorizontalIcon, RefreshCwIcon, SettingsIcon, SparklesIcon, Trash2Icon, Undo2Icon, UserIcon } from "lucide-react";
+import { ArchiveRestoreIcon, ChevronDownIcon, ChevronRightIcon, FileIcon, LoaderCircleIcon, MoreHorizontalIcon, RefreshCwIcon, SearchIcon, SettingsIcon, SparklesIcon, Trash2Icon, Undo2Icon, UserIcon } from "lucide-react";
 import { namedHost, pullHost, pullLabel, useProjectHost } from "./codeHost";
 import { useUiStore } from "./ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -445,7 +445,7 @@ function Cards({ project, actions, busy }: { project: ProjectMemory; actions: Ac
       {noUsable ? <MemoryEmpty project={project} /> : project.enabled && project.analysis !== "ai_not_ready" && (checking || waiting) ? <MemoryExplanation project={project} /> : null}
       {project.rows.length === 0 ? null : (
         <>
-          <Input value={query} onChange={(event) => { editing.current = true; setQuery(event.target.value); }} placeholder={t("memory.search")} aria-label={t("memory.search")} data-memory-search="true" />
+          <Input value={query} onChange={(event) => { editing.current = true; setQuery(event.target.value); }} placeholder={t("memory.search")} aria-label={t("memory.search")} start={<SearchIcon aria-hidden="true" />} data-memory-search="true" />
           {project.search && cards.length === 0 ? <p className="text-caption text-muted-foreground">{t("memory.noMatch")}</p> : null}
           {project.search ? (
             <ol className="flex flex-col">
@@ -691,7 +691,7 @@ function CardDetail({ card, row, project, actions, busy }: { card: MemoryCard; r
       ) : null}
       {card.sources.length > 0 ? (
         <div className="flex flex-col gap-xxs">
-          <span className="text-caption text-muted-foreground">{t("memory.sources", { count: card.sources.length, human: humans })}</span>
+          <span className="text-caption text-muted-foreground">{row?.habit ? t("memory.seenIn", { count: row.habit.sessions }) : t("memory.sources", { count: card.sources.length, human: humans })}</span>
           {card.sources.map((source, index) => (
             <span key={index} className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-x-sm text-caption">
               <UserIcon aria-hidden="true" className={cn("size-(--size-icon-sm)", source.human ? "text-foreground" : "text-muted-foreground")} />
@@ -705,7 +705,7 @@ function CardDetail({ card, row, project, actions, busy }: { card: MemoryCard; r
       ) : null}
       {card.changes?.length ? <History card={card} project={project} actions={actions} busy={busy} /> : null}
       <div className="flex items-center justify-end gap-xs">
-        {rechecking ? (
+        {row?.habit ? null : rechecking ? (
           <span className="text-caption text-muted-foreground" data-memory-rechecking={card.number}>{t("memory.rechecking")}</span>
         ) : (
           <Button size="sm" variant="ghost" disabled={busy || !aiOn} title={aiOn ? undefined : t("memory.recheckNeedsAi")} onClick={() => actions.memoryAction(id, "recheck", card.number)} data-memory-recheck={card.number}>
