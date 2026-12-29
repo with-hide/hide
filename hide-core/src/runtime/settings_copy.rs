@@ -931,7 +931,9 @@ impl Runtime {
         for wanted in &ai.fallback {
             let entry = item(wanted)?;
             next.place(&entry, None);
-            next.add_fallback(entry, Some(wanted.model.clone()))
+            let model =
+                (wanted.model != entry.provider.default_model()).then(|| wanted.model.clone());
+            next.add_fallback(entry, model)
                 .map_err(|_| "ai_settings.fallback_refused".to_owned())?;
         }
         self.set_ai_settings(next);

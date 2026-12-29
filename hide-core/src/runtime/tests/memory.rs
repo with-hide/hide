@@ -860,7 +860,7 @@ fn a_recheck_from_the_memory_tab_is_refused_while_hide_ai_is_off() {
 /// operator was told of it, and the switch in Settings stops every read.
 #[test]
 fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
-    let (mut runtime, _) = opened_project();
+    let (mut runtime, workspace) = opened_project();
     runtime.ai_settings = Some(hide_ai::AiSettings {
         chosen: true,
         ..hide_ai::AiSettings::default()
@@ -882,13 +882,26 @@ fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
     answer(&mut runtime, true);
     assert_eq!(shown(&runtime), (true, false));
     assert!(runtime.memory_on());
+    // The fixture's rows are folders panes stand in, nobody's projects.
+    assert!(runtime.memory_unchosen_folders().is_empty());
+    assert!(!runtime.memory_turns_on(&workspace));
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .iter_mut()
+        .find(|row| row.id == workspace)
+        .unwrap()
+        .registered = true;
+    assert_eq!(runtime.memory_unchosen_folders().len(), 1);
     assert!(
-        !runtime.memory_unchosen_folders().is_empty(),
-        "the registered project's Memory is asked about once the operator was told"
+        runtime.memory_turns_on(&workspace),
+        "a registered project's Memory turns on once the operator was told"
     );
 
     answer(&mut runtime, false);
     assert_eq!(shown(&runtime), (false, false));
+    assert!(!runtime.memory_turns_on(&workspace));
     let context = crate::workspace_control::Context {
         device_id: runtime.node.as_str().to_owned(),
         workspace_id: "w".into(),
@@ -898,5 +911,17 @@ fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
     assert_eq!(
         runtime.memory_scope(&context, "pane").err(),
         Some("memory_off")
+    );
+
+    // Back on, what was said while it was off stays unread.
+    let before = crate::runtime::memory::now_ms();
+    answer(&mut runtime, true);
+    let since = runtime.ai_settings.as_ref().unwrap().memory_since_unix_ms;
+    assert!(since >= before);
+    answer(&mut runtime, true);
+    assert_eq!(
+        runtime.ai_settings.as_ref().unwrap().memory_since_unix_ms,
+        since,
+        "an answer that turns nothing on moves nothing"
     );
 }

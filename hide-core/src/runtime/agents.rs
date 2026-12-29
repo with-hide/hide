@@ -2675,6 +2675,9 @@ impl Runtime {
             next.usage_limit = limit;
         }
         if let Some(on) = payload.memory {
+            if on && !next.memory {
+                next.memory_since_unix_ms = crate::runtime::memory::now_ms();
+            }
             next.memory = on;
             next.memory_told = hide_memory::MEMORY_DISCLOSURE_VERSION as u32;
             if on {

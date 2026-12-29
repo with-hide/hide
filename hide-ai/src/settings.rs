@@ -88,6 +88,9 @@ pub struct AiSettings {
     /// stand, 0 before that: a project's Memory turns on by itself only at
     /// the version this build's Memory sends under.
     pub memory_told: u32,
+    /// When Memory was last turned back on for every project, in Unix ms, 0
+    /// while it never was off: what was said while it was off is not read.
+    pub memory_since_unix_ms: u64,
 }
 
 /// One item the operator added under "If <Runs on> can't answer".
@@ -129,8 +132,10 @@ struct RawSettingsOut {
     profile_machines: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "is_on")]
     memory: bool,
-    #[serde(skip_serializing_if = "is_untold")]
+    #[serde(skip_serializing_if = "is_zero")]
     memory_told: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    memory_since_unix_ms: u64,
     /// `models` holds only what the operator picked, from this version on.
     models_version: u32,
 }
@@ -177,6 +182,7 @@ impl From<AiSettings> for RawSettingsOut {
             profile_machines: settings.profile_machines,
             memory: settings.memory,
             memory_told: settings.memory_told,
+            memory_since_unix_ms: settings.memory_since_unix_ms,
             models_version: PICKED_MODELS_VERSION,
         }
     }
@@ -209,6 +215,8 @@ struct RawSettings {
     memory: bool,
     #[serde(default)]
     memory_told: u32,
+    #[serde(default)]
+    memory_since_unix_ms: u64,
     #[serde(default)]
     models_version: u32,
 }
@@ -268,6 +276,7 @@ impl From<RawSettings> for AiSettings {
                 .collect(),
             memory: raw.memory,
             memory_told: raw.memory_told,
+            memory_since_unix_ms: raw.memory_since_unix_ms,
         };
         for entry in raw.fallback {
             if let Some(entry_provider) = ProviderId::from_id(&entry.provider) {
@@ -297,6 +306,7 @@ impl Default for AiSettings {
             profile_machines: BTreeMap::new(),
             memory: on(),
             memory_told: 0,
+            memory_since_unix_ms: 0,
         }
     }
 }
@@ -309,8 +319,8 @@ fn is_on(value: &bool) -> bool {
     *value
 }
 
-fn is_untold(version: &u32) -> bool {
-    *version == 0
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// The agent a first run starts on when none can answer yet: the first in the
@@ -760,6 +770,12 @@ mod tests {
         assert_eq!(settings.model(&claude), "sonnet");
         assert_eq!(settings.for_memory().effective_model(&claude), "haiku");
         assert_eq!(settings.for_memory().effective_model(&codex), "gpt-6-luna");
+        settings.clear_model(&codex);
+        assert_eq!(
+            settings.for_memory().effective_model(&codex),
+            crate::codex::DEFAULT_MODEL,
+            "a provider with no light model keeps its default"
+        );
 
         settings.set_model(&claude, "sonnet");
         save(&home, &settings).unwrap();
@@ -778,6 +794,7 @@ mod tests {
         assert_eq!(settings.memory_told, 0);
         settings.memory = false;
         settings.memory_told = 3;
+        settings.memory_since_unix_ms = 1_700_000_000_000;
         save(&home, &settings).unwrap();
         assert_eq!(load(&home).unwrap(), settings);
         std::fs::remove_dir_all(home).expect("the temporary home is removable");

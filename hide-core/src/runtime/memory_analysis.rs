@@ -98,9 +98,13 @@ pub(super) struct MemoryWork {
     /// change moved the provider it asks.
     pass_cancel: Option<CancelToken>,
     pass_settings: Option<hide_ai::AiSettings>,
-    /// The registered folders a pass already settled by default, so each is
-    /// resolved once while this core runs; one no longer registered leaves.
+    /// The registered folders whose Project the store knows, so a pass asks
+    /// about each once while this core runs; one no longer registered leaves.
     settled_folders: BTreeSet<ProjectFolder>,
+    /// What the last pass resolved the catalog's folders to, and those it
+    /// could not read; both hold only folders the catalog showed then.
+    folder_projects: BTreeMap<ProjectFolder, String>,
+    unread_folders: BTreeSet<ProjectFolder>,
     /// The version of each profile item those settings ask, as its machine
     /// listed it when the pass started (`crate::ai::ItemProfiles::versions`).
     pass_profiles: Vec<Option<u64>>,
@@ -165,6 +169,9 @@ pub(super) struct ProjectMemoryWork {
 
 /// What a pass tells the runtime about one Project while it runs.
 enum PassReport {
+    /// A Project was turned on by default: a tool open on it shows so now,
+    /// not when the pass and its provider calls have ended.
+    TurnedOn,
     CheckState {
         project_id: String,
         state: MemoryAnalysisState,
@@ -216,8 +223,10 @@ struct PassOutcome {
     /// The agents each walked Project's session read was cut for.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
     unread_words: super::memory_verify::UnreadSessions,
-    /// The folders whose Project's Memory was settled by default this pass.
+    /// The registered folders whose Project the store knows now.
     settled_folders: Vec<ProjectFolder>,
+    folder_projects: BTreeMap<ProjectFolder, String>,
+    unread_folders: BTreeSet<ProjectFolder>,
 }
 
 /// Whether the operator was told of Memory at the disclosure this build
@@ -551,7 +560,12 @@ impl Runtime {
             })
             .flatten();
         let unchosen = self.memory_unchosen_folders();
+        let catalog = self.memory_catalog(|_, _| true);
         let on = self.memory_on();
+        let since_unix_ms = self
+            .ai_settings
+            .as_ref()
+            .map_or(0, |settings| settings.memory_since_unix_ms);
         let held = self
             .memory_work
             .projects
@@ -589,6 +603,10 @@ impl Runtime {
         work.next_pass_unix_ms = now_unix_ms.saturating_add(MEMORY_PASS_INTERVAL_MS);
         let input = PassInput {
             on,
+            since_unix_ms,
+            catalog,
+            folder_projects: work.folder_projects.clone(),
+            unread_folders: work.unread_folders.clone(),
             unchosen,
             nodes,
             unreached,
@@ -656,9 +674,12 @@ impl Runtime {
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
-        // A Project turned on by default shows so in a tool that is open on it.
-        let turned_on = !outcome.settled_folders.is_empty();
         work.settled_folders.extend(outcome.settled_folders);
+        // A pass that ended before it read the catalog learned nothing of it.
+        if !outcome.folder_projects.is_empty() || !outcome.unread_folders.is_empty() {
+            work.folder_projects = outcome.folder_projects;
+            work.unread_folders = outcome.unread_folders;
+        }
         if outcome.wants_usage {
             work.usage_wanted_until_unix_ms = now_ms().saturating_add(USAGE_WANTED_MS);
         }
@@ -678,9 +699,6 @@ impl Runtime {
         }
         if changed {
             self.sync_project_memory();
-        }
-        if turned_on {
-            self.refresh_project_memory();
         }
         changed
     }
@@ -711,16 +729,37 @@ impl Runtime {
         }
     }
 
-    /// The registered folders whose Project Memory may still be turned on by
-    /// default: none before the operator was told, or while it is off.
-    pub(super) fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
-        let registered = self
-            .catalog_workspaces()
+    /// The catalog's folders that pass `shown`, each with its machine.
+    fn memory_catalog(
+        &self,
+        shown: impl Fn(&Self, &crate::model::WorkspaceSnapshot) -> bool,
+    ) -> BTreeSet<ProjectFolder> {
+        self.catalog_workspaces()
+            .filter(|workspace| shown(self, workspace))
             .filter_map(|workspace| {
                 let node = self.memory_folder_node(&workspace.device_id)?;
                 Some((node, workspace.path.clone()))
             })
-            .collect::<BTreeSet<_>>();
+            .collect()
+    }
+
+    /// Whether the next pass may turn the Memory of `workspace_id`'s Project
+    /// on by default, so its switch is on for the operator already.
+    pub(super) fn memory_turns_on(&mut self, workspace_id: &str) -> bool {
+        let Ok(folder) = self.memory_folder(workspace_id) else {
+            return false;
+        };
+        self.memory_unchosen_folders().contains(&folder)
+    }
+
+    /// The registered folders whose Project Memory may still be turned on by
+    /// default: none before the operator was told, or while it is off.
+    pub(super) fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
+        // A row a pane's folder made is nobody's project, and a paired machine
+        // runs its own Hide, which reads its own projects.
+        let registered = self.memory_catalog(|runtime, workspace| {
+            workspace.registered && !runtime.keeps_own_settings(&workspace.device_id)
+        });
         self.memory_work
             .settled_folders
             .retain(|folder| registered.contains(folder));
@@ -795,6 +834,9 @@ impl Runtime {
         let Some(seen) = seen else {
             return;
         };
+        if settings.memory != seen.memory {
+            self.refresh_project_memory();
+        }
         // Memory turned on for every project is not made to wait a minute.
         if settings.memory && (!seen.memory || !memory_told(&seen)) {
             self.memory_work.next_pass_unix_ms = 0;
@@ -883,6 +925,10 @@ impl Runtime {
     fn apply_memory_report(&mut self, report: PassReport) -> bool {
         let now = now_ms();
         let project_id = match &report {
+            PassReport::TurnedOn => {
+                self.refresh_project_memory();
+                return false;
+            }
             PassReport::Analyzing { project_id }
             | PassReport::CheckState { project_id, .. }
             | PassReport::Analyzed { project_id, .. }
@@ -1082,6 +1128,14 @@ struct PassInput {
     /// Memory is on for every project (Settings › Hide AI › Memory). Off,
     /// the pass reads and asks nothing and lets go of the closed sessions.
     on: bool,
+    /// When Memory was last turned back on for every project.
+    since_unix_ms: u64,
+    /// Every folder the catalog shows, a pane's as well as a registered
+    /// project's, with the Projects earlier passes resolved them to and the
+    /// folders the last one could not read.
+    catalog: BTreeSet<ProjectFolder>,
+    folder_projects: BTreeMap<ProjectFolder, String>,
+    unread_folders: BTreeSet<ProjectFolder>,
     /// Registered folders no pass settled yet: a Project of theirs nobody
     /// chose for is turned on.
     unchosen: Vec<ProjectFolder>,
@@ -1169,7 +1223,8 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             return outcome;
         }
     };
-    turn_on_by_default(input, &store, &mut outcome);
+    let shown = resolve_catalog(input, &mut outcome);
+    turn_on_by_default(input, &store, &shown, &mut outcome, report);
     let mut projects = Vec::new();
     for (node, link) in &input.nodes {
         match store.enabled_projects(node.as_str()) {
@@ -1207,6 +1262,11 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         if input.cancel.is_cancelled() {
             walked_all = false;
             break;
+        }
+        if !shown.holds(node, &project_id, &root)
+            && !hide_memory::own_folder(&input.database, std::path::Path::new(&root))
+        {
+            continue;
         }
         let mut tally = ProjectTally::default();
         let walked = walk_project(
@@ -1305,12 +1365,76 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
     outcome
 }
 
-/// Turns Memory on for the Projects nobody chose for (operator decision
-/// 2026-12-29): each registered folder is resolved to its Project once, on
-/// its own machine, and a Project the store already knows keeps its switch.
-/// One whose whole Hide AI is off stays off, and is asked about again once it
-/// is back on. A folder that cannot be resolved now is tried by the next pass.
-fn turn_on_by_default(input: &PassInput, store: &MemoryStore, outcome: &mut PassOutcome) {
+/// The Projects of the folders the catalog shows, and the folders whose
+/// Project could not be read now.
+#[derive(Default)]
+struct Shown {
+    projects: BTreeMap<ProjectFolder, String>,
+    unread: Vec<ProjectFolder>,
+}
+
+impl Shown {
+    /// Whether the catalog still shows the Project at `root` on `node`: a
+    /// Project taken out of Hide keeps its cards and its switch, and none of
+    /// its conversations is read. A folder that cannot be read now stands for
+    /// the Project it is in.
+    fn holds(&self, node: &NodeId, project_id: &str, root: &str) -> bool {
+        self.projects.values().any(|shown| shown == project_id)
+            || self.unread.iter().any(|(on, path)| {
+                on == node
+                    && path
+                        .strip_prefix(root)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+            })
+    }
+}
+
+/// Resolves the catalog's folders to their Projects, each once while this
+/// core runs; one that cannot be read is tried again by the next pass and
+/// logged the first time.
+fn resolve_catalog(input: &PassInput, outcome: &mut PassOutcome) -> Shown {
+    let mut shown = Shown::default();
+    for folder in &input.catalog {
+        if let Some(project) = input.folder_projects.get(folder) {
+            shown.projects.insert(folder.clone(), project.clone());
+            continue;
+        }
+        let (node, path) = folder;
+        let Some((_, link)) = input.nodes.iter().find(|(linked, _)| linked == node) else {
+            shown.unread.push(folder.clone());
+            continue;
+        };
+        match project_identity(link.as_ref(), node, path) {
+            Ok(identity) => {
+                shown.projects.insert(folder.clone(), identity.id);
+            }
+            Err(message) => {
+                if !input.unread_folders.contains(folder) {
+                    crate::diagnostic!(json!({
+                        "component": "memory", "kind": "project.folder_unread",
+                        "device": node.as_str(), "message": message,
+                    }));
+                }
+                outcome.unread_folders.insert(folder.clone());
+                shown.unread.push(folder.clone());
+            }
+        }
+    }
+    outcome.folder_projects = shown.projects.clone();
+    shown
+}
+
+/// Turns Memory on for the registered Projects nobody chose for (operator
+/// decision 2026-12-29). A Project the store knows keeps its switch, and one
+/// whose whole Hide AI is off stays off and is asked about again once that is
+/// back on. Never one of Hide's own folders, whose Memory is their bot's.
+fn turn_on_by_default(
+    input: &PassInput,
+    store: &MemoryStore,
+    shown: &Shown,
+    outcome: &mut PassOutcome,
+    report: &mut dyn FnMut(PassReport),
+) {
     if input.unchosen.is_empty() {
         return;
     }
@@ -1332,39 +1456,69 @@ fn turn_on_by_default(input: &PassInput, store: &MemoryStore, outcome: &mut Pass
         }
     };
     for folder in &input.unchosen {
-        if input.cancel.is_cancelled() {
-            return;
-        }
-        let (node, path) = folder;
-        let Some((_, link)) = input.nodes.iter().find(|(linked, _)| linked == node) else {
+        let Some(project_id) = shown.projects.get(folder) else {
             continue;
         };
-        let turned = project_identity(link.as_ref(), node, path).and_then(|identity| {
-            if off.contains(&identity.id) {
-                return Ok(None);
-            }
-            store
-                .turn_on_by_default(&identity.id, &identity.root, node.as_str())
-                .map(|made| Some((identity.id, made)))
-                .map_err(|error| error.to_string())
-        });
-        match turned {
-            Ok(None) => {}
-            Ok(Some((project_id, made))) => {
-                if made {
+        if off.contains(project_id) {
+            continue;
+        }
+        match turn_on(input, store, folder, project_id) {
+            Ok(turned) => {
+                outcome.settled_folders.push(folder.clone());
+                if turned {
                     crate::diagnostic!(json!({
                         "component": "memory", "kind": "project.on_by_default",
-                        "project_id": project_id, "device": node.as_str(),
+                        "project_id": project_id, "device": folder.0.as_str(),
                     }));
+                    report(PassReport::TurnedOn);
                 }
-                outcome.settled_folders.push(folder.clone());
             }
             Err(message) => crate::diagnostic!(json!({
                 "component": "memory", "kind": "project.on_by_default_failed",
-                "device": node.as_str(), "message": message,
+                "project_id": project_id, "device": folder.0.as_str(), "message": message,
             })),
         }
     }
+}
+
+/// Turns one Project on unless the store knows it, and answers whether it
+/// did. A switch the operator turned off meanwhile cancels the pass before
+/// its own write is made, so a row made after that is taken back here, and
+/// one made before it is turned off by that write.
+fn turn_on(
+    input: &PassInput,
+    store: &MemoryStore,
+    (node, path): &ProjectFolder,
+    project_id: &str,
+) -> Result<bool, String> {
+    match store.project_enabled(project_id) {
+        Ok(_) => return Ok(false),
+        Err(hide_memory::MemoryError::ProjectMissing) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let link = input
+        .nodes
+        .iter()
+        .find(|(linked, _)| linked == node)
+        .map(|(_, link)| link)
+        .ok_or("link_down")?;
+    let identity = project_identity(link.as_ref(), node, path)?;
+    if identity.id != project_id {
+        return Err("project_moved".to_owned());
+    }
+    if hide_memory::own_folder(&input.database, &identity.root) {
+        return Ok(false);
+    }
+    let made = store
+        .turn_on_by_default(project_id, &identity.root, node.as_str())
+        .map_err(|error| error.to_string())?;
+    if made && input.cancel.is_cancelled() {
+        store
+            .take_back_default(project_id)
+            .map_err(|error| error.to_string())?;
+        return Err("cancelled".to_owned());
+    }
+    Ok(made)
 }
 
 /// The log kinds of a session whose receipts, or whose analysis, failed.
@@ -1762,7 +1916,8 @@ fn walk_project(
     }
     let began = store
         .project_began(project_id)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .max(input.since_unix_ms);
     // Whether this walk leaves nothing for the next to do, and when its first
     // session would come due by the clock.
     let mut settled_walk = key.is_some();
@@ -1824,8 +1979,8 @@ fn walk_project(
                 }
             }
         }
-        // A conversation that ended before the Project's Memory began is not
-        // sent: turning Memory on reads what is said from then on.
+        // A conversation that ended before the Project's Memory began, or
+        // while Memory was off for every project, is not sent.
         let last = stat.modified_unix_ms.unwrap_or(session.updated_at_unix_ms);
         let pending = last >= began && analysis_pending(store, project_id, &session, &stat)?;
         if closed && !pending {
@@ -3975,6 +4130,12 @@ mod tests {
         off: std::cell::Cell<bool>,
         /// Registered folders no pass settled yet.
         unchosen: std::cell::RefCell<Vec<ProjectFolder>>,
+        /// The Project was taken out of Hide: no catalog row shows it.
+        gone: std::cell::Cell<bool>,
+        /// When Memory was last turned back on for every project.
+        since: std::cell::Cell<u64>,
+        /// The pass is cancelled before it starts.
+        cancelled: std::cell::Cell<bool>,
     }
 
     const SESSION: &str = "claude-memory-pass";
@@ -3993,6 +4154,23 @@ mod tests {
             .unwrap()
             .execute("UPDATE projects SET created_at_ms=0", [])
             .unwrap();
+    }
+
+    /// A catalog that shows every Project the store holds.
+    fn whole_catalog(database: &Path) -> BTreeSet<ProjectFolder> {
+        let store = rusqlite::Connection::open(database).unwrap();
+        let mut rows = store
+            .prepare("SELECT device_id,root FROM projects")
+            .unwrap();
+        rows.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .map(|row| {
+            let (device, root) = row.unwrap();
+            (NodeId::parse(&device).unwrap(), root)
+        })
+        .collect()
     }
 
     impl Fixture {
@@ -4114,6 +4292,9 @@ mod tests {
                 check_states: Default::default(),
                 off: Default::default(),
                 unchosen: Default::default(),
+                gone: Default::default(),
+                since: Default::default(),
+                cancelled: Default::default(),
             };
             fixture.write(&fixture.lines);
             fixture
@@ -4206,6 +4387,16 @@ mod tests {
             let backend: Arc<dyn AiBackend> = self.backend.clone();
             let input = PassInput {
                 on: !self.off.get(),
+                since_unix_ms: self.since.get(),
+                catalog: if self.gone.get() {
+                    BTreeSet::new()
+                } else {
+                    let mut catalog = whole_catalog(&self.database);
+                    catalog.extend(self.unchosen.borrow().iter().cloned());
+                    catalog
+                },
+                folder_projects: Default::default(),
+                unread_folders: Default::default(),
                 unchosen: self.unchosen.borrow().clone(),
                 nodes,
                 unreached,
@@ -4234,7 +4425,13 @@ mod tests {
                 )),
                 delegated: delegated.iter().map(|id| (*id).to_owned()).collect(),
                 language: hide_ai::OutputLanguage::English,
-                cancel: CancelToken::new(),
+                cancel: {
+                    let cancel = CancelToken::new();
+                    if self.cancelled.get() {
+                        cancel.cancel();
+                    }
+                    cancel
+                },
                 failed_reads: self.failed_reads.borrow().clone(),
                 walks: self.walks.borrow().clone(),
                 cut_stores: HashMap::new(),
@@ -4289,6 +4486,10 @@ mod tests {
             let backend: Arc<dyn AiBackend> = self.backend.clone();
             let input = PassInput {
                 on: true,
+                since_unix_ms: 0,
+                catalog: whole_catalog(&self.database),
+                folder_projects: Default::default(),
+                unread_folders: Default::default(),
                 unchosen: Vec::new(),
                 nodes: vec![],
                 unreached: vec![],
@@ -5361,6 +5562,60 @@ mod tests {
         );
     }
 
+    /// The operator turned the Project's Hide AI off while a pass was turning
+    /// its Memory on: that press cancelled the pass, which leaves no row.
+    #[test]
+    fn a_pass_cancelled_while_it_turns_a_project_on_leaves_it_as_it_was() {
+        let fixture = Fixture::new();
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.unchosen.borrow_mut().push((
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        ));
+        fixture.cancelled.set(true);
+        let (_, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert!(outcome.settled_folders.is_empty());
+        assert!(matches!(
+            fixture.store().project_enabled(&fixture.project_id),
+            Err(hide_memory::MemoryError::ProjectMissing)
+        ));
+    }
+
+    #[test]
+    fn a_project_taken_out_of_hide_is_not_read_and_keeps_its_switch() {
+        let fixture = Fixture::new();
+        fixture.gone.set(true);
+        assert!(fixture.pass(false, true).is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+        assert!(
+            fixture
+                .store()
+                .project_enabled(&fixture.project_id)
+                .unwrap()
+        );
+
+        fixture.gone.set(false);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    #[test]
+    fn a_conversation_that_ended_while_memory_was_off_for_every_project_is_not_read() {
+        let fixture = Fixture::new();
+        fixture.age_session(1);
+        fixture.since.set(now_ms() - 1_000);
+        assert!(fixture.pass(false, true).is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+
+        // It goes on after that, and is read.
+        fixture.write(&fixture.lines);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
     #[test]
     fn memory_off_for_every_project_asks_nothing_and_lets_go_of_the_closed_session() {
         let fixture = Fixture::new();
@@ -6142,6 +6397,10 @@ mod tests {
         ]);
         let input = PassInput {
             on: true,
+            since_unix_ms: 0,
+            catalog: whole_catalog(&fixture.database),
+            folder_projects: Default::default(),
+            unread_folders: Default::default(),
             unchosen: Vec::new(),
             nodes: vec![(crate::node::test_node(), fixture.node.clone())],
             unreached: vec![],
@@ -6462,6 +6721,10 @@ mod tests {
         let peer_node = NodeId::parse("node-peer").unwrap();
         let input = PassInput {
             on: true,
+            since_unix_ms: 0,
+            catalog: whole_catalog(&full.database),
+            folder_projects: Default::default(),
+            unread_folders: Default::default(),
             unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),
@@ -6584,6 +6847,10 @@ mod tests {
             );
             let input = PassInput {
                 on: true,
+                since_unix_ms: 0,
+                catalog: whole_catalog(&full.database),
+                folder_projects: Default::default(),
+                unread_folders: Default::default(),
                 unchosen: Vec::new(),
                 nodes: vec![
                     (crate::node::test_node(), full.node.clone()),
@@ -6740,6 +7007,10 @@ mod tests {
         let peer_node = NodeId::parse("node-peer").unwrap();
         let input = PassInput {
             on: true,
+            since_unix_ms: 0,
+            catalog: whole_catalog(&full.database),
+            folder_projects: Default::default(),
+            unread_folders: Default::default(),
             unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),

@@ -1696,8 +1696,18 @@ impl MemoryStore {
         Ok(made > 0)
     }
 
+    /// Takes a row [`Self::turn_on_by_default`] just made back, as if nobody
+    /// had chosen for the Project yet.
+    pub fn take_back_default(&self, project_id: &str) -> Result<(), MemoryError> {
+        self.require_writer()?;
+        self.connection
+            .execute("DELETE FROM projects WHERE id=?1", [project_id])?;
+        certify_projection(&self.connection)?;
+        Ok(())
+    }
+
     /// When the Project's Memory began: a conversation that ended before it
-    /// is not read, so turning Memory on never sends a Project's past.
+    /// is not read, so a Project's first Memory never sends its past.
     pub fn project_began(&self, project_id: &str) -> Result<u64, MemoryError> {
         self.connection
             .query_row(

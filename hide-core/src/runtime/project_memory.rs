@@ -34,6 +34,9 @@ pub(super) struct ProjectMemoryWork {
     path: Option<(crate::node::NodeId, String)>,
     /// Memory's id for the opened Project, once a read resolved it.
     pub(super) project_id: Option<String>,
+    /// The opened Project's own switch as the last read found it, whatever
+    /// the one for every project says.
+    pub(super) row_on: bool,
     /// The card shown in full and the screen's search words.
     expanded: Option<u64>,
     search: Option<String>,
@@ -266,14 +269,9 @@ impl Runtime {
             database: self.memory_database_path(),
             caller: caller_kind,
             on: self.memory_on(),
-            settings: self
-                .ai_active()
-                .then(|| {
-                    self.ai_settings
-                        .as_ref()
-                        .map(hide_ai::AiSettings::for_memory)
-                })
-                .flatten(),
+            // An `add` has its caller waiting, so it is asked of the model
+            // the rest of Hide AI uses, not Memory's light one.
+            settings: self.ai_active().then(|| self.ai_settings.clone()).flatten(),
             language: self.output_language(),
             caller_agents,
             branches,
@@ -446,6 +444,7 @@ impl Runtime {
         if !same {
             self.project_memory.reads.succeeded();
             self.project_memory.project_id = None;
+            self.project_memory.row_on = false;
             self.project_memory.expanded = None;
             self.project_memory.search = None;
             self.memory_section().project = Some(ProjectMemorySnapshot {
@@ -478,7 +477,7 @@ impl Runtime {
     /// Where a catalog Project's Memory is read from, with the machine that
     /// reads its files. Every registered device keeps its Projects' Memory
     /// in the core's store; reading waits for its link and reader.
-    fn memory_folder(
+    pub(super) fn memory_folder(
         &self,
         workspace_id: &str,
     ) -> Result<(crate::node::NodeId, String), MemoryUnavailableSnapshot> {
@@ -734,12 +733,17 @@ impl Runtime {
             }
         };
         self.project_memory.project_id = Some(load.project_id);
+        let row_on = load.state.as_ref().is_some_and(|state| state.enabled);
+        self.project_memory.row_on = row_on;
+        // Off for every project, no project's Memory is on, whatever its own
+        // switch keeps; every screen draws this one answer.
+        let on_for_all = self.memory_on();
         let Some(project) = self.memory_section().project.as_mut() else {
             return false;
         };
         project.loading = false;
         project.unavailable = None;
-        project.enabled = load.state.as_ref().is_some_and(|state| state.enabled);
+        project.enabled = row_on && on_for_all;
         project.consent_required = load
             .state
             .as_ref()
@@ -1418,12 +1422,11 @@ fn switch_project(
                 .map_err(|error| error.to_string())?;
             Ok(None)
         }
-        MemoryAction::Disable => {
-            store
-                .set_enabled(id, false, false)
-                .map_err(|error| error.to_string())?;
-            Ok(None)
-        }
+        // A Project the store never held has no Memory to turn off.
+        MemoryAction::Disable => match store.set_enabled(id, false, false) {
+            Ok(()) | Err(hide_memory::MemoryError::ProjectMissing) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        },
         MemoryAction::Delete => {
             let deletion = store
                 .delete_project_data(id)

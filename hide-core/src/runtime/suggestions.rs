@@ -424,7 +424,10 @@ impl Runtime {
             });
             return false;
         }
-        let memory_on = self.memory_shown_on(&payload.workspace_id);
+        // A pass can be turning this Project's Memory on right now: it counts
+        // as on, so it is turned off here and given back with the switch.
+        let memory_on = self.memory_switch_on(&payload.workspace_id)
+            || self.memory_turns_on(&payload.workspace_id);
         self.send_suggestions(Command::Settings {
             project,
             change: SettingsChange::HideAiOff { memory_on },
@@ -435,14 +438,16 @@ impl Runtime {
         false
     }
 
-    /// Whether the Memory tab shows this Project's Memory on; the head switch
-    /// is pressed from that same tool, so it is the Project in hand.
-    fn memory_shown_on(&self, workspace_id: &str) -> bool {
-        self.snapshot
-            .memory
-            .as_ref()
-            .and_then(|memory| memory.project.as_ref())
-            .is_some_and(|memory| memory.workspace_id == workspace_id && memory.enabled)
+    /// Whether this Project's own Memory switch is on; the head switch is
+    /// pressed from the tool that reads it, so it is the Project in hand.
+    fn memory_switch_on(&self, workspace_id: &str) -> bool {
+        self.project_memory.row_on
+            && self
+                .snapshot
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.project.as_ref())
+                .is_some_and(|memory| memory.workspace_id == workspace_id)
     }
 
     fn set_memory_enabled(&mut self, workspace_id: String, on: bool) -> bool {
@@ -671,7 +676,8 @@ impl Runtime {
             .suggestions_work
             .opened
             .as_ref()
-            .is_some_and(|opened| self.memory_shown_on(&opened.workspace_id));
+            .is_some_and(|opened| self.memory_switch_on(&opened.workspace_id))
+            && self.memory_on();
         let branches = self.branch_overlay();
         let agents = self.attempt_agent_panes();
         self.suggestions_work.laid_agents = agents.clone();
