@@ -2087,7 +2087,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "start", request_id: requestId, device_id: deviceId, agent } });
     },
 
-    /** Lets go of that sign-in: one that waits ends, and an account with no name yet is signed out and removed. */
+    /** Lets go of that sign-in: one that waits ends, and an account with no name yet is removed. */
     endAccountSignIn(requestId: string) {
       dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "end", request_id: requestId } });
     },

@@ -89,7 +89,6 @@ any = ["/OPENAI_API_KEY", "/tokens/access_token"]
 # team's account id is every member's, so the email tells two of them apart.
 [account.sign_in]
 run = ["login"]
-undo = ["logout"]
 
 [account.sign_in.who]
 claims = "/tokens/id_token"

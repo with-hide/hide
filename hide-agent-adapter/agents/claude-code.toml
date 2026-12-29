@@ -103,7 +103,6 @@ any = ["/claudeAiOauth/accessToken", "/claudeAiOauth/refreshToken"]
 # one organization's, and one person can be in several.
 [account.sign_in]
 run = ["auth", "login", "--claudeai"]
-undo = ["auth", "logout"]
 browser_variable = true
 
 [account.sign_in.who]

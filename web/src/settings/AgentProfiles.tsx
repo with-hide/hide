@@ -276,7 +276,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     ) : null;
 
   let overlay: ReactNode = null;
-  if (open?.kind === "sign_in" && shown) {
+  // The core lets go of the slot as it answers the add: the dialog closes with that answer.
+  const added = sent?.change.op === "add" && answer?.state === "done";
+  if (open?.kind === "sign_in" && shown && !added) {
     const step = signInStep(open.agent);
     const name = open.name ?? (step.step === "named" ? step.who : null) ?? "";
     const end = () => actions.endAccountSignIn(open.request);

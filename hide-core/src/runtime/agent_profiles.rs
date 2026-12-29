@@ -205,6 +205,7 @@ impl Runtime {
                 })?;
         }
         self.agent_profile_busy = true;
+        self.account_add_begins(&change);
         Ok(Prepared {
             machine: machine.to_owned(),
             link,
@@ -779,9 +780,11 @@ impl Runtime {
         if let Some(list) = &outcome.list {
             changed |= self.ingest_profiles(&job.machine, kit::ProfilesRead::Listed(list.clone()));
         }
-        if outcome.result.is_ok() {
-            changed |= self.account_sign_in_named(&job.change);
-        }
+        changed |= self.account_add_ended(match &outcome.result {
+            Ok(_) => Some(true),
+            Err(refusal) if refusal.code == profiles::UNANSWERED => None,
+            Err(_) => Some(false),
+        });
         if let (Change::Remove { id, .. }, Ok(_)) = (&job.change, &outcome.result) {
             changed |= self.forget_project_profile(&job.machine, id);
         }
@@ -817,6 +820,7 @@ impl Runtime {
         // A removal that ended without an outcome may still be made: its
         // profile reads as being removed until a list settles it.
         self.agent_profile_busy = false;
+        self.account_add_ended(None);
         if let Some(answer) = self
             .snapshot
             .status

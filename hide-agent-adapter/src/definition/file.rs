@@ -1863,8 +1863,6 @@ pub struct AccountRule {
 pub struct SignInRule {
     /// Its arguments that sign in.
     pub run: Vec<String>,
-    /// Its arguments that take the account's sign-in away again.
-    pub undo: Vec<String>,
     /// It hands its page to the program `BROWSER` names, and the page it
     /// prints is another one, which wants a code pasted back. Without this
     /// the page it prints is the one it opens.
@@ -2245,13 +2243,11 @@ fn is_pointer(pointer: &str) -> bool {
 }
 
 fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
-    for (key, words) in [("run", &rule.run), ("undo", &rule.undo)] {
-        let plain = |word: &String| {
-            !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        };
-        if words.is_empty() || words.len() > 8 || !words.iter().all(plain) {
-            return Err(format!(".{key} is 1 to 8 plain arguments"));
-        }
+    let plain = |word: &String| {
+        !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    if rule.run.is_empty() || rule.run.len() > 8 || !rule.run.iter().all(plain) {
+        return Err(".run is 1 to 8 plain arguments".into());
     }
     let WhoRule { id, name, claims } = &rule.who;
     let mut pointers = id.iter().chain(claims).chain([name]);

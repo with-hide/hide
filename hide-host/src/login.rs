@@ -55,6 +55,15 @@ pub(crate) fn login(kind: &str, account: &Account) -> Option<ProfileLogin> {
     Some(answer)
 }
 
+/// Takes away what `account`'s sign-in keeps outside its folder, for a folder
+/// about to be removed. The agent's own sign-out is not asked: it ends the
+/// sign-in at the provider too, which may end another of the same account.
+pub(crate) fn forget(kind: &str, account: &Account) -> Result<(), &'static str> {
+    answers().remove(&(kind.to_owned(), account.key.clone()));
+    let adapter = hide_agent_adapter::adapter(kind).ok_or("agent_unknown")?;
+    claude::forget(adapter, account)
+}
+
 /// [`login`] as it is now, read again whatever it answered before.
 pub(crate) fn now(kind: &str, account: &Account) -> Option<ProfileLogin> {
     answers().remove(&(kind.to_owned(), account.key.clone()));

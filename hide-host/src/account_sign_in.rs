@@ -8,14 +8,14 @@
 //! Until a profile names the folder it carries a mark ([`MARK`]), and only a
 //! marked folder no profile names is ever removed: on every end of a sign-in
 //! but a new account's, when the operator gives that one up ([`discard`]),
-//! and, for one a stopped node left, at a later sign-in. Its sign-in is taken
-//! away by the agent first, since Claude Code keeps it in the macOS keychain
-//! and not in the folder.
+//! and, for one a stopped node left, at a later sign-in. What the sign-in
+//! keeps outside the folder goes first (`login::forget`), since Claude Code
+//! keeps it in the macOS keychain.
 
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError, TryLockError, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -36,8 +36,6 @@ const MARK: &str = ".hide-signing-in";
 const LEFT_AFTER: Duration = Duration::from_secs(60 * 60);
 const POLL: Duration = Duration::from_millis(200);
 const HEARTBEAT: Duration = Duration::from_secs(1);
-/// How long the agent has to take a sign-in away again.
-const UNDO_WITHIN: Duration = Duration::from_secs(15);
 /// The largest account file read: Claude Code keeps an account beside the
 /// history of every project, a megabyte and more.
 const WHO_LIMIT: u64 = 32 * 1024 * 1024;
@@ -67,11 +65,12 @@ pub fn sign_in(
             program
                 .map_err(|why| failed(&agent, "program", &why, SignInFailure::NotInstalled))
                 .and_then(|program| {
-                    sweep(&agent, &home, &known, &program);
+                    sweep(&agent, &home, &known);
                     let machine = Machine {
                         home: &home,
                         known: &known,
                         program: &program,
+                        environment: &terminal_environment(),
                         opener: OPENER,
                         within: SIGN_IN_WITHIN,
                     };
@@ -82,8 +81,8 @@ pub fn sign_in(
     Ok(answer.unwrap_or_else(|failure| SignInAnswer::Failed { failure }))
 }
 
-/// Signs the account in `folder` out again and removes it, unless a profile
-/// runs in it by now or it is no folder a sign-in made.
+/// Removes the account in `folder` with its sign-in, unless a profile runs in
+/// it by now or it is no folder a sign-in made.
 pub fn discard(env: &Env, kind: &str, folder: &str) -> HostResult<()> {
     let agent = agent(kind)?;
     let home = env.home("HOME is not set, so no account is kept under it")?;
@@ -96,13 +95,16 @@ pub fn discard(env: &Env, kind: &str, folder: &str) -> HostResult<()> {
             "This folder is not an account waiting for its name",
         ));
     }
-    let program = crate::profiles::program_start(agent.adapter.executables[0]);
-    remove(&agent, &home, &folder, program.as_ref().ok());
+    remove(&agent, &home, &folder);
     Ok(())
 }
 
-/// `folder` is a profile's account now.
-pub(crate) fn named(folder: &Path) {
+/// `account` is a profile's: whatever happens to the profile later, its folder
+/// is the operator's.
+pub(crate) fn named(account: &Account) {
+    let Some(folder) = account.path(AccountPath::State) else {
+        return;
+    };
     match std::fs::remove_file(folder.join(MARK)) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -142,8 +144,18 @@ struct Machine<'a> {
     home: &'a Path,
     known: &'a [Known],
     program: &'a ProfileProgram,
+    environment: &'a [(OsString, OsString)],
     opener: &'a str,
     within: Duration,
+}
+
+/// What a terminal of the operator's has: a daemon the Dock started lacks what
+/// their shell exports, such as a proxy.
+fn terminal_environment() -> Vec<(OsString, OsString)> {
+    use hide_platform::programs::{account_environment, account_path};
+    let mut environment = account_environment().map_or_else(Vec::new, |all| all.to_vec());
+    environment.extend(account_path().map(|path| ("PATH".into(), path)));
+    environment
 }
 
 /// An account of the machine: the profile it was found by, and where it is.
@@ -154,14 +166,13 @@ pub(crate) type Known = (ProfileId, Account);
 struct Waiting<'a> {
     agent: &'a Agent,
     home: &'a Path,
-    program: &'a ProfileProgram,
     folder: Option<PathBuf>,
 }
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         if let Some(folder) = self.folder.take() {
-            remove(self.agent, self.home, &folder, Some(self.program));
+            remove(self.agent, self.home, &folder);
         }
     }
 }
@@ -175,6 +186,7 @@ fn run(
         home,
         known,
         program,
+        environment,
         opener,
         within,
     } = *machine;
@@ -185,11 +197,14 @@ fn run(
     let mut waiting = Waiting {
         agent,
         home,
-        program,
         folder: Some(folder.clone()),
     };
     let account = account_at(agent, home, &folder).map_err(|error| io("account", &error))?;
-    let mut command = agent_command(program, &agent.rule.run, &account, &folder);
+    let mut command = Command::new(&program.file);
+    command.args(&program.leading).args(&agent.rule.run);
+    command.envs(environment.iter().map(|(name, value)| (name, value)));
+    command.envs(account.env.iter().map(|(name, value)| (name, value)));
+    command.current_dir(&folder);
     let browser = agent
         .rule
         .browser_variable
@@ -309,22 +324,6 @@ fn account_at(agent: &Agent, home: &Path, folder: &Path) -> Result<Account, Stri
         .adapter
         .resolve(&profile, &NodeEnv::new(Some(home.to_path_buf())))
         .map_err(|refusal| refusal.to_string())
-}
-
-fn agent_command(
-    program: &ProfileProgram,
-    words: &[String],
-    account: &Account,
-    folder: &Path,
-) -> Command {
-    let mut command = Command::new(&program.file);
-    command.args(&program.leading).args(words);
-    command.envs(account.env.iter().map(|(name, value)| (name, value)));
-    if let Some(path) = hide_platform::programs::account_path() {
-        command.env("PATH", path);
-    }
-    command.current_dir(folder);
-    command
 }
 
 /// The program an agent hands its page to in place of the system's opener:
@@ -448,14 +447,24 @@ fn signed_in(agent: &Agent, account: &Account) -> ProfileLogin {
     crate::login::now(agent.adapter.id, account).unwrap_or(ProfileLogin::Unknown)
 }
 
-/// Whether `folder` is marked and no profile of `known` runs in it.
+/// Whether `folder` is marked and no profile of `known` runs in it, however
+/// its path is spelled. One that cannot be told apart is not left.
 fn is_left(folder: &Path, known: &[Known]) -> bool {
-    let runs_there = |(_, account): &Known| account.path(AccountPath::State) == Some(folder);
+    let runs_there = |(_, account): &Known| {
+        let state = account.path(AccountPath::State);
+        state.is_some_and(|state| {
+            match hide_platform::fs::identity::same_file(state, folder) {
+                Ok(same) => same,
+                // A profile's folder that is gone is no other one.
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            }
+        })
+    };
     folder.join(MARK).is_file() && !known.iter().any(runs_there)
 }
 
 /// Removes the accounts of earlier sign-ins that ended with their node.
-fn sweep(agent: &Agent, home: &Path, known: &[Known], program: &ProfileProgram) {
+fn sweep(agent: &Agent, home: &Path, known: &[Known]) {
     let Ok(entries) = std::fs::read_dir(hide_kit::layout::accounts(home, agent.adapter.id)) else {
         return;
     };
@@ -464,32 +473,19 @@ fn sweep(agent: &Agent, home: &Path, known: &[Known], program: &ProfileProgram) 
             .and_then(|mark| mark.modified())
             .is_ok_and(|made| made.elapsed().is_ok_and(|age| age >= LEFT_AFTER));
         if old && is_left(&folder, known) {
-            remove(agent, home, &folder, Some(program));
+            remove(agent, home, &folder);
         }
     }
 }
 
-/// Has the agent take away what it signed in at `folder`, then removes the
-/// folder. What cannot be done stays, logged; its mark has a later sign-in
-/// try again.
-fn remove(agent: &Agent, home: &Path, folder: &Path, program: Option<&ProfileProgram>) {
-    let account = account_at(agent, home, folder);
-    let undone = match (&account, program) {
-        (Ok(account), _) if signed_in(agent, account) == ProfileLogin::SignedOut => Ok(()),
-        (Ok(account), Some(program)) => {
-            let mut command = agent_command(program, &agent.rule.undo, account, folder);
-            let stop = AtomicBool::new(false);
-            match hide_platform::process::run_to_end_tied(&mut command, UNDO_WITHIN, &stop) {
-                Ok(ended) if ended.succeeded() => Ok(()),
-                Ok(ended) => Err(format!("it ended with {:?}", ended.code)),
-                Err(error) => Err(format!("{error:?}")),
-            }
-        }
-        (Ok(_), None) => Err("its program is not found".to_owned()),
-        (Err(why), _) => Err(why.clone()),
-    };
-    if let Err(why) = undone {
-        log("sign_out_failed", agent.adapter.id, &why);
+/// Takes away what was signed in at `folder`, then the folder. What cannot be
+/// done stays, logged; its mark has a later sign-in try again.
+fn remove(agent: &Agent, home: &Path, folder: &Path) {
+    let forgotten = account_at(agent, home, folder).and_then(|account| {
+        crate::login::forget(agent.adapter.id, &account).map_err(str::to_owned)
+    });
+    if let Err(why) = forgotten {
+        log("sign_in_left", agent.adapter.id, &why);
         return;
     }
     if let Err(error) = std::fs::remove_dir_all(folder) {
@@ -579,6 +575,7 @@ mod tests {
                 home: &self.home(),
                 known,
                 program: &self.program,
+                environment: &[],
                 opener: "true",
                 within: Duration::from_secs(20),
             };
@@ -603,7 +600,7 @@ mod tests {
     const CLAUDE: &str = r#"case "$2" in
 login) "$BROWSER" "https://sign.in/here?state=1"; echo "or visit https://sign.in/other"
   go; cp "$root"/left/.[a-z]* "$CLAUDE_CONFIG_DIR" ;;
-logout) echo out >> "$root/log"; rm "$CLAUDE_CONFIG_DIR/.credentials.json" ;;
+*) echo "$*" >> "$root/log" ;;
 esac"#;
 
     fn claude() -> Fixture {
@@ -649,14 +646,14 @@ esac"#;
         assert!(!folder.join(".hide-browser").exists());
         assert!(is_left(&folder, &fixture.known(&[])));
         assert!(!is_left(&folder, &fixture.known(&[&folder])));
-        named(&folder);
+        named(&fixture.known(&[&folder])[1].1);
         assert!(!is_left(&folder, &fixture.known(&[])));
-        assert!(!root.join("log").exists(), "it is still signed in");
     }
 
     /// An account the machine has, the agent's own here, is named and not made
-    /// again: what was signed in is signed out and its folder removed. The
-    /// same person in another organization is another account.
+    /// again: its folder is removed, and the agent's own sign-out, which may
+    /// end the one in use too, is not run. The same person in another
+    /// organization is another account.
     #[test]
     fn an_account_the_machine_has_is_not_made_again() {
         for (organization, again) in [("org-1", true), ("org-2", false)] {
@@ -667,7 +664,7 @@ esac"#;
             let same = matches!(&answer, Ok(SignInAnswer::SameAccount { profile, .. }) if profile.is_default());
             assert_eq!(same, again, "{answer:?}");
             assert_eq!(fixture.folders(), usize::from(!again));
-            assert_eq!(fixture.root.join("log").exists(), again);
+            assert!(!fixture.root.join("log").exists());
         }
     }
 
@@ -689,6 +686,50 @@ esac"#;
         }
     }
 
+    /// Only a marked folder no profile runs in is taken away, at once when the
+    /// operator gives it up and later when a node left it: one a profile names
+    /// by another spelling, one without a mark and a young one stay.
+    #[test]
+    fn only_an_account_nobody_named_is_removed() {
+        let fixture = claude();
+        let (home, agent) = (fixture.home(), &fixture.agent);
+        let made = |marked: bool, age: Duration| {
+            let folder = make_folder(&home, "claude-code").unwrap();
+            let mark = folder.join(MARK);
+            let at = SystemTime::now() - age;
+            std::fs::File::options()
+                .write(true)
+                .open(&mark)
+                .and_then(|mark| mark.set_modified(at))
+                .unwrap();
+            if !marked {
+                std::fs::remove_file(mark).unwrap();
+            }
+            folder
+        };
+        let old = LEFT_AFTER + Duration::from_secs(60);
+        let (left, mine, theirs) = (made(true, old), made(true, old), made(false, old));
+        let young = made(true, Duration::ZERO);
+        let spelled = home.join("link");
+        std::os::unix::fs::symlink(&mine, &spelled).unwrap();
+        let known = fixture.known(&[&spelled]);
+        sweep(agent, &home, &known);
+        let there = |folder: &PathBuf| folder.exists();
+        assert_eq!(
+            [&left, &mine, &theirs, &young].map(there),
+            [false, true, true, true]
+        );
+
+        let mut env = Env::standalone(Some(home.clone()));
+        env.state = Some(fixture.root.join("state"));
+        for folder in [&theirs, &fixture.root.join("left")] {
+            let refused = discard(&env, "claude-code", &folder.display().to_string());
+            assert!(refused.is_err() && folder.exists());
+        }
+        discard(&env, "claude-code", &young.display().to_string()).unwrap();
+        assert!(!young.exists());
+    }
+
     /// Codex prints the page it opens, and says who signed in in the claims of
     /// its token: two people of one team are two accounts.
     #[test]
@@ -705,7 +746,6 @@ esac"#;
         for (email, again) in [("me@example.invalid", true), ("you@example.invalid", false)] {
             let script = r#"case "$1" in
 login) echo "visit:"; echo "https://sign.in/codex"; go; cp "$root/left/auth.json" "$CODEX_HOME" ;;
-logout) rm "$CODEX_HOME/auth.json" ;;
 esac"#;
             let fixture = Fixture::new("codex", script);
             fixture.write("left/auth.json", &auth("me@example.invalid"));

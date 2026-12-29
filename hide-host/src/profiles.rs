@@ -177,6 +177,17 @@ pub fn list(env: &Env, values: bool) -> HostResult<ProfileList> {
     Ok(listed(&place.home, &file, judged, values))
 }
 
+/// Notes that the folders the profiles of `file` run in are theirs.
+fn name_accounts(home: &Path, file: &File) {
+    for Stored { profile, .. } in &file.profiles {
+        let adapter = hide_agent_adapter::adapter(&profile.kind);
+        let account = adapter.and_then(|adapter| resolved(adapter, home, profile).ok());
+        if let Some(account) = account.filter(|account| !account.key.is_default()) {
+            crate::account_sign_in::named(&account);
+        }
+    }
+}
+
 /// The accounts of `adapter`'s agent on this machine: its default one, then
 /// each profile's, one being removed included.
 pub(crate) fn accounts(
@@ -200,13 +211,6 @@ pub(crate) fn accounts(
 /// installs or takes out the pieces of the accounts it touches.
 pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<ProfileApplied> {
     let place = place(env)?;
-    let named = match &op {
-        ProfileOp::Add {
-            account: Some(AccountRef::Folder(folder)),
-            ..
-        } => Some(PathBuf::from(folder)),
-        _ => None,
-    };
     let changed = {
         let _file = lock();
         let file = load(&place.file)?;
@@ -219,6 +223,11 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
         match change(&place.home, &file, op) {
             Ok(changed) => {
                 save(&place.file, &changed.file)?;
+                // The ones before the change too: a node that ended right
+                // after an earlier save left its mark, and one this change
+                // removes keeps its folder.
+                name_accounts(&place.home, &file);
+                name_accounts(&place.home, &changed.file);
                 Ok(changed)
             }
             Err(refused) => Err((refused, file)),
@@ -234,9 +243,6 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
             });
         }
     };
-    if let Some(folder) = named {
-        crate::account_sign_in::named(&folder);
-    }
     let judged = judge(env, changed.install.then(BTreeSet::new));
     let file = settle(&place.file, &judged)?;
     Ok(ProfileApplied {

@@ -1121,8 +1121,8 @@ pub enum Call {
     AccountSignIn {
         kind: String,
     },
-    /// Signs the account an `AccountSignIn` left in `folder` out again and
-    /// removes it, unless a profile runs in it by now.
+    /// Removes the account an `AccountSignIn` left in `folder`, with its
+    /// sign-in, unless a profile runs in it by now.
     AccountSignInDiscard {
         kind: String,
         folder: String,

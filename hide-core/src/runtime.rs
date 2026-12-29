@@ -2349,6 +2349,7 @@ pub struct Runtime {
     repository_clone_job: Option<clone::CloneJob>,
     /// The sign-in of a new account in the `account_sign_in` slot.
     account_sign_in_job: Option<account_sign_in::SignInJob>,
+    account_added: Option<account_sign_in::AddedAccount>,
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
@@ -3081,6 +3082,7 @@ impl Runtime {
             next_repository_clone_id: 0,
             repository_clone_job: None,
             account_sign_in_job: None,
+            account_added: None,
             next_ssh_hosts_id: 0,
             ssh_hosts_job: None,
             agent_definitions: None,

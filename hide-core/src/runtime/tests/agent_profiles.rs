@@ -1808,13 +1808,39 @@ fn discards(node: &SignsIn) -> usize {
     asked.iter().filter(discard).count()
 }
 
+/// The add of the account in `FOLDER` as `Prepared` and what the node said.
+fn added(
+    runtime: &mut Runtime,
+    result: Result<(), &'static str>,
+) -> (profiles::Prepared, profiles::Outcome) {
+    let (mut job, outcome) = removal(runtime, result);
+    job.change = profiles::Change::Add {
+        kind: "claude-code".into(),
+        name: "me".into(),
+        account: Some(hide_agent_adapter::AccountRef::Folder(FOLDER.into())),
+        program: None,
+        env: Vec::new(),
+        default: false,
+    };
+    runtime.account_add_begins(&job.change);
+    (job, outcome)
+}
+
 /// `계정 추가`: the window is told the page, then who signed in and where the
-/// account waits. Naming it by the ordinary add takes it out of the slot and
-/// leaves it; letting go of it instead has the machine take it away again.
+/// account waits. The ordinary add takes it out of the slot; the window that
+/// lets go of it has the machine take it away, but never while its add is on
+/// the way: only that add's refusal does then, and an add nobody answered
+/// takes nothing away.
 #[test]
 fn a_new_account_waits_for_its_name_or_is_taken_away_again() {
     use crate::model::AccountSignInState::{Failed, SignedIn, Waiting};
-    for named in [true, false] {
+    let answers = [
+        (None, 1),
+        (Some(Ok(())), 0),
+        (Some(Err(profiles::REFUSED)), 1),
+        (Some(Err(profiles::UNANSWERED)), 0),
+    ];
+    for (adds, taken_away) in answers {
         let (shared, node) = signing_in();
         start_sign_in(&shared, "one", None);
         let waits = sign_in_reads(&shared, Waiting);
@@ -1824,34 +1850,44 @@ fn a_new_account_waits_for_its_name_or_is_taken_away_again() {
         assert_eq!(waits.folder.as_deref(), Some(FOLDER));
         assert_eq!(waits.who.as_deref(), Some("me@example.invalid"));
         assert_eq!(waits.address, None);
+        // Another change of the machine's profiles holds nothing.
+        shared.lock().unwrap().agent_profile_busy = true;
+        let add = adds.map(|result| added(&mut shared.lock().unwrap(), result));
         let end = serde_json::json!({"op": "end", "request_id": "one"});
-        if named {
-            let mut runtime = shared.lock().unwrap();
-            // Closed while the add is on its way: the add's answer decides.
-            runtime.agent_profile_busy = true;
-            drop(runtime);
-            assert!(!sign_in(&shared, end.clone()));
-            let mut runtime = shared.lock().unwrap();
-            let (mut job, outcome) = removal(&runtime, Ok(()));
-            job.change = profiles::Change::Add {
-                kind: "claude-code".into(),
-                name: "me".into(),
-                account: Some(hide_agent_adapter::AccountRef::Folder(FOLDER.into())),
-                program: None,
-                env: Vec::new(),
-                default: false,
-            };
-            runtime.settle_agent_profiles(&job, &outcome);
-            assert_eq!(runtime.snapshot.status.account_sign_in, None);
-            drop(runtime);
-            assert!(!sign_in(&shared, end));
-            assert_eq!(discards(&node), 0);
-        } else {
-            assert!(sign_in(&shared, end));
-            assert_eq!(shared.lock().unwrap().snapshot.status.account_sign_in, None);
+        assert!(sign_in(&shared, end));
+        let slot = || {
+            shared
+                .lock()
+                .unwrap()
+                .snapshot
+                .status
+                .account_sign_in
+                .clone()
+        };
+        assert_eq!(slot(), None);
+        if let Some((job, outcome)) = &add {
+            assert_eq!(discards(&node), 0, "its add is on the way");
+            shared.lock().unwrap().settle_agent_profiles(job, outcome);
+        }
+        if taken_away == 1 {
             wait_for("the account's end", || discards(&node) == 1);
         }
+        assert_eq!(discards(&node), taken_away);
     }
+
+    // A window that stays: a refused add leaves the account to be named again,
+    // and the one that is made takes it out of the slot.
+    let (shared, node) = signing_in();
+    node.finish.store(true, std::sync::atomic::Ordering::SeqCst);
+    start_sign_in(&shared, "one", None);
+    sign_in_reads(&shared, SignedIn);
+    for (result, waits) in [(Err(profiles::REFUSED), true), (Ok(()), false)] {
+        let mut runtime = shared.lock().unwrap();
+        let (job, outcome) = added(&mut runtime, result);
+        runtime.settle_agent_profiles(&job, &outcome);
+        assert_eq!(runtime.snapshot.status.account_sign_in.is_some(), waits);
+    }
+    assert_eq!(discards(&node), 0);
 
     // The browser comes back to the machine that signs in, so a device's
     // account is not made from here.

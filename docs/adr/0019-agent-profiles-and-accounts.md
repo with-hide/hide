@@ -111,16 +111,17 @@ Decided in #2271.
 
 #### An account made by its own sign-in
 
-A definition's `[account.sign_in]` says how the agent signs a new account in without its own screen: `run`, its arguments that open the page and wait; `undo`, the ones that take the sign-in away again; `browser_variable`, for an agent that hands its page to the program `BROWSER` names; and `who`, where the account's login file says whose it is (`id`, the values that together tell two accounts apart, and `name`, the email the operator knows it by, read under `/claims` when they stand in a signed token).
+A definition's `[account.sign_in]` says how the agent signs a new account in without its own screen: `run`, its arguments that open the page and wait; `browser_variable`, for an agent that hands its page to the program `BROWSER` names; and `who`, where the account's login file says whose it is (`id`, the values that together tell two accounts apart, and `name`, the email the operator knows it by, read under `/claims` when they stand in a signed token).
 Claude Code and Codex have one; another agent gets one once its own sign-in was measured.
 
 The node runs it (`Call::AccountSignIn`, protocol 117, `hide-host/src/account_sign_in.rs`) in a new private folder under `~/.hide/accounts/<agent>` (`hide_kit::layout::accounts`), one at a time, for at most ten minutes, reporting at least once a second; a report answered with false, or the node's end, ends the agent's whole process tree.
 The agent opens the browser itself. On macOS and Linux a script of the folder stands in `BROWSER`, which keeps the address for the window to copy and then opens it: the address Claude Code prints is another one, which wants a code pasted back.
 Two sign-ins are one account when every `id` is the same: Claude Code's person and organization, since a limit is one organization's, and Codex's team and email, since a team's id is every member's.
 
-The folder carries a mark until a profile names it, and only a marked folder that no profile names is ever removed, its sign-in undone first, because Claude Code keeps it in the macOS keychain.
-That is done on every end but a new account's, on `Call::AccountSignInDiscard`, and, for a folder a stopped node left an hour ago or more, at the next sign-in.
-The core keeps the one sign-in in the `account_sign_in` slot and gives the account its name through the ordinary add (`ProfileApply`), so an account made this way is a profile like any other; deleting it leaves its folder and its sign-in, as deleting any profile does.
+The folder carries a mark until a profile names it, and only a marked folder that no profile names, by whatever spelling, is ever removed, with Claude Code's keychain item for that folder first (`login::forget`).
+The agent's own sign-out is never run: it ends the sign-in at the provider too, and nobody measured whether that ends another sign-in of the same account, such as the one the operator works in.
+A folder is removed on every end but a new account's, on `Call::AccountSignInDiscard`, and, for a folder a stopped node left an hour ago or more, at the next sign-in.
+The core keeps the one sign-in in the `account_sign_in` slot and gives the account its name through the ordinary add (`ProfileApply`), and gives up no account whose add is on its way (`AddedAccount`): a refused add of a closed dialog does. So an account made this way is a profile like any other; deleting it leaves its folder and its sign-in, as deleting any profile does.
 No address, email or folder of a sign-in is logged.
 
 A connected device is refused for now (`other_machine`): the page answers to `localhost` of the machine that signs in, so a device's needs the pasted code or a device code instead.

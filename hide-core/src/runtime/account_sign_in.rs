@@ -43,7 +43,7 @@ pub(super) enum AccountSignInPayload {
         agent: String,
     },
     /// The window is done with it: one that waits ends, and an account with no
-    /// name yet is signed out and removed.
+    /// name yet is removed.
     End { request_id: String },
 }
 
@@ -51,6 +51,16 @@ pub(super) enum AccountSignInPayload {
 pub(super) struct SignInJob {
     node: Arc<dyn NodeLink>,
     ended: Arc<AtomicBool>,
+}
+
+/// An account whose add, the one change of profiles that runs, is on its way,
+/// so nothing takes the account away until that is answered.
+pub(super) struct AddedAccount {
+    node: Arc<dyn NodeLink>,
+    agent: String,
+    folder: String,
+    /// The window let go of it meanwhile: a refused add gives it up.
+    let_go: bool,
 }
 
 impl Runtime {
@@ -126,24 +136,18 @@ impl Runtime {
     }
 
     /// Lets go of the sign-in in the slot. An account whose add is on its way
-    /// stays there: the add's answer takes it out.
+    /// is given up only by that add's refusal.
     fn end_account_sign_in(&mut self) -> bool {
-        let named = self
-            .snapshot
-            .status
-            .account_sign_in
-            .as_ref()
-            .is_some_and(|shown| shown.state == AccountSignInState::SignedIn);
-        if named && self.agent_profile_busy {
-            return false;
-        }
         let Some(shown) = self.snapshot.status.account_sign_in.take() else {
             return false;
         };
         if let Some(job) = self.account_sign_in_job.take() {
             job.ended.store(true, Ordering::SeqCst);
             if let Some(folder) = shown.folder {
-                discard(job.node, shown.agent, folder);
+                match &mut self.account_added {
+                    Some(added) if added.folder == folder => added.let_go = true,
+                    _ => discard(job.node, shown.agent, folder),
+                }
             }
         }
         true
@@ -193,22 +197,47 @@ impl Runtime {
         true
     }
 
-    /// An add of a profile came out: the account in the slot has its name.
-    pub(super) fn account_sign_in_named(&mut self, change: &Change) -> bool {
+    /// A change of profiles begins: one that names the account in the slot
+    /// holds it until it is answered.
+    pub(super) fn account_add_begins(&mut self, change: &Change) {
         let Change::Add {
-            account: Some(AccountRef::Folder(added)),
+            account: Some(AccountRef::Folder(folder)),
             ..
         } = change
         else {
-            return false;
+            return;
         };
         let shown = self.snapshot.status.account_sign_in.as_ref();
-        if shown.and_then(|shown| shown.folder.as_ref()) != Some(added) {
+        let shown = shown.filter(|shown| shown.folder.as_ref() == Some(folder));
+        if let (Some(shown), Some(job)) = (shown, &self.account_sign_in_job) {
+            self.account_added = Some(AddedAccount {
+                node: Arc::clone(&job.node),
+                agent: shown.agent.clone(),
+                folder: folder.clone(),
+                let_go: false,
+            });
+        }
+    }
+
+    /// That change was answered: `added` when the machine made it, `Some(false)`
+    /// when it refused it, `None` when nobody knows. An account that may have
+    /// its name is not given up here: its machine knows, at a later sign-in.
+    pub(super) fn account_add_ended(&mut self, added: Option<bool>) -> bool {
+        let Some(account) = self.account_added.take() else {
+            return false;
+        };
+        if added == Some(false) && account.let_go {
+            discard(account.node, account.agent, account.folder);
             return false;
         }
-        self.snapshot.status.account_sign_in = None;
-        self.account_sign_in_job = None;
-        true
+        let shown = self.snapshot.status.account_sign_in.as_ref();
+        let named = added == Some(true)
+            && shown.is_some_and(|shown| shown.folder.as_ref() == Some(&account.folder));
+        if named {
+            self.snapshot.status.account_sign_in = None;
+            self.account_sign_in_job = None;
+        }
+        named
     }
 
     /// Runs the sign-in on its own thread; each report and the answer take
