@@ -177,6 +177,36 @@ pub fn list(env: &Env, values: bool) -> HostResult<ProfileList> {
     Ok(listed(&place.home, &file, judged, values))
 }
 
+/// Notes that the folders the profiles of `file` run in are theirs.
+fn name_accounts(home: &Path, file: &File) {
+    for Stored { profile, .. } in &file.profiles {
+        let adapter = hide_agent_adapter::adapter(&profile.kind);
+        let account = adapter.and_then(|adapter| resolved(adapter, home, profile).ok());
+        if let Some(account) = account.filter(|account| !account.key.is_default()) {
+            crate::account_sign_in::named(&account);
+        }
+    }
+}
+
+/// The accounts of `adapter`'s agent on this machine: its default one, then
+/// each profile's, one being removed included.
+pub(crate) fn accounts(
+    env: &Env,
+    adapter: &hide_agent_adapter::AgentAdapter,
+) -> HostResult<Vec<crate::account_sign_in::Known>> {
+    let place = place(env)?;
+    let builtin = Profile::builtin_default(adapter.id);
+    let stored = read(&place.file)?.profiles;
+    Ok(std::iter::once(builtin)
+        .chain(stored.into_iter().map(|stored| stored.profile))
+        .filter(|profile| profile.kind == adapter.id)
+        .filter_map(|profile| {
+            let account = resolved(adapter, &place.home, &profile).ok()?;
+            Some((profile.id, account))
+        })
+        .collect())
+}
+
 /// Applies `op` to the profiles of the version `expected_version`, then
 /// installs or takes out the pieces of the accounts it touches.
 pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<ProfileApplied> {
@@ -193,6 +223,11 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
         match change(&place.home, &file, op) {
             Ok(changed) => {
                 save(&place.file, &changed.file)?;
+                // The ones before the change too: a node that ended right
+                // after an earlier save left its mark, and one this change
+                // removes keeps its folder.
+                name_accounts(&place.home, &file);
+                name_accounts(&place.home, &changed.file);
                 Ok(changed)
             }
             Err(refused) => Err((refused, file)),
@@ -483,7 +518,7 @@ fn resolved(
 /// or an absolute path, each a program this account can start
 /// (`hide_platform::programs::runnable`) and read as it starts
 /// (`hide_platform::programs::Start`). Why it cannot start otherwise.
-fn program_start(program: &str) -> Result<ProfileProgram, String> {
+pub(crate) fn program_start(program: &str) -> Result<ProfileProgram, String> {
     use hide_platform::programs::{Program, Start, account_path, runnable};
     let search = account_path().ok_or("this account's PATH cannot be read")?;
     let named = Path::new(program);
@@ -1411,6 +1446,26 @@ mod tests {
             )
             .unwrap()
         }
+    }
+
+    /// An account a sign-in made is the operator's once a profile names it, by
+    /// `~` too: its mark goes, and when the node ended before it took the mark
+    /// off, the profile's removal does, so no later sign-in removes the folder.
+    #[test]
+    fn a_named_account_is_never_one_to_remove() {
+        let node = Node::new();
+        let folder = hide_kit::layout::accounts(node.home(), "claude-code").join("1");
+        hide_platform::fs::private::create_dir_all(&folder).unwrap();
+        let mark = folder.join(crate::account_sign_in::MARK);
+        std::fs::write(&mark, "").unwrap();
+        let spelled = AccountRef::Folder("~/.hide/accounts/claude-code/1".into());
+        let added = node.apply(add("claude-code", "mine", Some(spelled)));
+        let id = added.added.expect("it is added");
+        assert!(!mark.exists());
+
+        std::fs::write(&mark, "").unwrap();
+        node.apply(ProfileOp::Remove { id });
+        assert!(folder.is_dir() && !mark.exists());
     }
 
     fn add(kind: &str, name: &str, account: Option<AccountRef>) -> ProfileOp {

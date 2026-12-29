@@ -374,6 +374,22 @@ pub(crate) fn claude_keychain_service(account: &AccountKey) -> String {
     }
 }
 
+/// Removes Claude Code's keychain item `service` for the login account, with
+/// the program that wrote it.
+#[cfg(target_os = "macos")]
+pub(crate) fn claude_keychain_remove(service: &str) -> Result<(), &'static str> {
+    let account = std::env::var_os("USER").ok_or("user_unknown")?;
+    let mut command = std::process::Command::new("/usr/bin/security");
+    command
+        .args(["delete-generic-password", "-s", service, "-a"])
+        .arg(account);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    match hide_platform::process::run_to_end(&mut command, Duration::from_secs(5), &stop) {
+        Ok(finished) if finished.succeeded() => Ok(()),
+        _ => Err("keychain_not_removed"),
+    }
+}
+
 /// Claude Code's keychain item `service` for the login account, read
 /// through `/usr/bin/security`: Claude Code writes the item with that
 /// program, and its access list lets only that program read it without

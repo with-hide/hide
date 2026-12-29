@@ -2082,6 +2082,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_profile_change", payload: { device_id: deviceId, request_id: requestId, change } });
     },
 
+    /** Signs a new account of `agent` in by the agent's own sign-in in the browser; `account_sign_in` with this request id says how it goes. */
+    startAccountSignIn(deviceId: string, requestId: string, agent: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "start", request_id: requestId, device_id: deviceId, agent } });
+    },
+
+    /** Lets go of that sign-in: one that waits ends, and an account with no name yet is removed. */
+    endAccountSignIn(requestId: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "end", request_id: requestId } });
+    },
+
     /**
      * Changes to one machine's store of skills and MCP items, in order (PRD
      * skill-mcp-manager): a switch, an install, a delete, an undo, a take-over,

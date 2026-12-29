@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) mod access;
 mod account_reports;
+mod account_sign_in;
 mod agent_areas;
 mod agent_asks;
 pub(crate) mod agent_catalog;
@@ -2346,6 +2347,9 @@ pub struct Runtime {
     next_repository_clone_id: u64,
     /// The clone `snapshot.repository_clone` reports, while its worker runs.
     repository_clone_job: Option<clone::CloneJob>,
+    /// The sign-in of a new account in the `account_sign_in` slot.
+    account_sign_in_job: Option<account_sign_in::SignInJob>,
+    account_added: Option<account_sign_in::AddedAccount>,
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
@@ -3077,6 +3081,8 @@ impl Runtime {
             next_task_operation_id: 0,
             next_repository_clone_id: 0,
             repository_clone_job: None,
+            account_sign_in_job: None,
+            account_added: None,
             next_ssh_hosts_id: 0,
             ssh_hosts_job: None,
             agent_definitions: None,

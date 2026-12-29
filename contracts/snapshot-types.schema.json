@@ -37,6 +37,76 @@
       ],
       "description": "An account's identity: the value set into the agent's account variable,\nas set, or none for the default. Two profiles with one key are one account."
     },
+    "AccountSignIn": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string",
+          "description": "The agent, by its adapter's id."
+        },
+        "state": {
+          "$ref": "#/$defs/AccountSignInState"
+        },
+        "address": {
+          "type": "string",
+          "description": "While it waits: the page it signs in on, once the agent named one."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Signed in: the account's folder, which the add of its profile names."
+        },
+        "who": {
+          "type": "string",
+          "description": "The email it was signed in with, when the agent says."
+        },
+        "profile": {
+          "type": "string",
+          "description": "The same account: the profile that runs in it already, by id."
+        },
+        "code": {
+          "type": "string",
+          "description": "Failed: why, as a code the web words."
+        }
+      },
+      "description": "A new account of an agent, signed in by the agent itself in the browser\n(`runtime/account_sign_in.rs`).",
+      "required": [
+        "request_id",
+        "device_id",
+        "agent",
+        "state"
+      ]
+    },
+    "AccountSignInState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "failed"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "waiting",
+          "description": "The operator signs in in the browser."
+        },
+        {
+          "type": "string",
+          "const": "signed_in",
+          "description": "It waits for its name."
+        },
+        {
+          "type": "string",
+          "const": "same_account",
+          "description": "The machine has the account already; nothing was kept."
+        }
+      ]
+    },
     "AddedAgent": {
       "type": "object",
       "properties": {
@@ -36169,6 +36239,7 @@
         "project_adds",
         "agent_definitions",
         "agent_profile_answer",
+        "account_sign_in",
         "settings_copy",
         "store_answers",
         "store_asks"
@@ -36330,6 +36401,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/AgentProfileAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "account_sign_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccountSignIn"
             },
             {
               "type": "null"

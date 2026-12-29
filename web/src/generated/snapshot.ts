@@ -12,6 +12,7 @@ export type AccountKey =
   | {
       name: string;
     };
+export type AccountSignInState = "failed" | "waiting" | "signed_in" | "same_account";
 /**
  * How far an added agent's test is.
  */
@@ -3668,6 +3669,8 @@ export type SessionThreadState = "ready" | "closed" | "loading" | "failed";
 
 export interface SnapshotTypes {
   AccountKey?: AccountKey;
+  AccountSignIn?: AccountSignIn;
+  AccountSignInState?: AccountSignInState;
   AddedAgent?: AddedAgent;
   AddedAgentTest?: AddedAgentTest;
   AddedAgentUntested?: AddedAgentUntested;
@@ -4705,6 +4708,39 @@ export interface SnapshotTypes {
   WslDistribution?: WslDistribution;
   WslListingProblem?: WslListingProblem;
   WslProblem?: WslProblem;
+}
+/**
+ * A new account of an agent, signed in by the agent itself in the browser
+ * (`runtime/account_sign_in.rs`).
+ */
+export interface AccountSignIn {
+  request_id: string;
+  device_id: string;
+  /**
+   * The agent, by its adapter's id.
+   */
+  agent: string;
+  state: AccountSignInState;
+  /**
+   * While it waits: the page it signs in on, once the agent named one.
+   */
+  address?: string;
+  /**
+   * Signed in: the account's folder, which the add of its profile names.
+   */
+  folder?: string;
+  /**
+   * The email it was signed in with, when the agent says.
+   */
+  who?: string;
+  /**
+   * The same account: the profile that runs in it already, by id.
+   */
+  profile?: string;
+  /**
+   * Failed: why, as a code the web words.
+   */
+  code?: string;
 }
 /**
  * One agent a definition file adds, as Settings › Agents lists it.
@@ -18978,6 +19014,7 @@ export interface StatusSections {
   project_adds: ProjectAddReceipt[];
   agent_definitions: AgentDefinitions | null;
   agent_profile_answer: AgentProfileAnswer | null;
+  account_sign_in: AccountSignIn | null;
   settings_copy: {
     [k: string]: SettingsCopy;
   };

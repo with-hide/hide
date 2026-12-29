@@ -34,9 +34,9 @@ pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, Carried, Carries,
     CommandSlot, Desk, Hooks, Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule,
     MAX_ANSWER_KEYS, MAX_ID_BYTES, MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys,
-    PlanKeys, ProofReference, QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, SignIn, Switch,
-    Systems, Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word,
-    reserved_variable, switch_effort_is_valid, valid_variable,
+    PlanKeys, ProofReference, QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, SignIn,
+    SignInRule, Switch, Systems, Template, TrustFormat, WhoRule, id_is_valid, is_plain_command,
+    is_typable_word, reserved_variable, switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
 

@@ -23,3 +23,21 @@ pub(super) fn keychain(adapter: &AgentAdapter, account: &Account) -> Option<Prof
     let _ = account;
     None
 }
+
+/// Removes the keychain item of an account in a folder of its own, by the
+/// name its folder gives it; never the default account's.
+pub(super) fn forget(adapter: &AgentAdapter, account: &Account) -> Result<(), &'static str> {
+    if adapter.key != AgentId::ClaudeCode || account.key.is_default() {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let service = crate::usage::claude_keychain_service(&account.key);
+        match crate::usage::claude_keychain_item(&service, false) {
+            Ok(None) => {}
+            Ok(Some(_)) => crate::usage::claude_keychain_remove(&service)?,
+            Err(_) => return Err("keychain_unreadable"),
+        }
+    }
+    Ok(())
+}

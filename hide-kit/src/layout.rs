@@ -459,6 +459,14 @@ pub fn agent_profiles(state_dir: &Path) -> PathBuf {
     state_dir.join("agent-profiles.json")
 }
 
+/// The accounts Hide made for an agent by its own sign-in, each a folder the
+/// agent keeps its sign-in and conversations in and a profile names. Beside
+/// the state folder rather than in it: they are the operator's, like the
+/// agent's own folder in their home.
+pub fn accounts(home: &Path, kind: &str) -> PathBuf {
+    hide_home(home).join("accounts").join(kind)
+}
+
 /// The external tools this core has approved (PRD hide-external-control):
 /// each connection's name, level and key hash, never a key. It moves with
 /// the core.

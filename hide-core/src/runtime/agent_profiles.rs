@@ -165,7 +165,7 @@ impl Runtime {
     }
 
     /// The plan's link and version, taking the one slot changes share.
-    fn prepare_agent_profiles(
+    pub(super) fn prepare_agent_profiles(
         &mut self,
         machine: &str,
         change: Change,
@@ -192,6 +192,7 @@ impl Runtime {
             .worker_context
             .as_ref()
             .ok_or_else(|| Refusal::code(profiles::UNANSWERED))?;
+        let (runtime, notifier) = (context.runtime.clone(), context.notifier.clone());
         let version = self
             .machine_profiles(machine)
             .map_or(0, |listed| listed.version);
@@ -205,6 +206,7 @@ impl Runtime {
                 })?;
         }
         self.agent_profile_busy = true;
+        self.account_add_begins(&change);
         Ok(Prepared {
             machine: machine.to_owned(),
             link,
@@ -212,8 +214,8 @@ impl Runtime {
             version,
             kind: None,
             request: request.map(str::to_owned),
-            runtime: context.runtime.clone(),
-            notifier: context.notifier.clone(),
+            runtime,
+            notifier,
             settled: false,
         })
     }
@@ -779,6 +781,11 @@ impl Runtime {
         if let Some(list) = &outcome.list {
             changed |= self.ingest_profiles(&job.machine, kit::ProfilesRead::Listed(list.clone()));
         }
+        changed |= self.account_add_ended(match &outcome.result {
+            Ok(_) => Some(true),
+            Err(refusal) if refusal.code == profiles::UNANSWERED => None,
+            Err(_) => Some(false),
+        });
         if let (Change::Remove { id, .. }, Ok(_)) = (&job.change, &outcome.result) {
             changed |= self.forget_project_profile(&job.machine, id);
         }
@@ -814,6 +821,7 @@ impl Runtime {
         // A removal that ended without an outcome may still be made: its
         // profile reads as being removed until a list settles it.
         self.agent_profile_busy = false;
+        self.account_add_ended(None);
         if let Some(answer) = self
             .snapshot
             .status

@@ -522,7 +522,11 @@ use crate::error::HostError;
 /// with-hide/hide#3359), so the agent wakes on another profile with its
 /// history; a node on 115 does not know the call, so it is refused at Hello
 /// and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 116;
+/// 117: a node signs a new account of an agent in with the agent's own
+/// sign-in and says who it is (`AccountSignIn`, `AccountSignInDiscard`); a
+/// node on 116 does not know the calls, so it is refused at Hello and
+/// upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 117;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1110,6 +1114,19 @@ pub enum Call {
         ours: Vec<String>,
         wait_ms: u64,
     },
+    /// Signs a new account of the agent `kind` in with the agent's own
+    /// sign-in (`account_sign_in::SignInAnswer`), reporting while it waits
+    /// (`account_sign_in::SignInReport`); a report answered with false ends
+    /// it and leaves nothing behind.
+    AccountSignIn {
+        kind: String,
+    },
+    /// Removes the account an `AccountSignIn` left in `folder`, with its
+    /// sign-in, unless a profile runs in it by now.
+    AccountSignInDiscard {
+        kind: String,
+        folder: String,
+    },
     /// Clones `source` into `parent/<name>` (`clone::CloneAnswer`),
     /// reporting while Git runs (`clone::CloneReport`); a report answered
     /// with false cancels the clone.
@@ -1670,6 +1687,8 @@ impl Call {
             | Self::ProfileApply { .. }
             | Self::ProfileInstall { .. }
             | Self::ProfileLaunch { .. }
+            | Self::AccountSignIn { .. }
+            | Self::AccountSignInDiscard { .. }
             | Self::HookDiagnosis
             | Self::OwedConfirmations { .. }
             | Self::HerdrSave
