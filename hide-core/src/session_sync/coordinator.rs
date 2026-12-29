@@ -1602,9 +1602,10 @@ fn publish_worktrees(
     let mut guard = lock(&runtime);
     let current = answer.observations_current && guard.worktrees_request() == answer.request;
     let changed = guard.ingest_worktrees_answer(answer.catalog, answer.removals, current);
+    let awaited = guard.worktrees_answered(answer.request);
     drop(guard);
     drop(runtime);
-    if changed {
+    if changed || awaited {
         context.notifier.notify();
     }
     Some(changed)
