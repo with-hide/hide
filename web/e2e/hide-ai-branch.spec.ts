@@ -156,7 +156,7 @@ test("a fix waits on its local branch, shows its files and diff on a card tab, a
     const tip = head(repo, FIX);
     await fix.locator('[data-suggestion-merge="s1"]').click();
     await expect.poll(() => head(repo, "main"), { timeout: 30_000 }).toBe(tip);
-    await expect(lane.locator('[data-suggestions-group="applying"] [data-suggestion="s1"]')).toHaveCount(0, { timeout: 30_000 });
+    await expect(lane.locator('[data-suggestion="s1"]')).toHaveCount(0, { timeout: 30_000 });
     await expect(lane.locator('[data-suggestions-group="applied"]')).toBeVisible();
     expect(fs.readFileSync(path.join(repo, "AGENTS.md"), "utf8")).toContain("Run the linter before the tests.");
     expect(head(repo, FIX)).toBe(tip);
