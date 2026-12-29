@@ -217,17 +217,21 @@ impl Runtime {
             removal.checkout_path == command.path
                 && removal.device_id.as_deref().unwrap_or(self.node.as_str()) == device
         }) {
-            // A retry of a removal that already ended finds no row to remove:
-            // the record of its end answers it, so the same command
-            // converges. Only a list read after the command says so: a
-            // worktree made again at the path since is not in an older one.
-            if last.phase == "finished" && root.is_none() {
-                return Ok(if fresh {
-                    RemoveTurn::Removal(last.id)
-                } else {
+            // A retry of a removal that already ended is answered by the
+            // record of its end, so the same command converges, unless the
+            // worktree was made again at the path. Only a list read after
+            // the command tells the two apart: an older one may miss the new
+            // worktree or still name the removed one.
+            if last.phase == "finished" {
+                if !fresh {
                     self.reread_worktrees_on(linked, Some(&last.repository_root));
-                    RemoveTurn::Read(self.asked_worktrees(linked, Some(&last.repository_root)))
-                });
+                    return Ok(RemoveTurn::Read(
+                        self.asked_worktrees(linked, Some(&last.repository_root)),
+                    ));
+                }
+                if root.is_none() {
+                    return Ok(RemoveTurn::Removal(last.id));
+                }
             }
             // The host found it changed and had the worktrees read again.
             if !fresh && crate::worktree_command::misread(&last) {

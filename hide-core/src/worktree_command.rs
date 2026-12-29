@@ -14,6 +14,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use hide_node_link::worktrees::RemovalStop;
+
 use crate::model::{WorktreeRemovalNotice, WorktreeRemovalSnapshot};
 use crate::schema::answer_schema;
 
@@ -56,9 +58,9 @@ pub struct WorktreesRead {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemovalEnd {
     pub answer: Result<Value, String>,
-    /// The host found the worktree on another commit or branch than the last
-    /// read said, and nothing was closed: the command is judged again on a
-    /// new read, once.
+    /// The host found the worktree gone, or on another commit or branch than
+    /// the last read said, and nothing was closed: the command is judged
+    /// again on a new read, once.
     pub misread: bool,
 }
 
@@ -193,7 +195,7 @@ pub(crate) fn misread(removal: &WorktreeRemovalSnapshot) -> bool {
         && matches!(
             removal.notice,
             Some(WorktreeRemovalNotice::Stopped {
-                stop: hide_node_link::worktrees::RemovalStop::IdentityChanged,
+                stop: RemovalStop::IdentityChanged | RemovalStop::NotRegistered,
                 panes_closed: false,
             })
         )
