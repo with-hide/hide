@@ -115,11 +115,14 @@ pub struct SuggestionStore {
     connection: Connection,
 }
 
-/// The Projects whose Hide AI the operator turned off as a whole, and those
-/// whose record cannot be read, which nobody can say are on.
+/// The Projects whose Hide AI the operator turned off as a whole, those
+/// where Hide starts no fix by itself, and those whose record cannot be read,
+/// which nobody can say are on.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct HideAiSwitches {
     pub off: BTreeSet<String>,
+    /// Suggestions are off, or each fix waits for the operator's press.
+    pub asks: BTreeSet<String>,
     pub unread: BTreeSet<String>,
 }
 
@@ -197,7 +200,11 @@ pub fn hide_ai_switches(path: &Path) -> Result<HideAiSwitches, String> {
     for row in rows {
         let (project, state) = row.map_err(failed)?;
         match decode::<ProjectState>(&state) {
-            Ok(state) if state.settings.hide_ai_enabled => {}
+            Ok(state) if state.settings.hide_ai_enabled => {
+                if !state.settings.fixes_ahead() {
+                    switches.asks.insert(project);
+                }
+            }
             Ok(_) => {
                 switches.off.insert(project);
             }
@@ -1060,6 +1067,52 @@ mod tests {
         drop(store);
         let (store, _) = SuggestionStore::open(&file).unwrap();
         assert_eq!(store.state("p").unwrap(), loaded);
+    }
+
+    /// A store of before 알아서 고쳐 두기 was the default holds 먼저 물어보기
+    /// where nobody chose: that follows the default, and one chosen since is
+    /// the operator's, which Memory's pass reads too.
+    #[test]
+    fn a_way_of_applying_nobody_chose_follows_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        let (mut store, _) = SuggestionStore::open(&file).unwrap();
+        store.save_state("p", &ProjectState::default()).unwrap();
+        let stored = |mode: &str, picked: Option<bool>| {
+            let mut state = serde_json::to_value(ProjectState::default()).unwrap();
+            let settings = state["settings"].as_object_mut().unwrap();
+            settings.insert("apply_mode".into(), mode.into());
+            match picked {
+                Some(picked) => settings.insert("apply_mode_picked".into(), picked.into()),
+                None => settings.remove("apply_mode_picked"),
+            };
+            state.to_string()
+        };
+        for (state, asks) in [
+            (stored("confirm", None), false),
+            (stored("auto_pr", None), false),
+            (stored("confirm", Some(false)), false),
+            (stored("confirm", Some(true)), true),
+        ] {
+            store
+                .connection
+                .execute("UPDATE projects SET state=?1 WHERE id='p'", [&state])
+                .unwrap();
+            assert_eq!(
+                store.state("p").unwrap().settings.fixes_ahead(),
+                !asks,
+                "{state}"
+            );
+            assert_eq!(
+                hide_ai_switches(&file).unwrap().asks.contains("p"),
+                asks,
+                "{state}"
+            );
+        }
+        // Saved again, a mode nobody chose stays the older build's default,
+        // whose automatic mode also opens issues.
+        let unchosen = serde_json::to_value(ProjectState::default()).unwrap();
+        assert_eq!(unchosen["settings"]["apply_mode"], "confirm");
     }
 
     /// A store of before 적게 was the default holds 보통 where nobody chose:

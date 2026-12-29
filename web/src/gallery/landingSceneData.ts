@@ -606,9 +606,9 @@ export function landingMap(nowMs: number): OverviewWorld {
 
 /**
  * The memory shot's cards (the Memory tool): what the story's sessions decided about the
- * billing-app, in the kinds and states the core gives them. One rule is asked
- * about for the docs, an agent is writing another into them, and one already
- * lives in the repository's CONTRIBUTING.md.
+ * billing-app, in the kinds and states the core gives them. An agent is
+ * writing one rule into the docs, and one already lives in the repository's
+ * CONTRIBUTING.md.
  */
 export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory {
   const card = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
@@ -626,7 +626,6 @@ export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory
   return {
     workspace_id: workspaceId, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
     rows,
-    questions: [{ kind: "promote", number: 13, title: rows[0]!.title, human_session_count: 2, pulled_session_count: 4 }],
     analysis: "idle", consent_required: false, usable_cards: rows.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
     expanded: null,
     search: null, preparing_hooks: false, action_failure: null, archived: [],

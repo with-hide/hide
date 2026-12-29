@@ -154,6 +154,15 @@ pub(super) struct MemoryWork {
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
     /// What the last pass left of [`super::memory_verify::UnreadSessions`].
     unread_words: super::memory_verify::UnreadSessions,
+    /// When Hide last started, or was refused, a bundle nobody pressed for,
+    /// by Project ([`Runtime::start_bundle`]).
+    bundles_tried: HashMap<String, u64>,
+}
+
+impl MemoryWork {
+    pub(super) fn note_bundle(&mut self, project_id: &str) {
+        self.bundles_tried.insert(project_id.to_owned(), now_ms());
+    }
 }
 
 /// A Project's walk that found nothing to read, record or analyze: what its
@@ -246,6 +255,8 @@ struct PassOutcome {
     folder_projects: BTreeMap<ProjectFolder, String>,
     unread_folders: BTreeSet<ProjectFolder>,
     switches_unread: bool,
+    /// The Project whose documents Hide fixes next by itself, with the cards.
+    bundle: Option<(String, Vec<u64>)>,
 }
 
 /// Whether the operator was told of Memory at the disclosure this build
@@ -627,7 +638,11 @@ impl Runtime {
             .as_ref()
             .map(|settings| self.ai_profiles.versions(settings))
             .unwrap_or_default();
+        let may_fix = self.may_fix_ahead();
         let work = &mut self.memory_work;
+        work.bundles_tried
+            .retain(|_, tried| now_unix_ms < tried.saturating_add(hide_memory::PROMOTION_RETRY_MS));
+        let bundles_tried = may_fix.then(|| work.bundles_tried.keys().cloned().collect());
         work.pass_in_flight = true;
         work.pass_cancel = Some(cancel.clone());
         work.pass_settings = settings.clone();
@@ -660,6 +675,7 @@ impl Runtime {
             cut_stores: work.cut_stores.clone(),
             unread_words: work.unread_words.clone(),
             suggestions: self.suggestions_work.client.clone(),
+            bundles_tried,
         };
         let report_context = context.clone();
         let spawn = thread::Builder::new()
@@ -738,7 +754,27 @@ impl Runtime {
         if changed {
             self.sync_project_memory();
         }
+        if let Some((project_id, cards)) = outcome.bundle {
+            self.start_bundle(&project_id, cards);
+        }
         changed
+    }
+
+    /// A catalog Project of the operator's whose folder is Memory's Project
+    /// `project_id`, as the last pass resolved it.
+    pub(super) fn workspace_of_memory(&self, project_id: &str) -> Option<String> {
+        self.catalog_workspaces()
+            .filter(|workspace| self.memory_is_theirs(workspace))
+            .find(|workspace| {
+                self.memory_folder_node(&workspace.device_id)
+                    .is_some_and(|node| {
+                        self.memory_work
+                            .folder_projects
+                            .get(&(node, workspace.path.clone()))
+                            .is_some_and(|project| project == project_id)
+                    })
+            })
+            .map(|workspace| workspace.id.clone())
     }
 
     /// Whether Memory is on for every project (Settings › Hide AI ›
@@ -1246,6 +1282,9 @@ struct PassInput {
     /// (PRD hide-ai-suggestions B4, D-23: only a Project with Memory on has
     /// them).
     suggestions: Option<crate::suggestions::worker::SuggestionClient>,
+    /// The Projects whose bundle Hide started or was refused today; `None`
+    /// while it may start none ([`Runtime::may_fix_ahead`]).
+    bundles_tried: Option<HashSet<String>>,
 }
 
 // At most eight maintenance admissions and one four-group extraction quantum
@@ -1471,6 +1510,12 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
     );
     if deferred != Some("provider_failed") {
         seek_habits(input, &mut store, &walked_projects, &mut outcome, report);
+    }
+    if let Some(tried) = &input.bundles_tried
+        && input.router.is_some()
+        && !input.cancel.is_cancelled()
+    {
+        outcome.bundle = due_bundle(&store, &walked_projects, tried, &switches, now_ms());
     }
     if walked_all {
         outcome
@@ -2475,6 +2520,45 @@ fn maintain_cards(
             "message": message,
         })),
     }
+}
+
+/// The first Project whose documents Hide fixes by itself now, with the
+/// cards: a failed bundle again, or the next one. Only where Hide fixes ahead
+/// (`알아서 고쳐 두기`); a Project in `tried` had its turn today.
+fn due_bundle(
+    store: &MemoryStore,
+    projects: &[String],
+    tried: &HashSet<String>,
+    switches: &crate::suggestions::store::HideAiSwitches,
+    now_unix_ms: u64,
+) -> Option<(String, Vec<u64>)> {
+    projects
+        .iter()
+        .filter(|id| !tried.contains(*id) && !switches.asks.contains(*id))
+        .find_map(|project_id| {
+            let cards = store
+                .promotion_retry(project_id, now_unix_ms)
+                .and_then(|failed| {
+                    if failed.is_empty() {
+                        store.promotion_bundle(project_id, now_unix_ms)
+                    } else {
+                        Ok(failed)
+                    }
+                });
+            match cards {
+                Ok(cards) if cards.is_empty() => None,
+                Ok(cards) => Some((project_id.clone(), cards)),
+                Err(error) => {
+                    crate::diagnostic!(json!({
+                        "component": "memory",
+                        "kind": "promotion.bundle_unreadable",
+                        "project_id": project_id,
+                        "message": error.to_string(),
+                    }));
+                    None
+                }
+            }
+        })
 }
 
 /// The day's search for habits ([`super::memory_habits`]), of the first
@@ -4639,6 +4723,7 @@ mod tests {
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
                 suggestions: None,
+                bundles_tried: None,
             };
             let mut reports = Vec::new();
             let outcome = run_pass(&input, &mut |report| {
@@ -4723,6 +4808,7 @@ mod tests {
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
                 suggestions: None,
+                bundles_tried: None,
             };
             let mut store = self.store();
             let root = self.root.to_string_lossy();
@@ -4857,7 +4943,7 @@ mod tests {
     #[test]
     fn creation_classifies_new_decision_conflicts_with_no_initial_reverification() {
         for (day_offset, verdict, authority) in [
-            (None, "differs", hide_memory::DocumentAuthority::Ask),
+            (None, "differs", hide_memory::DocumentAuthority::Outdated),
             (
                 Some(-1),
                 "correction",
@@ -6884,6 +6970,7 @@ mod tests {
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
             suggestions: None,
+            bundles_tried: None,
         };
         let outcome = run_pass(&input, &mut |report| {
             runtime.lock().unwrap().apply_memory_report(report);
@@ -7215,6 +7302,7 @@ mod tests {
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
             suggestions: None,
+            bundles_tried: None,
         };
         let tasks = || {
             [&full, &peer]
@@ -7350,6 +7438,7 @@ mod tests {
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
                 suggestions: None,
+                bundles_tried: None,
             };
             let tasks = || {
                 [&full, &peer]
@@ -7506,6 +7595,7 @@ mod tests {
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
             suggestions: None,
+            bundles_tried: None,
         };
         let tasks = || {
             [&full, &peer]
@@ -8956,6 +9046,82 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(gone.lifecycle, MemoryLifecycle::Tombstoned);
+    }
+
+    #[test]
+    fn a_pass_names_one_project_whose_documents_hide_fixes_by_itself() {
+        // Operator decision 2026-12-29: without a press where Hide fixes
+        // ahead, a failed bundle again included; never where it asks first.
+        let fixture = Fixture::new();
+        let mut store = fixture.store();
+        let project = fixture.project_id.clone();
+        store
+            .set_document_comparison(
+                &project,
+                1,
+                1,
+                &hide_memory::DocumentComparison {
+                    authority: hide_memory::DocumentAuthority::CardNewer,
+                    document: "AGENTS.md".into(),
+                    document_text: "Reply in English".into(),
+                    document_at_unix_ms: None,
+                    operator_text: "Reply in the language typed".into(),
+                    operator_at_unix_ms: Some(1),
+                    source_session: None,
+                    document_sentence: None,
+                    replacement: None,
+                },
+            )
+            .unwrap();
+        let ahead = crate::suggestions::store::HideAiSwitches::default();
+        let asks = crate::suggestions::store::HideAiSwitches {
+            asks: [project.clone()].into(),
+            ..Default::default()
+        };
+        let projects = ["unknown".to_owned(), project.clone()];
+        let now = now_ms();
+        let due = |store: &MemoryStore, switches, tried: &[&str], at| {
+            let tried = tried.iter().map(|id| (*id).to_owned()).collect();
+            due_bundle(store, &projects, &tried, switches, at)
+        };
+        assert_eq!(
+            due(&store, &ahead, &[], now),
+            Some((project.clone(), vec![1]))
+        );
+        assert_eq!(due(&store, &ahead, &[&project], now), None, "tried today");
+        assert_eq!(due(&store, &asks, &[], now), None);
+
+        store
+            .set_promotion(
+                &project,
+                1,
+                &hide_memory::Promotion {
+                    state: hide_memory::PromotionState::Failed,
+                    revision: 1,
+                    attempt: 1,
+                    agent_id: None,
+                    branch: Some("hide-memory-m1".into()),
+                    pr_number: None,
+                    repository: None,
+                    target_path: None,
+                    started_at_unix_ms: now,
+                    updated_at_unix_ms: now,
+                    failure: Some("agent_not_started".into()),
+                    building_branch: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(due(&store, &ahead, &[], now), None);
+        assert_eq!(
+            due(&store, &ahead, &[], now + DAY_MS),
+            Some((project.clone(), vec![1])),
+            "started again a day later"
+        );
+        assert_eq!(
+            due(&store, &asks, &[], now + DAY_MS),
+            None,
+            "the operator's to press"
+        );
     }
 
     #[test]

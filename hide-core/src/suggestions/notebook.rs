@@ -168,6 +168,11 @@ impl Line {
             None => false,
         }
     }
+
+    /// Whether its fix is a change to the Project's files on a branch.
+    pub(crate) fn is_document_fix(&self) -> bool {
+        self.outcome.unwrap_or(Outcome::Pr) == Outcome::Pr
+    }
 }
 
 /// A Project's notebook.

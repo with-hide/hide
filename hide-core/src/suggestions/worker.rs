@@ -225,8 +225,14 @@ pub(crate) trait Sink: Send + 'static {
     fn link(&self, node: &NodeId) -> Option<Arc<dyn NodeLink>>;
     /// Starts an attempt: an agent for a pull request, or Hide's issue.
     fn apply(&self, order: ApplyOrder);
-    /// Every attempt and watch still to follow, replacing the last lists.
-    fn followed(&self, attempts: Vec<FollowedAttempt>, watches: Vec<WatchedLine>);
+    /// Every attempt and watch still to follow, replacing the last lists, and
+    /// when an agent last started on a document fix, whatever came of it.
+    fn followed(
+        &self,
+        attempts: Vec<FollowedAttempt>,
+        watches: Vec<WatchedLine>,
+        last_fix_unix_ms: u64,
+    );
     /// Whether an automatic attempt may start in the Project at `location`
     /// now: GitHub answers there (D-41).
     fn can_apply(&self, location: &ProjectLocation, outcome: Outcome) -> bool;
@@ -876,7 +882,7 @@ impl Worker {
     }
 
     /// Applies the next new suggestion by itself in a Project whose mode
-    /// is `자동으로 PR 열기` (B13).
+    /// is `알아서 고쳐 두기` (B13), one fix a day across Projects.
     fn auto_apply(&mut self, project: &str, sink: &impl Sink) {
         let Ok(store) = self.store.as_ref() else {
             return;
@@ -888,7 +894,7 @@ impl Worker {
             Ok(loaded) => loaded,
             Err(code) => return log_store("auto_apply", &code),
         };
-        if !state.settings.active() || state.settings.apply_mode != ApplyMode::AutoPr {
+        if !state.settings.fixes_ahead() {
             return;
         }
         let Some(location) = state.location.as_ref() else {
@@ -1112,8 +1118,9 @@ impl Worker {
             let skipped = self.skip_unanswered(project);
             if skipped {
                 self.raise(project);
-                self.auto_apply(project, sink);
             }
+            // One that waited for the day's fix gets its turn.
+            self.auto_apply(project, sink);
             if self.settle(project) || skipped {
                 ended = true;
                 self.publish_if_opened(project, sink);
@@ -1135,12 +1142,20 @@ impl Worker {
         };
         let mut followed = Vec::new();
         let mut watches = Vec::new();
+        let mut last_fix_unix_ms = 0;
         for project in projects {
             let loaded = store
                 .state(&project)
                 .and_then(|state| Ok((state, store.notebook(&project)?)));
             match loaded {
                 Ok((state, (notebook, lives))) => {
+                    last_fix_unix_ms = notebook
+                        .lines
+                        .iter()
+                        .filter(|line| line.is_document_fix())
+                        .filter_map(|line| lives.get(&line.id)?.attempt.as_ref())
+                        .map(|attempt| attempt.started_at_unix_ms)
+                        .fold(last_fix_unix_ms, u64::max);
                     if let Some(location) = &state.location {
                         followed.extend(applying::followed(&project, location, &notebook, &lives));
                         let records_of = |line: &Line| {
@@ -1159,7 +1174,7 @@ impl Worker {
                 Err(code) => log_store("followed", &code),
             }
         }
-        sink.followed(followed, watches);
+        sink.followed(followed, watches, last_fix_unix_ms);
     }
 
     fn change_settings(&mut self, project: &str, change: SettingsChange, sink: &impl Sink) {
@@ -1201,7 +1216,10 @@ impl Worker {
                 settings.quantity = quantity;
                 settings.quantity_picked = true;
             }
-            SettingsChange::ApplyMode(mode) => settings.apply_mode = mode,
+            SettingsChange::ApplyMode(mode) => {
+                settings.apply_mode = mode;
+                settings.apply_mode_picked = true;
+            }
             SettingsChange::SignalGroup(group, on) => {
                 if on {
                     settings.groups_off.remove(&group);
@@ -2155,6 +2173,9 @@ mod tests {
         gate: RunGate,
         /// The sessions whose record can no longer be opened.
         gone: Gone,
+        /// Whether the runtime lets a fix nobody pressed for start.
+        fixes_ahead: Arc<std::sync::atomic::AtomicBool>,
+        last_fix: Arc<AtomicU64>,
     }
 
     type Gone = Arc<std::sync::Mutex<BTreeSet<SessionRef>>>;
@@ -2175,11 +2196,17 @@ mod tests {
         fn apply(&self, order: ApplyOrder) {
             let _ = self.orders.send(order);
         }
-        fn followed(&self, attempts: Vec<FollowedAttempt>, _watches: Vec<WatchedLine>) {
+        fn followed(
+            &self,
+            attempts: Vec<FollowedAttempt>,
+            _watches: Vec<WatchedLine>,
+            last_fix_unix_ms: u64,
+        ) {
+            self.last_fix.store(last_fix_unix_ms, Ordering::SeqCst);
             let _ = self.followed.send(attempts);
         }
         fn can_apply(&self, _location: &ProjectLocation, _outcome: Outcome) -> bool {
-            true
+            self.fixes_ahead.load(Ordering::SeqCst)
         }
         fn kept_sessions(
             &self,
@@ -2195,6 +2222,10 @@ mod tests {
     struct Handed {
         orders: Receiver<ApplyOrder>,
         followed: Receiver<Vec<FollowedAttempt>>,
+        /// The runtime lets a fix nobody pressed for start.
+        fixes_ahead: Arc<std::sync::atomic::AtomicBool>,
+        /// When the worker last said a document fix started.
+        last_fix: Arc<AtomicU64>,
     }
 
     /// The grouping, then a plan on each document line it left without
@@ -2292,6 +2323,8 @@ mod tests {
             let (restored_tx, restored) = mpsc::channel();
             let (orders_tx, orders) = mpsc::channel();
             let (followed_tx, followed) = mpsc::channel();
+            let fixes_ahead = Arc::default();
+            let last_fix = Arc::default();
             let time = Arc::clone(clock);
             let options = Options {
                 store: store.to_owned(),
@@ -2313,12 +2346,19 @@ mod tests {
                     language: hide_ai::OutputLanguage::English,
                 },
                 gone: Arc::clone(gone),
+                fixes_ahead: Arc::clone(&fixes_ahead),
+                last_fix: Arc::clone(&last_fix),
             };
             (
                 SuggestionWorker::spawn(options, sink).unwrap(),
                 reads,
                 restored,
-                Handed { orders, followed },
+                Handed {
+                    orders,
+                    followed,
+                    fixes_ahead,
+                    last_fix,
+                },
             )
         }
 
@@ -3036,6 +3076,7 @@ mod tests {
         assert_eq!(attempt.pr_number, Some(12));
         assert_eq!(read.rows[0].state, SuggestionState::MyTurn);
 
+        fixture.handed.fixes_ahead.store(true, Ordering::SeqCst);
         fixture.settings(SettingsChange::ApplyMode(ApplyMode::AutoPr));
         fixture.fail_in_sessions("npm run build", &["s4", "s5", "s6"]);
         fixture.clock.fetch_add(policy::DAY_MS, Ordering::SeqCst);
@@ -3053,7 +3094,7 @@ mod tests {
     /// said hold the merge are counted, and the fifth ends it effective.
     #[test]
     fn a_merged_line_is_watched_until_enough_sessions_pass() {
-        let fixture = Fixture::new();
+        let mut fixture = Fixture::new();
         fixture.open();
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
@@ -3110,6 +3151,14 @@ mod tests {
         seen("e", "/repo");
         let read = fixture.read_until(|read| read.rows[0].state == SuggestionState::Effective);
         assert!(read.rows[0].watch.is_none());
+
+        // A fix that ended still takes its day after a restart.
+        fixture.restart();
+        fixture.handed.followed.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            fixture.handed.last_fix.load(Ordering::SeqCst),
+            order.started_at_unix_ms
+        );
     }
 
     /// B16, D-43: a skipped line comes back once, flagged, when its new
@@ -3407,6 +3456,7 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.open();
         fixture.settings(SettingsChange::Quantity(Quantity::Many));
+        fixture.handed.fixes_ahead.store(true, Ordering::SeqCst);
         fixture.settings(SettingsChange::ApplyMode(ApplyMode::AutoPr));
         let read = fixture.settings(SettingsChange::SignalGroup(SignalGroup::Github, false));
         let off = |read: &ProjectSuggestionsSnapshot| {
@@ -3510,6 +3560,8 @@ mod tests {
                     language: hide_ai::OutputLanguage::English,
                 },
                 gone: Gone::default(),
+                fixes_ahead: Arc::default(),
+                last_fix: Arc::default(),
             },
         )
         .unwrap();
@@ -3628,6 +3680,8 @@ mod tests {
                     language: hide_ai::OutputLanguage::English,
                 },
                 gone: Gone::default(),
+                fixes_ahead: Arc::default(),
+                last_fix: Arc::default(),
             },
         )
         .unwrap();

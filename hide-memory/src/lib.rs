@@ -158,6 +158,13 @@ pub const HOOK_DEADLINE_MS: u64 = 100;
 pub const PROMOTION_HUMAN_SESSIONS: u64 = 2;
 pub const PROMOTION_PULLED_SESSIONS: u64 = 3;
 pub const PROMOTION_WINDOW_MS: u64 = 14 * 86_400_000;
+/// How long a Project rests after a bundle of cards started for its documents
+/// or was passed over, before the next one (operator decision 2026-12-29).
+pub const PROMOTION_REST_MS: u64 = 7 * 86_400_000;
+/// How many times one bundle is started before its failure is left to the
+/// operator, and how long Hide waits before it starts one again.
+pub const PROMOTION_ATTEMPTS: u32 = 3;
+pub const PROMOTION_RETRY_MS: u64 = 86_400_000;
 /// The most suggestions open at once (B29).
 pub const PROMOTION_OPEN_LIMIT: usize = 3;
 /// Significant new cards one extraction group may admit. Later groups have

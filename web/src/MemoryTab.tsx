@@ -1,7 +1,7 @@
-import { ArchiveRestoreIcon, ChevronDownIcon, ChevronRightIcon, FileIcon, LoaderCircleIcon, MoreHorizontalIcon, RefreshCwIcon, SearchIcon, SettingsIcon, SparklesIcon, Trash2Icon, Undo2Icon, UserIcon } from "lucide-react";
+import { ArchiveRestoreIcon, ChevronDownIcon, ChevronRightIcon, FileIcon, LoaderCircleIcon, RefreshCwIcon, SearchIcon, SettingsIcon, SparklesIcon, Trash2Icon, Undo2Icon, UserIcon } from "lucide-react";
 import { namedHost, pullHost, pullLabel, useProjectHost } from "./codeHost";
 import { useUiStore } from "./ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
 import { AgentLogo } from "./components/agent-logo";
 import { HideAiExplainer } from "./components/hide-ai-explainer";
@@ -18,9 +18,6 @@ import {
   AlertDialogTitle,
 } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
-import { Checkbox } from "./components/ui/checkbox";
-import { RowOverlayButton } from "./components/ui/row-button";
 import { Input } from "./components/ui/input";
 import { Switch } from "./components/ui/switch";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -28,7 +25,7 @@ import { formatDateTime } from "./i18n/format";
 import type { MessageKey } from "./i18n/catalogs";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
-import { MEMORY_BATCH_LIMIT, cardName, checkedCorrections, confirmedCorrections, memoryCards, memoryGroups, memoryTabQuestions, memoryTime, sourceTime, visibleCards, type DocumentQuestion, type MemoryGroup } from "./memoryList";
+import { cardName, memoryCards, memoryGroups, memoryTime, sourceTime, visibleCards, type MemoryGroup } from "./memoryList";
 import { catalogWorkspaces, frontCheckout, type MemoryCard, type MemoryCardKind, type MemoryChange, type MemoryRow, type ProjectMemory } from "./snapshot";
 import { useShellStore } from "./store";
 
@@ -209,7 +206,6 @@ function MemoryBody({ project, actions }: { project: ProjectMemory; actions: Act
         ) : null}
         {project.enabled && project.capacity_reached ? <p className="break-keep text-caption text-warning">{t("memory.capacity")}</p> : null}
         {project.enabled && !project.capacity_reached && evicted > 0 ? <p ref={evictedLine} className="break-keep text-caption text-subtle-foreground" data-memory-evicted={evicted}>{t("memory.evicted", { count: evicted })}</p> : null}
-        {project.enabled && memoryTabQuestions(project).length > 0 ? <Questions project={project} actions={actions} busy={busy} /> : null}
         {project.enabled ? <Cards project={project} actions={actions} busy={busy} /> : null}
         {project.enabled && project.archived?.length ? <Archived project={project} actions={actions} busy={busy} /> : null}
       </div>
@@ -289,111 +285,6 @@ export function MemorySettings({ project, actions, disabled }: { project: Projec
   if (project.unavailable) return <div className="flex flex-col items-start gap-sm"><p role="alert" className="text-body text-muted-foreground">{t(project.unavailable.reason === "unregistered" ? "memory.unregistered" : "memory.unreadable")}</p><Button size="sm" variant="ghost" disabled={disabled} onClick={() => actions.memoryOpen(project.workspace_id)}>{t("memory.readAgain")}</Button></div>;
   if (project.loading) return <p role="status" className="text-body text-muted-foreground">{t("memory.reading")}</p>;
   return <div className="flex min-w-0 flex-col gap-sm"><Header project={project} actions={actions} busy={disabled || offForAll || project.pending_action !== null} />{offForAll ? <p className="break-words text-body text-muted-foreground" data-memory-off-for-all="true">{t("hideAi.memoryOff")}</p> : !project.enabled ? <p className="break-words text-body text-muted-foreground">{t("memory.disclosure")}</p> : null}{project.consent_required ? <p className="text-body text-muted-foreground">{t("memory.reconsent")}</p> : null}{project.pending_action !== null ? <p role="status" className="text-body text-muted-foreground">{t(project.preparing_hooks ? "projectSettings.memoryPreparing" : "projectSettings.pending")}</p> : null}{failed ? <div role="alert" className="flex flex-wrap items-center gap-sm"><p className="text-body text-destructive">{t("projectSettings.memoryFailed")}</p><Button size="sm" variant="ghost" disabled={disabled || project.pending_action !== null} onClick={() => actions.memoryAction(project.workspace_id, failed!)}>{t("projectSettings.retry")}</Button></div> : null}</div>;
-}
-
-/** `확인할 것` (PRD hide-ai-suggestions D-02; hide-ai-branch-first-apply D-12): whether a memory or the document it disagrees with is right, and the confirmed corrections checked for one batch. */
-function Questions({ project, actions, busy }: { project: ProjectMemory; actions: Actions; busy: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const confirmed = confirmedCorrections(project);
-  const asking = memoryTabQuestions(project).filter((question): question is DocumentQuestion => question.kind === "docs_disagree" && question.document.authority !== "card_newer");
-  const [choice, setChoice] = useState<{ project: string; overrides: Record<number, boolean> }>({ project: project.workspace_id, overrides: {} });
-  const overrides = choice.project === project.workspace_id ? choice.overrides : {};
-  const checked = checkedCorrections(project, overrides);
-  const set = (changes: Record<number, boolean>) => setChoice({ project: project.workspace_id, overrides: { ...overrides, ...changes } });
-  const rows = [...confirmed, ...asking];
-  return (
-    <section className="flex min-w-0 flex-col gap-sm" data-memory-questions="true">
-      <h3 className="text-caption font-medium text-warning">{t("memory.questions")}</h3>
-      {rows.map((question, index) => (
-        <Question key={question.number} question={question} project={project} actions={actions} busy={busy} last={index === rows.length - 1} selected={checked.includes(question.number)} selectionDisabled={question.document.authority !== "card_newer" || (!checked.includes(question.number) && checked.length >= MEMORY_BATCH_LIMIT)} onSelect={() => set({ [question.number]: !checked.includes(question.number) })} />
-      ))}
-      {confirmed.length ? (
-        <div className="flex flex-wrap items-center gap-sm border-t border-border pt-sm text-caption" data-memory-selection={checked.length}>
-          <span className="min-w-0 flex-1 text-muted-foreground">{t("memory.batch.selected", { count: checked.length })}</span>
-          {checked.length ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => set(Object.fromEntries(confirmed.map((question) => [question.number, false])))}>{t("memory.batch.clear")}</Button> : null}
-          <Button size="sm" disabled={busy || checked.length === 0} onClick={() => actions.memoryAction(project.workspace_id, "promote", null, checked)} data-memory-open-batch="true">{t("memory.batch.apply", { count: checked.length })}</Button>
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-/** A native button behind the read view makes the whole row one disclosure,
- * while sibling controls keep their own pointer and keyboard actions. */
-function AskRow({ number, expanded, onToggle, children, className }: { number: number; expanded: boolean; onToggle: () => void; children: ReactNode; className?: string }) {
-  const { t } = useInterfaceTranslation();
-  return <div className="relative min-w-0">
-    <RowOverlayButton aria-label={t(expanded ? "memory.collapse" : "memory.expand", { card: cardName(number) })} aria-expanded={expanded} onClick={onToggle} data-memory-row-toggle={number} />
-    <div className={cn("pointer-events-none relative grid min-w-0 grid-cols-[auto_1fr] gap-x-sm gap-y-xs py-sm", className)}>{children}</div>
-  </div>;
-}
-
-function AskChevron({ expanded }: { expanded: boolean }) {
-  return <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0 text-muted-foreground", expanded && "rotate-90")} />;
-}
-
-/** A memory its document disagrees with: settle which is right, or, for a confirmed newer memory, see the sentence pair and check it for the batch. */
-function Question({ question, project, actions, busy, last, selected, selectionDisabled, onSelect }: { question: DocumentQuestion; project: ProjectMemory; actions: Actions; busy: boolean; last: boolean; selected: boolean; selectionDisabled: boolean; onSelect: () => void }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const id = project.workspace_id;
-  const { document } = question;
-  const ask = document.authority === "ask";
-  const expanded = project.expanded?.number === question.number ? project.expanded : null;
-  const pair = document.document_sentence && document.replacement ? { document: document.document_sentence, replacement: document.replacement } : null;
-  const said = [
-    t("memory.docs.said"),
-    document.operator_at_unix_ms === null ? t("memory.docs.unknownDate") : formatDateTime(language, document.operator_at_unix_ms, { year: "numeric", month: "short", day: "numeric" }),
-    document.operator_line ? `"${document.operator_line}"` : t("memory.docs.sourceUnavailable"),
-  ].join(" · ");
-  return (
-    <div className={cn("min-w-0", !last && "border-b border-border")} data-memory-question={question.kind} data-memory-card={question.number}>
-      <AskRow number={question.number} expanded={!!expanded} onToggle={() => actions.memoryExpand(id, expanded ? null : question.number)}>
-        <Checkbox className="pointer-events-auto mt-xxs" checked={selected} disabled={busy || selectionDisabled} onCheckedChange={onSelect} aria-label={t("memory.batch.select", { card: cardName(question.number) })} data-memory-select={question.number} />
-        <div className="flex min-w-0 items-center gap-sm">
-          <span className="shrink-0 font-mono text-caption text-muted-foreground">{cardName(question.number)}</span>
-          <span className="min-w-0 flex-1 truncate text-body text-foreground" title={question.title}>{question.title}</span>
-          {ask ? null : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button className="pointer-events-auto" size="icon-sm" variant="ghost" aria-label={t("memory.docs.menu", { card: cardName(question.number) })} data-memory-row-menu={question.number}>
-                  <MoreHorizontalIcon aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={busy} onSelect={() => actions.memoryAction(id, "doc_right", question.number)} data-memory-dismiss={question.number}>{t("memory.docs.cardWrong")}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-        {ask ? <p className="col-start-2 min-w-0 truncate text-caption text-muted-foreground" title={t("memory.docs.ask")}>{t("memory.docs.ask")}</p> : null}
-        {pair && ask ? (
-          <div className="col-start-2 flex min-w-0 flex-col gap-xxs text-caption" data-memory-sides="true">
-            <p className="flex min-w-0 gap-xs"><span className="shrink-0 text-muted-foreground">{t("memory.docs.documentSide")}</span><span className="min-w-0 truncate text-foreground" title={pair.document}>{pair.document}</span></p>
-            <p className="flex min-w-0 gap-xs"><span className="shrink-0 text-muted-foreground">{t("memory.docs.memorySide")}</span><span className="min-w-0 truncate text-foreground" title={pair.replacement}>{pair.replacement}</span></p>
-          </div>
-        ) : null}
-        {pair && !ask ? (
-          <div className="col-start-2 flex min-w-0 flex-col gap-xxs text-caption" data-memory-pair="true">
-            <del className="line-clamp-2 break-words text-diff-removed" title={pair.document} data-memory-sentence="document">{pair.document}</del>
-            <ins className="line-clamp-2 break-words text-diff-added no-underline" title={pair.replacement} data-memory-sentence="replacement">{pair.replacement}</ins>
-          </div>
-        ) : null}
-        {ask ? null : <p className="col-start-2 min-w-0 truncate text-caption text-muted-foreground" title={said} data-memory-said={question.number}>{said}</p>}
-        <div className="col-start-2 flex min-w-0 items-center gap-sm text-caption text-muted-foreground">
-          {ask ? null : <DocumentName path={document.document} />}
-          <span className="min-w-0 flex-1" />
-          <Button variant="text" size="inline" className="pointer-events-auto" aria-expanded={!!expanded} onClick={() => actions.memoryExpand(id, expanded ? null : question.number)} data-memory-compare={question.number}>{t("memory.docs.compare")}</Button>
-          <AskChevron expanded={!!expanded} />
-        </div>
-        {ask ? <div className="col-start-2 flex flex-wrap items-center gap-xs">
-          <Button className="pointer-events-auto" size="sm" variant="outline" disabled={busy} onClick={() => actions.memoryAction(id, "card_right", question.number)} data-memory-promote={question.number}>{t("memory.docs.cardRight")}</Button>
-          <Button className="pointer-events-auto" size="sm" variant="ghost" disabled={busy} onClick={() => actions.memoryAction(id, "doc_right", question.number)} data-memory-dismiss={question.number}>{t("memory.docs.docRight")}</Button>
-        </div> : null}
-      </AskRow>
-      {expanded ? <div className="flex min-w-0 flex-col gap-sm pb-sm pl-lg">{expanded.document_comparison ? <DocumentCompare comparison={expanded.document_comparison} /> : <CardDetail card={expanded} project={project} actions={actions} busy={busy} />}</div> : null}
-    </div>
-  );
 }
 
 function DocumentName({ path }: { path: string }) {
@@ -678,6 +569,10 @@ function CardDetail({ card, row, project, actions, busy }: { card: MemoryCard; r
       ) : null}
       <p className="whitespace-pre-wrap break-keep text-body text-foreground">{card.body}</p>
       {card.document_comparison ? <DocumentCompare comparison={card.document_comparison} /> : null}
+      {card.document_comparison?.authority === "outdated" ? (
+        // Hide went by the document; the operator can say otherwise.
+        <Button size="sm" variant="outline" className="self-start" disabled={busy} onClick={() => actions.memoryAction(id, "card_right", card.number)} data-memory-uphold={card.number}>{t("memory.docs.cardRight")}</Button>
+      ) : null}
       {card.cited_paths.length > 0 ? (
         <div className="flex flex-col gap-xxs">
           <span className="text-caption text-muted-foreground">{t("memory.citedFiles")}</span>

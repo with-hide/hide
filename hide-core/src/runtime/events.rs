@@ -950,6 +950,17 @@ pub(super) struct MemoryActionPayload {
     pub(super) change: Option<u64>,
 }
 
+impl MemoryActionPayload {
+    /// The cards it acts on: a bundle's, else the one it names.
+    pub(super) fn cards(&self) -> Vec<u64> {
+        if self.numbers.is_empty() {
+            self.number.into_iter().collect()
+        } else {
+            self.numbers.clone()
+        }
+    }
+}
+
 /// Opens a catalog Project's Memory for a screen; none closes it.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct MemoryOpenPayload {

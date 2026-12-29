@@ -5,7 +5,7 @@
 
 ### Work Hide AI does for a home
 
-Hide AI starts agents for the operator by itself (today a suggestion's `문서 고치기` or `이슈로 남기기` in the Hide AI tool's 제안 tab, a ready branch's `PR 올리기` or `다시 맞추기`, and a Memory batch's `N개 문서에 반영`), and the work belongs to a screen, its home, not to the operator's agent lists (PRD hide-ai-work-home).
+Hide AI starts agents for the operator by itself (today a suggestion's `문서 고치기` or `이슈로 남기기` in the Hide AI tool's 제안 tab, a ready branch's `PR 올리기` or `다시 맞추기`, and a Memory bundle, which Hide or the operator's `고치기` starts), and the work belongs to a screen, its home, not to the operator's agent lists (PRD hide-ai-work-home).
 The 제안 tab's row being applied is the home of that work: it shows the progress, the branch or the pull request, the failure and the agent link, and it is where the work is read and acted on (PRD hide-ai-suggestions B11).
 A fix's agent commits on its branch and stops; its pane stays open until the operator decides the branch, so `에이전트 ↗` still reaches it, and a merge, a discard, `PR 올리기` or `다시 맞추기` ends it (PRD hide-ai-branch-first-apply; the PRD's technical structure closed the pane when the branch was ready, and this was changed so the operator can still ask the agent about its branch).
 The fact that Hide AI started an agent comes only from the coordination record of the spawn (`docs/delivery.md`), never from a branch or worktree name: a checkout the operator made by hand on a branch called `hide-memory-m9` is an ordinary checkout.

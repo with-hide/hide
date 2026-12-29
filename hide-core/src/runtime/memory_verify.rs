@@ -976,7 +976,7 @@ pub(super) fn compare_document(
     .and_then(|date| date.trim().parse::<u64>().ok())
     .and_then(|date| date.checked_mul(1000));
     hide_memory::DocumentComparison {
-        authority: hide_memory::DocumentAuthority::Ask,
+        authority: hide_memory::DocumentAuthority::Outdated,
         document: document.into(),
         document_text: quote.into(),
         document_at_unix_ms: document_at,

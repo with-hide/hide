@@ -10,7 +10,6 @@ import { HideAiTool } from "./HideAiTool";
 import { useMemoryProject } from "./MemoryTab";
 import { ProjectTool } from "./ProjectTool";
 import { frontProject } from "./projectStatus";
-import { memoryTabCount } from "./suggestionList";
 import { DividerGuide, LaneDivider } from "./LaneDivider";
 import { commandLabel } from "./shortcutLabels";
 import type { CommandId } from "./shortcuts";
@@ -141,9 +140,9 @@ export function ToolRail({ actions }: { actions: Actions }) {
         const Icon = TOOL_ICONS[tool];
         const pressed = tool === "explorer" ? up && drawn.explorer : up && drawn.tool === tool;
         const name = t(TOOL_NAMES[tool]);
-        const needs = tool === "project" ? strays : tool === "memory" ? (hideAi?.rail ?? 0) : 0;
+        const needs = tool === "project" ? strays : tool === "memory" ? (hideAi?.suggestions ?? 0) : 0;
         // What the number counts, in the hint and for a reader.
-        const needsWords = needs === 0 ? "" : tool === "project" ? t("projectTool.railCount", { count: needs }) : t("hideAiTool.railCount", { suggestions: hideAi?.suggestions ?? 0, memory: hideAi ? memoryTabCount({ counts: hideAi }) : 0 });
+        const needsWords = needs === 0 ? "" : tool === "project" ? t("projectTool.railCount", { count: needs }) : t("hideAiTool.railCount", { count: needs });
         // One short rule where the Project's tools end and the checkout's begin (D-37).
         const before = RAIL_ITEMS[index - 1];
         const boundary = before !== undefined && RAIL_SCOPES[before] !== RAIL_SCOPES[tool];

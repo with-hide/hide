@@ -46,6 +46,9 @@ pub(super) struct ProjectMemoryWork {
     reads: ReadFence,
     /// The catalog Project an action runs for, with the action.
     pub(super) action: Option<(String, MemoryAction)>,
+    /// Hide started the running action by itself ([`Runtime::start_bundle`]):
+    /// its failure is the log's, not a message to someone who pressed nothing.
+    pub(super) unasked: bool,
     failure: Option<(String, MemoryAction)>,
     /// The Project whose Memory turns on once the hook update its switch
     /// started lands, by catalog Project.
@@ -130,9 +133,9 @@ pub(super) struct OpenedMemoryLoad {
     /// Each card's promotion, drawn on its row once the ledger names its
     /// agent under the lock.
     promotions: Vec<(u64, hide_memory::Promotion)>,
-    /// Each listed card's current revision, which a dismissal holds for.
-    revisions: HashMap<u64, u64>,
-    suggestions: Vec<hide_memory::PromotionSuggestion>,
+    /// The cards the Project's documents take next
+    /// ([`MemoryStore::promotion_bundle`]).
+    bundle: Vec<u64>,
     expanded: Option<MemoryCardSnapshot>,
     search: Option<MemorySearchSnapshot>,
     archived: Vec<crate::model::MemoryArchivedSnapshot>,
@@ -764,18 +767,8 @@ impl Runtime {
         let project_id = self.project_memory.project_id.clone().unwrap_or_default();
         let mut rows = load.rows;
         let mut questions = Vec::new();
-        let closed = load
-            .promotions
-            .iter()
-            .filter_map(|(number, promotion)| {
-                (promotion.state == hide_memory::PromotionState::ClosedUnmerged).then_some(*number)
-            })
-            .collect::<std::collections::HashSet<_>>();
         let mut open = false;
-        // An unbuilt card the operator kept at its current text is not asked
-        // about again, its document disagreement included, until its text
-        // changes.
-        let mut left = std::collections::HashSet::new();
+        let now = super::memory::now_ms();
         for (number, promotion) in &load.promotions {
             open |= matches!(
                 promotion.state,
@@ -788,77 +781,28 @@ impl Runtime {
             let Some(row) = rows.iter_mut().find(|row| row.number == *number) else {
                 continue;
             };
-            match promotion.state {
-                hide_memory::PromotionState::Failed => {
-                    questions.push(MemoryQuestionSnapshot::Failed {
-                        number: *number,
-                        title: row.title.clone(),
-                        start_failure: promotion
-                            .failure
-                            .as_deref()
-                            .map(crate::model::MemoryStartFailure::of),
-                    });
-                }
-                hide_memory::PromotionState::Unbuilt => {
-                    questions.push(MemoryQuestionSnapshot::Unbuilt {
-                        number: *number,
-                        title: row.title.clone(),
-                        reason: promotion
-                            .failure
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|reason| !reason.is_empty())
-                            .map(|reason| {
-                                reason
-                                    .chars()
-                                    .take(crate::model::MemoryStartFailure::DETAIL_CHARS)
-                                    .collect()
-                            }),
-                    });
-                }
-                hide_memory::PromotionState::Kept
-                    if load.revisions.get(number) == Some(&promotion.revision) =>
-                {
-                    left.insert(*number);
-                }
-                _ => {}
+            // What the agent answered about a card (it belongs in no
+            // document, nothing builds it yet) is not asked about.
+            if snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.state == crate::model::MemoryPromotionState::Failed
+            }) {
+                questions.push(MemoryQuestionSnapshot::Failed {
+                    number: *number,
+                    title: row.title.clone(),
+                    start_failure: promotion
+                        .failure
+                        .as_deref()
+                        .map(crate::model::MemoryStartFailure::of),
+                    retries: promotion.retries_itself(now),
+                });
             }
             row.promotion = snapshot;
         }
-        questions.extend(rows.iter().filter_map(|row| {
-            let document = row.document_comparison.as_ref()?;
-            if matches!(row.kind, MemoryCardKind::Fact | MemoryCardKind::Preference)
-                || document.authority == hide_memory::DocumentAuthority::Outdated
-                || closed.contains(&row.number)
-                || left.contains(&row.number)
-                || row.promotion.as_ref().is_some_and(|promotion| {
-                    matches!(
-                        promotion.state,
-                        crate::model::MemoryPromotionState::Running
-                            | crate::model::MemoryPromotionState::PrOpen
-                            | crate::model::MemoryPromotionState::Ready
-                            | crate::model::MemoryPromotionState::Failed
-                            | crate::model::MemoryPromotionState::Unconfirmed
-                            | crate::model::MemoryPromotionState::Building
-                            | crate::model::MemoryPromotionState::Unbuilt
-                    )
-                })
-            {
-                return None;
-            }
-            Some(MemoryQuestionSnapshot::DocsDisagree {
-                number: row.number,
-                title: row.title.clone(),
-                document: document.clone(),
-            })
-        }));
-        questions.extend(load.suggestions.iter().filter_map(|suggestion| {
-            let row = rows.iter().find(|row| row.number == suggestion.number)?;
+        questions.extend(load.bundle.iter().filter_map(|number| {
+            let row = rows.iter().find(|row| row.number == *number)?;
             Some(MemoryQuestionSnapshot::Promote {
-                number: suggestion.number,
+                number: *number,
                 title: row.title.clone(),
-                human_session_count: suggestion.human_session_count,
-                pulled_session_count: suggestion.pulled_session_count,
             })
         }));
         if open {
@@ -1145,7 +1089,7 @@ impl Runtime {
             _ => None,
         };
         let action = payload.action;
-        let number = payload.number;
+        let cards = payload.cards();
         self.project_memory.failure = None;
         self.project_memory.action = Some((payload.workspace_id.clone(), action));
         self.sync_project_memory();
@@ -1174,7 +1118,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = lock(&runtime).finish_memory_action(action, number, result);
+                let changed = lock(&runtime).finish_memory_action(action, &cards, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1238,9 +1182,11 @@ impl Runtime {
     fn finish_memory_action(
         &mut self,
         action: MemoryAction,
-        number: Option<u64>,
+        cards: &[u64],
         result: Result<MemoryActionOutcome, String>,
     ) -> bool {
+        let number = cards.first().copied();
+        let unasked = std::mem::take(&mut self.project_memory.unasked);
         let workspace = self
             .project_memory
             .action
@@ -1249,20 +1195,16 @@ impl Runtime {
         // A dismissal the store wrote ends the card's way into the documents
         // (B29): the opened list drops that question now, so its 제안 row does
         // not wait for the read below, which a busy store can delay or refuse.
-        // What the card says against a document is the Memory tab's and stays.
-        if let (Ok(_), MemoryAction::Dismiss, Some(dismissed), Some(workspace)) =
-            (&result, action, number, workspace.as_deref())
+        if let (Ok(_), MemoryAction::Dismiss, Some(workspace)) =
+            (&result, action, workspace.as_deref())
             && self.memory_opened(workspace)
             && let Some(project) = self.memory_section().project.as_mut()
         {
-            project.questions.retain(|question| match question {
-                MemoryQuestionSnapshot::Promote { number, .. }
-                | MemoryQuestionSnapshot::Failed { number, .. }
-                | MemoryQuestionSnapshot::Unbuilt { number, .. } => *number != dismissed,
-                MemoryQuestionSnapshot::DocsDisagree { .. } => true,
-            });
+            project
+                .questions
+                .retain(|question| !cards.contains(&question.number()));
         }
-        let refused = result.as_ref().err().cloned();
+        let refused = result.is_err();
         let head_off = self
             .project_memory
             .head_off
@@ -1292,6 +1234,8 @@ impl Runtime {
                     }
                     (MemoryAction::Promote, _) => {
                         if let Some((number, attempt, start)) = outcome.unseen {
+                            // It started, though no check can read that yet.
+                            self.note_fix(super::memory::now_ms());
                             self.project_memory
                                 .promotions
                                 .add_unseen((project_id.clone(), number, attempt), start);
@@ -1301,6 +1245,12 @@ impl Runtime {
                     _ => {}
                 }
             }
+            // Nobody pressed it: the log says why, and it is tried again.
+            Err(message) if unasked => crate::diagnostic!(json!({
+                "component": "memory",
+                "kind": "promotion.unasked_failed",
+                "message": message,
+            })),
             Err(message) => {
                 if let Some(workspace) = &workspace {
                     self.memory_action_failed(
@@ -1317,10 +1267,14 @@ impl Runtime {
         self.refresh_project_memory();
         if let (Some(workspace), Some(number)) = (workspace.as_deref(), number) {
             let shown_by = self.project_memory.reads.generation;
-            let refused = refused.map(|reason| {
-                super::suggestion_memory::Refusal::of("memory.action_failed", reason)
-            });
-            self.settle_row_press(workspace, number, refused.map_or(Ok(shown_by), Err));
+            let outcome = if refused {
+                Err(super::suggestion_memory::Refusal::of(
+                    "memory.action_failed",
+                ))
+            } else {
+                Ok(shown_by)
+            };
+            self.settle_row_press(workspace, number, outcome);
         }
         self.run_row_presses();
         true
@@ -1569,11 +1523,7 @@ fn mutate_memory(
         }
         MemoryAction::Promote => {
             let start = start.ok_or("The promotion has no agent to start")?;
-            let mut numbers = if payload.numbers.is_empty() {
-                vec![named()?]
-            } else {
-                payload.numbers.clone()
-            };
+            let mut numbers = payload.cards();
             numbers.sort_unstable();
             let number = *numbers.first().ok_or("The promotion names no cards")?;
             let unseen = super::memory_promotion::start_promotion(
@@ -1588,18 +1538,16 @@ fn mutate_memory(
                 ..outcome()
             })
         }
-        MemoryAction::CardRight | MemoryAction::DocRight => {
+        MemoryAction::CardRight => {
             store
-                .resolve_document_comparison(
-                    &identity.id,
-                    named()?,
-                    payload.action == MemoryAction::CardRight,
-                )
+                .uphold_card(&identity.id, named()?)
                 .map_err(|error| error.to_string())?;
             Ok(outcome())
         }
         MemoryAction::Dismiss => {
-            super::memory_promotion::dismiss_promotion(&mut store, &identity.id, named()?)?;
+            for number in payload.cards() {
+                super::memory_promotion::dismiss_promotion(&mut store, &identity.id, number)?;
+            }
             Ok(outcome())
         }
         MemoryAction::Revive => {
@@ -1652,8 +1600,7 @@ fn load_opened_memory(
         state: None,
         rows: Vec::new(),
         promotions: Vec::new(),
-        revisions: HashMap::new(),
-        suggestions: Vec::new(),
+        bundle: Vec::new(),
         expanded: None,
         search: None,
         archived: Vec::new(),
@@ -1670,21 +1617,13 @@ fn load_opened_memory(
     let promotions = store
         .promotions(&identity.id)
         .map_err(|error| error.to_string())?;
-    let suggestions = store
-        .promotion_suggestions(
-            &identity.id,
-            super::memory::now_ms(),
-            // The 제안 tab's cap on new suggestions replaces Memory's own
-            // (PRD hide-ai-suggestions D-42); it keeps as many as it stores.
-            crate::suggestions::policy::STORED_NEW_CAP,
-        )
+    let bundle = store
+        .promotion_bundle(&identity.id, super::memory::now_ms())
         .map_err(|error| error.to_string())?;
-    // A card on its way into the documents, and one offered for them, whose
-    // text the 제안 row shows when it opens.
-    let previewed = suggestions
+    // A card on its way into the documents, whose text its Memory row shows.
+    let previewed = promotions
         .iter()
-        .map(|suggestion| suggestion.number)
-        .chain(promotions.iter().filter_map(|(number, promotion)| {
+        .filter_map(|(number, promotion)| {
             matches!(
                 promotion.state,
                 hide_memory::PromotionState::Running
@@ -1693,9 +1632,8 @@ fn load_opened_memory(
                     | hide_memory::PromotionState::Ready
             )
             .then_some(*number)
-        }))
+        })
         .collect::<std::collections::HashSet<_>>();
-    let mut revisions = HashMap::new();
     let asked = store
         .asked_cards(&identity.id)
         .map_err(|error| error.to_string())?;
@@ -1712,7 +1650,6 @@ fn load_opened_memory(
                 .document_comparison(&identity.id, item.number)
                 .map_err(|error| error.to_string())?;
             let preview = previewed.contains(&item.number);
-            revisions.insert(item.number, item.revision);
             let mut row = memory_row(item, preview);
             row.document_comparison = comparison
                 .as_ref()
@@ -1803,8 +1740,7 @@ fn load_opened_memory(
         state: Some(state),
         rows,
         promotions,
-        revisions,
-        suggestions,
+        bundle,
         expanded,
         search,
         archived,
@@ -2442,13 +2378,6 @@ PRAGMA user_version=16;",
             None,
         )
         .unwrap();
-        // A card offered for the documents carries its text for the 제안 row.
-        let offered = load
-            .suggestions
-            .iter()
-            .map(|suggestion| suggestion.number)
-            .collect::<Vec<_>>();
-
         let mut runtime = crate::runtime::tests::runtime();
         runtime.ingest_session(Ok(crate::runtime::tests::context_payload()));
         let workspace = runtime.snapshot.navigator.workspaces[0].id.clone();
@@ -2499,7 +2428,7 @@ PRAGMA user_version=16;",
                 .rows
                 .iter()
                 .filter(|row| row.number != 3)
-                .all(|row| row.body_preview.is_some() == offered.contains(&row.number))
+                .all(|row| row.body_preview.is_none())
         );
         assert_eq!(
             project
@@ -2523,26 +2452,18 @@ PRAGMA user_version=16;",
         );
         assert_eq!(
             project.questions,
-            vec![
-                MemoryQuestionSnapshot::Failed {
-                    number: 2,
-                    title: "Releases are tagged on main".to_owned(),
-                    start_failure: None,
-                },
-                MemoryQuestionSnapshot::Promote {
-                    number: 1,
-                    title: "Lint runs before tests".to_owned(),
-                    human_session_count: 2,
-                    pulled_session_count: 0,
-                },
-            ],
-            "a fact is never suggested, an open pull request asks nothing"
+            vec![MemoryQuestionSnapshot::Failed {
+                number: 2,
+                title: "Releases are tagged on main".to_owned(),
+                start_failure: None,
+                retries: false,
+            }],
+            "an open pull request asks nothing and holds back the next bundle"
         );
         assert_eq!(project.usable_cards, 4);
         let mut store = MemoryStore::open(&database).unwrap();
-        // D08 permits rule/lesson/decision corrections, never an unsupported
-        // Fact action. Confirmed corrections remain usable while unresolved
-        // comparisons are withheld, including a fact without a promotion action.
+        // Confirmed corrections remain usable while cards the document holds
+        // over are withheld, a fact included.
         for number in [2, 3] {
             store
                 .set_promotion(
@@ -2554,7 +2475,7 @@ PRAGMA user_version=16;",
         }
         for authority in [
             hide_memory::DocumentAuthority::CardNewer,
-            hide_memory::DocumentAuthority::Ask,
+            hide_memory::DocumentAuthority::Outdated,
         ] {
             for number in 1..=4 {
                 store
@@ -2602,17 +2523,17 @@ PRAGMA user_version=16;",
                 .project
                 .as_ref()
                 .unwrap();
-            let numbers = project
-                .questions
-                .iter()
-                .map(|question| match question {
-                    MemoryQuestionSnapshot::DocsDisagree { number, .. } => *number,
-                    _ => panic!("only eligible document questions"),
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(numbers.len(), 3);
-            assert!(numbers.iter().all(|number| [1, 2, 3].contains(number)));
             let confirmed = authority == hide_memory::DocumentAuthority::CardNewer;
+            assert_eq!(
+                project
+                    .questions
+                    .iter()
+                    .map(MemoryQuestionSnapshot::number)
+                    .collect::<Vec<_>>(),
+                if confirmed { vec![1] } else { Vec::new() },
+                "a correction joins the next bundle, not a fact nor a dismissed \
+                 card; what the document holds over asks nothing"
+            );
             assert_eq!(project.usable_cards, if confirmed { 4 } else { 0 });
             let injected = store
                 .retrieve(&hide_memory::RetrievalQuery::prompt(
@@ -2665,10 +2586,6 @@ PRAGMA user_version=16;",
                 .promotion
                 .is_none()
         );
-        assert!(!project.questions.iter().any(|question| matches!(
-            question,
-            MemoryQuestionSnapshot::DocsDisagree { number: 1, .. }
-        )));
         store.set_enabled(&identity.id, false, false).unwrap();
         let load = load_opened_memory(
             &crate::node::test_node(),
@@ -2698,11 +2615,11 @@ PRAGMA user_version=16;",
     }
 
     #[test]
-    fn an_unbuilt_card_is_asked_once_and_a_building_or_kept_card_asks_nothing() {
-        // A decision the code does not have yet is not a document to
-        // correct: a card another branch builds waits for that work, one
-        // nothing builds is asked about once, and one the operator kept is
-        // not asked again, its document disagreement included.
+    fn what_an_agent_answered_about_a_card_asks_the_operator_nothing() {
+        // Nothing builds the card yet, another branch builds it, the
+        // operator once kept it, or its agent said it belongs in no
+        // document: each stays an ordinary card, its document disagreement
+        // included. Only an attempt that failed is left to the tab.
         use crate::model::MemoryPromotionState;
         use hide_memory::{Promotion, PromotionState};
         let temp = tempfile::tempdir().unwrap();
@@ -2750,6 +2667,8 @@ PRAGMA user_version=16;",
                     decision("Backlog follows one issue source", 1),
                     decision("Missed work offers one button", 2),
                     decision("Overview groups tasks by device", 3),
+                    decision("Reviews go to the stronger model", 4),
+                    decision("Settings open beside the desk", 5),
                 ],
             )
             .unwrap();
@@ -2788,7 +2707,19 @@ PRAGMA user_version=16;",
         store
             .set_promotion(&identity.id, 3, &ended(PromotionState::Kept, None, None))
             .unwrap();
-        for number in 1..=3 {
+        for (number, failure) in [
+            (4, "card_not_processed\u{1f}The operator's own choice"),
+            (5, "agent_not_started"),
+        ] {
+            store
+                .set_promotion(
+                    &identity.id,
+                    number,
+                    &ended(PromotionState::Failed, Some(failure), None),
+                )
+                .unwrap();
+        }
+        for number in 1..=4 {
             store
                 .set_document_comparison(
                     &identity.id,
@@ -2837,10 +2768,11 @@ PRAGMA user_version=16;",
         let project = read(&mut runtime);
         assert_eq!(
             project.questions,
-            vec![MemoryQuestionSnapshot::Unbuilt {
-                number: 1,
-                title: "Backlog follows one issue source".to_owned(),
-                reason: Some("백로그 출처 선택이 아직 없음".to_owned()),
+            vec![MemoryQuestionSnapshot::Failed {
+                number: 5,
+                title: "Settings open beside the desk".to_owned(),
+                start_failure: Some(crate::model::MemoryStartFailure::of("agent_not_started")),
+                retries: false,
             }]
         );
         let promotion = |number| {
@@ -2861,14 +2793,8 @@ PRAGMA user_version=16;",
                 Some("docs/UI_BEHAVIOR.md".to_owned())
             )
         );
-        assert_eq!(promotion(3), None, "a kept card is an ordinary card");
-
-        // 그대로 두기 keeps the unbuilt card: nothing is asked any more.
-        super::super::memory_promotion::dismiss_promotion(&mut store, &identity.id, 1).unwrap();
-        assert_eq!(
-            store.promotions(&identity.id).unwrap()[0].1.state,
-            PromotionState::Kept
-        );
-        assert!(read(&mut runtime).questions.is_empty());
+        for number in [1, 3, 4] {
+            assert_eq!(promotion(number), None, "m{number} is an ordinary card");
+        }
     }
 }

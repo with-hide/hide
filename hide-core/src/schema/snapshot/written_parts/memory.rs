@@ -8,9 +8,8 @@ use crate::model::{
     MemoryAction, MemoryAnalysisState, MemoryArchivedSnapshot, MemoryCardKind, MemoryCardSnapshot,
     MemoryChange, MemoryChangeSnapshot, MemoryDocumentSnapshot, MemoryHabitSnapshot,
     MemoryPreviousSnapshot, MemoryPromotionAgentSnapshot, MemoryPromotionSnapshot,
-    MemoryPromotionState, MemoryQuestionSnapshot, MemoryRowSnapshot, MemorySearchSnapshot,
-    MemorySnapshot, MemorySourceSnapshot, MemoryStartFailure, MemoryStartFailureCode,
-    MemoryUnavailableSnapshot, MemoryUndoBlocked, ProjectMemorySnapshot,
+    MemoryPromotionState, MemoryRowSnapshot, MemorySearchSnapshot, MemorySnapshot,
+    MemorySourceSnapshot, MemoryUnavailableSnapshot, MemoryUndoBlocked, ProjectMemorySnapshot,
 };
 use hide_memory::{DocumentAuthority, DocumentComparison};
 use hide_node_link::gh::GithubFailureCategory;
@@ -25,39 +24,6 @@ pub(super) fn written() -> Vec<Written> {
         ("MemorySection", value(memory_snapshot())),
         ("MemorySection", value(MemorySnapshot::default())),
         ("MemoryAction", value(MemoryAction::Enable)),
-        (
-            "MemoryQuestion",
-            value(MemoryQuestionSnapshot::DocsDisagree {
-                number: 1,
-                title: text("title"),
-                document: memory_document_snapshot(),
-            }),
-        ),
-        (
-            "MemoryQuestion",
-            value(MemoryQuestionSnapshot::Promote {
-                number: 1,
-                title: text("title"),
-                human_session_count: 1,
-                pulled_session_count: 1,
-            }),
-        ),
-        (
-            "MemoryQuestion",
-            value(MemoryQuestionSnapshot::Failed {
-                number: 1,
-                title: text("title"),
-                start_failure: Some(memory_start_failure()),
-            }),
-        ),
-        (
-            "MemoryQuestion",
-            value(MemoryQuestionSnapshot::Unbuilt {
-                number: 1,
-                title: text("title"),
-                reason: Some(text("reason")),
-            }),
-        ),
         ("MemoryChange", value(changed(MemoryChange::Stale))),
         ("MemoryChange", value(changed(MemoryChange::Archive))),
         ("MemoryChange", value(changed(MemoryChange::Revive))),
@@ -139,13 +105,6 @@ fn memory_row_snapshot() -> MemoryRowSnapshot {
             repeated: 1,
             quiet: true,
         }),
-    }
-}
-
-fn memory_start_failure() -> MemoryStartFailure {
-    MemoryStartFailure {
-        code: MemoryStartFailureCode::ShellStarting,
-        detail: Some(text("detail")),
     }
 }
 
@@ -237,11 +196,7 @@ fn project_memory_snapshot() -> ProjectMemorySnapshot {
         evicted_cards: 1,
         evicted_through_unix_ms: Some(1),
         rows: Arc::new(vec![memory_row_snapshot()]),
-        questions: vec![MemoryQuestionSnapshot::DocsDisagree {
-            number: 1,
-            title: text("title"),
-            document: memory_document_snapshot(),
-        }],
+        questions: Vec::new(),
         analysis: MemoryAnalysisState::Idle,
         checking_card: Some(1),
         check_resume_at_unix_ms: Some(1),
