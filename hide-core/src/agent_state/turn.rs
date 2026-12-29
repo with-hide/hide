@@ -727,18 +727,11 @@ pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
         && !has_work_in_progress(agent)
 }
 
-/// Whether the agent's screen stands on the notice that its account's usage
-/// limit is used up (Codex CLI's) and nothing it started still runs: it reads
-/// as waiting for the operator, whose other account may take it over. An agent
-/// that shows its limit and goes on taking input (Claude Code) is at rest.
+/// Whether its account's used-up usage limit stopped the agent
+/// (`agent_turn::limit_reached`) and nothing it started still runs: a block a
+/// reset ends, or another account that takes the conversation over.
 pub(crate) fn stopped_at_limit(agent: &SidebarAgentSnapshot) -> bool {
-    let noticed = matches!(
-        agent.ask_subject,
-        Some(crate::model::AskSubject::Screen {
-            asks: hide_agent_adapter::definition::Asks::UsageLimit
-        })
-    );
-    noticed && !has_work_in_progress(agent)
+    agent.at_limit && !has_work_in_progress(agent)
 }
 
 /// Whether the row waits on someone: a question or approval of its own, a
@@ -769,6 +762,9 @@ pub(crate) fn turn_end(agent: &SidebarAgentSnapshot) -> Option<crate::model::Ses
     use crate::model::{SessionEnd, TurnEnd};
     if !rests_on_nothing(agent) {
         return None;
+    }
+    if stopped_at_limit(agent) {
+        return Some(SessionEnd::Limit);
     }
     if let Some(refused) = &agent.refused {
         return Some(match refused.refusal.kind {

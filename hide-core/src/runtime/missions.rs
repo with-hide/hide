@@ -1854,6 +1854,9 @@ pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<
                 (Some(WarningKind::Stopped), _, Some(warning)) => {
                     use crate::missions::StopCause;
                     let why = match &warning.cause {
+                        Some(StopCause::Limit { line }) if line.is_empty() => {
+                            "on a usage limit".to_owned()
+                        }
                         Some(StopCause::Limit { line }) => {
                             format!("on a usage limit: \"{line}\"")
                         }

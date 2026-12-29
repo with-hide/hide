@@ -9,7 +9,7 @@ import type { HumanTurnTarget } from "./components/human-turn";
 import { useUiStore } from "./ui";
 import { questionName, waitingAnswers, type WaitingAnswers } from "./paneAnswers";
 import { allAgents } from "./paneAgents";
-import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
+import type { AgentRow, AskSubject, PaneBand, PaneHeader } from "./snapshot";
 import { useShellStore } from "./store";
 
 type T = TFunction<"translation">;
@@ -78,9 +78,12 @@ export function laidAsk(asks: readonly OpenAsk[], band: PaneBand | null, onScree
   return asks.find((ask) => ask.id === laid) ?? asks.find((ask) => ask.text === band.reason) ?? (band.subject || onScreen ? null : asks[0] ?? null);
 }
 
+/** A used-up usage limit asks nothing: whoever it stopped is blocked. */
+const atLimit = (subject: AskSubject | null | undefined) => subject?.cause === "screen" && subject.asks === "usage_limit";
+
 /** An ask's word, before what is asked: a block by its own, any other by its verb; work left is `일 남음`, as its row's line says. */
 export function bandWord(t: T, band: PaneBand): string {
-  if (band.raised) return t(`agentSessions.verb.${band.raised.verb}`);
+  if (band.raised) return atLimit(band.raised.subject) ? t("agentSessions.tag.blocked") : t(`agentSessions.verb.${band.raised.verb}`);
   if (band.kind === "approval" || band.kind === "answer") return t(`agentSessions.verb.${band.kind}`);
   return band.kind === "blocked" ? t("agentSessions.tag.blocked") : statusText(t, "unfinished");
 }
@@ -89,7 +92,7 @@ export function bandWord(t: T, band: PaneBand): string {
 export function bandText(t: T, band: PaneBand): string {
   if (band.raised) return askWhat(t, band.raised.verb, band.raised.what, band.raised.subject);
   if (band.kind === "approval" || band.kind === "answer") return askWhat(t, band.kind, band.reason, band.subject);
-  return band.reason ?? "";
+  return band.subject ? askWhat(t, "answer", null, band.subject) : band.reason ?? "";
 }
 
 /** The band's person's turn, whose Done settles it: a raised child's from its lead, the pane's own from its row. */

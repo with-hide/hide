@@ -1714,6 +1714,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_sleep", payload: { pane_id: paneId } });
     },
 
+    /** `이어하기` on an agent its usage limit stopped: its conversation goes on in the account `profile` of its agent, `default` being the agent's own. */
+    continueAgent(paneId: string, profile: string) {
+      dispatch({ schema_version: 2, kind: "agent_continue", payload: { pane_id: paneId, profile } });
+    },
+
     /**
      * Done on a person's turn (PRD ask-human B18): the core sends the agent
      * that declared `declaration` one letter and takes the declaration down;

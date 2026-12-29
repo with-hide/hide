@@ -3207,6 +3207,16 @@ pub struct SidebarAgentSnapshot {
     /// something to read.
     pub spawn_origin_pane_id: Option<String>,
     pub lineage_collapsed: bool,
+    /// Its account's used-up usage limit stopped the agent
+    /// (`agent_turn::limit_reached`), whatever else is laid on the row since.
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) at_limit: bool,
+    /// Present while its account's used-up usage limit holds this agent and
+    /// Hide can carry its conversation to another account, which `이어하기`
+    /// does (`Runtime::lay_profiles`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_stop: Option<LimitStopSnapshot>,
     /// Present while Hide has ended this agent's process and holds its
     /// conversation to resume (`agent_sleep.rs`). It rides beside `group`,
     /// never as a group or transport value, and is absent from the wire when
@@ -3342,6 +3352,34 @@ pub struct AgentSleepSnapshot {
     /// D-15, B18); absent for an agent asleep with no wait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<crate::waits::WaitLine>,
+}
+
+/// What `이어하기` on an agent its usage limit stopped has to know.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentLimitStop"))]
+pub struct LimitStopSnapshot {
+    /// The first profile of the account it runs in now, by id: whose usage
+    /// says when it opens again. None in an account no profile lists.
+    pub current: Option<String>,
+    /// The profiles of its agent on its machine in another account, by id,
+    /// `default` being the built-in one, in the machine's order.
+    pub elsewhere: Vec<String>,
+    /// The profiles a conversation went to by the operator's word before, by
+    /// id: going there again asks nothing.
+    pub known: Vec<String>,
+    /// The last move from here that did not happen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<AgentSwitchFailedSnapshot>,
+}
+
+/// A move to another account that did not happen: where it was to go, and why
+/// not, as the code `hide agent switch` answers, which the web words.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSwitchFailed"))]
+pub struct AgentSwitchFailedSnapshot {
+    /// The profile's name; `None` for the agent's built-in default.
+    pub to: Option<String>,
+    pub code: String,
 }
 
 /// Whether the pane menu's Sleep agent can run now, and why not (PRD B15).

@@ -2775,6 +2775,91 @@ fn a_switch_whose_agent_was_not_ended_says_why_and_an_unread_end_goes_on() {
     );
 }
 
+/// `이어하기` on an agent its account's usage limit stopped: the row offers the
+/// other account, a move that did not happen says where to and why on the row
+/// at once, with no word from the engine, and leaves the agent where it was,
+/// and the next press moves it. The account is known from when the conversation
+/// went there, so the window asks no second time. Once it is open there the
+/// agent is told to go on.
+#[test]
+fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
+    use hide_agent_adapter::definition::Asks;
+    let mut shown = session("w-order:t1", Some("blocked"));
+    let worker = shown
+        .agents
+        .iter_mut()
+        .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
+        .unwrap();
+    worker.screen_asks = Some(Asks::UsageLimit);
+    let (mut runtime, _views) = views(live(shown.clone()));
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    show(&mut runtime, shown);
+    let press = |runtime: &mut Runtime, profile: &str| {
+        let payload = serde_json::json!({"pane_id": WORKER, "profile": profile});
+        runtime.request_agent_continue(serde_json::from_value(payload).unwrap())
+    };
+    let stop = |runtime: &Runtime| {
+        let row = runtime.agent_row(WORKER).unwrap();
+        assert_eq!((row.demand.as_str(), row.blocked), ("error", false));
+        let stop = row.limit_stop.clone().expect("the row offers it");
+        assert_eq!(stop.current.as_deref(), Some("default"));
+        assert_eq!(stop.elsewhere, ["p-spare"]);
+        (
+            stop.known,
+            stop.failed.map(|failed| (failed.to, failed.code)),
+        )
+    };
+    let none: Vec<String> = Vec::new();
+    assert_eq!(stop(&runtime), (none.clone(), None));
+    // The offer follows the machine's list at once: a profile in the account
+    // that is used up is none to go to.
+    let node = runtime.node.to_string();
+    let mut shared = runtime.kit_state(&node).profiles.unwrap();
+    shared.profiles[0].account_key = Some(hide_agent_adapter::AccountKey::Default);
+    let mut kit = runtime.kit_state(&node);
+    kit.profiles = Some(shared);
+    runtime.set_kit_state(&node, kit);
+    assert!(runtime.lay_limit_stops(&node));
+    let offered = runtime.agent_row(WORKER).unwrap().limit_stop.clone();
+    assert_eq!(offered.unwrap().elsewhere, none);
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    assert!(runtime.lay_limit_stops(&node));
+
+    assert!(press(&mut runtime, "p-gone"));
+    assert_eq!(
+        stop(&runtime),
+        (none.clone(), Some((None, "profile_gone".into())))
+    );
+    assert_eq!(phase(&runtime, WORKER), None);
+
+    assert!(press(&mut runtime, "p-spare"));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    assert!(!press(&mut runtime, "default"), "one move at a time");
+    assert!(runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Unsent(String::new()))));
+    let unsent = (Some("spare".into()), "agent_switch_unsent_text".into());
+    assert_eq!(stop(&runtime), (none, Some(unsent)));
+
+    press(&mut runtime, "p-spare");
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
+    let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+    assert!(sleeps.continued_to(true, "claude", "p-spare"));
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    runtime.end_agent_switch(WORKER, Ok(()));
+    assert!(
+        runtime.input_queue_panes().contains(WORKER),
+        "told to go on"
+    );
+}
+
 /// with-hide/hide#3359: a switch refuses before it ends anything: an agent at
 /// work, one that asks the operator, and a profile nothing can go on in. An
 /// agent its account's usage limit stopped is the one a switch exists for,

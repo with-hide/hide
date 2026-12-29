@@ -27,7 +27,7 @@ use crate::model::{
 };
 use crate::request_view::RowFacts;
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
-use hide_node_link::panes::HookTurn;
+use hide_node_link::panes::{HookTurn, RefusalKind};
 
 // The materials, read in the ranks the row's axes use: the hook first, then
 // the session read, then the engine. Each is a type of this module whose
@@ -676,8 +676,33 @@ fn hook_turn(agent: &SessionAgentPayload) -> Option<HookTurn> {
 /// from how the last turn ended cannot hold an agent that is already working
 /// again; one an agent kind reads from its session's current state can,
 /// because the engine keeps that kind `working` while it waits.
+///
+/// An agent its account's usage limit stopped asks for no approval: it is the
+/// block [`agent_demand`] names, whichever way its agent shows it.
 pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
-    approval_prompt(agent) || session_wait(agent)
+    (approval_prompt(agent) && !limit_reached(agent)) || session_wait(agent)
+}
+
+/// Whether the agent stopped because its account used up its usage limit: its
+/// hook said the provider refused the turn for it (Claude Code, which goes on
+/// showing its prompt box), or its screen stands on the notice its rules name
+/// (Codex CLI, which sends no event). A running turn of its hook is past it.
+pub(crate) fn limit_reached(agent: &SessionAgentPayload) -> bool {
+    use hide_agent_adapter::definition::Asks;
+    if reports_nothing(agent) {
+        return false;
+    }
+    let refused = agent
+        .hook_refused
+        .as_ref()
+        .is_some_and(|refused| refused.refusal.kind == RefusalKind::Limit);
+    let noticed = stopped_on_screen(agent) == Some(Asks::UsageLimit);
+    match hook_turn(agent) {
+        Some(HookTurn::Waiting) => false,
+        Some(HookTurn::Working) if hook_reports_waits(agent) => false,
+        Some(HookTurn::Working) | None => noticed,
+        Some(HookTurn::Done | HookTurn::Idle) => refused || noticed,
+    }
 }
 
 /// What stopped the agent, while a screen only a person ends holds it as the
@@ -689,6 +714,9 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 pub(crate) fn screen_asks(
     agent: &SessionAgentPayload,
 ) -> Option<hide_agent_adapter::definition::Asks> {
+    if limit_reached(agent) {
+        return Some(hide_agent_adapter::definition::Asks::UsageLimit);
+    }
     stopped_on_screen(agent).filter(|_| approval_prompt(agent))
 }
 
@@ -807,11 +835,13 @@ pub(crate) fn native_user_turn(
 
 /// The demand axis. A block outranks a question and a question an approval,
 /// so the worse thing waiting is the one the row names. The label's block or
-/// question is the last turn's end, which a turn that works again is past.
+/// question is the last turn's end, which a turn that works again is past. A
+/// used-up usage limit is a block no label has to read: a reset or another
+/// account ends it.
 pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
     if reports_nothing(agent) {
         AgentDemand::None
-    } else if agent.label.as_ref().is_some_and(|label| label.blocked) {
+    } else if limit_reached(agent) || agent.label.as_ref().is_some_and(|label| label.blocked) {
         AgentDemand::Error
     } else if native_question(agent) || agent.label.as_ref().is_some_and(|label| label.question) {
         AgentDemand::Question
@@ -976,6 +1006,9 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     }
     if agent.telemetry_stale {
         return AgentActivity::Unknown;
+    }
+    if limit_reached(agent) {
+        return AgentActivity::Stopped;
     }
     match hook_turn(agent) {
         Some(HookTurn::Working) => return AgentActivity::Working,
@@ -1166,7 +1199,9 @@ fn own_phase(
     agent: &SessionAgentPayload,
     projection: &TurnProjection,
 ) -> (TurnPhase, Option<TurnAsk>) {
-    if projection.prompt {
+    // The notice of a used-up limit holds the pane as a prompt does, and
+    // asks nothing: the turn is over.
+    if projection.prompt && !limit_reached(agent) {
         return (TurnPhase::Asking, Some(TurnAsk::Permission));
     }
     if projection.operator_wait {

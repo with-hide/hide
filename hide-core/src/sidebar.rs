@@ -864,6 +864,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
     let blocked = agent_blocked(&agent);
+    let at_limit = crate::agent_state::agent_turn::limit_reached(&agent);
     // A screen only a person ends says what stopped the agent, ahead of the
     // label's sentence about the turn before it.
     let stop = screen_asks(&agent).map(|asks| crate::model::AskSubject::Screen { asks });
@@ -1079,6 +1080,8 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         raised_hint: None,
         spawn_origin_pane_id: None,
         lineage_collapsed: false,
+        at_limit,
+        limit_stop: None,
         sleep: None,
         row_facts: agent.facts,
         hook: agent.hook,
@@ -1733,6 +1736,58 @@ mod tests {
         // A rule's word that outlived its screen says nothing at rest.
         let rested = row("idle", Some(Asks::AnotherAccount));
         assert_eq!(rested.ask_subject, None);
+    }
+
+    /// An agent its account's usage limit stopped is one block on every screen,
+    /// whichever way its agent shows it: Claude Code's hook says the provider
+    /// refused the turn while its screen rests or counts to the reset, and
+    /// Codex CLI's screen stands on its notice. It stood at rest for the one
+    /// and as an approval for the other. The next turn ends it.
+    #[test]
+    fn a_used_up_usage_limit_is_one_block_whichever_way_the_agent_shows_it() {
+        use hide_agent_adapter::definition::Asks;
+        use hide_node_link::panes::{HookRefusal, HookTurn, RefusalKind};
+        let row = |kind: &str, status: &str, asks, turn: Option<HookTurn>, refused: bool| {
+            let mut agents = payload(json!([
+                {"pane_id":"w1:p1","agent":kind,"agent_status":status,"state_change_seq":1}
+            ]));
+            let agent = &mut agents.agents[0];
+            agent.screen_asks = asks;
+            agent.hook = turn.into();
+            agent.hook_refused = refused.then(|| crate::agent_hooks::facts::TurnRefused {
+                refusal: HookRefusal {
+                    kind: RefusalKind::Limit,
+                    line: "resets 3pm".into(),
+                },
+                at_unix_ms: 5,
+            });
+            project_agents(agents).agents.remove(0)
+        };
+        let notice = Some(Asks::UsageLimit);
+        for (kind, status, asks, turn, refused) in [
+            ("claude", "idle", None, Some(HookTurn::Done), true),
+            ("claude", "working", None, Some(HookTurn::Done), true),
+            ("codex", "blocked", notice, Some(HookTurn::Done), false),
+            ("codex", "blocked", notice, None, false),
+        ] {
+            let stopped = row(kind, status, asks, turn, refused);
+            let shown = (
+                stopped.demand.as_str(),
+                stopped.activity.as_str(),
+                stopped.blocked,
+                stopped.ask_subject.clone(),
+            );
+            let subject = crate::model::AskSubject::Screen {
+                asks: Asks::UsageLimit,
+            };
+            assert_eq!(
+                shown,
+                ("error", "stopped", false, Some(subject)),
+                "{kind} {status} {turn:?}"
+            );
+        }
+        let going = row("codex", "blocked", notice, Some(HookTurn::Working), false);
+        assert_eq!((going.demand.as_str(), going.ask_subject), ("none", None));
     }
 
     /// The command a permission request asked to run, which the core's hook

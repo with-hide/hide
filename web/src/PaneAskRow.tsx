@@ -18,6 +18,7 @@ import { agentsByPane, allAgents } from "./paneAgents";
 import { answersOf } from "./paneAnswers";
 import { answerWaits, bandHumanTurn, bandText, bandWord, laidAsk, ownQuestion, unfinished, usePaneQuestions, useTakenBack } from "./paneAsk";
 import { AnswersWaiting, AskEnd, AskSheet, BringBack, OpenAsker, useBandUnreachable } from "./PaneAskSheet";
+import { ContinueElsewhere, useLimitWords } from "./PaneContinue";
 import { PaneLayer, PaneTurnCard, requestWords, usePaneLayer, type TurnCardTrigger } from "./PaneTurnCard";
 import { askingSession } from "./sessionWork";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
@@ -148,7 +149,10 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
 
   const next = band ? null : asks.open[0] ?? null;
   const gone = band || next ? null : undo ?? away.at(-1) ?? null;
-  const text = band ? (laid && !band.subject ? laid.text : bandText(t, band)) : (next ?? gone)?.text ?? "";
+  // The pane's own stop at its account's usage limit, which another account can take over.
+  const limited = band?.kind === "blocked" && !band.raised ? agent : undefined;
+  const limitWords = useLimitWords(limited);
+  const text = band ? (limitWords ?? (laid && !band.subject ? laid.text : bandText(t, band))) : (next ?? gone)?.text ?? "";
   const folds = band ? laid : next;
   const putAway = (ask: AskLine) => {
     hold.putAway(ask);
@@ -199,6 +203,7 @@ export function PaneAskRow({ paneId, header, band: asked, actions, chips, ground
           : <AskEnd at={band ? band.since_unix_ms : next?.at_unix_ms ?? null} onAway={folds ? () => putAway(folds) : null} />}
         {!gone && (band ? laid : next) ? <span aria-hidden="true" className="shrink-0 text-subtle-foreground group-hover/ask:text-foreground" data-pane-ask-answer="true">{t("desk.asks.answer")}</span> : null}
         {band ? <OpenAsker paneId={paneId} band={band} actions={actions} /> : null}
+        <ContinueElsewhere agent={limited} actions={actions} />
         {human ? <span className="pointer-events-auto flex shrink-0"><HumanTurnDone turn={human} actions={actions} variant="outline" reason={unreachable === null} /></span> : null}
       </div>
     </div>
@@ -262,13 +267,16 @@ function HeadAsk({ paneId, band, actions, startsOpen, onKept }: { paneId: string
   const layer = usePaneLayer({ writes: restoreFocus, startsOpen });
   const kept = layer.open && (asks.sending || asks.refused || asks.closed || asks.returned.length > 0 || asks.hold.lines.some((ask) => asks.hold.isAway(ask.id)));
   useLayoutEffect(() => onKept(kept), [kept, onKept]);
-  const text = asks.band ? bandText(t, asks.band) : asks.open[0]?.text;
+  const limited = asks.band?.kind === "blocked" && !asks.band.raised ? agent : undefined;
+  const limitWords = useLimitWords(limited);
+  const text = asks.band ? limitWords ?? bandText(t, asks.band) : asks.open[0]?.text;
   const state = asks.inTerminal ? { ...layer.trigger, open: false, onToggle: () => actions.goToPaneTerminal(paneId), onFocus: () => {} } : layer.trigger;
-  return (
+  return <>
     <PaneLayer layer={layer} trigger={<AskMark paneId={paneId} state={state} word={asks.lead} label={text ? `${asks.lead}: ${text}` : asks.lead} className="text-open-ask hover:text-open-ask" />} data-pane-ask-sheet={paneId}>
       {asks.inTerminal ? null : <AskSheet paneId={paneId} agent={agent} asks={asks} actions={actions} writing={layer.trigger.pinned} onPutAway={asks.hold.putAway} onClose={layer.dismiss} />}
     </PaneLayer>
-  );
+    <ContinueElsewhere agent={limited} actions={actions} />
+  </>;
 }
 
 function AskMark({ paneId, state, word, label, className }: { paneId: string; state: TurnCardTrigger; word: string; label: string; className: string }) {

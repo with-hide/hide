@@ -647,6 +647,46 @@
         "focused"
       ]
     },
+    "AgentLimitStop": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first profile of the account it runs in now, by id: whose usage\nsays when it opens again. None in an account no profile lists."
+        },
+        "elsewhere": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The profiles of its agent on its machine in another account, by id,\n`default` being the built-in one, in the machine's order."
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The profiles a conversation went to by the operator's word before, by\nid: going there again asks nothing."
+        },
+        "failed": {
+          "description": "The last move from here that did not happen.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentSwitchFailed"
+            }
+          ]
+        }
+      },
+      "description": "What `이어하기` on an agent its usage limit stopped has to know.",
+      "required": [
+        "current",
+        "elsewhere",
+        "known"
+      ]
+    },
     "AgentLogoMode": {
       "type": "string",
       "enum": [
@@ -1743,6 +1783,14 @@
         "lineage_collapsed": {
           "type": "boolean"
         },
+        "limit_stop": {
+          "description": "Present while its account's used-up usage limit holds this agent and\nHide can carry its conversation to another account, which `이어하기`\ndoes (`Runtime::lay_profiles`).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentLimitStop"
+            }
+          ]
+        },
         "sleep": {
           "description": "Present while Hide has ended this agent's process and holds its\nconversation to resume (`agent_sleep.rs`). It rides beside `group`,\nnever as a group or transport value, and is absent from the wire when\nthe agent is awake, so an awake row keeps exactly its keys (PRD D-16).",
           "allOf": [
@@ -2553,6 +2601,26 @@
         }
       ],
       "description": "The status of one agent as a code, never as a sentence: the screen chooses\nthe word in the operator's language, and `english` is the word for output\nthat is not a screen (the project context an agent reads)."
+    },
+    "AgentSwitchFailed": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The profile's name; `None` for the agent's built-in default."
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "description": "A move to another account that did not happen: where it was to go, and why\nnot, as the code `hide agent switch` answers, which the web words.",
+      "required": [
+        "to",
+        "code"
+      ]
     },
     "AgentTreeRow": {
       "type": "object",

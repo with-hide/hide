@@ -344,6 +344,25 @@ fn pane_bands_name_a_block_and_a_stop_and_leave_a_wait_unmarked() {
         band_of(&agent).expect("a stop has a band").kind,
         header::BandKind::Stopped
     );
+    // A move to another account that did not happen is said over the work the
+    // limit left, and never over a turn that goes on.
+    agent.limit_stop = Some(crate::model::LimitStopSnapshot {
+        failed: Some(crate::model::AgentSwitchFailedSnapshot {
+            to: None,
+            code: "agent_switch_not_copied".into(),
+        }),
+        ..Default::default()
+    });
+    agent.turn.phase = crate::model::TurnPhase::Resting;
+    let kind = |agent: &_| band_of(agent).map(|band| band.kind);
+    assert_eq!(kind(&agent), Some(header::BandKind::Blocked));
+    agent.state.verb = RequestVerb::Idle;
+    assert_eq!(kind(&agent), Some(header::BandKind::Blocked));
+    agent.state.verb = RequestVerb::Working;
+    agent.turn.phase = crate::model::TurnPhase::Working;
+    assert_eq!(kind(&agent), None);
+    agent.limit_stop = None;
+    agent.state.verb = RequestVerb::Stopped;
     agent.demand = "error".into();
     let read_block = band_of(&agent).expect("a read block keeps its band");
     assert_eq!(

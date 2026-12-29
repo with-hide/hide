@@ -1125,7 +1125,7 @@ export function nodeWorkWords(work: MissionNodeWork, t: TFunction<"translation">
  */
 export function stopCauseWords(cause: MissionStopCause | null | undefined, t: TFunction<"translation">, full = false): string {
   if (!cause) return t("mission.work.stop.none");
-  if (cause.kind === "limit") return t("mission.work.stop.limit", { line: cause.line });
+  if (cause.kind === "limit") return cause.line ? t("mission.work.stop.limit", { line: cause.line }) : t("agents.screen.usage_limit");
   return full ? t("mission.work.stop.errorLine", { line: cause.line }) : t("mission.work.stop.error");
 }
 

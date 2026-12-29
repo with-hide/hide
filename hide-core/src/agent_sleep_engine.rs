@@ -966,7 +966,11 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
                 wait_until_open(context.engine.as_ref(), &context.engine_pane_id, &switches)
                 && let Some(runtime) = context.runtime.upgrade()
             {
-                lock(&runtime).end_agent_switch(&request.pane_id, opened);
+                let changed = lock(&runtime).end_agent_switch(&request.pane_id, opened);
+                drop(runtime);
+                if changed {
+                    context.notifier.notify();
+                }
             }
         })
         .map(|_| ())
