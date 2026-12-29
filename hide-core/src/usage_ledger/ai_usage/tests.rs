@@ -25,6 +25,7 @@ fn request_feature_ids_fall_into_the_closed_list_and_an_unknown_one_is_other() {
         ("project_memory", Feature::Memory),
         ("project_memory_verify", Feature::Memory),
         ("project_memory_promote_check", Feature::Memory),
+        ("project_memory_habits", Feature::Memory),
         ("project_memory_creation_docs", Feature::Memory),
         ("factory_watch", Feature::Factory),
         ("factory_observer", Feature::Factory),

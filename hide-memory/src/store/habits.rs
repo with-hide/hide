@@ -291,7 +291,7 @@ impl MemoryStore {
         project_id: &str,
         now_unix_ms: u64,
     ) -> Result<HashMap<u64, HabitState>, MemoryError> {
-        let seen = seen(&self.connection, project_id, &|| false)?.unwrap_or_default();
+        let seen = seen(&self.connection, project_id)?;
         let mut told = self.connection.prepare(
             "SELECT i.number,(SELECT COUNT(DISTINCT ir.runtime||':'||ir.session_id) FROM injection_receipt_items g JOIN injection_receipts ir ON ir.id=g.receipt_id WHERE g.item_id=i.id) FROM memory_items i WHERE i.id=?1",
         )?;
@@ -315,13 +315,6 @@ struct Seen {
 }
 
 impl Seen {
-    fn support(&self) -> reinforcement::Support {
-        reinforcement::Support {
-            sessions: self.sessions.len() as u64,
-            last_said_at_ms: self.sessions.values().map(|(_, last, _)| *last).max(),
-        }
-    }
-
     fn state(&self, told: u64, now: u64) -> HabitState {
         let repeated = self
             .sessions
@@ -349,19 +342,12 @@ impl Seen {
     }
 }
 
-/// When each habit was seen, by card, or `None` once `expired`.
-fn seen(
-    connection: &Connection,
-    project_id: &str,
-    expired: &dyn Fn() -> bool,
-) -> Result<Option<HashMap<String, Seen>>, MemoryError> {
+/// When each habit was seen, by card.
+fn seen(connection: &Connection, project_id: &str) -> Result<HashMap<String, Seen>, MemoryError> {
     let mut statement = connection.prepare_cached(SEEN)?;
     let mut rows = statement.query([project_id])?;
     let mut seen = HashMap::<String, Seen>::new();
     while let Some(row) = rows.next()? {
-        if expired() {
-            return Ok(None);
-        }
         let habit = seen.entry(row.get(0)?).or_default();
         habit.told_since = row.get(1)?;
         let at = row.get::<_, Option<u64>>(3)?.unwrap_or(habit.told_since);
@@ -376,21 +362,36 @@ fn seen(
             })
             .or_insert((at, at, told));
     }
-    Ok(Some(seen))
+    Ok(seen)
 }
 
 /// How often and how lately each habit was seen, for the order a session is
-/// told of them in, or `None` once `expired`.
+/// told of them in, or `None` once `expired`. A session's start reads it, so
+/// it leaves the receipts alone.
 pub(super) fn support(
     connection: &Connection,
     project_id: &str,
     expired: &dyn Fn() -> bool,
 ) -> Result<Option<HashMap<String, reinforcement::Support>>, MemoryError> {
-    Ok(seen(connection, project_id, expired)?.map(|seen| {
-        seen.into_iter()
-            .map(|(item_id, seen)| (item_id, seen.support()))
-            .collect()
-    }))
+    let mut statement = connection.prepare_cached(
+        "SELECT i.id,COUNT(DISTINCT s.provider||':'||s.session_id),MAX(s.at_ms) FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision JOIN memory_sources s ON s.item_id=i.id \
+         WHERE i.project_id=?1 AND i.lifecycle='active' AND r.kind='habit' GROUP BY i.id",
+    )?;
+    let mut rows = statement.query([project_id])?;
+    let mut support = HashMap::new();
+    while let Some(row) = rows.next()? {
+        if expired() {
+            return Ok(None);
+        }
+        support.insert(
+            row.get(0)?,
+            reinforcement::Support {
+                sessions: row.get(1)?,
+                last_said_at_ms: row.get(2)?,
+            },
+        );
+    }
+    Ok(Some(support))
 }
 
 /// Puts notes on a habit, each once, and answers how many were new to it.
