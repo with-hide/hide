@@ -156,7 +156,7 @@ Electron turns pinch off by default, and the limit lives in the page's renderer,
 ## Overlays
 
 A native view is drawn above the page's HTML, so the shell cannot draw over it.
-When the palette, a menu, a dialog, a popover, a focused-area, Global Recent Panels or Recent Projects list, or the notice that the window's core does not answer (`ConnectionNotice`), meets a page's rectangle, the shell hides the page in the same sync that first sees the overlay, so no frame shows the page over it, and draws the page's idle still in its place (below); with no still of the page's address and slot size yet, the place stays blank until one arrives.
+When the palette, a menu, a dialog, a popover, or a focused-area, Global Recent Panels or Recent Projects list meets a page's rectangle, the shell hides the page in the same sync that first sees the overlay, so no frame shows the page over it, and draws the page's idle still in its place (below); with no still of the page's address and slot size yet, the place stays blank until one arrives.
 In that same flush, ahead of the sync that hides the page, the shell asks the host for a fresh capture; the host answers only for a page it still shows (`browser.capture_refused` otherwise), and IPC from one renderer is handled in order, so the capture is taken of the page as it is now and replaces the still and the cached one when it arrives.
 A capture that fails or comes back empty leaves the place blank or the older still, draws no message, and is logged (`browser.capture_failed`, `browser.capture_empty`).
 The page comes back live when the overlay is gone, and its still goes a frame later, so nothing flashes between the two.
@@ -171,6 +171,9 @@ The idle still is one capture per shown page of the front Workspace, kept with t
 It is taken once a page has been quiet for half a second (`STILL_QUIET_MS`) after its load finished, its address changed, its slot changed size, or it came into view, and only while the page is shown, uncovered, loaded and not failed; nothing else asks, so an idle page is not captured again, and there is no timer per frame or per tick.
 At most one capture is in flight per page, the stills are dropped with their display, when their page leaves the screen, and when the front Workspace changes, so the cache never holds more stills than pages on screen.
 Each capture is one `capturePage` and PNG encode in the main process.
+
+The window's corner notices ([Notices](../ui-behavior/workspace.md#notices)) do not freeze a page they can stand beside, since one stays for ten seconds or until it is answered: the sync that places the pages moves the notices left of every page that would cover them, by the corner's own margin (`noticeShift` in `web/src/browserViews.ts`), and back when the page goes.
+A page that leaves them no room in the window, such as one over the whole of it, gives way to them as to a dialog until they are gone.
 
 Tooltips never freeze a page, since they open and close too often.
 A tooltip measures itself as it mounts, before Radix places it, and opens on the first side that fits the window and meets no shown page, trying its own side, the opposite one, then the two across (`web/src/tooltipSide.ts`), the shell's rectangles of the pages the last sync showed being the ones it avoids (`visiblePageRects`).

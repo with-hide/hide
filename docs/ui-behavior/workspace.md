@@ -82,6 +82,8 @@ Web owner: `web/src/components/ui/toast.tsx` (`Toast`, `ToastStack`), `web/src/u
 
 A notice the operator can act on stands in the window's lower right corner over the screen, the newest nearest the corner, and the screen under it never moves to make room.
 An input box a screen keeps at the window's foot is never covered: while Desk's input boxes, or an ended session's `이어서 하기` in a box's place, are drawn, the corner stands above the highest of them, and it comes back down when they go (`useNoticeFloor`).
+A browser page is drawn over the shell, so while one lies under the corner the notices stand left of it, and in the corner over it only where no room is left ([Overlays](../browser-displays/page-behavior.md#overlays)).
+Another computer's screen fills the window beside the rail, so this window's notices are under it until this computer's own screen is back, except what the window waits on, which that screen stands aside for.
 A sleeping session's card stands in the middle of its conversation, clear of the window's foot, so it holds no floor.
 It is one of two levels.
 An info notice tells the operator something that already happened (a page that did not open, a move to a related pane that did not happen, with its Retry when the core says it can be retried, a command a device that is not connected did not take, a View action refused) on the popover surface with a plain line, and leaves 10 seconds after it appears, counted down by a thin bar along its foot that shrinks to nothing as it goes; the pointer or the keyboard inside it holds the count, which goes on from where it stopped once they leave, and with reduced motion the bar stands still while the notice still leaves on time.

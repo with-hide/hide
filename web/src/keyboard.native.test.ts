@@ -90,7 +90,7 @@ beforeEach(() => {
   frames.clear();
   const body = {};
   vi.stubGlobal("window", Object.assign(new EventTarget(), { hideHost: bridge }));
-  vi.stubGlobal("document", Object.assign(new EventTarget(), { body, activeElement: body, visibilityState: "visible", documentElement: { hasAttribute: () => false }, querySelectorAll: () => [] }));
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { body, activeElement: body, visibilityState: "visible", documentElement: { hasAttribute: () => false }, querySelectorAll: () => [], querySelector: () => null }));
   vi.stubGlobal("KeyboardEvent", PlatformKeyboardEvent);
   vi.stubGlobal("Element", class {});
   vi.stubGlobal("HTMLInputElement", class {});
