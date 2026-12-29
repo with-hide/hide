@@ -1,6 +1,7 @@
 // How long a computer has been out of reach, in the three steps the phone's screens tell apart (mission-177,
 // docs/ui-behavior/phone-app.md): most losses end within a second or two, so one is told as a small dot first and in words only
-// once it lasts. One clock per connection says the step; no screen keeps a timer of its own.
+// once it lasts. One clock per connection says the step; no screen keeps a timer of its own. A desktop window counts its
+// own connection by the same clock (`web/src/ws.ts`), saying nothing for the first step.
 
 /** The steps a lost connection goes through, in their order: a dot, "다시 연결하는 중", and the computer called off or asleep. */
 export type Away = "retrying" | "reconnecting" | "unreachable";

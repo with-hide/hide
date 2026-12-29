@@ -416,13 +416,14 @@ function box(left: number, top: number, width: number, height: number): DOMRect 
 }
 
 describe("inline shell layers over a page", () => {
-  it("hides an overlapping page when an inline dialog opens inside the app root and shows it again when it closes", async () => {
+  // The corner's notice that the core does not answer is one of them: a page over it would hide the only word of it.
+  it.each([["an inline dialog", "role", "dialog"], ["the connection notice", "data-connection-notice", "waiting"]])("hides an overlapping page when %s opens inside the app root and shows it again when it closes", async (_what, name, value) => {
     const slot = document.createElement("div");
     container.append(slot);
     vi.spyOn(slot, "getBoundingClientRect").mockReturnValue(box(500, 40, 400, 600));
     const unregister = registerBrowserSlot("d1", slot);
     const dialog = document.createElement("div");
-    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute(name, value);
     vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(box(300, 40, 300, 120));
     try {
       flush();
