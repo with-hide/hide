@@ -5857,8 +5857,8 @@ fn file_bytes_error(request_id: &str, path: &str, reason: &str) -> Message {
 }
 
 /// The boundary's refusal for a device's answer about a path: a file that is
-/// not there, or a path its root does not hold. Anything else is a read that
-/// failed.
+/// not there, a folder where a file was asked for, or a path its root does not
+/// hold. Anything else is a read that failed.
 pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Option<Refusal> {
     use hide_node_link::ErrorCode;
     let hide_core::node_access::LinkError::Refused(error) = error else {
@@ -5866,6 +5866,7 @@ pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Optio
     };
     match error.code {
         ErrorCode::NotFound => Some(Refusal::NotFound),
+        ErrorCode::NotAFile => Some(Refusal::NotAFile),
         ErrorCode::OutsideRoot | ErrorCode::InvalidPath => Some(Refusal::OutsideCheckout),
         _ => None,
     }
@@ -7602,6 +7603,15 @@ pub(crate) fn mime_for(path: &std::path::Path) -> &'static str {
         Some("webmanifest") => "application/manifest+json",
         Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
+        Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
         _ => "application/octet-stream",
     }
 }

@@ -1,12 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestFileBytesWithTotal } from "./fileBytes";
 import type { ProbedPath } from "./host";
+import { clearProjectPathChecks } from "./projectPaths";
 import type { CellRow } from "./selection";
 import { useShellStore } from "./store";
 import { linkCandidates, TOKEN_CANDIDATES } from "./terminalLinks";
 import type { AgentRow, SnapshotRest } from "./snapshot";
 import { followWraps, LINK_END_OSC, WRAP_OSC } from "./terminalWrap";
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
-import { PROBE_CACHE_CAP, PROBE_NEW_LIMIT, PROBE_TTL_MS, clearProbeCache, osc8Handler, owningCheckout, paneContext, pathLookups, probePaths, registerTerminalLinks, resolveGroups } from "./terminalLinkProvider";
+import { PROBE_CACHE_CAP, PROBE_NEW_LIMIT, PROBE_TTL_MS, clearProbeCache, PROJECT_CHECK_LIMIT, osc8Handler, owningCheckout, paneContext, pathCheck, pathLookups, probePaths, registerTerminalLinks, resolveGroups as resolveChecked, terminalPathOwner, type TerminalLinkActions } from "./terminalLinkProvider";
+
+vi.mock("./fileBytes", () => ({ requestFileBytesWithTotal: vi.fn() }));
+
+/** What a click on a link was asked to open. */
+const linkActions = () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn(), outsideDeviceProjects: vi.fn() }) satisfies TerminalLinkActions;
+
+/** The links of a pane of this window's own machine, whose paths `probe` answers as the desktop host does. */
+const resolveGroups = (groups: Parameters<typeof resolveChecked>[0], context: Parameters<typeof resolveChecked>[1], probe: (paths: string[]) => Promise<ProbedPath[]>) =>
+  resolveChecked(groups, context, (paths) => probePaths(paths, probe));
 
 function row(text: string, width: number): CellRow {
   const cells: CellRow = [];
@@ -41,14 +52,9 @@ describe("paneContext", () => {
     },
   } as unknown as SnapshotRest;
 
-  it("reads a pane of the screen's own machine, whichever machine runs the core", () => {
-    expect(paneContext(rest, pane, "mac")).toEqual({ cwd: "/m/proj/sub", root: "/m/proj" });
-    expect(paneContext(rest, "w9:p1", "core")).toEqual({ cwd: "/c/proj", root: "/c/proj" });
-  });
-
-  it("reads no pane of another machine than the screen's", () => {
-    expect(paneContext(rest, "w9:p1", "mac")).toBeNull();
-    expect(paneContext(rest, pane, "core")).toBeNull();
+  it("names a pane's machine with its folders, whichever machine runs the core", () => {
+    expect(paneContext(rest, pane)).toEqual({ device: "mac", cwd: "/m/proj/sub", root: "/m/proj" });
+    expect(paneContext(rest, "w9:p1")).toEqual({ device: "core", cwd: "/c/proj", root: "/c/proj" });
   });
 });
 
@@ -98,14 +104,6 @@ describe("resolveGroups", () => {
     const chosen = await resolveGroups(linkCandidates(rows, 0), { cwd: "/w", root: "/w" }, host(["/w/src/a.ts", "/w/src/b.ts"]));
     expect(chosen.map(({ candidate }) => candidate.text)).toEqual(["src/a.ts"]);
   });
-
-  it("offers URLs alone where paths cannot be checked: a device pane or a page without the desktop host", async () => {
-    const rows = [row("https://example.com src/a.ts", 40)];
-    const probe = host(["/w/src/a.ts"]);
-    expect((await resolveGroups(linkCandidates(rows, 0), null, probe)).map(({ candidate }) => candidate.text)).toEqual(["https://example.com"]);
-    expect((await resolveGroups(linkCandidates(rows, 0), { cwd: "/w", root: "/w" }, null)).map(({ candidate }) => candidate.text)).toEqual(["https://example.com"]);
-    expect(probe).not.toHaveBeenCalled();
-  });
 });
 
 describe("probePaths", () => {
@@ -143,6 +141,97 @@ describe("probePaths", () => {
     const answers = await probePaths(["/a", "/b"], probe, 1);
     expect(answers.get("/a")).toEqual({ real: "/a", kind: "file" });
     expect(answers.has("/b") && answers.get("/b")).toBeNull();
+  });
+});
+
+// with-hide/hide: a path in the terminal of another computer's agent opened
+// nothing, since this window asked its own computer whether the file exists.
+describe("a path of a machine this window's host cannot read", () => {
+  const rest = {
+    navigator: {
+      devices: [{ id: "mini", kind: "local" }, { id: "deepbox", kind: "remote" }],
+      workspaces: [{ id: "w1", device_id: "mini", checkouts: [{ id: "c1", path: "/Users/me/factory", exists: true, tabs: [{ panes: [{ id: "h1:p1", cwd: "/Users/me/factory/docs" }] }] }] }],
+    },
+    status: {
+      remote: [{
+        target_id: "deepbox",
+        session: { agents: [], workspaces: [{ id: "w2", device_id: "deepbox", checkouts: [{ id: "c2", path: "/home/me/repo", exists: true, tabs: [{ panes: [{ id: "far:p1", device_id: "deepbox", cwd: "/home/me/repo" }] }] }] }] },
+      }],
+    },
+  } as unknown as SnapshotRest;
+  const asked = vi.mocked(requestFileBytesWithTotal);
+  /** The machines' project files and folders; a folder is refused as no file, anything else as not there. */
+  const holding = (files: string[], folders: string[] = []) => asked.mockImplementation(async (path) => {
+    if (files.includes(path)) return { bytes: new Uint8Array([1]), total: 1 };
+    throw new Error(folders.includes(path) ? "not_a_file" : "not_found");
+  });
+  const click = { button: 0, metaKey: false, ctrlKey: false } as MouseEvent;
+  const range = { start: { x: 1, y: 1 }, end: { x: 2, y: 1 } };
+
+  beforeEach(() => {
+    clearProjectPathChecks();
+    asked.mockReset();
+    useShellStore.setState({ rest });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useShellStore.setState({ rest: null });
+  });
+
+  it("is asked of the pane's own machine, which holds the project, and never of this window's host", async () => {
+    const probe = host(["/home/me/repo/src/a.ts"]);
+    vi.stubGlobal("window", { hideHost: { kind: "electron", probePaths: probe } });
+    holding(["/home/me/repo/src/a.ts"], ["/home/me/repo/docs"]);
+    const chosen = await resolveChecked(linkCandidates([row("src/a.ts:12 docs/ gone.ts /home/me/repo /etc/hosts.conf", 80)], 0), paneContext(rest, "far:p1"), pathCheck(rest, "deepbox"));
+    expect(chosen.map(({ candidate, resolved }) => [candidate.text, resolved.found])).toEqual([
+      ["src/a.ts:12", { real: "/home/me/repo/src/a.ts", kind: "file", device: "deepbox" }],
+      ["docs/", { real: "/home/me/repo/docs", kind: "directory", device: "deepbox" }],
+      ["/home/me/repo", { real: "/home/me/repo", kind: "directory", device: "deepbox" }],
+    ]);
+    expect(probe).not.toHaveBeenCalled();
+    expect(asked.mock.calls.every(([path, , source]) => path.startsWith("/home/me/repo/") && source?.device === "deepbox" && source.root === "/home/me/repo")).toBe(true);
+  });
+
+  it("opens from the link an agent marked on another computer's screen, which has no desktop host", async () => {
+    holding(["/Users/me/factory/assets/hook 01.png"]);
+    const actions = linkActions();
+    osc8Handler("h1:p1", { hovered: false }, () => actions, () => false).activate(click, "file:///Users/me/factory/assets/hook%2001.png", range);
+    await vi.waitFor(() => expect(actions.openTerminalPath).toHaveBeenCalled());
+    const found = { real: "/Users/me/factory/assets/hook 01.png", kind: "file", device: "mini" } as const;
+    expect(actions.openTerminalPath).toHaveBeenCalledWith(found, null, null, false, "auto", "h1:p1");
+    // The core's own machine is asked without naming a device.
+    expect(asked.mock.calls).toEqual([["/Users/me/factory/assets/hook 01.png", { length: 1 }, null]]);
+    expect(await terminalPathOwner(found)).toMatchObject({ checkout: { id: "c1" }, path: found.real, deviceId: "mini" });
+  });
+
+  it("says a marked link lies outside that machine's projects, and says nothing of one that is only gone", async () => {
+    holding([]);
+    const actions = linkActions();
+    const handler = osc8Handler("h1:p1", { hovered: false }, () => actions, () => false);
+    handler.activate(click, "file:///Users/me/skills/SKILL.md", range);
+    await vi.waitFor(() => expect(actions.outsideDeviceProjects).toHaveBeenCalledWith("mini"));
+    expect(asked).not.toHaveBeenCalled();
+    actions.outsideDeviceProjects.mockClear();
+    handler.activate(click, "file:///Users/me/factory/gone.md", range);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(actions.outsideDeviceProjects).not.toHaveBeenCalled();
+    expect(actions.openTerminalPath).not.toHaveBeenCalled();
+  });
+
+  it("links no shorter file where the longer one's check failed", async () => {
+    asked.mockImplementation(async (path) => {
+      if (path === "/home/me/repo/docs/a.md") return { bytes: new Uint8Array([1]), total: 1 };
+      throw new Error("read_failed");
+    });
+    expect(await resolveChecked(linkCandidates([row("docs/a.md)에", 40)], 0), paneContext(rest, "far:p1"), pathCheck(rest, "deepbox"))).toEqual([]);
+  });
+
+  it("asks another machine about a bounded number of paths and leaves the rest unknown", async () => {
+    holding([]);
+    const answers = await pathCheck(rest, "deepbox")(Array.from({ length: PROJECT_CHECK_LIMIT + 5 }, (_, index) => `/home/me/repo/${index}.md`));
+    expect(asked).toHaveBeenCalledTimes(PROJECT_CHECK_LIMIT);
+    expect(answers.size).toBe(PROJECT_CHECK_LIMIT);
   });
 });
 
@@ -294,7 +383,7 @@ describe("original spelling and bounded hover work", () => {
 
 it("a retained terminal link opens under its current address after a native move", () => {
   let pane = "w1:p1";
-  const actions = { openClickedLink: vi.fn(), openTerminalPath: vi.fn() };
+  const actions = linkActions();
   const handler = osc8Handler(() => pane, { hovered: false }, () => actions, () => false);
   pane = "w2:p2";
   handler.activate({ button: 0, metaKey: false, ctrlKey: false } as MouseEvent, "https://example.test/moved", { start: { x: 1, y: 1 }, end: { x: 27, y: 1 } });
@@ -322,7 +411,7 @@ function terminalShowing(text: string): { term: Terminal; links: () => Promise<I
 // right-click menu opens after that release, so a right-click on a link
 // opened it beside the menu (with-hide/hide-private#252).
 it("a right-click's release opens no link, and the primary and middle buttons' still open it", async () => {
-  const actions = { openClickedLink: vi.fn(), openTerminalPath: vi.fn() };
+  const actions = linkActions();
   const { term, links } = terminalShowing("see https://example.test/a");
   registerTerminalLinks(term, "w1:p1", { hovered: false }, () => actions);
   const [link] = await links();
@@ -342,7 +431,7 @@ it("a right-click's release opens no link, and the primary and middle buttons' s
 
 it("a ⌘-click on macOS and a Ctrl-click elsewhere still hand a link to the operating system, and a modified right-click opens nothing", async () => {
   const { term, links } = terminalShowing("see https://example.test/a");
-  const actions = { openClickedLink: vi.fn(), openTerminalPath: vi.fn() };
+  const actions = linkActions();
   registerTerminalLinks(term, "w1:p1", { hovered: false }, () => actions);
   const [link] = await links();
   const platform = vi.spyOn(navigator, "platform", "get");
@@ -396,7 +485,7 @@ describe("a URL that fills its row", () => {
 
   it("stays one link in a pane whose holder says the row ended with a line break", async () => {
     const screen = screenShowing(rows, 29);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, linkActions);
     screen.say("29;2;");
     expect(await screen.texts(1)).toEqual([url]);
     screen.say("29;2;1");
@@ -405,7 +494,7 @@ describe("a URL that fills its row", () => {
 
   it("joins the next row at the last column when the wraps are unknown or the pane runs an agent", async () => {
     const screen = screenShowing(rows, 29);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, linkActions);
     expect(await screen.texts(1)).toEqual([`${url}osc8`]);
     // Said for another grid: a local resize before the holder's next full frame.
     screen.say("30;2;");
@@ -452,7 +541,7 @@ describe("a URL in an agent's pane", () => {
 
   it("ends where the agent's link ended, and stays one link where the agent broke it", async () => {
     const screen = screenShowing(rows, 60);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, linkActions);
     await inAgentPane(async () => {
       screen.say("60;30;");
       // No link end said: the last-column rule joins the word on.
@@ -467,7 +556,7 @@ describe("a URL in an agent's pane", () => {
 
   it("reads the link ends in a pane whose holder says no soft wraps", async () => {
     const screen = screenShowing(rows, 60);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, linkActions);
     screen.sayLinkEnds("60;30;01");
     expect(await screen.texts(6)).toEqual([]);
     expect(await screen.texts(2)).toEqual([broken]);

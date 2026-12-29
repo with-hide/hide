@@ -14,6 +14,9 @@ pub enum Asset {
     Script,
     Image,
     Font,
+    /// A video or a sound, which a page plays from any point, so its route
+    /// answers it in ranges rather than whole.
+    Media,
 }
 
 pub fn html_assets(base: &str, bytes: &[u8]) -> HashMap<String, Asset> {
@@ -58,8 +61,17 @@ pub fn html_assets(base: &str, bytes: &[u8]) -> HashMap<String, Asset> {
         if end == text.len() {
             break;
         }
-        if matches!(tag.as_slice(), b"script" | b"link" | b"img") {
+        if matches!(
+            tag.as_slice(),
+            b"script" | b"link" | b"img" | b"video" | b"audio" | b"source"
+        ) {
             let attributes = attributes(&text[name_end..end]);
+            if tag == b"video"
+                && let Some(poster) = attributes.get("poster")
+                && let Some(path) = relative_asset(base, poster, Asset::Image)
+            {
+                assets.insert(path, Asset::Image);
+            }
             let reference = match tag.as_slice() {
                 b"script" => attributes.get("src").map(|value| (value, Asset::Script)),
                 b"link"
@@ -72,6 +84,9 @@ pub fn html_assets(base: &str, bytes: &[u8]) -> HashMap<String, Asset> {
                     attributes.get("href").map(|value| (value, Asset::Css))
                 }
                 b"img" => attributes.get("src").map(|value| (value, Asset::Image)),
+                b"video" | b"audio" | b"source" => {
+                    attributes.get("src").map(|value| (value, Asset::Media))
+                }
                 _ => None,
             };
             if let Some((reference, kind)) = reference
@@ -211,6 +226,7 @@ fn relative_asset(base: &str, reference: &str, kind: Asset) -> Option<String> {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "svg" | "ico"
         ),
         Asset::Font => matches!(ext.as_str(), "woff" | "woff2" | "ttf" | "otf"),
+        Asset::Media => crate::outside_files::is_media(&ext),
     };
     valid.then_some(path)
 }
@@ -245,5 +261,29 @@ mod tests {
         assert!(!assets.contains_key("pages/notes.txt"));
         assert!(!assets.contains_key("pages/secret.json"));
         assert!(!assets.contains_key("pages/.env"));
+    }
+
+    #[test]
+    fn a_pages_videos_and_sounds_are_declared_and_other_files_named_there_are_not() {
+        let html = br#"<video src="./clip.MP4" poster="shots/first.jpg" controls></video>
+            <video controls><source src="other.webm" type="video/webm"></video>
+            <audio src='voice.mp3'></audio>
+            <video src="secret.json"></video><audio src=".hidden.mp3"></audio>
+            <video src="https://example.com/far.mp4"></video><video src="/top.mp4"></video>"#;
+        let assets = html_assets("pages/preview.html", html);
+        let mut declared: Vec<_> = assets
+            .iter()
+            .map(|(path, kind)| (path.as_str(), *kind))
+            .collect();
+        declared.sort_by_key(|(path, _)| *path);
+        assert_eq!(
+            declared,
+            [
+                ("pages/clip.MP4", Asset::Media),
+                ("pages/other.webm", Asset::Media),
+                ("pages/shots/first.jpg", Asset::Image),
+                ("pages/voice.mp3", Asset::Media),
+            ]
+        );
     }
 }
