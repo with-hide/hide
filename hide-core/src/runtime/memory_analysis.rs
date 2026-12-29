@@ -5259,7 +5259,7 @@ mod tests {
 
         fixture.unchosen.borrow_mut().push(folder.clone());
         let (reports, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
-        assert_eq!(outcome.settled_folders, [folder.clone()]);
+        assert_eq!(outcome.settled_folders, std::slice::from_ref(&folder));
         assert!(!on().unwrap(), "turned off by hand, it stays off");
         assert!(reports.is_empty());
 
