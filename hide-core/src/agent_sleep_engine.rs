@@ -1267,7 +1267,7 @@ mod tests {
             "claude",
             |presses| match presses {
                 0 => "\u{276f} \n",
-                _ => "\u{276f} \nPress Ctrl-C again to exit\n",
+                _ => "\u{276f} \n  ctrl+c again to exit\n",
             },
             |before, pid| {
                 if before == 1 {

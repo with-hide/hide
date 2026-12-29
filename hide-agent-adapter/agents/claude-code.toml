@@ -62,7 +62,9 @@ full_access = [
 prompt = ["--"]
 fork = ["--resume", "{session}", "--fork-session"]
 # 2.1.312 shows this for 800 ms (measured 2026-10-29).
-quit = { key = "ctrl+c", again = "Press Ctrl-C again to exit" }
+# 2.1.358 writes `ctrl+c again to exit` where 2.1.312 wrote `Press Ctrl-C
+# again to exit` (2026-12-29), so the hint is the words both share.
+quit = { key = "ctrl+c", again = "again to exit" }
 sleeps_without_session = false
 resume_reports_session = true
 brief_after_session = false
