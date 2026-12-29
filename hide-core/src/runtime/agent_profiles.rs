@@ -192,6 +192,7 @@ impl Runtime {
             .worker_context
             .as_ref()
             .ok_or_else(|| Refusal::code(profiles::UNANSWERED))?;
+        let (runtime, notifier) = (context.runtime.clone(), context.notifier.clone());
         let version = self
             .machine_profiles(machine)
             .map_or(0, |listed| listed.version);
@@ -213,8 +214,8 @@ impl Runtime {
             version,
             kind: None,
             request: request.map(str::to_owned),
-            runtime: context.runtime.clone(),
-            notifier: context.notifier.clone(),
+            runtime,
+            notifier,
             settled: false,
         })
     }
