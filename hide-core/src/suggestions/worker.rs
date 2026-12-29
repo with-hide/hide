@@ -10,7 +10,7 @@
 //! so the worker stays free to record and answer while a run takes minutes.
 
 use super::analysis::{
-    Analysis, AnalysisBudget, AnalysisEnd, AnalysisInput, NotebookPen, PartialReason, PenRefused,
+    Analysis, AnalysisBudget, AnalysisEnd, AnalysisInput, NotebookPen, PartialReason, PenRefused, Told,
     StopFlag, TagGrouping, Written,
 };
 use super::apply::{self as applying, ApplyOrder, Begin, FollowedAttempt};
@@ -247,6 +247,43 @@ pub(crate) trait Sink: Send + 'static {
         _sessions: &BTreeSet<SessionRef>,
     ) -> BTreeMap<SessionRef, crate::links::ledger::ThreadSource> {
         BTreeMap::new()
+    }
+}
+
+/// What Memory tells every new session of the Project, whose store stands
+/// beside `suggestions`. A store that cannot be read is logged, and the run
+/// goes on as with Memory off.
+fn told_by_memory(suggestions: &Path, project: &str) -> Option<Vec<Told>> {
+    let database = hide_memory::database_path(suggestions.parent()?);
+    if !database.exists() {
+        return None;
+    }
+    let read = || {
+        let store = hide_memory::MemoryStore::open_read_only(&database)?;
+        if !store.project_enabled(project)? {
+            return Ok(None);
+        }
+        store
+            .told_habits(project, crate::runtime::unix_milliseconds())
+            .map(Some)
+    };
+    match read() {
+        Ok(told) => told.map(|told| {
+            told.into_iter()
+                .map(|(number, line)| Told {
+                    memory: hide_memory::card_name(number),
+                    line,
+                })
+                .collect()
+        }),
+        Err(error) => {
+            let error: hide_memory::MemoryError = error;
+            crate::diagnostic!(json!({
+                "component": "suggestions", "kind": "run.memory_unread",
+                "project_id": project, "message": error.to_string(),
+            }));
+            None
+        }
     }
 }
 
@@ -971,6 +1008,43 @@ impl Worker {
         true
     }
 
+    /// Skips each suggestion the operator answered neither way for
+    /// [`policy::UNANSWERED_MS`]: it returns as a skipped one does, and ⚙
+    /// lists it. Answers whether any was.
+    fn skip_unanswered(&mut self, project: &str) -> bool {
+        let now = self.now();
+        let Ok(store) = self.store.as_ref() else {
+            return false;
+        };
+        let (notebook, lives) = match store.notebook(project) {
+            Ok(loaded) => loaded,
+            Err(code) => {
+                log_store("unanswered", &code);
+                return false;
+            }
+        };
+        let unanswered = notebook
+            .lines
+            .iter()
+            .filter(|line| line.stage == Stage::Suggested && line.struck.is_none())
+            .filter(|line| {
+                lives
+                    .get(&line.id)
+                    .and_then(|life| life.raised_at_unix_ms)
+                    .is_some_and(|raised| now.saturating_sub(raised) >= policy::UNANSWERED_MS)
+            })
+            .map(|line| line.id)
+            .collect::<Vec<_>>();
+        for line in &unanswered {
+            crate::diagnostic!(json!({
+                "component": "suggestions", "kind": "suggestion.unanswered",
+                "project_id": project, "line": line.0,
+            }));
+            self.act(project, *line, LineAction::Dismiss);
+        }
+        !unanswered.is_empty()
+    }
+
     /// Ends each watch of the Project that is over (B15); answers whether
     /// any ended.
     fn settle(&mut self, project: &str) -> bool {
@@ -1017,7 +1091,8 @@ impl Worker {
         ended
     }
 
-    /// Looks at every Project's watches, for the ones whose time ran out.
+    /// Looks at every Project's watches and open suggestions, for the ones
+    /// whose time ran out.
     fn settle_all(&mut self, sink: &impl Sink) {
         let projects = match self.store.as_ref().map(SuggestionStore::projects) {
             Ok(Ok(projects)) => projects,
@@ -1026,7 +1101,11 @@ impl Worker {
         };
         let mut ended = false;
         for project in &projects {
-            if self.settle(project) {
+            let skipped = self.skip_unanswered(project);
+            if skipped {
+                self.raise(project);
+            }
+            if self.settle(project) || skipped {
                 ended = true;
                 self.publish_if_opened(project, sink);
             }
@@ -1433,6 +1512,7 @@ impl Worker {
         let input = AnalysisInput {
             project_id: project.to_owned(),
             records: index.clone(),
+            told: told_by_memory(&self.options.store, project),
             language: gate.language,
             budget: AnalysisBudget {
                 max_turns: policy::RUN_TURNS,
@@ -1557,6 +1637,7 @@ impl Worker {
         let input = AnalysisInput {
             project_id: project.to_owned(),
             records: index,
+            told: None,
             language: hide_ai::OutputLanguage::English,
             budget: AnalysisBudget {
                 max_turns: 0,
@@ -3029,6 +3110,78 @@ mod tests {
             !read.rows[0].returned_after_skip,
             "the operator brought it back"
         );
+    }
+
+    /// Operator decision 2026-12-29: with one suggestion open at a time, one
+    /// nobody answers gives its place to the next after two weeks, and is
+    /// kept as a skipped one is.
+    #[test]
+    fn a_suggestion_nobody_answers_gives_its_place_to_the_next() {
+        let fixture = Fixture::new();
+        fixture.open();
+        fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3", "s4"]);
+        fixture.fail_in_sessions("pnpm lint", &["s1", "s2", "s3"]);
+        fixture.wake_and_wait_out_the_delay();
+        let read = fixture.read_until(|read| !chosen(read).is_empty());
+        let first = chosen(&read)[0].to_owned();
+        assert_eq!(chosen(&read).len(), 1);
+
+        fixture
+            .clock
+            .fetch_add(policy::UNANSWERED_MS - policy::DAY_MS, Ordering::SeqCst);
+        fixture.fail_in_sessions("pnpm lint", &["s5", "s6", "s7"]);
+        fixture.wake_and_wait_out_the_delay();
+        let read = fixture.read_until(|read| read.status != SuggestionsStatus::Investigating);
+        assert_eq!(chosen(&read), [first.as_str()], "a day is left");
+
+        fixture.clock.fetch_add(policy::DAY_MS, Ordering::SeqCst);
+        let read = fixture.read_until(|read| chosen(read) != [first.as_str()]);
+        assert_eq!(chosen(&read).len(), 1, "the other problem");
+        assert_eq!(read.settings.dismissed.len(), 1);
+        assert_eq!(read.settings.dismissed[0].id, first);
+        assert!(read.settings.dismissed[0].may_return);
+    }
+
+    /// Operator decision 2026-12-29: what Memory tells every session is
+    /// handed to the investigation while Memory is on for the Project, so it
+    /// leaves those mistakes to Memory; off, it is told so by silence.
+    #[test]
+    fn the_investigation_hears_what_memory_tells_only_while_memory_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let suggestions = crate::suggestions::store::path(dir.path());
+        assert_eq!(told_by_memory(&suggestions, "p"), None, "no store");
+        let mut store =
+            hide_memory::MemoryStore::open(&hide_memory::database_path(dir.path())).unwrap();
+        store
+            .ensure_project("p", Path::new("/p"), crate::node::TEST_NODE)
+            .unwrap();
+        store.set_enabled("p", true, true).unwrap();
+        assert_eq!(told_by_memory(&suggestions, "p"), Some(vec![]));
+        let now = crate::runtime::unix_milliseconds();
+        let notes = ["a", "b", "c"].map(|session| hide_memory::HabitNote {
+            provider: "claude".into(),
+            session_id: session.into(),
+            at_unix_ms: now,
+            text: "ssh waited for input".into(),
+        });
+        let found = hide_memory::FoundHabits {
+            new: vec![hide_memory::NewHabit {
+                title: "Close stdin".into(),
+                rule: "Give ssh /dev/null as its input".into(),
+                notes: notes.to_vec(),
+            }],
+            ..Default::default()
+        };
+        let number = store.keep_habits("p", "claude", &found, now).unwrap().created[0];
+        assert_eq!(
+            told_by_memory(&suggestions, "p"),
+            Some(vec![Told {
+                memory: format!("m{number}"),
+                line: "Give ssh /dev/null as its input".into(),
+            }])
+        );
+        store.set_enabled("p", false, true).unwrap();
+        assert_eq!(told_by_memory(&suggestions, "p"), None, "turned off");
     }
 
     /// D-43: the line keeps what it stood on at the skip, so the records

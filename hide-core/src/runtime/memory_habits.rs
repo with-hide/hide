@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::memory::digest;
 use super::memory_analysis::{AnalysisFailure, FailureScope, admit_call};
+use crate::suggestions::ledger::{Observation, SessionRef, Signal};
 use crate::suggestions::policy::DAY_MS;
 use crate::suggestions::store::improvement_notes;
 
@@ -58,6 +59,9 @@ pub(super) struct Sought {
     pub(super) asked: bool,
     /// A habit was found, or a known one seen again.
     pub(super) changed: bool,
+    /// The habits sessions made although they began with them, as 제안
+    /// counts a memory that was not followed.
+    pub(super) repeated: Vec<Observation>,
 }
 
 /// Who answers a search, and in which language.
@@ -187,6 +191,15 @@ fn search(
             error => local(error),
         })?;
     sought.changed = !kept.created.is_empty() || kept.again > 0;
+    if kept.again > 0 {
+        // All of them each time: the ledger keeps a habit and a session once.
+        sought.repeated = store
+            .told_repeats(project_id)
+            .map_err(local)?
+            .into_iter()
+            .map(repeated)
+            .collect();
+    }
     if sought.asked {
         crate::diagnostic!(json!({
             "component": "memory", "kind": "habits.sought",
@@ -196,6 +209,26 @@ fn search(
         }));
     }
     ended.map(|_| ())
+}
+
+fn repeated(repeat: hide_memory::ToldRepeat) -> Observation {
+    Observation {
+        signal: Signal::MemoryIgnored,
+        tag: hide_memory::card_name(repeat.number),
+        session: Some(SessionRef {
+            agent: repeat.provider,
+            id: repeat.session_id,
+        }),
+        pr: None,
+        checkout: Some(repeat.checkout),
+        at_unix_ms: repeat.at_unix_ms,
+        always: false,
+        head: None,
+        improvement: None,
+        // The operator said nothing here.
+        said: None,
+        item: None,
+    }
 }
 
 /// How a search that reached its end left the notes.
@@ -309,7 +342,7 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suggestions::ledger::{ImprovementKind, Observation, SessionRef, Signal};
+    use crate::suggestions::ledger::ImprovementKind;
     use crate::suggestions::store::SuggestionStore;
     use hide_ai::{
         AiBackend, AiResponse, Availability, ModelCatalog, NoopLogSink, ProviderId, RouterConfig,
@@ -497,6 +530,55 @@ mod tests {
         // Nothing said since: the day after asks nothing.
         fixture.seek(0, NOW + 2 * DAY_MS, vec![]);
         assert!(fixture.asked().is_empty());
+    }
+
+    /// Operator decision 2026-12-29: a session that began with a habit and
+    /// made it all the same is named for 제안, once, and one that was not
+    /// told is not.
+    #[test]
+    fn a_session_told_of_a_habit_that_repeats_it_is_named_for_a_suggestion() {
+        let fixture = Fixture::new();
+        fixture.seek(0, NOW, vec![one_group(), kept()]);
+        let mut store = fixture.store();
+        let number = *store.habit_states(P, NOW).unwrap().keys().next().unwrap();
+        let began = NOW + 60_000;
+        for session in ["told", "untold"] {
+            store
+                .upsert_session_source(&hide_memory::SessionSourceRecord {
+                    id: session.into(),
+                    project_id: P.into(),
+                    provider: "claude".into(),
+                    locator: "x".into(),
+                    checkout_path: "/p/tree".into(),
+                    started_at_unix_ms: Some(began),
+                    updated_at_unix_ms: began,
+                    unavailable_reason: None,
+                })
+                .unwrap();
+            fixture.slipped(session, began + 1);
+        }
+        store
+            .record_index_receipt(P, "claude", "told", "1", &format!("m{number}@1"), began)
+            .unwrap();
+        let again = json!({"known": [{"habit": 1, "notes": [1, 2]}], "new": []});
+        let sought = fixture.seek(0, NOW + DAY_MS, vec![again]);
+        let named = sought
+            .repeated
+            .iter()
+            .map(|fact| {
+                (
+                    fact.signal,
+                    fact.tag.as_str(),
+                    fact.session.as_ref().unwrap().id.as_str(),
+                    fact.checkout.as_deref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let card = format!("m{number}");
+        assert_eq!(
+            named,
+            [(Signal::MemoryIgnored, card.as_str(), "told", Some("/p/tree"))]
+        );
     }
 
     #[test]
