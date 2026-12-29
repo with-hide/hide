@@ -321,6 +321,7 @@ mod tests {
         memory: PathBuf,
         suggestions: PathBuf,
         backend: Arc<Scripted>,
+        waits: std::cell::RefCell<HabitWaits>,
     }
 
     impl Fixture {
@@ -346,6 +347,7 @@ mod tests {
                     answers: Mutex::default(),
                     asked: Mutex::default(),
                 }),
+                waits: Default::default(),
             };
             for session in ["a", "b", "c"] {
                 fixture.slipped(session, NOW - 2 * DAY_MS);
@@ -395,7 +397,15 @@ mod tests {
                 language: OutputLanguage::English,
                 cancel: &CancelToken::new(),
             };
-            seek(&asker, &mut self.store(), &self.suggestions, P, since, now)
+            seek(
+                &asker,
+                &mut self.store(),
+                &self.suggestions,
+                P,
+                since,
+                now,
+                &mut self.waits.borrow_mut(),
+            )
         }
 
         fn asked(&self) -> Vec<Value> {
@@ -426,7 +436,7 @@ mod tests {
     fn a_mistake_of_three_sessions_becomes_a_line_and_the_next_one_lands_on_it() {
         let fixture = Fixture::new();
         let first = fixture.seek(0, NOW, vec![one_group(), kept()]);
-        assert!(first.changed && first.answered && first.error.is_none());
+        assert!(first.changed && first.asked);
         assert_eq!(fixture.lines(), ["Give ssh /dev/null as its input"]);
         assert_eq!(fixture.asked().len(), 2);
 
@@ -469,41 +479,48 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_search_is_made_again_and_an_unusable_answer_is_the_days() {
+    fn a_failed_search_waits_an_hour_and_an_unusable_answer_a_day() {
         let fixture = Fixture::new();
-        let failed = fixture.seek(0, NOW, vec![]);
-        assert!(matches!(failed.error, Some(AiError::Timeout)));
-        fixture.asked();
-        let unusable = fixture.seek(0, NOW + 1, vec![json!({"nothing": "asked for"})]);
-        assert!(unusable.error.is_none() && !unusable.changed);
+        assert!(fixture.seek(0, NOW, vec![]).asked);
         assert_eq!(fixture.asked().len(), 1);
-        fixture.seek(0, NOW + 2, vec![one_group(), kept()]);
+        fixture.seek(0, NOW + RETRY_AFTER_MS - 1, vec![]);
         assert!(fixture.asked().is_empty());
+        let unusable = json!({"nothing": "asked for"});
+        let at = NOW + RETRY_AFTER_MS;
+        assert!(!fixture.seek(0, at, vec![unusable]).changed);
+        assert_eq!(fixture.asked().len(), 1);
+        fixture.seek(0, at + 1, vec![one_group(), kept()]);
+        assert!(fixture.asked().is_empty());
+        // Nothing was said since, and what was left is asked about again.
+        let next = fixture.seek(0, at + DAY_MS, vec![one_group(), kept()]);
+        assert!(next.changed);
     }
 
     #[test]
-    fn what_was_found_before_a_failure_is_kept() {
+    fn what_was_found_before_a_failure_is_kept_and_the_rest_asked_again() {
         let fixture = Fixture::new();
         for session in ["d", "e", "f"] {
             fixture.slipped(session, NOW - DAY_MS);
         }
         let two = json!({"known": [], "new": [
             {"rule": "one", "notes": [1, 2, 3]}, {"rule": "two", "notes": [4, 5, 6]}]});
-        let sought = fixture.seek(0, NOW, vec![two, kept()]);
-        assert!(sought.changed && sought.error.is_some());
+        assert!(fixture.seek(0, NOW, vec![two, kept()]).changed);
         assert_eq!(fixture.lines().len(), 1);
-        let store = fixture.store();
-        let notes = improvement_notes(&fixture.suggestions, P, 0).unwrap();
-        let notes = notes
-            .into_iter()
-            .map(|note| HabitNote {
-                provider: note.session.agent,
-                session_id: note.session.id,
-                at_unix_ms: note.at_unix_ms,
-                text: note.text,
-            })
-            .collect();
-        assert_eq!(store.unsettled_notes(P, notes).unwrap().len(), 3);
+        assert_eq!(fixture.asked().len(), 3);
+        fixture.seek(0, NOW + RETRY_AFTER_MS, vec![one_group(), kept()]);
+        let asked = fixture.asked();
+        assert_eq!(asked[0]["notes"].as_array().unwrap().len(), 3);
+        assert_eq!(fixture.lines().len(), 2);
+    }
+
+    #[test]
+    fn a_search_stamped_by_a_clock_that_ran_ahead_holds_nothing() {
+        let fixture = Fixture::new();
+        fixture.seek(0, NOW + 5 * DAY_MS, vec![one_group(), kept()]);
+        fixture.asked();
+        fixture.slipped("d", NOW + 6 * DAY_MS);
+        let again = json!({"known": [{"habit": 1, "notes": [1]}], "new": []});
+        assert!(fixture.seek(0, NOW, vec![again]).changed);
     }
 
     #[test]

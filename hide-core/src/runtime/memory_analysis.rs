@@ -5721,6 +5721,71 @@ mod tests {
 
     /// A project whose Hide AI the operator turned off as a whole never had a
     /// Memory switch of its own to say so; it is not turned on behind that.
+    /// The day's search runs at the end of a pass, for a Project outside
+    /// Hide's own folders alone, and what fails in it is no failure of the
+    /// conversations' analysis.
+    #[test]
+    fn a_pass_looks_for_habits_after_the_conversations_and_its_failure_is_its_own() {
+        let slipped = |fixture: &Fixture| {
+            let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            for session in ["a", "b", "c"] {
+                let fact = crate::suggestions::ledger::Observation {
+                    signal: crate::suggestions::ledger::Signal::Improvement,
+                    tag: "ssh waited for input".to_owned(),
+                    session: Some(crate::suggestions::ledger::SessionRef {
+                        agent: "claude".to_owned(),
+                        id: session.to_owned(),
+                    }),
+                    pr: None,
+                    checkout: None,
+                    at_unix_ms: now_ms() - DAY_MS,
+                    always: false,
+                    head: None,
+                    improvement: Some(crate::suggestions::ledger::ImprovementKind::ToolFriction),
+                    said: None,
+                    item: None,
+                };
+                store
+                    .record(&fixture.project_id, vec![fact], now_ms())
+                    .unwrap();
+            }
+        };
+        let key = || ("claude", "gone".to_owned());
+        let nodes = |fixture: &Fixture| vec![(crate::node::test_node(), fixture.node.clone())];
+        let fixture = Fixture::with_state_in("state");
+        slipped(&fixture);
+        std::fs::remove_file(&fixture.locator).unwrap();
+        let (reports, outcome) =
+            fixture.pass_inner(key(), false, false, nodes(&fixture), vec![], &[], true);
+        assert!(!reports.contains(&"failed"), "{reports:?}");
+        assert!(outcome.habit_waits.contains_key(&fixture.project_id));
+        // The answers are taken from the last.
+        fixture.push(
+            json!({"keep": true, "notes": [1, 2, 3], "title": "Close stdin",
+            "rule": "Give ssh /dev/null as its input", "why_not": null}),
+        );
+        fixture.push(json!({"known": [], "new": [{"rule": "x", "notes": [1, 2, 3]}]}));
+        let (reports, _) =
+            fixture.pass_inner(key(), false, false, nodes(&fixture), vec![], &[], true);
+        assert_eq!(reports.last(), Some(&"checked"), "{reports:?}");
+        let lines = fixture
+            .store()
+            .retrieve(&hide_memory::RetrievalQuery::session_start(
+                &fixture.project_id,
+            ))
+            .unwrap();
+        assert!(lines.items.iter().any(|item| item.habit == Some(3)));
+
+        // The state folder holds the Project: one of Hide's own.
+        let own = Fixture::new();
+        slipped(&own);
+        std::fs::remove_file(&own.locator).unwrap();
+        let before = own.calls();
+        own.pass_inner(key(), false, false, nodes(&own), vec![], &[], true);
+        assert_eq!(own.calls(), before);
+    }
+
     #[test]
     fn a_project_whose_hide_ai_is_off_is_not_turned_on_until_it_is_back_on() {
         let fixture = Fixture::with_state_in("state");
