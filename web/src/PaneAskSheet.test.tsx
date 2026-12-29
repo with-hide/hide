@@ -142,9 +142,10 @@ it("sends the one question's answer on Enter, once, and never on the Enter that 
   await at.key("Enter", { repeat: true });
   expect([document.activeElement, at.sent()]).toEqual([at.field(), []]);
   await at.key("Enter");
+  expect(at.sent()).toHaveLength(1);
   await at.key("Enter", { repeat: true });
   await at.key("Enter");
-  expect(at.sent()).toHaveLength(1);
+  expect(at.sent(), "on its way, it goes once").toHaveLength(1);
 });
 
 it("puts the keyboard on Send with the last of several answers, and the same press held down sends nothing", async () => {
