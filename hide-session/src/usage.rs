@@ -160,7 +160,10 @@ impl Checkpoint {
     }
 }
 
-fn witness(file: &SessionFile, offset: u64) -> Result<(Witness, u64), Refusal> {
+/// The witness of `offset` in `file` and the bytes read for it; `None` when
+/// the file ends before `offset`, which is a file that changed and not one
+/// that cannot be read (`source::window::resting_on`).
+fn witness(file: &SessionFile, offset: u64) -> Result<(Option<Witness>, u64), Refusal> {
     let metadata = file.metadata().map_err(|_| Refusal::Unreadable)?;
     let modified_ns = metadata
         .modified()
@@ -170,18 +173,23 @@ fn witness(file: &SessionFile, offset: u64) -> Result<(Witness, u64), Refusal> {
         .ok_or(Refusal::Unreadable)?;
     let count = offset.min(WITNESS_BYTES);
     let mut digest = Sha256::new();
-    for start in [0, offset.saturating_sub(count)] {
-        let bytes = crate::source::window::read_at(file, start, count as usize)
+    let mut spent = 0;
+    for start in [0, offset - count] {
+        let (bytes, read) = crate::source::window::resting_on(file, start, count)
             .map_err(|_| Refusal::Unreadable)?;
+        spent += read;
+        let Some(bytes) = bytes else {
+            return Ok((None, spent));
+        };
         digest.update(bytes);
     }
     Ok((
-        Witness {
+        Some(Witness {
             size: metadata.len(),
             modified_ns,
             digest: format!("{:x}", digest.finalize()),
-        },
-        count * 2,
+        }),
+        spent,
     ))
 }
 
@@ -533,8 +541,10 @@ pub fn read(
     if !rescanned && let Some(saved) = &checkpoint.witness {
         let (current, read) = witness(&file, checkpoint.offset)?;
         witness_bytes += read;
-        rescanned = saved.digest != current.digest
-            || (saved.size == current.size && saved.modified_ns != current.modified_ns);
+        rescanned = current.is_none_or(|current| {
+            saved.digest != current.digest
+                || (saved.size == current.size && saved.modified_ns != current.modified_ns)
+        });
     }
     if rescanned {
         checkpoint = Checkpoint::default();
@@ -619,6 +629,23 @@ pub fn read(
     let spent = reading.read_bytes() == payload_budget;
     let (current, read) = witness(&file, step.checkpoint.offset)?;
     step.read_bytes += read;
+    let Some(current) = current else {
+        // The file ended before the place this step reached: it was cut or
+        // written anew under the read. Nothing read of it is kept, and the
+        // next step reads it from its start.
+        return Ok(Step {
+            events: Vec::new(),
+            checkpoint: Checkpoint {
+                identity: step.checkpoint.identity,
+                parser_version: PARSER_VERSION,
+                ..Checkpoint::default()
+            },
+            read_bytes: step.read_bytes,
+            has_more: true,
+            rescanned: true,
+            skipped: BTreeMap::new(),
+        });
+    };
     step.checkpoint.witness = Some(current);
     step.has_more = step.checkpoint.offset < size && (yielded || spent);
     step.checkpoint.finished = !step.has_more;
@@ -632,4 +659,57 @@ fn key(parts: &[&str]) -> String {
         digest.update(part.as_bytes());
     }
     format!("{:x}", digest.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::window::meanwhile;
+
+    const CALL: &str = "{\"type\":\"message\",\"id\":\"ID\",\"timestamp\":\"2026-10-01T12:00:01.000Z\",\
+        \"message\":{\"role\":\"assistant\",\"model\":\"native-model\",\"usage\":{\"input\":10,\"output\":20}}}\n";
+
+    /// A file cut after a step looked at its size is one that changed, and is
+    /// counted anew from its start: before the step reads, where its place no
+    /// longer stands, and after, where the place it reached is gone.
+    #[test]
+    fn a_file_cut_under_a_step_is_counted_anew_and_not_unreadable() {
+        for agent in [Agent::Pi, Agent::Gjc] {
+            let home = tempfile::tempdir().unwrap();
+            let accounts = Accounts::new(home.path());
+            let root = crate::session_root(&accounts, agent).unwrap();
+            fs::create_dir_all(&root).unwrap();
+            let path = root.join("session.jsonl");
+            let header = "{\"type\":\"session\",\"id\":\"s\",\"cwd\":\"/work/app\"}\n";
+            let call = |id: &str| CALL.replace("ID", id);
+            let whole = format!("{header}{}{}", call("aaaaaaaa"), call("bbbbbbbb"));
+            let shorter = format!("{header}{}", call("aaaaaaaa"));
+            let cut = || {
+                let (at, shorter) = (path.clone(), shorter.clone());
+                meanwhile::before_the_next_read(move || fs::write(at, shorter).unwrap());
+            };
+            let keys = |step: &Step| -> Vec<String> {
+                step.events.iter().map(|event| event.key.clone()).collect()
+            };
+
+            fs::write(&path, &whole).unwrap();
+            let first = read(&accounts, agent, &path, None).unwrap();
+            assert_eq!(first.events.len(), 2, "{agent:?}");
+            cut();
+            let saved = Some(first.checkpoint.clone());
+            let anew = read(&accounts, agent, &path, saved).unwrap();
+            assert!(anew.rescanned && !anew.has_more, "{agent:?}");
+            assert_eq!(keys(&anew), keys(&first)[..1], "{agent:?}");
+
+            // Cut once the step has read it: nothing it read is kept.
+            fs::write(&path, &whole).unwrap();
+            cut();
+            let under = read(&accounts, agent, &path, None).unwrap();
+            assert!(under.rescanned && under.has_more && under.events.is_empty());
+            assert_eq!(under.checkpoint.offset, 0, "{agent:?}");
+            let next = read(&accounts, agent, &path, Some(under.checkpoint)).unwrap();
+            assert_eq!(keys(&next), keys(&first)[..1], "{agent:?}");
+            assert!(!next.has_more, "{agent:?}");
+        }
+    }
 }

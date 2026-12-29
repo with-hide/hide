@@ -10,7 +10,7 @@ use hide_session::label_transcript::{
 };
 use hide_session::thread::{read_thread, read_thread_from};
 use hide_session::turns::TurnMark;
-use hide_session::{Accounts, Agent, ConversationCursor, ReadRefusal, SessionReadScope};
+use hide_session::{Accounts, Agent, ConversationCursor, ReadRefusal, SessionReadScope, usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -107,6 +107,26 @@ impl Native {
         let next = self.path.with_extension("next");
         fs::write(&next, text).unwrap();
         fs::rename(&next, &self.path).unwrap();
+    }
+
+    /// The thread's newest page, or the one from `place` on (`newer`) or
+    /// before it.
+    fn thread(
+        &self,
+        place: Option<&hide_session::thread::ThreadCursor>,
+        newer: bool,
+    ) -> Result<hide_session::thread::ThreadPage, ReadRefusal> {
+        let accounts = self.accounts();
+        let scope = SessionReadScope {
+            id: ID.to_owned(),
+            cwd: self.cwd.display().to_string(),
+        };
+        match (place, newer) {
+            (Some(from), true) => {
+                read_thread_from(&accounts, Agent::Gjc, Some(&self.path), &scope, from)
+            }
+            (place, _) => read_thread(&accounts, Agent::Gjc, Some(&self.path), &scope, place),
+        }
     }
 }
 
@@ -272,6 +292,169 @@ fn a_file_rewritten_under_its_header_is_read_from_its_start() {
         let words = format!("{:?}", again.events);
         assert!(again.rescanned.is_some(), "{before} -> {after}: {words}");
         assert!(words.contains(after) && words.contains(&end), "{words}");
+    }
+}
+
+/// A new file in the old one's place may hold less than a reader has read:
+/// its place is then past the file's end, or inside what is there now. Every
+/// reader that kept a place reads the file anew, and none says the file
+/// cannot be read: an open conversation follows it, and the newest page holds
+/// only what is left.
+#[test]
+fn a_file_shorter_than_a_readers_place_is_read_anew_by_every_reader() {
+    let first = said("user", "first words", json!({"attribution":"user"}));
+    let second = said(
+        "assistant",
+        "second words",
+        json!({"model":"native-model","usage":{"input":10,"output":20},"stopReason":"stop"}),
+    );
+    // What is put in the file's place, and whether the newest page then holds
+    // the first of the two messages; the second is in none.
+    type Shorter = fn(&str, &str) -> String;
+    let shapes: [(&str, Shorter, bool); 3] = [
+        (
+            "its last message gone",
+            |base, first| format!("{base}{first}\n"),
+            true,
+        ),
+        (
+            "cut inside a record",
+            |base, first| format!("{base}{}", &first[..first.len() / 2]),
+            false,
+        ),
+        (
+            "its header alone",
+            |base, _| base.split_inclusive('\n').next().unwrap().to_owned(),
+            false,
+        ),
+    ];
+    for (shape, shorter, keeps_first) in shapes {
+        let mut native = Native::new();
+        let base = fs::read_to_string(&native.path).unwrap();
+        native.add(&[first.clone(), second.clone()]);
+        let places = Places::of(&native);
+
+        native.replace(&shorter(&base, &first.to_string()));
+
+        for older in [false, true] {
+            assert_eq!(
+                places.page(&native, older).unwrap_err(),
+                ReadRefusal::Refused("thread_cursor_stale".into()),
+                "{shape}, older {older}"
+            );
+        }
+        let page = places.newest(&native).unwrap();
+        let words = format!("{:?}", page.updates);
+        assert_eq!(
+            (
+                words.contains("first words"),
+                words.contains("second words")
+            ),
+            (keeps_first, false),
+            "{shape}: {words}"
+        );
+        // The page's own end is a place in the file that stands.
+        let on = Places {
+            drawn: page,
+            ..places.clone()
+        };
+        assert!(on.page(&native, false).unwrap().updates.is_empty());
+
+        let Places { cursor, usage, .. } = places.clone();
+        let mut cursor = ConversationCursor::restore(cursor);
+        let anew = cursor.read(Agent::Gjc, &native.path).unwrap();
+        let whole = ConversationCursor::new()
+            .read(Agent::Gjc, &native.path)
+            .unwrap();
+        assert!(anew.rescan_reason.is_some(), "{shape}");
+        assert_eq!(anew.events, whole.events, "{shape}");
+
+        native.request.checkpoint = Some(places.label.clone());
+        let again = native.read().unwrap();
+        assert!(again.rescanned.is_some(), "{shape}");
+        assert!(!format!("{:?}", again.events).contains("second words"));
+
+        let accounts = native.accounts();
+        let recounted = usage::read(&accounts, Agent::Gjc, &native.path, Some(usage)).unwrap();
+        let counted = usage::read(&accounts, Agent::Gjc, &native.path, None).unwrap();
+        assert!(recounted.rescanned, "{shape}");
+        assert_eq!(keys(&recounted), keys(&counted), "{shape}");
+        assert!(keys(&counted).len() < places.calls, "{shape}");
+    }
+}
+
+/// A file with no header left names no session. The pane's readers refuse it
+/// as not that session's file before any place is asked, as they do a
+/// stranger's file there, and a reader by path alone reads it anew.
+#[test]
+fn a_file_cut_to_nothing_is_no_file_of_the_session() {
+    let native = Native::new();
+    native.add(&[said(
+        "assistant",
+        "second words",
+        json!({"model":"native-model","usage":{"input":10,"output":20},"stopReason":"stop"}),
+    )]);
+    let places = Places::of(&native);
+    native.replace("");
+    let unproven = ReadRefusal::Refused("label_session_metadata_unconfirmed".into());
+    assert_eq!(places.page(&native, false).unwrap_err(), unproven);
+    assert_eq!(places.page(&native, true).unwrap_err(), unproven);
+    assert_eq!(places.newest(&native).unwrap_err(), unproven);
+    let mut cursor = ConversationCursor::restore(places.cursor.clone());
+    let anew = cursor.read(Agent::Gjc, &native.path).unwrap();
+    assert!(anew.rescan_reason.is_some() && anew.events.is_empty());
+    let recounted = usage::read(
+        &native.accounts(),
+        Agent::Gjc,
+        &native.path,
+        Some(places.usage.clone()),
+    )
+    .unwrap();
+    assert!(recounted.rescanned && recounted.events.is_empty());
+}
+
+fn keys(step: &usage::Step) -> Vec<&str> {
+    step.events.iter().map(|event| event.key.as_str()).collect()
+}
+
+/// The place each reader keeps of a session, taken at the end of its file.
+#[derive(Clone)]
+struct Places {
+    /// The thread's newest page, whose `end` both directions are asked from.
+    drawn: hide_session::thread::ThreadPage,
+    cursor: hide_session::ConversationCheckpoint,
+    label: hide_session::ConversationCheckpoint,
+    usage: usage::Checkpoint,
+    /// How many model calls the file held.
+    calls: usize,
+}
+
+impl Places {
+    fn of(native: &Native) -> Self {
+        let mut cursor = ConversationCursor::new();
+        cursor.read(Agent::Gjc, &native.path).unwrap();
+        let counted = usage::read(&native.accounts(), Agent::Gjc, &native.path, None).unwrap();
+        assert!(!counted.has_more && !counted.events.is_empty());
+        Self {
+            drawn: native.thread(None, false).unwrap(),
+            cursor: cursor.checkpoint(),
+            label: native.read().unwrap().checkpoint,
+            calls: counted.events.len(),
+            usage: counted.checkpoint,
+        }
+    }
+
+    /// The page after the kept end, or with `older` the one before it.
+    fn page(
+        &self,
+        native: &Native,
+        older: bool,
+    ) -> Result<hide_session::thread::ThreadPage, ReadRefusal> {
+        native.thread(Some(&self.drawn.end), !older)
+    }
+
+    fn newest(&self, native: &Native) -> Result<hide_session::thread::ThreadPage, ReadRefusal> {
+        native.thread(None, false)
     }
 }
 

@@ -66,6 +66,7 @@ The built-in tools of gjc 0.24.1; what being judged means and what no guard sees
 - A title given later stands in a `header_patch` record; the header is not written over.
 - gjc puts a new file in the old one's place with each record it adds, so every reader knows the file by its header rather than by the filesystem's name for it (`Store::replaces_file`).
   A reader's place carries a digest of the 4 KiB before it and the file's length (`source::window::Witness`), made of what the step read anyway and counted in its allowance, so a file written anew under the same header is read from its start; a change of older bytes alone is not seen.
+  A file that ends before the place has changed too, whether it was found shorter or cut after its length was looked at, and is never one that cannot be read: a conversation open on it starts over from its newest page (`thread_cursor_stale`), on the computer and on the phone.
 
 A conversation is not carried to another profile of gjc (`hide agent switch`): its definition leaves out `[session] carries`, as Pi's and omp's do, since whether gjc opens one that was put into another account's folder was not measured.
 

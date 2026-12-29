@@ -149,8 +149,9 @@ fn line_start_before(file: &SessionFile, path: &Path, end: u64) -> Result<u64> {
     Ok(0)
 }
 
-/// `count` bytes of an open file from `offset`, such as a witness of what a
-/// reader read before; a file shorter than that is an error.
+/// `count` bytes of an open file from `offset`, for a caller that knows the
+/// file holds them; a file shorter than that is an error. What a reader's
+/// place rests on is read by [`resting_on`] instead.
 pub(crate) fn read_at(
     mut file: impl Read + Seek,
     offset: u64,
@@ -162,6 +163,52 @@ pub(crate) fn read_at(
     #[cfg(test)]
     counted::add(count as u64);
     Ok(bytes)
+}
+
+/// The `count` bytes of `file` from `from` that a reader's place rests on,
+/// and how many were read for them: the one read behind "is this still the
+/// file I read, up to my place?", whoever keeps the place (a [`Witness`],
+/// usage's own, a turn's offset).
+///
+/// `None` when the file ends before them. A session's file only grows, so
+/// that is another file in the old one's place, or the same one cut short,
+/// and never a file that cannot be read: the bytes are read as far as they
+/// go without asking the file's length first, so a file that changed after
+/// its length was looked at answers the same. An error is the read's own.
+pub(crate) fn resting_on(
+    mut file: impl Read + Seek,
+    from: u64,
+    count: u64,
+) -> std::io::Result<(Option<Vec<u8>>, u64)> {
+    #[cfg(test)]
+    meanwhile::run();
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::with_capacity(count as usize);
+    let read = file.take(count).read_to_end(&mut bytes);
+    let spent = bytes.len() as u64;
+    #[cfg(test)]
+    counted::add(spent);
+    read?;
+    Ok(((spent == count).then_some(bytes), spent))
+}
+
+/// What a test does to the file right before a place's bytes are read, after
+/// whatever its reader looked at first (the file's length, its header).
+#[cfg(test)]
+pub(crate) mod meanwhile {
+    type Change = Box<dyn FnOnce()>;
+    thread_local!(static CHANGE: std::cell::RefCell<Option<Change>> = const { std::cell::RefCell::new(None) });
+
+    /// `change` runs once, before this thread's next read of a place's bytes.
+    pub(crate) fn before_the_next_read(change: impl FnOnce() + 'static) {
+        CHANGE.with(|held| *held.borrow_mut() = Some(Box::new(change)));
+    }
+
+    pub(super) fn run() {
+        if let Some(change) = CHANGE.with(|held| held.borrow_mut().take()) {
+            change();
+        }
+    }
 }
 
 /// What the readers of this thread really read, for a test to hold a step's
@@ -183,15 +230,15 @@ pub(crate) mod counted {
 /// Whether a record starts at `offset`: the file's start, or just after a
 /// newline.
 pub(crate) fn record_starts_at(file: &SessionFile, offset: u64) -> std::io::Result<bool> {
-    Ok(offset == 0 || read_at(file, offset - 1, 1)? == b"\n")
+    Ok(offset == 0 || resting_on(file, offset - 1, 1)?.0.as_deref() == Some(b"\n"))
 }
 
 /// What stood right before a reader's place, for an agent that puts a new
 /// file in the old one's place with every record (`Store::replaces_file`).
 /// Its file is known by its header alone, so the place is held to these bytes
-/// too: a file written anew whole under the same header, or cut short and
-/// grown again, does not have them there. A change of only older bytes is not
-/// seen.
+/// too: a file written anew whole under the same header, or cut short, grown
+/// again or not, does not have them there. A change of only older bytes is
+/// not seen.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Witness {
     /// The place, a byte offset.
@@ -205,27 +252,48 @@ pub(crate) struct Witness {
 /// The most bytes a [`Witness`] reads.
 pub(crate) const WITNESS_BYTES: u64 = 4 * 1024;
 
+/// What [`Witness::holds`] answers.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    /// The bytes right before the place, when the file is the same as far as
+    /// the place: what the reader's next witness is made of. `None` when the
+    /// file changed.
+    pub(crate) same: Option<Vec<u8>>,
+    /// The bytes read to tell, of the reader's allowance.
+    pub(crate) read: u64,
+}
+
 impl Witness {
-    pub(crate) fn at(file: &SessionFile, offset: u64) -> std::io::Result<Self> {
-        Ok(Self {
-            offset,
-            length: file.metadata()?.len(),
-            digest: digest_of(&bytes_before(file, offset)?),
-        })
-    }
-
-    /// Whether `file` still holds what this one saw before `offset`.
-    pub(crate) fn holds(&self, file: &SessionFile, offset: u64) -> std::io::Result<bool> {
+    /// The witness of `offset` in `file`, `None` when the file ends before
+    /// `offset`: it is not the file the place was found in any more.
+    pub(crate) fn at(file: &SessionFile, offset: u64) -> std::io::Result<Option<Self>> {
         let length = file.metadata()?.len();
-        Ok(self.saw(offset, length, &bytes_before(file, offset)?))
+        let (before, _) = bytes_before(file, offset)?;
+        Ok(before.map(|before| Self {
+            offset,
+            length,
+            digest: digest_of(&before),
+        }))
     }
 
-    /// Whether this one saw `before` right before `offset`, in a file that is
-    /// `length` long now.
-    fn saw(&self, offset: u64, length: u64, before: &[u8]) -> bool {
-        self.offset == offset
-            && length >= self.length.max(offset)
-            && digest_of(before) == self.digest
+    /// Whether `file` is still the file this one saw, as far as `offset`.
+    /// Every reader that kept a place in a file known by its header asks it
+    /// here and nowhere else: a page of the thread in either direction, and a
+    /// step of the conversation.
+    ///
+    /// A file shorter than the place, or than it was, has changed, whether it
+    /// was found so or became so before the bytes were read; only a read that
+    /// fails is an error.
+    pub(crate) fn holds(&self, file: &SessionFile, offset: u64) -> std::io::Result<Held> {
+        let length = file.metadata()?.len();
+        if self.offset != offset || length < self.length.max(offset) {
+            return Ok(Held::default());
+        }
+        let (before, read) = bytes_before(file, offset)?;
+        Ok(Held {
+            same: before.filter(|before| digest_of(before) == self.digest),
+            read,
+        })
     }
 
     /// The witness of `offset` that a reader still has from its last step,
@@ -256,10 +324,11 @@ impl Witness {
     }
 }
 
-/// What a [`Witness`] of `offset` sees.
-fn bytes_before(file: &SessionFile, offset: u64) -> std::io::Result<Vec<u8>> {
+/// What a [`Witness`] of `offset` sees, and the bytes read for it; `None`
+/// when the file ends before `offset` ([`resting_on`]).
+fn bytes_before(file: &SessionFile, offset: u64) -> std::io::Result<(Option<Vec<u8>>, u64)> {
     let count = offset.min(WITNESS_BYTES);
-    read_at(file, offset - count, count as usize)
+    resting_on(file, offset - count, count)
 }
 
 fn digest_of(bytes: &[u8]) -> String {
@@ -379,8 +448,8 @@ pub(crate) struct Place<'a> {
 /// file and holds the place included, from the place a
 /// reader of it reached; an allowance too small for those two is refused
 /// (`Capacity`) with the place left as it was; a file that is not the one it knows, or does not
-/// hold what stood before the place (replaced), or is shorter than its offset
-/// (truncated) is read from its start and says
+/// hold what stood before the place (replaced, [`Witness::holds`]), or is
+/// shorter than its offset (truncated) is read from its start and says
 /// why. Reads through an already-open descriptor, so a path replaced
 /// meanwhile cannot race the read.
 pub(crate) fn read_appended(
@@ -422,12 +491,22 @@ pub(crate) fn read_appended(
             if beside + offset.min(WITNESS_BYTES) > budget {
                 return Err(capacity);
             }
-            before = bytes_before(&file, offset)
-                .map_err(|error| SessionError::io("read", path, error))?;
-            beside += before.len() as u64;
+            // A place kept without a witness proves nothing of this file.
+            let held = match witness {
+                Some(witness) => witness
+                    .holds(&file, offset)
+                    .map_err(|error| SessionError::io("read", path, error))?,
+                None => Held::default(),
+            };
+            beside += held.read;
             *read_bytes = beside;
-            let same = witness.is_some_and(|witness| witness.saw(offset, length, &before));
-            (!same).then_some(RescanReason::Replaced)
+            match held.same {
+                Some(same) => {
+                    before = same;
+                    None
+                }
+                None => Some(RescanReason::Replaced),
+            }
         }
         _ => None,
     };
@@ -447,14 +526,111 @@ pub(crate) fn read_appended(
     *read_bytes = beside + contents.len() as u64;
     #[cfg(test)]
     counted::add(contents.len() as u64);
-    let read = read.map_err(|e| SessionError::io("read", path, e))?;
+    let read = read.map_err(|e| SessionError::io("read", path, e))? as u64;
+    // A read that met the file's end says how long the file is, whatever it
+    // was when it was looked at: one cut since then has no more to read, and
+    // the place left in it is held to the length it has.
+    let length = if read < budget.saturating_sub(beside) {
+        start + read
+    } else {
+        length.max(start + read)
+    };
     Ok(Appended {
-        has_more: start + (contents.len() as u64) < length,
+        has_more: start + read < length,
         contents,
         start_offset: start,
         identity,
         rescan_reason,
         before: if start == 0 { Vec::new() } else { before },
-        length: length.max(start + read as u64),
+        length,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A header and records enough that a witness sees its whole 4 KiB.
+    fn text() -> String {
+        format!("{{\"id\":\"a\"}}\n{}", "{\"record\":1}\n".repeat(600))
+    }
+
+    /// A file that ends before a reader's place has changed, whenever it came
+    /// to end there: found shorter, or cut after its length was looked at. It
+    /// is never a file that cannot be read.
+    #[test]
+    fn a_file_that_ends_before_a_place_has_changed_whenever_it_came_to() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.jsonl");
+        let text = text();
+        let place = text.len() as u64;
+        let write = |text: &str| std::fs::write(&path, text).unwrap();
+        let open = || super::super::file::open(&path).unwrap();
+        write(&text);
+        let witness = Witness::at(&open(), place).unwrap().unwrap();
+        let held = witness.holds(&open(), place).unwrap();
+        assert_eq!(held.read, WITNESS_BYTES);
+        assert_eq!(
+            held.same.as_deref(),
+            Some(&text.as_bytes()[text.len() - WITNESS_BYTES as usize..])
+        );
+
+        // Found shorter than it was, past the place or not: nothing is read.
+        let cut = &text[..text.len() - 10];
+        for shorter in [cut, &text[..20], ""] {
+            write(shorter);
+            counted::taken();
+            assert_eq!(witness.holds(&open(), place).unwrap(), Held::default());
+            assert_eq!(counted::taken(), 0, "{} bytes", shorter.len());
+        }
+
+        // Cut after its length was looked at: what the read still met is
+        // counted, and the answer is the same.
+        for shorter in [cut, &text[..20], ""] {
+            write(&text);
+            let file = open();
+            let (at, shorter) = (path.clone(), shorter.to_owned());
+            meanwhile::before_the_next_read(move || std::fs::write(at, shorter).unwrap());
+            counted::taken();
+            let held = witness.holds(&file, place).unwrap();
+            assert_eq!(held.same, None);
+            assert_eq!(held.read, counted::taken());
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "", "it was cut");
+
+        // A place cannot be made in a file cut under it either.
+        write(&text);
+        let file = open();
+        let at = path.clone();
+        meanwhile::before_the_next_read(move || std::fs::write(at, "{\"id\":\"a\"}\n").unwrap());
+        assert_eq!(Witness::at(&file, place).unwrap(), None);
+        assert!(!record_starts_at(&open(), place).unwrap());
+    }
+
+    /// A read that fails is an error still, and tells nothing of the file.
+    #[test]
+    fn a_read_that_fails_is_an_error_and_a_file_that_ends_is_not() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("the disk failed"))
+            }
+        }
+        impl Seek for Broken {
+            fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+                Ok(0)
+            }
+        }
+        assert_eq!(
+            resting_on(Broken, 0, 8).unwrap_err().to_string(),
+            "the disk failed"
+        );
+        let mut file = std::io::Cursor::new(b"abc".to_vec());
+        assert_eq!(
+            resting_on(&mut file, 1, 2).unwrap(),
+            (Some(b"bc".to_vec()), 2)
+        );
+        assert_eq!(resting_on(&mut file, 1, 8).unwrap(), (None, 2));
+        assert_eq!(resting_on(&mut file, 9, 2).unwrap(), (None, 0));
+    }
 }

@@ -573,11 +573,14 @@ fn witness_at(
     file: &SessionFile,
     offset: u64,
 ) -> Result<Option<Witness>> {
-    crate::store::of(agent)
-        .replaces_file
-        .then(|| Witness::at(file, offset))
-        .transpose()
-        .map_err(|error| SessionError::io("read", path, error))
+    if !crate::store::of(agent).replaces_file {
+        return Ok(None);
+    }
+    // A file that ends before the offset is not the one it was found in.
+    Witness::at(file, offset)
+        .map_err(|error| SessionError::io("read", path, error))?
+        .map(Some)
+        .ok_or_else(|| SessionError::Checkpoint("turn_offset_invalid".into()))
 }
 
 /// One piece of a record over the line cap ([`Frame::Over`]): a bounded
@@ -745,6 +748,43 @@ mod tests {
         assert!(idle.events.is_empty() && idle.rescan_reason.is_none());
         assert_eq!(counted::taken(), cursor.read_bytes());
         assert!(cursor.read_bytes() > 0);
+    }
+
+    /// A file cut after a step looked at its length, shorter than the place
+    /// or only than what stood before it, is read anew from its start like
+    /// one found so, and what the step read of it is in its account.
+    #[test]
+    fn a_file_cut_under_a_step_is_read_anew_and_not_an_error() {
+        use crate::source::window::{counted, meanwhile};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.jsonl");
+        let text = gjc_session(0, 4, 7_000);
+        let records: Vec<&str> = text.split_inclusive('\n').collect();
+        // How many messages are left, and how much of the next: inside what
+        // the place's witness sees, and before it.
+        for (kept, part) in [(3, records[4].len() - 10), (1, 40), (0, 40)] {
+            let shorter = format!(
+                "{}{}",
+                records[..=kept].concat(),
+                &records[kept + 1][..part]
+            );
+            std::fs::write(&path, &text).unwrap();
+            let mut cursor = ConversationCursor::new();
+            assert_eq!(cursor.read(Agent::Gjc, &path).unwrap().events.len(), 4);
+            let at = path.clone();
+            meanwhile::before_the_next_read(move || std::fs::write(at, shorter).unwrap());
+            counted::taken();
+            let step = cursor.read(Agent::Gjc, &path).unwrap();
+            assert_eq!(
+                step.rescan_reason,
+                Some(crate::RescanReason::Replaced),
+                "{kept}"
+            );
+            assert_eq!(step.events.len(), kept, "{kept}");
+            assert_eq!(counted::taken(), cursor.read_bytes(), "{kept}");
+            let idle = cursor.read(Agent::Gjc, &path).unwrap();
+            assert!(idle.events.is_empty() && idle.rescan_reason.is_none());
+        }
     }
 
     /// An allowance another file left too small for this one's header, or for

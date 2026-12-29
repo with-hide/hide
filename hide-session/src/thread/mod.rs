@@ -542,8 +542,11 @@ impl Opened {
     fn cursor(&self, position: u64) -> Result<ThreadCursor, String> {
         let mut incarnation = self.incarnation.clone();
         if self.witnessed {
+            // A file that ends before a place this read reached changed
+            // under the read: its page is of no file that stands.
             let witness = Witness::at(&self.file, position)
-                .map_err(|_| "thread_file_unreadable".to_owned())?;
+                .map_err(|_| "thread_file_unreadable".to_owned())?
+                .ok_or_else(|| "thread_cursor_stale".to_owned())?;
             incarnation = format!("{incarnation}/{}", witness.word());
         }
         Ok(ThreadCursor {
@@ -568,8 +571,8 @@ impl Opened {
             .and_then(|word| Witness::of_word(cursor.position, word))
             .ok_or_else(stale)?;
         match witness.holds(&self.file, cursor.position) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(stale()),
+            Ok(held) if held.same.is_some() => Ok(()),
+            Ok(_) => Err(stale()),
             Err(_) => Err("thread_file_unreadable".to_owned()),
         }
     }
@@ -762,5 +765,70 @@ fn header(file: &SessionFile, lines: Lines) -> Result<Value, String> {
     match crate::source::facts::naming_record(head, HEADER_RECORDS, picks) {
         Ok(Some(record)) => Ok(record),
         Ok(None) | Err(_) => Err("thread_header_unreadable".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::window::meanwhile;
+
+    /// A page in either direction asks its cursor of the file before it
+    /// reads. A file cut after its length was looked at refuses the cursor as
+    /// stale, as one found shorter does, so the thread is read anew; and a
+    /// page whose own end the file no longer reaches is of no file that
+    /// stands.
+    #[test]
+    fn a_file_cut_under_a_page_read_refuses_its_cursor_as_stale() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.jsonl");
+        let header = "{\"type\":\"session\",\"version\":5,\"id\":\"s\",\"cwd\":\"/r\"}\n";
+        let said = |text: &str| {
+            format!(
+                "{{\"type\":\"message\",\"id\":\"a\",\"parentId\":null,\
+                 \"timestamp\":\"2026-10-03T01:03:00.000Z\",\"message\":{{\"role\":\"user\",\
+                 \"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}],\"attribution\":\"user\"}}}}\n"
+            )
+        };
+        let shorter = format!("{header}{}", said("first words"));
+        let text = format!("{shorter}{}", said("second words"));
+        let page = |read: Option<(&ThreadCursor, bool)>| match read {
+            Some((from, true)) => {
+                read_lines_from(Agent::Gjc, &path, root.path(), gjc::LINES, false, from)
+            }
+            Some((before, false)) => read_lines(
+                Agent::Gjc,
+                &path,
+                root.path(),
+                gjc::LINES,
+                false,
+                Some(before),
+            ),
+            None => read_lines(Agent::Gjc, &path, root.path(), gjc::LINES, false, None),
+        };
+        let cut = || {
+            let (at, shorter) = (path.clone(), shorter.clone());
+            meanwhile::before_the_next_read(move || std::fs::write(at, shorter).unwrap());
+        };
+        std::fs::write(&path, &text).unwrap();
+        let drawn = page(None).unwrap();
+        for newer in [true, false] {
+            std::fs::write(&path, &text).unwrap();
+            assert!(page(Some((&drawn.end, newer))).is_ok(), "newer {newer}");
+            cut();
+            assert_eq!(
+                page(Some((&drawn.end, newer))).unwrap_err(),
+                "thread_cursor_stale",
+                "newer {newer}"
+            );
+            let left = page(None).unwrap();
+            let words = format!("{:?}", left.updates);
+            assert!(words.contains("first words") && !words.contains("second words"));
+        }
+        // The newest page's own end is a place too.
+        std::fs::write(&path, &text).unwrap();
+        cut();
+        assert_eq!(page(None).unwrap_err(), "thread_cursor_stale");
+        assert!(page(None).is_ok());
     }
 }

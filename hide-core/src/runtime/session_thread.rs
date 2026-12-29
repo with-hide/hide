@@ -2927,6 +2927,56 @@ pub(super) mod tests {
         assert!(node.asked().is_empty());
     }
 
+    /// What the node answers when it refuses a page, as `hide-host`'s
+    /// `session_refusal` words a reader's reason.
+    fn refused(reason: &str) -> LinkError {
+        LinkError::Refused(hide_node_link::HostError::new(
+            hide_node_link::ErrorCode::Io,
+            reason,
+        ))
+    }
+
+    /// A record put anew in the old one's place, shorter than what the thread
+    /// drew or not, refuses the thread's cursor as stale: the thread lets go
+    /// of what it drew and reads the newest page, so it shows what the record
+    /// holds now. A record that only could not be read keeps what was drawn.
+    #[test]
+    fn a_drawn_thread_whose_record_was_replaced_is_read_anew_from_its_newest_page() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(4096, 9000, false, vec![said("지워질 말")])));
+        open(&mut runtime);
+        node.asked();
+        let drawn = history(&runtime);
+
+        // Unreadable for a moment: the drawn pages stay.
+        node.answer(Err(refused("thread_file_unreadable")));
+        observe(&mut runtime, "working", 2, "t1", true);
+        let from_the_end = vec![ThreadRead::From(
+            serde_json::from_value(cursor(9000)).unwrap(),
+        )];
+        assert_eq!(node.asked(), from_the_end);
+        assert!(Arc::ptr_eq(&drawn, &history(&runtime)));
+
+        // Replaced: the cursor is of no record that stands.
+        node.answer(Err(refused("thread_cursor_stale")));
+        node.answer(Ok(page(0, 300, false, vec![said("남은 말")])));
+        observe(&mut runtime, "working", 3, "t1", true);
+        assert_eq!(
+            node.asked(),
+            [from_the_end, vec![ThreadRead::Newest]].concat()
+        );
+        let shown = thread(&runtime);
+        assert_eq!((shown.state, shown.has_older), (ThreadState::Ready, false));
+        let kept = history(&runtime);
+        let words = serde_json::to_string(&(&kept.pages, &shown.tail)).unwrap();
+        assert!(
+            words.contains("남은 말") && !words.contains("지워질 말"),
+            "{words}"
+        );
+    }
+
     /// Claude Code's `/bg` or `←` moves the pane's conversation to a
     /// background session, whose file holds it from there: the thread open on
     /// the pane goes on from that file and stays the pane's, one opened later
