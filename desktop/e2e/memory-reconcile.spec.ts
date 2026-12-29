@@ -50,6 +50,8 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
     expect(candidate.windows).toBe(1);
     if (process.env.HIDE_E2E_SCREENSHOT_DIR) fs.writeFileSync(path.join(process.env.HIDE_E2E_SCREENSHOT_DIR, "candidate.json"), JSON.stringify({ candidate, ...facts }, null, 2));
     await screenshot(page, "memory-compact-dark");
+    // Every memory is in the list now, so the sixth is under the fold.
+    await tab.locator("[data-memory-more]").click();
     // What kind of memory a card is shows once it is open.
     const personal = tab.locator('[data-memory-cards] [data-memory-card="5"]');
     await personal.getByRole("button").first().click();
