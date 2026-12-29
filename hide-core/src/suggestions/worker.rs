@@ -251,13 +251,10 @@ pub(crate) trait Sink: Send + 'static {
 }
 
 /// What Memory tells every new session of the Project, whose store stands
-/// beside `suggestions`. A store that cannot be read is logged, and the run
-/// goes on as with Memory off.
+/// beside `suggestions`. One that cannot be read, or was never made, is
+/// logged, and the run goes on as with Memory off.
 fn told_by_memory(suggestions: &Path, project: &str) -> Option<Vec<Told>> {
     let database = hide_memory::database_path(suggestions.parent()?);
-    if !database.exists() {
-        return None;
-    }
     let read = || {
         let store = hide_memory::MemoryStore::open_read_only(&database)?;
         if !store.project_enabled(project)? {
