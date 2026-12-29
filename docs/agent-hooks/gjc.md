@@ -25,6 +25,8 @@ The file has a version of its own, starting at 1.
 - **Questions.** gjc says nothing when a dialog opens.
   Its `ask` tool's question is read from the session file, where the call stands open until it is answered, and from the screen; an extension's dialog is seen on the screen alone, in the prompt's place.
 - **Approvals.** gjc asks before no tool call, so there is none to report and no full-access option.
+- **The start text again.** A resumed or forked session is given the guidance and Memory's index with its next prompt, as Pi's and omp's are and Claude Code's by its `SessionStart`: they may have changed, and the copy in its history may be compacted away.
+  `/fork` in the pane is such a start with no new process, so the model can see both the inherited copy and the new one.
 - **Its shells** carry `GJCCODE=1`, by which an agent started there is known not to be the pane's own; they carry `CLAUDECODE=1` too.
   The helper itself reads it (`pane::stands_outside_in_a_gjc_shell`), so a Pi, an omp, a Claude Code or a Codex started there with an older script of Hide's reports nothing, takes no letter and gets no context, and is still guarded.
   gjc's own extension stands back the same way in Claude Code's and Codex's shells; Pi and omp do not yet.
@@ -39,6 +41,7 @@ The file has a version of its own, starting at 1.
   The seven others look for Codex's name where the app writes the word it does not know as it came, or are the bot screen on an agent outside its six, which the computer never sends that app ([systems.md](../install/systems.md)).
   Whether an older app is still in use, and the app itself on a phone, were not looked at; closes with the same run at the tag of the oldest app the stores still count.
 - **A question of several answers** is marked `multi` in the `ask` call, and a choice then only toggles.
+  The answer stands in the call's result (`selectedOptions`, `customInput`, and `results` for several questions), which the conversation shows under the question; one gjc took by itself at the end of its time (`ask.timeout`) reads as not answered, but among several questions gjc does not mark it, so there it reads as chosen.
 
 ### The tools the guards judge
 

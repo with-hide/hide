@@ -1,7 +1,7 @@
 //! Gajae-Code's session files. Its records are Pi's and omp's, which
 //! `thread/pi.rs` draws; what gjc 0.24.1 says otherwise is read here, so that
-//! none of it is taken for theirs: who asked, its own tools' words, the
-//! several jobs one `task` call starts and how each ends.
+//! none of it is taken for theirs: who asked, its own tools' words, what the
+//! operator answered, the several jobs one `task` call starts and how each ends.
 
 use std::borrow::Cow;
 
@@ -10,7 +10,7 @@ use hide_agent_adapter::HookDialect;
 use serde_json::{Value, json};
 
 use super::build::{
-    BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, Thread,
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, Thread,
 };
 use super::{Lines, Session, absolute, pi};
 
@@ -35,6 +35,43 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     pi::record(&in_pis_words(record), session, tool_call, thread);
     if message["role"] == "toolResult" {
         more_jobs(message, thread);
+        answers(message, thread);
+    }
+}
+
+/// What the operator answered an `ask` call, each under its question by its
+/// place: its result holds the one question's answer itself, or `results` with
+/// one for each. A choice gjc took by itself once its time to answer was over
+/// (`timedOut`, which it says of a lone question only) is nobody's answer.
+fn answers(message: &Value, thread: &mut Thread) {
+    let details = &message["details"];
+    let (Some(call), "ask", false) = (
+        message["toolCallId"].as_str(),
+        message["toolName"].as_str().unwrap_or_default(),
+        details["timedOut"] == true,
+    ) else {
+        return;
+    };
+    let questions = match details["results"].as_array() {
+        Some(results) => results.as_slice(),
+        None => std::slice::from_ref(details),
+    };
+    let answered: Vec<_> = questions
+        .iter()
+        .enumerate()
+        .filter_map(|(at, one)| {
+            let picked = one["selectedOptions"].as_array().into_iter().flatten();
+            // Typed words stand beside the picks of a question of several, and
+            // a question back about the choices in place of any.
+            let words: Vec<_> = picked
+                .chain([&one["customInput"], &one["clarificationQuestion"]])
+                .filter_map(Value::as_str)
+                .collect();
+            (!words.is_empty()).then(|| (AnswerKey::Index(at), words.join(", ")))
+        })
+        .collect();
+    if !answered.is_empty() {
+        thread.answers(call, &answered);
     }
 }
 
@@ -247,5 +284,90 @@ mod tests {
         // `eval` and the command, which says the folder it ran in.
         assert_eq!(count(&gjcs, r#""kind":"execute""#), 2, "{gjcs:#?}");
         assert_eq!(count(&gjcs, "/r/sub"), 1, "{gjcs:#?}");
+    }
+
+    /// The answers `records` leave under the questions of an `ask` call, or
+    /// `None` when no update names any.
+    fn answered(lines: &Lines, records: &[Value]) -> Option<Value> {
+        let hide = |update: &String| {
+            let update: Value = serde_json::from_str(update).unwrap();
+            let hide = &update["_meta"]["hide"];
+            [&hide["answers"], &hide["answered"]]
+                .into_iter()
+                .find(|marks| !marks.is_null())
+                .cloned()
+        };
+        drawn(lines, records).iter().find_map(hide)
+    }
+
+    fn asks(questions: &[&str]) -> Value {
+        let questions: Vec<_> = questions
+            .iter()
+            .map(|text| json!({"id":text,"question":text,"options":[{"label":"Iris"},{"label":"Rose"}]}))
+            .collect();
+        json!({"type":"message","id":"m1","timestamp":"2026-10-03T01:03:00.000Z",
+            "message":{"role":"assistant","stopReason":"toolUse","content":[
+                {"type":"toolCall","name":"ask","id":"q","arguments":{"questions":questions}}]}})
+    }
+
+    fn said(details: &Value) -> Value {
+        json!({"type":"message","id":"m2","timestamp":"2026-10-03T01:03:00.000Z",
+            "message":{"role":"toolResult","toolCallId":"q","toolName":"ask","isError":false,
+                "content":[{"type":"text","text":"User selected: Iris"}],"details":details}})
+    }
+
+    #[test]
+    fn a_question_keeps_the_answer_the_operator_gave() {
+        let one = |details: Value| answered(&LINES, &[asks(&["Which?"]), said(&details)]);
+        let of = |words: &str| Some(json!([words]));
+        assert_eq!(one(json!({"selectedOptions":["Iris"]})), of("Iris"));
+        assert_eq!(
+            one(json!({"multi":true,"selectedOptions":["Iris","Rose"],"customInput":"a fern"})),
+            of("Iris, Rose, a fern")
+        );
+        assert_eq!(
+            one(json!({"selectedOptions":[],"customInput":"a fern"})),
+            of("a fern")
+        );
+        assert_eq!(
+            one(json!({"selectedOptions":[],"clarificationQuestion":"which smells?"})),
+            of("which smells?")
+        );
+        // Nobody chose what gjc took when the time was over, nor in a question left.
+        assert_eq!(
+            one(json!({"selectedOptions":["Iris"],"timedOut":true})),
+            None
+        );
+        assert_eq!(one(json!({"selectedOptions":[]})), None);
+
+        let several = json!({"results":[{"id":"a","selectedOptions":["Rose"]},
+            {"id":"b","selectedOptions":[]},{"id":"c","selectedOptions":[],"customInput":"later"}]});
+        assert_eq!(
+            answered(&LINES, &[asks(&["A?", "B?", "C?"]), said(&several)]),
+            Some(json!(["Rose", null, "later"]))
+        );
+        // The question is on an earlier page.
+        assert_eq!(
+            answered(&LINES, &[said(&json!({"selectedOptions":["Iris"]}))]),
+            Some(json!([{"index":0,"answer":"Iris"}]))
+        );
+        // omp's conversation stays as it was.
+        let details = json!({"selectedOptions":["Iris"]});
+        assert_eq!(
+            answered(&pi::LINES, &[asks(&["Which?"]), said(&details)]),
+            None
+        );
+    }
+
+    /// The session gjc 0.24.1 wrote when a choice was made in its dialog.
+    #[test]
+    fn the_captured_answer_stands_under_its_question() {
+        let text = include_str!("../../tests/fixtures/adapters/gjc-0.24.1/question.jsonl");
+        let records: Vec<Value> = text
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(answered(&LINES, &records), Some(json!(["Red"])));
     }
 }
