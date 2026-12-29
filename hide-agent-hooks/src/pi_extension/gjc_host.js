@@ -11,8 +11,9 @@ const omp = (ctx) => {
   return {
     cwd: ctx.cwd,
     sessionManager: ctx.sessionManager,
-    // Only gjc's own terminal screen has a UI: a print run has none, nor has a session its ACP mode hosts.
-    mode: ctx.hasUI === true ? "tui" : "print",
+    // Only gjc's own terminal screen has a UI: a print run has none, nor has a session its ACP mode hosts. Only gjc
+    // says what kind a session is, so Pi or omp, pointed at gjc's folder, is no screen of gjc's and is only guarded.
+    mode: kind === "main" && ctx.hasUI === true ? "tui" : "print",
     // A subagent's id is its place in the call and its task's id (`0-Alpha`).
     agent: kind === "sub" ? { kind, id: parentTaskPrefix, name: currentAgentType } : undefined,
   };

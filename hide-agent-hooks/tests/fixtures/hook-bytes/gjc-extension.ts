@@ -1,4 +1,4 @@
-// hide-extension@1 sha256=2753e025bb2853fc8712ca23dc77fcddf7776e24660ddb60bacac7a9720cdaf8
+// hide-extension@1 sha256=6d419f2694afd8eef8582d58e7aa14ff208190a19f22d3be55c7da39851df499
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -277,7 +277,7 @@ function managed(env) {
   if (!env.HIDE_PANE_ID && !seat(env)) return false;
   // omp marks every shell it starts with OMPCODE=1 and Pi with PI_SESSION_ID: an agent started there is not
   // the pane's agent, and its prompts must not take the pane's letters.
-  if (env.GJCCODE === "1" || env.OMPCODE === "1" || env.PI_SESSION_ID) return false;
+  if (env.GJCCODE === "1" || env.CLAUDECODE === "1" || env.CODEX_THREAD_ID || env.OMPCODE === "1" || env.PI_SESSION_ID) return false;
   return helperPresent();
 }
 
@@ -775,7 +775,8 @@ function hide(pi) {
   // `/fork` in the pane goes on in a session of its own.
   on("session_branch", (_event, ctx) => onSessionStart(state, ctx));
   on("session_context_clear", (_event, ctx) => onCleared(state, ctx));
-  for (const name of ["message_end", "agent_end"]) on(name, (_event, ctx) => onMaybeMoved(state, ctx));
+  // Before the prompt's own handler looks for the letters and the guidance of the file the session is in.
+  for (const name of ["before_agent_start", "message_end", "agent_end"]) on(name, (_event, ctx) => onMaybeMoved(state, ctx));
   // Past the budget the prompt goes on unchanged, and letters it would have carried stay pending in Hide.
   on("before_agent_start", async (event, ctx) => {
     if (subagent(ctx)) takeAsked(ctx.agent.id, event?.prompt);
@@ -886,17 +887,20 @@ const omp = (ctx) => {
   return {
     cwd: ctx.cwd,
     sessionManager: ctx.sessionManager,
-    // Only gjc's own terminal screen has a UI: a print run has none, nor has a session its ACP mode hosts.
-    mode: ctx.hasUI === true ? "tui" : "print",
+    // Only gjc's own terminal screen has a UI: a print run has none, nor has a session its ACP mode hosts. Only gjc
+    // says what kind a session is, so Pi or omp, pointed at gjc's folder, is no screen of gjc's and is only guarded.
+    mode: kind === "main" && ctx.hasUI === true ? "tui" : "print",
     // A subagent's id is its place in the call and its task's id (`0-Alpha`).
     agent: kind === "sub" ? { kind, id: parentTaskPrefix, name: currentAgentType } : undefined,
   };
 };
 
 /**
- * A tool call as the calls in omp's words the guards are asked about: one, but for an `eval` of several cells. A
- * `task` names its words `assignment` and itself by an `id`; `monitor` runs a shell command and `bisect` one at each
- * commit; `python` and each cell of `eval` run a text of code; `vim` is an `edit` that names its file `file`, and the name a patch moves a file to in the edit itself.
+ * A tool call as the calls in omp's words the guards are asked about: one, but for an `eval` whose cells are in
+ * several languages, which is one for each. A `task` names its words `assignment` and itself by an `id`; `monitor`
+ * runs a shell command and `bisect` one at each commit; `python` and each cell of `eval` run a text of code; `vim` is
+ * an `edit` that names its file `file`, and `edit` keeps the name a patch moves a file to in the edit itself.
+ * `generate_image` reads the pictures it starts from, all of them in one question.
  */
 function ompCalls(event) {
   const input = event?.input ?? {};
@@ -915,7 +919,11 @@ function ompCalls(event) {
       return [as("eval", { language: "py", code: input.code })];
     case "eval":
       if (!Array.isArray(input.cells)) break;
-      return input.cells.map((cell) => as("eval", { language: cell?.language, code: cell?.code }));
+      return inOneLanguage(input.cells).map(([language, code]) => as("eval", { language, code }));
+    case "generate_image": {
+      const named = (Array.isArray(input.input) ? input.input : []).map((image) => image?.path).filter((name) => typeof name === "string" && name);
+      return named.length > 0 ? [as("bash", { command: `cat ${named.map(quoted).join(" ")}` })] : [];
+    }
     case "vim":
     case "edit": {
       const list = (value) => (Array.isArray(value) ? value : []);
@@ -925,6 +933,19 @@ function ompCalls(event) {
   }
   return [event];
 }
+
+/** The code of `cells` by its language, in the order each language first comes: a call may hold any number of cells. */
+function inOneLanguage(cells) {
+  const texts = new Map();
+  for (const cell of cells) {
+    if (typeof cell?.code !== "string") continue;
+    texts.set(cell.language, [...(texts.get(cell.language) ?? []), cell.code]);
+  }
+  return [...texts].map(([language, codes]) => [language, codes.join("\n")]);
+}
+
+/** `text` as one word of a POSIX shell, which gjc's `bash` runs on every system. */
+const quoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** Whether a run's end is a stop on the way: gjc makes room in the context and goes on with the same run. */
 function goesOn(event) {
@@ -944,11 +965,12 @@ function onCleared(state, ctx) {
 
 /**
  * A session moved to another folder (`move_session`, `/move`) goes on in a file of another folder, which no event
- * says: the first message or rest after it does.
+ * says: the next prompt, message or rest does. It is the same conversation only while its own id is; another id is
+ * another conversation, which its own event tells.
  */
 function onMaybeMoved(state, ctx) {
   const session = root(ctx) ? sessionFile(ctx) : null;
-  if (!session || session === shared.rootSession) return;
+  if (!session || session === shared.rootSession || nativeSession(ctx) !== shared.rootNative) return;
   for (const given of [state.guided, state.memoryStarted]) {
     if (given.delete(shared.rootSession)) remember(given, session);
   }
@@ -966,11 +988,9 @@ export default function gjc(pi) {
       const told = (event, ctx) => handler(event, omp(ctx));
       if (name === "tool_call") {
         pi.on(name, async (event, ctx) => {
-          for (const call of ompCalls(event)) {
-            const refused = await told(call, ctx);
-            if (refused) return refused;
-          }
-          return undefined;
+          // Asked together, so a call waits for one question's time however many it is.
+          const answers = await Promise.all(ompCalls(event).map((call) => told(call, ctx)));
+          return answers.find((refused) => refused);
         });
         return;
       }
@@ -984,4 +1004,3 @@ export default function gjc(pi) {
     },
   });
 }
-
