@@ -28,6 +28,8 @@ type Socket =
 mod away;
 mod bootstrap_origin;
 #[cfg(unix)]
+mod checkout_remove;
+#[cfg(unix)]
 mod core_letters;
 #[cfg(unix)]
 mod fault_run;

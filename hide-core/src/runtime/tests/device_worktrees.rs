@@ -956,13 +956,13 @@ fn closing_engine() -> Fake {
     })
 }
 
-/// `hide checkout remove` as the daemon runs it: started under the lock,
-/// then waited for on the removal's record until it ends.
-fn remove_command(
+/// `hide checkout remove` judged under the lock, once.
+fn judge(
     shared: &Arc<Mutex<Runtime>>,
     repo: &Repo,
-    command: crate::worktree_command::WorktreeRemove,
-) -> Result<serde_json::Value, String> {
+    command: &crate::worktree_command::WorktreeRemove,
+    waited: Option<&crate::worktree_command::WorktreesRead>,
+) -> Result<crate::worktree_command::RemoveTurn, String> {
     let caller = format!("remote:{DEVICE}:pane:w1:p1");
     let expected = crate::workspace_control::Context {
         device_id: DEVICE.to_owned(),
@@ -970,19 +970,142 @@ fn remove_command(
         checkout_id: format!("remote:{DEVICE}:checkout:w1"),
         checkout_path: repo.root.clone(),
     };
-    let id = shared
+    shared
         .lock()
         .unwrap()
-        .worktree_remove_command(DEVICE, &caller, &expected, &command)?;
-    let answer = |runtime: &Runtime| {
-        runtime
-            .worktree_removal_record(id)
-            .and_then(crate::worktree_command::answer)
+        .worktree_remove_command(DEVICE, &caller, &expected, command, waited)
+}
+
+/// `hide checkout remove` as the daemon runs it: judged again on a new read
+/// where the last one does not settle it, then waited for on the removal's
+/// record until it ends.
+fn remove_command(
+    shared: &Arc<Mutex<Runtime>>,
+    repo: &Repo,
+    command: crate::worktree_command::WorktreeRemove,
+) -> Result<serde_json::Value, String> {
+    use crate::worktree_command::RemoveTurn;
+    let mut waited = None;
+    loop {
+        match judge(shared, repo, &command, waited.as_ref())? {
+            RemoveTurn::Read(read) => {
+                assert_eq!(waited, None, "a command is judged again once");
+                wait(shared, "the worktrees to be read again", |runtime| {
+                    runtime.worktrees_read_landed(&read)
+                });
+                waited = Some(read);
+            }
+            RemoveTurn::Removal(id) => {
+                let ended = |runtime: &Runtime| {
+                    let removal = runtime.worktree_removal_record(id)?;
+                    let answer = crate::worktree_command::answer(removal)?;
+                    Some((answer, crate::worktree_command::misread(removal)))
+                };
+                wait(shared, "the removal to end", |runtime| {
+                    ended(runtime).is_some()
+                });
+                let (answer, misread) = ended(&shared.lock().unwrap()).unwrap();
+                if waited.is_some() || !misread {
+                    return answer;
+                }
+            }
+        }
+    }
+}
+
+fn commit(folder: &str) {
+    git(
+        folder,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "moved on",
+        ],
+    );
+}
+
+/// What the last read says is not the answer: a worktree made again at a
+/// removed path is not there yet, nor is one made since, one that moved to
+/// another commit is there as it was, and a file deleted since is still
+/// counted. Each was refused, or answered as removed with the folder left,
+/// until something else had the worktrees read.
+#[test]
+fn the_remove_command_answers_for_the_worktrees_as_they_are_now() {
+    use crate::worktree_command::RemoveTurn;
+
+    let repo = repo();
+    let fake = closing_engine();
+    let shared = command_runtime(&repo, &fake);
+    let kept = |path: &str| crate::worktree_command::WorktreeRemove {
+        delete_branch: false,
+        ..removal(path)
     };
-    wait(shared, "the removal to end", |runtime| {
-        answer(runtime).is_some()
+    let add = |path: &str| {
+        git(&repo.root, &["worktree", "add", "-q", "--detach", path]);
+    };
+    let removed = |path: &str, what: &str| {
+        let answer = remove_command(&shared, &repo, kept(path));
+        assert!(answer.is_ok(), "{what}: {answer:?}");
+        assert!(
+            !Path::new(path).exists(),
+            "{what}: the folder is still there"
+        );
+    };
+
+    removed(&repo.linked, "the worktree it lists");
+    add(&repo.linked);
+    removed(&repo.linked, "one made again at the same path");
+
+    let made = format!("{}-made", repo.linked);
+    add(&made);
+    removed(&made, "one made since the last read");
+
+    let moved = format!("{}-moved", repo.linked);
+    add(&moved);
+    read_now(&shared);
+    commit(&moved);
+    // Moved once more after a removal stopped on the first move: the read
+    // that stop asked for is an old one by now.
+    let RemoveTurn::Removal(stopped) = judge(&shared, &repo, &kept(&moved), None).unwrap() else {
+        panic!("the worktree is listed");
+    };
+    wait(&shared, "the removal to stop", |runtime| {
+        runtime.worktree_removal_record(stopped).unwrap().phase == "failed"
+            && runtime.device_worktrees[DEVICE].in_flight.is_none()
     });
-    answer(&shared.lock().unwrap()).unwrap()
+    commit(&moved);
+    removed(&moved, "one that moved to another commit, twice");
+
+    let cleaned = format!("{}-cleaned", repo.linked);
+    add(&cleaned);
+    let draft = Path::new(&cleaned).join("draft.txt");
+    std::fs::write(&draft, "wip\n").unwrap();
+    read_now(&shared);
+    std::fs::remove_file(&draft).unwrap();
+    removed(&cleaned, "one whose only change was deleted");
+
+    let never = format!("{}-never", repo.linked);
+    assert_eq!(
+        remove_command(&shared, &repo, kept(&never)).unwrap_err(),
+        "worktree_remove_unknown"
+    );
+}
+
+/// Has the device's worktrees read, and waits for the answer.
+fn read_now(shared: &Arc<Mutex<Runtime>>) {
+    shared
+        .lock()
+        .unwrap()
+        .request_device_worktrees(DEVICE, true);
+    wait(shared, "the worktrees to be read", |runtime| {
+        runtime.device_worktrees[DEVICE].in_flight.is_none()
+    });
 }
 
 fn removal(path: &str) -> crate::worktree_command::WorktreeRemove {
@@ -1049,8 +1172,14 @@ fn the_remove_command_refuses_what_the_dialog_refuses_and_closes_nothing() {
     std::fs::write(Path::new(&repo.linked).join("draft.txt"), "wip\n").unwrap();
     let fake = closing_engine();
     let shared = command_runtime(&repo, &fake);
+    // Judged on what is known now, as after the command's own read.
+    let waited = crate::worktree_command::WorktreesRead {
+        device: Some(DEVICE.to_owned()),
+        at: 0,
+        project: None,
+    };
     let refused = |command| {
-        let code = remove_command(&shared, &repo, command).unwrap_err();
+        let code = judge(&shared, &repo, &command, Some(&waited)).unwrap_err();
         let (code, detail) = crate::coordination::split_refusal(&code);
         assert!(
             crate::worktree_command::next_action(code).is_some(),

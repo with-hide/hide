@@ -33,7 +33,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unknown[] = []) {
+async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unknown[] = [], ui_state: Record<string, unknown> = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
   const events: Parameters<DispatchFn>[0][] = [];
@@ -42,7 +42,7 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
   document.body.append(container);
   const root = createRoot(container);
   const saved = useShellStore.getState();
-  const rest = (answer?: AgentProfileAnswer) => ({ navigator: { focused_device_id: "local", devices: [device(profiles)], workspaces }, status: { agent_profile_answer: answer }, ui_state: {} });
+  const rest = (answer?: AgentProfileAnswer) => ({ navigator: { focused_device_id: "local", devices: [device(profiles)], workspaces }, status: { agent_profile_answer: answer }, ui_state });
   await act(async () => {
     useShellStore.setState({ connection: "live", rest: rest() } as never);
     root.render(<TooltipProvider><AgentsTab actions={actions} /></TooltipProvider>);
@@ -276,4 +276,27 @@ it("keeps only profile names and the default mark when the device disconnects", 
   expect(tab.all("[data-profile-state], [data-profile-usage]")).toHaveLength(0);
   expect(tab.changes()).toEqual([]);
   await tab.unmount();
+});
+
+it("offers to switch accounts by itself only where a conversation can go to another account, and keeps one out of it from its dialog", async () => {
+  const other = { ...work, id: "p-agy", kind: "antigravity", name: "agy" };
+  const off = await mount(listed([work, other]));
+  // Codex has one account, and Hide cannot carry an Antigravity conversation.
+  expect(off.all("[data-auto-switch]").map((row) => row.dataset.autoSwitch)).toEqual(["claude-code"]);
+  const at = (tab: typeof off) => tab.q('[data-auto-switch="claude-code"] [role="switch"]');
+  expect(at(off)?.getAttribute("aria-checked")).toBe("false");
+  await off.click(at(off));
+  expect(off.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "enable", agent: "claude-code", enabled: true } });
+  await off.unmount();
+  document.body.innerHTML = "";
+
+  const on = await mount(listed([work]), [], { auto_switch: { agents: ["claude-code"], skipped: ["claude-code/p-work"] } });
+  expect(at(on)?.getAttribute("aria-checked")).toBe("true");
+  expect(on.all("[data-profile-skipped]").map((row) => row.dataset.profileSkipped)).toEqual(["p-work"]);
+  await on.click(on.q('[data-profile-row="default"] button'));
+  const switchedTo = on.q("[data-profile-switched-to='default'] [role='switch']");
+  expect(switchedTo?.getAttribute("aria-checked")).toBe("true");
+  await on.click(switchedTo);
+  expect(on.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "skip", agent: "claude-code", profile: "default", skipped: true } });
+  await on.unmount();
 });

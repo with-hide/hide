@@ -16,6 +16,7 @@ use crate::agent_sleep_engine::{self, EndError, SleepTarget, WakeOutcome, WakeRe
 use crate::minute::minute_ms;
 use crate::model::AgentActionRefusal;
 
+pub(in crate::runtime) mod auto_switch;
 mod command;
 mod dormant;
 pub(in crate::runtime) mod letters;
@@ -93,6 +94,7 @@ impl Runtime {
         }
         // Letter wakes move with the ledger and the records, not the minute.
         let woke = self.drive_letter_wakes();
+        let woke = self.drive_auto_switches() | woke;
         // A mission is looked at when a fact it rests on moved (PRD
         // mission-node-simple D-08), which costs a few comparisons when none
         // did.
@@ -201,6 +203,9 @@ impl Runtime {
         let seen = store.mark_seen(on_screen.iter().map(String::as_str), now_unix_ms);
         // One whose pane went while it was not asleep has nobody to tell.
         self.agent_switches.retain(|pane_id, _| {
+            store.stamps.contains_key(pane_id) || store.records.contains_key(pane_id)
+        });
+        self.auto_switch_tried.retain(|pane_id, _| {
             store.stamps.contains_key(pane_id) || store.records.contains_key(pane_id)
         });
         self.agent_sleep_backoff.retain(|pane_id, backoff| {
@@ -1408,7 +1413,7 @@ impl Runtime {
         let mut agents = self.sleep_agents(Some(device)).to_vec();
         self.snapshot.ui_state.agent_sleep.annotate(&mut agents);
         for agent in &mut agents {
-            agent.limit_stop = self.limit_stop(agent);
+            self.lay_limit_stop(agent);
             crate::agent_state::rederive(agent);
         }
         let Some(session) = self
@@ -1441,7 +1446,7 @@ impl Runtime {
         self.snapshot.ui_state.agent_sleep.annotate(&mut agents);
         self.lay_wait_lines(&mut agents);
         for agent in &mut agents {
-            agent.limit_stop = self.limit_stop(agent);
+            self.lay_limit_stop(agent);
             crate::agent_state::rederive(agent);
         }
         if agents == self.snapshot.navigator.agents {
@@ -1626,6 +1631,8 @@ impl Runtime {
         self.agent_sleep_backoff
             .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
         self.agent_switches
+            .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
+        self.auto_switch_tried
             .retain(|pane_id, _| !crate::address::is_pane_of(pane_id, device));
         self.node_sleep_next_decision_unix_ms.remove(device);
         self.node_sleep_shown_tabs.remove(device);

@@ -94,7 +94,17 @@ An agent its account's used-up usage limit stopped says `막힘` and `사용 한
 - Claude Code's stop is its hook's word, which the core keeps in memory, so after the core starts again its row reads at rest until its next refusal; Codex CLI's is its screen's and stays.
 - A figure is this machine's alone, so an account on a connected device shows `—` and its row no time.
 
-Regression owners: `web/src/PaneContinue.test.tsx` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
+While a conversation moves, by the press or by itself, the row says `개인 2 계정으로 옮기는 중` and nothing else, and the agent reads as at work everywhere (`limit_stop.moving`), so no mission, automation, parent or notice hears of a stop that ends by itself.
+
+`자동 계정 전환` (Settings › Agents, under an agent's accounts, off at first and drawn only with two accounts or more) goes on in the next account with no press: the one after its own in the list, from the top again past the end (`hide-core/src/runtime/agent_sleep/auto_switch.rs`).
+It is one switch an agent for every machine, and turning it on is the operator's word for every account but the ones marked `전환 안 함`, so it asks nothing.
+An account known to be signed out is no next account; a device's built-in default is not known, so one never signed in stops the agent on its own first screen.
+An account that refuses the agent too is passed over in turn, each once until a turn of the agent finishes; with none left the row says `모든 계정이 한도예요` with `이어하기`.
+A move by itself that did not happen reads as a pressed one: its reason and the button.
+An agent whose own subagents still run waits for them, since they would end with it; the children it delegated run on in their panes and hold nothing.
+A stopped mission's agents and a device that does not answer wait too, and an account is one place to go whichever profile names it, so one kept-out profile keeps out its account.
+
+Regression owners: `web/src/PaneContinue.test.tsx`, `an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
 
 ### In the View menu's other modes
 

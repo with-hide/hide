@@ -12,7 +12,7 @@ import { type PaneBand, type PaneHeader, type PaneRow, type SnapshotRest, type A
 import { useShellStore } from "./store";
 import { notConnectedText } from "./deviceReach";
 import { useRelationPending } from "./PaneRelations";
-import { markTone, markWords, recordWords, waitWord } from "./agentRow";
+import { markTone, markWords, movingWords, recordWords, waitWord } from "./agentRow";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { paneChildren, type PaneChildren } from "./paneChildren";
 import { sessionOfAgent } from "./sessionWork";
@@ -127,7 +127,8 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
   // Off draws no row; a raised descendant's ask stays on the head's children
   // button's warning border. A waiting decision is the operator's to answer and
   // the Conductor's own work left is not, so the decision takes its place.
-  const ownBand = off ? null : header?.band ?? null;
+  const moving = off ? null : movingWords(t, self?.limit_stop);
+  const ownBand = off || moving ? null : header?.band ?? null;
   // An own question answered already, its answer waiting for the agent's rest, is asked no more.
   const band = (ownBand?.kind === "stopped" && !ownBand.raised && missionLine?.decision) || answerWaits(ownBand, questions.waiting) ? null : ownBand;
   // A running plan's current step and its line take the progress place (PRD hide-plan B7).
@@ -135,8 +136,8 @@ export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", fl
     const plan = planOfPane(state.rest, paneId);
     return plan ? planWorkLine(plan) : null;
   });
-  const ownProgress = band || off ? null : mission ? missionLine?.text ?? null : planLine ?? header?.progress ?? null;
-  const request = off ? null : header?.request ?? null;
+  const ownProgress = moving ? moving : band || off ? null : mission ? missionLine?.text ?? null : planLine ?? header?.progress ?? null;
+  const request = off || moving ? null : header?.request ?? null;
   const finished = !band && !off && (header?.finished ?? false);
   // A Conductor's mission line already names the work its children do.
   const waitingOnChildren = band || off || missionLine ? null : header?.waiting_on_children ?? null;

@@ -1667,7 +1667,7 @@ impl StandInGateway {
 /// `hide args` run from `folder`, a registered checkout of the host: the
 /// daemon binds the caller to that checkout by its working directory.
 #[cfg(unix)]
-fn in_checkout(host: &Terminal, folder: &std::path::Path, args: &[&str]) -> super::Ran {
+pub(super) fn in_checkout(host: &Terminal, folder: &std::path::Path, args: &[&str]) -> super::Ran {
     super::Ran::of(host.command(args).current_dir(folder).output().unwrap())
 }
 
@@ -1686,7 +1686,7 @@ fn refusal(ran: &super::Ran) -> Option<String> {
 /// A registered project of the machine of `env`, holding a page and a note
 /// that is committed and then edited, so there is a change to show.
 #[cfg(unix)]
-fn changed_project(env: &hided::env::Env) -> std::path::PathBuf {
+pub(super) fn changed_project(env: &hided::env::Env) -> std::path::PathBuf {
     let project = hide_platform::fs::identity::canonical(&env.home)
         .unwrap()
         .join("projects")

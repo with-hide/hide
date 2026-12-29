@@ -3672,6 +3672,7 @@ export interface SnapshotTypes {
   AddedAgentTest?: AddedAgentTest;
   AddedAgentUntested?: AddedAgentUntested;
   AddedTalkSnapshot?: AddedTalkSnapshot;
+  AgentAccountMove?: AgentAccountMove;
   AgentActionRefusal?: AgentActionRefusal;
   AgentAsk?: AgentAsk;
   AgentAsked?: AgentAsked;
@@ -3738,6 +3739,7 @@ export interface SnapshotTypes {
   AskHuman?: AskHuman;
   AskSubject?: AskSubject;
   AsyncOperation?: AsyncOperation;
+  AutoSwitchSettings?: AutoSwitchSettings;
   Automation?: Automation;
   AutomationAgent?: AutomationAgent;
   AutomationBot?: AutomationBot;
@@ -4753,6 +4755,15 @@ export interface AddedTalkSnapshot {
   cause: AddedAgentUntested | null;
 }
 /**
+ * Where a conversation moves to.
+ */
+export interface AgentAccountMove {
+  /**
+   * The profile's name; `None` for the agent's built-in default.
+   */
+  to: string | null;
+}
+/**
  * A Needs You row's second line: a verb and what to do, nothing else (PRD
  * D-37). `what` is absent when no label line or letter says it; the shell
  * then words the verb's own fallback. `more` counts the other asks under
@@ -5041,6 +5052,16 @@ export interface AgentLimitStop {
    * The last move from here that did not happen.
    */
   failed?: AgentSwitchFailed;
+  /**
+   * Its conversation moves to another account now: the operator's pick, or
+   * the next one by itself (`auto_switch.rs`). The row reads as at work
+   * meanwhile.
+   */
+  moving?: AgentAccountMove;
+  /**
+   * Every account it may go on in by itself was at its limit too.
+   */
+  spent?: boolean;
 }
 /**
  * A move to another account that did not happen: where it was to go, and why
@@ -7543,6 +7564,19 @@ export interface AsyncOperation {
   deadline_at_unix_ms: number | null;
   message: string | null;
   retryable: boolean;
+}
+/**
+ * Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,
+ * on every machine, and the profiles the operator kept out of it. Off for
+ * every agent at first.
+ */
+export interface AutoSwitchSettings {
+  agents: string[];
+  /**
+   * `<adapter id>/<profile id>` each: a profile's id is one machine's
+   * alone, and the built-in default's is every machine's.
+   */
+  skipped: string[];
 }
 export interface Automation {
   id: string;
@@ -18479,6 +18513,10 @@ export interface UiState {
    * hours, or `None` for Off.
    */
   agent_sleep_after_hours: number | null;
+  /**
+   * Which agents go on in another account by themselves at a usage limit.
+   */
+  auto_switch: AutoSwitchSettings;
   /**
    * Each local project's chosen issue source, `github` or `local`, by the
    * project's path; a project without an entry reads its default source

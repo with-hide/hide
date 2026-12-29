@@ -718,6 +718,8 @@ pub(crate) struct DeviceWorktrees {
     pub notes: BTreeMap<String, BTreeMap<String, hide_node_link::catalog::BranchNote>>,
     /// The helper connection the running read belongs to.
     pub in_flight: Option<u64>,
+    /// The reads that landed so far, a failed one among them.
+    pub landed: u64,
     /// Asked again while a read ran; one more read follows it.
     pub again: bool,
     /// A confirmed base changed while this bounded worker was reading.

@@ -1242,6 +1242,7 @@ mod tests {
             spawn_origin_pane_id: None,
             lineage_collapsed: false,
             at_limit: false,
+            before_move: None,
             limit_stop: None,
             sleep: None,
             row_facts: None,

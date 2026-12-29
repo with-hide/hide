@@ -537,6 +537,7 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         spawn_origin_pane_id: Some(text("spawn_origin_pane_id")),
         lineage_collapsed: true,
         at_limit: Default::default(),
+        before_move: Default::default(),
         limit_stop: Some(crate::model::LimitStopSnapshot {
             current: Some(text("current")),
             elsewhere: vec![text("elsewhere")],
@@ -545,6 +546,10 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
                 to: Some(text("to")),
                 code: text("code"),
             }),
+            moving: Some(crate::model::AccountMoveSnapshot {
+                to: Some(text("to")),
+            }),
+            spent: true,
         }),
         sleep: Some(agent_sleep_snapshot()),
         row_facts: Default::default(),

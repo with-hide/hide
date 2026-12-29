@@ -836,6 +836,7 @@ impl Runtime {
             return self.request_device_worktrees(target, true);
         }
         entry.landed_at = Some(std::time::Instant::now());
+        entry.landed += 1;
         // Only an accepted generation may retire an old host answer.
         // Compare against the previous list before replacing its entries.
         for (root, project) in &answers {
@@ -909,7 +910,7 @@ impl Runtime {
         if again || stale {
             changed |= self.request_device_worktrees(target, again);
         }
-        changed
+        changed | self.settle_awaited_worktrees()
     }
 
     /// Each connected device's repositories its Git watch follows, by the
