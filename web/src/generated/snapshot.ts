@@ -4762,7 +4762,7 @@ export interface AgentAccountMove {
    * The other agent that takes the work over; `None` for a move to another
    * account of its own.
    */
-  agent?: string | null;
+  agent?: string;
   /**
    * The profile's name; `None` for the agent's built-in default.
    */
@@ -5065,8 +5065,7 @@ export interface AgentLimitStop {
   /**
    * Its conversation moves to another account now, the operator's pick or
    * the next one by itself (`auto_switch.rs`), or its work to another agent
-   * by the operator's pick. The row reads as at work
-   * meanwhile.
+   * by the operator's pick. The row reads as at work meanwhile.
    */
   moving?: AgentAccountMove;
   /**
@@ -5082,7 +5081,7 @@ export interface AgentSwitchFailed {
   /**
    * The other agent that was to take the work over.
    */
-  agent?: string | null;
+  agent?: string;
   /**
    * The profile's name; `None` for the agent's built-in default.
    */

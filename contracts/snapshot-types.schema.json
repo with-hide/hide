@@ -158,10 +158,7 @@
       "type": "object",
       "properties": {
         "agent": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The other agent that takes the work over; `None` for a move to another\naccount of its own."
         },
         "to": {
@@ -710,7 +707,7 @@
           ]
         },
         "moving": {
-          "description": "Its conversation moves to another account now, the operator's pick or\nthe next one by itself (`auto_switch.rs`), or its work to another agent\nby the operator's pick. The row reads as at work\nmeanwhile.",
+          "description": "Its conversation moves to another account now, the operator's pick or\nthe next one by itself (`auto_switch.rs`), or its work to another agent\nby the operator's pick. The row reads as at work meanwhile.",
           "allOf": [
             {
               "$ref": "#/$defs/AgentAccountMove"
@@ -2648,10 +2645,7 @@
       "type": "object",
       "properties": {
         "agent": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The other agent that was to take the work over."
         },
         "to": {

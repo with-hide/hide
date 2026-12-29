@@ -3381,8 +3381,7 @@ pub struct LimitStopSnapshot {
     pub failed: Option<AgentSwitchFailedSnapshot>,
     /// Its conversation moves to another account now, the operator's pick or
     /// the next one by itself (`auto_switch.rs`), or its work to another agent
-    /// by the operator's pick. The row reads as at work
-    /// meanwhile.
+    /// by the operator's pick. The row reads as at work meanwhile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moving: Option<AccountMoveSnapshot>,
     /// Every account it may go on in by itself was at its limit too.
