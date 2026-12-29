@@ -31,12 +31,12 @@ export type MemoryGroup = "asked" | "habit" | "decided";
 /**
  * The cards by what they are to the operator: what they keep saying, what
  * agents here keep getting wrong, and the rest, decided together. The first
- * two are the ones every session starts with, the most repeated first; a
- * group with no card is left out.
+ * two come the most repeated first, the habits every session starts with
+ * ahead of the ones past that few; a group with no card is left out.
  */
 export function memoryGroups(cards: MemoryRow[]): { group: MemoryGroup; rows: MemoryRow[] }[] {
   const asked = cards.filter((row) => !row.habit && row.asked_sessions).sort((a, b) => b.asked_sessions! - a.asked_sessions!);
-  const habit = cards.filter((row) => row.habit).sort((a, b) => b.habit!.sessions - a.habit!.sessions);
+  const habit = cards.filter((row) => row.habit).sort((a, b) => Number(b.habit!.given) - Number(a.habit!.given) || b.habit!.sessions - a.habit!.sessions);
   const decided = cards.filter((row) => !row.habit && !row.asked_sessions);
   return ([{ group: "asked", rows: asked }, { group: "habit", rows: habit }, { group: "decided", rows: decided }] as const).filter(({ rows }) => rows.length > 0);
 }

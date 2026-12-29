@@ -612,13 +612,13 @@ export function landingMap(nowMs: number): OverviewWorld {
  */
 export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory {
   const card = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
-    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, verifying: false, promotion, stale: false,
+    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, learned_at_unix_ms: nowMs - ago, verifying: false, promotion, stale: false,
   });
   const rows = [
     { ...card(13, "Use pnpm, never npm", "rule", 6, 4, 5, 40 * MINUTE), asked_sessions: 5 },
     card(14, "Exports stay in UTC; the invoice PDF shows local time", "decision", 4, 2, 1, 2 * 60 * MINUTE),
     card(16, "An empty invoice list exports a header row, not an empty file", "decision", 2, 1, 1, 25 * MINUTE),
-    { ...card(11, "Page an export above 10,000 rows, or it times out", "habit", 0, 0, 0, DAY), habit: { sessions: 4, repeated: 0, quiet: true } },
+    { ...card(11, "Page an export above 10,000 rows, or it times out", "habit", 0, 0, 0, DAY), habit: { sessions: 4, given: true, repeated: 0, quiet: true } },
     card(10, "Release notes wait for a person to read them", "rule", 5, 3, 2, 2 * DAY, { state: "running", agent: { name: "memory-promote-m10", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
     card(9, "Run the export tests before opening a pull request", "rule", 8, 6, 2, 3 * DAY, { state: "merged", agent: null, pr_number: 474, target_path: "CONTRIBUTING.md", github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
     card(7, "Invoices live in the billing schema, not public", "fact", 7, 5, 0, 4 * DAY),

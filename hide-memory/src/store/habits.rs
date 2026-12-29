@@ -855,11 +855,35 @@ mod tests {
         let number = keep(&mut store, &habit, now()).created[0];
         let id = id_of(&store, number);
         store
-            .connection
-            .execute_batch(&format!(
-                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id) VALUES('r2','{id}',2,'said','rule','active',1,'b'); UPDATE memory_items SET current_revision=2 WHERE id='{id}';"
-            ))
+            .apply_candidates(
+                &AnalysisBatch {
+                    id: "said".into(),
+                    project_id: P.into(),
+                    provider: "claude".into(),
+                    analysis_provider: "claude".into(),
+                    session_id: "said".into(),
+                    content_hash: "said".into(),
+                    created_at_unix_ms: now(),
+                },
+                &[Candidate {
+                    text: "Leave standard input open".into(),
+                    title: String::new(),
+                    aliases: vec![],
+                    kind: CandidateKind::Rule,
+                    confidence: 0.9,
+                    salience: 0.9,
+                    source_offsets: vec![1],
+                    human_offsets: vec![1],
+                    source_times: [(1, now())].into(),
+                    source_words: Default::default(),
+                    cited_paths: vec![],
+                    relation: CandidateRelation::Supersedes {
+                        target_id: id.clone(),
+                    },
+                }],
+            )
             .unwrap();
+        assert!(start(&store).iter().all(|line| line.habit.is_none()));
         let mut notes = habit.new[0].notes.clone();
         assert!(store.unsettled_notes(P, notes.clone()).unwrap().is_empty());
         let later = note("d", now(), "again");

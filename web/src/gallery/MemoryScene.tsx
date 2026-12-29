@@ -30,10 +30,10 @@ export function memorySceneParams(params: URLSearchParams): MemorySceneParams {
 
 const MINUTE = 60_000;
 const row = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
-  number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: Date.now() - ago, verifying: false, promotion, stale: false,
+  number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: Date.now() - ago, learned_at_unix_ms: Date.now() - ago, verifying: false, promotion, stale: false,
 });
 const asked = (card: MemoryRow, sessions: number): MemoryRow => ({ ...card, asked_sessions: sessions });
-const habit = (number: number, title: string, sessions: number, repeated = 0, quiet = false): MemoryRow => ({ ...row(number, title, "habit", 0, 0, 0, 2 * 1440 * MINUTE), habit: { sessions, repeated, quiet } });
+const habit = (number: number, title: string, sessions: number, repeated = 0, quiet = false): MemoryRow => ({ ...row(number, title, "habit", 0, 0, 0, 2 * 1440 * MINUTE), habit: { sessions, given: true, repeated, quiet } });
 const ROWS: MemoryRow[] = [
   asked(row(2, "설명은 쉬운 말과 예시로 먼저 한다", "preference", 4, 1, 14, 1440 * MINUTE), 12),
   asked(row(4, "CI가 초록이면 묻지 않고 합친다", "rule", 5, 2, 11, 3 * 1440 * MINUTE), 9),

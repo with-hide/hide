@@ -585,10 +585,10 @@ function CardNote({ row }: { row: MemoryRow }) {
       ? t("memory.note.habitQuiet")
       : habit.repeated
         ? t("memory.note.habitRepeated", { count: habit.repeated })
-        : t("memory.note.habitTold", { count: habit.sessions })
+        : t(habit.given ? "memory.note.habitTold" : "memory.note.habitSeen", { count: habit.sessions })
     : row.asked_sessions
       ? t("memory.note.asked", { count: row.asked_sessions })
-      : t("memory.note.decided", { date: formatDateTime(language, row.updated_at_unix_ms, { month: "long", day: "numeric" }) });
+      : t("memory.note.decided", { date: formatDateTime(language, row.learned_at_unix_ms, { month: "long", day: "numeric" }) });
   return (
     <span className="flex flex-wrap gap-x-sm text-caption text-muted-foreground">
       <span className={cn(habit?.quiet && "text-success")} data-memory-note={row.number}>{note}</span>
