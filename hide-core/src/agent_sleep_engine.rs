@@ -1691,7 +1691,7 @@ mod tests {
     /// that waits at a question reads as started everywhere else.
     #[test]
     fn a_switch_waits_until_the_conversation_is_open_or_says_what_stopped_it() {
-        let opens = |answers: &[Value]| {
+        let opens_past = |answers: &[Value], stays: &dyn Fn() -> bool| {
             let mut answers = answers.to_vec();
             let fake = FakeEngine::start(move |method, _| {
                 assert_eq!(method, "delivery_agent");
@@ -1706,8 +1706,9 @@ mod tests {
                     reply(delivery_agent(&answer))
                 }
             });
-            wait_until_open(fake.engine().as_ref(), "w1:p1", &|| true, &|| false)
+            wait_until_open(fake.engine().as_ref(), "w1:p1", &|| true, stays)
         };
+        let opens = |answers: &[Value]| opens_past(answers, &|| false);
         let agent = |status: &str, ready: bool, asks: Value| {
             json!({"pane_id": "w1:p1", "agent": "claude", "agent_status": status,
                 "interactive_ready": ready, "asks": asks})
@@ -1728,6 +1729,17 @@ mod tests {
             );
         }
         assert_eq!(opens(&[starting.clone(), Value::Null]), Some(Opened::Ended));
+        // One that takes another's work over is waited for past its question,
+        // which is told once.
+        let told = std::cell::Cell::new(0);
+        let stays = || {
+            told.set(told.get() + 1);
+            true
+        };
+        let mut quit = vec![agent("blocked", false, json!("sign_in")); OPEN_LOOKS + 1];
+        quit.push(Value::Null);
+        assert_eq!(opens_past(&quit, &stays), Some(Opened::Ended));
+        assert_eq!(told.get(), 1);
         let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
         assert_eq!(
             wait_until_open(untouched.engine().as_ref(), "w1:p1", &|| false, &|| false),

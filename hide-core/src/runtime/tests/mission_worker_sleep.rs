@@ -3218,6 +3218,8 @@ fn an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again() {
         show(&mut runtime, shown.clone());
         assert_eq!(phase(&runtime, WORKER), None, "the pane shows it");
         assert!(!asked || runtime.taker_asks(WORKER));
+        // The pane's line is looked at with the other agent in the pane.
+        runtime.send_queued_lines(unix_milliseconds());
         exited(&mut shown);
         show(&mut runtime, shown.clone());
         runtime.send_queued_lines(unix_milliseconds());
