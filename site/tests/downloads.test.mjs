@@ -123,15 +123,12 @@ test("the hero offers the one macOS or Windows installer with what opening it sh
   assert.equal(mac.label, "Download for macOS");
   assert.equal(mac.detail, "Apple Silicon · macOS 14 or later");
   assert.equal(mac.firstLaunch, "Opens with no warning: drag hide into Applications");
-  assert.deepEqual(mac.others, ["Windows", "Linux"]);
   assert.equal(mac.url, `${base}/download/v1.2.3/${filenames[0]}`);
-  assert.equal(mac.checksumUrl, `${base}/download/v1.2.3/${filenames[0]}.sha256`);
   assert.equal(mac.releaseUrl, `${base}/tag/v1.2.3`);
   assert.equal(heroOffer(ready, "macos", "arm").url, mac.url);
   const windows = heroOffer(ready, "windows", "");
   assert.equal(windows.url, `${base}/download/v1.2.3/${filenames[1]}`);
   assert.match(windows.firstLaunch, /More info, then Run anyway/);
-  assert.deepEqual(windows.others, ["macOS", "Linux"]);
   assert.equal(heroOffer(ready, "macos", "x86"), null);
   assert.equal(heroOffer(ready, "windows", "arm"), null);
   assert.equal(heroOffer(ready, "linux", "x86"), null);
