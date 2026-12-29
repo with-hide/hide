@@ -348,6 +348,7 @@ fn pane_bands_name_a_block_and_a_stop_and_leave_a_wait_unmarked() {
     // limit left, and never over a turn that goes on.
     agent.limit_stop = Some(crate::model::LimitStopSnapshot {
         failed: Some(crate::model::AgentSwitchFailedSnapshot {
+            agent: None,
             to: None,
             code: "agent_switch_not_copied".into(),
         }),
