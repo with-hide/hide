@@ -98,8 +98,8 @@ A window whose connection to its core is down keeps its last screen where it sta
 
 - What ends by itself is said only once it lasted five seconds, the phone's own wait ([A lost connection](devices/phone.md#a-lost-connection)): `다시 연결하는 중` beside a turning ring over `연결되면 저절로 사라져요`, on another computer's screen with the name the showing window gives it, `Mac mini에 다시 연결하는 중`. Going to another computer's tile opens its connection anew each time, so an ordinary switch shows nothing; a tile that was left counts from when it shows again.
 - A key typed or pasted into a terminal meanwhile is not queued, so the first one brings the notice at once with `방금 친 글자는 전달되지 않았어요` under it, and that line stays as an info notice for its ten seconds once the connection is back. No other dropped press says anything.
-- What only the operator can settle, such as a sign-in on a window whose core is elsewhere ([Device rail](devices/rail.md#device-rail)), is said at once as an important notice with its action, and stays until it is settled.
-- `연결 끊김 - hide 명령을 다시 실행하세요` waits the five seconds too, as an important notice, since the desktop app attaches to the next daemon by itself.
+- What only the operator can settle, such as a sign-in on a window whose core is elsewhere ([Device rail](devices/rail.md#device-rail)) or a daemon that refused the page (`연결 거부됨 - hide 명령을 다시 실행하세요`), is said at once as an important notice with its action, and stays until it is settled.
+- A daemon that does not answer any more, `연결 끊김 - hide 명령을 다시 실행하세요`, waits the five seconds too, as an important notice, since the desktop app attaches to the next daemon by itself.
 
 It has no `✕` while the connection is down.
 A web page under it gives way to its still, as under a menu ([Overlays](../browser-displays/page-behavior.md#overlays)), since nothing else says why the window does not answer.

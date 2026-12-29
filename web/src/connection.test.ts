@@ -27,7 +27,7 @@ describe("connection machine", () => {
     expect(connectionNote({ ...own, connection: "live" }, t)).toBeNull();
     expect(connectionNote({ ...own, connection: "reconnecting" }, t)).toEqual({ kind: "reconnecting", text: "다시 연결하는 중", asks: false });
     expect(connectionNote({ ...own, connection: "gone" }, t)).toEqual({ kind: "gone", text: "연결 끊김 - hide 명령을 다시 실행하세요", asks: true });
-    expect(connectionNote({ ...own, connection: "gone", refused: true }, t)?.text).toBe("연결 거부됨 - hide 명령을 다시 실행하세요");
+    expect(connectionNote({ ...own, connection: "gone", refused: true }, t)).toEqual({ kind: "refused", text: "연결 거부됨 - hide 명령을 다시 실행하세요", asks: true });
   });
 
   it("names this computer as the window that shows its screen does", async () => {

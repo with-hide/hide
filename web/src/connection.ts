@@ -26,7 +26,7 @@ export function connectionAfterHealthFails(fails: number): ConnectionState {
  * asks the dial the operator started, which the notice shows below its line (PRD system-ssh-device-link B33).
  */
 export type ConnectionNote = {
-  kind: ConnectionState | "updating" | "unreachable" | "stopped" | "disconnected" | "sign_in";
+  kind: ConnectionState | "refused" | "updating" | "unreachable" | "stopped" | "disconnected" | "sign_in";
   text: string;
   /** Whether it waits for the operator; anything else ends by itself. */
   asks: boolean;
@@ -38,7 +38,8 @@ export type ConnectionNote = {
 /**
  * Whether the corner says `note` now. What only the operator can settle is said at once; what ends by itself waits until
  * it lasted (`QUIET_MS`, the phone's own wait), so a switch to another computer shows nothing, unless typed keys were
- * lost meanwhile. A daemon that is gone waits too: the desktop app attaches to the next one by itself.
+ * lost meanwhile. A daemon that does not answer (`gone`) waits too, since the desktop app attaches to the next one by itself;
+ * one that refused this page does not.
  */
 export function noteShown(note: ConnectionNote, away: Away, keysUnsent: boolean): boolean {
   return (note.asks && note.kind !== "gone") || away !== "retrying" || keysUnsent;
@@ -108,6 +109,6 @@ export function connectionNote(
     case "reconnecting":
       return { kind: connection, text: input.shownAs ? t("shell.connection.reconnectingTo", { machine: input.shownAs }) : t("shell.connection.reconnecting"), asks: false };
     case "gone":
-      return { kind: connection, text: t(input.refused ? "shell.connection.refused" : "shell.connection.gone"), asks: true };
+      return input.refused ? { kind: "refused", text: t("shell.connection.refused"), asks: true } : { kind: connection, text: t("shell.connection.gone"), asks: true };
   }
 }
