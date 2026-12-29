@@ -91,6 +91,7 @@ An agent its account's used-up usage limit stopped says `막힘` and `사용 한
 - A move that did not happen says where to and why in the limit's place until the next press or the agent's next prompt (`limit_stop.failed`), under whatever the agent asks or does now, the conversation staying where it was; text not sent in the input box refuses it and stays.
 - The core says which profiles are in another account (`limit_stop.elsewhere`), so one that shares the used-up account is not offered.
 - With no other account of the agent on the machine, and for an agent whose conversation Hide cannot carry, the row says the limit and offers nothing.
+- Claude Code's stop is its hook's word, which the core keeps in memory, so after the core starts again its row reads at rest until its next refusal; Codex CLI's is its screen's and stays.
 - A figure is this machine's alone, so an account on a connected device shows `—` and its row no time.
 
 Regression owners: `web/src/PaneContinue.test.tsx` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.
