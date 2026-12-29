@@ -3136,6 +3136,7 @@ mod tests {
         assert_eq!(chosen(reads.last().unwrap()), [first.as_str()], "a day left");
 
         fixture.clock.fetch_add(policy::DAY_MS, Ordering::SeqCst);
+        fixture.handled();
         let read = fixture.read_until(|read| chosen(read) != [first.as_str()]);
         assert_eq!(chosen(&read).len(), 1, "the other problem");
         assert_eq!(read.settings.dismissed.len(), 1);
