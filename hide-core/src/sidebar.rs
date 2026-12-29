@@ -864,6 +864,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
     let blocked = agent_blocked(&agent);
+    let at_limit = crate::agent_state::agent_turn::limit_reached(&agent);
     // A screen only a person ends says what stopped the agent, ahead of the
     // label's sentence about the turn before it.
     let stop = screen_asks(&agent).map(|asks| crate::model::AskSubject::Screen { asks });
@@ -1079,7 +1080,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         raised_hint: None,
         spawn_origin_pane_id: None,
         lineage_collapsed: false,
-        at_limit: crate::agent_state::agent_turn::limit_reached(&agent),
+        at_limit,
         limit_stop: None,
         sleep: None,
         row_facts: agent.facts,
