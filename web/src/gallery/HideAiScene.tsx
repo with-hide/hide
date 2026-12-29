@@ -213,7 +213,7 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
   const base: ProjectSuggestions = {
     workspace_id: workspaceId, loading: false, unavailable: null, enabled: true, intro_seen: true, status: "idle", ai: "ready", github: "connected",
     settings: {
-      suggestions_enabled: true, quantity: "normal", apply_mode: "confirm",
+      suggestions_enabled: true, quantity: "few", apply_mode: "confirm",
       signals: SIGNALS.map((signal) => ({ signal, enabled: true, unavailable: null })),
       dismissed: [
         { id: "s4", discomfort: "탭 이름이 너무 길어요", basis: null, may_return: true },
