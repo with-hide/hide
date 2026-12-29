@@ -46,6 +46,12 @@ export function suggestionTitle(t: TFunction<"translation">, row: Pick<Suggestio
   return reasonText(t, row) ?? row.id;
 }
 
+/** What a suggestion is about, as the card's title: the problem before what a press changes, which stands under it. */
+export function suggestionProblem(t: TFunction<"translation">, row: SuggestionRow): string {
+  if (row.memory_cards && row.memory_cards.length > 0) return suggestionTitle(t, row);
+  return reasonText(t, row) ?? suggestionTitle(t, row);
+}
+
 /** Why a row is there: the discomfort in a person's words, else the signal and tag the grouping wrote it from. */
 function reasonText(t: TFunction<"translation">, row: Pick<SuggestionRow, "discomfort" | "basis">): string | null {
   if (row.discomfort) return row.discomfort;

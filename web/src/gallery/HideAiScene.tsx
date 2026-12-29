@@ -18,7 +18,7 @@ import type { LaneFrame, LaneSizes, WorkspaceView } from "../workspace";
 import { memorySceneProject } from "./MemoryScene";
 import { blankWorkspaceView } from "../blankRows";
 
-export const HIDE_AI_SCENE_STATES = ["new", "improvement", "applying", "applied", "settings", "settings_unread", "off", "memory_intro", "memory_off_all", "first_run", "not_investigated", "memory", "empty", "memory_empty", "suggestions_off", "global", "global_unusable", "memory_offer", "memory_pressed", "asking", "ready", "ready_pr_only", "ready_local", "ready_folded", "ready_failed", "ready_apart", "ready_synced", "remaking"] as const;
+export const HIDE_AI_SCENE_STATES = ["new", "one", "one_working", "one_ready", "improvement", "applying", "applied", "settings", "settings_unread", "off", "memory_intro", "memory_off_all", "first_run", "not_investigated", "memory", "empty", "memory_empty", "suggestions_off", "global", "global_unusable", "memory_offer", "memory_pressed", "asking", "ready", "ready_pr_only", "ready_local", "ready_folded", "ready_failed", "ready_apart", "ready_synced", "remaking"] as const;
 export type HideAiSceneState = (typeof HIDE_AI_SCENE_STATES)[number];
 export type HideAiSceneLanguage = "en" | "ko" | "zh-CN" | "ja";
 export type HideAiSceneParams = { theme: "light" | "dark"; state: HideAiSceneState; width: number; language: HideAiSceneLanguage };
@@ -227,6 +227,10 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
     case "new":
     case "settings":
     case "memory": return base;
+    // One suggestion through its life: offered, being fixed, waiting for the merge.
+    case "one": return { ...base, rows: [...NEW_ROWS.slice(0, 1), ...APPLIED_ROWS], counts: { suggestions: 1, rail: 1 } };
+    case "one_working": return { ...base, rows: [...APPLYING_ROWS.slice(0, 1), ...APPLIED_ROWS], counts: { suggestions: 0, rail: 0 } };
+    case "one_ready": return { ...base, github: "missing", rows: [READY_ROW, ...APPLIED_ROWS], counts: { suggestions: 1, rail: 1 } };
     case "improvement": return { ...base, rows: [CI_FAILED_ROW, IMPROVEMENT_ROW, ...NEW_ROWS, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 7, rail: 8 } };
     // Not on GitHub, with Memory and the turn-end analysis off: GitHub reads nothing, the session records read all but corrections and improvements (D-52, D-57).
     case "settings_unread": return {
