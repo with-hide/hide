@@ -3119,8 +3119,8 @@ mod tests {
     fn a_suggestion_nobody_answers_gives_its_place_to_the_next() {
         let fixture = Fixture::new();
         fixture.open();
-        fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3", "s4"]);
-        fixture.fail_in_sessions("pnpm lint", &["s1", "s2", "s3"]);
+        fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3", "s4", "s5"]);
+        fixture.fail_in_sessions("pnpm lint", &["s1", "s2", "s3", "s4"]);
         fixture.wake_and_wait_out_the_delay();
         let read = fixture.read_until(|read| !chosen(read).is_empty());
         let first = chosen(&read)[0].to_owned();
@@ -3129,10 +3129,11 @@ mod tests {
         fixture
             .clock
             .fetch_add(policy::UNANSWERED_MS - policy::DAY_MS, Ordering::SeqCst);
-        fixture.fail_in_sessions("pnpm lint", &["s5", "s6", "s7"]);
-        fixture.wake_and_wait_out_the_delay();
-        let read = fixture.read_until(|read| read.status != SuggestionsStatus::Investigating);
-        assert_eq!(chosen(&read), [first.as_str()], "a day is left");
+        fixture.handled();
+        fixture.send(Command::IntroSeen);
+        fixture.handled();
+        let reads = fixture.reads.try_iter().collect::<Vec<_>>();
+        assert_eq!(chosen(reads.last().unwrap()), [first.as_str()], "a day left");
 
         fixture.clock.fetch_add(policy::DAY_MS, Ordering::SeqCst);
         let read = fixture.read_until(|read| chosen(read) != [first.as_str()]);
