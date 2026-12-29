@@ -1329,24 +1329,21 @@ impl Runtime {
         } else {
             mode
         };
-        let launch = match crate::runtime::agent_choice::launch_arguments(
-            &kind,
-            &choice,
-            &permission,
-        ) {
-            Ok(launch) => launch,
-            Err(detail) => {
-                return self.ingest_agent_wake(
-                    pane_id,
-                    mode,
-                    WakeOutcome::Failed {
-                        reason: agent_sleep_engine::WAKE_LAUNCH_CHOICE.to_owned(),
-                        detail,
-                        passing: false,
-                    },
-                );
-            }
-        };
+        let launch =
+            match crate::runtime::agent_choice::launch_arguments(&kind, &choice, &permission) {
+                Ok(launch) => launch,
+                Err(detail) => {
+                    return self.ingest_agent_wake(
+                        pane_id,
+                        mode,
+                        WakeOutcome::Failed {
+                            reason: agent_sleep_engine::WAKE_LAUNCH_CHOICE.to_owned(),
+                            detail,
+                            passing: false,
+                        },
+                    );
+                }
+            };
         let mut args = match mode {
             WakeMode::Resume => {
                 let Some(args) = crate::recent_closed::resume_arguments(&ClosedAgent {
