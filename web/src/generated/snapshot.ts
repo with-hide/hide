@@ -7980,6 +7980,20 @@ export interface BackgroundAi {
    * No limit (PRD hide-ai-usage-limit D-01).
    */
   usage_limit: number | null;
+  /**
+   * Memory for every project (Settings › Hide AI › Memory).
+   */
+  memory: boolean;
+  /**
+   * The operator has yet to be told that Memory is on for every project;
+   * until they answer, none is turned on by itself.
+   */
+  memory_notice: boolean;
+  /**
+   * The operator picked `model`; not picked, Hide picks by the work and
+   * `model` is what the rest of Hide AI is asked for.
+   */
+  model_picked: boolean;
 }
 /**
  * One backlog item made from the backlog's input, the quick add or a

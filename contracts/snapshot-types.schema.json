@@ -5257,6 +5257,18 @@
           "minimum": 0,
           "maximum": 255,
           "description": "The Usage limit: the share of an agent's week Hide AI may use before a\nbackground request moves to the next agent of the order. `None` is\nNo limit (PRD hide-ai-usage-limit D-01)."
+        },
+        "memory": {
+          "type": "boolean",
+          "description": "Memory for every project (Settings › Hide AI › Memory)."
+        },
+        "memory_notice": {
+          "type": "boolean",
+          "description": "The operator has yet to be told that Memory is on for every project;\nuntil they answer, none is turned on by itself."
+        },
+        "model_picked": {
+          "type": "boolean",
+          "description": "The operator picked `model`; not picked, Hide picks by the work and\n`model` is what the rest of Hide AI is asked for."
         }
       },
       "required": [
@@ -5272,7 +5284,10 @@
         "fallback",
         "refusal",
         "unavailable_reason",
-        "usage_limit"
+        "usage_limit",
+        "memory",
+        "memory_notice",
+        "model_picked"
       ],
       "description": "Which agent and model Hide AI uses, and what each agent can do about it\nright now (Settings › Hide AI).\n\nThe choice is the operator's, stored by `hide-ai` in its own file; the\navailability and the model lists come from asking the providers, on the\ncoordinator's reader, never under the runtime mutex. Every reason is a\nshort machine code: the shell writes the words, and nothing here carries\nan account, a path or a conversation (B68)."
     },

@@ -1940,6 +1940,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const named = { provider: item.provider, ...(item.profile ? { profile: item.profile } : {}) };
       dispatch({ schema_version: 2, kind: "ai_settings", payload: model === undefined ? { ...named, device: item.device } : { ...named, model } });
     },
+    /** Gives an item's model back to Hide (`알아서`): each piece of work is asked of the model that fits it. */
+    chooseAiModelAuto(item: AiItemRef) {
+      dispatch({ schema_version: 2, kind: "ai_settings", payload: { provider: item.provider, ...(item.profile ? { profile: item.profile } : {}), model_auto: true } });
+    },
+    /** Memory for every project, from its one-time notice or Settings › Hide AI; either answer also settles the notice. */
+    setMemoryForAll(on: boolean) {
+      dispatch({ schema_version: 2, kind: "ai_settings", payload: { memory: on } });
+    },
     /** The `에이전트 요약` switch (PRD overview-request-view D-11): off, agent labels are neither asked for nor shown. */
     setAgentSummary(on: boolean) {
       dispatch({ schema_version: 2, kind: "ai_settings", payload: { agent_summary: on } });

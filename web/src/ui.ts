@@ -220,6 +220,8 @@ export type Notice = {
   dontSave?: { workspace: ViewWorkspace; displayId: string };
   /** The id of a skill or MCP ask this notice stands for; its press opens that ask's confirm (`openStoreAsk`). */
   storeAsk?: string;
+  /** Memory is on for every project and the operator has yet to say so stands: it offers keeping it and turning it off (`memoryNotice.ts`). */
+  memory?: true;
   /**
    * A relationship focus that failed (`requestId`) and can be asked again; its
    * Retry asks it as a new request, and the core landing that failed one after
@@ -754,7 +756,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   laneExpanded: false,
   pairDrawn: false,
   pairEntry: null,
-  hideAiTab: "suggestions",
+  hideAiTab: "memory",
   openSuggestion: null,
   missions: MISSION_ENTRY,
   automations: AUTOMATION_ENTRY,

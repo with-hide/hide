@@ -1,6 +1,7 @@
 // Settings › Hide AI over invented wire values: Runs on on an agent of a
 // connected device, connected (`device`) or away (`device_away`), for review
-// captures (PRD wsl-device B11, B13). Which rows exist and when one cannot
+// captures (PRD wsl-device B11, B13), or on this machine's with its model left
+// to Hide (`auto`). Which rows exist and when one cannot
 // answer is the core's and is tested in hide-core.
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
@@ -36,21 +37,22 @@ const row = (id: string, label: string, over: Partial<AiProvider> = {}): AiProvi
 export function HideAiSettingsScene({ params }: { params: URLSearchParams }) {
   const theme = params.get("theme") === "light" ? "light" : "dark";
   const state = params.get("state") ?? "device";
-  if (state !== "device" && state !== "device_away") throw new Error(`Unknown Hide AI settings scene state ${state}`);
+  if (state !== "device" && state !== "device_away" && state !== "auto") throw new Error(`Unknown Hide AI settings scene state ${state}`);
   const lang = params.get("lang") ?? "ko";
   if (!["en", "ko", "ja", "zh-CN"].includes(lang)) throw new Error(`Unknown Hide AI settings language ${lang}`);
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
     const away = state === "device_away";
+    const auto = state === "auto";
     const ai: BackgroundAi = {
       enabled: true,
       provider: "claude",
-      device: DEVICE,
+      device: auto ? null : DEVICE,
       chosen: true,
       agent_summary: true,
-      usage_limit: 90,
+      usage_limit: 90, memory: true, memory_notice: false, model_picked: !auto,
       providers: [
-        row("claude", "Claude Code", { state: "needs_login", selectable: false }),
+        row("claude", "Claude Code", auto ? {} : { state: "needs_login", selectable: false }),
         row("codex", "Codex"),
         away
           ? row("claude", "Claude Code", { device_id: DEVICE, state: "unavailable", message: "device_not_connected", selectable: false })

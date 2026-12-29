@@ -153,6 +153,8 @@ function MemoryBody({ project, actions }: { project: ProjectMemory; actions: Act
     const refusal = state.rest?.status?.background_ai?.refusal;
     return refusal?.reason === "past_limit" && !refusal.using;
   });
+  // Off for every project in Settings › Hide AI: this Project's own switch turns nothing on, so the tab says where instead of offering it.
+  const offForAll = useShellStore((state) => state.rest?.status?.background_ai?.memory === false);
   const unavailable = project.unavailable;
   if (unavailable) {
     return (
@@ -176,7 +178,12 @@ function MemoryBody({ project, actions }: { project: ProjectMemory; actions: Act
             {t("memory.analyzing")}
           </span>
         ) : null}
-        {project.enabled ? null : (
+        {offForAll ? (
+          <div className="flex flex-wrap items-center gap-x-sm gap-y-xxs text-caption text-subtle-foreground" data-memory-off-for-all="true">
+            <span className="break-keep">{t("hideAi.memoryOff")}</span>
+            <Button variant="text-link" size="inline" onClick={() => actions.openSettings("hideAi")}>{t("hideAi.memoryOffOpen")}</Button>
+          </div>
+        ) : project.enabled ? null : (
           <div className="flex flex-col items-start gap-sm">
             <p className="break-keep text-caption text-subtle-foreground">{t("memory.disclosure")}</p>
             {project.consent_required ? <p className="break-keep text-caption text-subtle-foreground" data-memory-consent="required">{t("memory.reconsent")}</p> : null}
@@ -277,10 +284,11 @@ function Header({ project, actions, busy }: { project: ProjectMemory; actions: A
 /** Same action and consent as Tools; only the settings owner can claim this read slot. */
 export function MemorySettings({ project, actions, disabled }: { project: ProjectMemory; actions: Actions; disabled: boolean }) {
   const { t } = useInterfaceTranslation();
+  const offForAll = useShellStore((state) => state.rest?.status?.background_ai?.memory === false);
   const failed = project.action_failure === "enable" || project.action_failure === "disable" ? project.action_failure : null;
   if (project.unavailable) return <div className="flex flex-col items-start gap-sm"><p role="alert" className="text-body text-muted-foreground">{t(project.unavailable.reason === "unregistered" ? "memory.unregistered" : "memory.unreadable")}</p><Button size="sm" variant="ghost" disabled={disabled} onClick={() => actions.memoryOpen(project.workspace_id)}>{t("memory.readAgain")}</Button></div>;
   if (project.loading) return <p role="status" className="text-body text-muted-foreground">{t("memory.reading")}</p>;
-  return <div className="flex min-w-0 flex-col gap-sm"><Header project={project} actions={actions} busy={disabled || project.pending_action !== null} />{!project.enabled ? <p className="break-words text-body text-muted-foreground">{t("memory.disclosure")}</p> : null}{project.consent_required ? <p className="text-body text-muted-foreground">{t("memory.reconsent")}</p> : null}{project.pending_action !== null ? <p role="status" className="text-body text-muted-foreground">{t(project.preparing_hooks ? "projectSettings.memoryPreparing" : "projectSettings.pending")}</p> : null}{failed ? <div role="alert" className="flex flex-wrap items-center gap-sm"><p className="text-body text-destructive">{t("projectSettings.memoryFailed")}</p><Button size="sm" variant="ghost" disabled={disabled || project.pending_action !== null} onClick={() => actions.memoryAction(project.workspace_id, failed!)}>{t("projectSettings.retry")}</Button></div> : null}</div>;
+  return <div className="flex min-w-0 flex-col gap-sm"><Header project={project} actions={actions} busy={disabled || offForAll || project.pending_action !== null} />{offForAll ? <p className="break-words text-body text-muted-foreground" data-memory-off-for-all="true">{t("hideAi.memoryOff")}</p> : !project.enabled ? <p className="break-words text-body text-muted-foreground">{t("memory.disclosure")}</p> : null}{project.consent_required ? <p className="text-body text-muted-foreground">{t("memory.reconsent")}</p> : null}{project.pending_action !== null ? <p role="status" className="text-body text-muted-foreground">{t(project.preparing_hooks ? "projectSettings.memoryPreparing" : "projectSettings.pending")}</p> : null}{failed ? <div role="alert" className="flex flex-wrap items-center gap-sm"><p className="text-body text-destructive">{t("projectSettings.memoryFailed")}</p><Button size="sm" variant="ghost" disabled={disabled || project.pending_action !== null} onClick={() => actions.memoryAction(project.workspace_id, failed!)}>{t("projectSettings.retry")}</Button></div> : null}</div>;
 }
 
 /** `확인할 것` (PRD hide-ai-suggestions D-02; hide-ai-branch-first-apply D-12): whether a memory or the document it disagrees with is right, and the confirmed corrections checked for one batch. */

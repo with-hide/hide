@@ -43,8 +43,10 @@ pub struct AiSettings {
     /// background request: Hide features work without a model until an agent
     /// can answer (B47). It is the `provider` key being in the file.
     pub chosen: bool,
-    /// The model each built-in default item is asked for, keyed by the
-    /// provider's id. A provider with no entry is asked for its own default;
+    /// The model the operator picked for each built-in default item, keyed by
+    /// the provider's id. A provider with no entry is `알아서`: Hide picks by
+    /// the work, the provider's own default and, for Memory, its light model
+    /// ([`Self::for_memory`]);
     /// an empty value is the CLI's default (no `--model`). The key is a
     /// string so an entry for an agent a newer Hide knows survives this
     /// build's rewrite.
@@ -79,6 +81,16 @@ pub struct AiSettings {
     /// and then the profile's: `machines` for items of a profile, whose
     /// profile is that device's.
     pub profile_machines: BTreeMap<String, BTreeMap<String, String>>,
+    /// Memory for every project (Settings › Hide AI › Memory), on unless the
+    /// operator turned it off. A project's own switch is the Memory store's.
+    pub memory: bool,
+    /// The version of Memory's disclosure the operator was told and let
+    /// stand, 0 before that: a project's Memory turns on by itself only at
+    /// the version this build's Memory sends under.
+    pub memory_told: u32,
+    /// When Memory was last turned back on for every project, in Unix ms, 0
+    /// while it never was off: what was said while it was off is not read.
+    pub memory_since_unix_ms: u64,
 }
 
 /// One item the operator added under "If <Runs on> can't answer".
@@ -118,7 +130,20 @@ struct RawSettingsOut {
     machines: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     profile_machines: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "is_on")]
+    memory: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    memory_told: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    memory_since_unix_ms: u64,
+    /// `models` holds only what the operator picked, from this version on.
+    models_version: u32,
 }
+
+/// [`RawSettingsOut::models_version`] as this build writes it. A file without
+/// it was written while Hide put each provider's default model in `models`
+/// itself, so an entry that is that default was no pick.
+const PICKED_MODELS_VERSION: u32 = 2;
 
 /// A fallback entry as it is written: `profile` only for a profile item,
 /// beside the agent an older Hide reads it as.
@@ -155,6 +180,10 @@ impl From<AiSettings> for RawSettingsOut {
             usage_limit: settings.usage_limit,
             machines: settings.machines,
             profile_machines: settings.profile_machines,
+            memory: settings.memory,
+            memory_told: settings.memory_told,
+            memory_since_unix_ms: settings.memory_since_unix_ms,
+            models_version: PICKED_MODELS_VERSION,
         }
     }
 }
@@ -182,6 +211,14 @@ struct RawSettings {
     machines: BTreeMap<String, String>,
     #[serde(default)]
     profile_machines: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default = "on")]
+    memory: bool,
+    #[serde(default)]
+    memory_told: u32,
+    #[serde(default)]
+    memory_since_unix_ms: u64,
+    #[serde(default)]
+    models_version: u32,
 }
 
 #[derive(Deserialize)]
@@ -211,13 +248,20 @@ fn placed(machines: BTreeMap<String, String>) -> BTreeMap<String, String> {
 impl From<RawSettings> for AiSettings {
     fn from(raw: RawSettings) -> Self {
         let named = raw.provider.as_deref().and_then(ProviderId::from_id);
+        let mut models = raw.models;
+        if raw.models_version < PICKED_MODELS_VERSION {
+            models.retain(|agent, model| {
+                ProviderId::from_id(agent)
+                    .is_none_or(|provider| provider.default_model() != model.as_str())
+            });
+        }
         let mut settings = Self {
             runs_on: match named {
                 Some(provider) => item_named(provider, raw.profile),
                 None => Item::agent(default_provider()),
             },
             chosen: named.is_some(),
-            models: raw.models,
+            models,
             profile_models: raw.profile_models,
             agent_summary: raw.agent_summary,
             enabled: raw.enabled,
@@ -230,6 +274,9 @@ impl From<RawSettings> for AiSettings {
                 .map(|(agent, profiles)| (agent, placed(profiles)))
                 .filter(|(_, profiles)| !profiles.is_empty())
                 .collect(),
+            memory: raw.memory,
+            memory_told: raw.memory_told,
+            memory_since_unix_ms: raw.memory_since_unix_ms,
         };
         for entry in raw.fallback {
             if let Some(entry_provider) = ProviderId::from_id(&entry.provider) {
@@ -249,16 +296,7 @@ impl Default for AiSettings {
         Self {
             runs_on: Item::agent(default_provider()),
             chosen: false,
-            models: PROVIDERS
-                .iter()
-                .filter(|provider| !provider.default_model().is_empty())
-                .map(|provider| {
-                    (
-                        provider.as_str().to_owned(),
-                        provider.default_model().to_owned(),
-                    )
-                })
-                .collect(),
+            models: BTreeMap::new(),
             profile_models: BTreeMap::new(),
             agent_summary: on(),
             enabled: on(),
@@ -266,12 +304,23 @@ impl Default for AiSettings {
             usage_limit: UsageLimit::default(),
             machines: BTreeMap::new(),
             profile_machines: BTreeMap::new(),
+            memory: on(),
+            memory_told: 0,
+            memory_since_unix_ms: 0,
         }
     }
 }
 
 fn on() -> bool {
     true
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
+}
+
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// The agent a first run starts on when none can answer yet: the first in the
@@ -351,6 +400,34 @@ impl AiSettings {
             item,
             Some(model.into()),
         );
+    }
+
+    /// Whether the operator picked `item`'s model; not picked is `알아서`.
+    pub fn picked_model(&self, item: &Item) -> bool {
+        entry(&self.models, &self.profile_models, item).is_some()
+    }
+
+    /// Gives `item`'s model back to Hide (`알아서`).
+    pub fn clear_model(&mut self, item: &Item) {
+        set_entry(&mut self.models, &mut self.profile_models, item, None);
+    }
+
+    /// This choice as Memory asks it: an item whose model nobody picked is
+    /// asked for its provider's light model, since Memory reads every
+    /// conversation; a picked model is the operator's and stays.
+    pub fn for_memory(&self) -> Self {
+        let mut memory = self.clone();
+        for item in self.order() {
+            let picked = self.picked_model(&item)
+                || self
+                    .fallback
+                    .iter()
+                    .any(|entry| entry.item == item && entry.model.is_some());
+            if !picked {
+                memory.set_model(&item, item.provider.light_model());
+            }
+        }
+        memory
     }
 
     /// The device `item` runs on; `None` is the core's own machine.
@@ -673,6 +750,53 @@ mod tests {
             crate::claude::DEFAULT_MODEL,
             "a provider the file named no model for takes the backend's own default"
         );
+        std::fs::remove_dir_all(home).expect("the temporary home is removable");
+    }
+
+    /// Hide used to write each provider's default model into the file itself,
+    /// so such an entry was nobody's pick; a model picked since is, even when
+    /// it is that same default.
+    #[test]
+    fn a_default_an_earlier_hide_wrote_is_no_pick_and_memory_asks_the_light_model_for_it() {
+        let home = home("picked-models");
+        let claude = Item::agent(ProviderId::CLAUDE);
+        let codex = Item::agent(ProviderId::CODEX);
+        write_settings(
+            &home,
+            r#"{"provider":"claude","models":{"claude":"sonnet","codex":"gpt-6-luna"},"fallback":[{"provider":"codex"}]}"#,
+        );
+        let mut settings = load(&home).unwrap();
+        assert!(!settings.picked_model(&claude));
+        assert_eq!(settings.model(&claude), "sonnet");
+        assert_eq!(settings.for_memory().effective_model(&claude), "haiku");
+        assert_eq!(settings.for_memory().effective_model(&codex), "gpt-6-luna");
+        settings.clear_model(&codex);
+        assert_eq!(
+            settings.for_memory().effective_model(&codex),
+            crate::codex::DEFAULT_MODEL,
+            "a provider with no light model keeps its default"
+        );
+
+        settings.set_model(&claude, "sonnet");
+        save(&home, &settings).unwrap();
+        let picked = load(&home).unwrap();
+        assert!(picked.picked_model(&claude));
+        assert_eq!(picked.for_memory().effective_model(&claude), "sonnet");
+        std::fs::remove_dir_all(home).expect("the temporary home is removable");
+    }
+
+    #[test]
+    fn memory_is_on_and_untold_until_the_operator_answers() {
+        let home = home("memory-switch");
+        write_settings(&home, r#"{"provider":"claude"}"#);
+        let mut settings = load(&home).unwrap();
+        assert!(settings.memory);
+        assert_eq!(settings.memory_told, 0);
+        settings.memory = false;
+        settings.memory_told = 3;
+        settings.memory_since_unix_ms = 1_700_000_000_000;
+        save(&home, &settings).unwrap();
+        assert_eq!(load(&home).unwrap(), settings);
         std::fs::remove_dir_all(home).expect("the temporary home is removable");
     }
 
@@ -1120,8 +1244,8 @@ mod tests {
         let before = r#"{
   "provider": "claude",
   "models": {
-    "claude": "sonnet",
-    "codex": "gpt-5.6-luna"
+    "claude": "opus",
+    "codex": "gpt-6-luna"
   },
   "agent_summary": true,
   "enabled": true,
@@ -1137,7 +1261,8 @@ mod tests {
   "usage_limit": 95,
   "machines": {
     "pi": "wsl-ubuntu"
-  }
+  },
+  "models_version": 2
 }"#;
         let settings: AiSettings = serde_json::from_str(before).unwrap();
         assert_eq!(settings.runs_on, Item::agent(ProviderId::CLAUDE));

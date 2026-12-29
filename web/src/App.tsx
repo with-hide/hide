@@ -1,5 +1,6 @@
 import { InterfaceLanguageBoundary, translate, useInterfaceTranslation } from "./i18n/client";
 import { agentCapacityNotice } from "./agentLayout";
+import { MEMORY_NOTICE_KEY, memoryNotice, memoryNoticeChange } from "./memoryNotice";
 import { storeAskNotice, storeAskNoticeChanges } from "./storeAskNotice";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { createActions, type Actions } from "./actions";
@@ -226,6 +227,10 @@ export function App() {
         for (const ask of raise) useUiStore.getState().showNotice(storeAskNotice(ask, translate));
         if (gone.length > 0) useUiStore.getState().dismissNotices((notice) => notice.storeAsk !== undefined && gone.includes(notice.storeAsk));
       }
+      const ai = state.rest?.status?.background_ai;
+      const memoryMoved = memoryNoticeChange(ai, previous.rest?.status?.background_ai);
+      if (memoryMoved === "raise" && ai) useUiStore.getState().showNotice(memoryNotice(ai, translate));
+      else if (memoryMoved === "gone") useUiStore.getState().dismissNotices((notice) => notice.key === MEMORY_NOTICE_KEY);
       // A refused commit brings nothing forward, so the next surface in use is a visit again.
       if (fresh) {
         expectSurface(null);

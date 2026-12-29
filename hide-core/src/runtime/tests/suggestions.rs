@@ -311,7 +311,7 @@ fn each_suggestion_event_hands_the_worker_one_command() {
     assert!(matches!(
         commands.try_recv(),
         Ok(Command::Settings {
-            change: SettingsChange::HideAiOff { memory_on: false },
+            change: SettingsChange::HideAiOff,
             ..
         })
     ));
@@ -1457,6 +1457,56 @@ impl OfferedCard {
             .any(|(number, promotion)| {
                 *number == 1 && promotion.state == hide_memory::PromotionState::Dismissed
             })
+    }
+}
+
+/// The head switch turns Memory off by what Memory's store says of it, never
+/// by what the screen had read: a Project on comes back with the switch, and
+/// one the operator turned off by hand stays off after it.
+#[test]
+fn hide_ai_off_gives_memory_back_only_where_its_own_switch_was_on() {
+    use crate::suggestions::worker::{Command, SettingsChange, SuggestionClient};
+    for was_on in [true, false] {
+        let offered = offered_card();
+        hide_memory::MemoryStore::open(&offered.database)
+            .unwrap()
+            .set_enabled(&offered.project_id, was_on, was_on)
+            .unwrap();
+        let (client, commands) = SuggestionClient::for_test();
+        {
+            let mut runtime = offered.runtime.lock().unwrap();
+            runtime.suggestions_work.client = Some(client);
+            runtime.project_memory.row_on = !was_on;
+            runtime.dispatch_json(&event(
+                "hide_ai_switch",
+                serde_json::json!({"workspace_id": offered.workspace, "on": false}),
+            ));
+        }
+        wait_for("Memory's switch to be written", || {
+            offered
+                .runtime
+                .lock()
+                .unwrap()
+                .project_memory
+                .action
+                .is_none()
+        });
+        let store = hide_memory::MemoryStore::open_read_only(&offered.database).unwrap();
+        assert!(!store.project_enabled(&offered.project_id).unwrap());
+        let changes: Vec<_> = commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::Settings { change, .. } => Some(change),
+                _ => None,
+            })
+            .collect();
+        let mut expected = vec![SettingsChange::HideAiOff];
+        if was_on {
+            expected.push(SettingsChange::MemoryWasOn {
+                workspace_id: offered.workspace.clone(),
+            });
+        }
+        assert_eq!(changes, expected);
     }
 }
 

@@ -47,6 +47,11 @@ use crate::{
 /// thinking took 56 to 81 s. Measured 2026-10-02 on claude 2.1.287.
 pub const DEFAULT_MODEL: &str = "sonnet";
 
+/// What Memory is asked for while nobody picked a model: it reads every
+/// conversation in the background, where nobody waits for the answer, so the
+/// cheaper token matters more than the seconds its thinking takes.
+pub const LIGHT_MODEL: &str = "haiku";
+
 /// The variable and value that turn thinking off for a model turn.
 ///
 /// Print mode thinks by default, and a background answer is a short JSON

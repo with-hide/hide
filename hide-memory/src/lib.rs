@@ -37,11 +37,12 @@ pub use store::{
     AnalysisBatch, ApplyOptions, ApplySummary, BatchBranch, BatchPurpose, Candidate, CandidateKind,
     CandidateOutcome, CandidateRelation, CardEvidence, ComparisonCard, Conversion, CorrectionCheck,
     CursorReader, DeleteProjectOutcome, InjectedItem, Injection, InjectionKind, InjectionOutcome,
-    InputFailure, MemoryDetail, MemoryError, MemoryItem, MemoryLifecycle, MemorySource,
-    MemoryStore, PendingCard, PreviousRevision, ProjectMemoryState, Promotion, PromotionState,
-    PromotionSuggestion, ReceiptRecord, RetrievalQuery, SessionCursorRecord, SessionSourceRecord,
-    StoreMode, branch_name, card_name, card_owner, escape_markup, owned_card_name, parse_card_name,
-    parse_owned_card_name, repository_path, words_digest,
+    InputFailure, MEMORY_DISCLOSURE_VERSION, MemoryDetail, MemoryError, MemoryItem,
+    MemoryLifecycle, MemorySource, MemoryStore, PendingCard, PreviousRevision, ProjectMemoryState,
+    Promotion, PromotionState, PromotionSuggestion, ReceiptRecord, RetrievalQuery,
+    SessionCursorRecord, SessionSourceRecord, StoreMode, branch_name, card_name, card_owner,
+    escape_markup, owned_card_name, parse_card_name, parse_owned_card_name, repository_path,
+    words_digest,
 };
 /// The bounds an analysis answer's repeats and merges are held to (PRD
 /// memory-self-improve D-44).
