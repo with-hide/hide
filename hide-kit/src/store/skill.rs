@@ -111,7 +111,9 @@ impl Applier for SkillApplier {
                     profiles: account.profiles().to_vec(),
                     blocked,
                     fresh: ctx.fresh,
-                    shares: Some(real_folder(&account.adapter().skill_dir.path(home))),
+                    shares: account
+                        .shares()
+                        .then(|| real_folder(&account.adapter().skill_dir.path(home))),
                 },
             );
         }
@@ -125,11 +127,7 @@ impl Applier for SkillApplier {
     }
 
     fn entry(&self, place: &Place, name: &str) -> Result<Option<Entry>, String> {
-        let at = place.path.join(name);
-        if is_shared(place, &at) {
-            return Ok(None);
-        }
-        entry_at(&at, place.fresh)
+        entry_at(&place.path.join(name), place.fresh)
     }
 
     fn entries(&self, place: &Place) -> Result<Vec<Listed>, String> {
@@ -387,7 +385,7 @@ fn copy_into(from: &Path, folder: &Path, name: &str, replace: bool) -> Result<()
     })
 }
 
-fn key(path: &Path) -> String {
+pub(super) fn key(path: &Path) -> String {
     format!("skill:{}", path.display())
 }
 
@@ -429,9 +427,9 @@ pub(super) fn real_folder(path: &Path) -> PathBuf {
     }
 }
 
-/// Whether `at` is a link to the default account's skill of the same name,
-/// which that account shares: Hide's own copy may take its place.
-fn is_shared(place: &Place, at: &Path) -> bool {
+/// Whether `at` is the node's link to the default account's skill of the same
+/// name (`Place::shares`).
+pub(super) fn is_shared(place: &Place, at: &Path) -> bool {
     let (Some(default), Ok(target)) = (&place.shares, std::fs::read_link(at)) else {
         return false;
     };

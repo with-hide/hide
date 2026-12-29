@@ -1037,9 +1037,9 @@ pub(crate) struct Place {
     /// read at while its stat fingerprint has not moved; a pass that may
     /// change the place reads it.
     pub(crate) fresh: bool,
-    /// For a profile account's skills, the default account's folder: a link
-    /// into it is what the account shares with it (`[account.shared]`), not
-    /// an entry of its own.
+    /// For the skills of a profile account that shares the default one's
+    /// (`[account.shared]`), the default account's folder: a link into it is
+    /// the node's, not an entry of the operator's.
     pub(crate) shares: Option<PathBuf>,
 }
 
@@ -2726,6 +2726,18 @@ fn judge(
         .get(&place.key)
         .and_then(|kept| kept.entries.get(&item.name))
         .filter(|written| written.item == item.id);
+    // The node's link to the default account's copy: once that one is Hide's,
+    // this account gets its own in the link's place.
+    if let Some(default) = &place.shares
+        && skill::is_shared(place, &place.path.join(&item.name))
+        && store
+            .written
+            .get(&skill::key(default))
+            .and_then(|kept| kept.entries.get(&item.name))
+            .is_some_and(|written| written.item == item.id)
+    {
+        return Ok(Held::Missing);
+    }
     Ok(match applier.entry(place, &item.name)? {
         None => Held::Missing,
         Some(entry) if !ours(written, &entry, secret) => Held::Theirs(entry.server),

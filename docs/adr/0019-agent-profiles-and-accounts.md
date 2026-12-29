@@ -139,8 +139,12 @@ Skills and MCP servers kept in Hide reach every account by themselves ([ADR 0057
 
 Sharing is a link, not a copy, so neither side goes stale (`hide-host/src/shared_setup.rs`, protocol 119).
 The profile file keeps `shares` with each profile, off for one that does not say; the node links at the add, at a change of it (`ProfileOp::Share`) and before each start, so what was added to the default account since is there.
+An account shares while one of the profiles that run in it does.
 A link is made only at a name the account has nothing at, and only a link into the default account's folder is taken out: when the original is gone, when the account stops sharing, and when the profile is removed.
-Hide's own skill stubs are never linked, since the kit puts them in every account, and the store reads such a link as nothing of the account's own (`Place::shares`), so its own copy takes the link's place.
+The file marks a profile whose account may hold such links (`linked`) before the first is made and until the last is out, so what a failure or the node's end left is taken out at the next change or start, and a profile being removed is not forgotten before; an account without the mark is never touched, so a link the operator made in it by hand stays.
+Every link is made and taken out while the file is held, and only in an account whose folders pass the kit's judgment of a profile account (`hide_kit::account_writable`).
+The skills the kit writes in every account, or once wrote, are never linked: it judges them as one piece, which a link among them stops.
+In an account so marked the store reads a link into the default account's skills as that account's skill (`Place::shares`): it is listed once, stays while the skill is the operator's, and makes way for Hide's own copy once the store keeps the skill.
 A link that cannot be made, such as one to a file on a Windows account that may not make one, is logged and left out, and the start goes on.
 
 #### The node's profile file

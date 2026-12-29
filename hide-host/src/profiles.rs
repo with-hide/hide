@@ -74,6 +74,17 @@ struct Stored {
     /// (`crate::shared_setup`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     shares: bool,
+    /// Links of that sharing may be in its account: raised before the first is
+    /// made, and lowered once the last is out, so a node that ends or fails
+    /// between takes them out later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    linked: bool,
+}
+
+impl Stored {
+    fn sharing(&self) -> bool {
+        self.shares && !self.removing
+    }
 }
 
 /// Where this node keeps the file, and the home its accounts are under.
@@ -192,26 +203,53 @@ fn name_accounts(home: &Path, file: &File) {
     }
 }
 
-/// The account `profile` runs in while it shares: one of the profiles of
-/// `file` that run in it does.
-fn sharing(
-    home: &Path,
-    file: &File,
-    profile: &Profile,
-) -> Option<crate::shared_setup::AgentAccount> {
-    let adapter = hide_agent_adapter::adapter(&profile.kind)?;
-    let at = |profile: &Profile| {
-        let account = resolved(adapter, home, profile).ok()?;
-        (!account.key.is_default()).then_some(account)
+/// Links what the accounts that share do, or the one of the profile `only`
+/// alone. The file is held meanwhile, so no change of it comes between.
+fn share(place: &Place, only: Option<&ProfileId>) {
+    let _file = lock();
+    let Ok(file) = load(&place.file) else { return };
+    for stored in &file.profiles {
+        if stored.sharing() && only.is_none_or(|id| *id == stored.profile.id) {
+            crate::shared_setup::settle(&place.home, &stored.profile, true);
+        }
+    }
+}
+
+/// Takes the links out of the accounts that share no more. A profile whose
+/// links could not all go stays marked, and the next change or start tries
+/// again.
+fn unshare(place: &Place) {
+    let _file = lock();
+    let Ok(mut file) = load(&place.file) else {
+        return;
     };
-    let account = at(profile)?;
-    let shares = file.profiles.iter().any(|stored| {
-        stored.shares
-            && !stored.removing
-            && stored.profile.kind == profile.kind
-            && at(&stored.profile).is_some_and(|other| other.key == account.key)
-    });
-    shares.then_some((adapter, account))
+    let at = |profile: &Profile| {
+        let adapter = hide_agent_adapter::adapter(&profile.kind)?;
+        let account = resolved(adapter, &place.home, profile).ok()?;
+        Some((profile.kind.clone(), account.key))
+    };
+    // Another profile of the same account may share still.
+    let kept: Vec<_> = file
+        .profiles
+        .iter()
+        .filter(|stored| stored.sharing())
+        .filter_map(|stored| at(&stored.profile))
+        .collect();
+    let mut moved = false;
+    for stored in &mut file.profiles {
+        if stored.linked && !stored.sharing() {
+            let out = at(&stored.profile).is_some_and(|account| kept.contains(&account))
+                || crate::shared_setup::settle(&place.home, &stored.profile, false);
+            stored.linked = !out;
+            moved |= out;
+        }
+    }
+    // Nothing a list says moved, so its version stands.
+    if moved && let Err(error) = save(&place.file, &file) {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "profiles", "kind": "account_share.unsaved", "reason": format!("{:?}", error.code),
+        }));
+    }
 }
 
 /// The accounts of `adapter`'s agent on this machine: its default one, then
@@ -254,12 +292,12 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
                 // removes keeps its folder.
                 name_accounts(&place.home, &file);
                 name_accounts(&place.home, &changed.file);
-                Ok((changed, file))
+                Ok(changed)
             }
             Err(refused) => Err((refused, file)),
         }
     };
-    let (changed, before) = match changed {
+    let changed = match changed {
         Ok(changed) => changed,
         Err((refused, file)) => {
             return Ok(ProfileApplied {
@@ -269,17 +307,13 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
             });
         }
     };
+    // Before the kit's pass, after which a removed profile is forgotten.
+    unshare(&place);
     let judged = judge(env, changed.install.then(BTreeSet::new));
     let file = settle(&place.file, &judged)?;
     // After the kit's pass, so that what Hide keeps in every account is there
-    // first; the changed file still holds a profile being removed.
-    for Stored { profile, .. } in &changed.file.profiles {
-        if let Some(account) = sharing(&place.home, &changed.file, profile) {
-            crate::shared_setup::settle(&place.home, &account, true);
-        } else if let Some(account) = sharing(&place.home, &before, profile) {
-            crate::shared_setup::settle(&place.home, &account, false);
-        }
-    }
+    // first.
+    share(&place, None);
     Ok(ProfileApplied {
         refused: None,
         added: changed.added,
@@ -364,9 +398,10 @@ fn runnable(env: &Env, kind: &str, id: &ProfileId) -> HostResult<Result<Runnable
             ));
         }
     };
-    if let Some(account) = sharing(&place.home, &file, profile) {
+    if file.profiles.iter().any(|stored| stored.linked) {
+        unshare(&place);
         // What the operator added to the default account since the last start.
-        crate::shared_setup::settle(&place.home, &account, true);
+        share(&place, Some(id));
     }
     Ok(Ok(Runnable {
         profile: profile.clone(),
@@ -749,6 +784,7 @@ fn read_for(place: &Place, id: &ProfileId) -> HostResult<File> {
                 profile,
                 removing: false,
                 shares: false,
+                linked: false,
             }));
     }
     Ok(file)
@@ -865,7 +901,9 @@ fn settle(path: &Path, judged: &Judged) -> HostResult<File> {
         .collect();
     let before = file.profiles.len();
     file.profiles.retain(|stored| {
-        !(stored.removing && free.contains(&(&stored.profile.id, stored.profile.version)))
+        !(stored.removing
+            && !stored.linked
+            && free.contains(&(&stored.profile.id, stored.profile.version)))
     });
     if file.profiles.len() != before {
         file.version += 1;
@@ -887,6 +925,12 @@ fn kit_profiles(file: &File) -> KitProfiles {
             .map(|stored| stored.profile.clone())
             .collect(),
         copies_unread: false,
+        sharing: file
+            .profiles
+            .iter()
+            .filter(|stored| stored.linked)
+            .map(|stored| stored.profile.id.clone())
+            .collect(),
     }
 }
 
@@ -997,6 +1041,7 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
             profile,
             removing: false,
             shares: false,
+            linked: false,
         })
         .collect();
     let places: BTreeMap<(&ProfileId, u64), &ProfilePlace> = judged
@@ -1133,6 +1178,7 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
                 profile,
                 removing: false,
                 shares,
+                linked: shares,
             });
         }
         ProfileOp::Edit {
@@ -1157,6 +1203,7 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
         ProfileOp::Share { id, on } => {
             let at = live(&file, &id)?;
             file.profiles[at].shares = on;
+            file.profiles[at].linked |= on;
             file.profiles[at].profile.version = version;
         }
         ProfileOp::Default { kind, id } => {
@@ -1497,62 +1544,107 @@ mod tests {
         }
     }
 
+    /// The links in the account `theirs` into the default one, `ours`, by the
+    /// path each leads to.
+    fn links(ours: &Path, theirs: &Path) -> Vec<String> {
+        let mut links = Vec::new();
+        for under in ["", "skills/"] {
+            for entry in std::fs::read_dir(theirs.join(under)).into_iter().flatten() {
+                let name = format!("{under}{}", entry.unwrap().file_name().to_string_lossy());
+                if hide_platform::fs::link::is_link_to(&theirs.join(&name), &ours.join(&name)) {
+                    links.push(name);
+                }
+            }
+        }
+        links.sort();
+        links
+    }
+
+    fn write_all(folder: &Path, paths: &[&str]) {
+        for path in paths {
+            let at = folder.join(path);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, path).unwrap();
+        }
+    }
+
     /// A sharing account has the default one's rules, skills and commands by
     /// link, those made since its last start too, and goes on without the ones
-    /// that are gone. What the operator put there, Hide's own skills and the
-    /// settings are never links, and one that stops sharing loses the links
-    /// alone.
-    #[cfg(unix)]
+    /// that are gone. What the operator put there, the skills the kit writes
+    /// or once wrote and the settings are never links, and one that stops
+    /// sharing loses the links alone.
     #[test]
     fn a_sharing_account_has_what_the_operator_put_in_the_default_one() {
         let node = Node::new();
         let (ours, theirs) = (node.home().join(".claude"), node.home().join("two"));
-        let write = |path: &str| {
-            let at = ours.join(path);
-            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::write(at, path).unwrap();
-        };
-        for path in [
+        let made = [
             "CLAUDE.md",
             "settings.json",
             "commands/ship.md",
             "skills/mine/SKILL.md",
             "skills/both/SKILL.md",
             "skills/hide/SKILL.md",
-        ] {
-            write(path);
-        }
-        std::fs::create_dir_all(theirs.join("skills/both")).unwrap();
-        let links = || {
-            let mut links = Vec::new();
-            for folder in [theirs.clone(), theirs.join("skills")] {
-                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-                    if let Ok(target) = std::fs::read_link(entry.path()) {
-                        let name = target.strip_prefix(&ours).unwrap().to_path_buf();
-                        links.push(name.display().to_string());
-                    }
-                }
-            }
-            links.sort();
-            links
-        };
+            "skills/hide-plan/SKILL.md",
+        ];
+        write_all(&ours, &made);
+        write_all(&theirs, &["skills/both/SKILL.md"]);
         let two = node.apply(add("claude-code", "two", folder("~/two")));
-        assert!(links().is_empty(), "one that does not share is left alone");
+        assert!(links(&ours, &theirs).is_empty(), "nobody said to share");
         let id = two.added.expect("it is added");
         let share = |on: bool| node.apply(ProfileOp::Share { id: id.clone(), on });
         assert!(share(true).list.profiles[0].shares);
-        assert_eq!(links(), ["CLAUDE.md", "commands", "skills/mine"]);
+        let shared = ["CLAUDE.md", "commands", "skills/mine"];
+        assert_eq!(links(&ours, &theirs), shared);
 
-        write("agents/reviewer.md");
-        write("skills/new/SKILL.md");
+        write_all(&ours, &["agents/reviewer.md", "skills/new/SKILL.md"]);
         std::fs::remove_file(ours.join("CLAUDE.md")).unwrap();
+        std::fs::remove_dir_all(ours.join("skills/mine")).unwrap();
         launch(&node.env, "claude-code", &id).unwrap();
-        assert_eq!(links(), ["agents", "commands", "skills/mine", "skills/new"]);
+        assert_eq!(links(&ours, &theirs), ["agents", "commands", "skills/new"]);
+        assert!(std::fs::symlink_metadata(theirs.join("skills/mine")).is_err());
 
         assert!(!share(false).list.profiles[0].shares);
-        assert!(links().is_empty());
-        assert!(theirs.join("skills/both").is_dir());
-        assert!(ours.join("skills/mine/SKILL.md").is_file());
+        assert!(links(&ours, &theirs).is_empty());
+        assert!(theirs.join("skills/both/SKILL.md").is_file());
+        assert!(ours.join("skills/new/SKILL.md").is_file());
+    }
+
+    /// The links go with the last profile that shares the account, and what a
+    /// node left of them before it ended goes at the next change.
+    #[test]
+    fn an_account_shares_until_the_last_profile_that_does_is_gone() {
+        let node = Node::new();
+        let (ours, theirs) = (node.home().join(".claude"), node.home().join("two"));
+        write_all(&ours, &["commands/ship.md"]);
+        let mut ids = Vec::new();
+        for name in ["one", "other"] {
+            let mut op = add("claude-code", name, folder("~/two"));
+            if let ProfileOp::Add { shares, .. } = &mut op {
+                *shares = true;
+            }
+            ids.push(node.apply(op).added.expect("it is added"));
+        }
+        assert_eq!(links(&ours, &theirs), ["commands"]);
+        node.apply(ProfileOp::Remove { id: ids[0].clone() });
+        assert_eq!(links(&ours, &theirs), ["commands"]);
+        node.apply(ProfileOp::Remove { id: ids[1].clone() });
+        assert!(links(&ours, &theirs).is_empty());
+        assert!(node.list(false).profiles.is_empty());
+
+        let place = place(&node.env).unwrap();
+        let left = node.apply(add("claude-code", "left", folder("~/two")));
+        hide_platform::fs::link::create_link(&ours.join("commands"), &theirs.join("commands"))
+            .unwrap();
+        node.apply(ProfileOp::Share {
+            id: left.added.clone().unwrap(),
+            on: false,
+        });
+        assert_eq!(links(&ours, &theirs), ["commands"], "it is the operator's");
+        let mut file = load(&place.file).unwrap();
+        file.profiles[0].linked = true;
+        save(&place.file, &file).unwrap();
+        launch(&node.env, "claude-code", &left.added.unwrap()).unwrap();
+        assert!(links(&ours, &theirs).is_empty());
     }
 
     /// An account a sign-in made is the operator's once a profile names it, by
@@ -1781,6 +1873,7 @@ mod tests {
                     },
                     removing: false,
                     shares: false,
+                    linked: false,
                 })
                 .collect(),
             defaults: BTreeMap::new(),

@@ -5,7 +5,7 @@
 //!
 //! A link is made only at a name the account has nothing at, and only a link
 //! into the default account's own folder is ever taken out: when the profile
-//! no longer shares, and when what it led to is gone. Settings files are never
+//! no longer shares or goes, and when what it led to is gone. Settings files are never
 //! shared, since they hold Hide's hooks and each account's own choices, and
 //! what Hide keeps in every account itself (its own skills, and the store's,
 //! which takes such a link's place) is no link's.
@@ -14,66 +14,74 @@ use std::collections::BTreeSet;
 use std::io::{Error, ErrorKind};
 use std::path::Path;
 
-use hide_agent_adapter::{Account, AccountPath, AgentAdapter, NodeEnv, Profile};
+use hide_agent_adapter::{AccountPath, NodeEnv, Profile};
 use hide_platform::fs::identity::canonical;
 use hide_platform::fs::link;
 
-/// An account of its own, with the agent it is one of.
-pub(crate) type AgentAccount = (&'static AgentAdapter, Account);
-
-/// Makes `account` share with the default one of its agent under `home`, or,
-/// for one that did, no more. What cannot be linked is logged and left out: a
-/// start never waits for it or fails with it.
-pub(crate) fn settle(home: &Path, (adapter, account): &AgentAccount, shares: bool) {
-    let Some(rule) = adapter.account_rule().and_then(|rule| rule.shared.as_ref()) else {
-        return;
+/// Makes the account `profile` runs in share with the default one of its
+/// agent under `home`, or no more. Answers whether all of it was done: what
+/// cannot be is logged, and a start goes on without it.
+pub(crate) fn settle(home: &Path, profile: &Profile, shares: bool) -> bool {
+    let resolve = |profile: &Profile| {
+        let adapter = hide_agent_adapter::adapter(&profile.kind)?;
+        let env = NodeEnv::new(Some(home.to_path_buf()));
+        let account = adapter.resolve(profile, &env).ok()?;
+        let state = account.path(AccountPath::State)?.to_path_buf();
+        Some((adapter.account_rule()?.shared.as_ref()?, state))
     };
-    let builtin = Profile::builtin_default(adapter.id);
-    let default = adapter.resolve(&builtin, &NodeEnv::new(Some(home.to_path_buf())));
-    let Ok(default) = default else { return };
-    let (Some(ours), Some(theirs)) = (
-        default.path(AccountPath::State),
-        account.path(AccountPath::State),
+    let (Some((rule, ours)), Some((_, theirs))) = (
+        resolve(&Profile::builtin_default(&profile.kind)),
+        resolve(profile),
     ) else {
-        return;
+        return true;
     };
-    // The default account's folder by another name, or one inside the other,
-    // would be linked to itself.
+    // No folder on one side, or the default account's by another name, or one
+    // inside the other: nothing to link.
     let (Ok(real), Ok(own)) = (canonical(&ours), canonical(&theirs)) else {
-        return;
+        return true;
     };
     if own.starts_with(&real) || real.starts_with(&own) {
-        return;
+        return true;
     }
-    let one = |of: &Path, at: &Path| {
-        if let Err(error) = share(of, at, shares) {
-            log(adapter.id, &error);
+    // Its reason names the folder, which is the operator's.
+    if hide_kit::account_writable(home, profile).is_err() {
+        log(&profile.kind, "account_not_writable");
+        return false;
+    }
+    let one = |of: &Path, at: &Path| match share(of, at, shares) {
+        Ok(()) => true,
+        Err(error) => {
+            log(&profile.kind, &reason_of(&error));
+            false
         }
     };
+    let mut whole = true;
     for name in &rule.whole {
-        one(&ours.join(name), &theirs.join(name));
+        whole &= one(&ours.join(name), &theirs.join(name));
     }
     for folder in &rule.each {
         let (from, into) = (ours.join(folder), theirs.join(folder));
-        // A folder the operator linked is theirs to fill.
-        if std::fs::symlink_metadata(&into).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        // A folder the operator linked is theirs to fill, on either side.
+        let linked = std::fs::symlink_metadata(&into).is_ok_and(|m| m.file_type().is_symlink());
+        if linked || matches!((canonical(&from), canonical(&into)), (Ok(a), Ok(b)) if a == b) {
             continue;
         }
         let mut names = entries(&into);
         if shares {
-            let more = entries(&from);
-            if !more.is_empty()
-                && let Err(error) = hide_platform::fs::private::create_dir_all(&into)
-            {
-                log(adapter.id, &error);
-                continue;
-            }
-            names.extend(more);
+            names.extend(entries(&from));
         }
-        for name in names.iter().filter(|name| !is_hides(name)) {
-            one(&from.join(name), &into.join(name));
+        names.retain(|name| !is_hides(name));
+        if shares && !names.is_empty() && hide_platform::fs::private::create_dir_all(&into).is_err()
+        {
+            log(&profile.kind, "folder_not_made");
+            whole = false;
+            continue;
+        }
+        for name in &names {
+            whole &= one(&from.join(name), &into.join(name));
         }
     }
+    whole
 }
 
 /// The names in `folder` but for hidden ones, which are the agent's.
@@ -88,11 +96,12 @@ fn entries(folder: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether the kit puts `name` in every account's skills itself.
+/// Whether `name` is a skill the kit writes in every account itself, or once
+/// did: it judges all of them as one piece, which a link among them stops.
 fn is_hides(name: &str) -> bool {
-    hide_kit::agents::SKILLS
-        .iter()
-        .any(|skill| skill.name == name)
+    use hide_kit::agents::{RETIRED_SKILLS, SKILLS};
+    SKILLS.iter().any(|skill| skill.name == name)
+        || RETIRED_SKILLS.iter().any(|skill| skill.name == name)
 }
 
 /// Makes `at` a link to `of` while the account `shares`, or takes the one
@@ -113,18 +122,26 @@ fn share(of: &Path, at: &Path, shares: bool) -> std::io::Result<()> {
     }
 }
 
-/// Whether the link `at` leads to `of`, which may be gone.
+/// Whether the link `at` leads to `of`, which may be gone: its folder is not.
 fn leads_to(at: &Path, of: &Path) -> bool {
-    std::fs::read_link(at).is_ok_and(|target| target == of) || link::is_link_to(at, of)
+    let Ok(target) = std::fs::read_link(at) else {
+        return false;
+    };
+    let folder = |path: &Path| canonical(path.parent()?).ok();
+    target.file_name() == of.file_name() && folder(&target).is_some_and(|at| folder(of) == Some(at))
 }
 
-fn log(agent: &str, error: &Error) {
+fn reason_of(error: &Error) -> String {
+    if link::needs_privilege(error) {
+        "needs_privilege".to_owned()
+    } else {
+        format!("{:?}", error.kind())
+    }
+}
+
+fn log(agent: &str, reason: &str) {
     hide_platform::diagnostic!(serde_json::json!({
         "component": "profiles", "kind": "account_share.failed", "agent": agent,
-        "reason": if link::needs_privilege(error) {
-            "needs_privilege".to_owned()
-        } else {
-            format!("{:?}", error.kind())
-        },
+        "reason": reason,
     }));
 }
