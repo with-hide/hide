@@ -5,8 +5,11 @@
 // and are tested in hide-core.
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
-import { InterfaceLanguageBoundary } from "../i18n/client";
+import { InterfaceLanguageBoundary, useInterfaceTranslation } from "../i18n/client";
+import { ToastStack } from "../components/ui/toast";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { memoryNotice } from "../memoryNotice";
+import { NoticeToasts } from "../Overlays";
 import type { Checkout, ProjectSuggestions, SnapshotRest, SuggestionRow, SuggestionSignal } from "../snapshot";
 import { useShellStore } from "../store";
 import { Lane } from "../Tools";
@@ -301,11 +304,17 @@ export function HideAiScene({ theme, state, width, language }: HideAiSceneParams
     const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-hide-ai-dismissed] > button")?.click());
     return () => cancelAnimationFrame(frame);
   }, [drawn, state]);
+  const { t } = useInterfaceTranslation();
+  // The app raises the corner notice when the core starts waiting for the answer.
+  useEffect(() => {
+    if (state === "memory_intro") useUiStore.getState().showNotice(memoryNotice(rest.status!.background_ai!, t));
+  }, [rest, state, t]);
   return (
     <TooltipProvider>
       <InterfaceLanguageBoundary />
       <div className="flex h-screen bg-background text-foreground" style={{ width }} data-gallery-scene="hide-ai" data-hide-ai-scene={state}>
         <Lane view={{ ...VIEW, panel_width: width }} frame={{ ...FRAME, width, tool: { field: "panel_width", width, min: 360 } }} documents={{ ...FRAME, width, tool: null, view: { field: "document_width", width, min: 360 } }} sizes={SIZES} checkout={rest.navigator!.workspaces![0]!.checkouts[0] as Checkout} actions={actions} />
+        {state === "memory_intro" ? <ToastStack><NoticeToasts actions={actions} /></ToastStack> : null}
       </div>
     </TooltipProvider>
   );
