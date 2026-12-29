@@ -16,7 +16,13 @@ export default defineConfig({
       favicon: "/assets/hide-icon.svg",
       customCss: ["./src/styles/owl-field.css"],
       components: { SiteTitle: "./src/components/SiteTitle.astro", SocialIcons: "./src/components/SiteLinks.astro" },
-      head: [{ tag: "script", content: EMBED_SCRIPT }],
+      head: [
+        { tag: "script", content: EMBED_SCRIPT },
+        // Starlight already asks for the large card; the picture is the landing's own.
+        { tag: "meta", attrs: { property: "og:image", content: "https://withhide.dev/assets/og-tree.jpg" } },
+        { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
+        { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
+      ],
       sidebar: [
         { label: "Start", autogenerate: { directory: "docs/start" } },
         { label: "Guides", autogenerate: { directory: "docs/guides" } },
