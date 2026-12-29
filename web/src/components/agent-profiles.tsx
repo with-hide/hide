@@ -408,8 +408,8 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
   const agent = view.label;
   const address = step.step === "waiting" ? step.address : null;
   const elsewhere = step.step === "waiting" ? step.elsewhere : undefined;
-  const copy = (text: string, words: "agentProfiles.signIn.copy" | "common.copy") => (
-    <Button variant="secondary" onClick={() => { void onCopy?.(text).then((went) => { if (went) setCopied(true); }); }} data-account-sign-in-copy="true">{t(copied ? "agentProfiles.signIn.copied" : words)}</Button>
+  const copy = (text: string, words: string) => (
+    <Button variant="secondary" onClick={() => { void onCopy?.(text).then((went) => { if (went) setCopied(true); }); }} data-account-sign-in-copy="true">{copied ? t("agentProfiles.signIn.copied") : words}</Button>
   );
   const open = address ? <Button onClick={() => onOpen?.(address)} data-account-sign-in-open="true">{t("agentProfiles.signIn.open")}</Button> : null;
   const cancel = <Button variant="secondary" disabled={busy} onClick={onClose} data-account-sign-in-cancel="true">{t("common.cancel")}</Button>;
@@ -426,7 +426,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
           ) : elsewhere?.way === "paste_code" ? (
             <form className="flex flex-col gap-lg" id="account-sign-in-code" onSubmit={(event) => { event.preventDefault(); if (code.trim()) onCode?.(code); }}>
               <p className="break-keep text-subhead text-foreground">{t("agentProfiles.signIn.paste")}</p>
-              <span className="flex flex-wrap items-center gap-sm">{open}{address ? copy(address, "agentProfiles.signIn.copy") : null}</span>
+              <span className="flex flex-wrap items-center gap-sm">{open}{address ? copy(address, t("agentProfiles.signIn.copy")) : null}</span>
               <Field label={t("agentProfiles.signIn.code")} htmlFor="account-sign-in-code-field" refusal={elsewhere.refused ? t(elsewhere.refused === "code_not_whole" ? "agentProfiles.signIn.codeNotWhole" : "agentProfiles.signIn.codeUnsent") : null}>
                 <Input id="account-sign-in-code-field" autoFocus autoComplete="off" spellCheck={false} value={code} onChange={(event) => setCode(event.target.value)} aria-invalid={elsewhere.refused ? true : undefined} data-account-sign-in-code="true" />
               </Field>
@@ -437,7 +437,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
               {elsewhere.code ? (
                 <span className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
                   <code className="min-w-0 break-all font-mono text-title text-foreground" data-account-sign-in-page-code="true">{elsewhere.code}</code>
-                  {copy(elsewhere.code, "common.copy")}
+                  {copy(elsewhere.code, t("common.copy"))}
                 </span>
               ) : null}
               <Pending>{t("agentProfiles.signIn.waiting")}</Pending>
@@ -468,7 +468,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
         <DialogFooter className={step.step === "waiting" || step.step === "failed" ? "justify-between" : undefined}>
           {step.step === "waiting" || step.step === "failed" ? <Button variant="text" onClick={onManual} data-account-sign-in-manual="true">{t("agentProfiles.signIn.manual")}</Button> : null}
           <span className="flex items-center gap-sm">
-            {address && !elsewhere ? copy(address, "agentProfiles.signIn.copy") : null}
+            {address && !elsewhere ? copy(address, t("agentProfiles.signIn.copy")) : null}
             {cancel}
             {elsewhere?.way === "type_code" ? open : null}
             {elsewhere?.way === "paste_code" && address && !elsewhere.checking ? <Button type="submit" form="account-sign-in-code" variant="secondary" disabled={!code.trim()} data-account-sign-in-check="true">{t("agentProfiles.signIn.check")}</Button> : null}

@@ -355,15 +355,15 @@ it("signs a device's account in with the page opened here, and a code to paste o
   await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code" });
   await tab.click(tab.q("[data-account-sign-in-open]"));
   expect(opened).toHaveBeenCalledWith("https://sign.in/other", "_blank", "noopener,noreferrer");
-  await tab.type(tab.q("[data-account-sign-in-code]"), "abc#def");
+  await tab.type(tab.q("[data-account-sign-in-code]"), "code#state");
   await tab.click(tab.q("[data-account-sign-in-check]"));
-  expect(tab.signIns().at(-1)).toMatchObject({ op: "code", code: "abc#def" });
+  expect(tab.signIns().at(-1)).toMatchObject({ op: "code", code: "code#state" });
   await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code", state: "checking" });
   expect(tab.q("[data-account-sign-in-code]")).toBeNull();
   // One that did not arrive is still there to send again.
   await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code", code: "code_unsent" });
   expect(tab.q("[data-account-sign-in='waiting']")?.textContent).toContain("The code did not arrive. Paste it again.");
-  expect((tab.q("[data-account-sign-in-code]") as HTMLInputElement).value).toBe("abc#def");
+  expect((tab.q("[data-account-sign-in-code]") as HTMLInputElement).value).toBe("code#state");
   await tab.signedIn({ state: "failed", code: "code_refused" });
   expect(tab.q("[data-account-sign-in-failed='code_refused']")).not.toBeNull();
   await tab.click(tab.q("[data-account-sign-in-cancel]"));
