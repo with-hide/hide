@@ -1,6 +1,6 @@
 // One background candidate, with production record workers and private native
 // conversations. GitHub and drafting stay controlled in this visual fixture.
-import { expect, type ElectronApplication, type Locator } from "@playwright/test";
+import { expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { setAgentState } from "../../web/e2e/fixture-agents";
 import { continueFixtureTranscript } from "../../web/e2e/pane-fixture";
@@ -17,6 +17,15 @@ async function expectRecordPrs(record: Locator, child: string, total: number) {
   const fold = record.locator("[data-record-settled]");
   if (await fold.count()) await fold.click();
   await expect(record.locator(`[data-record-pr-group="${child}"] [data-record-pr-row="34"]`)).toBeVisible();
+}
+
+/** Presses the agent summaries choice in Settings while it reads `on`, and leaves Settings. */
+async function pressSummaries(page: Page, on: boolean) {
+  await page.locator('[data-open-settings]').click();
+  await page.locator('[data-settings-tab="hideAi"]').click();
+  await openHideAiDetails(page);
+  await page.locator(`[data-ai-agent-summary="${on}"]`).click();
+  await page.keyboard.press("Escape");
 }
 
 // The repository and the fake gh exist before the daemon registers the checkout and starts with its PATH.
@@ -101,11 +110,7 @@ test("session records by goal flow, ended work and search render in both themes 
       const divider = page.locator('[data-lane-divider="lane"]');
       for (let step = 0; step < 6; step += 1) await divider.press("ArrowRight");
       await captureElectronWindow(app, `record-narrow-${theme}`, { ...facts, tools: await page.locator("[data-lane-frame]").boundingBox() });
-      await page.locator('[data-open-settings]').click();
-      await page.locator('[data-settings-tab="hideAi"]').click();
-      await openHideAiDetails(page);
-      await page.locator('[data-ai-agent-summary="true"]').click();
-      await page.keyboard.press("Escape");
+      await pressSummaries(page, true);
       // Summaries off: the parent's two requests as sent, no flow (B28); the child's are in its own record, behind its row.
       await expect(record.locator("[data-record-flow]")).toHaveCount(0);
       await expect(record.locator("[data-record-raw-requests] [data-record-request]")).toHaveCount(2);
@@ -113,11 +118,7 @@ test("session records by goal flow, ended work and search render in both themes 
       await expect(record.locator('[data-record-child]')).toContainText('Claude');
       await expectRecordPrs(record, child, 3);
       await captureElectronWindow(app, `record-summaries-off-${theme}`, facts);
-      await page.locator('[data-open-settings]').click();
-      await page.locator('[data-settings-tab="hideAi"]').click();
-      await openHideAiDetails(page);
-      await page.locator('[data-ai-agent-summary="false"]').click();
-      await page.keyboard.press("Escape");
+      await pressSummaries(page, false);
     }
     // The summaries back on, the record's ask returns. Read in the pane the operator typed in, it keeps the row out of 내 차례:
     // the row rests at the top of 쉬는 중 with the hollow `!` until it is answered (status-model, A question still waiting).
