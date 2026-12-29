@@ -66,6 +66,8 @@ pub(super) struct HandOver {
     /// conversation is what the other one reads, and it wakes again should
     /// that one end before it took a word.
     pub former: Option<Box<SleepRecord>>,
+    /// The other one stands in the pane, its first line waiting there.
+    told: bool,
 }
 
 /// When a move nobody asks about began, and whether the operator pressed
@@ -222,7 +224,7 @@ impl Runtime {
             .agent_switches
             .get(&agent.pane_id)
             .and_then(|switch| Some((switch, switch.began?)));
-        if let Some((switch, _)) = own.filter(|(switch, _)| switch.ended.is_none()) {
+        if let Some((switch, _)) = own.filter(|(switch, _)| switch.moves()) {
             return Some(crate::model::LimitStopSnapshot {
                 moving: Some(crate::model::AccountMoveSnapshot {
                     agent: switch.other_agent(),
@@ -663,10 +665,8 @@ impl Runtime {
             }
             let language = self.interface_language();
             let told = match hand_over {
-                Some(HandOver { kind, former }) => former
-                    .and_then(|former| hand_over_line(language, &former))
-                    .ok_or("no_conversation")
-                    .and_then(|line| self.queue_first_go_on(pane, &kind, line)),
+                Some(hand_over) if hand_over.told => return self.refresh_sleep_rows_of(pane),
+                Some(hand_over) => self.tell_taker(pane, &hand_over),
                 None => {
                     let line = crate::runtime::heal_letters::go_on_line(language);
                     self.queue_go_on(pane, line.to_owned())
@@ -684,11 +684,45 @@ impl Runtime {
         told_on_row && self.refresh_sleep_rows_of(pane)
     }
 
+    /// Queues the first line of the agent that takes the work in `pane` over.
+    fn tell_taker(&mut self, pane: &str, hand_over: &HandOver) -> Result<u64, &'static str> {
+        let language = self.interface_language();
+        let former = hand_over.former.as_deref();
+        let line = former
+            .and_then(|former| hand_over_line(language, former))
+            .ok_or("no_conversation")?;
+        self.queue_first_go_on(pane, &hand_over.kind, line)
+    }
+
+    /// The agent a switch started in `pane` stands at a question of its start.
+    /// One that takes another's work over is in its pane all the same: its row
+    /// asks as any agent's does, and its first line waits behind the question.
+    /// Whether it is one, whose end is still to be waited for.
+    pub(crate) fn taker_asks(&mut self, pane: &str) -> bool {
+        let running = self
+            .agent_switches
+            .get(pane)
+            .filter(|switch| switch.ended.is_none());
+        let Some(hand_over) = running.and_then(|switch| switch.hand_over.clone()) else {
+            return false;
+        };
+        if self.tell_taker(pane, &hand_over).is_err() {
+            return false;
+        }
+        if let Some(switch) = self.agent_switches.get_mut(pane) {
+            switch.hand_over = Some(HandOver {
+                told: true,
+                ..hand_over
+            });
+        }
+        self.refresh_sleep_rows_of(pane);
+        true
+    }
+
     /// What the wait on the agent a switch started in `pane` found, and
-    /// whether that moved the row. Another agent that took the work over is in
-    /// its pane whatever its start still asks there, which its row says as for
-    /// any agent, and its line waits behind that; one whose program ended
-    /// before it took a word leaves the pane to the agent it was to follow.
+    /// whether that moved the row. One that was to take another's work over
+    /// and whose program ended before it took a word leaves the pane to the
+    /// agent it was to follow; anything else leaves it there.
     pub(crate) fn agent_switch_opened(&mut self, pane: &str, opened: Opened) -> bool {
         let running = self
             .agent_switches
@@ -697,9 +731,17 @@ impl Runtime {
         let Some(hand_over) = running.and_then(|switch| switch.hand_over.as_ref()) else {
             return self.end_agent_switch(pane, opened.result());
         };
-        let Some(former) = hand_over.former.clone().filter(|_| opened == Opened::Ended) else {
+        let took = hand_over.told && !self.takes_over_unsaid(pane);
+        let Some(former) = hand_over
+            .former
+            .clone()
+            .filter(|_| opened == Opened::Ended && !took)
+            // A pane that closed meanwhile has nobody to bring back.
+            .filter(|_| self.agent_sleep_pane_cwd(pane).is_some())
+        else {
             return self.end_agent_switch(pane, Ok(()));
         };
+        self.drop_first_go_on(pane);
         let sleeps = &mut self.snapshot.ui_state.agent_sleep;
         sleeps.records.insert(pane.to_owned(), *former);
         self.end_agent_switch(pane, opened.result());
@@ -724,11 +766,21 @@ impl Runtime {
 
 impl HandOver {
     fn to(kind: String) -> Self {
-        Self { kind, former: None }
+        Self {
+            kind,
+            former: None,
+            told: false,
+        }
     }
 }
 
 impl AgentSwitch {
+    /// Whether it is on its way still, with nothing in the pane to look at.
+    fn moves(&self) -> bool {
+        let told = self.hand_over.as_ref().is_some_and(|other| other.told);
+        self.ended.is_none() && !told
+    }
+
     /// The other agent its work goes to.
     fn other_agent(&self) -> Option<String> {
         self.hand_over.as_ref().map(|other| other.kind.clone())

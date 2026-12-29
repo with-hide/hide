@@ -114,7 +114,9 @@ The line names the agent and the title of the work, says to read the conversatio
 - The row says `Codex에 넘기는 중` meanwhile and reads as at work, as for a move.
 - The first time work goes to an agent's profile Hide asks, since what the stopped agent read goes there; the core keeps it with the accounts (`limit_stop.known_agents`).
 - A question of the other agent's start, such as its folder's trust or a sign-in, stands in the pane as for any start, and the first line waits behind it.
-- When the other agent does not start, or ends before it took the line, the stopped one opens its conversation again in the pane and the row says why; a start whose answer was lost is not followed by another, and the pane offers Retry.
+- Words the operator left waiting in the pane were written to the stopped agent, so they pause and stay theirs to send (`▶`).
+- When the other agent does not start, or ends before it took the line, the stopped one opens its conversation again in the pane and the row says why; one that is ended at a question of its start later than ten minutes after it asked leaves the pane to its shell, as any agent does.
+  A start whose answer was lost is not followed by another, and the pane offers Retry.
 - `자동 계정 전환` never picks another agent.
 
 Regression owners: `web/src/PaneContinue.test.tsx`, `an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane`, `an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again`, `an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each` and `continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not` in `hide-core/src/runtime/tests/mission_worker_sleep.rs`.

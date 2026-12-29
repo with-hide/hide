@@ -1690,7 +1690,7 @@ impl Runtime {
             .collect()
     }
 
-    fn agent_sleep_pane_cwd(&self, pane_id: &str) -> Option<String> {
+    pub(super) fn agent_sleep_pane_cwd(&self, pane_id: &str) -> Option<String> {
         self.sleep_workspaces(crate::address::pane_device(pane_id))
             .iter()
             .flat_map(|workspace| workspace.checkouts.iter())

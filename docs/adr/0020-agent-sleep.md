@@ -161,6 +161,8 @@ The command answers `switching` at once and asks again until the switch ended (`
 `이어하기` can hand the work of an agent at its limit to another agent, whose program cannot open the conversation (`HandOver`).
 It is the same end, then a fresh start of the other agent in the pane rather than a wake of the one that slept; the sleep record stays the stopped agent's, untouched, until the pane shows the other, so whatever fails before that, a daemon that goes down included, leaves its conversation asleep there to open again.
 A start that is refused, or an agent that ends before it takes input, wakes the stopped one again; one whose answer was lost may still come, so nothing is started after it.
+An agent that asks something at its start, a sign-in or its folder's trust, is in the pane already: its first line is queued then, so it survives a restart, and its end is still waited for, a look a second for at most ten minutes (`taker_asks`, `ASKS_DEADLINE`).
+Until that wait ends it alone says whether the agent ended, so the pane's line is not dropped by a read from before the agent started (`send_queued_lines`).
 The other agent gets where to read the conversation (`hide session show`), not a copy or a summary of it: every agent on every system and device can run the command, and a summary would need an AI account at the moment one ran out.
 Its registration follows by the pane (`coordination::succeed`), as for any agent that starts after another in it.
 

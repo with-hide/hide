@@ -818,6 +818,11 @@ pub(crate) fn start_launched(
 const OPEN_DEADLINE: Duration = Duration::from_secs(120);
 /// How often it is asked whether it has.
 const OPEN_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// How long an agent that takes over another's work may stand at a question
+/// of its start (a sign-in, its folder's trust) before its end no longer
+/// brings the other one back, and how often it is looked at meanwhile.
+const ASKS_DEADLINE: Duration = Duration::from_secs(10 * 60);
+const ASKS_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// How many looks in a row have to say the same before an agent that asks
 /// something, or that the engine no longer lists, is told of: a screen that is
 /// still being drawn says neither for long.
@@ -851,14 +856,17 @@ impl Opened {
 /// Waits until the agent a switch started in `pane_id` has opened its
 /// conversation and takes input, or says why it does not ([`Opened`]).
 /// `wanted` is asked before each look, and the wait ends once nobody wants
-/// its answer.
+/// its answer. An agent that asks something ends it too, unless `stays` says
+/// to wait on past its question, which it is told of once.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn wait_until_open(
     engine: &dyn Engine,
     pane_id: &str,
     wanted: &dyn Fn() -> bool,
+    stays: &dyn Fn() -> bool,
 ) -> Option<Opened> {
-    let deadline = Instant::now() + OPEN_DEADLINE;
+    let mut deadline = Instant::now() + OPEN_DEADLINE;
+    let mut interval = OPEN_POLL_INTERVAL;
     let mut same: (Option<Opened>, usize) = (None, 0);
     while wanted() {
         let stopped = match engine.delivery_agent(Wait::Each(REQUEST_TIMEOUT), pane_id) {
@@ -879,12 +887,19 @@ fn wait_until_open(
             _ => (stopped, 1),
         };
         if let (Some(found), OPEN_LOOKS..) = same {
-            return Some(found);
+            let asks = matches!(found, Opened::Asks(_));
+            if !asks || (interval == OPEN_POLL_INTERVAL && !stays()) {
+                return Some(found);
+            }
+            if interval == OPEN_POLL_INTERVAL {
+                interval = ASKS_POLL_INTERVAL;
+                deadline = Instant::now() + ASKS_DEADLINE;
+            }
         }
         if Instant::now() >= deadline {
             return Some(Opened::Late);
         }
-        thread::sleep(OPEN_POLL_INTERVAL);
+        thread::sleep(interval);
     }
     None
 }
@@ -1012,9 +1027,23 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
                     .upgrade()
                     .is_some_and(|runtime| lock(&runtime).agent_switch_runs(&request.pane_id))
             };
-            if let Some(opened) =
-                wait_until_open(context.engine.as_ref(), &context.engine_pane_id, &switches)
-                && let Some(runtime) = context.runtime.upgrade()
+            let stays = || {
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return false;
+                };
+                let stays = lock(&runtime).taker_asks(&request.pane_id);
+                drop(runtime);
+                if stays {
+                    context.notifier.notify();
+                }
+                stays
+            };
+            if let Some(opened) = wait_until_open(
+                context.engine.as_ref(),
+                &context.engine_pane_id,
+                &switches,
+                &stays,
+            ) && let Some(runtime) = context.runtime.upgrade()
             {
                 let changed = lock(&runtime).agent_switch_opened(&request.pane_id, opened);
                 drop(runtime);
@@ -1673,7 +1702,7 @@ mod tests {
                     reply(delivery_agent(&answer))
                 }
             });
-            wait_until_open(fake.engine().as_ref(), "w1:p1", &|| true)
+            wait_until_open(fake.engine().as_ref(), "w1:p1", &|| true, &|| false)
         };
         let agent = |status: &str, ready: bool, asks: Value| {
             json!({"pane_id": "w1:p1", "agent": "claude", "agent_status": status,
@@ -1697,7 +1726,7 @@ mod tests {
         assert_eq!(opens(&[starting.clone(), Value::Null]), Some(Opened::Ended));
         let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
         assert_eq!(
-            wait_until_open(untouched.engine().as_ref(), "w1:p1", &|| false),
+            wait_until_open(untouched.engine().as_ref(), "w1:p1", &|| false, &|| false),
             None,
             "nobody waits for it any more"
         );

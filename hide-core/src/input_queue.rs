@@ -567,6 +567,47 @@ impl Queues {
         .is_some()
     }
 
+    /// Puts Hide's `text`, the first words of the `kind` agent that takes over
+    /// the work of the one before it in `pane`, at the head of its line
+    /// ([`Self::push_go_on`], [`Line::start`]). The operator's own lines were
+    /// written to the one before, so they pause for it as for any other agent
+    /// there (D-15).
+    pub fn push_taking_over(
+        &mut self,
+        pane: &str,
+        kind: &str,
+        text: String,
+        seq: Option<u64>,
+        now: u64,
+    ) -> Result<u64, &'static str> {
+        if let Some(queue) = self.panes.get_mut(pane) {
+            queue.pause();
+            queue.kind = kind.to_owned();
+            queue.typed = None;
+            queue.stalled = false;
+        }
+        self.forget_empty();
+        let id = self.push_go_on(pane, kind, text, seq, now)?;
+        self.mark_start(pane, id);
+        Ok(id)
+    }
+
+    /// The agent whose first words in `pane`, where it takes over another's
+    /// work, still wait ([`Self::push_taking_over`]).
+    pub fn taking_over(&self, pane: &str) -> Option<&str> {
+        let queue = self.panes.get(pane)?;
+        let waits = queue.go_on().is_some_and(|line| line.start);
+        waits.then_some(queue.kind.as_str())
+    }
+
+    /// Takes those words back: the agent did not take the work over.
+    pub fn drop_taking_over(&mut self, pane: &str) {
+        if let Some(queue) = self.panes.get_mut(pane) {
+            queue.lines.retain(|line| !(line.go_on && line.start));
+        }
+        self.forget_empty();
+    }
+
     /// Whether the line `id` of `pane`, or with no `id` the one `take`
     /// would type next, is a task start's first prompt ([`Line::start`]).
     pub fn starts(&self, pane: &str, id: Option<u64>) -> bool {
@@ -1094,6 +1135,30 @@ mod tests {
             let left = if undone.is_none() { 1 } else { 2 };
             assert_eq!(texts(&queues).len(), left, "{undone:?}");
         }
+    }
+
+    /// The first words of an agent that takes a pane over go before the lines
+    /// written to the one before it, which wait for the operator.
+    #[test]
+    fn an_agent_that_takes_a_pane_over_gets_its_first_words_and_none_left_for_another() {
+        let mut queues = Queues::default();
+        push(&mut queues, "for the one before").unwrap();
+        let id = queues
+            .push_taking_over(PANE, "codex", "take over".into(), Some(4), 0)
+            .unwrap();
+        assert_eq!(queues.taking_over(PANE), Some("codex"));
+        assert!(!queues.follow(PANE, Some("codex"), None));
+        assert_eq!(queues.take(PANE, None, Some(5)).unwrap().id, id);
+        assert!(queues.settle(PANE, id, Sent::Taken, Some(5), 1));
+        assert_eq!(texts(&queues), ["for the one before"]);
+        assert!(!queues.due(PANE, Some(6)), "it is for the operator to send");
+
+        let mut queues = Queues::default();
+        queues
+            .push_taking_over(PANE, "codex", "take over".into(), None, 0)
+            .unwrap();
+        queues.drop_taking_over(PANE);
+        assert!(queues.panes.is_empty());
     }
 
     /// B3: the head goes first, one at a time; the next waits until the

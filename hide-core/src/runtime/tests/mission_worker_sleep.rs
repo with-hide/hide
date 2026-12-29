@@ -3074,12 +3074,23 @@ fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
 }
 
 /// The worker at its limit with `이어하기` pressed for the agent Codex.
-fn worker_handed_to_codex() -> (Runtime, tempfile::TempDir) {
-    let (mut runtime, views, _shown) = worker_at_its_limit(false);
+fn worker_handed_to_codex() -> (Runtime, tempfile::TempDir, SessionSnapshotPayload) {
+    let (mut runtime, views, shown) = worker_at_its_limit(false);
+    let mine = "and mine".to_owned();
+    let queued = runtime.queue_input(WORKER, mine, Vec::new(), 0, String::new());
+    queued.expect("the operator's own words wait for the agent");
     let payload = serde_json::json!({"pane_id": WORKER, "profile": "default", "agent": "codex"});
     assert!(runtime.request_agent_continue(serde_json::from_value(payload).unwrap()));
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
-    (runtime, views)
+    (runtime, views, shown)
+}
+
+/// The line that waits first in the worker's pane, and whether it is the first
+/// of the agent that takes its work over.
+fn first_words(runtime: &Runtime) -> (String, bool) {
+    let queues = &runtime.input_queue.queues;
+    let line = queues.line(WORKER, None).expect("a line waits");
+    (line.text.clone(), queues.taking_over(WORKER).is_some())
 }
 
 /// The other agent the worker's row says its work moves to, and the one it
@@ -3096,12 +3107,14 @@ fn handed(runtime: &Runtime) -> (Option<String>, Option<(String, String)>) {
 
 /// `이어하기` in another agent: the stopped one ends as for a move, the other
 /// starts new in its pane, and its first line says where the conversation is
-/// read, waiting behind whatever the other's start asks. Its record stays
-/// the stopped agent's until the pane shows the other, and going there again
-/// asks nothing.
+/// read, waiting behind whatever the other's start asks and before the words
+/// the operator left for the one that stopped, which wait for them. Its record
+/// stays the stopped agent's until the pane shows the other, and going there
+/// again asks nothing.
 #[test]
 fn an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane() {
-    let (mut runtime, _views) = worker_handed_to_codex();
+    use hide_agent_adapter::definition::Asks;
+    let (mut runtime, _views, mut shown) = worker_handed_to_codex();
     assert_eq!(handed(&runtime), (Some("codex".into()), None));
     assert_eq!(runtime.agent_row(WORKER).unwrap().activity, "working");
     let records = &mut runtime.snapshot.ui_state.agent_sleep.records;
@@ -3123,17 +3136,32 @@ fn an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane() {
     );
 
     runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, WakeOutcome::Started);
-    assert!(!runtime.input_queue_panes().contains(WORKER));
-    runtime.agent_switch_opened(WORKER, Opened::Asks("agent_switch_folder_trust"));
-    let queues = &runtime.input_queue.queues;
-    let line = queues.line(WORKER, None).expect("its first line waits");
-    assert!(queues.starts(WORKER, None), "until it takes input");
-    assert_eq!(queues.panes[WORKER].kind, "codex");
+    assert_eq!(first_words(&runtime), ("and mine".into(), false));
+    assert!(runtime.taker_asks(WORKER));
+    let (first, taking_over) = first_words(&runtime);
+    assert!(taking_over);
     let read = format!("hide session show {}", native(WORKER));
-    assert!(line.text.contains(&read), "{}", line.text);
-    let whose = "Claude Code: Fix the retry\n";
-    assert!(line.text.contains(whose), "{}", line.text);
+    assert!(first.contains(&read), "{first}");
+    assert!(first.contains("Claude Code: Fix the retry\n"), "{first}");
+
+    // Neither a read from before the other started nor the other itself, at a
+    // question of its start, costs it the line.
+    runtime.send_queued_lines(unix_milliseconds());
+    assert_eq!(first_words(&runtime), (first.clone(), true));
+    let worker = worker_in(&mut shown);
+    worker.agent = Some("codex".into());
+    worker.state_change_seq = Some(9);
+    worker.screen_asks = Some(Asks::FolderTrust);
+    show(&mut runtime, shown);
+    assert_eq!(phase(&runtime, WORKER), None);
+    assert_eq!(handed(&runtime), (None, None), "its row asks for itself");
+    assert_eq!(runtime.agent_row(WORKER).unwrap().demand, "approval");
+    runtime.send_queued_lines(unix_milliseconds());
+    assert_eq!(first_words(&runtime), (first, true));
+    runtime.agent_switch_opened(WORKER, Opened::Open);
     assert!(!runtime.agent_switch_runs(WORKER));
+    let queue = &runtime.input_queue.queues.panes[WORKER];
+    assert_eq!((queue.lines.len(), queue.paused), (2, true));
 }
 
 /// Work that did not reach the other agent goes on being the stopped one's:
@@ -3149,7 +3177,7 @@ fn an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again() {
         ("profile_refused", "profile_refused", true),
         (WAKE_NOT_READY, "agent_switch_not_opened", false),
     ] {
-        let (mut runtime, _views) = worker_handed_to_codex();
+        let (mut runtime, _views, _shown) = worker_handed_to_codex();
         runtime.ingest_agent_sleep_end(WORKER, Ok(4));
         runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, failed_wake(reason));
         let now = match wakes {
@@ -3163,17 +3191,29 @@ fn an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again() {
         assert_eq!(launched.unwrap().kind, kind, "{reason}");
     }
 
-    let (mut runtime, _views) = worker_handed_to_codex();
-    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
-    runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, WakeOutcome::Started);
-    // The pane showed the other agent, and it is gone.
-    runtime.snapshot.ui_state.agent_sleep.records.remove(WORKER);
-    assert!(runtime.agent_switch_opened(WORKER, Opened::Ended));
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
-    let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
-    assert_eq!(record.session_id.as_deref(), Some(native(WORKER).as_str()));
-    assert_eq!(handed(&runtime), not_opened("agent_switch_not_opened"));
-    assert!(!runtime.input_queue_panes().contains(WORKER));
+    // It ended at once, or was ended at the question of its start.
+    for asked in [false, true] {
+        let (mut runtime, _views, mut shown) = worker_handed_to_codex();
+        runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+        runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, WakeOutcome::Started);
+        let worker = worker_in(&mut shown);
+        worker.agent = Some("codex".into());
+        worker.state_change_seq = Some(9);
+        show(&mut runtime, shown.clone());
+        assert_eq!(phase(&runtime, WORKER), None, "the pane shows it");
+        assert!(!asked || runtime.taker_asks(WORKER));
+        let gone =
+            |agent: &crate::sidebar::SessionAgentPayload| agent.pane_id.as_deref() != Some(WORKER);
+        shown.agents.retain(gone);
+        show(&mut runtime, shown);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert!(runtime.agent_switch_opened(WORKER, Opened::Ended));
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{asked}");
+        let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
+        assert_eq!(record.session_id.as_deref(), Some(native(WORKER).as_str()));
+        assert_eq!(handed(&runtime), not_opened("agent_switch_not_opened"));
+        assert_eq!(first_words(&runtime), ("and mine".into(), false));
+    }
 }
 
 /// An agent whose conversation Hide cannot carry has no other account to go

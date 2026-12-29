@@ -320,22 +320,10 @@ impl Runtime {
         let observation = self.delivery_observations.get(pane).ok_or("pane_gone")?;
         let kind = observation.actor.kind.clone();
         let seq = observation.state_change_seq;
-        let id = self.push_go_on(pane, &kind, text, seq)?;
-        self.input_queue_changed();
-        Ok(id)
-    }
-
-    fn push_go_on(
-        &mut self,
-        pane: &str,
-        kind: &str,
-        text: String,
-        seq: Option<u64>,
-    ) -> Result<u64, &'static str> {
         let id = self
             .input_queue
             .queues
-            .push_go_on(pane, kind, text, seq, unix_milliseconds())?;
+            .push_go_on(pane, &kind, text, seq, unix_milliseconds())?;
         crate::diagnostic!(serde_json::json!({
             "component": "input_queue", "kind": "input_queue.go_on_queued",
             "pane_id": pane, "line_id": id,
@@ -347,8 +335,8 @@ impl Runtime {
     /// [`Self::queue_go_on`] for a `kind` agent just started in `pane` to
     /// take over the work of the one before it: the line is its first, which
     /// goes once it takes input, whatever its start asks before that
-    /// ([`crate::input_queue::Line::start`]). The pane may not be read again
-    /// since that start, so the agent is named.
+    /// ([`Queues::push_taking_over`]). The pane may not be read again since
+    /// that start, so the agent is named and counts as not seen yet.
     pub(super) fn queue_first_go_on(
         &mut self,
         pane: &str,
@@ -359,10 +347,28 @@ impl Runtime {
             .delivery_observations
             .get(pane)
             .and_then(|observation| observation.state_change_seq);
-        let id = self.push_go_on(pane, kind, text, seq)?;
-        self.input_queue.queues.mark_start(pane, id);
+        let id =
+            self.input_queue
+                .queues
+                .push_taking_over(pane, kind, text, seq, unix_milliseconds())?;
+        crate::diagnostic!(serde_json::json!({
+            "component": "input_queue", "kind": "input_queue.taking_over_queued",
+            "pane_id": pane, "agent": kind, "line_id": id,
+        }));
+        self.input_queue.seen.remove(pane);
         self.input_queue_changed();
         Ok(id)
+    }
+
+    /// Whether the first line of the agent that takes `pane` over waits yet.
+    pub(super) fn takes_over_unsaid(&self, pane: &str) -> bool {
+        self.input_queue.queues.taking_over(pane).is_some()
+    }
+
+    /// Takes that line back: the agent ended before it took it.
+    pub(super) fn drop_first_go_on(&mut self, pane: &str) {
+        self.input_queue.queues.drop_taking_over(pane);
+        self.input_queue_changed();
     }
 
     /// Puts a task start's first prompt, which the agent took no input for
@@ -785,9 +791,21 @@ impl Runtime {
         let panes: Vec<String> = self.input_queue.queues.panes.keys().cloned().collect();
         let mut drafts = Vec::new();
         for pane in panes {
-            let observation = self.delivery_observations.get(&pane);
+            // An agent that takes the pane over is waited for: a read from
+            // before it started still names the one it follows.
+            let taker = self.input_queue.queues.taking_over(&pane);
+            let observation = self.delivery_observations.get(&pane).filter(|seen| {
+                taker.is_none_or(|taker| {
+                    hide_agent_adapter::canonical_kind(taker)
+                        == hide_agent_adapter::canonical_kind(&seen.actor.kind)
+                })
+            });
             if observation.is_some() {
                 self.input_queue.seen.insert(pane.clone());
+            } else if taker.is_some() && self.agent_switch_runs(&pane) {
+                // Whether it ended is the switch's to say
+                // (`agent_switch_opened`).
+                continue;
             }
             if observation.is_some() || self.input_queue.seen.contains(&pane) {
                 let interrupted = observation
@@ -804,7 +822,7 @@ impl Runtime {
                     changed = true;
                 }
             }
-            let Some(observation) = self.delivery_observations.get(&pane) else {
+            let Some(observation) = observation else {
                 continue;
             };
             let hold = self.line_verdict(&pane, None, observation);
