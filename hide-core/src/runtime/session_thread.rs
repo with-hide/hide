@@ -2535,7 +2535,7 @@ pub fn page_parts(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::model::{ChoiceFrom, ChoiceValue};
 
@@ -2632,10 +2632,10 @@ mod tests {
     /// to grant once `hold` is set, and remembers how many bytes each asked
     /// for.
     #[derive(Default)]
-    struct GrantingTerminals {
+    pub(in crate::runtime) struct GrantingTerminals {
         permits: Mutex<Vec<(String, usize)>>,
-        hold: AtomicBool,
-        held: Mutex<Option<hide_node_link::terminal::InputPermitReply>>,
+        pub(in crate::runtime) hold: AtomicBool,
+        pub(in crate::runtime) held: Mutex<Option<hide_node_link::terminal::InputPermitReply>>,
     }
 
     impl hide_node_link::terminal::TerminalNode for GrantingTerminals {

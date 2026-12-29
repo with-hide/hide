@@ -48,6 +48,9 @@ pub enum Failure {
     FileMissing,
     /// The pane refused the input.
     Refused,
+    /// A question it answers waits no more, or its session left the pane
+    /// ([`Line::answers`]).
+    AsksSettled,
 }
 
 impl Failure {
@@ -57,6 +60,7 @@ impl Failure {
             Self::DeviceUnreachable => "device_unreachable",
             Self::FileMissing => "file_missing",
             Self::Refused => "refused",
+            Self::AsksSettled => "asks_settled",
         }
     }
 }
@@ -86,6 +90,11 @@ pub struct Line {
     /// (`Runtime::send_queued_lines`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start: bool,
+    /// The session whose questions it answers, for answers sent from a
+    /// pane's sheet: typed only into that session, while each question they
+    /// name still waits (`runtime/asks_answer.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
     /// Hide's line telling an agent the operator's stop cut to go on
     /// ([`Queues::push_go_on`]): it goes before every waiting line and past
     /// a pause of theirs, which holds the others still. One that did not go
@@ -276,6 +285,7 @@ impl Queues {
             stage_id,
             at_ms: now,
             failure: None,
+            answers: None,
             start: false,
             go_on: false,
             size: 0,
@@ -351,6 +361,7 @@ impl Queues {
             stage_id: String::new(),
             at_ms: now,
             failure: None,
+            answers: None,
             start: false,
             go_on: true,
             size: 0,
@@ -400,6 +411,22 @@ impl Queues {
         let removed = queue.lines.len() != before;
         self.forget_empty();
         removed
+    }
+
+    /// `취소` on the answers a pane's sheet left waiting: every one of `ids`
+    /// leaves the line, or none does when one is gone or on its way.
+    pub fn take_back(&mut self, pane: &str, ids: &[u64]) -> bool {
+        let Some(queue) = self.panes.get_mut(pane) else {
+            return false;
+        };
+        let waits =
+            |id: &u64| queue.typing != Some(*id) && queue.lines.iter().any(|line| line.id == *id);
+        if ids.is_empty() || !ids.iter().all(waits) {
+            return false;
+        }
+        queue.lines.retain(|line| !ids.contains(&line.id));
+        self.forget_empty();
+        true
     }
 
     /// The line stops going (■, a turn interrupted in the terminal, another
@@ -543,13 +570,29 @@ impl Queues {
     /// Whether the line `id` of `pane`, or with no `id` the one `take`
     /// would type next, is a task start's first prompt ([`Line::start`]).
     pub fn starts(&self, pane: &str, id: Option<u64>) -> bool {
-        self.panes
-            .get(pane)
-            .and_then(|queue| match id {
-                Some(id) => queue.lines.iter().find(|line| line.id == id),
-                None => queue.lines.first(),
-            })
-            .is_some_and(|line| line.start)
+        self.line(pane, id).is_some_and(|line| line.start)
+    }
+
+    /// The line `id` of `pane`, or with no `id` its first.
+    pub fn line(&self, pane: &str, id: Option<u64>) -> Option<&Line> {
+        let queue = self.panes.get(pane)?;
+        match id {
+            Some(id) => queue.lines.iter().find(|line| line.id == id),
+            None => queue.lines.first(),
+        }
+    }
+
+    /// The line `id` of `pane` answers questions of `session`
+    /// ([`Line::answers`]).
+    pub fn mark_answers(&mut self, pane: &str, id: u64, session: String) {
+        if let Some(line) = self
+            .panes
+            .get_mut(pane)
+            .and_then(|queue| queue.lines.iter_mut().find(|line| line.id == id))
+        {
+            line.answers = Some(session);
+            line.size = line_size(line);
+        }
     }
 
     /// `pane`'s agent began a turn of its own: its start prompt is an

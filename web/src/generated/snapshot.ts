@@ -403,6 +403,11 @@ export type TurnWait = "background" | "children" | "subagents" | "reply";
 export type TurnEnd = "done" | "interrupted" | "never_ran";
 export type UserTurnKind = "plan_approval" | "question";
 /**
+ * Why a line did not go, drawn under it while the line is paused (B23,
+ * B24).
+ */
+export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused" | "asks_settled";
+/**
  * Why a quiet row is waiting rather than finished or stopped.
  */
 export type AgentWait = "children" | "background" | "reply" | "checks" | "subagents";
@@ -1940,11 +1945,6 @@ export type DeskThreadAskKind =
       title: string;
       line?: string;
     };
-/**
- * Why a line did not go, drawn under it while the line is paused (B23,
- * B24).
- */
-export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused";
 /**
  * Why `되돌리기` could not bring a cleared line back: the waiting line would
  * hold too much.
@@ -3650,7 +3650,7 @@ export type ThreadViewKind = "browser" | "file" | "diff";
 /**
  * What became of the words the thread's input box sent.
  */
-export type ThreadInputState = "sending" | "sent" | "queued" | "refused";
+export type ThreadInputState = "sending" | "sent" | "queued" | "taken_back" | "refused";
 /**
  * Where the read of the page before the oldest one stands
  * (`session_thread_older`).
@@ -4680,6 +4680,7 @@ export interface SnapshotTypes {
   ViewRect?: ViewRect;
   ViewReopen?: ViewReopen;
   ViewSplitSnapshot?: ViewSplitSnapshot;
+  WaitingAnswers?: WaitingAnswers;
   WindowKind?: WindowKind;
   WorkAuthor?: WorkAuthor;
   WorkFlow?: WorkFlow;
@@ -6257,6 +6258,11 @@ export interface UserTurnContent {
 export interface OpenAsks {
   session: WorkSession;
   items: OpenAsk[];
+  /**
+   * The operator's answers to them that wait for the agent's rest, first
+   * to go first; absent while none does.
+   */
+  waiting?: WaitingAnswers[];
 }
 export interface WorkSession {
   device_id: string;
@@ -6271,6 +6277,11 @@ export interface OpenAsk {
    * The record's id for it, which 무시하기 names.
    */
   id: string;
+  /**
+   * The id it was first asked under, for one a plain message closed and
+   * the turn it began listed again: what is written for it stays with it.
+   */
+  first_id?: string;
   text: string;
   at_unix_ms: number;
   /**
@@ -6285,6 +6296,43 @@ export interface OpenAsk {
    * to the agent; absent on one recorded before Hide kept it.
    */
   operator_only?: boolean;
+}
+/**
+ * Answers to a session's questions in the pane's waiting line, one message
+ * that names each question it answers (`crate::session_answer`).
+ */
+export interface WaitingAnswers {
+  /**
+   * The line's id, which `session_asks_take_back` names.
+   */
+  line: number;
+  text: string;
+  /**
+   * The session it was written for, when a pane's sheet sent it.
+   */
+  session_id?: string;
+  /**
+   * The line stopped and goes only once the operator sends it on.
+   */
+  paused: boolean;
+  /**
+   * `이어 보내기` here sends on answers alone. It sends on all that waits
+   * in the pane, so a message among them, or one that may have landed, is
+   * seen first where it was written.
+   */
+  resumes?: boolean;
+  /**
+   * It is on its way into the terminal, where nothing takes it back.
+   */
+  typing?: boolean;
+  /**
+   * It stopped at words left in the terminal's input, which it is not typed over.
+   */
+  over_words?: boolean;
+  /**
+   * Why it did not go, for one that stopped so.
+   */
+  failure?: InputQueueFailure;
 }
 /**
  * How many live descendants of a row are in each state the badge draws.
@@ -17875,19 +17923,27 @@ export interface RestSections {
   status: StatusSections;
 }
 /**
- * The answer the operator opened, for one card at a time.
+ * The answer the operator opened, for one card or one question at a time.
  */
 export interface TurnAnswerRead {
   pane_id: string | null;
   /**
-   * The offset of the request whose turn it answers.
+   * The offset of the request whose turn it answers, for a turn card.
    */
   offset: number | null;
+  /**
+   * The question it asks, by its id on the row, for a pane's sheet.
+   */
+  ask?: string;
   /**
    * Absent while nothing was asked.
    */
   phase: ReadPhase | null;
   text: string | null;
+  /**
+   * The question's sentence in `text`, when the record kept one.
+   */
+  quote?: string;
 }
 export interface Sessions {
   project_id: string | null;

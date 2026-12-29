@@ -49,6 +49,21 @@ describe("the conversation scene", () => {
 
 });
 
+describe("the answer sheet scene", () => {
+  it("opens the sheet from Reply, types one answer, leaves the other to the agent, and sends both as one message", async () => {
+    const beats = [];
+    for (const at of [0, 1_300, 4_100, SCENES["answer-sheet"].stillAt, 6_800, 8_000, 11_000]) {
+      const scene = await draw("answer-sheet", at);
+      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-pane-ask-current]")?.dataset.paneAskLine ?? null, scene.querySelector<HTMLInputElement>("[data-pane-answer-field]")?.value ?? null, scene.querySelector("[data-pane-answer-send]")?.textContent ?? null]);
+    }
+    expect(beats).toEqual([
+      ["asked", null, null, null], ["open", "1", "", "Send"], ["open", "1", "Toss first", "Send 1"], ["open", "2", "", "Send 1"],
+      ["open", null, null, "Send 2"], ["sent", null, null, null], ["moved", null, null, null],
+    ]);
+    expect(document.querySelector("[data-scene-message]")?.textContent).toBe("> [Replied to a question] Toss or KakaoPay first?\n\nToss first\n\n> [Replied to a question] Fill the missing photos with placeholders?\n\nPlease decide this yourself");
+  });
+});
+
 describe("the devices scene", () => {
   it("lists every device as one row, presses 기기 추가 for its three choices, then SSH 서버, picks a Host that runs Hide, and it joins the list", async () => {
     const beats = [];

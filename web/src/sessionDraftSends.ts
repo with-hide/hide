@@ -9,6 +9,8 @@
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { dropTrayFiles, letGoTrays, sessionTrayKey, sessionTrayPane } from "./deskComposer";
+import { loseAnswers, settleAnswers, takeBackAnswers, uncertainTakeBack, type TakeBack } from "./paneAnswers";
+import { agentsByPane, allAgents } from "./paneAgents";
 import { sessionPaneLeft, uncertainSessionSends } from "./sessionDrafts";
 import type { SessionThreadSection } from "./snapshot";
 
@@ -23,25 +25,54 @@ function settle(request: string, taken: boolean): void {
   if (taken && sent?.sending?.files.length) dropTrayFiles(sessionTrayKey(sent.pane), sent.sending.files);
 }
 
+/** A pane's sheet sends its answers as an input of its own, whose answer comes the same way (`paneAnswers.ts`). */
+function settleSheet(request: string, refused: string | null): void {
+  useUiStore.setState((local) => ({ paneAnswers: settleAnswers(local.paneAnswers, request, refused) }));
+}
+
+/** The answers a granted `취소` took out of a pane's line are the sheet's again, beside the questions still asked there. */
+function giveBack(backs: readonly TakeBack[]): void {
+  const agents = agentsByPane(allAgents(useShellStore.getState().agents, useShellStore.getState().rest?.status?.remote));
+  useUiStore.setState((local) => ({
+    paneAnswers: backs.reduce((book, back) => takeBackAnswers(book, back, agents.get(back.pane)?.open_asks), local.paneAnswers),
+    answersTakenBack: { pending: local.answersTakenBack.pending.filter((one) => !backs.some((back) => back.request === one.request)), granted: backs.length > 0 ? backs.map(({ request }) => request) : local.answersTakenBack.granted },
+  }));
+}
+
+/** The core answered the `취소` `request`; one it refused took nothing out, so the line keeps the words. */
+function settleTakeBack(request: string, granted: boolean): void {
+  const pending = useUiStore.getState().answersTakenBack.pending.filter((one) => one.request === request);
+  if (pending.length === 0) return;
+  if (granted) giveBack(pending);
+  else useUiStore.setState((local) => ({ answersTakenBack: { ...local.answersTakenBack, pending: local.answersTakenBack.pending.filter((one) => one.request !== request) } }));
+}
+
 export function receiveThreadInputResult(input: NonNullable<SessionThreadSection["input"]>): void {
   useShellStore.setState({ threadInputResult: input });
 }
 
 /** A socket can close before its first snapshot made the connection live. */
 export function loseThreadInputConnection(): void {
-  useUiStore.setState((local) => ({ sessionDrafts: uncertainSessionSends(local.sessionDrafts) }));
+  useUiStore.setState((local) => ({ sessionDrafts: uncertainSessionSends(local.sessionDrafts), paneAnswers: loseAnswers(local.paneAnswers) }));
+  giveBack(useUiStore.getState().answersTakenBack.pending.map(uncertainTakeBack));
 }
 
 useShellStore.subscribe((state, previous) => {
   const input = state.threadInputResult;
   if (input && input !== previous.threadInputResult && input.state !== "sending") {
+    settleTakeBack(input.request_id, input.state === "taken_back");
+    settleSheet(input.request_id, input.state === "refused" ? input.reason ?? "unavailable" : null);
     if (input.state === "refused" && input.reason === "uncertain") {
       useUiStore.setState((local) => ({ sessionDrafts: uncertainSessionSends(local.sessionDrafts, input.request_id) }));
     } else settle(input.request_id, input.state === "sent" || input.state === "queued");
   }
   // A refusal hided makes before the core (a file it never staged) names the input's request too.
   const refusal = state.composerRefusal;
-  if (refusal && refusal !== previous.composerRefusal) settle(refusal.request_id, false);
+  if (refusal && refusal !== previous.composerRefusal) {
+    settle(refusal.request_id, false);
+    settleSheet(refusal.request_id, refusal.reason);
+    settleTakeBack(refusal.request_id, false);
+  }
   if (state.connection !== "live" && previous.connection === "live") {
     loseThreadInputConnection();
   }

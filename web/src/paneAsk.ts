@@ -2,9 +2,12 @@
 // to answer, the word it leads with, whose it is, and which of the session's kept questions it already says.
 
 import type { TFunction } from "i18next";
+import { useEffect, useMemo, useState } from "react";
 import { statusText } from "./agentStatus";
 import { askWhat } from "./components/agent-tree";
 import type { HumanTurnTarget } from "./components/human-turn";
+import { useUiStore } from "./ui";
+import { questionName, waitingAnswers, type WaitingAnswers } from "./paneAnswers";
 import { allAgents } from "./paneAgents";
 import type { AgentRow, PaneBand, PaneHeader } from "./snapshot";
 import { useShellStore } from "./store";
@@ -14,11 +17,39 @@ type T = TFunction<"translation">;
 /** A question the pane's agent put to the operator that still waits. */
 export type OpenAsk = NonNullable<AgentRow["open_asks"]>["items"][number];
 
-const NO_ASKS: OpenAsk[] = [];
+export type PaneQuestions = { asks: OpenAsk[]; waiting: WaitingAnswers[]; /** The session that asks, none while it asks nothing. */ session: string | null };
 
-/** The questions the pane's agent put to the operator that still wait, oldest first (status-model.md, A question still waiting). */
-export function useOpenAsks(paneId: string): OpenAsk[] {
-  return useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote).find((agent) => agent.pane_id === paneId)?.open_asks?.items ?? NO_ASKS);
+/**
+ * The questions the pane's agent put to the operator that still wait, oldest first (status-model.md, A question still
+ * waiting), and the answers to others of them that wait for the agent's rest: a question answered so is asked no more.
+ */
+export function usePaneQuestions(paneId: string): PaneQuestions {
+  const open = useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote).find((agent) => agent.pane_id === paneId)?.open_asks ?? null);
+  return useMemo(() => {
+    const waiting = waitingAnswers(open);
+    const answered = answeredIn(waiting);
+    return { asks: (open?.items ?? []).filter((ask) => !answered.has(questionName(ask.text))), waiting, session: open?.session.session_id ?? null };
+  }, [open]);
+}
+
+/** `취소` on waiting answers opens their sheet once the core gave them back: `onBack` runs when it granted the request handed to what this returns, and for no other pane's. */
+export function useTakenBack(onBack: () => void): (request: string) => void {
+  const [pressed, setPressed] = useState<string | null>(null);
+  const back = useUiStore((state) => pressed !== null && state.answersTakenBack.granted.includes(pressed));
+  useEffect(() => {
+    if (!back) return;
+    setPressed(null);
+    onBack();
+  }, [back]);
+  return setPressed;
+}
+
+const answeredIn = (waiting: readonly WaitingAnswers[]) => new Set(waiting.flatMap(({ answers }) => answers.map(({ question }) => question)));
+
+/** Whether what a band asks is answered already, the answer waiting for the agent's rest. */
+export function answerWaits(band: PaneBand | null, waiting: readonly WaitingAnswers[]): boolean {
+  const subject = ownQuestion(band) ? band.subject : null;
+  return subject?.cause === "open_ask" && answeredIn(waiting).has(questionName(subject.line));
 }
 
 /** The pane's own work left: not the operator's to answer, so it is drawn as a turn and not as an ask. */
@@ -36,11 +67,15 @@ export function ownQuestion(band: PaneBand | null): band is PaneBand {
   return band !== null && band.kind === "answer" && !band.raised;
 }
 
-/** The kept question the pane's own ask is, none for one the agent asks on its own screen or the core asks for it. */
-export function laidAsk(asks: readonly OpenAsk[], band: PaneBand | null): OpenAsk | null {
+/**
+ * The kept question the pane's own ask is, none for one the agent asks on its own screen (`onScreen`) or the core asks
+ * for it. A turn that only asks its open questions again is said in one line of its own over them, and is those
+ * questions, not one more.
+ */
+export function laidAsk(asks: readonly OpenAsk[], band: PaneBand | null, onScreen: boolean): OpenAsk | null {
   if (!ownQuestion(band)) return null;
   const laid = band.subject?.cause === "open_ask" ? band.subject.id : null;
-  return asks.find((ask) => ask.id === laid) ?? asks.find((ask) => ask.text === band.reason) ?? null;
+  return asks.find((ask) => ask.id === laid) ?? asks.find((ask) => ask.text === band.reason) ?? (band.subject || onScreen ? null : asks[0] ?? null);
 }
 
 /** An ask's word, before what is asked: a block by its own, any other by its verb; work left is `일 남음`, as its row's line says. */

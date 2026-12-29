@@ -22,7 +22,7 @@ fn session() -> SessionIdentity {
     }
 }
 
-fn ask(id: &str, text: &str, at: u64) -> MissedWork {
+pub(super) fn ask(id: &str, text: &str, at: u64) -> MissedWork {
     MissedWork {
         id: id.into(),
         kind: MissedKind::Ask,
@@ -40,10 +40,13 @@ fn ask(id: &str, text: &str, at: u64) -> MissedWork {
         operator_only: None,
         given: false,
         quote: None,
+        first: None,
     }
 }
 
-fn summaries(asks: Vec<MissedWork>) -> std::collections::BTreeMap<String, ProjectLinkSummary> {
+pub(super) fn summaries(
+    asks: Vec<MissedWork>,
+) -> std::collections::BTreeMap<String, ProjectLinkSummary> {
     let work = SessionWorkSummary {
         session: session(),
         title: "모바일 출시".into(),
@@ -74,7 +77,7 @@ fn summaries(asks: Vec<MissedWork>) -> std::collections::BTreeMap<String, Projec
 
 /// A runtime whose Hide AI reads the sessions' turns, holding `asks` for the
 /// lead's session.
-fn asking(asks: Vec<MissedWork>) -> Runtime {
+pub(super) fn asking(asks: Vec<MissedWork>) -> Runtime {
     let mut runtime = runtime();
     runtime.ai_settings = Some(hide_ai::settings::AiSettings {
         enabled: true,
@@ -90,7 +93,7 @@ fn asking(asks: Vec<MissedWork>) -> Runtime {
 }
 
 /// The lead's row as the engine sends it, at rest or working.
-fn row(status: &str) -> SidebarAgentSnapshot {
+pub(super) fn row(status: &str) -> SidebarAgentSnapshot {
     let payload: crate::sidebar::SessionSnapshotPayload =
         serde_json::from_value(json!({"agents": [
             {"pane_id": "lead", "workspace_id": "w1", "tab_id": "w1:t1", "terminal_id": "t-lead",
@@ -135,7 +138,7 @@ fn operator_said(messages: &[(&str, u64)]) -> crate::request_view::RowFacts {
     }
 }
 
-fn ids(row: &SidebarAgentSnapshot) -> Vec<String> {
+pub(super) fn ids(row: &SidebarAgentSnapshot) -> Vec<String> {
     row.open_asks
         .iter()
         .flat_map(|asks| asks.items.iter().map(|item| item.id.clone()))

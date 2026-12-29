@@ -1975,6 +1975,20 @@ it("goes to the answer of a question kept without its sentence, in Hide AI's wor
   expect(again).not.toBe(wash);
 });
 
+// `대화에서 보기` on the pane's sheet (docs/ui-behavior/pane-asks.md) asks before the conversation has read its record.
+it("goes to a question sought from the pane's sheet once its record is read, and only once", async () => {
+  const scrolled: string[] = [];
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "다크 화면을 넣을지", at_unix_ms: 1_500 }] });
+  await act(async () => useUiStore.setState({ askSought: { paneId: job.pane_id!, id: "missed-1-0" } }));
+  expect(container.querySelector("[data-found-wash]")).toBeNull();
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer("라이트를 찍었어요. 다크도 넣을까요?", 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(scrolled.at(-1)).toContain("라이트를 찍었어요.");
+  expect(container.querySelector("[data-desk-thread-message] [data-found-wash]")).not.toBeNull();
+  expect(useUiStore.getState().askSought).toBeNull();
+});
+
 it("reads the pages before for a question asked further up, and says so when the conversation no longer holds it", async () => {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   Element.prototype.scrollIntoView = () => undefined;
