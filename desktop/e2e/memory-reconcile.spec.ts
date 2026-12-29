@@ -4,13 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, type ElectronApplication } from "@playwright/test";
 import { openProject, withControl } from "../../web/e2e/daemon-actions";
+import { aiSettingsFile, seededHideAi } from "../../web/e2e/hided-fixture";
 import { countSent, showProjectMemory, showProjectRow } from "../../web/e2e/wire";
 import { fitWindow, launchShell, screenshot, startStack, test } from "./fixture";
 import { seedReconciliation } from "./memory-reconcile-fixture";
 import { progressGithub } from "./memory-progress-fixture";
 
 test("the Hide AI tool's Memory tab compares sources and reads at its minimum width in all four languages", async () => {
-  const stack = await startStack("memory-docs", { agents: false });
+  // The operator here let Memory stand for every project, so this one's turns on by itself once it is opened.
+  const stack = await startStack("memory-docs", { agents: false, prepare: (_, run) => fs.writeFileSync(aiSettingsFile(run.env.HOME!), seededHideAi("on")) });
   const { fixture, run, daemon } = stack;
   // The fake gh is a file on the daemon's PATH, which it looks up when it asks GitHub.
   progressGithub(fixture);
@@ -31,16 +33,13 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
     await (await showProjectRow(page, page.locator("[data-project]", { hasText: "sample" }).locator("[data-checkout]").first())).click({ position: { x: 12, y: 8 } });
     await showProjectMemory(page);
     await page.locator('[data-lane="memory"] [data-hide-ai-tool-tab="memory"]').click();
-    await expect(page.locator('[data-memory="off"]')).toBeVisible();
-    await page.locator('[data-memory-switch="off"]').click();
     await expect(page.locator('[data-memory="on"]')).toBeVisible({ timeout: 30000 });
-    seedReconciliation(run, "acme/memory-fixture");
+    seedReconciliation(run, repo, "acme/memory-fixture");
     await page.reload();
     await expect(page.locator('[data-workspace-screen]')).toBeVisible();
-    await expect(page.locator('[data-connection]')).toHaveCount(0);
     await showProjectMemory(page);
     const tab = page.locator('[data-lane="memory"]');
-    // The tab shown is the page's own, so a reload starts on 제안.
+    // The tab shown is the page's own, so a reload starts on Memory again.
     await tab.locator('[data-hide-ai-tool-tab="memory"]').click();
     await expect(tab.locator('[data-memory="on"]')).toBeVisible();
     // A promotion is a row of the 제안 tab now (PRD hide-ai-suggestions D-02); the Memory tab holds no PR group.

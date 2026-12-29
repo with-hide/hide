@@ -374,8 +374,8 @@ fn an_index_this_build_cannot_read_moves_nothing_and_writes_nothing() {
 /// it, where one kind this build did not know used to fail the whole index.
 #[test]
 fn a_line_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
-    let opencode = AdapterId::named("opencode").expect("a well-formed kind");
-    assert!(!opencode.listed());
+    let goose = AdapterId::named("goose").expect("a well-formed kind");
+    assert!(!goose.listed());
     let mut index = ThreadIndex::default();
     for (number, text) in [(1, "kept"), (2, "theirs")] {
         let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
@@ -385,16 +385,16 @@ fn a_line_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written(
     index.next_number = 3;
     let mut value: serde_json::Value =
         serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
-    value["lines"][1]["agent"] = "opencode".into();
+    value["lines"][1]["agent"] = "goose".into();
 
     let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
     let agents: Vec<_> = read.lines.iter().map(|line| line.agent).collect();
-    assert_eq!(agents, [Some(AdapterId::CLAUDE), Some(opencode)]);
+    assert_eq!(agents, [Some(AdapterId::CLAUDE), Some(goose)]);
 
     let written: serde_json::Value =
         serde_json::from_slice(&encode(&ThreadFile::index(read)).unwrap()).unwrap();
     assert_eq!(written["lines"][0]["agent"], "claude");
-    assert_eq!(written["lines"][1]["agent"], "opencode");
+    assert_eq!(written["lines"][1]["agent"], "goose");
 }
 
 /// Review round 1 of mission-164: a text that is no kind at all (a later

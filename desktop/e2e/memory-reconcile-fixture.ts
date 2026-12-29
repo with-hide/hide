@@ -3,12 +3,13 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import type { Isolated } from "./fixture";
 
-export function seedReconciliation(run: Isolated, repository: string): void {
+/** Fills the Memory of the project at `root`: the home has another, and each has its own once Memory is on for every project. */
+export function seedReconciliation(run: Isolated, root: string, repository: string): void {
   execFileSync("python3", ["-c", String.raw`
 import json, sqlite3, sys, time
 db=sqlite3.connect(sys.argv[1], timeout=5)
 repository=sys.argv[2]
-project=db.execute('SELECT id FROM projects').fetchone()[0]
+project=db.execute('SELECT id FROM projects WHERE root=?',(sys.argv[3],)).fetchone()[0]
 # A day before the real clock: the daemon ages cards by its own clock, which a test cannot hold, and a fixed date archived
 # the lesson and preference cards 60 days after it.
 now=int(time.time()*1000)-86400000
@@ -28,5 +29,5 @@ for number,authority in [(2,'card_newer'),(3,'ask'),(4,'outdated'),(8,'card_newe
 for number in [9,10]:
   db.execute('INSERT INTO card_promotions(item_id,state,revision,attempt,branch,pr_number,repository,target_path,started_at_ms,updated_at_ms) VALUES(?,\'pr_open\',1,1,\'fixture-shared-pr\',72,?,\'AGENTS.md\',?,?)',('fixture-m'+str(number),repository,now,now))
 db.commit()
-`, path.join(run.env.HIDE_STATE_DIR!, "project-memory.sqlite3"), repository], { encoding: "utf8", timeout: 10_000 });
+`, path.join(run.env.HIDE_STATE_DIR!, "project-memory.sqlite3"), repository, root], { encoding: "utf8", timeout: 10_000 });
 }

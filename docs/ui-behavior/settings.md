@@ -134,7 +134,7 @@ A saved old `off` becomes `app_closed`; whether a phone receives notifications b
 ### Usage settings
 
 Usage follows Notifications in the App group, with a gauge mark and the localized Usage title.
-The page walks the shared adapter declaration so all eight agents appear even before a read.
+The page walks the shared adapter declaration so all nine agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
 A window that could not be read keeps its row with `Unavailable`: a pin already on it can be switched off, and with no pin its switch is disabled.
@@ -250,7 +250,11 @@ Every value is the core's `status.background_ai`; the tab sends `ai_settings` ev
 - **Use Hide AI** is a switch on its own at the top.
   Off, Hide makes no model call: agent titles show each session's own text, worktree names are typed, and Project Memory analysis waits while saved Memory search keeps working.
   Everything below it dims and is out of reach (`inert`), and the stored values stay as they were, so turning it on resumes with them.
+- **Memory** stands under it in the same group: Memory for every project, on unless the operator turned it off (operator decision 2026-12-29).
+  A project's or a bot's own switch turns off that one alone; while this one is off no conversation is read, no card is given or found, and those switches are held off and say where.
+  Until the operator answered once, a corner notice and the Hide AI tool, in place of its tabs, say what Memory sends and to which logins, with `알겠어요` and `끄기`; one answer, or a press on this switch, settles both, and nothing turns on before it.
 - **Runs on** has an Agent select and a Model select.
+  The Model select of an agent that is asked by name starts with `알아서`, which is what it shows until a model is picked: Hide asks each piece of work of the model that fits it, under one line saying so.
   The Agent select lists agent items, named as the start panel names them (PRD agent-profiles-phase2 D-01, D-06, B16): each agent's built-in item, then the profiles its machine lists for it (`Claude Code`, `Claude Code · work`, `Claude Code · opengateway`); with no profile anywhere it names the agents alone, as before (B1).
   It lists only items the core would accept (`selectable`: installed, signed in as that item's account, a Hide AI backend, a call that cannot change files) with each official mark, a profile item's wearing its profile badge as in the start menu (`AgentMark`), and the chosen item stays in it with its state even when it has a problem; the same row shows its state as symbol and words (Signed in, Not signed in, Out of usage until 3:10 PM).
   A chosen item whose profile its machine no longer lists stays as `Claude Code · 없는 프로필`, which cannot be chosen again, with no state of its own; Hide AI passes over it, and nothing removes it but the operator (B21).

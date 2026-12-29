@@ -9851,6 +9851,7 @@ mod tests {
                 // place: after the catalog's.
                 ("gjc", "Gajae-Code", None),
                 ("hermes", "Hermes", None),
+                ("opencode", "OpenCode", None),
             ]
         );
         // An adapter in place is not a sign-in: Pi is ready.

@@ -153,10 +153,13 @@ impl Runtime {
         }
     }
 
-    /// The lines changed: saved, and the open thread's section redrawn.
-    fn input_queue_changed(&mut self) -> bool {
+    /// The lines changed: saved, the open thread's section redrawn, and the
+    /// panes' questions laid again beside the answers that wait for them.
+    pub(super) fn input_queue_changed(&mut self) -> bool {
         self.save_input_queue();
         self.show_input_queue();
+        // Answers waiting here are drawn beside the questions they answer.
+        self.relay_open_asks();
         true
     }
 
@@ -210,7 +213,7 @@ impl Runtime {
 
     /// Forgets the tries `pane`'s head line made, which a ✕ or a clear
     /// took out of the line.
-    fn forget_tries(&mut self, pane: &str) {
+    pub(super) fn forget_tries(&mut self, pane: &str) {
         self.input_queue.not_before.remove(pane);
         self.input_queue.not_now.remove(pane);
     }
@@ -254,6 +257,7 @@ impl Runtime {
 
     /// A closed pane's line goes with it (B27).
     pub(super) fn input_queue_follow_panes(&mut self, keep: &impl Fn(&str) -> bool) {
+        self.asks_answer.follow_panes(keep);
         if self.input_queue.queues.follow_panes(keep) {
             self.input_queue.not_before.retain(|pane, _| keep(pane));
             self.input_queue.not_now.retain(|pane, _| keep(pane));
@@ -265,7 +269,7 @@ impl Runtime {
     /// What the agent in `pane` does now, as far as where new words go, with
     /// the engine's state sequence: at work by the core's turn, asking by a
     /// question or permission of its own or the engine's blocked prompt.
-    fn queue_agent(&self, pane: &str) -> (Agent, Option<u64>) {
+    pub(super) fn queue_agent(&self, pane: &str) -> (Agent, Option<u64>) {
         let Some(observation) = self.delivery_observations.get(pane) else {
             return (Agent::AtRest, None);
         };
@@ -845,9 +849,17 @@ impl Runtime {
             return false;
         };
         let seq = observation.state_change_seq;
+        // Not known yet, just after a restart: the line waits for the record.
+        let Some(stands) = self.queued_answers_stand(pane, id) else {
+            return false;
+        };
         let Some(line) = self.input_queue.queues.take(pane, id, seq) else {
             return false;
         };
+        if !stands {
+            self.ingest_queued_line(pane, line.id, Sent::Failed(Failure::AsksSettled), seq);
+            return true;
+        }
         let saved = self.save_input_queue_written();
         let device = observation.actor.device_id.clone();
         let Some(engine) = self
@@ -930,7 +942,7 @@ impl Runtime {
             .spawn(move || {
                 // The pane may have moved on while the files were staged: the
                 // write looks once more, last, that it still holds the agent
-                // the line was taken for.
+                // the line was taken for, and that what it answers still waits.
                 let still = || {
                     let runtime = context.runtime.upgrade().ok_or("closed")?;
                     let runtime = lock(&runtime);
@@ -938,6 +950,9 @@ impl Runtime {
                         .delivery_observations
                         .get(&pane_key)
                         .filter(|current| current.actor.same_identity(&actor))
+                        .filter(|_| {
+                            runtime.queued_answers_stand(&pane_key, Some(line_id)) == Some(true)
+                        })
                         .map(|_| ())
                         .ok_or("moved")
                 };
@@ -1019,12 +1034,22 @@ impl Runtime {
         } else {
             sent
         };
+        let taken = (sent == Sent::Taken)
+            .then(|| {
+                self.waiting_answers(pane)
+                    .into_iter()
+                    .find(|answers| answers.line == id)
+            })
+            .flatten();
         if !self
             .input_queue
             .queues
             .settle(pane, id, sent, seq, observed)
         {
             return false;
+        }
+        if let Some(answers) = taken {
+            self.note_answers_typed(pane, &answers.text);
         }
         if tries == 0 {
             self.input_queue.not_now.remove(pane);

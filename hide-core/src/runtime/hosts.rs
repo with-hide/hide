@@ -1672,6 +1672,9 @@ impl Runtime {
         context: &crate::workspace_control::Context,
         pane: &str,
     ) -> Result<crate::memory_hook::Scope, &'static str> {
+        if !self.memory_on() {
+            return Err("memory_off");
+        }
         let (node, _) = self.memory_node(&context.device_id)?;
         // These facts already belong to the catalog's background owner. A
         // disconnected or unconfirmed catalog never triggers hook discovery.

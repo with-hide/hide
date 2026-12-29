@@ -2510,6 +2510,39 @@ impl AskSubject {
 pub struct OpenAsksSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub items: Vec<OpenAskSnapshot>,
+    /// The operator's answers to them that wait for the agent's rest, first
+    /// to go first; absent while none does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingAnswersSnapshot>,
+}
+
+/// Answers to a session's questions in the pane's waiting line, one message
+/// that names each question it answers (`crate::session_answer`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WaitingAnswers"))]
+pub struct WaitingAnswersSnapshot {
+    /// The line's id, which `session_asks_take_back` names.
+    pub line: u64,
+    pub text: String,
+    /// The session it was written for, when a pane's sheet sent it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The line stopped and goes only once the operator sends it on.
+    pub paused: bool,
+    /// `이어 보내기` here sends on answers alone. It sends on all that waits
+    /// in the pane, so a message among them, or one that may have landed, is
+    /// seen first where it was written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
+    /// It is on its way into the terminal, where nothing takes it back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub typing: bool,
+    /// It stopped at words left in the terminal's input, which it is not typed over.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub over_words: bool,
+    /// Why it did not go, for one that stopped so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<crate::input_queue::Failure>,
 }
 
 /// What every id of a question a session put to the operator starts with
@@ -2539,6 +2572,10 @@ pub(crate) fn open_ask_id(session: &crate::links::ledger::SessionIdentity, id: &
 pub struct OpenAskSnapshot {
     /// The record's id for it, which 무시하기 names.
     pub id: String,
+    /// The id it was first asked under, for one a plain message closed and
+    /// the turn it began listed again: what is written for it stays with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_id: Option<String>,
     pub text: String,
     pub at_unix_ms: u64,
     /// The sentence of the agent's answer that asks it, which the thread's
@@ -10240,6 +10277,14 @@ pub struct BackgroundAiSnapshot {
     /// background request moves to the next agent of the order. `None` is
     /// No limit (PRD hide-ai-usage-limit D-01).
     pub usage_limit: Option<u8>,
+    /// Memory for every project (Settings › Hide AI › Memory).
+    pub memory: bool,
+    /// The operator has yet to be told that Memory is on for every project;
+    /// until they answer, none is turned on by itself.
+    pub memory_notice: bool,
+    /// The operator picked `model`; not picked, Hide picks by the work and
+    /// `model` is what the rest of Hide AI is asked for.
+    pub model_picked: bool,
 }
 
 impl BackgroundAiSnapshot {
@@ -10255,6 +10300,7 @@ impl BackgroundAiSnapshot {
                 .collect(),
             agent_summary: true,
             usage_limit: Some(hide_ai::DEFAULT_LIMIT_PERCENT),
+            memory: true,
             ..Self::default()
         }
     }

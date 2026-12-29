@@ -3773,7 +3773,13 @@ fn handle_client_text(
                 state, &event,
             )));
         }
-        Some("thread_input" | "session_thread_switch" | "session_thread_interrupt") => {
+        Some(
+            "thread_input"
+            | "session_asks_answer"
+            | "session_asks_take_back"
+            | "session_thread_switch"
+            | "session_thread_interrupt",
+        ) => {
             return Ok(ClientAction::ThreadInput(event));
         }
         Some("path_import") => {
@@ -5092,8 +5098,12 @@ fn handle_thread_input(
     if !attachments::valid_request_id(&request_id) {
         return refuse("invalid_request_id");
     }
-    if let Some(kind @ ("session_thread_switch" | "session_thread_interrupt")) =
-        event.get("kind").and_then(Value::as_str)
+    if let Some(
+        kind @ ("session_asks_answer"
+        | "session_asks_take_back"
+        | "session_thread_switch"
+        | "session_thread_interrupt"),
+    ) = event.get("kind").and_then(Value::as_str)
     {
         if let Err(error) =
             state

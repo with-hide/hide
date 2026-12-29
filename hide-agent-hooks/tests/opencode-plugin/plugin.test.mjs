@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HOME, KIT, OpenCode, PROJECT, answers, calls, letters, policy, shows, sleep, until } from "./host.mjs";
 
@@ -320,6 +320,8 @@ test("a conversation's command runs as the pane that shows it, and never as the 
   await host.heard();
   // One the person typed keeps the terminal's, and one of a pane that went elsewhere loses them.
   assert.deepEqual(host.command("hide inbox", own), own);
+  // What its start chose is no command's to see, a person's own one included.
+  assert.deepEqual(host.command("env", { ...own, [MODEL]: "acme/m-1", [EFFORT]: "high", [FORK]: "ses_a" }), own);
   a.sessionID = "ses_b";
   await shows("w1:p1", "ses_b");
   await host.prompt("ses_a");
@@ -329,6 +331,105 @@ test("a conversation's command runs as the pane that shows it, and never as the 
   const another = { HIDE_PANE_ID: "w9:p9", HIDE_INSTALL: "root:/another" };
   await host.call("ses_b", "shell", { command: "hide inbox" }, "call_8");
   assert.deepEqual(host.command("hide inbox", another), another);
+});
+
+const MODEL = "HIDE_OPENCODE_MODEL";
+const EFFORT = "HIDE_OPENCODE_EFFORT";
+const FORK = "HIDE_OPENCODE_FORK";
+const PROMPT_FILE = "HIDE_OPENCODE_PROMPT_FILE";
+
+/** The variable of a start whose first prompt is `text`, in a file as Hide keeps it. */
+function prompted(text) {
+  const file = path.join(KIT, "first-prompt");
+  writeFileSync(file, `--prompt=${text}`);
+  return { [PROMPT_FILE]: file };
+}
+
+test("a start with a model opens a conversation that has it before OpenCode sends anything", async (t) => {
+  const { host } = await two(t);
+  letters({ "w1:p3": ["3"], "w1:p4": ["4"] });
+  host.defaultModel = undefined;
+  const starts = [
+    [{ [MODEL]: "router/vendor/m-1", [EFFORT]: "high" }, `/new -x "한글"\n'둘째' 줄 $HOME\n`.repeat(500), { providerID: "router", id: "vendor/m-1", variant: "high" }],
+    [{ [MODEL]: "acme/m-2" }, "", { providerID: "acme", id: "m-2" }],
+    [{ [EFFORT]: "low" }, "fix it", { providerID: "acme", id: "usual", variant: "low" }],
+  ];
+  for (const [index, [env, text, model]] of starts.entries()) {
+    const pane = `w1:p${index + 3}`;
+    const view = await host.terminal(pane, undefined, { ...env, ...(text ? prompted(text) : {}) });
+    // A server that has just started learns its default model a moment later.
+    if (!env[MODEL]) setTimeout(() => (host.defaultModel = { providerID: "acme", id: "usual" }), 200);
+    await view.opened;
+    assert.deepEqual(host.sessions.get(view.sessionID).model, model, "the pane shows it from the start");
+    assert.ok(!view.left.some((name) => name.startsWith("HIDE_OPENCODE_")), "and no program after this one sees it");
+    assert.ok(!existsSync(path.join(KIT, "first-prompt")), "its file goes once it is read");
+    if (text) {
+      const sent = await until("the prompt", () => host.asked.find((each) => each.sessionID === view.sessionID));
+      assert.deepEqual([sent.text, sent.model], [text, model]);
+      assert.match(sent.given, /HIDE-GUIDANCE/);
+    }
+    await shows(pane, view.sessionID);
+  }
+  assert.match(host.asked[0].given, /LETTER-3\./, "the conversation is its pane's before its first prompt");
+  assert.equal(host.asked.length, 2, "one with no prompt sends none");
+});
+
+test("no first prompt goes before OpenCode read its settings, which name the model it goes to", async (t) => {
+  const { host } = await two(t);
+  host.settings = false;
+  host.defaultModel = { providerID: "other", id: "by-its-key" };
+  const plain = await host.terminal("w1:p3", undefined, {}, ["--prompt=fix it"]);
+  const effort = await host.terminal("w1:p4", undefined, { [EFFORT]: "low", ...prompted("fix it") });
+  let opened = 0;
+  for (const view of [plain, effort]) view.opened.then(() => (opened += 1));
+  await sleep(300);
+  assert.deepEqual([opened, host.asked], [0, []], "OpenCode sends nothing while it waits for a plugin");
+  host.defaultModel = { providerID: "acme", id: "usual" };
+  host.settings = true;
+  await Promise.all([plain.opened, effort.opened]);
+  assert.deepEqual(host.sessions.get(effort.sessionID).model, { providerID: "acme", id: "usual", variant: "low" });
+  // One with no prompt has nothing to hold back.
+  host.settings = false;
+  const bare = await host.terminal("w1:p5");
+  assert.equal(typeof bare.cleanup, "function");
+});
+
+test("a start whose conversation cannot be made ends in words and sends nothing", async (t) => {
+  const { host } = await two(t);
+  const words = [];
+  t.mock.method(process.stderr, "write", (text) => words.push(text));
+  t.mock.method(process, "exit", (code) => words.push(code));
+  const bare = await host.terminal("w1:p3", undefined, { [MODEL]: "gpt-9", ...prompted("fix it") });
+  await bare.opened;
+  host.refuses = "the server is ending";
+  const refused = await host.terminal("w1:p4", undefined, { [MODEL]: "acme/m-1", [EFFORT]: "high", ...prompted("fix it") });
+  await refused.opened;
+  await (await host.terminal("w1:p6", undefined, { [MODEL]: "acme/m-1", [PROMPT_FILE]: path.join(KIT, "gone") })).opened;
+  await (await host.terminal("w1:p5", undefined, { [FORK]: "ses_a" })).opened;
+  t.mock.restoreAll();
+  assert.match(words.splice(4, 2)[0], /^hide: OpenCode could not start with the model acme\/m-1: ENOENT.* Nothing was sent\.\n$/);
+  assert.deepEqual(words, [
+    "hide: OpenCode could not start with the model gpt-9: OpenCode names a model with its provider first, as provider/model. Nothing was sent.\n",
+    1,
+    "hide: OpenCode could not start with the model acme/m-1 and the effort high: the server is ending. Nothing was sent.\n",
+    1,
+    "hide: OpenCode could not start with a copy of the conversation to fork: the server is ending. Nothing was sent.\n",
+    1,
+  ]);
+  assert.deepEqual([host.asked, bare.destroyed, refused.destroyed, refused.sessionID], [[], true, true, undefined]);
+});
+
+test("a start that forks a conversation opens on a copy of it, the pane's from its first word", async (t) => {
+  const { host } = await two(t);
+  const asked = calls("session").length;
+  const view = await host.terminal("w1:p3", undefined, { [FORK]: "ses_a" });
+  await view.opened;
+  assert.deepEqual([view.sessionID, host.sessions.get("ses_forked").fork], ["ses_forked", { sessionID: "ses_a" }]);
+  assert.ok(!view.left.includes(FORK), "and no program after this one sees it");
+  await shows("w1:p3", "ses_forked");
+  const told = calls("session").slice(asked).filter(({ pane }) => pane === "w1:p3").map(({ question }) => question.session_id);
+  assert.deepEqual([...new Set(told)], ["ses_forked"], "it never says that it shows the source");
+  assert.deepEqual(host.asked, [], "a fork sends nothing");
 });
 
 test("the pane's turn follows its conversation, the person's answers and what covers the prompt", async (t) => {

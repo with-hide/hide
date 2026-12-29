@@ -85,6 +85,9 @@ pub enum ThreadInputState {
     /// The agent was at work, so the words wait in the pane's line
     /// (`queue`), typed at a later rest (PRD desk-queue B1).
     Queued,
+    /// The answers a pane's sheet left waiting are out of the pane's line
+    /// and will never be typed.
+    TakenBack,
     /// Nothing was typed into the pane; `reason` says why.
     Refused,
 }

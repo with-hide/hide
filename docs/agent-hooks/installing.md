@@ -15,8 +15,8 @@ Its own records are the exception: they stay in the state folder of the daemon t
 | Pi | `~/.pi/agent/extensions/hide.ts` (see [Pi and omp: Hide's extension](pi-omp.md#pi-and-omp-hides-extension)) |
 | omp | `~/.omp/agent/extensions/hide.ts` (same section) |
 | Hermes Agent | `~/.hermes/plugins/hide/` (`%LOCALAPPDATA%\hermes` on Windows), and the one name `hide` in `config.yaml` ([Hermes Agent: Hide's plugin](hermes.md#what-is-written)) |
+| OpenCode | `~/.config/opencode/plugins/hide/` ([OpenCode: Hide's plugin](opencode.md#what-is-written)) |
 | Gajae-Code | `~/.gjc/agent/extensions/hide.ts` ([Gajae-Code: Hide's extension](gjc.md)) |
-| OpenCode, once Hide offers it | `~/.config/opencode/plugins/hide/` ([OpenCode: Hide's plugin](opencode.md#what-is-written)) |
 | Grok | `~/.grok/hooks/hide.json`, Hide's own file ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)) |
 
 On Windows `~` is the account's profile folder (`%USERPROFILE%`), where Claude Code, Codex, Grok keeps these files and Pi, omp and Gajae-Code load their extensions from.

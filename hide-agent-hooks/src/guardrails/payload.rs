@@ -417,7 +417,7 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 }
 
 /// What `tool` of `dialect`'s runtime with `input` does, for a hook payload
-/// and for the scripts of Pi, omp, Hermes and OpenCode alike. A shell call carries
+/// and for the scripts of Pi, omp, gjc, Hermes and OpenCode alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
     let text = |keys: &[&str]| {
@@ -750,7 +750,9 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
 /// not offer yet among them.
 #[cfg(test)]
 pub(crate) fn guarded_rows() -> impl Iterator<Item = &'static hide_agent_adapter::AgentAdapter> {
-    hide_agent_adapter::declared().filter(|row| row.guard.is_some())
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .filter(|row| row.guard.is_some())
 }
 
 /// A write of the file `path` as each runtime's plainest file tool sends it,

@@ -123,13 +123,12 @@ it("lists the installed agents in the supported order with a switch each, and fo
   expect(q('[data-agent-docs="codex"]')?.getAttribute("href")).toBe("https://learn.chatgpt.com/docs/build-skills");
   // One machine: no switch at the top.
   expect(q("[data-agents-machines]")).toBeNull();
-  // Gemini CLI, Cursor and OpenCode are not supported: a row an older helper still reports is not drawn (B1, B9).
+  // Gemini CLI and Cursor are not supported: a row an older helper still reports is not drawn (B1, B9).
   await unmount();
-  const older = await mount(state([device("local", { kit: kit([...SIX, partial("gemini-cli", { label: "Gemini CLI" }), partial("cursor", { label: "Cursor" }), agent("opencode", { label: "OpenCode" })]) })]));
+  const older = await mount(state([device("local", { kit: kit([...SIX, partial("gemini-cli", { label: "Gemini CLI" }), partial("cursor", { label: "Cursor" })]) })]));
   expect(older.all("[data-agent-row]")).toHaveLength(6);
   expect(older.text()).not.toContain("Gemini");
   expect(older.text()).not.toContain("Cursor");
-  expect(older.text()).not.toContain("OpenCode");
   await older.unmount();
 });
 

@@ -853,9 +853,11 @@ mod tests {
         AdapterId::all()
             .filter_map(|adapter| {
                 // Every built-in agent but Echo, by its kind.
-                let name = ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
-                    .into_iter()
-                    .find(|name| *name == adapter.as_str())?;
+                let name = [
+                    "claude", "codex", "grok", "pi", "omp", "agy", "gjc", "hermes", "opencode",
+                ]
+                .into_iter()
+                .find(|name| *name == adapter.as_str())?;
                 Some((
                     name,
                     look(
@@ -885,7 +887,9 @@ mod tests {
                 ("agy", (DeskAgentState::Ready, None)),
                 // An agent a definition file adds runs its own program:
                 // nothing is fetched for it.
+                ("gjc", (DeskAgentState::Ready, None)),
                 ("hermes", (DeskAgentState::Ready, None)),
+                ("opencode", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.
@@ -914,12 +918,9 @@ mod tests {
         );
         // The program an added agent's `[acp] run` starts with.
         let added = self::looked(Ok(()), &["hermes"], &[]);
-        assert_eq!(
-            added[6],
-            (
-                "hermes",
-                (DeskAgentState::CliMissing, Some("hermes".into()))
-            )
-        );
+        assert!(added.contains(&(
+            "hermes",
+            (DeskAgentState::CliMissing, Some("hermes".into()))
+        )));
     }
 }

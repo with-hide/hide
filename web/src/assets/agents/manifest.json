@@ -56,6 +56,14 @@
       "retrieved": "2026-12-27"
     },
     {
+      "id": "opencode",
+      "file": "opencode.svg",
+      "source_url": "https://raw.githubusercontent.com/anomalyco/opencode/v2.6.7/packages/identity/mark.svg",
+      "license": "MIT (repository license); the vendor's own identity mark",
+      "modification": "as published",
+      "retrieved": "2026-12-28"
+    },
+    {
       "id": "gjc",
       "file": "gjc.png",
       "source_url": "https://raw.githubusercontent.com/Yeachan-Heo/gajae-code/v0.24.1/assets/character.png",

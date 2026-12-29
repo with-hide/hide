@@ -122,13 +122,13 @@ describe("the Project tool", () => {
     await act(async () => useShellStore.setState({ rest: { ...rest, ui_state: { ...rest.ui_state, rail_counts_shown: false } } }));
     expect(container.querySelector("[data-lane-todo-count]")).toBeNull();
     expect(container.querySelector('[data-lane-tool="project"]')?.getAttribute("aria-description")).toBe("1 left behind");
-    expect(container.querySelector('[data-lane-tool="memory"]')?.getAttribute("aria-description")).toBe("Suggestions 2 · Memory 1");
+    expect(container.querySelector('[data-lane-tool="memory"]')?.getAttribute("aria-description")).toBe("Memory 1 · Suggestions 2");
   });
 
   it("counts what Hide AI asks on its icon, apart from the Project's 흘린 것", async () => {
     await render(snapshot(status()), null, null, suggestionsProject({ counts: { suggestions: 2, rail: 3 } }));
     expect(container.querySelector('[data-lane-tool="memory"] [data-lane-todo-count]')?.textContent).toBe("3");
-    expect(container.querySelector('[data-lane-tool="memory"]')?.getAttribute("aria-description")).toBe("Suggestions 2 · Memory 1");
+    expect(container.querySelector('[data-lane-tool="memory"]')?.getAttribute("aria-description")).toBe("Memory 1 · Suggestions 2");
     await render(snapshot(status()), null, null, suggestionsProject({ enabled: false }));
     expect(container.querySelector('[data-lane-tool="memory"] [data-lane-todo-count]')).toBeNull();
     await render(snapshot(status()), null, null, suggestionsProject({ workspace_id: "other", counts: { suggestions: 2, rail: 3 } }));

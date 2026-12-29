@@ -160,10 +160,12 @@ fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchFile {
-    /// How the CLI takes a model.
+    /// How the CLI takes a model: its option's words, or one word `NAME={}`,
+    /// a variable of that one start, for a CLI with no such option whose model
+    /// Hide's own script in it chooses (`hide_agent_adapter::Launch::start_variables`).
     pub model: Vec<String>,
-    /// How the CLI takes one of the file's `efforts`; empty for a CLI Hide
-    /// starts with its own default only.
+    /// How the CLI takes one of the file's `efforts`, in either form of
+    /// `model`; empty for a CLI Hide starts with its own default only.
     pub effort: Vec<String>,
     /// The options that start the agent without asking before each tool call,
     /// each as its words with the option's name first: the words its `--help`
@@ -175,6 +177,12 @@ pub struct LaunchFile {
     /// word after it, or the rest of the same word after an option that ends
     /// with `=`, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
+    /// The variable that names the file of a start's first prompt instead, in
+    /// a start that hands `model` or `effort` over as variables: Hide's script
+    /// that makes such a conversation sends its prompt too, and a CLI that had
+    /// it on its command line as well would send it again.
+    #[serde(default)]
+    pub prompt_file: Option<String>,
     /// The first character that has the CLI read a prompt as something else,
     /// a file's name, even where `prompt` hands it over: a prompt that begins
     /// with it gets a space before it. Left out for a CLI that has none.
@@ -182,7 +190,9 @@ pub struct LaunchFile {
     pub prompt_spaced: Option<char>,
     /// The words that open a conversation as a new one; for a CLI that has
     /// none, the words of the file's resume, or no word where one of
-    /// `fork_typed` takes the conversation.
+    /// `fork_typed` takes the conversation; or one variable,
+    /// `HIDE_<NAME>={session}`, for a CLI whose start Hide's script in it
+    /// opens on the copy.
     pub fork: Vec<String>,
     /// The CLI's own commands that make the fork, for a CLI with no option
     /// for one: Hide types them in this order, each once the agent rests
@@ -374,6 +384,17 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     if !launch.effort.is_empty() && efforts.is_empty() {
         return Err(format!("{name}: launch.effort needs efforts"));
     }
+    // A variable is all a choice is handed over by: beside an option of the
+    // same choice one of the two would go unread.
+    for (field, words) in [("model", &launch.model), ("effort", &launch.effort)] {
+        let variable = words.iter().any(|word| is_start_variable(word, VALUE));
+        let option = words.first().is_some_and(|word| word.starts_with('-'));
+        if !words.is_empty() && (variable == option || (variable && words.len() > 1)) {
+            return Err(format!(
+                "{name}: launch.{field} is an option's words or one variable, NAME={VALUE}"
+            ));
+        }
+    }
     if matches!(launch.full_access, OrFalse::Off(true)) || matches!(launch.quit, OrFalse::Off(true))
     {
         return Err(format!(
@@ -398,8 +419,29 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     if launch.prompt.is_empty() {
         return Err(format!("{name}: launch.prompt is empty"));
     }
+    if let Some(variable) = &launch.prompt_file
+        && (!is_start_variable(&format!("{variable}={VALUE}"), VALUE)
+            || !launch
+                .model
+                .iter()
+                .any(|word| is_start_variable(word, VALUE)))
+    {
+        return Err(format!(
+            "{name}: launch.prompt_file is a variable, HIDE_<NAME>, beside a model that is one"
+        ));
+    }
     let opens = launch.fork_typed.len() > 1;
     check_words(name, "launch.fork", &launch.fork, usize::from(!opens))?;
+    if launch
+        .fork
+        .iter()
+        .any(|word| is_start_variable(word, SESSION))
+        && (launch.fork.len() > 1 || !launch.fork_typed.is_empty())
+    {
+        return Err(format!(
+            "{name}: launch.fork is words or one variable, NAME={SESSION}, which needs no fork_typed"
+        ));
+    }
     match launch.fork_typed.as_slice() {
         [] => {}
         [make] => check_command(name, "launch.fork_typed", make)?,
@@ -436,6 +478,20 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
         ));
     }
     Ok(())
+}
+
+/// Whether a word of a start hands its `value` over as a variable: `NAME={}`
+/// or `NAME={session}`, with a name of `HIDE_`, which no CLI reads for itself.
+pub(crate) fn is_start_variable(word: &str, value: &str) -> bool {
+    word.strip_suffix(value)
+        .and_then(|word| word.strip_suffix('='))
+        .and_then(|name| name.strip_prefix("HIDE_"))
+        .is_some_and(|rest| {
+            !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+        })
 }
 
 /// A command of the agent's own as it is typed: a slash and one word.
@@ -1007,8 +1063,8 @@ pub enum Hooks {
     Omp,
     Agy,
     Hermes,
-    Gjc,
     OpenCode,
+    Gjc,
     /// No hook, no session reader: the state is read from the screen.
     None,
 }
@@ -2407,11 +2463,34 @@ mod tests {
             ("\"{session}\"", "\"session\""),
             ("ctrl+c", "ctrl+d"),
             ("\"every\"", "\"macos\""),
+            // A choice goes by an option or by one variable of Hide's.
+            (
+                "[\"--model\", \"{}\"]",
+                "[\"--model\", \"HIDE_X_MODEL={}\"]",
+            ),
+            (
+                "[\"--model\", \"{}\"]",
+                "[\"HIDE_X_MODEL={}\", \"--model\"]",
+            ),
+            ("[\"--model\", \"{}\"]", "[\"X_MODEL={}\"]"),
+            ("[\"--model\", \"{}\"]", "[\"HIDE_X_MODEL\"]"),
         ] {
             let text = LAUNCH.replacen(right, wrong, 1);
             assert_ne!(text, LAUNCH, "{right}");
             assert!(builtin(&text).is_err(), "{wrong}");
         }
+        let variable = LAUNCH.replace("[\"--model\", \"{}\"]", "[\"HIDE_X_MODEL={}\"]");
+        assert_eq!(
+            builtin(&variable).unwrap().launch.unwrap().model,
+            ["HIDE_X_MODEL={}"]
+        );
+        // Its prompt then goes by a file one more variable names.
+        let file = |text: &str, name: &str| {
+            builtin(&text.replace("fork =", &format!("prompt_file = \"{name}\"\nfork =")))
+        };
+        file(&variable, "HIDE_X_PROMPT_FILE").unwrap();
+        assert!(file(&variable, "X_PROMPT_FILE").is_err());
+        assert!(file(LAUNCH, "HIDE_X_PROMPT_FILE").is_err());
         // A fork by typed commands: one makes it, and one before that takes
         // the conversation the words did not open.
         let typed = |fork: &str, commands: &str, reports: bool| {
@@ -2431,8 +2510,13 @@ mod tests {
         let takes = "[\"/resume {session}\", \"/branch\"]";
         typed(resumed, "[\"/fork\"]", false).unwrap();
         typed("[]", takes, true).unwrap();
+        // Or a start opens on the copy, by one variable of Hide's.
+        let named = "[\"HIDE_X_FORK={session}\"]";
+        typed(named, "[]", false).unwrap();
         for (fork, commands, reports) in [
             ("[]", "[\"/fork\"]", true),
+            (named, "[\"/fork\"]", true),
+            ("[\"HIDE_X_FORK={session}\", \"--new\"]", "[]", true),
             (resumed, takes, true),
             ("[]", takes, false),
             ("[]", "[\"/resume\", \"/branch\"]", true),

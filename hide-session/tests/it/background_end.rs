@@ -641,7 +641,7 @@ fn omp_draws_each_job_of_its_async_result() {
 #[test]
 fn the_definition_files_say_which_agents_draw_the_line() {
     // Exactly the agents whose sample above draws a line (Hermes's is in
-    // `hermes.rs`, gjc's in `gjc.rs`): an agent declared here has its records' end read, and no
+    // `hermes.rs`, OpenCode's in `opencode.rs`, gjc's in `gjc.rs`): an agent declared here has its records' end read, and no
     // other draws one.
     let declared = ADAPTERS
         .iter()
@@ -656,6 +656,7 @@ fn the_definition_files_say_which_agents_draw_the_line() {
         "Omp",
         "Antigravity",
         "Hermes",
+        "OpenCode",
         "Gjc",
     ];
     assert_eq!(declared, sampled.map(str::to_owned).into_iter().collect());

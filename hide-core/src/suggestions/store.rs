@@ -10,9 +10,9 @@ use super::lifecycle::LineLife;
 use super::notebook::{Applied, Line, LineId, Notebook};
 use super::policy;
 use super::settings::Settings;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -109,6 +109,51 @@ pub enum Opened {
 
 pub struct SuggestionStore {
     connection: Connection,
+}
+
+/// The Projects whose Hide AI the operator turned off as a whole, and those
+/// whose record cannot be read, which nobody can say are on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HideAiSwitches {
+    pub off: BTreeSet<String>,
+    pub unread: BTreeSet<String>,
+}
+
+/// The Projects' Hide AI switches, read beside the worker that writes the
+/// store. A store not made yet holds none; one that cannot be read is an
+/// error, never "none off". It is opened for writing though it only reads: a
+/// read-only connection cannot open a WAL store that no writer holds open.
+pub fn hide_ai_switches(path: &Path) -> Result<HideAiSwitches, String> {
+    let mut switches = HideAiSwitches::default();
+    if !path.exists() {
+        return Ok(switches);
+    }
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
+    connection
+        .busy_timeout(Duration::from_secs(2))
+        .map_err(failed)?;
+    let mut statement = connection
+        .prepare("SELECT id,state FROM projects")
+        .map_err(failed)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(failed)?;
+    for row in rows {
+        let (project, state) = row.map_err(failed)?;
+        match decode::<ProjectState>(&state) {
+            Ok(state) if state.settings.hide_ai_enabled => {}
+            Ok(_) => {
+                switches.off.insert(project);
+            }
+            Err(_) => {
+                switches.unread.insert(project);
+            }
+        }
+    }
+    Ok(switches)
 }
 
 enum OpenFailure {

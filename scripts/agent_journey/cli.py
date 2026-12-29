@@ -47,10 +47,10 @@ KIT_SECONDS = 90
 # and kit, then each measured agent's cells. Keyless, on the fake model or the
 # stand-ins, an agent took 4 to 7 minutes on macOS and up to 9 on Windows,
 # whose failing cells wait out their windows (seven took 60 minutes in run
-# 39099935719 and ran past 61 in 39104633599), so seven get 75 minutes,
-# inside the CI step's 95, as eight's 85 are. A real provider's turns are slower and
+# 39099935719 and ran past 61 in 39104633599), so nine get 95 minutes,
+# inside the CI step's 105. A real provider's turns are slower and
 # the journey waits up to 120 s for a title, so a local run on the operator's
-# logins gives each agent 15 minutes: eight make 125 minutes. In CI the
+# logins gives each agent 15 minutes: seven make 110 minutes. In CI the
 # journey ends itself, writes its report and cleans up before its step would
 # (scripts/tests/test_agent_journey_workflow.py).
 SETUP_SECONDS = 5 * 60
@@ -399,7 +399,7 @@ def first_run(runtime, key, kind, launch, environment):
     (fake_lane.FIRST_RUN), and what ends its background process after its cells
     (`last_run`), kept for the agents that have one."""
     if kind in fake_lane.LAST_RUN:
-        runtime.last_runs[key] = ([str(launch), *fake_lane.LAST_RUN[kind]], environment)
+        runtime.last_runs[key] = (kind, [str(launch), *fake_lane.LAST_RUN[kind]], environment)
     if kind in fake_lane.FIRST_RUN:
         runtime.owner.run([str(launch), *fake_lane.FIRST_RUN[kind]], env=environment, tree_write=True)
 
@@ -409,8 +409,8 @@ def last_run(runtime, key, account=None):
     and in the profile's `account` when it had one."""
     if key not in runtime.last_runs:
         return
-    argv, environment = runtime.last_runs.pop(key)
-    homes = [{}] + ([{"HERMES_HOME": account["folder"]}] if account else [])
+    kind, argv, environment = runtime.last_runs.pop(key)
+    homes = [{}] + ([fake_lane.LAST_RUN_ACCOUNT[kind](account["folder"])] if account else [])
     for home in homes:
         runtime.owner.run(argv, env={**environment, **home}, check=False)
 
@@ -601,6 +601,9 @@ def main(argv=None):
                 or not next(row for row in contract if row["id"] == key)["model_flag"]):
             refuse("invalid_model_override")
         models[key] = model
+    if fake:
+        models = {**{row["id"]: fake_lane.MODELS[row["agent_cli"]] for row in contract
+                     if row["agent_cli"] in fake_lane.MODELS}, **models}
     unmeasured = {}
     if fixture_bin:
         # The stand-ins imitate Claude Code and Codex only (web/e2e/shims/live-check.h).

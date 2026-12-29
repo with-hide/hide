@@ -108,6 +108,17 @@ describe("the Memory tab", () => {
     expect(sent("memory_open")).toHaveLength(2);
   });
 
+  it("says where Memory was turned off for every project in place of a button that would turn nothing on", async () => {
+    await clientI18n.changeLanguage("en");
+    const actions = createActions((event) => { events.push(event); return accepted; });
+    await act(async () => {
+      useShellStore.setState({ connection: "live", rest: { ...rest, status: { background_ai: { memory: false } } } as unknown as SnapshotRest, memory: { project: memory({ enabled: false }) } });
+      root.render(<TooltipProvider><MemoryTab actions={actions} /></TooltipProvider>);
+    });
+    expect(container.querySelector("[data-memory-off-for-all]")?.textContent).toContain("Memory is off in Settings › Hide AI");
+    expect(container.querySelector("[data-memory-switch]")).toBeNull();
+  });
+
   it("opens the front Project's Memory from the rail whichever tool shows", async () => {
     await render(memory({ questions: [{ kind: "failed", number: 7, title: "card 7", start_failure: null }] }), "changes");
     expect(sent("memory_open")).toEqual([{ workspace_id: "p" }]);

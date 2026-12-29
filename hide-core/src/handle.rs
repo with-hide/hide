@@ -1009,6 +1009,24 @@ impl Core {
                     }
                 }
             }
+            "session_asks_answer" => {
+                match serde_json::from_value::<crate::runtime::AsksAnswerPayload>(payload) {
+                    Ok(payload) => runtime.answer_session_asks_answered(payload, Some(reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
+            "session_asks_take_back" => {
+                match serde_json::from_value::<crate::runtime::AsksTakeBackPayload>(payload) {
+                    Ok(payload) => runtime.take_back_asks_answers(payload, Some(&reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
             "session_thread_interrupt" => {
                 match serde_json::from_value::<crate::runtime::ThreadInterruptPayload>(payload) {
                     Ok(payload) => runtime.interrupt_session_thread_answered(payload, Some(reply)),

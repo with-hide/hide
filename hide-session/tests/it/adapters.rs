@@ -136,6 +136,7 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
         Agent::Omp,
         Agent::Antigravity,
         Agent::Hermes,
+        Agent::OpenCode,
         Agent::Gjc,
         Agent::Cursor,
     ];
@@ -146,8 +147,6 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
     assert_eq!(Agent::from_kind("cursor"), Some(Agent::Cursor));
     assert!(hide_agent_adapter::adapter("cursor").is_none());
     assert!(hide_agent_adapter::start_kind("cursor").is_none());
-    // OpenCode's reader waits outside every listing until Hide can start it.
-    assert_eq!(Agent::from_kind("opencode"), None);
 }
 
 /// 2026-10-03T01:00:00Z, when every fixture's conversation starts.
@@ -4245,6 +4244,24 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
             .find(|event| event.kind == LabelEventKind::Human)
             .unwrap();
         let original = work_turn(&transcript.events, first.offset).unwrap();
+        // Each turn's messages are the agent's own, one by one.
+        let mut messages = 0;
+        for (at, event) in transcript.events.iter().enumerate() {
+            if event.kind != LabelEventKind::Human {
+                continue;
+            }
+            let said: Vec<_> = transcript.events[at + 1..]
+                .iter()
+                .take_while(|event| event.kind != LabelEventKind::Human)
+                .filter(|event| event.kind == LabelEventKind::Assistant)
+                .map(|event| event.text.trim_end_matches('\n'))
+                .collect();
+            let turn = work_turn(&transcript.events, event.offset).unwrap();
+            let read: Vec<_> = turn.said().filter(|said| !said.is_empty()).collect();
+            assert_eq!(read, said, "{agent:?}");
+            messages += said.len();
+        }
+        assert!(messages > 0, "{agent:?}");
         let request = WorkTurnRequest {
             agent,
             session_id: request(agent).reference_value,
@@ -4262,6 +4279,7 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
         changed.witness = hide_session::label_transcript::WorkTurn {
             request: "another turn".into(),
             assistant: original.assistant,
+            messages: Vec::new(),
         }
         .witness();
         assert_eq!(

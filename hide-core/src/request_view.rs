@@ -476,8 +476,8 @@ fn answer_of(facts: &RowFacts, offset: u64, request_at: u64) -> Option<TurnAnswe
 }
 
 /// The shown request's one line: the label's summary of the message at its
-/// offset, else its first line of text with the spaces folded and a Hide
-/// letter's header left out, cut. `None` for a request with no text (an
+/// offset, else its first line of text with the spaces folded, a Hide
+/// letter's header and the questions an answer names left out, cut. `None` for a request with no text (an
 /// image alone, which the shell counts).
 fn request_summary(request: &Request, turns: &[RecentTurn]) -> Option<String> {
     let summary = request.offset.and_then(|offset| {
@@ -490,7 +490,10 @@ fn request_summary(request: &Request, turns: &[RecentTurn]) -> Option<String> {
         let first = request
             .text
             .lines()
-            .filter(|line| hide_session::envelope_header(line).is_none())
+            .filter(|line| {
+                hide_session::envelope_header(line).is_none()
+                    && crate::session_answer::named_questions(line).is_empty()
+            })
             .find_map(|line| display_text::one_line(line, MAX_LINE_CHARS))?;
         Some(truncate_phrase(&first, MAX_FIRST_LINE_CHARS))
     })

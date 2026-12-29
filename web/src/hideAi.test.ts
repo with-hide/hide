@@ -46,7 +46,7 @@ function provider(id: string, over: Partial<AiProvider> = {}): AiProvider {
 }
 
 function ai(providers: AiProvider[], over: Partial<BackgroundAi> = {}): BackgroundAi {
-  return { enabled: true, provider: "claude", chosen: true, providers, fallback: [], refusal: null, unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", agent_summary: false, usage_limit: null, ...over };
+  return { enabled: true, provider: "claude", chosen: true, providers, fallback: [], refusal: null, unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", agent_summary: false, usage_limit: null, memory: true, memory_notice: false, model_picked: true, ...over };
 }
 
 describe("the model menu (B36)", () => {

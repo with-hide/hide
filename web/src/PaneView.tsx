@@ -31,7 +31,7 @@ import { PaneThreadChip } from "./PaneThreadChip";
 import { asksOperator } from "./paneAsk";
 import { PaneAskMark, type AskRowGround } from "./PaneAskRow";
 import { usePaneTurnRowMode } from "./drawnDisplay";
-import { PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
+import { PaneForkMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { ConversationToggle, PaneHeadBar } from "./PaneHead";
 import { FocusVeil } from "./components/focus-veil";
@@ -532,7 +532,6 @@ export const PaneView = memo(function PaneView({
           pr={agentKind ? <span className="contents pane-head-tight:hidden"><PanePrChip paneId={paneId} actions={actions} /></span> : null}
         />
         {agentKind ? <PaneAskMark paneId={paneId} header={header} actions={actions} /> : null}
-        {agentKind ? <PaneOpenAsksMark paneId={paneId} header={header} actions={actions} /> : null}
         {agentKind && lettersWaiting + noticesWaiting > 0 ? <PaneLetterButton paneId={paneId} letters={lettersWaiting} notices={noticesWaiting} unreadable={lettersUnreadable} onDeliver={actions.deliverLettersNow} /> : null}
         <span data-pane-move-blank="true" className="h-full flex-1" />
         </>}

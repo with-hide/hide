@@ -44,6 +44,14 @@ const MEMORY_START = '<hide-memory-receipt event="SessionStart"';
 // What a pane's own shell gives a `hide` command to say whose it is, and with it which `hide` that is.
 const PANE_NAMES = __HIDE_PANE_NAMES__;
 const PROGRAM_NAME = "HIDE_INSTALL_CLI";
+// What a start hands over: the model and the effort chosen for it with the file of its first prompt, or the conversation
+// it opens a copy of. The terminal's alone, for that one start.
+export const CHOICE = {
+  model: "__HIDE_MODEL_NAME__",
+  effort: "__HIDE_EFFORT_NAME__",
+  fork: "__HIDE_FORK_NAME__",
+  file: "__HIDE_PROMPT_FILE_NAME__",
+};
 
 __HIDE_HELPER_CALL__
 
@@ -426,6 +434,8 @@ async function onResult(state, event) {
  */
 function onCommand(state, event) {
   const env = event.env;
+  // The terminal keeps the variables it was started with for its conversations, the start's choice among them.
+  if (env) for (const name of Object.values(CHOICE)) env[name] = undefined;
   let calls = [...state.calls].filter(([, call]) => call.command === event.command);
   // The same command of two conversations at once is told apart by the terminal that gave its variables.
   const beside = calls.filter(([, call]) => paneOf(call.of) !== null && paneOf(call.of) === env?.HIDE_PANE_ID);
@@ -493,7 +503,7 @@ async function setup(ctx) {
   if (!helperPresent()) return undefined;
   // The server's own pane variables are those of the pane that started it, and would be a conversation's wherever its
   // terminal gave it none. A terminal that serves itself has its own.
-  if (process.argv.includes("--service")) for (const name of [...PANE_NAMES, PROGRAM_NAME]) delete process.env[name];
+  if (process.argv.includes("--service")) for (const name of [...PANE_NAMES, PROGRAM_NAME, ...Object.values(CHOICE)]) delete process.env[name];
   const env = { ...process.env };
   for (const name of PANE_NAMES) delete env[name];
   const state = {

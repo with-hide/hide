@@ -8,7 +8,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
 import { PaneAskMark } from "./PaneAskRow";
-import { PaneHeadChildren, PaneHeaderBand, PaneOpenAsksMark, PanePrChip, PaneRecordButton } from "./PaneHeaderBand";
+import { PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton } from "./PaneHeaderBand";
 import type { AgentRow, PaneBand, PaneHeader, PaneFocusRequest, SessionPull, SnapshotRest, Workspace } from "./snapshot";
 import { localDeviceId } from "./snapshot";
 import { LOCAL } from "../test/legacyAgentRow";
@@ -738,7 +738,7 @@ it("makes the whole row one trigger behind its words, its own controls keeping t
     await act(async () => trigger.click());
     const sheet = document.querySelector("[data-pane-ask-sheet=parent]")!;
     expect(sheet.querySelector('[data-pane-ask-line="band"]')?.textContent).toContain("자식 검증 (child)하위 검증 권한이 필요합니다");
-    expect(sheet.querySelector("[data-pane-ask-request]")?.textContent).toBe("Review the child's work");
+    expect(sheet.querySelector("[data-pane-answer-field], [data-pane-answer-send]"), "a child's ask is answered where the child is").toBeNull();
   } finally { await unmount(); }
 });
 
@@ -776,7 +776,7 @@ it("puts a question away from the row, shows the next, and offers the last one b
   const row = () => container.querySelector("[data-pane-header-band]");
   const said = () => [row()?.querySelector("[data-pane-ask-lead]")?.textContent, row()?.querySelector("[data-pane-ask-text]")?.textContent];
   const press = (selector: string) => act(async () => row()!.querySelector<HTMLButtonElement>(selector)!.click());
-  const sent = () => events.map((event) => { const { id, status } = event.payload as { id: string; status: string }; return [event.kind, id, status]; });
+  const sent = () => events.filter((event) => event.kind === "session_missed_status").map((event) => { const { id, status } = event.payload as { id: string; status: string }; return [event.kind, id, status]; });
   try {
     await draw(["m1", "m2"]);
     expect(said()).toEqual(["To check 2", "Which cards should go?"]);
@@ -812,12 +812,11 @@ it("opens every question whole over the row, puts one away and brings it back th
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-ask-open=solo]")!.click());
     // The band's question is one of the kept ones, so it is listed once.
     expect([...sheet()!.querySelectorAll("[data-pane-ask-line] p")].map((words) => words.textContent)).toEqual(["Which cards should go?", "Custom viewer now or later?"]);
-    expect(sheet()!.querySelector("[data-pane-ask-request]")?.textContent).toBe("Rework the overview");
     await act(async () => line("m1").querySelector<HTMLButtonElement>("[data-pane-ask-away]")!.click());
     expect(line("m1").dataset.away).toBe("true");
     await act(async () => line("m1").querySelector<HTMLButtonElement>("[data-pane-ask-undo]")!.click());
     expect(line("m1").dataset.away).toBeUndefined();
-    expect(events.map((event) => (event.payload as { status: string }).status)).toEqual(["dismissed", "open"]);
+    expect(events.flatMap((event) => (event.payload as { status?: string }).status ?? [])).toEqual(["dismissed", "open"]);
     await act(async () => sheet()!.querySelector<HTMLButtonElement>("[data-pane-ask-fold]")!.click());
     expect(sheet()).toBeNull();
   } finally { await unmount(); }
@@ -849,7 +848,7 @@ it("says what a waiting turn waits for on the card, in the sidebar's words", asy
 
 // docs/UI_BEHAVIOR.md, Pane turn row mode: the questions still waiting end
 // the pane's second row's turn as words, `· 확인할 것 N` (`To check N`), whose press
-// opens the turn card that lists them; with nothing else on the row the oldest
+// opens the sheet they are answered on; with nothing else on the row the oldest
 // question's words follow them; the head draws them only while the row is off,
 // and a pane with none draws nothing in either place.
 it("counts a pane's waiting questions as the tail of its second row, on the head only when the row is off, and draws nothing without them", async () => {
@@ -867,13 +866,13 @@ it("counts a pane's waiting questions as the tail of its second row, on the head
   document.body.append(container);
   const root = createRoot(container);
   const header = { working: true, notice: null, band: null } as PaneHeader;
-  const draw = () => act(async () => root.render(<TooltipProvider><span data-head="true"><PaneOpenAsksMark paneId="solo" header={header} actions={actions} /></span><PaneHeaderBand paneId="solo" header={header} actions={actions} /><span data-quiet-head="true"><PaneOpenAsksMark paneId="quiet" header={undefined} actions={actions} /></span><span data-quiet-row="true"><PaneHeaderBand paneId="quiet" header={undefined} actions={actions} /></span></TooltipProvider>));
+  const draw = () => act(async () => root.render(<TooltipProvider><span data-head="true"><PaneAskMark paneId="solo" header={header} actions={actions} /></span><PaneHeaderBand paneId="solo" header={header} actions={actions} /><span data-quiet-head="true"><PaneAskMark paneId="quiet" header={undefined} actions={actions} /></span><span data-quiet-row="true"><PaneHeaderBand paneId="quiet" header={undefined} actions={actions} /></span></TooltipProvider>));
   await draw();
   try {
     // With the row off the head holds them and no row is drawn.
     useShellStore.setState({ rest: { ...useShellStore.getState().rest, ui_state: { pane_turn_row_mode: "off" } } as unknown as SnapshotRest });
     await draw();
-    expect(container.querySelector("[data-head] [data-pane-open-asks=solo]")?.textContent).toBe("To check 2");
+    expect(container.querySelector("[data-head] [data-pane-ask-mark=solo]")?.textContent).toBe("To check 2");
     expect(container.querySelector("[data-pane-header-band]")).toBeNull();
     useShellStore.setState({ rest: { ...useShellStore.getState().rest, ui_state: { pane_turn_row_mode: "one_line" } } as unknown as SnapshotRest });
     await draw();
@@ -881,7 +880,7 @@ it("counts a pane's waiting questions as the tail of its second row, on the head
     const mark = container.querySelector<HTMLButtonElement>('[data-pane-header-band="open_asks"] [data-pane-open-asks=solo]')!;
     expect(mark.textContent).toBe("To check 2");
     expect(container.querySelector('[data-pane-header-band="open_asks"]')?.textContent).toBe("To check 2Decide the closed tab defect");
-    // Beside a request and its progress they follow the progress, and the question's own words stay in the card.
+    // Beside a request and its progress they follow the progress, and the question's own words stay in the sheet.
     await act(async () => root.render(<TooltipProvider><PaneHeaderBand paneId="solo" header={{ ...header, request: { text: "Proceed as proposed", images: 0 }, progress: "Reading the tab code" } as PaneHeader} actions={actions} /></TooltipProvider>));
     expect(container.querySelector('[data-pane-header-band="progress"]')?.textContent).toBe("Proceed as proposed→Reading the tab code· To check 2");
     // An ask that is none of them says they wait behind it; with the row off the question's own mark counts them all, and the count beside it is gone.
@@ -890,8 +889,8 @@ it("counts a pane's waiting questions as the tail of its second row, on the head
     expect(container.querySelector("[data-pane-ask-behind]")?.textContent).toBe("· To check 2");
     const question = asking({ kind: "answer", reason: "Merge now or wait for CI", since_unix_ms: null, action: null, more: 0 });
     useShellStore.setState({ rest: { ...useShellStore.getState().rest, ui_state: { pane_turn_row_mode: "off" } } as unknown as SnapshotRest });
-    await act(async () => root.render(<TooltipProvider><PaneAskMark paneId="solo" header={question} actions={actions} /><PaneOpenAsksMark paneId="solo" header={question} actions={actions} /></TooltipProvider>));
-    expect([container.querySelector("[data-pane-ask-mark]")?.textContent, container.querySelector("[data-pane-open-asks]")]).toEqual(["To check 2", null]);
+    await act(async () => root.render(<TooltipProvider><PaneAskMark paneId="solo" header={question} actions={actions} /></TooltipProvider>));
+    expect([...container.querySelectorAll("[data-pane-ask-mark], [data-pane-open-asks]")].map((one) => one.textContent), "one mark says them all").toEqual(["To check 2"]);
     useShellStore.setState({ rest: { ...useShellStore.getState().rest, ui_state: { pane_turn_row_mode: "one_line" } } as unknown as SnapshotRest });
     await draw();
     expect(container.querySelector("[data-quiet-head]")?.childElementCount).toBe(0);
@@ -899,8 +898,7 @@ it("counts a pane's waiting questions as the tail of its second row, on the head
     // The row was drawn again above, so the mark is read again before the press.
     const pressed = container.querySelector<HTMLButtonElement>("[data-pane-open-asks=solo]")!;
     await act(async () => pressed.click());
-    expect(pressed.getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector("[data-pane-turn-card=solo] [data-turn-card-asks]")?.querySelectorAll("[data-record-ask]")).toHaveLength(2);
+    expect(document.querySelectorAll("[data-pane-ask-sheet=solo] [data-pane-ask-line]"), "the sheet they are answered on").toHaveLength(2);
   } finally {
     await act(async () => root.unmount());
     container.remove();

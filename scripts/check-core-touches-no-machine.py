@@ -87,9 +87,10 @@ STORES = {
     "hide-core/src/labels/import.rs": (1, "reads the core's own earlier label store once"),
     "hide-core/src/links/store.rs": (6, "the core's link graph store"),
     "hide-core/src/suggestions/store.rs": (
-        4,
+        5,
         "the core's suggestion store (records, notebooks, settings), set aside "
-        "and rebuilt when it cannot be read",
+        "and rebuilt when it cannot be read, and read beside its worker for the "
+        "Projects whose Hide AI is off, a store not made yet holding none",
     ),
     "hide-core/src/usage_ledger/store.rs": (1, "the core's usage ledger and retained daily totals"),
     "hide-core/src/local_issues.rs": (5, "the core's local issue store"),

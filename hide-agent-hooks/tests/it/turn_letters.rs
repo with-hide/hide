@@ -88,6 +88,7 @@ fn belled_agents() -> Vec<Agent> {
         extension("pi"),
         extension("omp"),
         extension("hermes"),
+        extension("opencode"),
         extension("gjc"),
         Agent {
             id: "grok",

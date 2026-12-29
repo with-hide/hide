@@ -513,7 +513,7 @@ const ko = {
   "panes.connection.startedBeforeHide.restartReason": "이 세션이 시작된 뒤에 Hide 연동이 설치됐어요. 에이전트를 다시 시작하면 연결돼요.",
   "panes.connection.updateAgent.badge": "업데이트 필요",
   "panes.connection.updateAgent.title": "Hide와 연결되지 않았어요",
-  "panes.connection.updateAgent.reason": "{{agent}} {{installed}} 버전에서는 상태, 편지, Memory가 꺼져 있어요. {{minimum}} 이상으로 업데이트하세요.",
+  "panes.connection.updateAgent.reason": "{{agent}} {{installed}} 버전에서는 상태, 편지, 메모리가 꺼져 있어요. {{minimum}} 이상으로 업데이트하세요.",
   "panes.connection.notNow": "나중에",
   "panes.connection.reopening": "다시 여는 중…",
   "panes.connection.reopenFailed.agentBusy": "에이전트가 작업 중이거나 입력을 기다리고 있어요. 쉬고 있을 때 다시 여세요.",

@@ -3,13 +3,12 @@ import { agentAdapter, agentShortName, builtinAgentAdapter, startAdapter } from 
 import { catalogFor, type ProviderKind } from "../../agentPicker";
 import { startCatalog } from "../../agentProfiles";
 import type { Actions } from "../../actions";
-import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
+import { submitThreadInput, submitThreadLeftover } from "../../attachments";
 import { signedOutOnCore } from "../../hideAi";
 import type { DeskJob, DeskMention } from "../../desk";
 import { rowBotFace } from "../../deskBots";
 import { threadRow } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
-import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
 import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
 import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
@@ -21,6 +20,7 @@ import { SignInCommand } from "../../settings/SignInCommand";
 import { useSessionThread } from "../../sessionThread";
 import { sessionAnswers } from "../../deskQuote";
 import { AnswerBand } from "./post-menu";
+import { inputRefusal } from "../../inputRefusal";
 import { answerInSession, sessionDraft, visitSessionTerminal } from "../../sessionDrafts";
 import { remoteTargetOfPane } from "../../remote";
 import "../../sessionDraftSends";
@@ -44,10 +44,8 @@ import { Hint } from "../ui/tooltip";
 
 const NO_CHOICE: SessionThreadSection["choice"] = {};
 
-/** The refusals a thread's input words itself; any other is an attachment's, worded as a terminal attachment's is. */
 // Refusals the strip over the box says itself, words left in the terminal's input: no notice repeats them.
 const STRIP_REASONS = new Set(["terminal_holds", "terminal_empty"]);
-const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported", "composer_unreadable", "composer_unconfirmed"]);
 
 /**
  * A session's conversation on screen, connected to the core (PRD desk-2-ui
@@ -129,6 +127,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   };
   // The question of the tray the box's next message answers (`답하기`), kept with the pane's words.
   const answers = useUiStore((s) => (paneId ? s.sessionDrafts.find((draft) => draft.pane === paneId)?.answers : undefined) ?? null);
+  const sought = useUiStore((s) => (s.askSought && s.askSought.paneId === paneId ? s.askSought.id : null));
   const answerQuestion = (question: AskLine | null) => {
     if (!paneId) return;
     const device = remoteTargetOfPane(useShellStore.getState().rest, paneId);
@@ -148,7 +147,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const waiting = useUiStore((s) => (paneId ? s.sessionDrafts.some((draft) => draft.pane === paneId && draft.sending) : false));
   const uncertain = useUiStore((s) => (paneId ? s.sessionDrafts.some((draft) => draft.pane === paneId && draft.uncertain) : false));
   const [notice, setNotice] = useState<string | null>(null);
-  const words = (reason: string) => (INPUT_WORDS.has(reason) ? t(`desk.thread.input.${reason}` as MessageKey) : refusalText(reason, t));
+  const words = (reason: string) => inputRefusal(reason, t);
 
   // A send takes the words out of the box at once, and `sessionDraftSends.ts` gives them back on a refusal or lets
   // them go once the pane took them, whether this panel still stands or not, as the files it carried do; here only
@@ -433,6 +432,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         } : undefined}
         onAnswer={sleep || foot ? undefined : answerQuestion}
         answering={answers?.id ?? null}
+        sought={sought}
+        onSought={() => useUiStore.setState({ askSought: null })}
         views={views}
         foot={foot}
         composer={sleep ? null : {

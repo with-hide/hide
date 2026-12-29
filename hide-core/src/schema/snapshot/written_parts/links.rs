@@ -161,6 +161,7 @@ fn missed_work() -> MissedWork {
         operator_only: None,
         given: Default::default(),
         quote: Some(text("quote")),
+        first: None,
     }
 }
 

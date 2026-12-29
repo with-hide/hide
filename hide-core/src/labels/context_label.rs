@@ -680,7 +680,7 @@ impl JudgedWork {
 /// The web's question line finds a kept sentence in the message to light it
 /// by the same reading (`quoteForm` in web/src/markdownPlain.ts); change the
 /// two together.
-fn quote_form(text: &str) -> String {
+pub(crate) fn quote_form(text: &str) -> String {
     /// Markdown emphasis and code marks and the quotation marks a model
     /// may add or leave out around a copied sentence.
     const MARKS: &str = "*_`\"'\u{201C}\u{201D}\u{2018}\u{2019}";

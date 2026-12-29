@@ -130,6 +130,8 @@ struct CoreAsk {
     /// Of a question a session put to the operator: what the record says
     /// (`OpenAskSnapshot::operator_only`).
     operator_only: Option<bool>,
+    /// And the line it was first asked in (`OpenAskSnapshot::first_id`).
+    first: Option<String>,
 }
 
 /// What the core lays on the rows, oldest first, and the sessions whose
@@ -144,7 +146,8 @@ struct CoreAsks {
 
 /// What laying the core's questions changed on a row: the question it put
 /// there and what it asks, none where it only took away the turn's own
-/// question the operator put away, and the demand the row had before.
+/// question the operator put away or answered on the pane's sheet, and the
+/// demand the row had before.
 #[derive(Clone)]
 struct Laid {
     question: Option<(hide_session::turns::UserTurnFact, AskSubject)>,
@@ -216,6 +219,14 @@ fn open_ask_stands(agent: &SidebarAgentSnapshot, subject: &AskSubject, since: u6
             .is_none_or(|facts| !facts.answered.settles(line, since))
 }
 
+/// Whether Hide AI read `agent`'s turn to end on a question to the operator:
+/// none its own screen holds open, and none of a delegated child's.
+fn ends_on_question(agent: &SidebarAgentSnapshot) -> bool {
+    !agent.delegated
+        && agent.user_turn.is_none()
+        && crate::agent_state::demand_of(agent) == crate::agent_state::AgentDemand::Question
+}
+
 /// Whether the question Hide AI read `agent`'s turn to end on is one the
 /// operator put away (무시하기), asked `at`: it asks the operator nothing any
 /// more, on every surface that reads the row, until they bring it back. Any
@@ -223,9 +234,7 @@ fn open_ask_stands(agent: &SidebarAgentSnapshot, subject: &AskSubject, since: u6
 /// the agent holds open on its own screen ends only with its answer; and a
 /// delegated child's is its parent's.
 fn put_away(agent: &SidebarAgentSnapshot, at: u64) -> bool {
-    !agent.delegated
-        && agent.user_turn.is_none()
-        && crate::agent_state::demand_of(agent) == crate::agent_state::AgentDemand::Question
+    ends_on_question(agent)
         && agent.row_facts.as_ref().is_none_or(|facts| {
             [&facts.operator_request, &facts.other_request]
                 .into_iter()
@@ -1127,6 +1136,14 @@ impl Runtime {
         before != agents
     }
 
+    /// Lays the sessions' questions on the rows again: what was typed or
+    /// waits in line moved, which the record's own edit does not say.
+    pub(super) fn relay_open_asks(&mut self) -> bool {
+        self.plans.asked = None;
+        self.plans.asks_edit += 1;
+        self.refresh_plan_reviews()
+    }
+
     /// Lays on each resting row the core's questions for its session: its
     /// plan waiting for review and the questions it put to the operator
     /// that still wait. One question holds the row, the one asked
@@ -1134,8 +1151,9 @@ impl Runtime {
     /// are also carried on the row whatever it does, for its `?N`. A session
     /// whose conversation went on in its agent's background asks nothing
     /// here: the operator answers it there, and only a turn of this session
-    /// would close its question. A turn's own question the operator put away
-    /// leaves the row first, so the next one that still waits takes its place.
+    /// would close its question. A turn's own question the operator put away,
+    /// or typed answers after, leaves the row first, so the next one that still
+    /// waits takes its place.
     fn lay_reviews_on(
         &mut self,
         device: &str,
@@ -1145,7 +1163,7 @@ impl Runtime {
             put_away: away,
         }: &CoreAsks,
     ) {
-        if asks.is_empty() && away.is_empty() {
+        if asks.is_empty() && away.is_empty() && !self.answers_wait() {
             return;
         }
         for agent in agents.iter_mut() {
@@ -1154,6 +1172,7 @@ impl Runtime {
             if away
                 .iter()
                 .any(|(asked, at)| session.as_ref() == Some(asked) && put_away(agent, *at))
+                || (ends_on_question(agent) && self.asks_answer.follow(agent, session.as_ref()))
             {
                 agent.demand = crate::agent_state::AgentDemand::None.name().to_owned();
                 self.plans.laid.insert(
@@ -1174,6 +1193,8 @@ impl Runtime {
                 })
                 .filter(|ask| {
                     open_ask_stands(agent, &ask.subject, ask.since)
+                        && !matches!(&ask.subject, AskSubject::OpenAsk { line, .. }
+                            if self.asks_answer.settles(&agent.pane_id, session.as_ref(), line, ask.since))
                         && !(matches!(ask.subject, AskSubject::OpenAsk { .. })
                             && self.row_in_background(device, agent))
                 })
@@ -1184,6 +1205,7 @@ impl Runtime {
                     .filter_map(|ask| match &ask.subject {
                         AskSubject::OpenAsk { id, line, quote } => Some(OpenAskSnapshot {
                             id: id.clone(),
+                            first_id: ask.first.clone(),
                             text: line.clone(),
                             at_unix_ms: ask.since,
                             quote: quote.clone(),
@@ -1192,9 +1214,11 @@ impl Runtime {
                         _ => None,
                     })
                     .collect();
-                (!items.is_empty()).then(|| OpenAsksSnapshot {
+                let waiting = self.waiting_answers(&agent.pane_id);
+                (!items.is_empty() || !waiting.is_empty()).then(|| OpenAsksSnapshot {
                     session: session.clone(),
                     items,
+                    waiting,
                 })
             });
             // A working row, or one its own demand leads, carries its
@@ -1256,6 +1280,7 @@ impl Runtime {
                 subject: review_subject(plan),
                 id: ask_id::plan_review(plan),
                 operator_only: None,
+                first: None,
             });
         let inputs = self
             .plans
@@ -1267,6 +1292,7 @@ impl Runtime {
                 subject: subject.clone(),
                 id: ask_id::input(id),
                 operator_only: None,
+                first: None,
             });
         let (open, put_away) = self.open_asks();
         let mut asks: Vec<_> = reviews.chain(inputs).chain(open).collect();
@@ -1313,6 +1339,7 @@ impl Runtime {
                     },
                     id: ask_id::open_ask(&work.session, &ask.id),
                     operator_only: ask.operator_only,
+                    first: ask.first.clone(),
                 })
             })
             .collect();
