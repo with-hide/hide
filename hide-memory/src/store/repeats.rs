@@ -93,10 +93,16 @@ pub fn instruction_line(text: &str) -> Option<String> {
 /// carrying markup, a character no one would see, or a secret. The line may
 /// become the Hide global instruction every session is given.
 fn clean(text: &str, limit: usize) -> Option<String> {
+    plain_line(text, limit).filter(|text| !text.contains(['<', '>']))
+}
+
+/// One line as kept, or none for an empty or too long one, one with a
+/// character no one would see, or a secret. It may hold markup, such as a
+/// shell's `</dev/null`, so only a reader that escapes it may be given it.
+pub(crate) fn plain_line(text: &str, limit: usize) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     (!text.is_empty()
         && text.chars().count() <= limit
-        && !text.contains(['<', '>'])
         && !text
             .chars()
             .any(|character| character.is_control() || crate::is_invisible(character))

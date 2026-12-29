@@ -222,7 +222,7 @@ impl MemoryStore {
         // checked, held, or standing in for a document is not given anyway.
         let cards = {
             let mut statement = transaction.prepare(
-                "SELECT i.id,i.number,i.aging,COALESCE(i.aging_clock_ms,i.created_at_ms),i.last_given_at_ms,r.kind FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+                "SELECT i.id,i.number,i.aging,COALESCE(i.aging_clock_ms,i.created_at_ms),i.last_given_at_ms,r.kind,CASE WHEN r.kind='habit' THEN (SELECT MAX(s.at_ms) FROM memory_sources s WHERE s.item_id=i.id) END FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
                  WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND r.verified_at_ms IS NOT NULL \
                  AND NOT EXISTS(SELECT 1 FROM card_promotions p WHERE p.item_id=i.id AND p.revision=i.current_revision AND p.state='merged')",
             )?;
@@ -235,13 +235,16 @@ impl MemoryStore {
                         row.get::<_, u64>(3)?,
                         row.get::<_, Option<u64>>(4)?,
                         row.get::<_, String>(5)?,
+                        row.get::<_, Option<u64>>(6)?,
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        for (id, number, aging, clock, given, kind) in cards {
+        // An agent making a habit's mistake again keeps it, as the operator
+        // saying a card again does.
+        for (id, number, aging, clock, given, kind, seen) in cards {
             let support = support.get(&id).copied().unwrap_or_default();
-            let active = [Some(clock), given, support.last_said_at_ms]
+            let active = [Some(clock), given, support.last_said_at_ms, seen]
                 .into_iter()
                 .flatten()
                 .max()

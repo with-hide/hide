@@ -26,6 +26,7 @@ use super::memory::{
     session_conversation, session_stat, trusted_memory_receipts,
 };
 use super::memory_evidence::{CheckoutFacts, check_evidence};
+use super::memory_habits::HabitWaits;
 use super::memory_verify::{CheckProgress, check_before_suggestion, reverify_pending};
 use super::*;
 use crate::labels::worker::{MemoryHandoff, MemorySession, SightedMemoryReceipt};
@@ -138,6 +139,8 @@ pub(super) struct MemoryWork {
     /// What the last pass left of [`FailedReads`]; a pass that panicked
     /// leaves none, and its failures are logged again once.
     failed_reads: FailedReads,
+    /// The Projects whose search for habits waits after a failure.
+    habit_waits: HabitWaits,
     /// Each Project's analysis state and last change, by Memory's Project id.
     pub(super) projects: HashMap<String, ProjectMemoryWork>,
     /// What the last pass's walk of each Project decided from, for the walks
@@ -230,6 +233,8 @@ struct PassOutcome {
     /// judges by a fresh weekly figure.
     wants_usage: bool,
     failed_reads: FailedReads,
+    /// The Projects whose search for habits waits after a failure.
+    habit_waits: HabitWaits,
     /// The memos of the walks this pass skipped or made with nothing left to
     /// do; every other Project is walked by the next pass.
     walks: HashMap<String, WalkMemo>,
@@ -650,6 +655,7 @@ impl Runtime {
             language,
             cancel,
             failed_reads: work.failed_reads.clone(),
+            habit_waits: work.habit_waits.clone(),
             walks: work.walks.clone(),
             cut_stores: work.cut_stores.clone(),
             unread_words: work.unread_words.clone(),
@@ -701,6 +707,7 @@ impl Runtime {
         work.closed_sessions
             .retain(|session| !outcome.settled.contains(session));
         work.failed_reads = outcome.failed_reads;
+        work.habit_waits = outcome.habit_waits;
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
@@ -1229,6 +1236,7 @@ struct PassInput {
     language: hide_ai::OutputLanguage,
     cancel: CancelToken,
     failed_reads: FailedReads,
+    habit_waits: HabitWaits,
     /// What the last pass's walks left nothing to do in, by Project.
     walks: HashMap<String, WalkMemo>,
     /// The agents each Project's session read was cut for in the last pass.
@@ -1270,6 +1278,7 @@ fn bounded_event_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcome {
     let mut outcome = PassOutcome {
         failed_reads: input.failed_reads.clone(),
+        habit_waits: input.habit_waits.clone(),
         unread_words: input.unread_words.clone(),
         ..PassOutcome::default()
     };
@@ -1357,6 +1366,7 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
     });
     let mut pending = Vec::new();
     let mut maintenance_calls = 0;
+    let mut walked_projects = Vec::new();
     for (node, link, project_id, root) in projects {
         if input.cancel.is_cancelled() {
             walked_all = false;
@@ -1389,9 +1399,7 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         match walked {
             // Hide's own folders have no agent of the operator's Project in
             // them to teach.
-            Ok(()) if !own && deferred.is_none() => {
-                seek_habits(input, &mut store, &project_id, &mut tally);
-            }
+            Ok(()) if !own => walked_projects.push(project_id.clone()),
             Ok(()) => {}
             Err(message) => {
                 walked_all = false;
@@ -1461,6 +1469,9 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         &mut outcome,
         report,
     );
+    if deferred != Some("provider_failed") {
+        seek_habits(input, &mut store, &walked_projects, &mut outcome, report);
+    }
     if walked_all {
         outcome
             .settled
@@ -2466,36 +2477,53 @@ fn maintain_cards(
     }
 }
 
-/// The Project's search for habits ([`super::memory_habits`]), once a day and
-/// only while its provider work is not held.
+/// The day's search for habits ([`super::memory_habits`]), of the first
+/// Project due one: a pass asks for one Project, so the conversations of the
+/// next pass do not wait for them all.
 fn seek_habits(
     input: &PassInput,
     store: &mut MemoryStore,
-    project_id: &str,
-    tally: &mut ProjectTally,
+    projects: &[String],
+    outcome: &mut PassOutcome,
+    report: &mut dyn FnMut(PassReport),
 ) {
     let (Some(router), Some(state)) = (input.habits_router.as_ref(), input.database.parent())
     else {
         return;
     };
-    if input.held.contains(project_id) || tally.error.is_some() || input.cancel.is_cancelled() {
-        return;
+    let asker = super::memory_habits::Asker {
+        router,
+        language: input.language,
+        cancel: &input.cancel,
+    };
+    let suggestions = crate::suggestions::store::path(state);
+    for project_id in projects {
+        if input.cancel.is_cancelled() {
+            return;
+        }
+        if input.held.contains(project_id) {
+            continue;
+        }
+        let sought = super::memory_habits::seek(
+            &asker,
+            store,
+            &suggestions,
+            project_id,
+            input.since_unix_ms,
+            now_ms(),
+            &mut outcome.habit_waits,
+        );
+        if sought.changed {
+            report(PassReport::Checked {
+                project_id: project_id.clone(),
+                answered: false,
+            });
+        }
+        if sought.asked {
+            outcome.wants_usage = true;
+            return;
+        }
     }
-    let sought = super::memory_habits::seek(
-        &super::memory_habits::Asker {
-            router,
-            language: input.language,
-            cancel: &input.cancel,
-        },
-        store,
-        &crate::suggestions::store::path(state),
-        project_id,
-        input.since_unix_ms,
-        now_ms(),
-    );
-    tally.checked |= sought.changed;
-    tally.answered |= sought.answered;
-    tally.error = sought.error;
 }
 
 fn visible_deferral(reason: &str) -> Option<MemoryAnalysisState> {
@@ -4598,6 +4626,7 @@ mod tests {
                     cancel
                 },
                 failed_reads: self.failed_reads.borrow().clone(),
+                habit_waits: Default::default(),
                 walks: self.walks.borrow().clone(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
@@ -4681,6 +4710,7 @@ mod tests {
                 language: hide_ai::OutputLanguage::English,
                 cancel: CancelToken::new(),
                 failed_reads: Default::default(),
+                habit_waits: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
@@ -6688,6 +6718,7 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
@@ -7018,6 +7049,7 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
@@ -7152,6 +7184,7 @@ mod tests {
                 language: hide_ai::OutputLanguage::English,
                 cancel: CancelToken::new(),
                 failed_reads: Default::default(),
+                habit_waits: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
@@ -7307,6 +7340,7 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),

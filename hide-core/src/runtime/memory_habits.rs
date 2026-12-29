@@ -7,13 +7,18 @@
 //! Only what an agent can avoid by knowing it comes here. A tool or script
 //! that fails whatever the agent does needs its code changed, which is what
 //! 제안 is for.
+//!
+//! A search is the last thing a pass does and its failure is its own: it
+//! waits an hour and takes nothing from the conversations' analysis.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use hide_ai::{AiError, AiRequest, AiRouter, CancelToken, OutputLanguage};
 use hide_memory::{
-    FoundHabits, HABIT_CHECKS_PER_SEARCH, HABIT_WINDOW_MS, HabitNote, MemoryStore, NumberedNotes,
-    RetrievalQuery, Sorted, VerifyError, check_request, find_request, parse_check, parse_found,
+    FoundHabits, HABIT_CHECKS_PER_SEARCH, HABIT_WINDOW_MS, HabitNote, HabitSearch, Judged,
+    MemoryStore, NumberedNotes, RetrievalQuery, VerifyError, check_request, find_request,
+    parse_check, parse_found,
 };
 use serde_json::{Value, json};
 
@@ -22,15 +27,20 @@ use super::memory_analysis::{AnalysisFailure, FailureScope, admit_call};
 use crate::suggestions::policy::DAY_MS;
 use crate::suggestions::store::improvement_notes;
 
-/// What the day's search did, for the pass.
-#[derive(Debug, Default)]
+/// How long a Project whose search failed waits for the next.
+const RETRY_AFTER_MS: u64 = 60 * 60 * 1_000;
+
+/// The Projects whose search failed, and until when each waits, as the
+/// runtime keeps them between passes.
+pub(super) type HabitWaits = HashMap<String, u64>;
+
+/// What one Project's search did, for the pass.
+#[derive(Debug, Default, Eq, PartialEq)]
 pub(super) struct Sought {
+    /// A question was asked, so the pass asks for no other Project.
+    pub(super) asked: bool,
     /// A habit was found, or a known one seen again.
     pub(super) changed: bool,
-    pub(super) answered: bool,
-    pub(super) error: Option<AiError>,
-    /// The agent that answered last.
-    provider: String,
 }
 
 /// Who answers a search, and in which language.
@@ -41,9 +51,7 @@ pub(super) struct Asker<'a> {
 }
 
 /// Looks for habits in the Project's notes since `since_unix_ms`, unless it
-/// was looked at within the day. A search the provider failed is not the
-/// day's and is made again once the Project's wait is over; an answer that
-/// cannot be used is, so it is not asked at every pass.
+/// was looked at within the day or waits after a failure.
 pub(super) fn seek(
     asker: &Asker<'_>,
     store: &mut MemoryStore,
@@ -51,9 +59,17 @@ pub(super) fn seek(
     project_id: &str,
     since_unix_ms: u64,
     now_unix_ms: u64,
+    waits: &mut HabitWaits,
 ) -> Sought {
     let mut sought = Sought::default();
-    match search(
+    if waits
+        .get(project_id)
+        .is_some_and(|until| now_unix_ms < *until && *until - now_unix_ms <= RETRY_AFTER_MS)
+    {
+        return sought;
+    }
+    waits.remove(project_id);
+    let searched = search(
         asker,
         store,
         suggestions,
@@ -61,17 +77,22 @@ pub(super) fn seek(
         since_unix_ms,
         now_unix_ms,
         &mut sought,
-    ) {
-        Ok(())
-        | Err(
-            AnalysisFailure::Cancelled | AnalysisFailure::Disabled | AnalysisFailure::Deferred(_),
-        ) => {}
-        Err(AnalysisFailure::Provider(error)) => sought.error = Some(error),
-        Err(AnalysisFailure::Local(message)) => crate::diagnostic!(json!({
-            "component": "memory", "kind": "habits.failed",
-            "project_id": project_id, "message": message,
-        })),
-    }
+    );
+    let Err(failure) = searched else {
+        return sought;
+    };
+    let (reason, message) = match &failure {
+        // The next pass asks again, or never: Memory was turned off.
+        AnalysisFailure::Cancelled | AnalysisFailure::Disabled => return sought,
+        AnalysisFailure::Deferred(reason) => (*reason, None),
+        AnalysisFailure::Provider(error) => (error.class(), None),
+        AnalysisFailure::Local(message) => ("local", Some(message)),
+    };
+    waits.insert(project_id.to_owned(), now_unix_ms + RETRY_AFTER_MS);
+    crate::diagnostic!(json!({
+        "component": "memory", "kind": "habits.failed",
+        "project_id": project_id, "reason": reason, "message": message,
+    }));
     sought
 }
 
@@ -88,14 +109,19 @@ fn search(
     now_unix_ms: u64,
     sought: &mut Sought,
 ) -> Result<(), AnalysisFailure> {
-    let last = store.habits_sought_at(project_id).map_err(local)?;
-    if last.is_some_and(|last| now_unix_ms.saturating_sub(last) < DAY_MS) {
+    let last = store.habit_search(project_id).map_err(local)?;
+    // One stamped later than now was made by a clock that ran ahead.
+    if last.is_some_and(|last| {
+        now_unix_ms
+            .checked_sub(last.sought_at_unix_ms)
+            .is_some_and(|passed| passed < DAY_MS)
+    }) {
         return Ok(());
     }
     let since = since_unix_ms
         .max(store.project_began(project_id).map_err(local)?)
         .max(now_unix_ms.saturating_sub(HABIT_WINDOW_MS));
-    let notes = improvement_notes(suggestions, project_id, since)
+    let all = improvement_notes(suggestions, project_id, since)
         .map_err(local)?
         .into_iter()
         .map(|note| HabitNote {
@@ -104,107 +130,140 @@ fn search(
             at_unix_ms: note.at_unix_ms,
             text: note.text,
         })
-        .collect();
-    let notes = NumberedNotes::fitting(store.unsettled_notes(project_id, notes).map_err(local)?);
-    let known = store.known_habits(project_id).map_err(local)?;
-    let id = |step: &str| digest(&[project_id, step, &now_unix_ms.to_string()]);
-    // With nothing said since the last search, or too little for a habit and
-    // none known to be seen again, the day is looked at without a question.
-    let ask = notes.newest_unix_ms() > last && (notes.enough() || !known.is_empty());
-    let sorted = if ask {
-        let request = find_request(id("find"), project_id, &known, &notes, asker.language);
-        asker.ask(store, request, sought, |value| {
-            parse_found(value, &known, &notes)
-        })?
-    } else {
-        None
-    };
-    let Sorted { again, groups } = sorted.unwrap_or_default();
-    let mut found = FoundHabits {
-        again,
-        ..FoundHabits::default()
-    };
-    let mut given = store
-        .retrieve(&RetrievalQuery::session_start(project_id))
-        .map_err(local)?
-        .items
-        .into_iter()
-        .map(|item| item.text)
         .collect::<Vec<_>>();
-    let asked = groups.len().min(HABIT_CHECKS_PER_SEARCH);
-    let mut stopped = None;
-    for (index, group) in groups.into_iter().take(asked).enumerate() {
-        let request = check_request(
-            id(&format!("check:{index}")),
-            project_id,
-            &group,
-            &given,
-            asker.language,
-        );
-        match asker.ask(store, request, sought, |value| parse_check(value, &group)) {
-            Ok(Some(Some(habit))) => {
-                given.push(habit.rule.clone());
-                found.new.push(habit);
-            }
-            Ok(Some(None)) => found.passed.extend(group.into_notes()),
-            // An answer nobody can use settles nothing: the notes wait.
-            Ok(None) => {}
-            Err(failure) => {
-                stopped = Some(failure);
-                break;
-            }
-        }
-    }
-    // What was found before a stop is kept, and the notes no question
-    // settled wait for the next day's search.
-    if matches!(stopped, Some(AnalysisFailure::Cancelled)) {
-        return Err(AnalysisFailure::Cancelled);
-    }
+    let seen_through = all.iter().map(|note| note.at_unix_ms).max();
+    let notes = NumberedNotes::fitting(store.unsettled_notes(project_id, all).map_err(local)?);
+    let known = store.known_habits(project_id).map_err(local)?;
+    // With nothing said since the last search and nothing left by it, or too
+    // little for a habit and none known to be seen again, the day is looked
+    // at without a question.
+    let news = notes.newest_unix_ms() > last.map(|last| last.sought_at_unix_ms)
+        || last.is_some_and(|last| last.waiting);
+    let mut run = Run {
+        asker,
+        project_id,
+        now: now_unix_ms,
+        sought,
+        provider: String::new(),
+    };
+    let mut found = FoundHabits::default();
+    let ended = if news && (notes.enough() || !known.is_empty()) {
+        run.ask_about(store, &notes, &known, &mut found)
+    } else {
+        Ok(false)
+    };
+    // What a search found before it was cut short is kept, and the search is
+    // made again for the rest.
+    found.search = ended.as_ref().ok().map(|waiting| HabitSearch {
+        sought_at_unix_ms: now_unix_ms,
+        seen_through_unix_ms: seen_through,
+        waiting: *waiting,
+    });
+    let provider = run.provider;
     let kept = store
-        .keep_habits(project_id, &sought.provider, &found, now_unix_ms)
+        .keep_habits(project_id, &provider, &found, now_unix_ms)
         .map_err(|error| match error {
             hide_memory::MemoryError::Disabled => AnalysisFailure::Disabled,
             error => local(error),
         })?;
     sought.changed = !kept.created.is_empty() || kept.again > 0;
-    if ask {
+    if sought.asked {
         crate::diagnostic!(json!({
             "component": "memory", "kind": "habits.sought",
-            "project_id": project_id, "groups": asked, "created": kept.created,
-            "again": kept.again, "refused": kept.refused, "passed": found.passed.len(),
-            "stopped": stopped.is_some(),
+            "project_id": project_id, "created": kept.created, "again": kept.again,
+            "refused": kept.refused, "passed": found.passed.len(),
+            "waiting": found.search.map(|search| search.waiting),
         }));
     }
-    match stopped {
-        Some(failure) => Err(failure),
-        None => Ok(()),
-    }
+    ended.map(|_| ())
 }
 
-impl Asker<'_> {
+/// One search's questions.
+struct Run<'a> {
+    asker: &'a Asker<'a>,
+    project_id: &'a str,
+    now: u64,
+    sought: &'a mut Sought,
+    /// The agent that answered last.
+    provider: String,
+}
+
+impl Run<'_> {
+    /// Asks both questions and answers whether a group is left for the next
+    /// search: past the day's checks, or answered unusably.
+    fn ask_about(
+        &mut self,
+        store: &MemoryStore,
+        notes: &NumberedNotes,
+        known: &[hide_memory::KnownHabit],
+        found: &mut FoundHabits,
+    ) -> Result<bool, AnalysisFailure> {
+        let request = find_request(
+            self.id("find"),
+            self.project_id,
+            known,
+            notes,
+            self.asker.language,
+        );
+        let Some(sorted) = self.ask(store, request, |value| parse_found(value, known, notes))?
+        else {
+            return Ok(true);
+        };
+        found.again = sorted.again;
+        let mut waiting = sorted.groups.len() > HABIT_CHECKS_PER_SEARCH;
+        let mut given = store
+            .retrieve(&RetrievalQuery::session_start(self.project_id))
+            .map_err(local)?
+            .items
+            .into_iter()
+            .map(|item| item.text)
+            .collect::<Vec<_>>();
+        let groups = sorted.groups.into_iter().take(HABIT_CHECKS_PER_SEARCH);
+        for (index, group) in groups.enumerate() {
+            let request = check_request(
+                self.id(&format!("check:{index}")),
+                self.project_id,
+                &group,
+                &given,
+                self.asker.language,
+            );
+            match self.ask(store, request, |value| parse_check(value, &group))? {
+                Some(Judged::Habit(habit)) => {
+                    given.push(habit.rule.clone());
+                    found.new.push(habit);
+                }
+                Some(Judged::No) => found.passed.extend(group.into_notes()),
+                Some(Judged::Unusable) | None => waiting = true,
+            }
+        }
+        Ok(waiting)
+    }
+
+    fn id(&self, step: &str) -> String {
+        digest(&[self.project_id, step, &self.now.to_string()])
+    }
+
     /// One question, admitted against the day's calls: its answer, or `None`
     /// for one that cannot be used.
     fn ask<T>(
-        &self,
+        &mut self,
         store: &MemoryStore,
         request: Result<AiRequest, VerifyError>,
-        sought: &mut Sought,
         parse: impl FnOnce(Value) -> Result<T, VerifyError>,
     ) -> Result<Option<T>, AnalysisFailure> {
         let request = request.map_err(local)?;
         admit_call(store)?;
+        self.sought.asked = true;
         let answer = self
+            .asker
             .router
-            .execute(&request, self.cancel)
+            .execute(&request, self.asker.cancel)
             .and_then(|answer| {
-                sought.provider = answer.provider.as_str().to_owned();
+                self.provider = answer.provider.as_str().to_owned();
                 parse(answer.value).map_err(|error| AiError::InvalidOutput(error.to_string()))
             });
         match answer {
-            Ok(answer) => {
-                sought.answered = true;
-                Ok(Some(answer))
-            }
+            Ok(answer) => Ok(Some(answer)),
             Err(AiError::Cancelled) => Err(AnalysisFailure::Cancelled),
             Err(error) if FailureScope::of(&error) == FailureScope::Input => Ok(None),
             Err(error) => Err(AnalysisFailure::Provider(error)),

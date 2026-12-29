@@ -25,8 +25,8 @@ pub use evidence::{
     still_holds, written_names,
 };
 pub use habits::{
-    HABIT_CHECKS_PER_SEARCH, HABITS_FEATURE, HabitGroup, NumberedNotes, Sorted, check_request,
-    find_request, parse_check, parse_found,
+    HABIT_CHECKS_PER_SEARCH, HABITS_FEATURE, HabitGroup, Judged, NumberedNotes, Sorted,
+    check_request, find_request, parse_check, parse_found,
 };
 pub use reconcile::{
     COMPARISON_EXCERPT_BYTES, COMPARISON_SENTENCE_CHARS, DocumentAuthority, DocumentComparison,
@@ -62,8 +62,8 @@ pub use store::{
     instruction_line, quote,
 };
 pub use store::{
-    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitState, HabitSummary, KnownHabit,
-    NewHabit,
+    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitSearch, HabitState, HabitSummary,
+    KnownHabit, NewHabit,
 };
 pub use verify::{
     Correction, DOCUMENT_EXCERPT_BYTES, DOCUMENT_LIMIT, EXCERPT_SOURCE_BYTES, Excerpt,

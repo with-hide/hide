@@ -30,8 +30,8 @@ mod reinforcement;
 mod repeats;
 pub(crate) mod upkeep;
 pub use habits::{
-    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitState, HabitSummary, KnownHabit,
-    NewHabit,
+    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitSearch, HabitState, HabitSummary,
+    KnownHabit, NewHabit,
 };
 pub use merges::Merge;
 pub(crate) mod merges_limits {
@@ -45,10 +45,11 @@ pub use progress::{CorrectionCheck, InputFailure};
 pub use quotes::{QUOTE_LIMIT_CHARS, SourceWords, UnquotedSession, UnquotedSource, quote};
 pub use recheck::{RECHECK_LIMIT, Requester, SourceRef, SourceVerdicts, SourcesOutcome};
 pub use reinforcement::words_digest;
+pub(crate) use repeats::plain_line;
 pub use repeats::{RepeatRequest, RepeatScope, RepeatSource, instruction_line};
 pub use upkeep::{Aging, AgingReport, CHANGE_LIMIT, CardChange, ChangeKind};
 
-const SCHEMA_VERSION: i64 = 27;
+const SCHEMA_VERSION: i64 = 28;
 /// Version 2 names where analysis can go: the agent Hide AI runs on and any
 /// agent the operator added under its fallback list (PRD settings-cleanup
 /// D-26), which now includes vendors other than the two it was limited to.
@@ -2597,6 +2598,11 @@ impl MemoryStore {
             crate::matcher::COMPARISON_MINIMUM_SCORE,
         )?;
         let archived = self.archived_ids(project_id)?;
+        // A habit rests on what agents did: a conversation has nothing to add
+        // to one, and a card folded into it or over it would lose either.
+        let candidates = candidates
+            .into_iter()
+            .filter(|candidate| CandidateKind::parse(&candidate.kind) != CandidateKind::Habit);
         let mut selected = Vec::new();
         let mut archived_selected = 0;
         let mut active_selected = 0;
@@ -2655,8 +2661,20 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<MemoryItem>, MemoryError> {
         let query = Query::new(text);
-        let mut items = Vec::new();
+        // A card's own name, as agents and the CLI write it, finds the card.
+        let named = text.trim();
+        let mut items = match parse_card_name(named).filter(|_| named.starts_with('m')) {
+            Some(number) => self
+                .item_by_number(project_id, number)?
+                .filter(|item| item.lifecycle == MemoryLifecycle::Active)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
         for candidate in self.matching_active(project_id, &query, HOOK_CANDIDATE_LIMIT)? {
+            if items.iter().any(|item| item.id == candidate.id) {
+                continue;
+            }
             if let Some(item) = self.item(project_id, &candidate.id)? {
                 items.push(item);
             }
@@ -4176,7 +4194,7 @@ impl MemoryStore {
         };
         let mut statement = self.connection.prepare(&format!(
             "SELECT i.id,i.number,r.revision,r.body,i.created_at_ms FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
-             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND r.kind='habit' AND NOT {}",
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND i.outdated_reason IS NULL AND r.kind='habit' AND NOT {}",
             hold::held(2)
         ))?;
         let mut lines = statement
@@ -4753,6 +4771,7 @@ fn migrate(
             .and_then(|_| connection.execute_batch(recheck::TRIGGERS))
             .and_then(|_| connection.execute_batch(pace::TABLES))
             .and_then(|_| connection.execute_batch(quotes::INDEX))
+            .and_then(|_| connection.execute_batch(habits::TABLES))
             .and_then(|_| enable_fts_secure_delete(connection))
             .and_then(|_| connection.pragma_update(None, "user_version", SCHEMA_VERSION))
         {
@@ -4942,6 +4961,12 @@ COMMIT;"#,
     // would restore.
     if version == 26 {
         quotes::migrate_version_twenty_six(connection)?;
+        version = 27;
+    }
+    // Version 28 looks for what agents keep getting wrong (`habits`): two new
+    // tables, empty, so there is nothing a backup would restore.
+    if version == 27 {
+        habits::migrate_version_twenty_seven(connection)?;
         version = SCHEMA_VERSION;
     }
     if version != SCHEMA_VERSION {

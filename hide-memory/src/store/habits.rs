@@ -7,9 +7,11 @@
 //!
 //! A habit is a card and not a list beside them, so it is searched, shown,
 //! forgotten, brought back and archived as every card is, and the receipt of
-//! a session's start says which sessions had been told. Three things differ:
-//! no repository document is checked for it, it is never offered for one, and
-//! none of its sources is the operator's words.
+//! a session's start says which sessions had been told. It differs in what it
+//! rests on: what agents did, never a document or the operator's words. So no
+//! document is checked for it, it is never offered for one, it is not
+//! rechecked, and the analysis of a conversation neither folds it into
+//! another card nor corrects it.
 
 use super::*;
 use std::collections::HashMap;
@@ -20,8 +22,8 @@ pub const HABIT_SESSIONS: usize = 3;
 pub const HABIT_WINDOW_MS: u64 = 14 * DAY_MS;
 /// The habits a search for new ones is told of, the last seen first; a
 /// mistake of an older one is found again as a new habit.
-pub const KNOWN_HABIT_LIMIT: usize = 40;
-/// The provider the batch of a search is kept under.
+const KNOWN_HABIT_LIMIT: usize = 30;
+/// The provider a habit's batch is kept under: no session's.
 const BATCH_PROVIDER: &str = "habits";
 /// A habit nobody repeated is said to have stopped once this many sessions
 /// were told of it, and it would have been seen this many times more at the
@@ -29,6 +31,39 @@ const BATCH_PROVIDER: &str = "habits";
 const QUIET_TIMES: u64 = 3;
 /// ...and never sooner than this, whatever that pace was.
 const QUIET_FLOOR_MS: u64 = 3 * DAY_MS;
+
+/// Schema 28: when each Project was last searched, and the notes a search
+/// looked at and left out for good. A note is kept only as long as it could
+/// be handed to a search again.
+pub(super) const TABLES: &str = "
+CREATE TABLE IF NOT EXISTS habit_searches(project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,sought_at_ms INTEGER NOT NULL,seen_through_ms INTEGER,waiting INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS habit_notes_passed(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,provider TEXT NOT NULL,session_id TEXT NOT NULL,digest TEXT NOT NULL,at_ms INTEGER NOT NULL,PRIMARY KEY(project_id,provider,session_id,digest));
+";
+
+/// Schema 28 from 27, unless another opener made it while this one waited
+/// for the write lock.
+pub(super) fn migrate_version_twenty_seven(connection: &Connection) -> Result<(), MemoryError> {
+    connection.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| -> Result<(), MemoryError> {
+        let actual: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        match actual {
+            27 => Ok(connection.execute_batch(&format!("{TABLES} PRAGMA user_version=28;"))?),
+            SCHEMA_VERSION => Ok(()),
+            found => Err(MemoryError::WrongSchema {
+                found,
+                expected: SCHEMA_VERSION,
+            }),
+        }
+    })();
+    match result {
+        Ok(()) => connection.execute_batch("COMMIT")?,
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK");
+            return Err(error);
+        }
+    }
+    Ok(())
+}
 
 /// One point where an agent lost time, as the end of its turn named it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -50,14 +85,23 @@ impl HabitNote {
     }
 }
 
-/// A habit already found.
+/// A habit found before, whatever became of its card: a forgotten one still
+/// takes its notes, so the mistake is not found as new the next day.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KnownHabit {
     pub item_id: String,
     pub rule: String,
-    /// The operator forgot it: its notes are still taken, so the mistake is
-    /// not found as new the next day, and no session is told.
-    pub forgotten: bool,
+}
+
+/// A Project's last search that reached its end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HabitSearch {
+    pub sought_at_unix_ms: u64,
+    /// The newest note a search was handed: how far agents' mistakes are
+    /// known to have been noted.
+    pub seen_through_unix_ms: Option<u64>,
+    /// It left a group unasked or unanswered, for the next one.
+    pub waiting: bool,
 }
 
 /// What a search found, to be written at once.
@@ -69,6 +113,9 @@ pub struct FoundHabits {
     /// Notes looked at and left out for good: the group they were in is no
     /// habit, so only later notes can make it one.
     pub passed: Vec<HabitNote>,
+    /// The search as it ended; absent for one cut short, which is made
+    /// again.
+    pub search: Option<HabitSearch>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -93,62 +140,78 @@ pub struct HabitSummary {
 pub struct HabitState {
     /// The sessions it was seen in.
     pub sessions: u64,
-    /// Those that made it though they had been told.
+    /// Every new session starts with it now.
+    pub given: bool,
+    /// Sessions that began with it and made it all the same.
     pub repeated: u64,
-    /// Told, and not seen again for as long as it would have taken to see it
-    /// [`QUIET_TIMES`] times before.
+    /// Told, and not seen again while agents' mistakes went on being noted,
+    /// for as long as it took to see it [`QUIET_TIMES`] times before.
     pub quiet: bool,
 }
 
-/// A session with one of a habit's notes and whether the card had been given
-/// to it, by card: the card, when it was written, the session, when the note
-/// was made, and whether a receipt says it was given.
-const SEEN: &str = "SELECT s.item_id,i.created_at_ms,s.provider||':'||s.session_id,s.at_ms,\
-EXISTS(SELECT 1 FROM injection_receipt_items g JOIN injection_receipts ir ON ir.id=g.receipt_id WHERE g.item_id=i.id AND ir.runtime=s.provider AND ir.session_id=s.session_id) \
-FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision JOIN memory_sources s ON s.item_id=i.id \
-WHERE i.project_id=?1 AND i.lifecycle='active' AND r.kind='habit'";
+/// A card that is or was a habit: a correction the operator asked for can
+/// make it another kind.
+const WAS_HABIT: &str =
+    "EXISTS(SELECT 1 FROM memory_revisions h WHERE h.item_id=i.id AND h.kind='habit')";
+
+/// Whether the session `s` or `ir` names began after the card was made and
+/// its start listed the card, so it knew before it did anything. A card a
+/// later prompt or `hide memory show` gave says nothing of what came before.
+fn began_told(of: &str, session: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM injection_receipt_items g JOIN injection_receipts ir ON ir.id=g.receipt_id \
+         JOIN session_sources ss ON ss.project_id=i.project_id AND ss.provider=ir.runtime AND ss.id=ir.session_id AND ss.started_at_ms>=i.created_at_ms \
+         WHERE g.item_id=i.id AND ir.kind='index' AND ir.runtime={of} AND ir.session_id={session})"
+    )
+}
 
 impl MemoryStore {
-    /// When habits were last looked for in the Project.
-    pub fn habits_sought_at(&self, project_id: &str) -> Result<Option<u64>, MemoryError> {
-        Ok(self.connection.query_row(
-            "SELECT MAX(created_at_ms) FROM analysis_batches WHERE project_id=?1 AND provider=?2",
-            params![project_id, BATCH_PROVIDER],
-            |row| row.get(0),
-        )?)
+    pub fn habit_search(&self, project_id: &str) -> Result<Option<HabitSearch>, MemoryError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT sought_at_ms,seen_through_ms,waiting FROM habit_searches WHERE project_id=?1",
+                [project_id],
+                |row| {
+                    Ok(HabitSearch {
+                        sought_at_unix_ms: row.get(0)?,
+                        seen_through_unix_ms: row.get(1)?,
+                        waiting: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
-    /// The habits found so far, the last seen first, the forgotten ones
-    /// among them.
+    /// The habits found so far, the last seen first.
     pub fn known_habits(&self, project_id: &str) -> Result<Vec<KnownHabit>, MemoryError> {
-        let mut statement = self.connection.prepare(
-            "SELECT i.id,r.body,i.lifecycle!='active' FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
-             WHERE i.project_id=?1 AND r.kind='habit' \
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT i.id,r.body FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+             WHERE i.project_id=?1 AND {WAS_HABIT} \
              ORDER BY (SELECT MAX(s.at_ms) FROM memory_sources s WHERE s.item_id=i.id) DESC,i.number DESC LIMIT ?2",
-        )?;
+        ))?;
         Ok(statement
             .query_map(params![project_id, KNOWN_HABIT_LIMIT as u64], |row| {
                 Ok(KnownHabit {
                     item_id: row.get(0)?,
                     rule: row.get(1)?,
-                    forgotten: row.get(2)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The notes no search has settled: on no habit, forgotten or not, and
-    /// not passed over.
+    /// The notes no search has settled: on no habit, whatever became of it,
+    /// and not passed over.
     pub fn unsettled_notes(
         &self,
         project_id: &str,
         notes: Vec<HabitNote>,
     ) -> Result<Vec<HabitNote>, MemoryError> {
-        let mut settled = self.connection.prepare(
-            "SELECT EXISTS(SELECT 1 FROM memory_sources s JOIN memory_items i ON i.id=s.item_id JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
-               WHERE i.project_id=?1 AND r.kind='habit' AND s.provider=?2 AND s.session_id=?3 AND s.content_hash=?4) \
-             OR EXISTS(SELECT 1 FROM analysis_batches b WHERE b.project_id=?1 AND b.provider=?2 AND b.session_id=?3 AND b.content_hash=?4)",
-        )?;
+        let mut settled = self.connection.prepare(&format!(
+            "SELECT EXISTS(SELECT 1 FROM memory_sources s JOIN memory_items i ON i.id=s.item_id \
+               WHERE i.project_id=?1 AND s.provider=?2 AND s.session_id=?3 AND s.content_hash=?4 AND s.human=0 AND {WAS_HABIT}) \
+             OR EXISTS(SELECT 1 FROM habit_notes_passed WHERE project_id=?1 AND provider=?2 AND session_id=?3 AND digest=?4)",
+        ))?;
         let mut left = Vec::new();
         for note in notes {
             let known: bool = settled.query_row(
@@ -162,9 +225,8 @@ impl MemoryStore {
         Ok(left)
     }
 
-    /// Keeps what a search at `now_unix_ms` found, which also says the
-    /// Project was looked at. A Project whose Memory was turned off meanwhile
-    /// refuses it.
+    /// Keeps what a search at `now_unix_ms` found. A Project whose Memory was
+    /// turned off meanwhile refuses it.
     pub fn keep_habits(
         &mut self,
         project_id: &str,
@@ -187,64 +249,44 @@ impl MemoryStore {
         if !enabled {
             return Err(MemoryError::Disabled);
         }
-        let sought = now_unix_ms.to_string();
+        let mut summary = HabitSummary::default();
+        for (item_id, notes) in &found.again {
+            let habit: Option<(u64, String)> = transaction
+                .query_row(
+                    "SELECT i.current_revision,i.aging FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision WHERE i.id=?1 AND i.project_id=?2 AND r.kind='habit'",
+                    params![item_id, project_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            // Corrected into another kind of card meanwhile: its sources are
+            // the operator's now.
+            let Some((revision, aging)) = habit else {
+                pass(&transaction, project_id, notes)?;
+                continue;
+            };
+            let added = attach_notes(&transaction, project_id, item_id, revision, notes)?;
+            if added > 0 && aging == Aging::Archived.as_str() {
+                upkeep::revive(
+                    &transaction,
+                    project_id,
+                    item_id,
+                    Aging::Archived,
+                    "seen_again",
+                    now_unix_ms,
+                )?;
+            }
+            summary.again += added;
+        }
+        let made = now_unix_ms.to_string();
         let batch = AnalysisBatch {
-            id: stable_id("habits", &[project_id, &sought]),
+            id: stable_id("habits", &[project_id, &made]),
             project_id: project_id.to_owned(),
             provider: BATCH_PROVIDER.to_owned(),
             analysis_provider: analysis_provider.to_owned(),
-            session_id: sought.clone(),
-            content_hash: sought,
+            session_id: made.clone(),
+            content_hash: made,
             created_at_unix_ms: now_unix_ms,
         };
-        let mut read = transaction.prepare("INSERT OR IGNORE INTO analysis_batches(id,project_id,provider,analysis_provider,session_id,content_hash,created_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
-        read.execute(params![
-            batch.id,
-            batch.project_id,
-            batch.provider,
-            batch.analysis_provider,
-            batch.session_id,
-            batch.content_hash,
-            batch.created_at_unix_ms
-        ])?;
-        // A passed note is an input of its session that was read, as every
-        // other batch is.
-        for note in &found.passed {
-            let digest = note.digest();
-            read.execute(params![
-                stable_id(
-                    "habit-note",
-                    &[project_id, &note.provider, &note.session_id, &digest]
-                ),
-                project_id,
-                note.provider,
-                analysis_provider,
-                note.session_id,
-                digest,
-                now_unix_ms
-            ])?;
-        }
-        drop(read);
-        // Only the newest search says when the Project was looked at; an
-        // older one stays while a card names it as where it came from.
-        transaction.execute(
-            "DELETE FROM analysis_batches WHERE project_id=?1 AND provider=?2 AND id!=?3 AND NOT EXISTS(SELECT 1 FROM memory_revisions r WHERE r.batch_id=analysis_batches.id)",
-            params![project_id, BATCH_PROVIDER, batch.id],
-        )?;
-        let mut summary = HabitSummary::default();
-        for (item_id, notes) in &found.again {
-            // The card may have been corrected into another kind meanwhile.
-            let revision = transaction
-                .query_row(
-                    "SELECT i.current_revision FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision WHERE i.id=?1 AND i.project_id=?2 AND r.kind='habit'",
-                    params![item_id, project_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(revision) = revision {
-                summary.again += attach_notes(&transaction, item_id, revision, notes)?;
-            }
-        }
         for (index, habit) in found.new.iter().enumerate() {
             let rule = redact(habit.rule.trim());
             if rule.contains_secret_candidate
@@ -252,7 +294,22 @@ impl MemoryStore {
                 || count_live(&transaction, project_id)? >= ACTIVE_MEMORY_LIMIT
             {
                 summary.refused += 1;
+                pass(&transaction, project_id, &habit.notes)?;
                 continue;
+            }
+            if summary.created.is_empty() {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO analysis_batches(id,project_id,provider,analysis_provider,session_id,content_hash,created_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    params![
+                        batch.id,
+                        batch.project_id,
+                        batch.provider,
+                        batch.analysis_provider,
+                        batch.session_id,
+                        batch.content_hash,
+                        batch.created_at_unix_ms
+                    ],
+                )?;
             }
             let item_id = stable_id("memory", &[&batch.id, &index.to_string(), &rule.text]);
             let card = CardText::new(&rule.text, &habit.title, &[]);
@@ -271,14 +328,31 @@ impl MemoryStore {
                 relation: CandidateRelation::New,
             };
             let (number, _) = create_item(&transaction, &batch, &candidate, &item_id, &card)?;
-            // Nothing in the repository says whether a habit is one: it rests
-            // on its notes, so it is given from the start.
+            // Nothing in the repository says whether a habit is one, so it is
+            // given from the start.
             transaction.execute(
                 "UPDATE memory_revisions SET verified_at_ms=?2,docs_compared=1 WHERE item_id=?1 AND revision=1",
                 params![item_id, now_unix_ms],
             )?;
-            attach_notes(&transaction, &item_id, 1, &habit.notes)?;
+            attach_notes(&transaction, project_id, &item_id, 1, &habit.notes)?;
             summary.created.push(number);
+        }
+        pass(&transaction, project_id, &found.passed)?;
+        transaction.execute(
+            "DELETE FROM habit_notes_passed WHERE project_id=?1 AND at_ms<?2",
+            params![project_id, now_unix_ms.saturating_sub(HABIT_WINDOW_MS)],
+        )?;
+        if let Some(search) = found.search {
+            transaction.execute(
+                "INSERT INTO habit_searches(project_id,sought_at_ms,seen_through_ms,waiting) VALUES(?1,?2,?3,?4) \
+                 ON CONFLICT(project_id) DO UPDATE SET sought_at_ms=excluded.sought_at_ms,waiting=excluded.waiting,seen_through_ms=MAX(COALESCE(seen_through_ms,0),COALESCE(excluded.seen_through_ms,0))",
+                params![
+                    project_id,
+                    search.sought_at_unix_ms,
+                    search.seen_through_unix_ms,
+                    search.waiting
+                ],
+            )?;
         }
         transaction.commit()?;
         certify_projection(&self.connection)?;
@@ -291,15 +365,27 @@ impl MemoryStore {
         project_id: &str,
         now_unix_ms: u64,
     ) -> Result<HashMap<u64, HabitState>, MemoryError> {
-        let seen = seen(&self.connection, project_id)?;
+        let given = self
+            .habit_lines(project_id, now_unix_ms, &|| false)?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|line| line.id)
+            .collect::<HashSet<_>>();
+        let seen_through = self
+            .habit_search(project_id)?
+            .and_then(|search| search.seen_through_unix_ms);
         let mut told = self.connection.prepare(
-            "SELECT i.number,(SELECT COUNT(DISTINCT ir.runtime||':'||ir.session_id) FROM injection_receipt_items g JOIN injection_receipts ir ON ir.id=g.receipt_id WHERE g.item_id=i.id) FROM memory_items i WHERE i.id=?1",
+            "SELECT i.number,(SELECT COUNT(DISTINCT ir.runtime||':'||ir.session_id) FROM injection_receipt_items g JOIN injection_receipts ir ON ir.id=g.receipt_id \
+             JOIN session_sources ss ON ss.project_id=i.project_id AND ss.provider=ir.runtime AND ss.id=ir.session_id AND ss.started_at_ms>=i.created_at_ms \
+             WHERE g.item_id=i.id AND ir.kind='index') FROM memory_items i WHERE i.id=?1",
         )?;
-        seen.into_iter()
+        seen(&self.connection, project_id)?
+            .into_iter()
             .map(|(item_id, seen)| {
                 let (number, told): (u64, u64) =
                     told.query_row([&item_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-                Ok((number, seen.state(told, now_unix_ms)))
+                let state = seen.state(given.contains(&item_id), told, seen_through);
+                Ok((number, state))
             })
             .collect()
     }
@@ -309,18 +395,13 @@ impl MemoryStore {
 #[derive(Default)]
 struct Seen {
     told_since: u64,
-    /// The first and last note of each session, and whether it had been told
-    /// when it made the last.
+    /// The first and last note of each session, and whether it began told.
     sessions: BTreeMap<String, (u64, u64, bool)>,
 }
 
 impl Seen {
-    fn state(&self, told: u64, now: u64) -> HabitState {
-        let repeated = self
-            .sessions
-            .values()
-            .filter(|(_, last, told)| *told && *last > self.told_since)
-            .count() as u64;
+    fn state(&self, given: bool, told: u64, seen_through: Option<u64>) -> HabitState {
+        let repeated = self.sessions.values().filter(|(_, _, told)| *told).count() as u64;
         let before = self
             .sessions
             .values()
@@ -331,34 +412,45 @@ impl Seen {
         let pace = before.iter().min().map_or(0, |first| {
             self.told_since.saturating_sub(*first) / before.len().max(1) as u64
         });
-        let quiet_from = pace.saturating_mul(QUIET_TIMES).max(QUIET_FLOOR_MS);
+        let quiet_for = pace.saturating_mul(QUIET_TIMES).max(QUIET_FLOOR_MS);
+        // A session nobody told counts here: the mistake did come back.
+        let came_back = self
+            .sessions
+            .values()
+            .any(|(_, last, _)| *last > self.told_since);
         HabitState {
             sessions: self.sessions.len() as u64,
+            given,
             repeated,
-            quiet: repeated == 0
+            quiet: !came_back
                 && told >= QUIET_TIMES
-                && now.saturating_sub(self.told_since) >= quiet_from,
+                && seen_through
+                    .is_some_and(|through| through.saturating_sub(self.told_since) >= quiet_for),
         }
     }
 }
 
 /// When each habit was seen, by card.
 fn seen(connection: &Connection, project_id: &str) -> Result<HashMap<String, Seen>, MemoryError> {
-    let mut statement = connection.prepare_cached(SEEN)?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT s.item_id,i.created_at_ms,s.provider||':'||s.session_id,COALESCE(s.at_ms,i.created_at_ms),{} \
+         FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision JOIN memory_sources s ON s.item_id=i.id AND s.human=0 \
+         WHERE i.project_id=?1 AND i.lifecycle='active' AND r.kind='habit'",
+        began_told("s.provider", "s.session_id")
+    ))?;
     let mut rows = statement.query([project_id])?;
     let mut seen = HashMap::<String, Seen>::new();
     while let Some(row) = rows.next()? {
         let habit = seen.entry(row.get(0)?).or_default();
         habit.told_since = row.get(1)?;
-        let at = row.get::<_, Option<u64>>(3)?.unwrap_or(habit.told_since);
+        let at: u64 = row.get(3)?;
         let told: bool = row.get(4)?;
         habit
             .sessions
             .entry(row.get(2)?)
-            .and_modify(|(first, last, given)| {
+            .and_modify(|(first, last, _)| {
                 *first = (*first).min(at);
                 *last = (*last).max(at);
-                *given |= told;
             })
             .or_insert((at, at, told));
     }
@@ -374,7 +466,7 @@ pub(super) fn support(
     expired: &dyn Fn() -> bool,
 ) -> Result<Option<HashMap<String, reinforcement::Support>>, MemoryError> {
     let mut statement = connection.prepare_cached(
-        "SELECT i.id,COUNT(DISTINCT s.provider||':'||s.session_id),MAX(s.at_ms) FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision JOIN memory_sources s ON s.item_id=i.id \
+        "SELECT i.id,COUNT(DISTINCT s.provider||':'||s.session_id),MAX(s.at_ms) FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision JOIN memory_sources s ON s.item_id=i.id AND s.human=0 \
          WHERE i.project_id=?1 AND i.lifecycle='active' AND r.kind='habit' GROUP BY i.id",
     )?;
     let mut rows = statement.query([project_id])?;
@@ -394,26 +486,50 @@ pub(super) fn support(
     Ok(Some(support))
 }
 
+/// Leaves notes out of every later search.
+fn pass(
+    transaction: &Transaction<'_>,
+    project_id: &str,
+    notes: &[HabitNote],
+) -> Result<(), MemoryError> {
+    for note in notes {
+        transaction.execute(
+            "INSERT OR IGNORE INTO habit_notes_passed(project_id,provider,session_id,digest,at_ms) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                project_id,
+                note.provider,
+                note.session_id,
+                note.digest(),
+                note.at_unix_ms
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 /// Puts notes on a habit, each once, and answers how many were new to it.
 /// The note's own words are the source's, with its secrets masked: they are
-/// no operator's, so nothing reads them as such.
+/// no operator's, so nothing reads them as such. A card with no room for
+/// more passes the rest over.
 fn attach_notes(
     transaction: &Transaction<'_>,
+    project_id: &str,
     item_id: &str,
     revision: u64,
     notes: &[HabitNote],
 ) -> Result<usize, MemoryError> {
+    let mut held: usize = transaction.query_row(
+        "SELECT count(*) FROM memory_sources WHERE item_id=?1",
+        [item_id],
+        |row| row.get(0),
+    )?;
     let mut added = 0;
     for note in notes {
-        let held: usize = transaction.query_row(
-            "SELECT count(*) FROM memory_sources WHERE item_id=?1",
-            [item_id],
-            |row| row.get(0),
-        )?;
         if held >= crate::CARD_SOURCE_LIMIT {
-            break;
+            pass(transaction, project_id, std::slice::from_ref(note))?;
+            continue;
         }
-        added += transaction.execute(
+        let new = transaction.execute(
             "INSERT OR IGNORE INTO memory_sources(item_id,revision,provider,session_id,event_offset,content_hash,available,human,at_ms,words,quote) VALUES(?1,?2,?3,?4,0,?5,1,0,?6,NULL,?7)",
             params![
                 item_id,
@@ -425,6 +541,8 @@ fn attach_notes(
                 redact(&note.text).text
             ],
         )?;
+        held += new;
+        added += new;
     }
     Ok(added)
 }
@@ -483,10 +601,34 @@ mod tests {
             .items
     }
 
-    fn told(store: &mut MemoryStore, session: &str, number: u64, at: u64) {
+    /// A session that began at `began` and whose receipt, of its start when
+    /// `start`, lists the card.
+    fn told(store: &mut MemoryStore, session: &str, number: u64, began: u64, start: bool) {
         store
-            .record_index_receipt(P, "claude", session, "1", &format!("m{number}@1"), at)
+            .connection
+            .execute(
+                "INSERT INTO session_sources(id,project_id,provider,locator,checkout_path,started_at_ms,updated_at_ms) VALUES(?1,?2,'claude','x','/repo',?3,?3)",
+                params![session, P, began],
+            )
             .unwrap();
+        let key = format!("m{number}@1");
+        if start {
+            store
+                .record_index_receipt(P, "claude", session, "1", &key, began)
+                .unwrap();
+        } else {
+            store
+                .record_receipt(P, "claude", session, "1", &key, began)
+                .unwrap();
+        }
+    }
+
+    fn searched(at: u64, seen_through: u64) -> Option<HabitSearch> {
+        Some(HabitSearch {
+            sought_at_unix_ms: at,
+            seen_through_unix_ms: Some(seen_through),
+            waiting: false,
+        })
     }
 
     #[test]
@@ -576,8 +718,7 @@ mod tests {
         store.forget(P, &id).unwrap();
         assert!(start(&store).is_empty());
         assert_eq!(store.unsettled_notes(P, all).unwrap(), [fresh.clone()]);
-        let known = store.known_habits(P).unwrap();
-        assert!(known[0].forgotten && known[0].item_id == id);
+        assert_eq!(store.known_habits(P).unwrap()[0].item_id, id);
         let again = FoundHabits {
             again: vec![(id, vec![fresh.clone(), fresh])],
             ..FoundHabits::default()
@@ -588,70 +729,194 @@ mod tests {
     }
 
     #[test]
-    fn a_habit_is_quiet_once_told_for_longer_than_it_used_to_take_and_not_if_it_came_back() {
+    fn a_passed_note_is_let_go_once_no_search_could_be_handed_it() {
+        let (_temp, mut store) = store();
+        let passed = note("d", now(), "read the wrong file");
+        let found = FoundHabits {
+            passed: vec![passed.clone()],
+            ..FoundHabits::default()
+        };
+        keep(&mut store, &found, now());
+        assert!(
+            store
+                .unsettled_notes(P, vec![passed.clone()])
+                .unwrap()
+                .is_empty()
+        );
+        let later = now() + HABIT_WINDOW_MS + 1_000;
+        keep(&mut store, &FoundHabits::default(), later);
+        assert_eq!(store.unsettled_notes(P, vec![passed]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_habit_is_quiet_once_told_while_other_mistakes_went_on_being_noted() {
         let (_temp, mut store) = store();
         let at = now();
         // Seen three times over two days: two days would have shown it three
         // times more, and three days is the least.
         let number = keep(&mut store, &found("Close standard input", at), at).created[0];
-        let state = |store: &MemoryStore, days: u64| {
-            store.habit_states(P, at + days * DAY_MS).unwrap()[&number]
+        let state = |store: &mut MemoryStore, days: u64| {
+            let through = at + days * DAY_MS;
+            let found = FoundHabits {
+                search: searched(through, through),
+                ..FoundHabits::default()
+            };
+            keep(store, &found, through);
+            store.habit_states(P, through).unwrap()[&number]
         };
-        assert_eq!(state(&store, 30).quiet, false, "no session was told");
+        assert!(!state(&mut store, 1).quiet, "no session was told");
         for session in ["d", "e", "f"] {
-            told(&mut store, session, number, at + 1);
+            told(&mut store, session, number, at + 1, true);
         }
-        assert!(!state(&store, 2).quiet);
+        assert!(!store.habit_states(P, at + 90 * DAY_MS).unwrap()[&number].quiet);
+        assert!(!state(&mut store, 2).quiet);
         assert_eq!(
-            state(&store, 3),
+            state(&mut store, 3),
             HabitState {
                 sessions: 3,
+                given: true,
                 repeated: 0,
                 quiet: true
-            }
-        );
-        // A session that was never told says nothing about telling.
-        let id = id_of(&store, number);
-        let seen = |session: &str| FoundHabits {
-            again: vec![(id.clone(), vec![note(session, at + DAY_MS, "again")])],
-            ..FoundHabits::default()
-        };
-        keep(&mut store, &seen("untold"), at + 1);
-        assert_eq!(state(&store, 3).repeated, 0);
-        keep(&mut store, &seen("d"), at + 2);
-        assert_eq!(
-            state(&store, 30),
-            HabitState {
-                sessions: 5,
-                repeated: 1,
-                quiet: false
             }
         );
     }
 
     #[test]
-    fn a_search_is_remembered_and_only_the_last_one_that_found_nothing_is_kept() {
+    fn only_a_session_that_began_with_a_habit_repeats_it_and_any_sighting_ends_the_quiet() {
         let (_temp, mut store) = store();
-        assert_eq!(store.habits_sought_at(P).unwrap(), None);
+        let at = now();
+        let number = keep(&mut store, &found("Close standard input", at), at).created[0];
+        for session in ["d", "e", "f"] {
+            told(&mut store, session, number, at + 1, true);
+        }
+        // Began before the card and was given it later, or was given it by a
+        // prompt and not at its start.
+        told(&mut store, "older", number, at - DAY_MS, true);
+        told(&mut store, "prompted", number, at + 1, false);
+        let through = at + 30 * DAY_MS;
+        let id = id_of(&store, number);
+        let mut seen = |session: &str| {
+            let found = FoundHabits {
+                again: vec![(id.clone(), vec![note(session, at + DAY_MS, "again")])],
+                search: searched(through, through),
+                ..FoundHabits::default()
+            };
+            keep(&mut store, &found, through);
+            store.habit_states(P, through).unwrap()[&number]
+        };
+        for session in ["older", "prompted", "untold"] {
+            let state = seen(session);
+            assert_eq!((state.repeated, state.quiet), (0, false), "{session}");
+        }
+        assert_eq!(seen("d").repeated, 1);
+        assert_eq!(seen("d").sessions, 7);
+    }
+
+    #[test]
+    fn a_habit_seen_again_never_ages_and_an_archived_one_comes_back() {
+        let (_temp, mut store) = store();
+        let at = now();
+        let number = keep(&mut store, &found("Close standard input", at), at).created[0];
+        let id = id_of(&store, number);
+        let seen = |session: &str, at: u64| FoundHabits {
+            again: vec![(id.clone(), vec![note(session, at, "again")])],
+            ..FoundHabits::default()
+        };
+        keep(&mut store, &seen("d", at + 50 * DAY_MS), at + 50 * DAY_MS);
+        let report = store.age_cards(P, at + 70 * DAY_MS).unwrap();
+        assert!(report.staled.is_empty() && report.archived.is_empty());
+        let report = store.age_cards(P, at + 120 * DAY_MS).unwrap();
+        assert_eq!(report.archived, [number]);
+        assert!(start(&store).is_empty());
+        keep(&mut store, &seen("e", at + 121 * DAY_MS), at + 121 * DAY_MS);
+        assert_eq!(start(&store).len(), 1);
+    }
+
+    #[test]
+    fn the_analysis_of_a_conversation_is_never_shown_a_habit() {
+        let (_temp, mut store) = store();
+        keep(
+            &mut store,
+            &found("Close standard input for ssh", now()),
+            now(),
+        );
+        let similar = store
+            .similar(P, "Close standard input for ssh", 30, 64 * 1024)
+            .unwrap();
+        assert!(similar.is_empty());
+        assert_eq!(store.search(P, "standard input", 10).unwrap().len(), 1);
+        assert_eq!(store.search(P, "m1", 10).unwrap()[0].number, 1);
+    }
+
+    #[test]
+    fn a_habit_corrected_into_another_card_keeps_its_notes_settled() {
+        let (_temp, mut store) = store();
+        let habit = found("Close standard input", now());
+        let number = keep(&mut store, &habit, now()).created[0];
+        let id = id_of(&store, number);
+        store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO memory_revisions(id,item_id,revision,body,kind,lifecycle,created_at_ms,batch_id) VALUES('r2','{id}',2,'said','rule','active',1,'b'); UPDATE memory_items SET current_revision=2 WHERE id='{id}';"
+            ))
+            .unwrap();
+        let mut notes = habit.new[0].notes.clone();
+        assert!(store.unsettled_notes(P, notes.clone()).unwrap().is_empty());
+        let later = note("d", now(), "again");
+        let again = FoundHabits {
+            again: vec![(id, vec![later.clone()])],
+            ..FoundHabits::default()
+        };
+        assert_eq!(keep(&mut store, &again, now()).again, 0);
+        notes.push(later);
+        assert!(store.unsettled_notes(P, notes).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_search_that_reached_its_end_is_remembered_and_one_cut_short_is_not() {
+        let (_temp, mut store) = store();
         let at = now();
         keep(&mut store, &found("Close standard input", at), at);
-        keep(&mut store, &FoundHabits::default(), at + 1);
-        keep(&mut store, &FoundHabits::default(), at + 2);
-        assert_eq!(store.habits_sought_at(P).unwrap(), Some(at + 2));
-        let kept: u64 = store
-            .connection
-            .query_row(
-                "SELECT COUNT(*) FROM analysis_batches WHERE provider='habits'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(kept, 2, "the one a card came from, and the last");
+        assert_eq!(store.habit_search(P).unwrap(), None);
+        let search = |sought, through, waiting| FoundHabits {
+            search: Some(HabitSearch {
+                sought_at_unix_ms: sought,
+                seen_through_unix_ms: through,
+                waiting,
+            }),
+            ..FoundHabits::default()
+        };
+        keep(&mut store, &search(at, Some(at), true), at);
+        // A later one with no note in its window forgets nothing it saw.
+        keep(&mut store, &search(at + 1, None, false), at + 1);
+        assert_eq!(
+            store.habit_search(P).unwrap(),
+            Some(HabitSearch {
+                sought_at_unix_ms: at + 1,
+                seen_through_unix_ms: Some(at),
+                waiting: false
+            })
+        );
         store.set_enabled(P, false, false).unwrap();
         assert!(matches!(
             store.keep_habits(P, "claude", &FoundHabits::default(), at + 3),
             Err(MemoryError::Disabled)
         ));
+    }
+
+    #[test]
+    fn a_store_of_the_schema_before_gets_the_tables() {
+        let (temp, store) = store();
+        store
+            .connection
+            .execute_batch(
+                "DROP TABLE habit_searches; DROP TABLE habit_notes_passed; PRAGMA user_version=27;",
+            )
+            .unwrap();
+        drop(store);
+        let mut store = MemoryStore::open(&temp.path().join("memory.sqlite3")).unwrap();
+        keep(&mut store, &found("Close standard input", now()), now());
+        assert_eq!(start(&store).len(), 1);
     }
 
     #[test]

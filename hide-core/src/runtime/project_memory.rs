@@ -1722,6 +1722,7 @@ fn load_opened_memory(
                 .get(&row.number)
                 .map(|habit| crate::model::MemoryHabitSnapshot {
                     sessions: habit.sessions,
+                    given: habit.given,
                     repeated: habit.repeated,
                     quiet: habit.quiet,
                 });
@@ -1866,6 +1867,7 @@ fn memory_row(item: hide_memory::MemoryItem, preview: bool) -> MemoryRowSnapshot
         provided_session_count: item.provided_session_count,
         pull_count: item.pull_count,
         updated_at_unix_ms: item.updated_at_unix_ms,
+        learned_at_unix_ms: item.learned_at_unix_ms,
         verifying: item.verifying,
         stale: item.aging == hide_memory::Aging::Stale,
         promotion: None,

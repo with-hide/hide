@@ -127,6 +127,7 @@ fn memory_row_snapshot() -> MemoryRowSnapshot {
         provided_session_count: 1,
         pull_count: 1,
         updated_at_unix_ms: 1,
+        learned_at_unix_ms: 1,
         verifying: true,
         stale: true,
         promotion: Some(memory_promotion_snapshot()),
@@ -134,6 +135,7 @@ fn memory_row_snapshot() -> MemoryRowSnapshot {
         asked_sessions: Some(1),
         habit: Some(MemoryHabitSnapshot {
             sessions: 1,
+            given: true,
             repeated: 1,
             quiet: true,
         }),

@@ -5476,6 +5476,8 @@ pub struct MemoryRowSnapshot {
     /// Reads with `hide memory show`.
     pub pull_count: u64,
     pub updated_at_unix_ms: u64,
+    /// When Memory made the card, which its text's corrections do not move.
+    pub learned_at_unix_ms: u64,
     /// The card waits to be checked against the repository again and is not
     /// given to agents meanwhile (`확인 중`).
     pub verifying: bool,
@@ -5732,7 +5734,9 @@ pub enum MemoryCardKind {
 pub struct MemoryHabitSnapshot {
     /// The sessions it was seen in.
     pub sessions: u64,
-    /// Those that made it though they had been told.
+    /// Every new session starts with it now; only so many do.
+    pub given: bool,
+    /// Sessions that began with it and made it all the same.
     pub repeated: u64,
     /// Told, and not seen again for longer than it used to take.
     pub quiet: bool,
