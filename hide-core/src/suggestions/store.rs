@@ -111,28 +111,49 @@ pub struct SuggestionStore {
     connection: Connection,
 }
 
-/// The Projects whose Hide AI the operator turned off as a whole, read beside
-/// the worker that writes the store. A store not made yet holds none; one that
-/// cannot be read is an error, never "none". It is opened for writing though
-/// it only reads: a read-only connection cannot open a WAL store that no
-/// writer holds open.
-pub fn turned_off(path: &Path) -> Result<BTreeSet<String>, String> {
+/// The Projects whose Hide AI the operator turned off as a whole, and those
+/// whose record cannot be read, which nobody can say are on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HideAiSwitches {
+    pub off: BTreeSet<String>,
+    pub unread: BTreeSet<String>,
+}
+
+/// The Projects' Hide AI switches, read beside the worker that writes the
+/// store. A store not made yet holds none; one that cannot be read is an
+/// error, never "none off". It is opened for writing though it only reads: a
+/// read-only connection cannot open a WAL store that no writer holds open.
+pub fn hide_ai_switches(path: &Path) -> Result<HideAiSwitches, String> {
+    let mut switches = HideAiSwitches::default();
     if !path.exists() {
-        return Ok(BTreeSet::new());
+        return Ok(switches);
     }
     let connection =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
     connection
         .busy_timeout(Duration::from_secs(2))
         .map_err(failed)?;
-    let store = SuggestionStore { connection };
-    let mut off = BTreeSet::new();
-    for project in store.projects()? {
-        if !store.state(&project)?.settings.hide_ai_enabled {
-            off.insert(project);
+    let mut statement = connection
+        .prepare("SELECT id,state FROM projects")
+        .map_err(failed)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(failed)?;
+    for row in rows {
+        let (project, state) = row.map_err(failed)?;
+        match decode::<ProjectState>(&state) {
+            Ok(state) if state.settings.hide_ai_enabled => {}
+            Ok(_) => {
+                switches.off.insert(project);
+            }
+            Err(_) => {
+                switches.unread.insert(project);
+            }
         }
     }
-    Ok(off)
+    Ok(switches)
 }
 
 enum OpenFailure {

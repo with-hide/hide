@@ -180,6 +180,11 @@ enum PassReport {
     /// A Project was turned on by default: a tool open on it shows so now,
     /// not when the pass and its provider calls have ended.
     TurnedOn,
+    /// A Project's own switch was turned off because its whole Hide AI is,
+    /// by one of its folders.
+    TurnedOff {
+        folder: ProjectFolder,
+    },
     CheckState {
         project_id: String,
         state: MemoryAnalysisState,
@@ -778,7 +783,7 @@ impl Runtime {
     /// paired machine's, whose own Hide reads its projects.
     fn memory_is_theirs(&self, workspace: &crate::model::WorkspaceSnapshot) -> bool {
         workspace.registered
-            && !workspace.temporary
+            && !self.is_temporary_project(&workspace.id)
             && !workspace.unlisted
             && !self.keeps_own_settings(&workspace.device_id)
     }
@@ -839,6 +844,11 @@ impl Runtime {
         if self.ai_profiles.versions(settings) != self.memory_work.pass_profiles {
             self.cancel_memory_pass();
         }
+    }
+
+    /// The next pass starts as soon as none runs.
+    pub(super) fn wake_memory_pass(&mut self) {
+        self.memory_work.next_pass_unix_ms = 0;
     }
 
     /// Stops the running pass; the next one starts on the usual interval.
@@ -956,6 +966,21 @@ impl Runtime {
                 self.refresh_project_memory();
                 return false;
             }
+            PassReport::TurnedOff { folder } => {
+                let workspace = self
+                    .catalog_workspaces()
+                    .find(|workspace| {
+                        workspace.path == folder.1
+                            && self.memory_folder_node(&workspace.device_id).as_ref()
+                                == Some(&folder.0)
+                    })
+                    .map(|workspace| workspace.id.clone());
+                if let Some(workspace) = workspace {
+                    self.memory_turned_off_with_hide_ai(workspace, Some(true));
+                }
+                self.refresh_project_memory();
+                return false;
+            }
             PassReport::Analyzing { project_id }
             | PassReport::CheckState { project_id, .. }
             | PassReport::Analyzed { project_id, .. }
@@ -1019,7 +1044,9 @@ impl Runtime {
                     == MemoryAnalysisState::CheckBudgetExhausted)
                     .then(|| hide_memory::memory_call_reset_at(now));
             }
-            PassReport::TurnedOn | PassReport::Checked { .. } => return false,
+            PassReport::TurnedOn | PassReport::TurnedOff { .. } | PassReport::Checked { .. } => {
+                return false;
+            }
             PassReport::Unusable { project_id } => {
                 let project = self.memory_work.projects.entry(project_id).or_default();
                 if project.analysis == MemoryAnalysisState::Analyzing {
@@ -1253,18 +1280,18 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         }
     };
     // Which Projects have their whole Hide AI off, read before any of them:
-    // their own Memory switch is turned off with it, but a write that could
-    // not be made then must not leave their conversations read. Unreadable,
-    // nothing is read in this pass.
-    let off = input
+    // none of theirs is read, and a Memory switch that could not be turned
+    // off with it then is turned off here. A Project whose record cannot be
+    // read is passed over; a store that cannot be read stops the pass.
+    let switches = input
         .database
         .parent()
         .ok_or_else(|| "state_folder_missing".to_owned())
         .and_then(|state| {
-            crate::suggestions::store::turned_off(&crate::suggestions::store::path(state))
+            crate::suggestions::store::hide_ai_switches(&crate::suggestions::store::path(state))
         });
-    let off = match off {
-        Ok(off) => off,
+    let switches = match switches {
+        Ok(switches) => switches,
         Err(message) => {
             if !input.switches_unread {
                 crate::diagnostic!(json!({
@@ -1276,8 +1303,17 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             return outcome;
         }
     };
+    if !switches.unread.is_empty() {
+        if !input.switches_unread {
+            crate::diagnostic!(json!({
+                "component": "memory", "kind": "pass.hide_ai_switches_unread",
+                "projects": switches.unread,
+            }));
+        }
+        outcome.switches_unread = true;
+    }
     let shown = resolve_catalog(input, &mut outcome);
-    turn_on_by_default(input, &store, &shown, &off, &mut outcome, report);
+    turn_on_by_default(input, &store, &shown, &switches, &mut outcome, report);
     let mut projects = Vec::new();
     for (node, link) in &input.nodes {
         match store.enabled_projects(node.as_str()) {
@@ -1317,7 +1353,12 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             break;
         }
         let own = hide_memory::own_folder(&input.database, std::path::Path::new(&root));
-        if off.contains(&project_id) || !(own || shown.holds(node, &project_id, &root)) {
+        if switches.off.contains(&project_id) {
+            turn_off_with_hide_ai(&store, &shown, &project_id, report);
+            continue;
+        }
+        if switches.unread.contains(&project_id) || !(own || shown.holds(node, &project_id, &root))
+        {
             continue;
         }
         let mut tally = ProjectTally::default();
@@ -1488,7 +1529,7 @@ fn turn_on_by_default(
     input: &PassInput,
     store: &MemoryStore,
     shown: &Shown,
-    off: &BTreeSet<String>,
+    switches: &crate::suggestions::store::HideAiSwitches,
     outcome: &mut PassOutcome,
     report: &mut dyn FnMut(PassReport),
 ) {
@@ -1500,7 +1541,7 @@ fn turn_on_by_default(
             continue;
         };
         let linked = input.nodes.iter().any(|(node, _)| *node == folder.0);
-        if !linked || off.contains(project_id) {
+        if !linked || switches.off.contains(project_id) || switches.unread.contains(project_id) {
             continue;
         }
         match turn_on(input, store, folder, project_id) {
@@ -1519,6 +1560,37 @@ fn turn_on_by_default(
                 "project_id": project_id, "device": folder.0.as_str(), "message": message,
             })),
         }
+    }
+}
+
+/// Turns off the Memory of a Project whose whole Hide AI is off and whose own
+/// switch still says on, since it could not be written when that was pressed
+/// (another change ran, its machine was away, the core ended): its cards are
+/// given to no session either. It comes back with the Project's Hide AI, as
+/// the switch written at the press does.
+fn turn_off_with_hide_ai(
+    store: &MemoryStore,
+    shown: &Shown,
+    project_id: &str,
+    report: &mut dyn FnMut(PassReport),
+) {
+    let folder = shown
+        .projects
+        .iter()
+        .find_map(|(folder, project)| (project == project_id).then_some(folder));
+    // With no folder in the catalog no session of it asks for Memory, and
+    // nothing could give its switch back.
+    let Some(folder) = folder else {
+        return;
+    };
+    match store.set_enabled(project_id, false, false) {
+        Ok(()) => report(PassReport::TurnedOff {
+            folder: folder.clone(),
+        }),
+        Err(error) => crate::diagnostic!(json!({
+            "component": "memory", "kind": "project.off_with_hide_ai_failed",
+            "project_id": project_id, "message": error.to_string(),
+        })),
     }
 }
 
@@ -4490,6 +4562,7 @@ mod tests {
                 }
                 let result = match report {
                     PassReport::TurnedOn => "turned on",
+                    PassReport::TurnedOff { .. } => "turned off",
                     PassReport::CheckState { .. } => unreachable!(),
                     PassReport::Analyzing { .. } => "analyzing",
                     PassReport::Checked { .. } => "checked",
@@ -5661,12 +5734,50 @@ mod tests {
             store.save_state(&fixture.project_id, &state).unwrap();
         };
         hide_ai(false);
-        assert!(fixture.pass(false, true).is_empty());
+        assert_eq!(fixture.pass(false, true), ["turned off"]);
         assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+        let enabled = || fixture.store().project_enabled(&fixture.project_id);
+        assert!(!enabled().unwrap(), "no session is given its cards either");
+        assert!(fixture.pass(false, true).is_empty(), "said once");
 
         hide_ai(true);
+        fixture
+            .store()
+            .set_enabled(&fixture.project_id, true, true)
+            .unwrap();
         fixture.answer(&[]);
         assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    /// One Project's record cannot be read: that one is passed over with its
+    /// switch as it is, and the others are read.
+    #[test]
+    fn an_unreadable_hide_ai_record_holds_back_its_own_project_alone() {
+        let spoil = |fixture: &Fixture, project: &str| {
+            let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            let state = store.state(project).unwrap();
+            store.save_state(project, &state).unwrap();
+            drop(store);
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute("UPDATE projects SET state='{' WHERE id=?1", [project])
+                .unwrap();
+        };
+        let fixture = Fixture::with_state_in("state");
+        spoil(&fixture, "another");
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+
+        let fixture = Fixture::with_state_in("state");
+        spoil(&fixture, &fixture.project_id);
+        assert!(fixture.pass(false, true).is_empty());
+        assert!(
+            fixture
+                .store()
+                .project_enabled(&fixture.project_id)
+                .unwrap()
+        );
     }
 
     /// Which Projects are off cannot be read: none is taken to be on.

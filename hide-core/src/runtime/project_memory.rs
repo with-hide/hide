@@ -1194,8 +1194,8 @@ impl Runtime {
 
     /// Turns a Project's Memory off with the whole of its Hide AI, whatever
     /// the screen knew of it. One that cannot be turned off now (another
-    /// change runs, its machine is away) keeps its switch, and every pass
-    /// passes it over while its Hide AI is off.
+    /// change runs, its machine is away) is turned off by the next pass,
+    /// which is asked for at once and reads nothing of it.
     pub(super) fn turn_memory_off_with_hide_ai(&mut self, workspace_id: String) -> bool {
         // The pass it may be read by stops even when the switch cannot be written.
         self.cancel_memory_pass();
@@ -1212,6 +1212,7 @@ impl Runtime {
                 true
             }
             Err(refusal) => {
+                self.wake_memory_pass();
                 crate::diagnostic!(json!({
                     "component": "memory", "kind": "hide_ai_off.switch_kept",
                     "workspace_id": workspace_id, "reason": refusal.kind,

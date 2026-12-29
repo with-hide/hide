@@ -897,17 +897,24 @@ fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
         "a registered project's Memory turns on once the operator was told"
     );
     assert!(
-        !theirs(|row| row.temporary = true),
-        "an agent added it for itself"
-    );
-    assert!(
-        !theirs(|row| {
-            row.temporary = false;
-            row.unlisted = true;
-        }),
+        !theirs(|row| row.unlisted = true),
         "an automation's own folder"
     );
     assert!(theirs(|row| row.unlisted = false));
+
+    // One an agent added with `hide <path>` is not the operator's until they
+    // take it, which its registration alone says.
+    super::agent_areas::register_folder(&mut runtime, "added");
+    let added = "workspace:added";
+    assert!(runtime.memory_defaults_on(added));
+    let registrations = &mut runtime.snapshot.ui_state.workspace_registrations;
+    registrations
+        .iter_mut()
+        .find(|registration| registration.id == added)
+        .unwrap()
+        .temporary = Some(Default::default());
+    runtime.rebuild_catalog();
+    assert!(!runtime.memory_defaults_on(added));
 
     answer(&mut runtime, false);
     assert_eq!(shown(&runtime), (false, false));
