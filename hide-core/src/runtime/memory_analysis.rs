@@ -5489,7 +5489,7 @@ mod tests {
     /// never sends a conversation that ended before it.
     #[test]
     fn a_project_nobody_chose_for_turns_on_and_reads_only_what_is_said_from_then_on() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::with_state_in("state");
         let folder = (
             crate::node::test_node(),
             fixture.root.to_string_lossy().into_owned(),
@@ -5525,7 +5525,7 @@ mod tests {
     /// Memory switch of its own to say so; it is not turned on behind that.
     #[test]
     fn a_project_whose_hide_ai_is_off_is_not_turned_on_until_it_is_back_on() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::with_state_in("state");
         let folder = (
             crate::node::test_node(),
             fixture.root.to_string_lossy().into_owned(),
@@ -5563,11 +5563,31 @@ mod tests {
         );
     }
 
+    /// A bot's folder is Hide's own, below the state folder: its Memory is the
+    /// bot's to turn on.
+    #[test]
+    fn one_of_hides_own_folders_is_never_turned_on() {
+        let fixture = Fixture::with_state_in("");
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.unchosen.borrow_mut().push((
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        ));
+        fixture.pass(false, true);
+        assert!(matches!(
+            fixture.store().project_enabled(&fixture.project_id),
+            Err(hide_memory::MemoryError::ProjectMissing)
+        ));
+    }
+
     /// The operator turned the Project's Hide AI off while a pass was turning
     /// its Memory on: that press cancelled the pass, which leaves no row.
     #[test]
     fn a_pass_cancelled_while_it_turns_a_project_on_leaves_it_as_it_was() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::with_state_in("state");
         fixture
             .store()
             .delete_project_data(&fixture.project_id)
@@ -5587,7 +5607,7 @@ mod tests {
 
     #[test]
     fn a_project_taken_out_of_hide_is_not_read_and_keeps_its_switch() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::with_state_in("state");
         fixture.gone.set(true);
         assert!(fixture.pass(false, true).is_empty());
         assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
@@ -5605,7 +5625,7 @@ mod tests {
 
     #[test]
     fn a_conversation_that_ended_while_memory_was_off_for_every_project_is_not_read() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::with_state_in("state");
         fixture.age_session(1);
         fixture.since.set(now_ms() - 1_000);
         assert!(fixture.pass(false, true).is_empty());
