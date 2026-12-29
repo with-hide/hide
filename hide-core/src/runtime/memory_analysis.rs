@@ -26,6 +26,7 @@ use super::memory::{
     session_conversation, session_stat, trusted_memory_receipts,
 };
 use super::memory_evidence::{CheckoutFacts, check_evidence};
+use super::memory_habits::HabitWaits;
 use super::memory_verify::{CheckProgress, check_before_suggestion, reverify_pending};
 use super::*;
 use crate::labels::worker::{MemoryHandoff, MemorySession, SightedMemoryReceipt};
@@ -138,6 +139,8 @@ pub(super) struct MemoryWork {
     /// What the last pass left of [`FailedReads`]; a pass that panicked
     /// leaves none, and its failures are logged again once.
     failed_reads: FailedReads,
+    /// The Projects whose search for habits waits after a failure.
+    habit_waits: HabitWaits,
     /// Each Project's analysis state and last change, by Memory's Project id.
     pub(super) projects: HashMap<String, ProjectMemoryWork>,
     /// What the last pass's walk of each Project decided from, for the walks
@@ -230,6 +233,8 @@ struct PassOutcome {
     /// judges by a fresh weekly figure.
     wants_usage: bool,
     failed_reads: FailedReads,
+    /// The Projects whose search for habits waits after a failure.
+    habit_waits: HabitWaits,
     /// The memos of the walks this pass skipped or made with nothing left to
     /// do; every other Project is walked by the next pass.
     walks: HashMap<String, WalkMemo>,
@@ -601,6 +606,13 @@ impl Runtime {
         let router = settings
             .as_ref()
             .map(|settings| crate::ai::memory_router(&machines, settings, &gate, &usage));
+        // The day's search for habits is a call or a few, and what it writes
+        // every session starts with, so it is asked of the model the rest of
+        // Hide AI is.
+        let habits_router = settings
+            .as_ref()
+            .and(self.ai_settings.as_ref())
+            .map(|settings| crate::ai::memory_router(&machines, settings, &gate, &usage));
         let (nodes, unreached) = self.memory_nodes();
         let delegated = self.delegated_sessions();
         let language = self.output_language();
@@ -634,6 +646,7 @@ impl Runtime {
             unreached,
             database,
             router,
+            habits_router,
             live: work.live_sessions.values().flatten().cloned().collect(),
             closed: work.closed_sessions.clone(),
             held,
@@ -642,6 +655,7 @@ impl Runtime {
             language,
             cancel,
             failed_reads: work.failed_reads.clone(),
+            habit_waits: work.habit_waits.clone(),
             walks: work.walks.clone(),
             cut_stores: work.cut_stores.clone(),
             unread_words: work.unread_words.clone(),
@@ -693,6 +707,7 @@ impl Runtime {
         work.closed_sessions
             .retain(|session| !outcome.settled.contains(session));
         work.failed_reads = outcome.failed_reads;
+        work.habit_waits = outcome.habit_waits;
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
@@ -1203,6 +1218,8 @@ struct PassInput {
     database: PathBuf,
     /// `None` while Hide AI is off: the pass only records receipts.
     router: Option<AiRouter>,
+    /// What the day's search for habits asks, with `router`.
+    habits_router: Option<AiRouter>,
     live: BTreeSet<MemorySession>,
     closed: BTreeSet<MemorySession>,
     /// Projects whose analysis waits for a retry time.
@@ -1219,6 +1236,7 @@ struct PassInput {
     language: hide_ai::OutputLanguage,
     cancel: CancelToken,
     failed_reads: FailedReads,
+    habit_waits: HabitWaits,
     /// What the last pass's walks left nothing to do in, by Project.
     walks: HashMap<String, WalkMemo>,
     /// The agents each Project's session read was cut for in the last pass.
@@ -1260,6 +1278,7 @@ fn bounded_event_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcome {
     let mut outcome = PassOutcome {
         failed_reads: input.failed_reads.clone(),
+        habit_waits: input.habit_waits.clone(),
         unread_words: input.unread_words.clone(),
         ..PassOutcome::default()
     };
@@ -1347,6 +1366,7 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
     });
     let mut pending = Vec::new();
     let mut maintenance_calls = 0;
+    let mut walked_projects = Vec::new();
     for (node, link, project_id, root) in projects {
         if input.cancel.is_cancelled() {
             walked_all = false;
@@ -1376,15 +1396,21 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             &mut maintenance_calls,
             report,
         );
-        if let Err(message) = walked {
-            walked_all = false;
-            crate::diagnostic!(json!({
-                "component": "memory",
-                "kind": "pass.project_failed",
-                "project_id": project_id,
-                "device": node.as_str(),
-                "message": message,
-            }));
+        match walked {
+            // Hide's own folders have no agent of the operator's Project in
+            // them to teach.
+            Ok(()) if !own => walked_projects.push(project_id.clone()),
+            Ok(()) => {}
+            Err(message) => {
+                walked_all = false;
+                crate::diagnostic!(json!({
+                    "component": "memory",
+                    "kind": "pass.project_failed",
+                    "project_id": project_id,
+                    "device": node.as_str(),
+                    "message": message,
+                }));
+            }
         }
         // Reported whatever ended the walk, so a Project that turned
         // "analyzing" always ends it and keeps what it learned.
@@ -1443,6 +1469,9 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         &mut outcome,
         report,
     );
+    if deferred != Some("provider_failed") {
+        seek_habits(input, &mut store, &walked_projects, &mut outcome, report);
+    }
     if walked_all {
         outcome
             .settled
@@ -2445,6 +2474,55 @@ fn maintain_cards(
             "project_id": project_id,
             "message": message,
         })),
+    }
+}
+
+/// The day's search for habits ([`super::memory_habits`]), of the first
+/// Project due one: a pass asks for one Project, so the conversations of the
+/// next pass do not wait for them all.
+fn seek_habits(
+    input: &PassInput,
+    store: &mut MemoryStore,
+    projects: &[String],
+    outcome: &mut PassOutcome,
+    report: &mut dyn FnMut(PassReport),
+) {
+    let (Some(router), Some(state)) = (input.habits_router.as_ref(), input.database.parent())
+    else {
+        return;
+    };
+    let asker = super::memory_habits::Asker {
+        router,
+        language: input.language,
+        cancel: &input.cancel,
+    };
+    let suggestions = crate::suggestions::store::path(state);
+    for project_id in projects {
+        if input.cancel.is_cancelled() {
+            return;
+        }
+        if input.held.contains(project_id) {
+            continue;
+        }
+        let sought = super::memory_habits::seek(
+            &asker,
+            store,
+            &suggestions,
+            project_id,
+            input.since_unix_ms,
+            now_ms(),
+            &mut outcome.habit_waits,
+        );
+        if sought.changed {
+            report(PassReport::Checked {
+                project_id: project_id.clone(),
+                answered: false,
+            });
+        }
+        if sought.asked {
+            outcome.wants_usage = true;
+            return;
+        }
     }
 }
 
@@ -4497,7 +4575,18 @@ mod tests {
             delegated: &[&str],
             ai: bool,
         ) -> (Vec<&'static str>, PassOutcome) {
-            let backend: Arc<dyn AiBackend> = self.backend.clone();
+            let router = || {
+                AiRouter::new(
+                    vec![self.backend.clone() as Arc<dyn AiBackend>],
+                    RouterConfig {
+                        priority: vec![ProviderId::CLAUDE.into()],
+                        max_transient_attempts: 1,
+                        backoff_base: std::time::Duration::ZERO,
+                        ..RouterConfig::default()
+                    },
+                    Arc::new(NoopLogSink),
+                )
+            };
             let input = PassInput {
                 on: !self.off.get(),
                 since_unix_ms: self.since.get(),
@@ -4515,18 +4604,8 @@ mod tests {
                 nodes,
                 unreached,
                 database: self.database.clone(),
-                router: ai.then(|| {
-                    AiRouter::new(
-                        vec![backend],
-                        RouterConfig {
-                            priority: vec![ProviderId::CLAUDE.into()],
-                            max_transient_attempts: 1,
-                            backoff_base: std::time::Duration::ZERO,
-                            ..RouterConfig::default()
-                        },
-                        Arc::new(NoopLogSink),
-                    )
-                }),
+                router: ai.then(router),
+                habits_router: ai.then(router),
                 live: live.then(|| key.clone()).into_iter().collect(),
                 closed: closed.then_some(key).into_iter().collect(),
                 held: self.held.borrow().clone(),
@@ -4547,6 +4626,7 @@ mod tests {
                     cancel
                 },
                 failed_reads: self.failed_reads.borrow().clone(),
+                habit_waits: Default::default(),
                 walks: self.walks.borrow().clone(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
@@ -4611,6 +4691,7 @@ mod tests {
                 nodes: vec![],
                 unreached: vec![],
                 database: self.database.clone(),
+                habits_router: None,
                 router: Some(AiRouter::new(
                     vec![backend],
                     RouterConfig {
@@ -4629,6 +4710,7 @@ mod tests {
                 language: hide_ai::OutputLanguage::English,
                 cancel: CancelToken::new(),
                 failed_reads: Default::default(),
+                habit_waits: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
@@ -5639,6 +5721,71 @@ mod tests {
 
     /// A project whose Hide AI the operator turned off as a whole never had a
     /// Memory switch of its own to say so; it is not turned on behind that.
+    /// The day's search runs at the end of a pass, for a Project outside
+    /// Hide's own folders alone, and what fails in it is no failure of the
+    /// conversations' analysis.
+    #[test]
+    fn a_pass_looks_for_habits_after_the_conversations_and_its_failure_is_its_own() {
+        let slipped = |fixture: &Fixture| {
+            let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            for session in ["a", "b", "c"] {
+                let fact = crate::suggestions::ledger::Observation {
+                    signal: crate::suggestions::ledger::Signal::Improvement,
+                    tag: "ssh waited for input".to_owned(),
+                    session: Some(crate::suggestions::ledger::SessionRef {
+                        agent: "claude".to_owned(),
+                        id: session.to_owned(),
+                    }),
+                    pr: None,
+                    checkout: None,
+                    at_unix_ms: now_ms() - DAY_MS,
+                    always: false,
+                    head: None,
+                    improvement: Some(crate::suggestions::ledger::ImprovementKind::ToolFriction),
+                    said: None,
+                    item: None,
+                };
+                store
+                    .record(&fixture.project_id, vec![fact], now_ms())
+                    .unwrap();
+            }
+        };
+        let key = || ("claude", "gone".to_owned());
+        let nodes = |fixture: &Fixture| vec![(crate::node::test_node(), fixture.node.clone())];
+        let fixture = Fixture::with_state_in("state");
+        slipped(&fixture);
+        std::fs::remove_file(&fixture.locator).unwrap();
+        let (reports, outcome) =
+            fixture.pass_inner(key(), false, false, nodes(&fixture), vec![], &[], true);
+        assert!(!reports.contains(&"failed"), "{reports:?}");
+        assert!(outcome.habit_waits.contains_key(&fixture.project_id));
+        // The answers are taken from the last.
+        fixture.push(
+            json!({"keep": true, "notes": [1, 2, 3], "title": "Close stdin",
+            "rule": "Give ssh /dev/null as its input", "why_not": null}),
+        );
+        fixture.push(json!({"known": [], "new": [{"rule": "x", "notes": [1, 2, 3]}]}));
+        let (reports, _) =
+            fixture.pass_inner(key(), false, false, nodes(&fixture), vec![], &[], true);
+        assert_eq!(reports.last(), Some(&"checked"), "{reports:?}");
+        let lines = fixture
+            .store()
+            .retrieve(&hide_memory::RetrievalQuery::session_start(
+                &fixture.project_id,
+            ))
+            .unwrap();
+        assert!(lines.items.iter().any(|item| item.habit == Some(3)));
+
+        // The state folder holds the Project: one of Hide's own.
+        let own = Fixture::new();
+        slipped(&own);
+        std::fs::remove_file(&own.locator).unwrap();
+        let before = own.calls();
+        own.pass_inner(key(), false, false, nodes(&own), vec![], &[], true);
+        assert_eq!(own.calls(), before);
+    }
+
     #[test]
     fn a_project_whose_hide_ai_is_off_is_not_turned_on_until_it_is_back_on() {
         let fixture = Fixture::with_state_in("state");
@@ -6618,6 +6765,7 @@ mod tests {
             nodes: vec![(crate::node::test_node(), fixture.node.clone())],
             unreached: vec![],
             database: fixture.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![fixture.backend.clone()],
                 RouterConfig {
@@ -6635,6 +6783,7 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
@@ -6946,6 +7095,7 @@ mod tests {
             ],
             unreached: vec![],
             database: full.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![full.backend.clone()],
                 RouterConfig {
@@ -6964,6 +7114,7 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
@@ -7073,6 +7224,7 @@ mod tests {
                 ],
                 unreached: vec![],
                 database: full.database.clone(),
+                habits_router: None,
                 router: Some(AiRouter::new(
                     if pause == 1 {
                         vec![]
@@ -7097,6 +7249,7 @@ mod tests {
                 language: hide_ai::OutputLanguage::English,
                 cancel: CancelToken::new(),
                 failed_reads: Default::default(),
+                habit_waits: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
@@ -7234,6 +7387,7 @@ mod tests {
             ],
             unreached: vec![],
             database: full.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![full.backend.clone()],
                 RouterConfig {
@@ -7251,6 +7405,7 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),

@@ -271,7 +271,7 @@ pub(super) fn migrate_version_twenty_six(connection: &Connection) -> Result<(), 
                 connection.execute_batch(&format!("{INDEX} PRAGMA user_version=27;"))?;
                 Ok(())
             }
-            SCHEMA_VERSION => Ok(()),
+            27..=SCHEMA_VERSION => Ok(()),
             found => Err(MemoryError::WrongSchema {
                 found,
                 expected: SCHEMA_VERSION,

@@ -2,6 +2,166 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.5.5",
+      "date": "2026-12-29",
+      "highlights": [],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Answer an agent's questions where you see them: press To check over a terminal, read why each was asked, and send several answers at once. The ones you leave stay.",
+            "ko": "터미널 위의 확인할 것을 누르면 왜 묻는지 보면서 그 자리에서 답할 수 있어요. 여러 답을 한 번에 보내고, 답하지 않은 질문은 그대로 남아요.",
+            "zh-CN": "点一下终端上方的待确认，就能看到为什么问，并当场回答。多个回答可以一起发送，没回答的问题会留着。",
+            "ja": "ターミナルの上の「確認すること」を押すと、質問の理由を見ながらその場で答えられます。いくつかの答えをまとめて送れ、答えていない質問は残ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hermes and OpenCode join the agents you can start: Hide shows when they work or ask you something, carries their letters, and brings their conversations back later.",
+            "ko": "시작할 수 있는 에이전트에 Hermes와 OpenCode가 들어왔어요. 일하는 중인지, 나에게 묻는지 보이고, 편지를 주고받고, 지난 대화도 이어서 할 수 있어요.",
+            "zh-CN": "可以启动的智能体新增了 Hermes 和 OpenCode。Hide 会显示它们在工作还是在向你提问，帮它们收发信件，之后还能继续之前的对话。",
+            "ja": "始められるエージェントに Hermes と OpenCode が加わりました。作業中か質問中かが見え、手紙をやり取りし、前の会話もあとから続けられます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Memory is on for every project after one notice. You can turn it off there or in Settings, and it stays off where Hide AI is off.",
+            "ko": "안내를 한 번 보여 준 뒤 모든 프로젝트에서 메모리가 켜져요. 안내 창이나 설정에서 끌 수 있고, Hide AI를 끈 곳에서는 켜지지 않아요.",
+            "zh-CN": "提示一次之后，所有项目都会开启记忆。可以在提示里或设置中关闭；关闭了 Hide AI 的地方不会开启。",
+            "ja": "一度お知らせしたあと、すべてのプロジェクトでメモリがオンになります。お知らせか設定でオフにでき、Hide AI がオフの場所ではオンになりません。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Pin a session, and it stays at the top of its project.",
+            "ko": "자주 쓰는 세션을 고정하면 프로젝트 맨 위에 계속 있어요.",
+            "zh-CN": "固定一个会话后，它会一直留在项目的最上面。",
+            "ja": "セッションを固定すると、プロジェクトのいちばん上に残ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Answering one of several questions no longer takes the others away, on the computer or the phone.",
+            "ko": "질문 여러 개 중 하나만 답해도 나머지가 사라지지 않아요. 컴퓨터와 폰에서 모두 그래요.",
+            "zh-CN": "回答多个问题中的一个后，其余问题不会再消失，电脑和手机都一样。",
+            "ja": "いくつかの質問のひとつに答えても、残りが消えなくなりました。コンピュータでもスマホでも同じです。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A double tap on a bot's question no longer answers the next one too.",
+            "ko": "봇의 질문을 두 번 눌러도 다음 질문까지 답해지지 않아요.",
+            "zh-CN": "双击机器人的问题时，不会再把下一个问题也一起回答掉。",
+            "ja": "ボットの質問を二度押ししても、次の質問まで答えてしまうことがなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Pressing a bot's question opens its thread at that question.",
+            "ko": "봇의 질문을 누르면 스레드가 그 질문이 있는 곳에서 열려요.",
+            "zh-CN": "点机器人的问题，会话串会直接打开到那个问题的位置。",
+            "ja": "ボットの質問を押すと、スレッドがその質問の場所で開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "What you talk over in a bot's thread stays there; the main conversation gets a sentence or two once.",
+            "ko": "봇 스레드에서 나눈 이야기는 스레드에만 남고, 본 대화에는 한두 문장만 한 번 전해져요.",
+            "zh-CN": "在机器人会话串里聊的内容只留在那里，主对话只会收到一两句话。",
+            "ja": "ボットのスレッドで話した内容はそこに残り、メインの会話には一度だけ一、二文が届きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Google sign-in works in Hide's browser instead of ending at an unsupported browser page.",
+            "ko": "Hide 안의 브라우저에서 Google 로그인이 지원하지 않는 브라우저라며 막히지 않아요.",
+            "zh-CN": "在 Hide 的浏览器里登录 Google，不会再停在不支持的浏览器页面。",
+            "ja": "Hide のブラウザでの Google ログインが、非対応ブラウザのページで止まらなくなりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A letter reaches a Pi or omp that is resting, instead of waiting for you to type there.",
+            "ko": "쉬고 있는 Pi와 omp에도 편지가 바로 전해져요. 직접 말을 걸 때까지 기다리지 않아요.",
+            "zh-CN": "信件会直接送到休息中的 Pi 和 omp，不用再等你去输入。",
+            "ja": "休んでいる Pi や omp にも手紙が届きます。あなたが入力するまで待ちません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Pi and omp write no files while their plan waits for your approval.",
+            "ko": "Pi와 omp가 계획 승인을 기다리는 동안에는 파일을 고치지 않아요.",
+            "zh-CN": "Pi 和 omp 在等待你批准计划时，不会再改动文件。",
+            "ja": "Pi と omp は、計画の承認を待つ間はファイルを書き換えません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A Pi or omp left open while Hide updates keeps getting its letters and your project's protections.",
+            "ko": "Hide를 업데이트해도 열어 둔 Pi와 omp에 편지와 프로젝트 보호가 계속 이어져요.",
+            "zh-CN": "Hide 更新时保持打开的 Pi 和 omp，仍会收到信件并受到项目保护。",
+            "ja": "Hide を更新しても、開いたままの Pi や omp に手紙とプロジェクトの保護が続きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The screen no longer jumps each time a connection drops for a moment. One that lasts over five seconds is said in the corner.",
+            "ko": "연결이 잠깐 끊길 때마다 화면이 밀리지 않아요. 5초 넘게 끊기면 구석에 알려 줘요.",
+            "zh-CN": "连接短暂中断时，屏幕不会再跳动。中断超过五秒才会在角落提示。",
+            "ja": "接続が一瞬切れるたびに画面がずれることがなくなりました。五秒を超えたときだけ隅でお知らせします。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The usage of a forked Pi or omp conversation is counted once.",
+            "ko": "Pi와 omp의 대화를 갈라 이어 가도 사용량이 한 번만 계산돼요.",
+            "zh-CN": "Pi 或 omp 的对话分叉后，用量只计算一次。",
+            "ja": "Pi や omp の会話を分岐しても、使用量は一度だけ数えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Letters wait less on a computer with hundreds of worktrees.",
+            "ko": "작업 폴더가 수백 개인 컴퓨터에서 편지를 보낼 때 덜 기다려요.",
+            "zh-CN": "在有几百个工作目录的电脑上，发送信件的等待时间变短了。",
+            "ja": "作業フォルダが数百あるコンピュータで、手紙を送るときの待ち時間が短くなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On the phone, a conversation no longer jumps or goes blank as you scroll, and swiping back shows it as you left it. Needs phone app 1.5.5.",
+            "ko": "폰에서 대화를 올리거나 내릴 때 튀거나 비지 않고, 옆으로 밀어 돌아가도 떠날 때 모습 그대로예요. 폰 앱 1.5.5부터 돼요.",
+            "zh-CN": "在手机上滚动对话时不会再跳动或变空白，滑动返回时也保持离开时的样子。需要手机应用 1.5.5。",
+            "ja": "スマホで会話をスクロールしても、飛んだり空白になったりせず、スワイプで戻っても離れたときのままです。スマホアプリ 1.5.5 から使えます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The phone's reply box gives your words its whole width and grows to six lines. Needs phone app 1.5.5.",
+            "ko": "폰의 답장 입력창이 넓어졌어요. 글이 상자 전체 폭을 쓰고 여섯 줄까지 늘어나요. 폰 앱 1.5.5부터 돼요.",
+            "zh-CN": "手机的回复框更宽了，文字使用整个宽度，最多可扩展到六行。需要手机应用 1.5.5。",
+            "ja": "スマホの返信欄が広くなりました。文字が幅いっぱいに使え、六行まで伸びます。スマホアプリ 1.5.5 から使えます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.5.4",
       "date": "2026-12-27",
       "highlights": [],

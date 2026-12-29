@@ -64,7 +64,12 @@ fn unmergeable(
         [item_id],
         |row| row.get(0),
     )?;
-    Ok(in_docs.then_some("card_in_documents"))
+    if in_docs {
+        return Ok(Some("card_in_documents"));
+    }
+    // It rests on what agents did and another card on what was said, so
+    // neither can stand for the other.
+    Ok(habits::is_habit(transaction, item_id)?.then_some("card_is_a_habit"))
 }
 
 /// Whether the operator stands behind the card by hand: added with
