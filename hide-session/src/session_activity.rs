@@ -124,6 +124,7 @@ type Held = Vec<((PathBuf, SessionActivityRequest), Found)>;
 
 #[derive(Clone)]
 struct Found {
+    agent: Agent,
     path: PathBuf,
     incarnation: String,
     bytes: u64,
@@ -135,7 +136,9 @@ impl Found {
     fn unmoved(&self) -> Option<SessionActivity> {
         let file = crate::source::open(&self.path).ok()?;
         let metadata = file.metadata().ok()?;
-        let incarnation = FileIdentity::of(&file).ok()?.incarnation();
+        let incarnation = FileIdentity::of_session(self.agent, &file)
+            .ok()?
+            .incarnation();
         let modified_at_unix_ms = modified_ms(&metadata).ok()?;
         (metadata.is_file()
             && incarnation == self.incarnation
@@ -251,6 +254,7 @@ fn read_found(
     let (activity, incarnation) =
         (crate::store::of(request.agent).activity)(accounts, request, &path, before)?;
     let found = Found {
+        agent: request.agent,
         path,
         incarnation,
         bytes: activity.bytes,
@@ -271,8 +275,8 @@ pub(crate) fn of_file(
     let metadata = file
         .metadata()
         .map_err(|_| "session_activity_stat_failed".to_owned())?;
-    let identity =
-        FileIdentity::of(&file).map_err(|_| "session_activity_identity_unavailable".to_owned())?;
+    let identity = FileIdentity::of_session(request.agent, &file)
+        .map_err(|_| "session_activity_identity_unavailable".to_owned())?;
     let sampled_incarnation = identity.incarnation();
     let modified_at_unix_ms = modified_ms(&metadata)?;
     let reported_id = request
@@ -319,6 +323,7 @@ mod tests {
             | Agent::Cursor
             | Agent::Antigravity
             | Agent::Hermes
+            | Agent::Gjc
             | Agent::OpenCode => {
                 unreachable!("legacy metadata fixtures")
             }
@@ -334,6 +339,7 @@ mod tests {
             | Agent::Cursor
             | Agent::Antigravity
             | Agent::Hermes
+            | Agent::Gjc
             | Agent::OpenCode => {
                 unreachable!("legacy metadata fixtures")
             }
@@ -553,6 +559,7 @@ mod tests {
             )
         };
         let at = |n: usize| Found {
+            agent: Agent::Claude,
             path: PathBuf::from(format!("/sessions/{n}.jsonl")),
             incarnation: String::new(),
             bytes: 0,

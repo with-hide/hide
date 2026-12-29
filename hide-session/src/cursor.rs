@@ -102,6 +102,7 @@ pub(crate) static STORE: Store = Store {
     // The native title is never read (`Metadata`).
     title: |_, _, _, _| None,
     unread_forms: &[],
+    replaces_file: false,
     standing: None,
     subagents: None,
 };

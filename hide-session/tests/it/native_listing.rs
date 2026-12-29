@@ -20,7 +20,8 @@ struct Store {
     agent: Agent,
 }
 
-fn stores() -> [Store; 2] {
+fn stores() -> [Store; 3] {
+    let gjc = crate::gjc::Native::new();
     let omp = omp::Native::new();
     let pi = pi::Native::new();
     [
@@ -35,6 +36,12 @@ fn stores() -> [Store; 2] {
             cwd: pi.cwd,
             path: pi.path,
             agent: Agent::Pi,
+        },
+        Store {
+            home: gjc.home,
+            cwd: gjc.cwd,
+            path: gjc.path,
+            agent: Agent::Gjc,
         },
     ]
 }
@@ -131,7 +138,7 @@ fn a_replaced_session_is_listed_as_the_one_now_there_and_a_removed_one_is_gone()
 /// omp writes a new title into the fixed-size first line of the file.
 #[test]
 fn an_omp_title_written_in_place_is_listed() {
-    let [store, _] = stores();
+    let [store, ..] = stores();
     let title = store.list()[0].title.clone().unwrap();
     let other = "요청 보기 지우기";
     let body = store.body().replacen(&title, other, 1);

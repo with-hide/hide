@@ -43,6 +43,7 @@ pub mod cursor;
 mod envelope;
 pub mod environment;
 mod file_cache;
+mod gjc;
 mod grok;
 pub mod hermes;
 pub mod hosts;
@@ -880,6 +881,8 @@ enum LineResult {
     TitleSnapshot {
         title: String,
         custom_title: String,
+        /// It counts wherever it stands, not only as the file's first line.
+        anywhere: bool,
     },
     /// A tool's output, which is no turn, and the pull request addresses it
     /// printed.
@@ -1189,6 +1192,18 @@ impl Format {
                 },
                 over: Over::UNREADABLE,
             },
+            Agent::Gjc => Format {
+                extract: |item, _| gjc::parse_line(item),
+                link: links::pi_line,
+                turns: Turns {
+                    parser: Some(turns::native::omp),
+                    wake: None,
+                    tools: Some(tools::pi as tools::Parser),
+                    human_starts_turn: true,
+                    replies: false,
+                },
+                over: Over::UNREADABLE,
+            },
             Agent::Antigravity => Format {
                 extract: |item, _| antigravity::parse_line(item),
                 link: links::antigravity_line,
@@ -1375,7 +1390,8 @@ fn parse_value(
         LineResult::TitleSnapshot {
             title,
             custom_title,
-        } if line_offset == 0 => {
+            anywhere,
+        } if anywhere || line_offset == 0 => {
             parsed.title = Some(title);
             parsed.custom_title = Some(custom_title);
         }

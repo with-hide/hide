@@ -35,7 +35,9 @@ fn declared_usage_sources_have_native_accounting_contracts() {
             TokenSource::GrokUpdates => {
                 usage_grok_parent_includes_children_and_partial_cost_is_unknown()
             }
-            TokenSource::PiSession | TokenSource::OmpSession => pi_or_omp_usage(agent),
+            TokenSource::PiSession | TokenSource::OmpSession | TokenSource::GjcSession => {
+                pi_or_omp_usage(agent)
+            }
             TokenSource::AntigravityTranscript => antigravity_usage(),
             TokenSource::HermesHook => hermes_calls_are_read_as_its_hook_told_them(),
             TokenSource::OpenCodeMessages => crate::opencode::usage_of_every_step(),
@@ -423,7 +425,7 @@ fn a_pi_or_omp_fork_counts_only_the_calls_made_in_it() {
             header("fork-of-fork", "2026-10-01T12:00:03.000Z") + &first + &second + &third,
         ),
     ];
-    for agent in [Agent::Pi, Agent::Omp] {
+    for agent in [Agent::Pi, Agent::Omp, Agent::Gjc] {
         let home = tempfile::tempdir().unwrap();
         let root =
             hide_session::session_root(&hide_session::Accounts::new(home.path()), agent).unwrap();

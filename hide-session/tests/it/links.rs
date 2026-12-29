@@ -333,7 +333,7 @@ fn a_refused_file_is_unreadable_and_only_a_missing_one_is_gone() {
 /// Each format's fixture records one shell call, `bash scripts/ship.sh`,
 /// whose output prints pull request 12, and the folder the record says the
 /// call ran in.
-const CALL_FIXTURES: [(Agent, &str, Option<&str>); 6] = [
+const CALL_FIXTURES: [(Agent, &str, Option<&str>); 7] = [
     (Agent::Claude, CLAUDE, Some("/work/app")),
     (
         Agent::Codex,
@@ -343,6 +343,7 @@ const CALL_FIXTURES: [(Agent, &str, Option<&str>); 6] = [
     (Agent::Grok, "grok-1.0.46/updates.jsonl", None),
     (Agent::Pi, "pi-1.0.4/session.jsonl", None),
     (Agent::Omp, "omp-18.7.0/session.jsonl", None),
+    (Agent::Gjc, "gjc-0.24.1/session.jsonl", None),
     (
         Agent::Antigravity,
         "antigravity-1.3.6/transcript_full.jsonl",

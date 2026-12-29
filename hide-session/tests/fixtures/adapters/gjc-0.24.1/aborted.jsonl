@@ -1,0 +1,7 @@
+{"type":"session","version":5,"starredPatchVersion":1,"id":"01a2bf48-ecfb-704d-84c7-71a834b3485e","timestamp":"2026-12-29T00:52:37.243Z","cwd":"/work/app"}
+{"type":"model_change","id":"5e7b6d33","parentId":null,"timestamp":"2026-12-29T00:52:37.776Z","model":"journey/journey-model"}
+{"type":"thinking_level_change","id":"39c8548f","parentId":"5e7b6d33","timestamp":"2026-12-29T00:52:37.776Z","thinkingLevel":"inherit","operatorIntent":false}
+{"type":"message","id":"9325df53","parentId":"f7fe4c5e","timestamp":"2026-12-29T00:52:38.187Z","message":{"role":"user","content":[{"type":"text","text":"go @@slow now"}],"attribution":"user","timestamp":1798505558132}}
+{"type":"message","id":"ac7b7d2d","parentId":"9325df53","timestamp":"2026-12-29T00:52:45.447Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"api":"openai-completions","provider":"journey","model":"journey-model","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","errorMessage":"Request was aborted","timestamp":1798505565443}}
+{"type":"header_patch","patch":{"starred":false}}
+{"type":"header_patch","patch":{"title":"Working","titleSource":"auto"}}

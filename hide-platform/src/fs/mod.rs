@@ -347,6 +347,18 @@ pub(crate) fn reopen_dir_for_flush(dir: &impl Handle) -> std::io::Result<std::fs
 /// (with the `\\?\` prefix).
 #[cfg(windows)]
 pub(crate) fn path_of(dir: &impl Handle) -> std::io::Result<std::path::PathBuf> {
+    final_path(
+        dir,
+        windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS,
+    )
+}
+
+/// [`path_of`] with the volume named as `volume` says (`VOLUME_NAME_*`).
+#[cfg(windows)]
+pub(crate) fn final_path(
+    dir: &impl Handle,
+    volume: windows_sys::Win32::Storage::FileSystem::GETFINALPATHNAMEBYHANDLE_FLAGS,
+) -> std::io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::AsRawHandle;
     let raw = dir.as_handle().as_raw_handle();
@@ -359,7 +371,7 @@ pub(crate) fn path_of(dir: &impl Handle) -> std::io::Result<std::path::PathBuf> 
                 raw,
                 buffer.as_mut_ptr(),
                 buffer.len() as u32,
-                0,
+                volume,
             )
         } as usize;
         if length == 0 {

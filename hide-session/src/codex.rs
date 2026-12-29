@@ -76,6 +76,7 @@ pub(crate) static STORE: Store = Store {
     })),
     title: |accounts, request, path, _| thread_name(accounts, request, path),
     unread_forms: &[],
+    replaces_file: false,
     standing: None,
     subagents: None,
 };

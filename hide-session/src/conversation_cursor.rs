@@ -40,7 +40,7 @@ impl ConversationCheckpoint {
     /// replacement cannot turn the saved byte offset into another turn.
     pub(crate) fn for_turn(agent: Agent, path: &Path, offset: u64) -> Result<Self> {
         match crate::store::of(agent).records {
-            Records::Lines => Self::for_line(path, offset),
+            Records::Lines => Self::for_line(agent, path, offset),
             Records::Rows(read) => Self::for_row(read, path, offset),
             Records::Graph => Err(SessionError::Checkpoint("turn_offset_invalid".into())),
         }
@@ -66,7 +66,7 @@ impl ConversationCheckpoint {
         .into())
     }
 
-    fn for_line(path: &Path, offset: u64) -> Result<Self> {
+    fn for_line(agent: Agent, path: &Path, offset: u64) -> Result<Self> {
         let file =
             crate::source::open(path).map_err(|error| SessionError::io("open", path, error))?;
         let metadata = file
@@ -83,7 +83,7 @@ impl ConversationCheckpoint {
         Ok(crate::CursorCheckpoint {
             offset,
             identity: Some(
-                FileIdentity::of(&file)
+                FileIdentity::of_session(agent, &file)
                     .map_err(|error| SessionError::io("identity", path, error))?,
             ),
             pending: Vec::new(),
@@ -431,10 +431,14 @@ impl ConversationCursor {
             .min(crate::SESSION_INCREMENT_READ_LIMIT_BYTES);
         let mut appended_read_bytes = 0;
         let appended = crate::source::window::read_appended(
+            agent,
             path,
             file,
-            self.identity,
-            self.framer.offset(),
+            crate::source::window::Place {
+                known: self.identity,
+                offset: self.framer.offset(),
+                record: self.framer.passing_from().unwrap_or(self.framer.settled()),
+            },
             remaining,
             &mut appended_read_bytes,
         );

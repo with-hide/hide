@@ -239,7 +239,7 @@ const fn reader(format: SessionFormat) -> Reader {
         SessionFormat::Claude => Reader::Lines(claude::LINES),
         SessionFormat::Codex => Reader::Lines(codex::LINES),
         SessionFormat::Grok => Reader::Lines(grok::LINES),
-        SessionFormat::Pi | SessionFormat::Omp => Reader::Lines(pi::LINES),
+        SessionFormat::Pi | SessionFormat::Omp | SessionFormat::Gjc => Reader::Lines(pi::LINES),
         SessionFormat::Antigravity => Reader::Lines(antigravity::LINES),
         SessionFormat::Cursor => Reader::Cursor,
         SessionFormat::Hermes => {
@@ -377,6 +377,7 @@ fn kept_beside(agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
         | SessionFormat::Cursor
         | SessionFormat::Antigravity
         | SessionFormat::Hermes
+        | SessionFormat::Gjc
         | SessionFormat::OpenCode => None,
     };
     match kept {
@@ -434,9 +435,11 @@ fn read_records(
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
             let home = accounts.home();
             crate::read_session_file(accounts, agent, path, Some(scope), || match read {
-                ThreadRead::Newest => read_lines(path, home, lines, ends, None),
-                ThreadRead::Before(cursor) => read_lines(path, home, lines, ends, Some(cursor)),
-                ThreadRead::From(cursor) => read_lines_from(path, home, lines, ends, cursor),
+                ThreadRead::Newest => read_lines(agent, path, home, lines, ends, None),
+                ThreadRead::Before(cursor) => {
+                    read_lines(agent, path, home, lines, ends, Some(cursor))
+                }
+                ThreadRead::From(cursor) => read_lines_from(agent, path, home, lines, ends, cursor),
             })
             .map_err(ReadRefusal::from)
         }
@@ -527,21 +530,22 @@ struct Opened {
     incarnation: String,
 }
 
-fn open(path: &Path) -> Result<Opened, String> {
+fn open(agent: Agent, path: &Path) -> Result<Opened, String> {
     let unreadable = |_| "thread_file_unreadable".to_owned();
     let file = crate::source::open(path).map_err(unreadable)?;
-    let incarnation = crate::source::file::incarnation(&file).map_err(unreadable)?;
+    let incarnation = crate::source::file::session_incarnation(agent, &file).map_err(unreadable)?;
     Ok(Opened { file, incarnation })
 }
 
 fn read_lines(
+    agent: Agent,
     path: &Path,
     home: &Path,
     lines: Lines,
     ends: bool,
     before: Option<&ThreadCursor>,
 ) -> Result<ThreadPage, String> {
-    let Opened { file, incarnation } = open(path)?;
+    let Opened { file, incarnation } = open(agent, path)?;
     if before.is_some_and(|cursor| cursor.incarnation != incarnation) {
         return Err("thread_cursor_stale".to_owned());
     }
@@ -626,6 +630,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
 /// at, or past [`THREAD_PAGE_BYTES`] wherever it is, and never takes a last
 /// line that has no newline yet.
 fn read_lines_from(
+    agent: Agent,
     path: &Path,
     home: &Path,
     lines: Lines,
@@ -635,7 +640,7 @@ fn read_lines_from(
     let Opened {
         mut file,
         incarnation,
-    } = open(path)?;
+    } = open(agent, path)?;
     if from.incarnation != incarnation {
         return Err("thread_cursor_stale".to_owned());
     }

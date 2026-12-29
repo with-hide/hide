@@ -8,6 +8,7 @@ mod background_end;
 mod conversation_cursor;
 mod cursor;
 mod environment;
+mod gjc;
 mod hermes;
 mod links;
 mod native_listing;

@@ -43,7 +43,7 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         {
             Syntax::PowerShell
         }
-        // Pi's and omp's bash tool and Hermes's terminal run a POSIX shell,
+        // Pi's, omp's and gjc's bash tool and Hermes's terminal run a POSIX shell,
         // Git Bash on Windows (Hermes needs it there, its installation guide).
         HookDialect::Codex
         | HookDialect::Grok
@@ -52,6 +52,7 @@ pub fn syntax_on(dialect: HookDialect, tool: &str, windows: bool) -> Syntax {
         | HookDialect::Pi
         | HookDialect::Omp
         | HookDialect::Hermes
+        | HookDialect::Gjc
         | HookDialect::OpenCode => Syntax::Posix,
     }
 }

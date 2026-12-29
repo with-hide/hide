@@ -230,19 +230,35 @@ pub(crate) struct Appended {
     pub(crate) has_more: bool,
 }
 
-/// Reads at most `budget` bytes of `file` from `offset`, the position a
-/// reader of the file `known` reached; a file that is not `known`
-/// (replaced) or shorter than `offset` (truncated) is read from its start
-/// and says why. Reads through an already-open descriptor, so a path
-/// replaced meanwhile cannot race the read.
+/// Where a reader of a session file stands.
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    /// The file it reads, `None` before its first read.
+    pub(crate) known: Option<FileIdentity>,
+    /// The next byte to read.
+    pub(crate) offset: u64,
+    /// Where the record holding that byte begins.
+    pub(crate) record: u64,
+}
+
+/// Reads at most `budget` bytes of `agent`'s session `file` from the place a
+/// reader of it reached; a file that is not the one it knows (replaced) or
+/// is shorter than its offset (truncated) is read from its start and says
+/// why. Reads through an already-open descriptor, so a path replaced
+/// meanwhile cannot race the read.
 pub(crate) fn read_appended(
+    agent: crate::Agent,
     path: &Path,
     file: &File,
-    known: Option<FileIdentity>,
-    offset: u64,
+    place: Place,
     budget: u64,
     read_bytes: &mut u64,
 ) -> Result<Appended> {
+    let Place {
+        known,
+        offset,
+        record,
+    } = place;
     let mut file = file
         .try_clone()
         .map_err(|e| SessionError::io("clone", path, e))?;
@@ -250,11 +266,20 @@ pub(crate) fn read_appended(
         .metadata()
         .map_err(|e| SessionError::io("stat", path, e))?
         .len();
-    let identity =
-        FileIdentity::of(&file).map_err(|error| SessionError::io("identity", path, error))?;
+    let identity = FileIdentity::of_session(agent, &file)
+        .map_err(|error| SessionError::io("identity", path, error))?;
     let rescan_reason = match known {
         Some(old) if old != identity => Some(RescanReason::Replaced),
         Some(_) if length < offset => Some(RescanReason::Truncated),
+        // Known by its header alone, a file written anew whole may hold other
+        // records before the reader's place, which then rarely starts one.
+        Some(_)
+            if crate::store::of(agent).replaces_file
+                && !record_starts_at(&file, record)
+                    .map_err(|error| SessionError::io("read", path, error))? =>
+        {
+            Some(RescanReason::Replaced)
+        }
         _ => None,
     };
     let start = if known.is_none() || rescan_reason.is_some() {

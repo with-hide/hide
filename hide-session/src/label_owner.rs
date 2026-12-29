@@ -170,8 +170,8 @@ pub(crate) fn prove_file(
     {
         return Err(anyhow!("label_session_linked"));
     }
-    let physical =
-        FileIdentity::of(&file).map_err(|_| anyhow!("label_session_identity_unavailable"))?;
+    let physical = FileIdentity::of_session(agent, &file)
+        .map_err(|_| anyhow!("label_session_identity_unavailable"))?;
     let id = native_id(&file)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
     if !valid_native_id(&id) {
         return Err(anyhow!("label_session_id_invalid"));
@@ -294,6 +294,7 @@ mod tests {
                 | Agent::Cursor
                 | Agent::Antigravity
                 | Agent::Hermes
+                | Agent::Gjc
                 | Agent::OpenCode => {
                     unreachable!("legacy metadata fixtures")
                 }

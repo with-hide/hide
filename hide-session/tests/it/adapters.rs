@@ -136,6 +136,7 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
         Agent::Omp,
         Agent::Antigravity,
         Agent::Hermes,
+        Agent::Gjc,
         Agent::Cursor,
     ];
     assert_eq!(readers.len(), expected.len());
@@ -187,6 +188,7 @@ pub(crate) fn home(agent: Agent) -> tempfile::TempDir {
         | Agent::Cursor
         | Agent::Antigravity
         | Agent::Hermes
+        | Agent::Gjc
         | Agent::OpenCode => {
             unreachable!("Native file fixtures bind their cwd to an owned checkout")
         }
@@ -201,6 +203,7 @@ pub(crate) fn request(agent: Agent) -> LabelTranscriptRequest {
         Agent::Grok => GROK_ID,
         Agent::Pi => "pi-native-a",
         Agent::Omp => "omp-native-a",
+        Agent::Gjc => crate::gjc::ID,
         Agent::Cursor => "a1b2c3d4-0000-4000-8000-000000000001",
         Agent::Antigravity => AGY_ID,
         Agent::Hermes => unreachable!("Hermes's sessions are read in hermes.rs"),

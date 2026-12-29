@@ -35,12 +35,13 @@ use crate::adapters::{self, home, request};
 
 /// The agents whose sessions are files of records, by hand: no check asks for
 /// one that is left out.
-const FILE_AGENTS: [Agent; 6] = [
+const FILE_AGENTS: [Agent; 7] = [
     Agent::Claude,
     Agent::Codex,
     Agent::Grok,
     Agent::Pi,
     Agent::Omp,
+    Agent::Gjc,
     Agent::Antigravity,
 ];
 
@@ -80,6 +81,10 @@ impl Session {
             }
             Agent::Omp => {
                 let native = adapters::omp::Native::new();
+                (native.home, native.path, native.request)
+            }
+            Agent::Gjc => {
+                let native = crate::gjc::Native::new();
                 (native.home, native.path, native.request)
             }
             Agent::Antigravity => {
@@ -276,7 +281,7 @@ fn paste_into_first_message(session: &Session) {
                     json!({"type": "image", "data": screenshot(), "mimeType": "image/png"});
             },
         ),
-        Agent::Pi | Agent::Omp => paste_screenshot(
+        Agent::Pi | Agent::Omp | Agent::Gjc => paste_screenshot(
             path,
             |record| record["message"]["role"] == "user",
             |record| {
@@ -421,10 +426,15 @@ fn a_record_that_is_not_json_is_counted_and_reading_goes_on() {
 }
 
 /// A file replaced at its path (an editor's or a tool's atomic write) is
-/// read again from its start, and the read says so.
+/// read again from its start, and the read says so. gjc replaces its file with
+/// every record itself, so its reader goes on
+/// (`gjc::a_reader_goes_on_through_a_file_replaced_with_every_record`).
 #[test]
 fn a_replaced_file_is_read_again_from_its_start() {
     for agent in FILE_AGENTS {
+        if agent == Agent::Gjc {
+            continue;
+        }
         let session = Session::of(agent);
         let first = session.read_all();
         let copy = session.path().with_extension("replacement");
@@ -467,6 +477,7 @@ fn a_naming_record_over_its_cap_is_refused_for_its_size() {
         (Agent::Codex, "session_meta", "instructions"),
         (Agent::Pi, "session", "name"),
         (Agent::Omp, "session", "title"),
+        (Agent::Gjc, "session", "title"),
     ] {
         for (pad, answer) in [(&within, None), (&over, Some(&refused))] {
             let session = Session::of(agent);

@@ -544,7 +544,7 @@ pub(crate) fn claude_line(item: &Value, offset: u64, links: &mut LinkAccumulator
 /// Pi records a native owner and cwd, but no branch, interactive marker or
 /// subagent identity. parentSession is a file pointer, not a native id.
 pub(crate) fn pi_line(item: &Value, offset: u64, links: &mut LinkAccumulator) {
-    if offset == 0 && item["type"] == "session" && item["version"] == 3 {
+    if offset == 0 && item["type"] == "session" && crate::gjc::header_version(item) {
         links.facts.session_id = item["id"].as_str().map(str::to_owned);
         links.facts.cwd = item["cwd"].as_str().map(str::to_owned);
     }

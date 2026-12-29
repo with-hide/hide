@@ -101,6 +101,10 @@ pub(crate) struct Store {
     pub(crate) standing: Option<
         fn(path: &Path, file: &File, budget: u64, read_bytes: &mut u64) -> crate::Result<Standing>,
     >,
+    /// The agent puts a new file in the old one's place with every record it
+    /// adds, so the file is known by its first line, the session's own header,
+    /// and not by the filesystem's name for it (`source::FileIdentity`).
+    pub(crate) replaces_file: bool,
     /// The folder a session's subagents keep files of their own in, read as
     /// [`Records::Lines`].
     pub(crate) subagents: Option<fn(session: &Path) -> Option<PathBuf>>,
@@ -152,6 +156,7 @@ pub(crate) fn of(agent: Agent) -> &'static Store {
         Agent::Cursor => &crate::cursor::STORE,
         Agent::Antigravity => &crate::antigravity::STORE,
         Agent::Hermes => &crate::hermes::STORE,
+        Agent::Gjc => &crate::gjc::STORE,
         Agent::OpenCode => &crate::opencode::STORE,
     }
 }

@@ -55,6 +55,7 @@ pub(crate) static PI: Store = Store {
     usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
     unread_forms: &[],
+    replaces_file: false,
     standing: None,
     subagents: None,
 };
@@ -101,6 +102,7 @@ pub(crate) static OMP: Store = Store {
     title: |_, _, _, parsed| parsed.title.clone(),
     // Its title is rewritten in place, in the slot on the first line.
     unread_forms: &[],
+    replaces_file: false,
     standing: Some(|path, file, budget, read_bytes| {
         Ok(Standing {
             title: omp_title(path, file, budget, read_bytes)?,
@@ -119,7 +121,7 @@ pub(crate) static OMP_FOLDERS: Checkouts = Checkouts {
 };
 
 /// The header of a session file, charging the bytes it reads to `remaining`.
-fn header(agent: Agent, path: &Path, remaining: &mut u64) -> Result<Header> {
+pub(crate) fn header(agent: Agent, path: &Path, remaining: &mut u64) -> Result<Header> {
     if *remaining == 0 {
         return Err(anyhow!("session_discovery_read_capacity"));
     }
@@ -129,7 +131,7 @@ fn header(agent: Agent, path: &Path, remaining: &mut u64) -> Result<Header> {
 
 /// The time a Pi or omp session's header says the session was made, read
 /// as every other reader of that header reads it, past omp's title slot.
-fn header_time(agent: Agent, contents: &str) -> Option<u64> {
+pub(crate) fn header_time(agent: Agent, contents: &str) -> Option<u64> {
     let mut remaining = contents.len() as u64;
     native_header(agent, contents.as_bytes(), &mut remaining)
         .ok()?
@@ -311,7 +313,7 @@ fn confirm_omp_migrations(root: &Root, home: &Path, cwd: &Path, directory: &Path
 /// matching header, skips malformed prefixes and falls back to prefix/global
 /// matches. Refuse uncertainty instead of depending on directory enumeration.
 /// This directory scan is action-only, never a snapshot or per-file catalog read.
-fn confirm_route(
+pub(crate) fn confirm_route(
     accounts: &Accounts,
     agent: Agent,
     path: &Path,
@@ -448,6 +450,7 @@ pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
         return LineResult::TitleSnapshot {
             title,
             custom_title,
+            anywhere: false,
         };
     }
     match item["type"].as_str() {
@@ -493,7 +496,12 @@ pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
         _ => return LineResult::Ignore,
     }
     let message = &item["message"];
-    let role = message["role"].as_str().unwrap_or("");
+    // gjc writes what the program itself asks of the model, a subagent's task
+    // or a goal's next step, as a user's message of the agent's.
+    let role = match message["role"].as_str().unwrap_or("") {
+        "user" if agent == Agent::Gjc && message["attribution"] == "agent" => "custom",
+        role => role,
+    };
     let at = match crate::timestamp_ms(item.get("timestamp").or_else(|| message.get("timestamp"))) {
         Ok(at) => at,
         Err(reason) => return LineResult::Skip(reason),

@@ -97,6 +97,7 @@ pub(crate) static STORE: Store = Store {
     })),
     title: |_, _, _, parsed| parsed.title.clone(),
     unread_forms: &[],
+    replaces_file: false,
     standing: Some(standing),
     subagents: None,
 };

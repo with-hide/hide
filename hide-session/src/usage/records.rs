@@ -215,7 +215,7 @@ pub(super) fn parse(
                 incomplete: false,
             }))
         }
-        Agent::Pi | Agent::Omp => {
+        Agent::Pi | Agent::Omp | Agent::Gjc => {
             if record.kind == "session" {
                 context.session = Some(required(record.id, 128)?);
                 context.started_ms = record

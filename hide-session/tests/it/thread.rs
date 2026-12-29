@@ -145,6 +145,18 @@ const SAMPLES: &[Sample] = &[
         },
     },
     Sample {
+        format: SessionFormat::Gjc,
+        task: "gjc-0.24.1",
+        place: |home, cwd, folder| {
+            let path = crate::gjc::folder(home, cwd).join(format!(
+                "2026-12-29T01-33-39-362Z_{}.jsonl",
+                crate::gjc::TASK_ID
+            ));
+            install(&folder.join("session.jsonl"), &path, cwd);
+            (path, scope(crate::gjc::TASK_ID, cwd))
+        },
+    },
+    Sample {
         format: SessionFormat::Antigravity,
         task: "antigravity-1.4.11",
         place: |home, cwd, folder| {
@@ -587,14 +599,15 @@ fn every_agents_sample_reads_to_the_task_it_recorded() {
 /// every call says when it started and every finished result when it ended,
 /// and it finds the answer a question Hide found was asked in, so every
 /// answer says when it was written, from the record's own time: the samples
-/// were recorded on 2026-10-30, Hermes's on 2026-12-26 and OpenCode's on
-/// 2026-12-28.
+/// were recorded on 2026-10-30, Hermes's on 2026-12-26, OpenCode's on
+/// 2026-12-28 and gjc's on 2026-12-29.
 #[test]
 fn every_call_finished_result_and_answer_carries_when_it_was_written() {
     const DAY: u64 = 24 * 60 * 60 * 1000;
     let recorded = |format| match format {
         SessionFormat::Hermes => 1_798_243_200_000_u64, // 2026-12-26T00:00:00Z
         SessionFormat::OpenCode => 1_798_416_000_000,   // 2026-12-28T00:00:00Z
+        SessionFormat::Gjc => 1_798_502_400_000,        // 2026-12-29T00:00:00Z
         _ => 1_793_318_400_000,                         // 2026-10-30T00:00:00Z
     };
     // Cursor's record keeps a tool step's kind and no call, time or answer
@@ -685,6 +698,7 @@ fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
                 | SessionFormat::Pi
                 | SessionFormat::Omp
                 | SessionFormat::Hermes
+                | SessionFormat::Gjc
                 | SessionFormat::OpenCode
         );
         let folders = Placed::new(sample)

@@ -1249,10 +1249,10 @@ mod tests {
         let project_root = root.path().join("project");
         fs::create_dir_all(&project_root).unwrap();
         let project = hide_project::resolve(&project_root, "local").unwrap();
-        for minute in 1..=11 {
+        for minute in 1..=12 {
             claude_session(&home, &format!("claude-{minute:02}"), &project_root, minute);
         }
-        let limit = 10;
+        let limit = 11;
 
         let read = SessionCatalog::new(&Accounts::new(&home), "local")
             .with_limit(limit)
@@ -1265,9 +1265,9 @@ mod tests {
             .iter()
             .map(|session| session.id.as_str())
             .collect::<Vec<_>>();
-        // One row of the ten says the store was cut, and six are kept for
+        // One row of the eleven says the store was cut, and seven are kept for
         // the agents a cut of the answer could name.
-        assert_eq!(ids, vec!["claude-11", "claude-10", "claude-09"]);
+        assert_eq!(ids, vec!["claude-12", "claude-11", "claude-10"]);
         assert_eq!(
             read.refusals,
             vec![SessionStoreRefusal {
