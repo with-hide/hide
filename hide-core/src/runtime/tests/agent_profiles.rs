@@ -1718,12 +1718,14 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
 }
 
 /// A node whose sign-in names its page, then waits until it is let go of or
-/// `finish` is raised, and answers with an account in `FOLDER`. It takes the
-/// code its page gave once `reads_codes`.
+/// `finish` is raised, and answers with an account in `FOLDER`, or that
+/// nobody signed in while it `refuses`. It takes the code its page gave once
+/// `reads_codes`.
 #[derive(Default)]
 struct SignsIn {
     finish: std::sync::atomic::AtomicBool,
     reads_codes: std::sync::atomic::AtomicBool,
+    refuses: std::sync::atomic::AtomicBool,
     asked: Mutex<Vec<hide_node_link::protocol::Call>>,
 }
 
@@ -1764,6 +1766,10 @@ impl crate::node_access::NodeLink for SignsIn {
                 return Ok(ended.into());
             }
             std::thread::yield_now();
+        }
+        if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
+            let refused = serde_json::json!({"answer": "failed", "failure": "refused"});
+            return Ok(refused.into());
         }
         let signed_in = serde_json::json!({"answer": "signed_in", "folder": FOLDER, "who": "me@example.invalid"});
         Ok(signed_in.into())
@@ -1972,8 +1978,32 @@ fn a_devices_account_is_signed_in_with_a_code_between_its_page_and_its_agent() {
         kind: kind(),
         elsewhere: true,
     };
-    assert_eq!(*device.asked.lock().unwrap(), [start, code(), code()]);
+    assert_eq!(
+        *device.asked.lock().unwrap(),
+        [start.clone(), code(), code()]
+    );
     assert!(here.asked.lock().unwrap().is_empty());
+
+    // This machine's from a window at another one goes the same way, and a
+    // code the agent refuses says so.
+    here.reads_codes.store(true, SeqCst);
+    here.refuses.store(true, SeqCst);
+    let node = shared.lock().unwrap().node.to_string();
+    let away = serde_json::json!({"op": "start", "request_id": "two", "device_id": node,
+        "agent": "claude-code", "away": true});
+    assert!(sign_in(
+        &shared,
+        serde_json::json!({"op": "end", "request_id": "two"})
+    ));
+    assert!(sign_in(&shared, away));
+    let waits = sign_in_reads(&shared, Waiting);
+    assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));
+    paste("abc#def");
+    assert_eq!(why(), (Checking, None));
+    here.finish.store(true, SeqCst);
+    let refused = sign_in_reads(&shared, Failed);
+    assert_eq!(refused.code.as_deref(), Some("code_refused"));
+    assert_eq!(*here.asked.lock().unwrap(), [start, code()]);
 }
 
 /// Letting go of a sign-in that waits ends it, and a new start takes its

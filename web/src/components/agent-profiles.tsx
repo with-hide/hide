@@ -463,7 +463,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
               <Status tone="warn" data-account-sign-in-same="true">{step.who ? t("agentProfiles.signIn.same", { who: step.who, profile: step.profile }) : t("agentProfiles.signIn.sameUnnamed", { profile: step.profile })}</Status>
               <p className="break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.sameNote")}</p>
             </div>
-          ) : <Note tone="error" data-account-sign-in-failed={failure}>{t(`agentProfiles.signIn.failed.${failure ?? "other"}`, { agent, machine: machine ?? t("common.thisComputer") })}</Note>}
+          ) : <Note tone="error" data-account-sign-in-failed={failure}>{t(`agentProfiles.signIn.failed.${failure ?? "other"}`, { agent, machine: machine ?? t("agentProfiles.signIn.thisComputer") })}</Note>}
         </DialogBody>
         <DialogFooter className={step.step === "waiting" || step.step === "failed" ? "justify-between" : undefined}>
           {step.step === "waiting" || step.step === "failed" ? <Button variant="text" onClick={onManual} data-account-sign-in-manual="true">{t("agentProfiles.signIn.manual")}</Button> : null}

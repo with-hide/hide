@@ -34,11 +34,12 @@ pub const CONTROL_CONCURRENCY: usize = 4;
 
 /// Background work (`Call::is_background`: a device's Git watch, which is
 /// held for as long as a window is open, a session watch, held while a
-/// stopped turn waits for its record, and a background fetch, held up to a
-/// minute) the helper works on at once, on workers of their own, so it never
+/// stopped turn waits for its record, a background fetch, held up to a
+/// minute, and an account's sign-in, held while the operator signs in) the
+/// helper works on at once, on workers of their own, so it never
 /// takes a machine call's worker; the core runs at most one of each per
 /// device and admits as many.
-pub const BACKGROUND_CONCURRENCY: usize = 3;
+pub const BACKGROUND_CONCURRENCY: usize = 4;
 
 /// The core's engine asking the node's pane holders (`Call::is_pane`: a
 /// start, which waits for its holder, and the pane watch, held for as long

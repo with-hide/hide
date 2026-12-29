@@ -65,7 +65,7 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
     const last = changes().at(-1)!;
     await act(async () => { useShellStore.setState({ rest: rest({ request_id: last.request_id, device_id: "local", state: "done", ...over }) } as never); });
   };
-  const signIns = () => events.filter((event) => event.kind === "agent_account_sign_in").map((event) => event.payload as { op: string; request_id: string; device_id?: string; agent?: string });
+  const signIns = () => events.filter((event) => event.kind === "agent_account_sign_in").map((event) => event.payload as { op: string; request_id: string; device_id?: string; agent?: string; away?: boolean });
   /** Where the core's slot of the last sign-in stands; none once it is gone. */
   const signedIn = async (over: Partial<AccountSignIn> | null) => {
     const last = signIns().filter((event) => event.op === "start").at(-1)!;
@@ -315,7 +315,7 @@ it("offers to switch accounts by itself only where a conversation can go to anot
 it("signs a new account in in the browser, offers its email as the name, and adds it", async () => {
   const tab = await mount(listed(), [], { auto_switch: { agents: ["claude-code"], skipped: [] } });
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
-  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", agent: "claude-code" }]);
+  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", agent: "claude-code", away: false }]);
   expect(tab.q("[data-account-sign-in='waiting']")).not.toBeNull();
   expect(tab.q("[data-account-sign-in-copy]")).toBeNull();
   await tab.signedIn({ address: "https://sign.in/here" });
@@ -376,6 +376,18 @@ it("signs a device's account in with the page opened here, and a code to paste o
   expect(opened).toHaveBeenLastCalledWith("https://sign.in/device", "_blank", "noopener,noreferrer");
   opened.mockRestore();
   await tab.unmount();
+});
+
+it("signs this machine's account in the same way from a window at another computer", async () => {
+  window.location.hash = "#node=laptop";
+  const tab = await mount(listed());
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", away: true }]);
+  expect(tab.q("[data-account-sign-in-machine]")).not.toBeNull();
+  await tab.signedIn({ state: "failed", code: "not_installed" });
+  expect(tab.q("[data-account-sign-in-failed]")?.textContent).toContain(tab.q("[data-account-sign-in-machine]")!.textContent!);
+  await tab.unmount();
+  window.location.hash = "";
 });
 
 it("names the account the machine has already, says why nobody signed in, and ends what it leaves", async () => {

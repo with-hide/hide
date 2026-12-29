@@ -1593,12 +1593,16 @@ pub enum Call {
 
 impl Call {
     /// Whether this request reports until it is told to stop rather than
-    /// finish (the Git watch). A link that drains stops these; any other
+    /// finish (the Git watch), or waits on an operator who is gone with the
+    /// link (an account's sign-in). A link that drains stops these; any other
     /// call, a clone included, settles to its own result.
     pub fn runs_until_stopped(&self) -> bool {
         matches!(
             self,
-            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::PaneWatch
+            Self::GitWatch { .. }
+                | Self::SessionWatch { .. }
+                | Self::PaneWatch
+                | Self::AccountSignIn { .. }
         )
     }
 
@@ -1615,8 +1619,9 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, a pane's proof answer or stream, or the stop of a run
-    /// (`RunStop`), which must not wait behind runs. Each is short on the
+    /// greeting, a pane's proof answer or stream, the stop of a run
+    /// (`RunStop`), which must not wait behind runs, or the code a sign-in
+    /// under way waits for. Each is short on the
     /// node, so both ends run them in a lane of their own, and four slow
     /// machine calls (a port scan, a disk walk) never hold a pane's reply or
     /// a stream write behind them.
@@ -1628,17 +1633,22 @@ impl Call {
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
                 | Self::RunStop { .. }
+                | Self::AccountSignInCode { .. }
         )
     }
 
     /// Background work a core keeps out on a link for long: a device's Git
-    /// watch, a session watch and a background fetch. It runs on a lane of
+    /// watch, a session watch, a background fetch and an account's sign-in,
+    /// which waits for the operator. It runs on a lane of
     /// its own at both ends, so it never takes a worker an ordinary call
     /// needs.
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::FetchRemote { .. }
+            Self::GitWatch { .. }
+                | Self::SessionWatch { .. }
+                | Self::FetchRemote { .. }
+                | Self::AccountSignIn { .. }
         )
     }
 
