@@ -3045,6 +3045,12 @@ fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
         stop(&runtime),
         (none.clone(), Some((None, "profile_gone".into())))
     );
+    use hide_node_link::profiles::ProfileLogin::{SignedIn, SignedOut};
+    list_spare_profile(&mut runtime, SignedOut, &[]);
+    assert!(press(&mut runtime, "p-spare"));
+    let signed_out = (Some("spare".into()), "profile_signed_out".into());
+    assert_eq!(stop(&runtime), (none.clone(), Some(signed_out)));
+    list_spare_profile(&mut runtime, SignedIn, &[]);
     assert_eq!(phase(&runtime, WORKER), None);
 
     assert!(press(&mut runtime, "p-spare"));

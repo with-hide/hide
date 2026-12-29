@@ -47,6 +47,9 @@ pub(in crate::runtime) struct AgentSwitch {
     hand_over: Option<HandOver>,
     /// The profile it moves to; `None` for the built-in default.
     to: Option<LaunchProfile>,
+    /// That profile's name as its row says it, also of one it could not begin
+    /// to move to.
+    named: Option<String>,
     /// How it ended: open on the profile, or the code of why not.
     ended: Option<Result<(), String>>,
     /// Set for a move no command waits on: the agent is told to go on once it
@@ -137,10 +140,19 @@ impl Runtime {
         let taker = other.as_deref().unwrap_or(kind);
         let to = match self.switch_profile_by_id(&machine, taker, profile) {
             Ok(to) => to,
-            Err(refusal) => return self.refuse_continue(pane, other, None, refusal.code, began),
+            Err(refusal) => {
+                let listed = self.machine_profiles(&machine);
+                let named = listed
+                    .iter()
+                    .flat_map(|listed| &listed.profiles)
+                    .find(|listed| listed.id == profile)
+                    .map(|listed| listed.name.clone());
+                return self.refuse_continue(pane, other, named, refusal.code, began);
+            }
         };
         if let Err(code) = self.switch_awake(pane, other.clone(), to.clone()) {
-            return self.refuse_continue(pane, other, to, &code, began);
+            let named = to.map(|to| to.name);
+            return self.refuse_continue(pane, other, named, &code, began);
         }
         if let Some(switch) = self.agent_switches.get_mut(pane) {
             switch.began = Some(began);
@@ -148,13 +160,13 @@ impl Runtime {
         self.refresh_sleep_rows_of(pane);
     }
 
-    /// Keeps why the move of `pane` to `to`, of the agent `other` when its
-    /// work was to go to another, did not begin, for its row.
+    /// Keeps why the move of `pane` to the profile `named`, of the agent
+    /// `other` when its work was to go to another, did not begin, for its row.
     fn refuse_continue(
         &mut self,
         pane: &str,
         other: Option<String>,
-        to: Option<LaunchProfile>,
+        named: Option<String>,
         code: &str,
         began: Began,
     ) {
@@ -168,7 +180,8 @@ impl Runtime {
             pane.to_owned(),
             AgentSwitch {
                 hand_over: other.map(HandOver::to),
-                to,
+                to: None,
+                named,
                 ended: Some(Err(code.to_owned())),
                 began: Some(began),
             },
@@ -213,7 +226,7 @@ impl Runtime {
             return Some(crate::model::LimitStopSnapshot {
                 moving: Some(crate::model::AccountMoveSnapshot {
                     agent: switch.other_agent(),
-                    to: switch.to.as_ref().map(|to| to.name.clone()),
+                    to: switch.named.clone(),
                 }),
                 ..Default::default()
             });
@@ -224,7 +237,7 @@ impl Runtime {
                 let code = switch.ended.as_ref()?.as_ref().err()?;
                 Some(crate::model::AgentSwitchFailedSnapshot {
                     agent: switch.other_agent(),
-                    to: switch.to.as_ref().map(|profile| profile.name.clone()),
+                    to: switch.named.clone(),
                     code: code.clone(),
                 })
             });
@@ -528,6 +541,7 @@ impl Runtime {
             pane.to_owned(),
             AgentSwitch {
                 hand_over: other.map(HandOver::to),
+                named: to.as_ref().map(|to| to.name.clone()),
                 to: to.clone(),
                 ended: None,
                 began: None,
