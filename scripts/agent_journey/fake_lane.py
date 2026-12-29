@@ -144,6 +144,37 @@ def omp_files(folder, url):
     write_private(folder / "config.yml", (OMP_SET_UP + f"modelRoles:\n  default: {PROVIDER}/{MODEL}\n").encode())
 
 
+def gjc(home, url, root, local, key=KEY):
+    """gjc 0.24.1's custom provider (`models.yml`) and default model role
+    (`config.yml`) in its agent folder, the files omp has; its key is read
+    from the variable `apiKey` names."""
+    del root, local
+    gjc_files(home / ".gjc/agent", url)
+    return {"JOURNEY_FAKE_KEY": key}
+
+
+# What a used gjc keeps: its language, its onboarding answered, and no offer to
+# import another agent's sign-in, for which its first start in an account
+# otherwise looks in the files of Claude Code, Codex and Kiro and, on macOS, in
+# the keychain. Its background broker ends a minute after its last pane, the
+# least it takes, rather than two.
+GJC_SET_UP = "ui:\n  language: en\nsdk:\n  brokerAbandonedGraceMs: 60000\n"
+
+
+def gjc_files(folder, url):
+    """The fake provider, the default model role and a used gjc's answers in
+    gjc's agent `folder` (GJC_CODING_AGENT_DIR)."""
+    private_directory(folder)
+    private_directory(folder / "onboarding")
+    write_private(folder / "onboarding/frictionless.json", b'{"version":1,"decision":"skipped"}\n')
+    write_private(folder / "credential-auto-import-state.json", b'{"initialImportResolution":"declined"}\n')
+    write_private(folder / "models.yml", (f"providers:\n  {PROVIDER}:\n    baseUrl: {url}/v1\n"
+                                          f"    apiKey: JOURNEY_FAKE_KEY\n    api: openai-completions\n"
+                                          f"    models:\n      - id: {MODEL}\n        name: Journey\n"
+                                          f"        reasoning: false\n").encode())
+    write_private(folder / "config.yml", (GJC_SET_UP + f"modelRoles:\n  default: {PROVIDER}/{MODEL}\n").encode())
+
+
 def agy(home, url, root, local, key=KEY):
     """agy 1.4.0 signs in with GEMINI_API_KEY once its settings name the
     Gemini provider (ci.py); its base URL variable is the Gemini SDK's."""
@@ -235,6 +266,7 @@ PROFILE_ACCOUNTS = {
     "grok": (PROFILE_ROOT + "/grok", lambda folder, url, root, key: grok_files(folder, url)),
     "pi": (PROFILE_ROOT + "/pi", lambda folder, url, root, key: pi_files(folder, url)),
     "hermes": (profile_root("hermes") + "/journey", lambda folder, url, root, key: hermes_files(folder, url, key)),
+    "gjc": (PROFILE_ROOT + "/gjc", lambda folder, url, root, key: gjc_files(folder, url)),
 }
 # The file of a profile's account that holds what `auto_update`'s `path`
 # names in the default account, relative to the folder the account names.
@@ -242,6 +274,7 @@ PROFILE_UPDATE_FILES = {
     "codex": "config.toml",
     "omp": "config.yml",
     "hermes": "config.yaml",
+    "gjc": "config.yml",
 }
 
 
@@ -270,7 +303,8 @@ def profile_account(kind, home, url, root, key=KEY):
     return {"account": {"folder": str(folder)}, "reader": "folder:" + str(folder), "folder": str(folder)}
 
 
-PROVIDERS = {"claude": claude, "codex": codex, "grok": grok, "pi": pi, "omp": omp, "agy": agy, "hermes": hermes}
+PROVIDERS = {"claude": claude, "codex": codex, "grok": grok, "pi": pi, "omp": omp, "agy": agy, "hermes": hermes,
+             "gjc": gjc}
 
 
 def fake_home(kind):

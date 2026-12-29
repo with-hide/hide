@@ -48,9 +48,9 @@ KIT_SECONDS = 90
 # stand-ins, an agent took 4 to 7 minutes on macOS and up to 9 on Windows,
 # whose failing cells wait out their windows (seven took 60 minutes in run
 # 39099935719 and ran past 61 in 39104633599), so seven get 75 minutes,
-# inside the CI step's 85. A real provider's turns are slower and
+# inside the CI step's 95, as eight's 85 are. A real provider's turns are slower and
 # the journey waits up to 120 s for a title, so a local run on the operator's
-# logins gives each agent 15 minutes: seven make 110 minutes. In CI the
+# logins gives each agent 15 minutes: eight make 125 minutes. In CI the
 # journey ends itself, writes its report and cleans up before its step would
 # (scripts/tests/test_agent_journey_workflow.py).
 SETUP_SECONDS = 5 * 60

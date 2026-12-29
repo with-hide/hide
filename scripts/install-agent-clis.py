@@ -61,6 +61,8 @@ WORDS = {
 # Where each pinned release comes from: the vendor's installer, or its release files.
 GROK_INSTALLER = "https://x.ai/cli/install.sh"
 OMP_RELEASES = "https://github.com/can1357/oh-my-pi/releases/download"
+GJC_RELEASES = "https://github.com/Yeachan-Heo/gajae-code/releases/download"
+GJC_SUMS = "gajae-release-binaries.sha256"
 # Where Hermes's scripts are read from, in this order: GitHub's own file host
 # refused a runner in 3 of the first 20 installs (429 and 503, 2026-12-27), and
 # the row's sha256 says that the mirror's is the same file.
@@ -195,6 +197,29 @@ def omp(row, prefix):
     return program
 
 
+def gjc(row, prefix):
+    """Gajae-Code's release on GitHub: the binary for this system, checked
+    against the release's `gajae-release-binaries.sha256`, as its own
+    installer does."""
+    asset = f"gjc-{target()}" + (".exe" if WINDOWS else "")
+    base = f"{GJC_RELEASES}/v{row['version']}"
+    with tempfile.TemporaryDirectory() as temporary:
+        sums = fetch(f"{base}/{GJC_SUMS}", Path(temporary) / GJC_SUMS).read_text(encoding="utf-8")
+        expected = next((line.split()[0] for line in sums.splitlines()
+                         if [name.lstrip("*") for name in line.split()[1:]] == [asset]), None)
+        if not expected:
+            raise SystemExit(f"gjc: v{row['version']} lists no {asset} in {GJC_SUMS}")
+        binary = fetch(f"{base}/{asset}", Path(temporary) / asset)
+        if hashlib.sha256(binary.read_bytes()).hexdigest() != expected:
+            raise SystemExit(f"gjc: {asset} of v{row['version']} does not match its {GJC_SUMS}")
+        folder = prefix / "gjc"
+        folder.mkdir(parents=True, exist_ok=True)
+        program = folder / ("gjc.exe" if WINDOWS else "gjc")
+        shutil.copyfile(binary, program)
+    program.chmod(0o755)
+    return program
+
+
 def target():
     """This runner as `<system>-<arch>`, the form omp's assets and agy's row name."""
     machine = platform.machine().lower()
@@ -320,7 +345,7 @@ def hermes(row, prefix):
     return home / ("AppData/Local/hermes/bin/hermes.exe" if WINDOWS else ".local/bin/hermes")
 
 
-INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy, "hermes": hermes}
+INSTALLERS = {"npm": None, "grok": grok, "omp": omp, "agy": agy, "hermes": hermes, "gjc": gjc}
 
 
 def home_of(kind, prefix):

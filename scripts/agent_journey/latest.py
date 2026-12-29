@@ -26,6 +26,7 @@ from . import clis
 GROK_CHANNEL = "https://x.ai/cli/stable"
 GITHUB_API = "https://api.github.com/"
 OMP_LATEST = f"{GITHUB_API}repos/can1357/oh-my-pi/releases/latest"
+GJC_LATEST = f"{GITHUB_API}repos/Yeachan-Heo/gajae-code/releases/latest"
 HERMES_REPOSITORY = f"{GITHUB_API}repos/NousResearch/hermes-agent"
 HERMES_SCRIPT = "https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/{name}"
 # The token GitHub's API is asked with. The nightly passes its job's own, so
@@ -99,6 +100,8 @@ def latest(kind, row, read=fetch, npm=npm_latest):
         return {"version": checked(kind, pointer.splitlines()[0] if pointer else "")}
     if installer == "omp":
         return {"version": checked(kind, fetch_json(read, OMP_LATEST).get("tag_name"))}
+    if installer == "gjc":
+        return {"version": checked(kind, fetch_json(read, GJC_LATEST).get("tag_name"))}
     if installer == "agy":
         return agy_latest(kind, read)
     if installer == "hermes":

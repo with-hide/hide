@@ -23,7 +23,7 @@ def on_windows_too(names, rows):
 
 
 ROWS = load_contract(Path(__file__).resolve().parents[2])
-WATCH = on_windows_too((".claude", ".codex", ".gemini", ".grok", ".hermes", ".omp", ".pi"), ROWS)
+WATCH = on_windows_too((".claude", ".codex", ".gemini", ".gjc", ".gjc/agent", ".grok", ".hermes", ".omp", ".pi"), ROWS)
 LINK = ".local/bin/claude"
 # Configuration and login bytes, never session/history append records.
 # Sources and the exact list are kept in docs/VERIFICATION.md.
@@ -36,6 +36,8 @@ CONFIGURATION = on_windows_too((
     ".omp/agent/config.yml", ".omp/agent/config.yaml", ".omp/agent/models.yml",
     ".omp/agent/settings.json", ".omp/agent/secrets.yml", ".omp/agent/secret-placeholder.key",
     ".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json",
+    ".gjc/agent/config.yml", ".gjc/agent/models.yml", ".gjc/agent/mcp.json",
+    ".gjc/agent/credential-auto-import-state.json",
 ), ROWS)
 
 
@@ -126,7 +128,7 @@ def exception(row, pin):
     declaration = row.get("fake_home") or {}
     if declaration.get("status") != "proven":
         return declaration.get("reason", "The adapter declares no private HOME proof.")
-    if not pin or pin.get("installer") not in ("npm", "grok", "omp", "agy", "hermes"):
+    if not pin or pin.get("installer") not in ("npm", "grok", "omp", "agy", "hermes", "gjc"):
         return "contracts/agent-clis.json names no installer for the pinned release."
     if not declaration.get("key_env") or not declaration.get("evidence"):
         return "The adapter declares no API-key environment proof."

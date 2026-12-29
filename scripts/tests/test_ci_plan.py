@@ -1596,7 +1596,7 @@ class Workflows(unittest.TestCase):
 class JourneyAgents(unittest.TestCase):
     """The agents whose real CLI a pull request runs on the journey's fake model."""
 
-    EVERY = ["antigravity", "claude-code", "codex", "grok", "hermes", "omp", "pi"]
+    EVERY = ["antigravity", "claude-code", "codex", "gjc", "grok", "hermes", "omp", "pi"]
 
     def planned(self, changes, base=None, delete=()):
         """The plan of a pull request that writes `changes` over the agents' files and `base`."""
@@ -1638,15 +1638,17 @@ class JourneyAgents(unittest.TestCase):
             "hide-session/src/usage/grok.rs": ["grok"],
             # What an agent's file is named for is not all it is for.
             "hide-agent-hooks/src/basic.rs": ["grok"],
-            "hide-agent-hooks/src/pi_extension/extension.js": ["omp", "pi"],
-            "hide-session/src/pi.rs": ["omp", "pi"],
-            "hide-session/src/thread/pi.rs": ["omp", "pi"],
+            "hide-agent-hooks/src/pi_extension/extension.js": ["gjc", "omp", "pi"],
+            "hide-agent-hooks/src/pi_extension/gjc_host.js": ["gjc", "omp", "pi"],
+            "hide-session/src/gjc.rs": ["gjc"],
+            "hide-session/src/pi.rs": ["gjc", "omp", "pi"],
+            "hide-session/src/thread/pi.rs": ["gjc", "omp", "pi"],
             "hide-session/src/sqlite.rs": ["antigravity", "hermes"],
             "hide-session/src/rows.rs": ["hermes"],
             "hide-agent-hooks/src/yaml_list.rs": ["hermes"],
             "hide-agent-hooks/src/hermes_plugin/plugin.py": ["hermes"],
             "hide-host/src/shared_process.rs": ["hermes"],
-            "hide-session/src/native_file.rs": ["antigravity", "grok", "hermes", "omp", "pi"],
+            "hide-session/src/native_file.rs": ["antigravity", "gjc", "grok", "hermes", "omp", "pi"],
         }.items():
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
@@ -1671,7 +1673,7 @@ class JourneyAgents(unittest.TestCase):
         self.assertEqual(self.planned({ci.AGENT_PINS: json.dumps(table)}, base=added)["journey_agents"], ["new-agent"])
         # What its definition declares is read there, with no edit to the rule.
         proof = self.planned({ci.AGENT_NATIVE_PROOF: "fn locate() {}\n"}, base=added)["journey_agents"]
-        self.assertEqual(proof, ["antigravity", "grok", "hermes", "new-agent", "omp", "pi"])
+        self.assertEqual(proof, ["antigravity", "gjc", "grok", "hermes", "new-agent", "omp", "pi"])
         # Its hook and its reader name it by its program from then on.
         self.assertEqual(self.planned({"hide-session/src/thread/newcli.rs": "fn read() {}\n"}, base=added)["journey_agents"],
                          ["new-agent"])

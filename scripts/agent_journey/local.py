@@ -176,6 +176,22 @@ ROUTES = {
         "copies": [],
         "login": None,
     },
+    "gjc": {
+        "args": lambda home: [],
+        # gjc names a checkout's session folder the same in every home, and its
+        # agent folder by one variable, so both name the daemon's private HOME.
+        "env": lambda home: {"HOME": str(home), "GJC_CODING_AGENT_DIR": str(home / ".gjc/agent")},
+        "unset": ["PI_CODING_AGENT_DIR", "GJC_CONFIG_DIR", "PI_CONFIG_DIR"],
+        "sessions": lambda operator, home: home,
+        # Nothing of the operator's own gjc is read, copied or linked.
+        "known": [],
+        "shared": {},
+        "roots": [],
+        "untrusted": None,
+        "config": ".gjc/agent",
+        "copies": [],
+        "login": None,
+    },
 }
 
 # The agents no run on a person's machine or on the journey account starts,
@@ -183,9 +199,12 @@ ROUTES = {
 # whichever of many model providers its operator chose and keeps that sign-in
 # in places the journey does not know, and its program, started for another
 # home, rewrites its own launcher for that home (macOS, 1.1.1, 2026-12-26).
+# Gajae-Code signs in to any of many providers too, in its `agent.db`.
 UNSTARTED = {
     "hermes": "never started outside CI: its sign-in is one of many providers', kept in places the journey does not "
               "know, and a start in another home changes the installed program; CI's fake model lane measures it",
+    "gjc": "never started with a login: its sign-in is one of many providers', in a database the journey does not read; "
+           "the fake model measures it",
 }
 
 # Hermes's own folder in a home, as its adapter declares it for this system.

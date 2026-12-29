@@ -134,6 +134,16 @@
       "sections": []
     },
     {
+      "name": "gjc",
+      "title": "Gajae-Code: Hide's extension",
+      "code": [
+        "hide-agent-hooks/src/pi_extension/gjc_host.js",
+        "hide-session/src/gjc.rs",
+        "hide-agent-adapter/agents/gjc.toml"
+      ],
+      "sections": []
+    },
+    {
       "name": "opencode",
       "title": "OpenCode: Hide's plugin",
       "code": [

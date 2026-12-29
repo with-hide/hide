@@ -489,7 +489,7 @@ def guidance_verdict(row, asked, token):
     guidance for has none to carry."""
     if asked is None or not row["cells"]["guidance_memory"]:
         return PASS, "its request's guidance is not looked at"
-    # A title some agents ask for beside the turn, of the prompt alone, offers no tools.
+    # A title some agents ask for beside the turn, of the prompt alone, offers none of the agent's tools.
     first = next((request for request in asked if request.get("answered") == token and request.get("tools")), None)
     if first is None:
         return FAIL, "the fake model was asked for no such token"

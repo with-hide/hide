@@ -48,7 +48,7 @@ def model_requests(kind, paths):
                     if isinstance(usage.get("modelCalls"), int):
                         calls[update.get("prompt_id")] = usage["modelCalls"]
         return sum(calls.values())
-    if kind in ("pi", "omp"):
+    if kind in ("pi", "omp", "gjc"):
         return len({record.get("id") for path in paths for record in records(path) if record.get("type") == "message"
                     and isinstance(record.get("message"), dict) and record["message"].get("role") == "assistant"})
     if kind == "agy":

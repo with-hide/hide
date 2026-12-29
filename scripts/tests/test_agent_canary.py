@@ -46,6 +46,7 @@ def sources(url):
     return {
         latest.GROK_CHANNEL: "1.0.70\n",
         latest.OMP_LATEST: json.dumps({"tag_name": "v18.13.1"}),
+        latest.GJC_LATEST: json.dumps({"tag_name": "v0.25.0"}),
         f"{latest.HERMES_REPOSITORY}/releases/latest": json.dumps({"tag_name": "v1.2.0"}),
         f"{latest.HERMES_REPOSITORY}/commits/v1.2.0": json.dumps({"sha": HERMES_COMMIT}),
         **{latest.HERMES_SCRIPT.format(commit=HERMES_COMMIT, name=name): f"# {name}" for name in clis.HERMES_SCRIPTS},
@@ -108,6 +109,7 @@ class Latest(unittest.TestCase):
         self.assertEqual(set(versions), set(clis.table()))
         self.assertEqual(versions["grok"]["version"], "1.0.70")
         self.assertEqual(versions["omp"]["version"], "18.13.1")
+        self.assertEqual(versions["gjc"]["version"], "0.25.0")
         self.assertEqual(versions["agy"]["version"], "1.4.9")
         # The row the canary installs from is the row a pin move copies.
         self.assertEqual(versions["agy"]["files"], {system: {"url": f"https://agy/1.4.9/{system}", "sha512": "ab" * 64}

@@ -60,6 +60,18 @@ class Answer(unittest.TestCase):
         self.assertEqual(fake_model.answer(request), "OK")
 
 
+class Tools(unittest.TestCase):
+    def test_a_title_asked_with_a_tool_of_its_own_is_no_turn(self):
+        def offering(*names):
+            return {"tools": [{"type": "function", "function": {"name": name}} for name in names]}
+        self.assertFalse(fake_model.offers_tools({}))
+        # gjc 0.24.1's title request, and its turn's.
+        self.assertFalse(fake_model.offers_tools(offering("set_title")))
+        self.assertTrue(fake_model.offers_tools(offering("bash", "read")))
+        # Anthropic and Responses name a tool at its top.
+        self.assertTrue(fake_model.offers_tools({"tools": [{"name": "Bash"}]}))
+
+
 class Hold(unittest.TestCase):
     def test_only_the_turn_whose_prompt_carries_the_mark_is_held(self):
         held = {"messages": [{"role": "user", "content": HELD_PROMPT.format("JOURNEY-0000000A")}]}

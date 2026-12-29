@@ -31,6 +31,7 @@ AGENT_ENV = {
     "pi": {},
     "omp": {},
     "hermes": {},
+    "gjc": {},
 }
 
 # A stand-in asks no folder question, so its start anywhere says nothing of one.

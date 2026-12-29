@@ -146,6 +146,7 @@
     "hide-agent-hooks/tests/fixtures/kept-open/pi-extension-15.ts": {"max": 4, "reason": "pinned-plugin"},
     "hide-agent-hooks/tests/fixtures/kept-open/pi-extension-18.ts": {"max": 4, "reason": "pinned-plugin"},
     "hide-agent-hooks/tests/fixtures/kept-open/pi-extension-20.ts": {"max": 4, "reason": "pinned-plugin"},
+    "hide-agent-hooks/tests/fixtures/hook-bytes/gjc-extension.ts": {"max": 3, "reason": "pinned-plugin"},
     "hide-agent-hooks/tests/fixtures/hook-bytes/omp-extension.ts": {"max": 3, "reason": "pinned-plugin"},
     "hide-agent-hooks/tests/fixtures/hook-bytes/pi-extension.ts": {"max": 3, "reason": "pinned-plugin"},
     "hide-agent-hooks/tests/it/agy_hooks.rs": {"max": 1, "reason": "test"},

@@ -110,6 +110,18 @@ def answer(request):
     return indexed[-1] if indexed else "OK"
 
 
+# The one tool gjc 0.24.1's title request offers, for the model to answer with.
+TITLE_TOOLS = {"set_title"}
+
+
+def offers_tools(request):
+    """Whether the request is a turn's, which offers the agent's tools, and
+    not a title's asked beside it, which offers none or the title's own."""
+    offered = request.get("tools") or []
+    names = {(tool.get("function") or tool).get("name") for tool in offered if isinstance(tool, dict)}
+    return bool(offered) and not names <= TITLE_TOOLS
+
+
 def schema(request):
     """The JSON schema the request asks its answer to follow, or None."""
     formats = [(request.get("output_config") or {}).get("format"), request.get("output_format"),
@@ -295,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
         streamed = bool(request.get("stream")) or "streamGenerateContent" in path or "alt=sse" in self.path
         self.record(kind=path.rsplit("/", 1)[-1], model=request.get("model"), stream=streamed, generation=generation,
                     answered=token if token != "OK" else None, schema=text != token,
-                    tools=bool(request.get("tools")), guidance=GUIDANCE in "\n".join(strings([request])))
+                    tools=offers_tools(request), guidance=GUIDANCE in "\n".join(strings([request])))
         if path.endswith("/chat/completions"):
             self.chat(request, text, streamed)
         elif path.endswith("/responses"):

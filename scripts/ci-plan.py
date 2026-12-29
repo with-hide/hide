@@ -1111,10 +1111,10 @@ AGENT_CODE_CRATES = ("hide-agent-hooks", "hide-kit", "hide-session")
 AGENT_FILES = (
     # Grok's hook events, beside the retired Cursor's.
     ("hide-agent-hooks/src/basic.rs", ("grok",)),
-    # omp loads Pi's extension and keeps Pi's session records.
-    ("hide-agent-hooks/src/pi_extension*", ("omp",)),
-    ("hide-session/src/pi.rs", ("omp",)),
-    ("hide-session/src/thread/pi.rs", ("omp",)),
+    # omp and gjc load Pi's extension and keep Pi's session records.
+    ("hide-agent-hooks/src/pi_extension*", ("gjc", "omp")),
+    ("hide-session/src/pi.rs", ("gjc", "omp")),
+    ("hide-session/src/thread/pi.rs", ("gjc", "omp")),
     # The read of a session database, agy's index and Hermes's.
     ("hide-session/src/sqlite.rs", ("antigravity", "hermes")),
     # A session kept as rows of a database, Hermes's.

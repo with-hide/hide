@@ -244,7 +244,7 @@ class PrivateHome(unittest.TestCase):
         contract = json.loads((Path(__file__).resolve().parents[2] / 'contracts/agent-journey.json').read_text())
         kept_in_file = [row for row in contract
                         if row['fake_home']['status'] == 'proven' and row['fake_home']['auto_update']['kind'] == 'config']
-        self.assertEqual(sorted(row['agent_cli'] for row in kept_in_file), ['codex', 'omp'])
+        self.assertEqual(sorted(row['agent_cli'] for row in kept_in_file), ['codex', 'gjc', 'omp'])
         for row in kept_in_file:
             kind = row['agent_cli']
             with self.subTest(kind=kind):
