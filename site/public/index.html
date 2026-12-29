@@ -126,7 +126,7 @@
           <span class="plate" style="left:21.6%">MacBook</span><span class="plate" style="left:45%">Mac mini</span><span class="plate far" style="left:65.8%">Linux server</span><span class="plate phone" style="left:84%">Your phone</span>
           <span id="pile" class="pile" role="status" hidden></span>
         </div>
-        <div class="wrap line-test"><button class="btn ink" id="line-cut" type="button">Unplug the Linux server</button></div>
+        <div class="wrap line-test"><button class="btn ink" id="line-cut" type="button">Cut the server's line</button></div>
         <ul class="wrap facts">
           <li><b>Close the lid.</b> Agents on the other machines carry on.</li>
           <li><b>Lose the line.</b> Letters wait, then arrive when the machine is back.</li>
@@ -151,10 +151,10 @@
         <div class="frame">
             <video class="film" id="mission-film" data-film muted loop playsinline preload="metadata" width="2200" height="1532" poster="./assets/landing/mission-ui.webp" src="./assets/landing/mission-ui.mp4" aria-label="The map of a thirteen-step mission in hide: research, three branches of work with a reviewer beside each, a check that sends one step back, a deploy, and one decision at the end."></video>
             <button class="hold" type="button" hidden aria-label="Pause the motion on this page"><i></i></button>
-            <p class="note" data-from="4.55" data-to="5.35">Built. Review starts by itself</p>
-            <p class="note" data-from="5.4" data-to="6.15">Reviewed. Another agent verifies it</p>
-            <p class="note mid" data-from="8.05" data-to="8.95">Same for every step</p>
-            <p class="note back" data-from="10.3" data-to="11.35">A bug. Back it goes</p>
+            <p class="note" aria-hidden="true" data-from="4.55" data-to="5.35">Built. Review starts by itself</p>
+            <p class="note" aria-hidden="true" data-from="5.4" data-to="6.15">Reviewed. Another agent verifies it</p>
+            <p class="note mid" aria-hidden="true" data-from="8.05" data-to="8.95">Same for every step</p>
+            <p class="note back" aria-hidden="true" data-from="10.3" data-to="11.35">A bug. Back it goes</p>
         </div>
       </section>
 
@@ -171,7 +171,7 @@
             <article>
               <h3>With a bot</h3>
               <p>One conversation that keeps going, on a schedule and in threads. Whichever agent leads it, the conversation stays.</p>
-              <div class="frame flat bot-shots"><img class="on" src="./assets/landing/bot-morning.webp" width="2000" height="1440" loading="lazy" alt="A bot sets up a morning check for every weekday at nine."><img src="./assets/landing/bot-thread.webp" width="2000" height="1440" loading="lazy" alt="A long report runs in a thread beside the conversation."><img src="./assets/landing/bot-agents.webp" width="2000" height="1440" loading="lazy" alt="The menu that picks which agent leads the conversation."></div>
+              <div class="frame flat bot-shots"><img class="on" src="./assets/landing/bot-morning.webp" width="2000" height="1440" loading="lazy" alt="A bot sets up a morning check for every weekday at nine."><img aria-hidden="true" src="./assets/landing/bot-thread.webp" width="2000" height="1440" loading="lazy" alt="A long report runs in a thread beside the conversation."><img aria-hidden="true" src="./assets/landing/bot-agents.webp" width="2000" height="1440" loading="lazy" alt="The menu that picks which agent leads the conversation."></div>
               <div class="rooms" role="group" aria-label="What a bot does"><button type="button">Runs on a schedule</button><button type="button">Works in threads</button><button type="button">Any agent can lead</button></div>
             </article>
           </div>
@@ -183,8 +183,8 @@
         <div class="run" id="run" aria-hidden="true"><div class="run-strip"></div><div class="roller" id="roller"><div class="wheel"></div><img src="./assets/agents/claude-code.png" alt=""></div></div>
         <div class="wrap cards">
           <article class="wide">
-            <h3><a href="/docs/features/project-memory/">Say it once. The next agent knows.<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></h3>
-            <p>A rule you gave, a decision you made, a mistake that cost an hour: hide keeps each as a card, checks it against your repository and hands it to the next agent, whoever makes it.</p>
+            <h3><a href="/docs/features/project-memory/">Stop saying it again.<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></h3>
+            <p>What you keep asking for, a decision you made, a mistake that cost an hour: hide keeps each as a card, checks it against your repository and hands it to the agents that come after.</p>
             <div class="scene mem" data-play>
               <img class="scene-art" src="./assets/landing/scene-memory.webp" width="2000" height="1500" loading="lazy" alt="">
               <blockquote><img src="./assets/agents/codex.png" alt=""><span>To Codex, on Monday</span><b>“Use pnpm, never npm.”</b></blockquote>
@@ -198,7 +198,7 @@
           </article>
           <article>
             <h3><a href="/docs/features/hide-bot/">Switch account, model, agent<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></h3>
-            <p>Move an agent to your other account, or hand a bot to another model or agent. The conversation goes with it. Next release: a used-up limit switches accounts by itself.</p>
+            <p>Point a bot at your other account, another model or another agent, and the conversation goes with it. Next release: agents in panes too, and by themselves at a used-up limit.</p>
             <div class="scene" data-play>
               <img class="scene-art" src="./assets/landing/scene-switch.webp" width="1200" height="900" loading="lazy" alt="">
               <div class="slate swap">
@@ -227,7 +227,7 @@
 
       <section class="filter" id="sieve" data-step="1" aria-labelledby="filter-title">
         <div class="wrap">
-          <div class="caption"><h2 id="filter-title">Only what needs you, <em>with the files.</em></h2><p class="lead">Hide AI reads every session and picks out what a person should decide. Each question comes with what you need to answer it.</p></div>
+          <div class="caption"><h2 id="filter-title">Only what needs you, <em>with the files.</em></h2><p class="lead">Hide AI reads every session and picks out what a person should decide. Each question comes with the files its agent opened for you.</p></div>
           <div class="sieve" role="img" aria-label="Hide AI filters six updates down to two decisions: choose a format, with the screenshot and the spec, and review a change, with its diff and pull request.">
             <div class="feed">
               <div><img src="./assets/agents/grok.svg" alt="">Running invoice tests</div>

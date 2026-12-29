@@ -36,6 +36,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--night); outline-offset: 4px; }
 .ground :focus-visible, .forest :focus-visible, .foot :focus-visible { outline-color: var(--lime); }
+.board :focus-visible { outline-color: var(--night); }
 ::selection { background: var(--night); color: var(--lime); }
 .skip { position: fixed; top: -80px; left: 10px; z-index: 9; padding: 12px 18px; border-radius: 12px; background: var(--night); color: var(--ivory); }
 .skip:focus { top: 10px; }
@@ -459,7 +460,11 @@ details p { margin-top: 9px; color: var(--body); }
   }
 }
 
-.still *, .still ::before, .still ::after { animation-play-state: paused; }
+/* A scene at rest stops its timed parts where they are; what follows the scroll goes on, or a paused page would hide it. */
+.rest :is(.bar, .mail), .still .busy::before { animation-play-state: paused !important; }
+.still .roller { animation: none; }
+html:not(.js) :is(.parts, .rooms, .line-test) { display: none; }     /* buttons that need the script */
+html:not(.js) .forest .frame { margin-top: 36px; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, ::before, ::after { animation: none !important; transition: none !important; }

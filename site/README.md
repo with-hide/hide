@@ -120,7 +120,7 @@ The brand line, approved owl mark, palette and voice come from [BRAND.md](../doc
 The landing is the agent IDE for humans, told in one carved tree in morning light: many animals work in its hollows, and the owl at the top drinks its coffee.
 It keeps one claim and one picture per section, in this order: the hero and a film of hide's window; the agents it runs; one agent that runs the rest; every machine; a mission; the terminal and the bot; what keeps the work going (memory, switching, updates); Hide AI; pricing and questions; the same tree at rest, with every download.
 Each section's claims follow the owning guide: the supported agents [agent-hooks.md](../docs/agent-hooks.md), what a person is asked [status-model.md](../docs/status-model.md), agents writing to each other and a parent watching its children [delivery.md](../docs/delivery.md), machines and the phone [ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [INSTALL.md](../docs/INSTALL.md), Hide AI and Project Memory [AI_PROVIDERS.md](../docs/AI_PROVIDERS.md), and the screens [UI_BEHAVIOR.md](../docs/UI_BEHAVIOR.md).
-The page says only what the latest release does; the one thing it names ahead of a release, an account switching by itself at a used-up limit, says "Next release" and loses those words when it ships.
+The page says only what the latest release does; the one thing it names ahead of a release, an agent in a pane going on in another account, says "Next release" and loses those words when it ships.
 The agent list is plain `<li>` names because `scripts/tests/test_agent_journey_contract.py` reads it, so each mark is the item's `::before` in `landing.css`.
 
 Every hide screen on the page is the app itself, never a drawing of it, over invented example work.
@@ -133,7 +133,7 @@ The purple and red labels over the mission film are the page's (`.note`), placed
 `assets/landing/tree`, `tree-rest`, `crew`, `machines`, `scene-*`, `bough` and `letter` are the carved scenes, generated with the approved mark as the reference for the owl, enlarged, and colour matched so that their sky is the page's `--sky`; the three widths of a wide scene are for `srcset`.
 What moves in them is drawn by the page (`landing.js`) from what `index.html` already says at rest: the seven seats and the plaque of the orchestrator, the letters between the machines, the wheel on the bough.
 Lime is what is done or pressed, and lantern orange is a person's turn and nothing else.
-One rule runs every moving scene: it moves while it is on screen in a visible tab, the button on each film pauses all of them, and under `prefers-reduced-motion` nothing moves by itself, while a press still shows its step.
+One rule runs every moving scene: it moves while it is on screen in a visible tab, the button on each film pauses all of them (what follows the scroll keeps following it), and under `prefers-reduced-motion` nothing moves by itself, while a press still shows its step.
 Without script the page shows each scene at rest and links the latest release.
 
 Supported agents are shown with their own marks, copied unchanged from the app's bundle (`assets/agents/`), whose sources and terms `web/src/assets/agents/manifest.json` records.

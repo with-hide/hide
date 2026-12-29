@@ -17,11 +17,12 @@ function sync(scene) {
   const run = scene.inView && !document.hidden && !reduced.matches && !held;
   if (run === scene.running) return;
   scene.running = run;
+  scene.element.classList.toggle("rest", !run);
   run ? scene.start() : scene.stop();
 }
 const syncAll = () => scenes.forEach(sync);
 function whileSeen(element, start, stop, threshold = .25) {
-  const scene = { inView: false, running: false, start, stop };
+  const scene = { element, inView: false, running: false, start, stop };
   scenes.push(scene);
   new IntersectionObserver(([entry]) => { scene.inView = entry.isIntersecting; sync(scene); }, { threshold }).observe(element);
 }
@@ -64,24 +65,26 @@ showChapter();
 const crew = $("#crew"), thought = $("#thought"), settled = $("#settled"), steps = $$(".turns button");
 const seat = who => $(`[data-seat="${who}"]`, crew);
 let skipping = false, decisions = 0;      // skipping: beats run only to set the scene, with nothing in flight
+const quiet = () => skipping || held || reduced.matches;
 function say(who, words, mood = "", seconds = 0) {
   const place = seat(who), bar = $(".bar", place);
   $("span", place).textContent = words;
   place.dataset.mood = mood;
   if (!bar) return;
   bar.style.animation = "none";
-  if (seconds && !skipping) { void bar.offsetWidth; bar.style.animation = `fill ${seconds}s linear forwards`; }
+  if (seconds && !quiet()) { void bar.offsetWidth; bar.style.animation = `fill ${seconds}s linear forwards`; }
 }
 const job = (who, name) => { $("b", seat(who)).textContent = name; };
 function think(words, decided = 0) {
   decisions += decided;
   settled.textContent = decisions;
   thought.textContent = words;
-  if (skipping) return;
-  thought.style.animation = "none"; void thought.offsetWidth; thought.style.animation = "";
+  thought.style.animation = "none";
+  if (quiet()) return;
+  void thought.offsetWidth; thought.style.animation = "";
 }
 function fly(who, toMind, asks = false) {
-  if (skipping) return;
+  if (quiet()) return;
   const path = $(`#way-${who}`), length = path.getTotalLength(), start = performance.now();
   const bead = Object.assign(document.createElement("i"), { className: `bead${asks ? " orange" : ""}` });
   crew.append(bead);
@@ -131,7 +134,7 @@ const beats = [
   [12.4, () => say("hermes", approved ? "Dropping it" : "Leaving it in", "work", 1)],
   [13.2, () => { everyone.forEach(who => say(who, "Done", "done")); think("Six parts in. I asked you once."); say("you", "Six pull requests are ready", "done"); }],
 ];
-const LOOP = 15.6, TURN = [9.4, 11.6], starts = steps.map(startOf);
+const LOOP = 15.6, TURN = [9.4, 11.6], starts = steps.map(startOf), choice = $(".yes-no", crew);
 let clock = 0, next = 0, last = 0, frame = 0;
 function advance(to) {
   while (next < beats.length && beats[next][0] <= to) beats[next++][1]();
@@ -141,8 +144,10 @@ function advance(to) {
 }
 function seek(to) { skipping = true; next = 0; advance(to); skipping = false; }
 function tick(now) {
-  const to = clock + Math.min(.1, (now - last) / 1000);
+  let to = clock + Math.min(.1, (now - last) / 1000);
   last = now;
+  // The question waits for a person whose pointer or focus is on its buttons.
+  if (clock >= TURN[0] && clock < TURN[1] && choice.matches(":hover, :focus-within")) to = Math.min(to, TURN[1] - .05);
   to >= LOOP ? seek(0) : advance(to);
   frame = requestAnimationFrame(tick);
 }
@@ -180,8 +185,10 @@ function arrive([, to, mark, words, asks]) {
   const from = mark ? Object.assign(document.createElement("img"), { src: `./assets/agents/${mark}`, alt: "" }) : Object.assign(document.createElement("b"), { textContent: "You" });
   box.replaceChildren(from, Object.assign(document.createElement("span"), { textContent: words }));
   box.classList.toggle("asks", Boolean(asks));
-  if (reduced.matches) { box.style.opacity = 1; return; }
-  box.style.animation = "none"; void box.offsetWidth; box.style.animation = "mail 3.4s both";
+  box.style.animation = "none";
+  box.style.opacity = reduced.matches || held ? 1 : "";
+  if (reduced.matches || held) return;
+  void box.offsetWidth; box.style.animation = "mail 3.4s both";
 }
 function send(letter, stops = false) {
   if (reduced.matches) { stops ? hold(letter) : arrive(letter); return; }
@@ -193,7 +200,7 @@ function send(letter, stops = false) {
   });
   yard.append(envelope);
   envelope.animate(frames, { duration: 760 + far * 6, fill: "forwards" }).finished.then(() => {
-    if (stops && away) return hold(letter, envelope);
+    if (away && letter[1] === "linux") return hold(letter, envelope);     // also one that was on its way when the line went
     envelope.remove();
     arrive(letter);
   }, () => {});
@@ -213,8 +220,8 @@ function deliver() {
 cutter.addEventListener("click", () => {
   away = !away;
   yard.classList.toggle("away", away);
-  cutter.textContent = away ? "Bring the server back" : "Unplug the Linux server";
-  if (away) { turn = 0; deliver(); } else waiting.splice(0).forEach(([letter, envelope], i) => { envelope?.remove(); setTimeout(send, i * 220, ["mini", ...letter.slice(1)]); });
+  cutter.textContent = away ? "Bring the server back" : "Cut the server's line";
+  if (away) { turn = 0; deliver(); } else waiting.splice(0).forEach(([letter, envelope], i) => { envelope?.remove(); setTimeout(() => send(["mini", ...letter.slice(1)], away), i * 220); });
   showPile();
 });
 whileSeen(yard, () => { deliver(); post = setInterval(deliver, 1150); }, () => clearInterval(post), .3);
