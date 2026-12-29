@@ -74,6 +74,17 @@ one_paste = "every"
 [resume]
 session = ["--resume", "{session}"]
 
+# Claude Code (2.1.339 on) stops a conversation that opens under another
+# account than it began in at `This session belongs to another account`, each
+# time it opens, with Exit preselected. A conversation Hide carried to this
+# account was moved on purpose, so its resumes turn that one dialog off with
+# the setting Claude Code has for it. 2.1.358 reads only the last `--settings`
+# it is given, so a start that names the option already carries both in one
+# (both measured 2026-12-29).
+[resume.carried]
+option = "--settings"
+json = { env = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1" } }
+
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts). The default profile sets no CLAUDE_CONFIG_DIR: Claude keys its
 # login by the variable's exact value, so naming ~/.claude is another login.
@@ -103,9 +114,9 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.12.09.1"
+version = "2026.12.29.1"
 min_engine_version = 2
-updated_at = "2026-12-09T00:00:00Z"
+updated_at = "2026-12-29T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_working"
@@ -252,7 +263,8 @@ all = [
   { regex = ['(?m)^\s*This session belongs to another account\s*$'] },
   { regex = ['(?m)^\s*(?:❯\s*)?Exit Claude Code\s*$'] },
   { regex = ['(?m)^\s*(?:❯\s*)?Change login\s*$'] },
-  { regex = ['(?:^|\n)[ \t]*Enter\s+to\s+confirm\s+·\s+Esc\s+to\s+exit[ \t]*(?:\n[ \t]*)*\z'] },
+  # 2.1.358 writes the keys in lower case.
+  { regex = ['(?:^|\n)[ \t]*(?i:enter\s+to\s+confirm\s+·\s+esc\s+to\s+exit)[ \t]*(?:\n[ \t]*)*\z'] },
 ]
 
 [[screen.rules]]

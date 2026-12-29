@@ -31,11 +31,11 @@ pub use hide_screen_rules::{Asks, Rules, State};
 mod file;
 use crate::{Find, Launch};
 pub use file::{
-    ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
-    Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
-    MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, ProofReference,
-    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, SignIn, Switch, Systems, Template,
-    TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, Carried, CommandSlot,
+    Desk, Hooks, Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS,
+    MAX_ID_BYTES, MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys,
+    ProofReference, QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, SignIn, Switch, Systems,
+    Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
     switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
@@ -144,6 +144,9 @@ pub struct Definition {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    /// What a resume adds for a conversation Hide carried here from another
+    /// account (`[resume.carried]`).
+    pub resume_carried: Option<file::Carried>,
     /// The program that speaks ACP and the words after it (`[acp] run`),
     /// which makes the agent one Hide Bot talks to; a copy names none.
     pub acp_run: Option<Vec<String>>,
@@ -625,6 +628,7 @@ fn new_definition(
         start_ready: file.start_ready,
         resume_session: file.resume_session,
         resume_last: file.resume_last,
+        resume_carried: file.resume_carried,
         acp_run: file.acp_run,
         screen,
         account: file.account,
@@ -718,6 +722,9 @@ fn based_on(
             .resume_session
             .or_else(|| builtin.resume_session.clone()),
         resume_last: file.resume_last.or_else(|| builtin.resume_last.clone()),
+        resume_carried: file
+            .resume_carried
+            .or_else(|| builtin.resume_carried.clone()),
         acp_run: None,
         screen,
         account: builtin.account.clone(),

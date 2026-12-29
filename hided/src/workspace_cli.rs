@@ -1388,13 +1388,15 @@ pub fn request_agent_action(
     })
 }
 
-/// `hide agent wake`'s request: the registration, the caller's own when it
-/// names one, and the profile to wake it on.
-pub fn request_agent_wake(
+/// `hide agent switch`'s request: the registration, the caller's own when it
+/// names one, the profile it goes on in, and whether to ask only how that
+/// stands.
+pub fn request_agent_switch(
     credential: &mut Credential,
     id: &str,
     actor: Option<&str>,
-    profile: Option<&str>,
+    profile: &str,
+    check: bool,
 ) -> Result<Value, String> {
     credential.run(|path, after| {
         let reference = read_reference(path)?;
@@ -1402,7 +1404,7 @@ pub fn request_agent_wake(
         run_exchange(
             path,
             &reference,
-            json!({"type":"agent_wake","request_id":request_id,"id":id,"actor":actor,"profile":profile}),
+            json!({"type":"agent_switch","request_id":request_id,"id":id,"actor":actor,"profile":profile,"check":check}),
             &request_id,
             false,
             after,

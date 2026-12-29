@@ -2140,6 +2140,9 @@ pub struct Runtime {
     node_sleep_shown_tabs: HashMap<String, Vec<String>>,
     /// Panes whose agent would not end, and until when they are left alone (B8).
     agent_sleep_backoff: HashMap<String, agent_sleep::Backoff>,
+    /// The panes whose agent moves to another profile of its own, and how
+    /// each move ended until its caller is told (`hide agent switch`).
+    agent_switches: HashMap<String, agent_sleep::switch::AgentSwitch>,
     /// Each machine's last memory pressure answer, by device id (the core's
     /// own under its node id), which each machine's coordinator reads off
     /// the lock and the minute decision acts on: one entry per machine.
@@ -2998,6 +3001,7 @@ impl Runtime {
             node_sleep_next_decision_unix_ms: HashMap::new(),
             node_sleep_shown_tabs: HashMap::new(),
             agent_sleep_backoff: HashMap::new(),
+            agent_switches: HashMap::new(),
             memory_pressure: HashMap::new(),
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),

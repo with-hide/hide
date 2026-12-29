@@ -246,7 +246,19 @@ pub struct AgentSleepStore {
     /// Sessions whose pane is intentionally closed, addressed by sleep id.
     #[serde(default, deserialize_with = "dormant::deserialize_records")]
     pub dormant: BTreeMap<SleepId, DormantRecord>,
+    /// The conversations Hide carried from one account of an agent to
+    /// another (`hide agent switch`), by session id, the last carried last:
+    /// every later resume of one, in this pane or another, opens a
+    /// conversation that began in another account
+    /// (`Engine::set_carried_sessions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
 }
+
+/// The most conversations [`AgentSleepStore::carried`] keeps, one for each
+/// that was ever carried. Past it the one carried longest ago goes, whose
+/// next resume its agent may ask about as it would without Hide.
+const CARRIED_LIMIT: usize = 512;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PaneStamps {
@@ -629,6 +641,28 @@ pub enum Settled {
 }
 
 impl AgentSleepStore {
+    /// The conversations Hide carried between accounts, as an engine takes
+    /// them.
+    pub(crate) fn carried_sessions(&self) -> std::collections::BTreeSet<String> {
+        self.carried.iter().cloned().collect()
+    }
+
+    /// Keeps `session` as one Hide carried to another account.
+    pub(crate) fn note_carried(&mut self, session: &str) {
+        self.carried.retain(|kept| kept != session);
+        self.carried.push(session.to_owned());
+        let past = self.carried.len().saturating_sub(CARRIED_LIMIT);
+        if past > 0 {
+            self.carried.drain(..past);
+            crate::diagnostic!(serde_json::json!({
+                "component": "agent_sleep",
+                "kind": "agent_sleep.carried_limit",
+                "limit": CARRIED_LIMIT,
+                "dropped": past,
+            }));
+        }
+    }
+
     /// A store read back at launch. An end or a wake that was in flight when
     /// the process stopped cannot be known to have happened, so its record
     /// reads asleep until an agent shows up in the pane.
@@ -1007,6 +1041,17 @@ pub fn sleep_refusal(
     None
 }
 
+/// Whether `refusal` is about where the agent's turn stands, which an agent
+/// stopped at its account's usage limit is past (`agent_state::stopped_at_limit`).
+pub(crate) fn is_about_the_turn(refusal: AgentActionRefusal) -> bool {
+    matches!(
+        refusal,
+        AgentActionRefusal::Working
+            | AgentActionRefusal::WaitingForYou
+            | AgentActionRefusal::UnknownActivity
+    )
+}
+
 /// The pane menu's Sleep agent item for an awake agent.
 pub fn sleep_action(
     agent: &SidebarAgentSnapshot,
@@ -1027,6 +1072,24 @@ mod tests {
     use super::*;
 
     const HOUR: u64 = 60 * 60 * 1000;
+
+    /// The conversations Hide carried are kept once each and at most
+    /// `CARRIED_LIMIT`: one carried again counts from then, and past the
+    /// limit the one carried longest ago goes.
+    #[test]
+    fn the_carried_conversations_keep_the_last_ones_at_their_limit() {
+        let mut store = AgentSleepStore::default();
+        for number in 0..CARRIED_LIMIT {
+            store.note_carried(&format!("s-{number}"));
+        }
+        store.note_carried("s-0");
+        assert_eq!(store.carried.len(), CARRIED_LIMIT);
+        store.note_carried("newest");
+        assert_eq!(store.carried.len(), CARRIED_LIMIT);
+        let kept = store.carried_sessions();
+        assert!(kept.contains("s-0") && kept.contains("newest"));
+        assert!(!kept.contains("s-1"));
+    }
 
     fn agent(pane_id: &str) -> SidebarAgentSnapshot {
         SidebarAgentSnapshot {

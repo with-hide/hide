@@ -1119,6 +1119,20 @@ pub struct Resume {
     /// is known.
     #[serde(default)]
     pub last: Option<Vec<String>>,
+    /// What a resume adds for a conversation Hide carried here from another
+    /// account of the agent (`hide agent switch`). Left out for an agent that
+    /// opens such a conversation as any other.
+    #[serde(default)]
+    pub carried: Option<Carried>,
+}
+
+/// One option and the JSON object it takes, written here as a table; an
+/// object a start already gives that option is joined with it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Carried {
+    pub option: String,
+    pub json: toml::Table,
 }
 
 /// How the agent's own program speaks the Agent Client Protocol on its
@@ -1181,6 +1195,7 @@ pub struct Fields {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    pub resume_carried: Option<Carried>,
     /// `[acp] run`: the program and the words after it.
     pub acp_run: Option<Vec<String>>,
     pub account: Option<AccountRule>,
@@ -1384,6 +1399,10 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(words) = &resume.last {
         check_words(name, "resume.last", words, 0)?;
     }
+    if let Some(carried) = &resume.carried {
+        let option = std::slice::from_ref(&carried.option);
+        check_words(name, "resume.carried.option", option, 0)?;
+    }
     if let Some(acp) = &file.acp {
         check_acp(name, acp)?;
     }
@@ -1418,6 +1437,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         start_ready: start.ready,
         resume_session: resume.session,
         resume_last: resume.last,
+        resume_carried: resume.carried,
         acp_run: file.acp.map(|acp| acp.run),
         account,
         screen: file.screen,

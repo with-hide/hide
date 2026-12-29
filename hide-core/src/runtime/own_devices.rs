@@ -86,6 +86,7 @@ impl Runtime {
             })
             .collect();
         let launches = Arc::new(launches);
+        let carried = Arc::new(self.snapshot.ui_state.agent_sleep.carried_sessions());
         // The first open on the connection a switch gave the device closes
         // what that connection does not hold (`device_switch`).
         let switched = self.switch_open_pending(device_id);
@@ -130,6 +131,7 @@ impl Runtime {
                             },
                             definitions,
                             launches,
+                            carried,
                         )
                     })
                     .map(|engine| Arc::new(engine) as crate::engine::SharedEngine);

@@ -621,14 +621,17 @@ pub fn load(path: &Path) -> LoadedState {
     }
 }
 
-/// The choices the panes' agents were started with, for the engine, which
-/// reads them before the core starts and leaves a file it cannot read to the
-/// core's [`load`].
-pub(crate) fn pane_launches(path: &Path) -> BTreeMap<String, crate::model::PaneLaunch> {
+/// What the engine resumes its agents by, which it reads before the core
+/// starts, leaving a file it cannot read to the core's [`load`]: the choices
+/// the panes' agents were started with, and the conversations Hide carried
+/// between accounts.
+pub(crate) fn resumes(
+    path: &Path,
+) -> (BTreeMap<String, crate::model::PaneLaunch>, BTreeSet<String>) {
     fs::read(path)
         .ok()
         .and_then(|bytes| decode(&bytes).ok())
-        .map(|(state, _, _)| state.pane_launches)
+        .map(|(state, _, _)| (state.pane_launches, state.agent_sleep.carried_sessions()))
         .unwrap_or_default()
 }
 

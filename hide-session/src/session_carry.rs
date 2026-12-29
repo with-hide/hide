@@ -70,13 +70,19 @@ struct Planned {
     target: PathBuf,
 }
 
+/// Whether [`carry`] can move `agent`'s conversations: it keeps each in a file
+/// of its own that its resume finds by id in an account's folder.
+pub fn carries(agent: Agent) -> bool {
+    matches!(agent, Agent::Claude | Agent::Codex)
+}
+
 /// Carries the session `request` names; see the module documentation.
 pub fn carry(
     accounts: &Accounts,
     request: &SessionCarryRequest,
 ) -> Result<SessionCarried, ReadRefusal> {
     let agent = request.agent;
-    if !matches!(agent, Agent::Claude | Agent::Codex) {
+    if !carries(agent) {
         return Err(UNSUPPORTED.into());
     }
     if !crate::valid_plain_id(&request.session_id) {

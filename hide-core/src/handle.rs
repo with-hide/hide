@@ -1790,22 +1790,30 @@ impl Core {
         Ok(answer)
     }
 
-    /// Runs `hide agent wake` (with-hide/hide#3359): the wake it starts is
-    /// the runtime's, so it is asked under the lock.
-    pub fn agent_wake(
+    /// Runs `hide agent switch` (with-hide/hide#3359): the end and the wake it
+    /// starts are the runtime's, so it is asked under the lock. `check` asks
+    /// how the switch the caller began stands and starts nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_switch(
         &self,
         device: &str,
         caller: &str,
         expected: &crate::workspace_control::Context,
         id: &str,
         actor: Option<&str>,
-        profile: Option<&str>,
+        profile: &str,
+        check: bool,
     ) -> Result<serde_json::Value, String> {
-        if !check_owner_thread(self, "agent.wake") {
+        if !check_owner_thread(self, "agent.switch") {
             return Err("agent_unavailable".into());
         }
-        let (answer, changed) = lock_recover(&self.runtime)
-            .agent_wake_command(device, caller, expected, id, actor, profile)?;
+        let mut runtime = lock_recover(&self.runtime);
+        let (answer, changed) = if check {
+            runtime.agent_switch_check(device, caller, expected, id, actor, profile)?
+        } else {
+            runtime.agent_switch_command(device, caller, expected, id, actor, profile)?
+        };
+        drop(runtime);
         if changed {
             notify_change(self);
         }

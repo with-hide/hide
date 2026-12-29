@@ -1443,17 +1443,17 @@ pub const COMMANDS: &[Spec] = &[
             "agent_sleep_not_started",
         ],
     },
-    // The answer is `{id, state}`, state `waking` (with-hide/hide#3359):
-    // the wake runs on, and a carry or resume that fails after the answer
-    // is on the agent's row (`hide agent show`). `--profile` wakes it on
-    // another profile of its agent, its conversation carried there first.
+    // The answer is `{id, state}` (with-hide/hide#3359): `switched` once the
+    // conversation is open on the profile, or `switching` when that took
+    // longer than the command waits. The same command again answers how it
+    // stands, and starts nothing twice.
     Spec {
-        words: &["agent", "wake"],
+        words: &["agent", "switch"],
         arguments: AGENT_ID,
         repeats: None,
         needs_one_of: &[],
         options: &[
-            optional("--profile", Text),
+            required("--profile", Text),
             optional("--actor", Text),
             switch("--json"),
         ],
@@ -1465,15 +1465,26 @@ pub const COMMANDS: &[Spec] = &[
             "agent_ended",
             "parent_authority_required",
             "actor_identity_conflict",
-            "agent_wake_not_asleep",
-            "agent_wake_ending",
-            "agent_wake_waking",
-            "agent_wake_pane_closed",
-            "agent_wake_not_started",
-            "agent_wake_not_ready",
-            "agent_wake_launch_choice_refused",
+            "agent_switch_unsupported",
+            "agent_switch_working",
+            "agent_switch_waiting_for_you",
+            "agent_switch_activity_unknown",
+            "agent_switch_no_conversation",
+            "agent_switch_unsent_text",
+            "agent_switch_waking",
+            "agent_switch_running",
+            "agent_switch_busy",
+            "agent_switch_unreachable",
+            "agent_switch_not_ended",
+            "agent_switch_not_resumed",
+            "agent_switch_not_opened",
+            "agent_switch_not_started",
+            "agent_switch_folder_trust",
+            "agent_switch_sign_in",
+            "agent_switch_question",
             "profile_gone",
             "profile_refused",
+            "profile_signed_out",
             "profile_invalid",
             "profiles_unread",
             "profile_unanswered",
@@ -4716,7 +4727,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "show where a connection stands, or every connection",
     ),
     ("stop", "stop a watch or a thread"),
-    ("switch", "switch a device to another connection"),
+    (
+        "switch",
+        "move a thing to another of what it runs on: a device to another connection, an agent to another profile",
+    ),
     ("take", "take a mission over as its Conductor"),
     ("type", "type text into a page or an app window"),
     (
@@ -4729,10 +4743,6 @@ pub const VERBS: &[(&str, &str)] = &[
         "fetch a newer version of the thing; mcp update replaces a server's reach",
     ),
     ("wait", "wait until a page shows a text or an element"),
-    (
-        "wake",
-        "wake a sleeping agent, on another profile when asked",
-    ),
 ];
 
 /// The verb of `words`, the words after `hide`: the word after the topic
@@ -5640,7 +5650,7 @@ mod tests {
                 | CommandKind::AgentProfile(_)
                 | CommandKind::Ps(_)
                 | CommandKind::AgentSleep { .. }
-                | CommandKind::AgentWake(_)
+                | CommandKind::AgentSwitch(_)
                 | CommandKind::AgentArchive { .. }
                 | CommandKind::FoldAsk { .. }
                 | CommandKind::Device(_)

@@ -40,6 +40,8 @@ pub const GONE: &str = crate::launch::PROFILE_GONE;
 pub const BUILT_IN: &str = "profile_builtin";
 /// The machine's node predates profiles (D-04).
 pub const UNSUPPORTED: &str = crate::launch::PROFILES_UNSUPPORTED;
+/// The profile's account holds no sign-in, so nothing can go on in it.
+pub const SIGNED_OUT: &str = "profile_signed_out";
 /// The machine's profiles have not been read yet.
 pub const UNREAD: &str = "profiles_unread";
 /// The machine did not answer.

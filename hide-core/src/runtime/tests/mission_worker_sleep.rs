@@ -2539,23 +2539,28 @@ fn a_cell_wake_that_fails_is_tried_again_and_then_raised_to_the_conductor() {
     );
 }
 
-fn wake_command(
+fn switch(
     runtime: &mut Runtime,
     id: &str,
-    profile: Option<&str>,
+    profile: &str,
+    check: bool,
 ) -> Result<serde_json::Value, String> {
     let context = runtime
         .workspace_control_query(crate::node::TEST_NODE, LEAD, Query::Info)
         .unwrap()
         .context;
-    runtime
-        .agent_wake_command(crate::node::TEST_NODE, LEAD, &context, id, None, profile)
-        .map(|(answer, _)| answer)
+    let node = crate::node::TEST_NODE;
+    if check {
+        runtime.agent_switch_check(node, LEAD, &context, id, None, profile)
+    } else {
+        runtime.agent_switch_command(node, LEAD, &context, id, None, profile)
+    }
+    .map(|(answer, _)| answer["state"].clone())
 }
 
 /// This machine lists one Claude Code profile, `spare`, whose account is
-/// `/accounts/spare`.
-fn list_spare_profile(runtime: &mut Runtime) {
+/// `/accounts/spare`, signed in or not.
+fn list_spare_profile(runtime: &mut Runtime, login: hide_node_link::profiles::ProfileLogin) {
     let node = runtime.node.to_string();
     let mut kit = runtime.kit_state(&node);
     kit.profiles = Some(crate::model::ProfilesSnapshot {
@@ -2574,7 +2579,7 @@ fn list_spare_profile(runtime: &mut Runtime) {
             folder: None,
             hook: None,
             skill: None,
-            login: None,
+            login: Some(login),
             wrapper_folder: false,
             program_words: false,
             startable: true,
@@ -2588,89 +2593,154 @@ fn list_spare_profile(runtime: &mut Runtime) {
     runtime.set_kit_state(&node, kit);
 }
 
-/// with-hide/hide#3359: `hide agent wake <id> --profile <name>` wakes a
-/// sleeping child on another profile of its agent, in the same pane and
-/// under the same registration: its record takes the profile and keeps the
-/// account its conversation is in until the wake carries it over. A name
-/// the machine does not list changes nothing, and waking it back on the
-/// profile it slept with carries nothing.
+/// The profile the worker's sleep record wakes on, and the account its
+/// conversation is still to be carried from.
+fn wakes_on(runtime: &Runtime) -> (Option<String>, Option<hide_agent_adapter::AccountKey>) {
+    let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
+    (
+        record.profile.as_ref().map(|profile| profile.name.clone()),
+        record.carry_from.clone(),
+    )
+}
+
+/// with-hide/hide#3359: `hide agent switch <id> --profile <name>` ends the
+/// resting child, on the operator's screen too, and wakes it on the other
+/// profile in the same pane with its conversation to carry. Its caller reads
+/// `switching` until the conversation is open, then `switched` once; the
+/// conversation is kept as a carried one; and a move that fails says why and
+/// can be taken back.
 #[test]
-fn hide_agent_wake_moves_a_sleeping_agent_to_another_profile_with_its_conversation() {
-    let (mut runtime, _views) = views(sleepers(&[WORKER]));
-    list_spare_profile(&mut runtime);
-    let kept = |runtime: &Runtime| {
-        let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
-        (
-            record.profile.as_ref().map(|profile| profile.name.clone()),
-            record.carry_from.clone(),
-        )
-    };
+fn hide_agent_switch_moves_a_resting_agent_to_another_profile_with_its_conversation() {
+    use hide_agent_adapter::AccountKey;
+    let (mut runtime, _views) = views(live(session("w-order:t1", Some("idle"))));
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+    );
+    visit(&mut runtime, "w-order:t2");
 
     assert_eq!(
-        wake_command(&mut runtime, "agent-2", Some("gone")).unwrap_err(),
+        switch(&mut runtime, "agent-2", "gone", false).unwrap_err(),
         "profile_gone"
     );
-    assert_eq!(kept(&runtime), (None, None));
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "default", false).unwrap(),
+        "switched",
+        "it runs there"
+    );
+    assert_eq!(phase(&runtime, WORKER), None);
 
     assert_eq!(
-        wake_command(&mut runtime, "agent-2", Some("spare")).unwrap()["state"],
-        "waking"
+        switch(&mut runtime, "agent-2", "spare", false).unwrap(),
+        "switching"
+    );
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    assert_eq!(
+        wakes_on(&runtime),
+        (Some("spare".to_owned()), Some(AccountKey::Default))
     );
     assert_eq!(
-        kept(&runtime),
-        (
-            Some("spare".to_owned()),
-            Some(hide_agent_adapter::AccountKey::Default)
-        )
+        switch(&mut runtime, "agent-2", "spare", false).unwrap(),
+        "switching",
+        "asked again, it is the same move"
     );
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "default", false).unwrap_err(),
+        "agent_switch_running"
+    );
+
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
     assert_eq!(
-        wake_command(&mut runtime, "agent-2", Some("spare")).unwrap()["state"],
-        "waking",
-        "asking again while it wakes answers the same"
+        runtime.snapshot.ui_state.agent_sleep.carried,
+        [native(WORKER)]
     );
     assert_eq!(
-        wake_command(&mut runtime, "agent-2", Some("default")).unwrap_err(),
-        "agent_wake_waking",
-        "a wake already running keeps its profile"
+        switch(&mut runtime, "agent-2", "spare", true).unwrap(),
+        "switching"
     );
 
-    // The carry was refused: the wake failed and the record still names
-    // where the conversation is, so the operator can wake it back there.
-    runtime.ingest_agent_wake(
-        WORKER,
-        WakeMode::Resume,
-        WakeOutcome::Failed {
-            reason: crate::agent_sleep_engine::WAKE_NOT_RESUMED.to_owned(),
-            detail: "session_carry_diverged".to_owned(),
-            passing: false,
-        },
-    );
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Failed));
+    // The copy was refused: the move failed, told once, and the record still
+    // says where the conversation is, so it goes back there.
+    let refused = || WakeOutcome::Failed {
+        reason: crate::agent_sleep_engine::WAKE_NOT_RESUMED.to_owned(),
+        detail: "session_carry_diverged".to_owned(),
+        passing: false,
+    };
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, refused());
     assert_eq!(
-        wake_command(&mut runtime, "agent-2", Some("default")).unwrap()["state"],
-        "waking"
+        switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+        "agent_switch_not_resumed"
     );
-    assert_eq!(kept(&runtime), (None, None));
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "spare", true).unwrap_err(),
+        "agent_switch_not_started"
+    );
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "default", false).unwrap(),
+        "switching"
+    );
+    assert_eq!(wakes_on(&runtime), (None, None));
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, refused());
 
-    // Woken on the spare profile for good: the start was typed after the
-    // carry, so the conversation is in that account from now on.
-    runtime.ingest_agent_wake(
-        WORKER,
-        WakeMode::Resume,
-        WakeOutcome::Failed {
-            reason: crate::agent_sleep_engine::WAKE_NOT_READY.to_owned(),
-            detail: String::new(),
-            passing: false,
-        },
-    );
-    wake_command(&mut runtime, "agent-2", Some("spare")).unwrap();
+    // Started on the spare profile, the conversation is in that account from
+    // now on; the caller hears of it once it is open there.
+    switch(&mut runtime, "agent-2", "spare", false).unwrap();
     runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
-    assert_eq!(kept(&runtime), (Some("spare".to_owned()), None));
-
+    assert_eq!(wakes_on(&runtime), (Some("spare".to_owned()), None));
     assert_eq!(
-        wake_command(&mut runtime, "agent-1", None).unwrap_err(),
-        "agent_wake_not_asleep"
+        switch(&mut runtime, "agent-2", "spare", true).unwrap(),
+        "switching"
+    );
+    runtime.end_agent_switch(WORKER, Ok(()));
+    assert_eq!(
+        switch(&mut runtime, "agent-2", "spare", true).unwrap(),
+        "switched"
+    );
+}
+
+/// with-hide/hide#3359: a switch refuses before it ends anything: an agent at
+/// work, one that asks the operator, and a profile nothing can go on in. An
+/// agent its account's usage limit stopped is the one a switch exists for,
+/// though its screen reads as waiting for the operator.
+#[test]
+fn hide_agent_switch_takes_an_agent_at_its_limit_and_no_other_that_is_busy() {
+    use hide_agent_adapter::definition::Asks;
+    use hide_node_link::profiles::ProfileLogin;
+    let row = |status: &str, asks: Option<Asks>, login: ProfileLogin| {
+        let mut shown = session("w-order:t1", Some(status));
+        let worker = shown
+            .agents
+            .iter_mut()
+            .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
+            .unwrap();
+        worker.screen_asks = asks;
+        let (mut runtime, views) = views(live(shown));
+        list_spare_profile(&mut runtime, login);
+        let answer = switch(&mut runtime, "agent-2", "spare", false);
+        let ending = phase(&runtime, WORKER);
+        drop(views);
+        (answer, ending)
+    };
+    for (status, asks, login, code) in [
+        (
+            "working",
+            None,
+            ProfileLogin::SignedIn,
+            "agent_switch_working",
+        ),
+        (
+            "blocked",
+            None,
+            ProfileLogin::SignedIn,
+            "agent_switch_waiting_for_you",
+        ),
+        ("idle", None, ProfileLogin::SignedOut, "profile_signed_out"),
+    ] {
+        assert_eq!(row(status, asks, login), (Err(code.to_owned()), None));
+    }
+    assert_eq!(
+        row("blocked", Some(Asks::UsageLimit), ProfileLogin::SignedIn),
+        (Ok("switching".into()), Some(SleepPhase::Ending))
     );
 }

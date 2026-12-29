@@ -507,6 +507,7 @@ impl BuiltHolders {
                 Vec::new(),
             )),
             launches: std::sync::Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         // Asked as every own engine asks its machine's holders: through the
@@ -848,6 +849,7 @@ fn an_unattached_pane_whose_program_exits_leaves_the_engine_and_an_attached_one_
         windows: cfg!(windows),
         definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
         launches: Arc::default(),
+        carried: Default::default(),
         switched: false,
     };
     let linked = super::own::link_panes(node);
@@ -969,6 +971,7 @@ fn a_restart_after_the_machine_went_down_brings_each_pane_back_under_its_id_and_
             windows: cfg!(windows),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -1129,6 +1132,7 @@ fn a_restored_tab_whose_pane_is_in_a_subfolder_stays_in_the_folder_its_workspace
             windows: cfg!(windows),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -1853,6 +1857,7 @@ fn resumes_through_the_nodes_file(shell: &str) {
             windows: cfg!(windows),
             definitions: Arc::clone(&definitions),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -2008,6 +2013,7 @@ fn a_restart_after_every_holder_is_gone_resumes_claude_and_codex_in_their_own_co
             windows: false,
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);

@@ -210,6 +210,57 @@ pub(super) fn start_argv(
     ))
 }
 
+/// `argv`, a start's words, with what `definition` adds when they resume a
+/// conversation in `carried` (`[resume.carried]`), before any `--`. An option
+/// the start already gives a JSON object keeps it, joined with this one,
+/// since a CLI may read only the last of two; one given anything else, such
+/// as a file the operator named in their own options, is left as it is, and
+/// the agent then asks as it would without Hide.
+pub(super) fn with_carried(
+    definition: &Definition,
+    mut argv: Vec<String>,
+    carried: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    type Object = serde_json::Map<String, serde_json::Value>;
+    let Some(hide_agent_adapter::definition::Carried { option, json }) = &definition.resume_carried
+    else {
+        return argv;
+    };
+    if !resumed_in(definition, &argv).is_some_and(|session| carried.contains(&session)) {
+        return argv;
+    }
+    let Ok(serde_json::Value::Object(adds)) = serde_json::to_value(json) else {
+        return argv;
+    };
+    let end = argv
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(argv.len());
+    let Some(at) = argv[..end].iter().rposition(|word| word == option) else {
+        let value = serde_json::Value::Object(adds).to_string();
+        argv.splice(end..end, [option.clone(), value]);
+        return argv;
+    };
+    let Some(mut given) = argv
+        .get(at + 1)
+        .and_then(|value| serde_json::from_str::<Object>(value).ok())
+    else {
+        return argv;
+    };
+    for (key, value) in adds {
+        match (given.get_mut(&key), value) {
+            (Some(serde_json::Value::Object(held)), serde_json::Value::Object(value)) => {
+                held.extend(value);
+            }
+            (_, value) => {
+                given.insert(key, value);
+            }
+        }
+    }
+    argv[at + 1] = serde_json::Value::Object(given).to_string();
+    argv
+}
+
 /// `argv` with its program, its first word, replaced by the file `file`
 /// names and the words before its arguments, when the node read that file
 /// for this program's name (`AgentLaunch::program`,
@@ -1179,6 +1230,60 @@ fn status_of(screen: &ScreenRead, before: Status) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// with-hide/hide#3359: Claude Code stops a conversation that opens under
+    /// another account than it began in, each time, and reads only the last
+    /// `--settings` it is given (2.1.358, measured 2026-12-29). So the resume
+    /// of a conversation Hide carried says it was moved on purpose inside the
+    /// settings the start already gives; any other start is typed as before,
+    /// and settings the operator keeps in a file are not replaced.
+    #[test]
+    fn the_resume_of_a_carried_conversation_joins_its_setting_to_the_starts_own() {
+        const MOVED: &str = r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#;
+        let claude = hide_agent_adapter::definition::find(
+            hide_agent_adapter::definition::builtins(),
+            "claude",
+        )
+        .unwrap();
+        let carried = std::collections::BTreeSet::from(["s-1".to_owned()]);
+        let typed = |args: &[&str]| {
+            let argv = std::iter::once("claude")
+                .chain(args.iter().copied())
+                .map(str::to_owned)
+                .collect();
+            with_carried(claude, argv, &carried)[1..].to_vec()
+        };
+        assert_eq!(
+            typed(&["--resume", "s-1", "--model", "opus"]),
+            ["--resume", "s-1", "--model", "opus", "--settings", MOVED]
+        );
+        assert_eq!(
+            typed(&["--resume", "s-1", "--", "go on"]),
+            ["--resume", "s-1", "--settings", MOVED, "--", "go on"]
+        );
+        let joined = typed(&[
+            "--resume",
+            "s-1",
+            "--settings",
+            r#"{"skipDangerousModePermissionPrompt":true,"env":{"A":"b"}}"#,
+        ]);
+        assert_eq!(joined.len(), 4);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&joined[3]).unwrap(),
+            serde_json::json!({
+                "skipDangerousModePermissionPrompt": true,
+                "env": {"A": "b", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}
+            })
+        );
+        for untouched in [
+            &["--resume", "s-2"][..],
+            &["--resume", "s-1", "--fork-session"],
+            &["--resume", "s-1", "--settings", "/work/settings.json"],
+            &["--model", "opus"],
+        ] {
+            assert_eq!(typed(untouched), untouched);
+        }
+    }
 
     fn catalog() -> Catalog {
         Catalog::read(Vec::new())

@@ -503,12 +503,12 @@ impl Runtime {
             .ok_or_else(|| Refusal::detailed(profiles::GONE, format!("{agent} {name}")))
     }
 
-    /// The profile a wake of the `kind` agent on `machine` runs with when
-    /// one is named (`hide agent wake --profile`, with-hide/hide#3359): the
-    /// built-in default by its own name (`None`), else a profile the machine
-    /// lists that a start may take now, with the account its node keyed it
-    /// by, which the conversation is carried to.
-    pub(super) fn wake_profile(
+    /// The profile a switch of the `kind` agent on `machine` names (`hide
+    /// agent switch --profile`, with-hide/hide#3359): the built-in default by
+    /// its own name (`None`), else a profile the machine lists that a start
+    /// may take now and whose account is not known to be signed out, with the
+    /// account its node keyed it by, which the conversation is carried to.
+    pub(super) fn switch_profile(
         &self,
         machine: &str,
         kind: &str,
@@ -529,6 +529,12 @@ impl Runtime {
             return Err(Refusal::detailed(
                 profiles::REFUSED,
                 format!("{agent} {name} cannot be started now"),
+            ));
+        }
+        if profile.login == Some(hide_node_link::profiles::ProfileLogin::SignedOut) {
+            return Err(Refusal::detailed(
+                profiles::SIGNED_OUT,
+                format!("{agent} {name} is signed out"),
             ));
         }
         let account = profile
