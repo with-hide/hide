@@ -1,6 +1,7 @@
 use crate::rows::{Ask, Span};
 use crate::source::FileIdentity;
 use crate::source::frame::{Frame, Framer};
+use crate::source::window::Witness;
 use crate::store::Records;
 use crate::turns::native::TOOL_MARK_LIMIT;
 use crate::turns::wake::{Record, starts_work, stops_work};
@@ -61,7 +62,7 @@ impl ConversationCheckpoint {
         Ok(crate::CursorCheckpoint {
             offset,
             identity: Some(page.held.identity),
-            pending: Vec::new(),
+            ..crate::CursorCheckpoint::default()
         }
         .into())
     }
@@ -86,7 +87,8 @@ impl ConversationCheckpoint {
                 FileIdentity::of_session(agent, &file)
                     .map_err(|error| SessionError::io("identity", path, error))?,
             ),
-            pending: Vec::new(),
+            witness: witness_at(agent, path, &file, offset)?,
+            ..crate::CursorCheckpoint::default()
         }
         .into())
     }
@@ -160,6 +162,11 @@ pub struct ConversationCursor {
     framer: Framer,
     /// The file the position is in; `None` reads from the start.
     identity: Option<FileIdentity>,
+    /// What stood before the last byte read, and before the position a
+    /// checkpoint keeps, which a record held without its newline sets apart
+    /// (`source::window::Witness`).
+    witness: Option<Witness>,
+    settled_witness: Option<Witness>,
     has_more: bool,
     classifier: Option<Box<LargeRecord>>,
     read_bytes: u64,
@@ -173,6 +180,8 @@ impl Default for ConversationCursor {
         Self {
             framer: Framer::new(SESSION_LINE_LIMIT_BYTES, 0),
             identity: None,
+            witness: None,
+            settled_witness: None,
             has_more: false,
             classifier: None,
             read_bytes: 0,
@@ -195,7 +204,8 @@ impl ConversationCursor {
         crate::CursorCheckpoint {
             offset: self.framer.settled(),
             identity: self.identity,
-            pending: Vec::new(),
+            witness: self.settled_witness.clone(),
+            ..crate::CursorCheckpoint::default()
         }
     }
 
@@ -280,6 +290,8 @@ impl ConversationCursor {
         Self {
             framer,
             identity: checkpoint.cursor.identity,
+            witness: checkpoint.cursor.witness.clone(),
+            settled_witness: checkpoint.cursor.witness,
             has_more: false,
             classifier,
             read_bytes: 0,
@@ -292,6 +304,8 @@ impl ConversationCursor {
     pub fn reset(&mut self) {
         self.framer = Framer::new(SESSION_LINE_LIMIT_BYTES, 0);
         self.identity = None;
+        self.witness = None;
+        self.settled_witness = None;
         self.has_more = false;
         self.classifier = None;
         self.native = None;
@@ -437,7 +451,7 @@ impl ConversationCursor {
             crate::source::window::Place {
                 known: self.identity,
                 offset: self.framer.offset(),
-                record: self.framer.passing_from().unwrap_or(self.framer.settled()),
+                witness: self.witness.as_ref(),
             },
             remaining,
             &mut appended_read_bytes,
@@ -528,6 +542,11 @@ impl ConversationCursor {
             parsed.title = Some(title);
             parsed.custom_title = Some(custom_title);
         }
+        self.witness = witness_at(agent, path, file, framer.offset())?;
+        self.settled_witness = match framer.settled() == framer.offset() {
+            true => self.witness.clone(),
+            false => witness_at(agent, path, file, framer.settled())?,
+        };
         self.framer = framer;
         self.identity = Some(identity);
         self.classifier = classifier;
@@ -535,6 +554,16 @@ impl ConversationCursor {
         self.creating = creating;
         Ok(parsed)
     }
+}
+
+/// The [`Witness`] of `offset` in `agent`'s open session file, for an agent
+/// whose file is known by its header alone.
+fn witness_at(agent: Agent, path: &Path, file: &File, offset: u64) -> Result<Option<Witness>> {
+    crate::store::of(agent)
+        .replaces_file
+        .then(|| Witness::at(file, offset))
+        .transpose()
+        .map_err(|error| SessionError::io("read", path, error))
 }
 
 /// One piece of a record over the line cap ([`Frame::Over`]): a bounded

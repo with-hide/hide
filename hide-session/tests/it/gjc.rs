@@ -216,6 +216,83 @@ fn a_file_written_anew_is_read_from_its_start() {
 
 /// What gjc asks of the model itself, a goal's next step or a subagent's
 /// task, is written as a user's message of the agent's.
+/// The file under its header is another's though every length and boundary is
+/// the same: what stood before the reader's place tells it.
+#[test]
+fn a_file_rewritten_under_its_header_is_read_from_its_start() {
+    let said_at = |text: &str| said("user", text, json!({"attribution":"user"}));
+    let end = "the end".to_owned();
+    // The text of the last record, what is there instead, and what is added.
+    for (before, after, added) in [
+        ("first words", "other words", Some("one more")),
+        ("first words", "other words", None),
+        // Cut short, then grown past where it was.
+        (
+            "first words",
+            "x",
+            Some("a much longer record than the one before it"),
+        ),
+    ] {
+        let mut native = Native::new();
+        let base = fs::read_to_string(&native.path).unwrap();
+        native.add(&[said_at(before)]);
+        let first = native.read().unwrap();
+        let scope = SessionReadScope {
+            id: ID.to_owned(),
+            cwd: native.cwd.display().to_string(),
+        };
+        let page = |from: Option<&hide_session::thread::ThreadCursor>, newer: bool| {
+            let accounts = native.accounts();
+            match (from, newer) {
+                (Some(from), true) => {
+                    read_thread_from(&accounts, Agent::Gjc, Some(&native.path), &scope, from)
+                }
+                (from, _) => read_thread(&accounts, Agent::Gjc, Some(&native.path), &scope, from),
+            }
+        };
+        let drawn = page(None, false).unwrap();
+        let mut text = format!("{base}{}\n", said_at(after));
+        for record in added {
+            text.push_str(&format!("{}\n", said_at(record)));
+        }
+        text.push_str(&format!("{}\n", said_at(&end)));
+        native.replace(&text);
+
+        assert_eq!(
+            page(Some(&drawn.end), true).unwrap_err(),
+            ReadRefusal::Refused("thread_cursor_stale".into())
+        );
+        assert_eq!(
+            page(Some(&drawn.end), false).unwrap_err(),
+            ReadRefusal::Refused("thread_cursor_stale".into())
+        );
+
+        native.request.checkpoint = Some(first.checkpoint);
+        let again = native.read().unwrap();
+        let words = format!("{:?}", again.events);
+        assert!(again.rescanned.is_some(), "{before} -> {after}: {words}");
+        assert!(words.contains(after) && words.contains(&end), "{words}");
+    }
+}
+
+/// A record read before its newline came is held; its bytes count too.
+#[test]
+fn a_record_half_written_is_read_on_only_from_the_same_bytes() {
+    let whole = said("user", "half of it", json!({"attribution":"user"})).to_string();
+    let (half, rest) = whole.split_at(whole.len() / 2);
+    let other = half.replace("b0000001", "b0000009");
+    for (kept, same) in [(half, true), (other.as_str(), false)] {
+        let native = Native::new();
+        let base = fs::read_to_string(&native.path).unwrap();
+        native.replace(&format!("{base}{half}"));
+        let mut cursor = ConversationCursor::new();
+        cursor.read(Agent::Gjc, &native.path).unwrap();
+        native.replace(&format!("{base}{kept}{rest}\n"));
+        let read = cursor.read(Agent::Gjc, &native.path).unwrap();
+        assert_eq!(read.rescan_reason.is_none(), same, "{kept}");
+    }
+}
+
 #[test]
 fn a_prompt_of_the_programs_own_is_not_the_operators() {
     let native = Native::new();

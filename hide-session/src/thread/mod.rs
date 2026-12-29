@@ -22,6 +22,7 @@
 //! only from where its last whole page ended.
 
 use crate::account::Accounts;
+use crate::source::window::Witness;
 use hide_agent_adapter::AccountKey;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -82,7 +83,9 @@ pub struct ThreadCursor {
     /// message in a session kept as rows (`crate::rows`).
     position: u64,
     /// The file the position belongs to; a file replaced at the same path
-    /// refuses the cursor instead of reading from a stranger's boundary.
+    /// refuses the cursor instead of reading from a stranger's boundary. For
+    /// an agent whose file is known by its header alone it also holds what
+    /// stood before the position (`source::window::Witness`).
     incarnation: String,
 }
 
@@ -530,13 +533,57 @@ fn absolute(path: &str, cwd: &str) -> String {
 struct Opened {
     file: File,
     incarnation: String,
+    /// Whether a cursor also holds what stood before it.
+    witnessed: bool,
+}
+
+impl Opened {
+    /// The cursor at `position` of this file.
+    fn cursor(&self, position: u64) -> Result<ThreadCursor, String> {
+        let mut incarnation = self.incarnation.clone();
+        if self.witnessed {
+            let witness = Witness::at(&self.file, position)
+                .map_err(|_| "thread_file_unreadable".to_owned())?;
+            incarnation = format!("{incarnation}/{}", witness.word());
+        }
+        Ok(ThreadCursor {
+            position,
+            incarnation,
+        })
+    }
+
+    /// Refuses a cursor of another file, or of one whose bytes before the
+    /// cursor are others now.
+    fn still_holds(&self, cursor: &ThreadCursor) -> Result<(), String> {
+        let stale = || "thread_cursor_stale".to_owned();
+        if !self.witnessed {
+            return (cursor.incarnation == self.incarnation)
+                .then_some(())
+                .ok_or_else(stale);
+        }
+        let witness = cursor
+            .incarnation
+            .strip_prefix(&self.incarnation)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .and_then(|word| Witness::of_word(cursor.position, word))
+            .ok_or_else(stale)?;
+        match witness.holds(&self.file, cursor.position) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(stale()),
+            Err(_) => Err("thread_file_unreadable".to_owned()),
+        }
+    }
 }
 
 fn open(agent: Agent, path: &Path) -> Result<Opened, String> {
     let unreadable = |_| "thread_file_unreadable".to_owned();
     let file = crate::source::open(path).map_err(unreadable)?;
     let incarnation = crate::source::file::session_incarnation(agent, &file).map_err(unreadable)?;
-    Ok(Opened { file, incarnation })
+    Ok(Opened {
+        file,
+        incarnation,
+        witnessed: crate::store::of(agent).replaces_file,
+    })
 }
 
 fn read_lines(
@@ -547,12 +594,13 @@ fn read_lines(
     ends: bool,
     before: Option<&ThreadCursor>,
 ) -> Result<ThreadPage, String> {
-    let Opened { file, incarnation } = open(agent, path)?;
-    if before.is_some_and(|cursor| cursor.incarnation != incarnation) {
-        return Err("thread_cursor_stale".to_owned());
+    let opened = open(agent, path)?;
+    if let Some(cursor) = before {
+        opened.still_holds(cursor)?;
     }
+    let file = &opened.file;
     let page = crate::source::window::page_before(
-        &file,
+        file,
         path,
         before.map(|cursor| cursor.position),
         THREAD_PAGE_BYTES,
@@ -583,7 +631,7 @@ fn read_lines(
         start = records[first].0;
         records.drain(..first);
     }
-    let header = header(&file, lines)?;
+    let header = header(file, lines)?;
     let session = Session {
         header: &header,
         path,
@@ -596,16 +644,12 @@ fn read_lines(
     if thread.nothing_readable() {
         return Err("thread_records_unreadable".to_owned());
     }
-    let cursor = |position| ThreadCursor {
-        position,
-        incarnation: incarnation.clone(),
+    // The page before a cursor ends at that very cursor.
+    let end = match before {
+        Some(cursor) if cursor.position == page.end_offset => cursor.clone(),
+        _ => opened.cursor(page.end_offset)?,
     };
-    Ok(page_of(
-        thread,
-        cursor(start),
-        cursor(page.end_offset),
-        false,
-    ))
+    Ok(page_of(thread, opened.cursor(start)?, end, false))
 }
 
 /// The page a converted run of records makes.
@@ -639,19 +683,15 @@ fn read_lines_from(
     ends: bool,
     from: &ThreadCursor,
 ) -> Result<ThreadPage, String> {
-    let Opened {
-        mut file,
-        incarnation,
-    } = open(agent, path)?;
-    if from.incarnation != incarnation {
-        return Err("thread_cursor_stale".to_owned());
-    }
+    let opened = open(agent, path)?;
+    opened.still_holds(from)?;
+    let mut file = &opened.file;
     let unreadable = |_| "thread_file_unreadable".to_owned();
     file.seek(SeekFrom::Start(from.position))
         .map_err(unreadable)?;
     let mut thread = Thread::new(ends).at_home(home);
     let mut records = Vec::new();
-    let mut forward = Forward::new(&file, THREAD_PAGE_BYTES as usize, from.position)
+    let mut forward = Forward::new(file, THREAD_PAGE_BYTES as usize, from.position)
         .with_block(THREAD_BLOCK_BYTES);
     let mut after = None;
     loop {
@@ -691,7 +731,7 @@ fn read_lines_from(
     let framer = forward.framer();
     // A record not written to its newline yet is read with the next page.
     let end = after.unwrap_or(framer.passing_from().unwrap_or(framer.settled()));
-    let header = header(&file, lines)?;
+    let header = header(file, lines)?;
     let session = Session {
         header: &header,
         path,
@@ -704,10 +744,7 @@ fn read_lines_from(
     if thread.nothing_readable() {
         return Err("thread_records_unreadable".to_owned());
     }
-    let end = ThreadCursor {
-        position: end,
-        incarnation,
-    };
+    let end = opened.cursor(end)?;
     Ok(page_of(thread, from.clone(), end, after.is_some()))
 }
 

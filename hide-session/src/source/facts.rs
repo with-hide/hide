@@ -266,11 +266,7 @@ pub(crate) fn native_header(
     } else {
         first
     };
-    let known = match agent {
-        Agent::Gjc => crate::gjc::header_version(&value),
-        _ => value["version"] == 3,
-    };
-    if value["type"] != "session" || !known {
+    if !crate::pi::is_header(agent, &value) {
         return Err(anyhow!("label_session_metadata_unconfirmed"));
     }
     let id = value["id"]

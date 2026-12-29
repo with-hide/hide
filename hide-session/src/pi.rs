@@ -443,6 +443,16 @@ pub(crate) fn pi_compaction(item: &Value) -> bool {
     item["type"] == "compaction"
 }
 
+/// Whether `record` is a session's header in a form the reader of `agent`
+/// knows, by which every reader of these files decides.
+pub(crate) fn is_header(agent: Agent, record: &Value) -> bool {
+    record["type"] == "session"
+        && match agent {
+            Agent::Gjc => crate::gjc::header_version(record),
+            _ => record["version"] == 3,
+        }
+}
+
 pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
     if agent == Agent::Omp
         && let Some((title, custom_title)) = title_snapshot(item)

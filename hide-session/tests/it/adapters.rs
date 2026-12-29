@@ -1495,7 +1495,7 @@ pub(crate) mod omp {
     /// reading the same word (`turns::native::gjc`).
     #[test]
     fn an_omp_question_marked_multi_reads_as_it_did_before_gjc() {
-        let mut native = Native::new();
+        let native = Native::new();
         native.append(json!({"type":"message","timestamp":"2026-10-03T02:00:01Z","message":{"role":"assistant","content":[
             {"type":"toolCall","name":"ask","id":"q-1","arguments":{"questions":[
                 {"id":"c","question":"Which?","options":[{"label":"A"},{"label":"B"}],"multi":true}]}}]}}));

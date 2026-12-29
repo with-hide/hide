@@ -162,6 +162,63 @@ pub(crate) fn record_starts_at(file: &File, offset: u64) -> std::io::Result<bool
     Ok(offset == 0 || read_at(file, offset - 1, 1)? == b"\n")
 }
 
+/// What stood right before a reader's place, for an agent that puts a new
+/// file in the old one's place with every record (`Store::replaces_file`).
+/// Its file is known by its header alone, so the place is held to these bytes
+/// too: a file written anew whole under the same header, or cut short and
+/// grown again, does not have them there. A change of only older bytes is not
+/// seen.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Witness {
+    /// The place, a byte offset.
+    offset: u64,
+    /// How long the file was: a session's file only grows.
+    length: u64,
+    /// SHA-256 of the bytes before the place, in hex.
+    digest: String,
+}
+
+/// The most bytes a [`Witness`] reads.
+pub(crate) const WITNESS_BYTES: u64 = 4 * 1024;
+
+impl Witness {
+    pub(crate) fn at(file: &File, offset: u64) -> std::io::Result<Self> {
+        Ok(Self {
+            offset,
+            length: file.metadata()?.len(),
+            digest: digest_before(file, offset)?,
+        })
+    }
+
+    /// Whether `file` still holds what this one saw before `offset`.
+    pub(crate) fn holds(&self, file: &File, offset: u64) -> std::io::Result<bool> {
+        Ok(self.offset == offset
+            && file.metadata()?.len() >= self.length.max(offset)
+            && digest_before(file, offset)? == self.digest)
+    }
+
+    /// Itself in one word, to go in a cursor another process hands back.
+    pub(crate) fn word(&self) -> String {
+        format!("{}:{}", self.length, self.digest)
+    }
+
+    pub(crate) fn of_word(offset: u64, word: &str) -> Option<Self> {
+        let (length, digest) = word.split_once(':')?;
+        Some(Self {
+            offset,
+            length: length.parse().ok()?,
+            digest: digest.to_owned(),
+        })
+    }
+}
+
+fn digest_before(file: &File, offset: u64) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let count = offset.min(WITNESS_BYTES);
+    let bytes = read_at(file, offset - count, count as usize)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
 /// Read a whole file while enforcing a hard byte cap before and during I/O.
 pub fn read_bounded(path: &Path, maximum_bytes: u64) -> Result<String> {
     let file = super::file::open(path).map_err(|error| SessionError::io("open", path, error))?;
@@ -232,32 +289,34 @@ pub(crate) struct Appended {
 
 /// Where a reader of a session file stands.
 #[derive(Clone, Copy)]
-pub(crate) struct Place {
+pub(crate) struct Place<'a> {
     /// The file it reads, `None` before its first read.
     pub(crate) known: Option<FileIdentity>,
     /// The next byte to read.
     pub(crate) offset: u64,
-    /// Where the record holding that byte begins.
-    pub(crate) record: u64,
+    /// What stood before that byte, for a file known by its header alone;
+    /// without one such a file is read anew.
+    pub(crate) witness: Option<&'a Witness>,
 }
 
 /// Reads at most `budget` bytes of `agent`'s session `file` from the place a
-/// reader of it reached; a file that is not the one it knows (replaced) or
-/// is shorter than its offset (truncated) is read from its start and says
+/// reader of it reached; a file that is not the one it knows, or does not
+/// hold what stood before the place (replaced), or is shorter than its offset
+/// (truncated) is read from its start and says
 /// why. Reads through an already-open descriptor, so a path replaced
 /// meanwhile cannot race the read.
 pub(crate) fn read_appended(
     agent: crate::Agent,
     path: &Path,
     file: &File,
-    place: Place,
+    place: Place<'_>,
     budget: u64,
     read_bytes: &mut u64,
 ) -> Result<Appended> {
     let Place {
         known,
         offset,
-        record,
+        witness,
     } = place;
     let mut file = file
         .try_clone()
@@ -266,19 +325,21 @@ pub(crate) fn read_appended(
         .metadata()
         .map_err(|e| SessionError::io("stat", path, e))?
         .len();
-    let identity = FileIdentity::of_session(agent, &file)
+    let (identity, mut beside) = FileIdentity::read_of(agent, &file)
         .map_err(|error| SessionError::io("identity", path, error))?;
+    let replaced = crate::store::of(agent).replaces_file;
+    let holds = |witness: &Witness| {
+        witness
+            .holds(&file, offset)
+            .map_err(|error| SessionError::io("read", path, error))
+    };
     let rescan_reason = match known {
         Some(old) if old != identity => Some(RescanReason::Replaced),
         Some(_) if length < offset => Some(RescanReason::Truncated),
-        // Known by its header alone, a file written anew whole may hold other
-        // records before the reader's place, which then rarely starts one.
-        Some(_)
-            if crate::store::of(agent).replaces_file
-                && !record_starts_at(&file, record)
-                    .map_err(|error| SessionError::io("read", path, error))? =>
-        {
-            Some(RescanReason::Replaced)
+        Some(_) if replaced => {
+            beside += offset.min(WITNESS_BYTES);
+            let same = witness.map_or(Ok(false), holds)?;
+            (!same).then_some(RescanReason::Replaced)
         }
         _ => None,
     };
@@ -290,9 +351,12 @@ pub(crate) fn read_appended(
     file.seek(SeekFrom::Start(start))
         .map_err(|e| SessionError::io("seek", path, e))?;
     let mut contents = Vec::new();
-    let read = file.take(budget).read_to_end(&mut contents);
+    // What names the file and holds the place is of the same budget.
+    let read = file
+        .take(budget.saturating_sub(beside))
+        .read_to_end(&mut contents);
     // Failed parsing or a partial I/O failure still spent this read's bytes.
-    *read_bytes = contents.len() as u64;
+    *read_bytes = beside + contents.len() as u64;
     read.map_err(|e| SessionError::io("read", path, e))?;
     Ok(Appended {
         has_more: start + (contents.len() as u64) < length,

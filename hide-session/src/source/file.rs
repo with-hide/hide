@@ -74,11 +74,17 @@ impl FileIdentity {
     /// first line. Taken by the filesystem's name, each such append would read
     /// as another session, and every reader would start over.
     pub(crate) fn of_session(agent: crate::Agent, file: &File) -> io::Result<Self> {
+        Ok(Self::read_of(agent, file)?.0)
+    }
+
+    /// [`FileIdentity::of_session`] and the bytes it read for it.
+    pub(crate) fn read_of(agent: crate::Agent, file: &File) -> io::Result<(Self, u64)> {
         if !crate::store::of(agent).replaces_file {
-            return Self::of(file);
+            return Ok((Self::of(file)?, 0));
         }
-        let Some(header) = first_line(file)? else {
-            return Self::of(file);
+        let (header, read) = first_line(file)?;
+        let Some(header) = header else {
+            return Ok((Self::of(file)?, read));
         };
         let digest = Sha256::digest(&header);
         let part = |at: usize| {
@@ -88,11 +94,12 @@ impl FileIdentity {
                     .expect("eight bytes of the digest"),
             )
         };
-        Ok(Self {
+        let identity = Self {
             first: part(0),
             second: part(8),
             high: part(16),
-        })
+        };
+        Ok((identity, read))
     }
 
     /// The identity as `<volume>:<index>`, the one spelling every reader
@@ -114,24 +121,29 @@ pub(crate) fn session_incarnation(agent: crate::Agent, file: &File) -> io::Resul
     Ok(FileIdentity::of_session(agent, file)?.incarnation())
 }
 
-/// The whole first line of `file`, `None` when it has none within the cap of
-/// a record that names a session. The descriptor stays where it was, since a
-/// caller reads on from there.
-fn first_line(file: &File) -> io::Result<Option<Vec<u8>>> {
+/// The whole first line of `file`, `None` when it has none within
+/// [`HEADER_LIMIT_BYTES`], and the bytes read for it. The descriptor stays
+/// where it was, since a caller reads on from there.
+fn first_line(file: &File) -> io::Result<(Option<Vec<u8>>, u64)> {
     let mut file = file;
     let at = file.stream_position()?;
     file.seek(SeekFrom::Start(0))?;
     let mut line = Vec::new();
-    let read = BufReader::with_capacity(HEADER_BLOCK_BYTES, file)
-        .take(super::facts::NAMING_RECORD_LIMIT_BYTES as u64)
-        .read_until(b'\n', &mut line);
+    let mut reader = BufReader::with_capacity(HEADER_BLOCK_BYTES, file.take(HEADER_LIMIT_BYTES));
+    let read = reader.read_until(b'\n', &mut line);
+    let spent = HEADER_LIMIT_BYTES - reader.into_inner().limit();
     file.seek(SeekFrom::Start(at))?;
     read?;
-    Ok(line.ends_with(b"\n").then_some(line))
+    Ok((line.ends_with(b"\n").then_some(line), spent))
 }
 
 /// The first read of a header, a few hundred bytes long.
 const HEADER_BLOCK_BYTES: usize = 1024;
+
+/// The longest header a file is known by: gjc's holds an id, a folder and a
+/// title. One past it is known by the filesystem's name for it, and so read
+/// anew at each record.
+const HEADER_LIMIT_BYTES: u64 = 64 * 1024;
 
 #[cfg(test)]
 mod tests {
@@ -161,6 +173,14 @@ mod tests {
         let mut read = String::new();
         (&grown).read_to_string(&mut read).unwrap();
         assert!(read.starts_with("{\"id\":\"a\"}"));
+        // A header is read once, no further than its line's block, and one past
+        // the limit is given up on there.
+        let spent = |file| FileIdentity::read_of(Agent::Gjc, file).unwrap().1;
+        assert!(spent(&grown) <= HEADER_BLOCK_BYTES as u64);
+        let long = place(&format!("{{\"pad\":\"{}\"}}\n", "x".repeat(200_000)));
+        assert_eq!(spent(&long), HEADER_LIMIT_BYTES);
+        assert_eq!(of(Agent::Gjc, &long), FileIdentity::of(&long).unwrap());
+        assert_eq!(FileIdentity::read_of(Agent::Omp, &long).unwrap().1, 0);
         // A header still being written names no session yet.
         let cut = place("{\"id\":");
         assert_eq!(of(Agent::Gjc, &cut), FileIdentity::of(&cut).unwrap());

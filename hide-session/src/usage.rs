@@ -471,8 +471,9 @@ pub fn read(
         }
     };
     let file = checked_file(accounts, agent, path)?;
-    let identity =
-        crate::source::file::session_incarnation(agent, &file).map_err(|_| Refusal::Unreadable)?;
+    let (identity, identity_bytes) =
+        crate::source::FileIdentity::read_of(agent, &file).map_err(|_| Refusal::Unreadable)?;
+    let identity = identity.incarnation();
     let size = file.metadata().map_err(|_| Refusal::Unreadable)?.len();
     let mut checkpoint = saved.unwrap_or_default();
     if serde_json::to_vec(&checkpoint)
@@ -486,7 +487,7 @@ pub fn read(
         && (checkpoint.identity.as_ref() != Some(&identity)
             || size < checkpoint.offset
             || checkpoint.parser_version != PARSER_VERSION);
-    let mut witness_bytes = 0;
+    let mut witness_bytes = identity_bytes;
     if !rescanned && let Some(saved) = &checkpoint.witness {
         let (current, read) = witness(&file, checkpoint.offset)?;
         witness_bytes += read;
@@ -505,7 +506,7 @@ pub fn read(
         return Ok(Step {
             events: Vec::new(),
             checkpoint,
-            read_bytes: calls.read_bytes,
+            read_bytes: calls.read_bytes + identity_bytes,
             has_more: false,
             rescanned,
             skipped: BTreeMap::new(),
@@ -516,6 +517,7 @@ pub fn read(
     let payload_budget = SESSION_INCREMENT_READ_LIMIT_BYTES
         .checked_sub(calls.read_bytes)
         .and_then(|left| left.checked_sub(WITNESSES_BYTES))
+        .and_then(|left| left.checked_sub(identity_bytes))
         .filter(|left| *left >= RECORDS_FLOOR_BYTES)
         .ok_or(Refusal::Capacity)?;
     let mut reader = file.try_clone().map_err(|_| Refusal::Unreadable)?;

@@ -1945,11 +1945,14 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
             continue;
         }
         let placed = Placed::new(sample);
-        let mut start = placed.read(None).unwrap();
-        while let Some(before) = start.before.clone() {
-            start = placed.read(Some(&before)).unwrap();
-        }
-        let start = start.start;
+        let first = || {
+            let mut start = placed.read(None).unwrap();
+            while let Some(before) = start.before.clone() {
+                start = placed.read(Some(&before)).unwrap();
+            }
+            start.start
+        };
+        let start = first();
         let finished = std::fs::read(&placed.path).unwrap();
         assert_eq!(finished.last(), Some(&b'\n'));
         let whole = &finished[..finished.len() - 1];
@@ -1960,6 +1963,12 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
         let half = unfinished + (whole.len() - unfinished) / 2;
         for written in [whole, &finished[..half]] {
             std::fs::write(&placed.path, written).unwrap();
+            // A gjc file is never shorter than it was read, so its cursor is
+            // of the file as it is now.
+            let start = match sample.format {
+                SessionFormat::Gjc => first(),
+                _ => start.clone(),
+            };
             let page = placed.read_from(&start).unwrap();
             assert_eq!(
                 position(&page.end),

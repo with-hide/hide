@@ -708,6 +708,9 @@ pub struct CursorCheckpoint {
     /// this empty and rewind `offset` to the start of the torn line instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<u8>,
+    /// What stood before `offset`, for a file known by its header alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    witness: Option<source::window::Witness>,
 }
 
 /// Resolve the engine's session identity and working directory to local files.
@@ -1194,7 +1197,7 @@ impl Format {
             },
             Agent::Gjc => Format {
                 extract: |item, _| gjc::parse_line(item),
-                link: links::pi_line,
+                link: links::gjc_line,
                 turns: Turns {
                     parser: Some(turns::native::gjc),
                     wake: None,
