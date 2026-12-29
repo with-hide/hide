@@ -14,8 +14,8 @@ The answer names only the agents installed on this Mac, which the step offered a
 It is sent once this Mac's pass of the run has listed its agents, so a device that reports first, before that pass, waits for it rather than reading every agent as one this Mac lacks.
 The same step reopened from Help > Set up Hide, once the question is answered, sends only the agents whose switch it changed, as Settings > Agents does, so it never rewrites an agent the operator left alone.
 
-Claude Code and Codex are the agents the kit has always had a hook for; Pi and omp have Hide's extension, agy (the Antigravity CLI) Hide's block in its `hooks.json`, and Hermes Hide's plugin.
-Hide supports seven agents: Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes, in that order.
+Claude Code and Codex are the agents the kit has always had a hook for; Pi, omp and Gajae-Code have Hide's extension, agy (the Antigravity CLI) Hide's block in its `hooks.json`, and Hermes Hide's plugin.
+Hide supports eight agents: Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and Gajae-Code, in that order.
 Every agent is one row of `hide-agent-adapter/src/declarations.rs` (`ADAPTERS`), and one switch per agent per machine turns its pieces on and off, in Settings, Agents and in each device's row.
 `hide-kit/src/agents.rs` projects those declarations into installation pieces; it does not maintain a second support table.
 A row carries the agent's program names (`executables`), the folder it reads skills from, whether Hide writes a hook for it, the kind its panes are known by (`engine_kind`), and the official page the row's answers come from (`doc_url`).
@@ -26,7 +26,7 @@ A test fails a row with no `https` `doc_url`, and a row with no program, so a cl
 The support list began as the agents Herdr shipped an integration for (`herdr integration install <target>`), and a Herdr integration alone never granted Hide support (Gemini CLI left for that reason and is retired below).
 Lineage, the mailbox identity, labels and sleep all read the session id the agent's own Hide piece reports ([Which session is the pane's](hook-report.md#which-session-is-the-panes)), and an agent without one could only have its state judged from its screen, a second kind of row that behaves unlike every other; so every supported agent reports one.
 `AgentAdapter::engine_kind` is required, not optional: it is the kind the product knows the agent by, in a pane, a letter and a command line.
-Among the supported agents, one gets the multi-agent collaboration tier (letters, the opener guard, Memory and the subagent count) when its official documentation or SDK types give a hook or plugin that can both put text into the prompt and refuse a tool call; today that is Claude Code and Codex, through their native hooks, Pi and omp, through Hide's extension (Pi without a subagent count, since Pi runs none), Hermes, through Hide's plugin ([hermes.md](hermes.md)), and Antigravity, through Hide's `hide` block ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)).
+Among the supported agents, one gets the multi-agent collaboration tier (letters, the opener guard, Memory and the subagent count) when its official documentation or SDK types give a hook or plugin that can both put text into the prompt and refuse a tool call; today that is Claude Code and Codex, through their native hooks, Pi, omp and Gajae-Code, through Hide's extension (Pi without a subagent count, since Pi runs none), Hermes, through Hide's plugin ([hermes.md](hermes.md)), and Antigravity, through Hide's `hide` block ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)).
 Grok keeps the Basic tier: its hook carries the opener guard and subagent count, takes letters through its tool and turn-end events and is a bell target at rest.
 It carries no new operator prompt's letters or Memory.
 A new agent follows [Adding an agent](#adding-an-agent), which starts from these facts; the web shell reads the generated `contracts/agent-adapters.json` rather than maintaining its own order, names or links.
@@ -51,6 +51,7 @@ As measured on 2026-10-30:
 | Grok | built in, `grok agent stdio` (registry `grok-build`); the top-level `grok --help` does not name ACP |
 | OpenCode | built in, `opencode acp`; its mapping of tools is `packages/cli/src/acp/tool.ts` in its source (2.6.7, read 2026-12-28) |
 | Hermes Agent | built in, `hermes acp`; its mapping of tools and of a stored conversation is `acp_adapter/tools.py` and `history.py` in its source (1.1.1, read 2026-12-26) |
+| Gajae-Code | built in, `gjc --mode acp`; each session runs in a process of its own ([gjc.md](gjc.md#what-gjc-does-otherwise)); not in the registry (0.24.1, 2026-12-29) |
 | Antigravity | built in since 1.4.12 as `agy acp` (`Antigravity ACP Server`, measured 2026-11-01); before it `agy_acp_server.par` (registry `antigravity-acp`), a separate program Google publishes for macOS, Linux and Windows |
 
 `session/load` is not a read-only way to look at a session: on 2026-10-30 claude-agent-acp 0.97.0 appended a `cost-state` record and codex-acp 2.3.0 a `thread_settings_applied` record to the session file it loaded, and codex-acp refuses to load a sub-agent's session without its parent.

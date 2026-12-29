@@ -23,6 +23,7 @@ The session reader turns each record of a cut into one `tool_call_update` of its
 | Grok | `turn_completed` with `stop_reason` `cancelled`, at its `_meta.agentTimestampMs` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error`, the error never caused here |
 | Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind; seen only retried, so a failure it gave up on may draw no line |
 | Hermes | a reply whose `finish_reason` is `interrupted` | a reply whose `display_kind` is `failed_turn`, `limit` when its `error_surface` has the `billing` layer or the code `rate_limit` or `free_plan_limit` |
+| Gajae-Code | a reply with `stopReason` `aborted` | a reply with `stopReason` `error`; no limit kind |
 
 The agent's own words about the stop (Codex's `<turn_aborted>` note, the line Claude Code shows for a refusal) are never a second line, and one stop written twice in a row is read once.
 The operator's stop always stands, since no agent tries a stopped turn again, and an older computer's or device's stop, sent as the agent's words marked `interrupted`, reads as the same line.

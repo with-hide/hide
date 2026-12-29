@@ -15,10 +15,11 @@ Its own records are the exception: they stay in the state folder of the daemon t
 | Pi | `~/.pi/agent/extensions/hide.ts` (see [Pi and omp: Hide's extension](pi-omp.md#pi-and-omp-hides-extension)) |
 | omp | `~/.omp/agent/extensions/hide.ts` (same section) |
 | Hermes Agent | `~/.hermes/plugins/hide/` (`%LOCALAPPDATA%\hermes` on Windows), and the one name `hide` in `config.yaml` ([Hermes Agent: Hide's plugin](hermes.md#what-is-written)) |
+| Gajae-Code | `~/.gjc/agent/extensions/hide.ts` ([Gajae-Code: Hide's extension](gjc.md)) |
 | OpenCode, once Hide offers it | `~/.config/opencode/plugins/hide/` ([OpenCode: Hide's plugin](opencode.md#what-is-written)) |
 | Grok | `~/.grok/hooks/hide.json`, Hide's own file ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)) |
 
-On Windows `~` is the account's profile folder (`%USERPROFILE%`), where Claude Code, Codex, Grok keeps these files and Pi and omp load their extensions from.
+On Windows `~` is the account's profile folder (`%USERPROFILE%`), where Claude Code, Codex, Grok keeps these files and Pi, omp and Gajae-Code load their extensions from.
 Beside the hooks, Hide records Claude Code's, Codex's, agy's, Grok's, Pi's and Qwen Code's own folder trust for the worktree or automation folder it starts that agent in, in each agent's own file ([Folder trust for the folders Hide starts agents in](folder-trust-and-mcp.md#folder-trust-for-the-folders-hide-starts-agents-in)).
 It also writes the MCP servers the operator keeps in Hide's store into each agent's own MCP file, one entry per server, and takes them out again ([MCP servers](folder-trust-and-mcp.md#mcp-servers)).
 

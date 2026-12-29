@@ -110,7 +110,7 @@ The wire's version 1 is held byte for byte in `hide-holder-protocol/src/room.rs`
 ## The holder restart lane
 
 The holder restart lane (`.github/workflows/holder-restart.yml`, `scripts/holder-restart-check.py`) proves that a node can end and a new one take a pane back while a real agent CLI runs in it (PRD engine-bundle-2-pane-holder B8, D-21).
-It runs each supported agent's CLI, at the version `contracts/agent-clis.json` pins and `scripts/install-agent-clis.py` installs, on Linux, macOS and Windows: seven agents on three systems, 21 cells.
+It runs each supported agent's CLI, at the version `contracts/agent-clis.json` pins and `scripts/install-agent-clis.py` installs, on Linux, macOS and Windows: eight agents on three systems, 21 cells.
 It is not a second journey: it takes the journey's fake model, its per-agent configuration (`agent_journey.fake_lane`), its launchers (`agent_journey.ci`) and its trust settings, and checks only the restart.
 The node is hide-node's `holder_node` example, which builds its terminal service and holders through `Holders::start_local`, the daemon's own assembly ([ARCHITECTURE.md](../ARCHITECTURE.md#the-nodes-holder-panes)), and speaks JSON lines to the script; nothing else of the daemon runs.
 The example acquires and retains its state-folder owner, requires a complete recovery, and prunes unused version folders before reporting ready; it does not rely on assembly to start background cleanup.

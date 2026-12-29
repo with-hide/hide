@@ -46,24 +46,25 @@ On Windows `~/.agents/skills` is `%USERPROFILE%\.agents\skills`; no vendor page 
 | omp | `~/.agents/skills` | done: the same extension in `~/.omp/agent/extensions/`, with omp's subagent counts | `omp`, in `~/.omp/agent` | [skills](https://omp.sh/docs/skills) |
 | Antigravity | `~/.gemini/config/skills` | done: the `hide` block in `~/.gemini/config/hooks.json`, with guidance, letters, Memory, the opener guard and the subagent count ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)) | `antigravity-cli`, in `~/.gemini/config` | [skills](https://antigravity.google/docs/skills/) |
 | Hermes | `~/.hermes/skills`, `%LOCALAPPDATA%\hermes\skills` on Windows | done: Hide's plugin in `plugins/hide/` of its folder, named in its `config.yaml`, with guidance, letters, Memory, the guards and the subagent count ([Hermes Agent: Hide's plugin](hermes.md)) | none | [skills](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills) |
+| Gajae-Code | `~/.gjc/agent/skills` | done: Hide's extension `~/.gjc/agent/extensions/hide.ts`, with guidance, letters, Memory, the guards and the subagent count ([Gajae-Code: Hide's extension](gjc.md)) | none | [skills](https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/skills.md) |
 
 Each row also carries what Hide can do for that agent as a list of features (`hide_agent_adapter::Feature`, re-exported by `hide_kit::agents`, and `KitAgentSnapshot.features`).
 An agent without both prompt intake and spawn refusal wears the `일부 기능` chip (`Some features`), regardless of other missing features.
 Its popover groups the feature table into basics, session reading and multi-agent collaboration, retaining a mark and a supported/unavailable word for every feature:
 
-| Feature | Supported when | Claude Code, Codex | Pi | omp | Grok | Antigravity | Hermes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `skill` | always | yes | yes | yes | yes | yes | yes |
-| `guidance` | Hide's hook or extension prints the session guidance | yes | yes | yes | no | yes | yes |
-| `letters` | its prompt dialect declaration (a new prompt's letters; while the agent works, `tool_letters` names the dialect whose tool event hands them over: Pi, omp, Grok, Antigravity and Hermes; a kind with this path is belled only at rest) | yes | yes | yes | no | yes | yes |
-| `memory` | its Memory dialect declaration | yes | yes | yes | no | yes | yes |
-| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) |
-| `start` | its launch declaration | yes | yes | yes | yes | yes | yes |
-| `sleep` | its Sleep declaration | yes | yes | yes | yes | yes | yes |
-| `fork` | its Fork declaration | yes | yes | yes | yes | yes | yes |
-| `titles` | its conversation declaration enables generated labels | yes | yes | yes | yes | yes | yes |
+| Feature | Supported when | Claude Code, Codex | Pi | omp | Grok | Antigravity | Hermes | Gajae-Code |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `skill` | always | yes | yes | yes | yes | yes | yes | yes |
+| `guidance` | Hide's hook or extension prints the session guidance | yes | yes | yes | no | yes | yes | yes |
+| `letters` | its prompt dialect declaration (a new prompt's letters; while the agent works, `tool_letters` names the dialect whose tool event hands them over: Pi, omp, Grok, Antigravity, Hermes and Gajae-Code; a kind with this path is belled only at rest) | yes | yes | yes | no | yes | yes | yes |
+| `memory` | its Memory dialect declaration | yes | yes | yes | no | yes | yes | yes |
+| `bell` | the core rings the doorbell for that agent (`AgentAdapter::bell`, tied to `delivery::doorbell::bell_target`) | yes | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) | yes (at rest) |
+| `start` | its launch declaration | yes | yes | yes | yes | yes | yes | yes |
+| `sleep` | its Sleep declaration | yes | yes | yes | yes | yes | yes | yes |
+| `fork` | its Fork declaration | yes | yes | yes | yes | yes | yes | yes |
+| `titles` | its conversation declaration enables generated labels | yes | yes | yes | yes | yes | yes | yes |
 
-Claude Code, Codex, Grok, Pi, omp, Antigravity and Hermes are the agents whose sessions Hide reads for these features, so only they get a per-agent session count, and the count is per machine and only of the sessions running now: one number of open panes holding an awake agent, never an accumulation of warnings.
+Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and Gajae-Code are the agents whose sessions Hide reads for these features, so only they get a per-agent session count, and the count is per machine and only of the sessions running now: one number of open panes holding an awake agent, never an accumulation of warnings.
 `hide-core/src/runtime/tests/agent_features.rs` ties each flag to the gate in the core that decides it (`runtime_of`, `sleeps_kind`, `forkable`, `AGENT_KINDS`, `conversation_agent_kind`), so a flag cannot say yes where the core says no, and holds each row's kind name to the kind the engine reports its panes as.
 
 An agent is a row only when its documentation confirms where it reads skills and the name of the program it installs.
@@ -91,6 +92,7 @@ The program asked is the one the operator's login shell runs ([Installed means t
 | omp | 18.7.0 | The same for omp 18.7.0 (`hide-agent-hooks/tests/fixtures/pi-extension/omp-18.7.0.json`) |
 | Antigravity | 1.4.2 | Windows: agy 1.4.2 starts a hook through `cmd /c` with Go's argument escaping, which broke the earlier guard, and Hide's encoded PowerShell guard was proven on it ([Antigravity: Hide's hook block](native-agent-hooks.md#antigravity-hides-hook-block)); the journey passes on 1.4.2 on macOS, Linux and Windows (run 39152230964); the block and skill folder were first measured live on 1.4.0 on macOS |
 | Hermes | 0.23.4 | The oldest release Hide was run on: the start, resume, fork, first-run questions and scenes on macOS, Linux and Windows (run 52190225593, 2026-12-28; commit `8fc0374447`, `install.sh` of sha256 `c73dad4dcf7c9ecadb98578e28cc763d23d7be3fa1b513545319038795493214`, `install.ps1` of `9bd2c1402427414a2ac9a3c3f33c66d78073ba81bb2d15634c13a52e9615d2d7`). 0.23.1 to 0.23.3 hold what the plugin asks by their source and were not run; 0.23.0 names no pane's conversation |
+| Gajae-Code | 0.24.1 | The one release Hide was run on: the start, resume, fork, first-run questions, extension and session records on macOS (2026-12-29). Windows and Linux are not yet run ([systems.md](../install/systems.md)) |
 
 OpenCode's is 2.1.0, declared on its row, which waits outside the supported agents: OpenCode 1 is too old for Hide, though most of its downloads are still of it, and [ADR 0076](../adr/0076-opencode-2-alone.md) says why, with the numbers, and what a person on it sees.
 
@@ -125,6 +127,8 @@ A command the vendor does not document is not written: where the vendor names a 
 | Antigravity | its installer | `~/.local/bin/agy` | macOS, Linux | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | [getting started](https://antigravity.google/docs/getting-started?tab=cli) |
 | Antigravity | its installer | `~/AppData/Local/agy/bin/agy.exe` | Windows | `irm https://antigravity.google/cli/install.ps1 \| iex` | [getting started](https://antigravity.google/docs/getting-started?tab=cli) |
 | Hermes | its installer | `~/.local/bin/hermes`, or `~/AppData/Local/hermes/bin/hermes.exe` | all | `hermes update` | [installation](https://hermes-agent.nousresearch.com/docs/getting-started/installation) |
+| Gajae-Code | its installer | `~/.local/bin/gjc`, or `~/AppData/Local/gjc/gjc.exe` | all | `gjc update` | [install](https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/install.md) |
+| Gajae-Code | npm or Bun | the package `gajae-code` | all | `gjc update`, which replaces a former npm or Bun install with the release's own program | [install](https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/install.md) |
 
 Claude Code's apt, dnf and apk packages, Codex's Windows installer, which documents no update, and Codex under pnpm get the install page; which of these rows were proven on which system is in [INSTALL.md: What each system supports](../INSTALL.md#what-each-system-supports).
 `hide-kit/src/agent_update.rs`'s tests lay out each place in a private folder; `every_supported_agent_declares_how_each_documented_install_is_updated` (`adapter_contract`) and the journey contract refuse an agent with no route.

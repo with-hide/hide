@@ -40,7 +40,7 @@ The four guards are enforced before or during every admitted agent's journey:
 4. The adapter declares an API-key environment route, the provider configuration names that variable, and the fake server accepts a model request only when it carries that key.
    Missing or rejected key evidence stops the run with exit 2 after the start attempt; reports record only environment names, authenticated request counts and source references.
 
-The watch covers the `.local/bin/claude` link, the configuration/login files below, and the top-level names under `.claude`, `.codex`, `.gemini`, `.grok`, `.hermes`, `.omp` and `.pi`.
+The watch covers the `.local/bin/claude` link, the configuration/login files below, and the top-level names under `.claude`, `.codex`, `.gemini`, `.gjc`, `.grok`, `.hermes`, `.omp` and `.pi`.
 An agent that keeps its folder elsewhere on Windows is watched there too, folder and files, by the `windows_home_folder` of its row in `contracts/agent-journey.json`: Hermes's `AppData/Local/hermes`.
 Existing session/history append records are not compared.
 New top-level entries are scanned recursively for run markers, within a shared budget of 50,000 entries and 1 GiB per snapshot; exceeding either cap fails the run.
@@ -59,6 +59,7 @@ The exact configuration/login paths, relative to the operator's HOME, are:
 | Pi | `.pi/agent/settings.json`, `models.json`, `auth.json`, `oauth.json`, `mcp-auth.json`, `keybindings.json`, `trust.json`, `mcp.json` in the same folder | [Pinned package](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.1), `dist/migrations.js`, `dist/core/auth-storage.js` and `dist/extensions/mcp/oauth.js`; startup can migrate the legacy OAuth and keybinding files. |
 | omp | `.omp/agent/config.yml`, `.omp/agent/config.yaml`, `.omp/agent/models.yml`, `.omp/agent/settings.json`, `.omp/agent/secrets.yml`, `.omp/agent/secret-placeholder.key`; credential and settings rows of `.omp/agent/agent.db`, read from a private copy | [Pinned paths](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/utils/src/dirs.ts), [settings storage](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/coding-agent/src/session/agent-storage.ts) and [credential storage](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/ai/src/auth/sqlite-credential-store.ts). |
 | Hermes | `.hermes/config.yaml`, `.hermes/.env`, `.hermes/auth.json`, and the same three below its folder on Windows | [Pinned package](https://github.com/NousResearch/hermes-agent/tree/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/hermes_cli), `config.py` and `auth.py`; no run on a person's machine starts it, so its files are watched for a trace of another agent's run. |
+| Gajae-Code | `.gjc/agent/config.yml`, `.gjc/agent/models.yml`, `.gjc/agent/mcp.json`, `.gjc/agent/credential-auto-import-state.json` | [Pinned paths](https://github.com/Yeachan-Heo/gajae-code/blob/v0.24.1/packages/utils/src/dirs.ts); its sign-in is in `agent.db`, which the run neither reads nor copies. |
 
 Claude Code's mixed global file is scanned for run markers, including normalized absolute project paths.
 Its login/install keys below are compared in memory to identify external changes; unrelated project entries and live counters do not produce external-change notices.
@@ -71,7 +72,7 @@ The whole selected object is hashed canonically in memory, including the absence
 Claude Code is closed source: these names follow its configuration/onboarding format, while its official settings documentation is live rather than version-pinned.
 Every absolute `projects` key is checked against the run directory, which contains the private HOME and both worktree roots; any such key at the end fails even if it was already present at the start.
 
-All seven roots, `~/.gemini` included, are watched.
+All eight roots, `~/.gemini` included, are watched.
 These are the standard home paths; candidate routing overrides are stripped or point to its private home.
 For omp, the comparison hashes `settings(key, value, updated_at)` ordered by `key`, and `auth_credentials(id, provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at)` ordered by `id`.
 Usage counters, refresh leases and session records are excluded.
@@ -85,8 +86,8 @@ A concurrent change during copying retries the whole bundle at most three times;
 Only the selected row queries run; a whole-database integrity scan is unnecessary for this watch.
 Top-level entry enumeration and database row reads use the existing configuration-file count cap.
 
-Claude Code, Codex, Grok, Pi and omp declare these routes.
-Their update policies are respectively `DISABLE_AUTOUPDATER`, `check_for_update_on_startup = false`, `GROK_DISABLE_AUTOUPDATER`, `PI_OFFLINE` and `startup.checkUpdate: false` (omp checks for a version but does not automatically install it); `scripts/agent_journey/update_policy.py` applies them, and the signed-in route calls it too ([Local mode](journey-modes.md#local-mode-macos)).
+Claude Code, Codex, Grok, Pi, omp and Gajae-Code declare these routes.
+Their update policies are respectively `DISABLE_AUTOUPDATER`, `check_for_update_on_startup = false`, `GROK_DISABLE_AUTOUPDATER`, `PI_OFFLINE` and `startup.checkUpdate: false` (omp checks for a version but does not automatically install it; Gajae-Code has the same switch); `scripts/agent_journey/update_policy.py` applies them, and the signed-in route calls it too ([Local mode](journey-modes.md#local-mode-macos)).
 agy keeps the local exception (no API-key environment is proven for its private HOME), so it runs on its existing local route, the daemon home, with the fake model's key and no keychain link.
 Cursor remains excluded by operator decision.
 A missing key or update declaration keeps an adapter on its existing local fake route (`ROUTES` in `scripts/agent_journey/local.py`) with the run's fake-model key, and the report names the exception.
