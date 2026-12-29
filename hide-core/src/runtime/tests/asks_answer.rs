@@ -216,10 +216,17 @@ fn answers_at_work_wait_and_go_once_when_the_agent_rests() {
 #[test]
 fn waiting_answers_whose_question_or_session_is_gone_are_never_typed() {
     type Change = fn(&mut Runtime);
-    let cases: [(&str, Change); 2] = [
+    let cases: [(&str, Change); 3] = [
         ("another session", |runtime| {
             runtime.snapshot.navigator.agents[0].session_id = Some("another".into());
         }),
+        (
+            "another session, with nothing keeping the questions",
+            |runtime| {
+                runtime.snapshot.navigator.agents[0].session_id = Some("another".into());
+                runtime.ai_settings.as_mut().unwrap().agent_summary = false;
+            },
+        ),
         ("answered elsewhere", |runtime| {
             runtime.snapshot.link_summaries.as_mut().unwrap().projects =
                 super::open_asks::summaries(Vec::new());
@@ -328,6 +335,40 @@ fn waiting_answers_say_they_stopped_at_words_left_in_the_terminal() {
         .input_generation += 1;
     runtime.follow_leftovers();
     assert!(!waiting(&runtime)[0].over_words);
+}
+
+/// `이어 보내기` sends on the pane's whole line, so the row offers it for
+/// answers alone: not past a message written in the conversation, and not
+/// past answers that may have landed, which it would type a second time.
+#[test]
+fn stopped_answers_are_sent_on_from_the_row_only_with_nothing_else_stopped() {
+    use crate::input_queue::Failure;
+    let resumes = |message: bool, failure: Option<Failure>| {
+        let (mut runtime, _) = pane("working", "", Box::new(takes));
+        if message {
+            runtime
+                .queue_input(
+                    "lead",
+                    "앞서 보낸 말".into(),
+                    Vec::new(),
+                    0,
+                    SECOND_REQUEST.into(),
+                )
+                .unwrap();
+        }
+        send(&mut runtime, payload(TWO)).unwrap();
+        assert!(!waiting(&runtime)[0].resumes, "it is not stopped yet");
+        let queue = runtime.input_queue.queues.panes.get_mut("lead").unwrap();
+        queue.paused = true;
+        queue.lines[0].failure = failure;
+        runtime.relay_open_asks();
+        waiting(&runtime)[0].resumes
+    };
+    assert!(resumes(false, None));
+    assert!(resumes(false, Some(Failure::DeviceUnreachable)));
+    assert!(!resumes(false, Some(Failure::Uncertain)));
+    assert!(!resumes(true, None));
+    assert!(!resumes(true, Some(Failure::Uncertain)));
 }
 
 fn take_back(runtime: &mut Runtime, ids: &[u64]) -> Answer {

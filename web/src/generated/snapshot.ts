@@ -6303,7 +6303,7 @@ export interface OpenAsk {
  */
 export interface WaitingAnswers {
   /**
-   * The line's id, which `input_queue_remove` names.
+   * The line's id, which `session_asks_take_back` names.
    */
   line: number;
   text: string;
@@ -6315,6 +6315,12 @@ export interface WaitingAnswers {
    * The line stopped and goes only once the operator sends it on.
    */
   paused: boolean;
+  /**
+   * `이어 보내기` here sends on answers alone. It sends on all that waits
+   * in the pane, so a message among them, or one that may have landed, is
+   * seen first where it was written.
+   */
+  resumes?: boolean;
   /**
    * It is on its way into the terminal, where nothing takes it back.
    */

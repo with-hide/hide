@@ -15,7 +15,7 @@
 //! which one whose answer waits in line or was just typed does not.
 
 use super::*;
-use crate::input_queue::{Agent, Route};
+use crate::input_queue::{Agent, Failure, Line, Route};
 use crate::links::ledger::SessionIdentity;
 use crate::model::{ThreadInputState, TurnPhase, WaitingAnswersSnapshot};
 use crate::operator_input::Unwritten;
@@ -441,7 +441,8 @@ impl Runtime {
     /// none) still waits: the pane runs the session it was written for and
     /// each question it names is still asked. None while that is not known,
     /// before the session's record was read; a line that is no sheet's
-    /// answers, and any while nothing keeps the questions, stands.
+    /// answers stands, and so does one in its session while nothing keeps the
+    /// questions.
     pub(super) fn queued_answers_stand(&self, pane: &str, id: Option<u64>) -> Option<bool> {
         let Some((session, text)) = self
             .input_queue
@@ -451,12 +452,12 @@ impl Runtime {
         else {
             return Some(true);
         };
-        if !super::backlog::summaries_on(self.ai_settings.as_ref()) {
-            return Some(true);
-        }
         let row = self.agent_row(pane)?;
         if row.session_id.as_deref()? != session {
             return Some(false);
+        }
+        if !super::backlog::summaries_on(self.ai_settings.as_ref()) {
+            return Some(true);
         }
         self.snapshot
             .link_summaries
@@ -490,18 +491,25 @@ impl Runtime {
         let over_words = self
             .leftover_snapshot(pane)
             .is_some_and(|words| words.refused);
-        self.input_queue
-            .queues
-            .panes
-            .get(pane)
-            .into_iter()
-            .flat_map(|queue| queue.lines.iter().map(move |line| (queue, line)))
-            .filter(|(_, line)| !session_answer::named_questions(&line.text).is_empty())
-            .map(|(queue, line)| WaitingAnswersSnapshot {
+        let answers = |line: &Line| !session_answer::named_questions(&line.text).is_empty();
+        let Some(queue) = self.input_queue.queues.panes.get(pane) else {
+            return Vec::new();
+        };
+        let resumes = queue.paused
+            && queue
+                .lines
+                .iter()
+                .all(|line| answers(line) && line.failure != Some(Failure::Uncertain));
+        queue
+            .lines
+            .iter()
+            .filter(|line| answers(line))
+            .map(|line| WaitingAnswersSnapshot {
                 line: line.id,
                 text: line.text.clone(),
                 session_id: line.answers.clone(),
                 paused: queue.paused,
+                resumes,
                 typing: queue.typing == Some(line.id),
                 over_words: queue.paused && over_words,
                 failure: line.failure,

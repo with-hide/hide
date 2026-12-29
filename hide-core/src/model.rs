@@ -2521,7 +2521,7 @@ pub struct OpenAsksSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "WaitingAnswers"))]
 pub struct WaitingAnswersSnapshot {
-    /// The line's id, which `input_queue_remove` names.
+    /// The line's id, which `session_asks_take_back` names.
     pub line: u64,
     pub text: String,
     /// The session it was written for, when a pane's sheet sent it.
@@ -2529,6 +2529,11 @@ pub struct WaitingAnswersSnapshot {
     pub session_id: Option<String>,
     /// The line stopped and goes only once the operator sends it on.
     pub paused: bool,
+    /// `이어 보내기` here sends on answers alone. It sends on all that waits
+    /// in the pane, so a message among them, or one that may have landed, is
+    /// seen first where it was written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
     /// It is on its way into the terminal, where nothing takes it back.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub typing: bool,

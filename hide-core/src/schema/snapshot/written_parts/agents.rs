@@ -280,6 +280,7 @@ fn open_asks_snapshot() -> OpenAsksSnapshot {
             session_id: Some(text("session_id")),
             paused: true,
             typing: true,
+            resumes: true,
             over_words: true,
             failure: Some(crate::input_queue::Failure::Uncertain),
         }],
