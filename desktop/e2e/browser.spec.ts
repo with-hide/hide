@@ -875,24 +875,33 @@ test("browser: a sign-in popup keeps its opener, belongs to its page, and a link
   expect((await probe()).asked).toHaveLength(3);
 });
 
-test("browser: a page and its sign-in popup say Hide's user agent without the Electron token, and the shell says it whole", { tag: "@platform" }, async () => {
+/** Opens the sign-in page in a browser display and returns the user agent the shell says and the one a web page should say: the same words less `Electron/<version>`. */
+async function openSigninWithAgents(): Promise<{ signin: string; own: string; said: string }> {
   ({ app } = await launchShell(run.env));
   const page = await shellPage(app);
   await fitWindow(app, WINDOW);
   await enterWorkspaceWithLane(page, "fixture");
-  // Hide's own page says Electron's whole user agent; a web page says the same words less `Electron/<version>`.
   const own = await page.evaluate(() => navigator.userAgent);
-  expect(own).toMatch(/ Electron\/\S+ /);
   const said = own.replace(/ Electron\/\S+(?= )/, "");
-  expect(said).toMatch(/ Chrome\/[\d.]+ Safari\/537\.36$/);
   const signin = `${origin}/signin.html`;
   expect(await openFromCli(signin, ["--wait"])).toMatchObject({ status: 0, ok: true });
   await viewOf(signin);
   // The contents' empty first document reads the process's user agent; the page is the document the address commits.
   await expect.poll(() => inPage<string>(signin, "location.href")).toBe(signin);
-  expect({ script: await inPage<string>(signin, "navigator.userAgent"), request: received.get("/signin.html")?.["user-agent"] }).toEqual({ script: said, request: said });
+  return { signin, own, said };
+}
 
-  // A sign-in popup is a window of its own, with contents Chromium made for it, and says the same.
+test("browser: a page says Hide's user agent without the Electron token, and the shell says it whole", { tag: "@platform" }, async () => {
+  const { signin, own, said } = await openSigninWithAgents();
+  expect(own).toMatch(/ Electron\/\S+ /);
+  expect(said).toMatch(/ Chrome\/[\d.]+ Safari\/537\.36$/);
+  expect({ script: await inPage<string>(signin, "navigator.userAgent"), request: received.get("/signin.html")?.["user-agent"] }).toEqual({ script: said, request: said });
+});
+
+// No `@platform`: on Windows a popup's window comes to the front, which only a `@needs-focus` test may do.
+test("browser: a sign-in popup says the same user agent as the page that opened it", async () => {
+  const { signin, said } = await openSigninWithAgents();
+  // A sign-in popup is a window of its own, with contents Chromium made for it.
   await inPage(signin, `window.addEventListener("message", (event) => { window.identity = event.data; }); void window.open(${JSON.stringify(`${origin}/identity.html`)}, "signin", "width=420,height=520")`);
   await expect.poll(() => inPage<string | undefined>(signin, "window.identity"), { timeout: 20_000 }).toBeDefined(); // wait-ok: the popup opens, loads and posts its user agent to its opener
   expect({ script: await inPage<string>(signin, "window.identity"), request: received.get("/identity.html")?.["user-agent"] }).toEqual({ script: said, request: said });
