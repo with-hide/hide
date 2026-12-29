@@ -125,7 +125,22 @@ test('a new protocol preserves every old file and publishes the union, with exac
   const manifest = JSON.parse(f.state.live.get('phone-site.json'));
   manifest.source = 'c'.repeat(40);
   f.state.live.set('phone-site.json', JSON.stringify(manifest));
-  await assert.rejects(confirmPhone(f.stage, f.fetcher), /does not match this release/);
+  let pauses = 0;
+  await assert.rejects(confirmPhone(f.stage, f.fetcher, async () => { pauses++; }), /does not match this release/);
+  assert.equal(pauses, 39);
+});
+
+test('the site before, still served for a moment after the upload, is read again until this one stands', async t => {
+  const f = await fixture(t);
+  await f.prepare();
+  await f.serve();
+  const now = f.state.live.get('phone-site.json');
+  const files = Object.entries(JSON.parse(now).files);
+  // A second upload of one source lists the same files in another order, which is how the one before is told from it.
+  f.state.live.set('phone-site.json', JSON.stringify({ ...JSON.parse(now), files: Object.fromEntries(files.reverse()) }));
+  let pauses = 0;
+  await confirmPhone(f.stage, f.fetcher, async () => { if (++pauses === 2) f.state.live.set('phone-site.json', now); });
+  assert.equal(pauses, 2);
 });
 
 test('updating the same protocol keeps its previously referenced assets', async t => {

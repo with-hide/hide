@@ -10,6 +10,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseKind, verifyAssets, selectDraft } from "./check-release-assets.mjs";
 
+// An installer is near 200 MB and took from 13 s to over 30 s to send from one machine on one evening (v1.5.5).
+const UPLOAD_LIMIT = 10 * 60_000;
 const MAX_PAGES = 100;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_INVENTORY_BYTES = 16 * 1024 * 1024;
@@ -21,7 +23,7 @@ export function createGitHubClient({ repository, writeToken, fetchImpl = fetch }
   async function request(method, suffix, { body, upload = false, uploadSize } = {}) {
     const base = upload ? "https://uploads.github.com" : "https://api.github.com";
     const response = await fetchImpl(`${base}${prefix}${suffix}`, {
-      method, redirect: "error", signal: AbortSignal.timeout(30_000),
+      method, redirect: "error", signal: AbortSignal.timeout(upload ? UPLOAD_LIMIT : 30_000),
       headers: {
         Authorization: `Bearer ${writeToken}`,
         Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
