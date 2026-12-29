@@ -16,7 +16,7 @@ use super::SleepRefused;
 use super::command::refusal_code;
 use super::letters::{Route, Stage};
 use crate::agent_sleep::{MovedFrom, SleepPhase, WakeMode};
-use crate::agent_sleep_engine::{EndError, EndFor, WAKE_DIVERGED, WAKE_NOT_CARRIED};
+use crate::agent_sleep_engine::{EndError, EndFor, WAKE_DIVERGED};
 use crate::delivery::Actor;
 use crate::launch::LaunchProfile;
 use crate::model::AgentActionRefusal;
@@ -333,19 +333,18 @@ impl Runtime {
 }
 
 /// The code of a move that failed with `reason` before its start and was
-/// taken back (`agent_sleep_engine::stayed`).
+/// taken back (`agent_sleep_engine::stayed`): the profile's own, or why its
+/// conversation was not copied.
 pub(super) fn stayed_code(reason: &str) -> &'static str {
     use crate::agent_profiles::{GONE, REFUSED, UNANSWERED, UNSUPPORTED};
-    [GONE, REFUSED, UNANSWERED, UNSUPPORTED]
-        .into_iter()
-        .find(|code| *code == reason)
-        .unwrap_or(match reason {
-            WAKE_DIVERGED => "agent_switch_diverged",
-            _ => {
-                debug_assert_eq!(reason, WAKE_NOT_CARRIED);
-                "agent_switch_not_copied"
-            }
-        })
+    match reason {
+        GONE => GONE,
+        REFUSED => REFUSED,
+        UNANSWERED => UNANSWERED,
+        UNSUPPORTED => UNSUPPORTED,
+        WAKE_DIVERGED => "agent_switch_diverged",
+        _ => "agent_switch_not_copied",
+    }
 }
 
 fn answer(id: &str, state: &str) -> Value {
