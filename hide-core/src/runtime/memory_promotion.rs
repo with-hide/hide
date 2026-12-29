@@ -33,6 +33,9 @@ pub(super) const START_GRACE_MS: u64 =
 /// How much earlier than the attempt's start a pull request may say it was
 /// made, for a clock that runs a little behind GitHub's.
 pub(super) const START_SLACK_MS: u64 = 60_000;
+/// How long after any fix Hide starts the next one by itself, so the
+/// suggestions of many Projects reach the operator one a day.
+const FIX_AHEAD_EVERY_MS: u64 = 24 * 60 * 60_000;
 
 /// The branch an attempt works on: its own per attempt, so a pull request an
 /// earlier attempt, or a card of the same number before the Project's data
@@ -160,6 +163,11 @@ pub(super) struct PromotionTracking {
     followed: Option<bool>,
     /// Whether one is running: only then does the minute tick check agents.
     running: bool,
+    /// When an agent last started to change a Project's files for Hide, a
+    /// bundle's or a suggestion's, whatever came of it; 0 for none known.
+    last_fix_unix_ms: u64,
+    /// Whether a check has read the bundles' share of it from the store.
+    last_fix_read: bool,
     next_unix_ms: u64,
     /// Each running attempt seen gone with no pull request: the attempt
     /// fails only on an answer to the PR catalog read asked for then (or a
@@ -377,9 +385,9 @@ impl Runtime {
         })
     }
 
-    /// A card's promotion as the Memory tab draws it; a dismissed or kept
-    /// card, or one whose pull request closed unmerged, is drawn as an
-    /// ordinary card.
+    /// A card's promotion as the tabs draw it; a dismissed card, one whose
+    /// pull request closed unmerged or one its agent left out is an ordinary
+    /// card.
     pub(super) fn promotion_snapshot(
         &self,
         project_id: &str,
@@ -396,14 +404,15 @@ impl Runtime {
             PromotionState::Dismissed
             | PromotionState::ClosedUnmerged
             | PromotionState::Outdated
+            | PromotionState::Unbuilt
             | PromotionState::Kept => return None,
+            PromotionState::Failed if promotion.skipped() => return None,
             PromotionState::Running if unconfirmed.is_some() => MemoryPromotionState::Unconfirmed,
             PromotionState::Running => MemoryPromotionState::Running,
             PromotionState::PrOpen => MemoryPromotionState::PrOpen,
             PromotionState::Merged => MemoryPromotionState::Merged,
             PromotionState::Failed => MemoryPromotionState::Failed,
             PromotionState::Building => MemoryPromotionState::Building,
-            PromotionState::Unbuilt => MemoryPromotionState::Unbuilt,
             PromotionState::Ready => MemoryPromotionState::Ready,
         };
         let agent = match state {
@@ -494,6 +503,70 @@ impl Runtime {
         self.track_memory_promotions();
     }
 
+    /// Whether Hide may start a fix nobody pressed for: none started in the
+    /// last day, here or in any other Project, so settling one never brings
+    /// up the next.
+    pub(super) fn may_fix_ahead(&self) -> bool {
+        let promotions = &self.project_memory.promotions;
+        // A check under way may be reading a start the last one did not.
+        promotions.last_fix_read
+            && !promotions.in_flight
+            && !matches!(
+                self.project_memory.action,
+                Some((_, crate::model::MemoryAction::Promote))
+            )
+            && self.ai_active()
+            && !self.usage_paused()
+            && super::memory::now_ms().saturating_sub(promotions.last_fix_unix_ms)
+                >= FIX_AHEAD_EVERY_MS
+    }
+
+    /// A fix started at `unix_ms`.
+    pub(super) fn note_fix(&mut self, unix_ms: u64) {
+        let last = &mut self.project_memory.promotions.last_fix_unix_ms;
+        *last = (*last).max(unix_ms);
+    }
+
+    /// Starts a bundle nobody pressed for, which its branch then shows the
+    /// operator. A Project is tried once a day whatever came of it, so a
+    /// refusal is not asked every pass, and only an agent that started takes
+    /// the day (`last_promotion_start`), so a Project where none can start
+    /// leaves it to the ones after it.
+    pub(super) fn start_bundle(&mut self, project_id: &str, cards: Vec<u64>) {
+        if !self.may_fix_ahead() {
+            return;
+        }
+        // One the catalog no longer shows as the operator's leaves its turn to
+        // the Projects after it.
+        let Some(workspace_id) = self.workspace_of_memory(project_id) else {
+            self.memory_work.note_bundle(project_id);
+            return;
+        };
+        let begun = self.begin_memory_action(events::MemoryActionPayload {
+            numbers: cards.clone(),
+            workspace_id,
+            action: crate::model::MemoryAction::Promote,
+            number: None,
+            change: None,
+        });
+        let refused = match begun {
+            Ok(()) => {
+                self.project_memory.unasked = true;
+                None
+            }
+            Err(refusal) if refusal.kind == "memory.action_busy" => return,
+            Err(refusal) => Some(refusal.kind),
+        };
+        self.memory_work.note_bundle(project_id);
+        crate::diagnostic!(json!({
+            "component": "memory",
+            "kind": "promotion.unasked",
+            "project_id": project_id,
+            "cards": cards.len(),
+            "refused": refused,
+        }));
+    }
+
     /// Follows every open promotion to its pull request (B31, B32), the
     /// Projects of this machine and of each registered device, each by its
     /// own machine's PR catalog: the store's open rows are read on a worker,
@@ -576,6 +649,10 @@ impl Runtime {
             Ok(outcome) => {
                 tracking.followed = Some(outcome.followed);
                 tracking.running = outcome.running;
+                if let Some(started) = outcome.last_started_unix_ms {
+                    tracking.last_fix_unix_ms = tracking.last_fix_unix_ms.max(started);
+                    tracking.last_fix_read = true;
+                }
                 homes = outcome.homes;
                 retiring = outcome.retiring;
                 outcome.moved_projects
@@ -853,6 +930,9 @@ pub(super) fn catalog_verdict(
 struct TrackOutcome {
     followed: bool,
     running: bool,
+    /// When an agent last started on cards, a settled attempt's included;
+    /// `None` when the check did not read the store.
+    last_started_unix_ms: Option<u64>,
     moved_projects: BTreeSet<String>,
     /// The followed attempts' home facts after this check's moves; `None`
     /// when the check did not read them, which leaves the last ones.
@@ -882,6 +962,7 @@ fn track_promotions(
     let mut outcome = TrackOutcome {
         followed: false,
         running: false,
+        last_started_unix_ms: None,
         moved_projects: BTreeSet::new(),
         homes: None,
         retiring: None,
@@ -907,11 +988,17 @@ fn track_promotions(
     };
     if !MemoryStore::exists(database) {
         // No store holds no attempt, so no row keeps a turn from an earlier one.
+        outcome.last_started_unix_ms = Some(0);
         outcome.homes = Some(HashMap::new());
         return Ok(outcome);
     }
     let now = super::memory::now_ms();
     let store = MemoryStore::open_read_only(database).map_err(|error| error.to_string())?;
+    outcome.last_started_unix_ms = Some(
+        store
+            .last_promotion_start()
+            .map_err(|error| error.to_string())?,
+    );
     let mut followed = Vec::new();
     for node in nodes {
         followed.extend(
@@ -1211,21 +1298,8 @@ fn track_promotions(
             // Only the state and the pull request move: a file `placed`
             // named meanwhile stays, and a row that moved on is left.
             (Some((state, pr_number)), Some(store)) => {
-                let moved = if state == PromotionState::Failed
-                    && promotion.branch.as_ref().is_some_and(|branch| {
-                        batches.contains_key(&(project_id.clone(), branch.clone()))
-                    }) {
-                    store.skip_promotion(
-                        project_id,
-                        *number,
-                        promotion,
-                        "The card was not processed before the task ended",
-                        now,
-                        pr_number,
-                    )
-                } else {
-                    store.move_promotion(project_id, *number, promotion, state, pr_number, now)
-                };
+                let moved =
+                    store.move_promotion(project_id, *number, promotion, state, pr_number, now);
                 match moved {
                     Ok(true) => {
                         crate::diagnostic!(json!({
@@ -1853,9 +1927,9 @@ pub(super) fn start_promotion(
     reserved: &dyn Fn(),
 ) -> Result<Option<(u32, PromotionStart)>, String> {
     let effects = Arc::clone(&start.effects);
-    let _permit = try_lock(&effects).ok_or_else(|| {
-        "Memory promotion work is still being checked; try again when it finishes".to_owned()
-    })?;
+    // A check of the bundles under way holds this for a moment: the start
+    // waits for it on its own worker rather than failing the press.
+    let _permit = lock(&effects);
     // A batch commits on a local branch, so a repository with no GitHub
     // takes it too (PRD hide-ai-branch-first-apply D-09); a GitHub one is
     // kept for `PR 올리기`.
@@ -2106,9 +2180,7 @@ pub(super) fn spawn_restarted(
 }
 
 /// The operator's 안 올림 on a suggestion or a failed attempt: the card is
-/// not suggested again until its text changes (B29). On an unbuilt card it is
-/// 그대로 두기: the document describes the code as it is, so its
-/// disagreement is not asked again either (`kept`).
+/// not suggested again until its text changes (B29).
 pub(super) fn dismiss_promotion(
     store: &mut MemoryStore,
     project_id: &str,
@@ -2138,15 +2210,8 @@ pub(super) fn dismiss_promotion(
             "m{number} is already on its way into the repository"
         ));
     }
-    let kept = previous.as_ref().is_some_and(|promotion| {
-        promotion.state == PromotionState::Unbuilt && promotion.revision == item.revision
-    });
     let promotion = Promotion {
-        state: if kept {
-            PromotionState::Kept
-        } else {
-            PromotionState::Dismissed
-        },
+        state: PromotionState::Dismissed,
         revision: item.revision,
         attempt: previous.as_ref().map_or(0, |promotion| promotion.attempt),
         agent_id: None,
@@ -2408,6 +2473,39 @@ pub(super) mod tests {
             cross_repository: false,
             work: Default::default(),
         }
+    }
+
+    #[test]
+    fn hide_starts_a_fix_by_itself_a_day_after_the_last_it_knows_of() {
+        let mut runtime = crate::runtime::tests::runtime();
+        runtime.ai_settings = Some(hide_ai::settings::AiSettings {
+            enabled: true,
+            chosen: true,
+            ..Default::default()
+        });
+        assert!(
+            !runtime.may_fix_ahead(),
+            "the store has not said when the last one started"
+        );
+        runtime.project_memory.promotions.last_fix_read = true;
+        assert!(runtime.may_fix_ahead());
+        runtime.project_memory.promotions.in_flight = true;
+        assert!(!runtime.may_fix_ahead(), "a check may be reading one");
+        runtime.project_memory.promotions.in_flight = false;
+
+        let now = crate::runtime::memory::now_ms();
+        runtime.note_fix(now - FIX_AHEAD_EVERY_MS / 2);
+        assert!(!runtime.may_fix_ahead());
+        // An older one heard of later moves nothing back.
+        runtime.note_fix(1);
+        assert!(!runtime.may_fix_ahead());
+        runtime.project_memory.promotions.last_fix_unix_ms = now - FIX_AHEAD_EVERY_MS;
+        assert!(runtime.may_fix_ahead());
+
+        // A Project no catalog row stands for leaves its turn to the next.
+        runtime.start_bundle("gone", vec![1]);
+        assert!(runtime.project_memory.action.is_none());
+        assert!(runtime.may_fix_ahead());
     }
 
     #[test]
@@ -3013,17 +3111,10 @@ pub(super) mod tests {
                 .map(|(_, promotion)| promotion)
         };
 
-        // A cleanup owns the branch until its final empty check and removal.
-        // A retry must leave the durable attempt untouched during that work.
+        // A cleanup owns the branch until its final empty check and removal:
+        // a check leaves it alone, and a start waits for it.
         let effects = Arc::clone(&start().effects);
         let permit = effects.lock().unwrap();
-        assert!(
-            start_promotion(&mut store, "p", &[1, 2], start(), &|| ())
-                .err()
-                .unwrap()
-                .contains("still being checked")
-        );
-        assert!(promotion(&store).is_none());
         let context = RuntimeWorkerContext {
             runtime: Arc::downgrade(&runtime),
             notifier: ChangeNotifier::noop(),
@@ -3037,13 +3128,29 @@ pub(super) mod tests {
         .unwrap();
         assert!(deferred.followed && deferred.running);
         assert!(deferred.retiring.is_none());
-        drop(permit);
 
+        let pressed = start();
+        std::thread::scope(|scope| {
+            let (reserved, seen) = std::sync::mpsc::channel();
+            let mut store = MemoryStore::open(&root.path().join("memory.sqlite3")).unwrap();
+            let waiting = scope.spawn(move || {
+                start_promotion(&mut store, "p", &[1, 2], pressed, &|| {
+                    reserved.send(()).unwrap();
+                })
+                .map(|_| ())
+            });
+            assert!(
+                seen.recv_timeout(std::time::Duration::from_millis(100))
+                    .is_err(),
+                "nothing is reserved while the cleanup runs"
+            );
+            drop(permit);
+            waiting.join().unwrap().unwrap();
+        });
         assert!(
             start_promotion(&mut store, "p", &[3], start(), &|| ()).is_err(),
             "a fact"
         );
-        start_promotion(&mut store, "p", &[1, 2], start(), &|| ()).unwrap();
         let failed = promotion(&store).unwrap();
         // The batch is kept for its repository's `owner/name` in lower case;
         // a name that is not one on github.com is refused before anything is

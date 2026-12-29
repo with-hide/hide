@@ -27,7 +27,7 @@ function fixture() {
   rest.navigator!.focused_checkout_id = checkout.id;
   const memory: ProjectMemory = {
     workspace_id: project.id, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-    rows: ROWS, questions: [], analysis: "idle", consent_required: false, usable_cards: ROWS.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
+    rows: ROWS, analysis: "idle", consent_required: false, usable_cards: ROWS.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
   };
   const ready: SnapshotRest = {
     ...rest,

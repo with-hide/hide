@@ -55,10 +55,15 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
     await personal.getByRole("button").first().click();
     await expect(personal.locator('[data-memory-facts="5"]')).toContainText("Personal");
     await screenshot(page, "memory-personal-outdated-dark");
-    await tab.locator('[data-memory-compare="2"]').click();
-    await expect(tab.locator("[data-memory-comparison]")).toContainText("Use a pooled connection for all writes.");
+    // A contradiction is Hide's to settle: nothing asks, the one stored as a question before goes by its document, and an opened card shows both sides.
+    await expect(tab.locator("[data-memory-questions]")).toHaveCount(0);
+    await expect(tab.locator('[data-memory-outdated="3"]')).toBeVisible();
+    const outdated = tab.locator('[data-memory-cards] [data-memory-card="4"]');
+    const toggle = outdated.locator("button[aria-expanded]").first();
+    await toggle.click();
+    await expect(outdated.locator("[data-memory-comparison]")).toContainText("Use one unpooled connection per write.");
     await screenshot(page, "memory-compare-dark");
-    await tab.locator('[data-memory-compare="2"]').click();
+    await toggle.click();
     // Return to this Memory, then the light/narrow state.
     await (await showProjectRow(page, page.locator("[data-project]", { hasText: "sample" }).locator("[data-checkout]").first())).click({ position: { x: 12, y: 8 } });
     await showProjectMemory(page);
@@ -86,12 +91,17 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
       await expect(tab.locator('[data-memory-outdated="4"] [data-memory-document]')).toHaveAttribute("title", "docs/architecture/repository-ownership-and-session-verification-guide.md");
       await expect.poll(() => tab.locator('[data-memory-outdated="4"]').evaluate((element) => element.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(element).lineHeight))).toBe(true);
       await screenshot(page, `memory-minimum-${language}`);
-      await tab.locator('[data-memory-compare="2"]').click();
-      await expect(tab.locator("[data-memory-comparison]")).toBeVisible();
+      await toggle.click();
+      await expect(outdated.locator("[data-memory-comparison]")).toBeVisible();
       await expect.poll(() => tab.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       await screenshot(page, `memory-minimum-compare-${language}`);
-      await tab.locator('[data-memory-compare="2"]').click();
+      await toggle.click();
+      await expect(outdated.locator("[data-memory-comparison]")).toHaveCount(0);
     }
+    // The operator can say the memory holds after all.
+    await toggle.click();
+    await outdated.locator('[data-memory-uphold="4"]').click();
+    await expect(tab.locator('[data-memory-outdated="4"]')).toHaveCount(0);
     // Optional bounded interactive inspection of this same private daemon through Aside.
     const inspection = process.env.HIDE_MEMORY_INSPECTION_FILE;
     if (inspection) {

@@ -5572,8 +5572,10 @@ pub struct ProjectMemorySnapshot {
     #[serde(serialize_with = "serialize_memory_rows")]
     #[cfg_attr(test, schemars(with = "Vec<MemoryRowSnapshot>"))]
     pub rows: Arc<Vec<MemoryRowSnapshot>>,
-    /// What the operator is asked about (B28): cards suggested for a
-    /// repository file, then promotions that ended without a pull request.
+    /// The cards the 제안 tab draws from (B28): the next bundle for the
+    /// Project's documents, and the attempts that failed. Memory itself asks
+    /// the operator nothing (operator decision 2026-12-29).
+    #[serde(skip)]
     pub questions: Vec<MemoryQuestionSnapshot>,
     pub analysis: MemoryAnalysisState,
     /// Only the card admitted by the running check, never the whole backlog.
@@ -5702,9 +5704,6 @@ pub enum MemoryPromotionState {
     /// The card's decision is not built yet and another branch builds it:
     /// that branch's pull request carries the card into its file.
     Building,
-    /// The card's decision is not built and no branch builds it; the card is
-    /// asked about once.
-    Unbuilt,
     /// The card is committed on its batch's branch, which waits for the
     /// operator's decision (PRD hide-ai-branch-first-apply D-13).
     Ready,
@@ -5764,68 +5763,42 @@ impl From<&hide_memory::DocumentComparison> for MemoryDocumentSnapshot {
     }
 }
 
-/// One thing the Memory tab asks the operator (B28-B32).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[cfg_attr(test, schemars(rename = "MemoryQuestion"))]
+/// One card of a 제안 row that is not on its way into the documents (B28-B32).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MemoryQuestionSnapshot {
-    DocsDisagree {
-        number: u64,
-        title: String,
-        document: MemoryDocumentSnapshot,
-    },
-    /// "저장소 문서로 올릴까요?" with the counts that crossed the bar.
-    Promote {
-        number: u64,
-        title: String,
-        /// Distinct sessions that carried the operator's own words.
-        human_session_count: usize,
-        pulled_session_count: usize,
-    },
-    /// The attempt ended with no pull request, try again: "PR 없이 끝남", or,
-    /// when its agent never started, why.
+    /// The card is in the Project's next bundle.
+    Promote { number: u64, title: String },
+    /// Its attempt failed: it ended with nothing done or, when its agent
+    /// never started, why.
     Failed {
         number: u64,
         title: String,
         start_failure: Option<MemoryStartFailure>,
-    },
-    /// The card's decision is not built and no branch builds it: "아직 안
-    /// 만든 결정", with what the agent saw, until the operator leaves it.
-    Unbuilt {
-        number: u64,
-        title: String,
-        reason: Option<String>,
+        /// Hide may still start it again by itself, which it does where it
+        /// fixes ahead; where the operator pressed, the failure is theirs.
+        retries: bool,
     },
 }
 
 impl MemoryQuestionSnapshot {
-    /// Whether the Memory tab asks it: a card against a document is
-    /// Memory's; a card's way into the documents is the 제안 tab's (PRD
-    /// hide-ai-suggestions D-02).
-    pub fn memory_tab_owns(&self) -> bool {
+    pub fn number(&self) -> u64 {
         match self {
-            Self::DocsDisagree { .. } => true,
-            Self::Promote { .. } | Self::Failed { .. } | Self::Unbuilt { .. } => false,
+            Self::Promote { number, .. } | Self::Failed { number, .. } => *number,
         }
     }
 }
 
 /// Why a failed promotion's agent never started, as its spawn answered.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemoryStartFailure {
     pub code: MemoryStartFailureCode,
     /// The last line the new pane's shell showed for `shell_starting`, at
-    /// most [`MemoryStartFailure::DETAIL_CHARS`] characters, or the reason
-    /// a worker could not process a card; the other
+    /// most [`MemoryStartFailure::DETAIL_CHARS`] characters; the other
     /// answers' words are the diagnostic log's (`promotion.start_failed`).
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryStartFailureCode {
     /// The new pane's shell stopped in its startup files (a question).
     ShellStarting,
@@ -5834,7 +5807,6 @@ pub enum MemoryStartFailureCode {
     /// Hide's hook for the agent is not in place where it would run; that
     /// machine's row in Settings says why.
     AgentHookNotReady,
-    CardNotProcessed,
     /// Any other answer: the device, the lock, the engine's refusal.
     Other,
 }
@@ -5852,10 +5824,6 @@ impl MemoryStartFailure {
         match crate::coordination::split_refusal(failure) {
             (crate::agent_start::SHELL_STARTING, detail) => Self {
                 code: MemoryStartFailureCode::ShellStarting,
-                detail: detail.and_then(short),
-            },
-            ("card_not_processed", detail) => Self {
-                code: MemoryStartFailureCode::CardNotProcessed,
                 detail: detail.and_then(short),
             },
             (code, _) => Self {
@@ -6063,8 +6031,8 @@ pub enum MemoryAction {
     Promote,
     /// "안 올림": not until the card changes (B29).
     Dismiss,
+    /// The card holds over the document Hide went by.
     CardRight,
-    DocRight,
     /// Bring an archived card back (B22).
     Revive,
     /// Hold the card out of the hooks until it is checked again (B27).
@@ -6084,7 +6052,6 @@ impl MemoryAction {
             Self::Promote => "promote",
             Self::Dismiss => "dismiss",
             Self::CardRight => "card_right",
-            Self::DocRight => "doc_right",
             Self::Revive => "revive",
             Self::Recheck => "recheck",
             Self::UndoChange => "undo_change",
@@ -11475,13 +11442,6 @@ mod memory_start_failure_tests {
             MemoryStartFailure {
                 code: MemoryStartFailureCode::Other,
                 detail: None,
-            }
-        );
-        assert_eq!(
-            MemoryStartFailure::of("card_not_processed\u{1f}The owning guide is unavailable"),
-            MemoryStartFailure {
-                code: MemoryStartFailureCode::CardNotProcessed,
-                detail: Some("The owning guide is unavailable".to_owned()),
             }
         );
     }

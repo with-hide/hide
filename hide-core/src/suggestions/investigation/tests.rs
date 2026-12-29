@@ -552,6 +552,7 @@ impl crate::suggestions::worker::Sink for ReadySink {
         &self,
         _: Vec<crate::suggestions::apply::FollowedAttempt>,
         _: Vec<crate::suggestions::watch::WatchedLine>,
+        _: u64,
     ) {
     }
     fn can_apply(&self, _: &crate::suggestions::store::ProjectLocation, _: Outcome) -> bool {

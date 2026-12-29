@@ -14,7 +14,6 @@ import { memoryReader } from "./memoryNotice";
 import { MemoryTab } from "./MemoryTab";
 import { catalogWorkspaces, frontCheckout, type ProjectSuggestions } from "./snapshot";
 import { useShellStore } from "./store";
-import { memoryTabCount } from "./suggestionList";
 import { SuggestionsTab } from "./SuggestionsTab";
 import { useUiStore, type HideAiTab } from "./ui";
 
@@ -126,7 +125,6 @@ function MemoryIntro({ actions }: { actions: Actions }) {
 function Body({ project, actions }: { project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const tab = useUiStore((state) => state.hideAiTab);
-  const memory = memoryTabCount(project);
   const intro = useIntroLine(project, actions);
   return (
     <Tabs value={tab} onValueChange={(next) => useUiStore.getState().showHideAiTab(next as HideAiTab)} className="min-h-0 flex-1 gap-0">
@@ -138,7 +136,7 @@ function Body({ project, actions }: { project: ProjectSuggestions; actions: Acti
           </div>
         ) : null}
         <TabsList aria-label={t("hideAiTool.tabs")}>
-          <TabCount value="memory" name={t("hideAiTool.tab.memory")} count={memory} />
+          <TabCount value="memory" name={t("hideAiTool.tab.memory")} count={0} />
           <TabCount value="suggestions" name={t("hideAiTool.tab.suggestions")} count={project.counts.suggestions} />
         </TabsList>
       </div>

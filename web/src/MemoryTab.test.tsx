@@ -38,7 +38,7 @@ const row = (number: number, overrides: Partial<MemoryRow> = {}): MemoryRow => (
 });
 const memory = (overrides: Partial<ProjectMemory> = {}): ProjectMemory => ({
   workspace_id: "p", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-  rows: [row(3), row(7)], questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
+  rows: [row(3), row(7)], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
   expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [], ...overrides,
 });
 
@@ -82,12 +82,6 @@ describe("the Memory tab", () => {
       root.render(<TooltipProvider><ToolRail actions={actions} />{tool === "memory" ? <MemoryTab actions={actions} /> : null}</TooltipProvider>);
     });
   }
-  /** Opens a question row's `⋯` menu, which a pointer press on its trigger does. */
-  const openRowMenu = async (number: number) => {
-    const trigger = document.body.querySelector<HTMLElement>(`[data-memory-row-menu='${number}']`);
-    if (!trigger) throw new Error(`missing menu of ${number}`);
-    await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-  };
   const sent = (kind: string) => events.filter((event) => event.kind === kind).map((event) => event.payload);
   const click = async (selector: string) => {
     // A dialog renders in a portal beside the tab.
@@ -120,7 +114,7 @@ describe("the Memory tab", () => {
   });
 
   it("opens the front Project's Memory from the rail whichever tool shows", async () => {
-    await render(memory({ questions: [{ kind: "failed", number: 7, title: "card 7", start_failure: null }] }), "changes");
+    await render(memory({}), "changes");
     expect(sent("memory_open")).toEqual([{ workspace_id: "p" }]);
   });
 
@@ -159,31 +153,19 @@ describe("the Memory tab", () => {
     expect(sent("memory_open")).toEqual([{ workspace_id: "p" }]);
   });
 
-  it("asks only whether a memory or its document is right, and leaves promotions to the 제안 tab (PRD hide-ai-suggestions D-02, B2)", async () => {
-    const document = { authority: "card_newer" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, operator_line: null, document_sentence: null, replacement: null };
+  it("asks the operator nothing: a memory its document holds over stays in the list, dim, until the operator says it is right", async () => {
+    const document = { authority: "outdated" as const, document: "docs/README.md", document_at_unix_ms: null, operator_at_unix_ms: 1, operator_line: "merge once it is green", document_sentence: null, replacement: null };
+    const comparison = { authority: "outdated" as const, document: "docs/README.md", document_text: "which grades block a merge", document_at_unix_ms: null, operator_text: "merge once it is green", operator_at_unix_ms: 1, source_session: null, document_sentence: null, replacement: null };
     await render(memory({
-      rows: [row(3), row(7), row(9)],
-      questions: [
-        { kind: "promote", number: 3, title: "card 3", human_session_count: 3, pulled_session_count: 9 },
-        { kind: "docs_disagree", number: 7, title: "card 7", document },
-        { kind: "failed", number: 9, title: "card 9", start_failure: null },
-      ],
+      rows: [row(3), row(7, { document_comparison: document })],
+      expanded: { number: 7, body: "Merge once CI is green.", cited_paths: [], sources: [], previous: null, changes: [], document_comparison: comparison },
     }));
-    const asked = container.querySelector("[data-memory-questions]");
-    expect([...asked!.querySelectorAll("[data-memory-question]")].map((element) => element.getAttribute("data-memory-question"))).toEqual(["docs_disagree"]);
-    // The promoted and failed memories stay in the list; their rows are in 제안.
-    expect([...container.querySelectorAll("[data-memory-cards] [data-memory-card]")].map((element) => element.getAttribute("data-memory-card"))).toEqual(["3", "9"]);
-    // Checked from the start: the one button applies it, and `기억이 틀림` is in the row's menu.
-    expect(container.querySelector<HTMLInputElement>("[data-memory-select='7']")?.getAttribute("aria-checked")).toBe("true");
-    await click("[data-memory-open-batch]");
-    await openRowMenu(7);
-    await click("[data-memory-dismiss='7']");
-    expect(sent("memory_action")).toEqual([
-      { workspace_id: "p", action: "promote", number: null, numbers: [7] },
-      { workspace_id: "p", action: "doc_right", number: 7 },
-    ]);
-    await render(memory({ questions: [{ kind: "promote", number: 3, title: "card 3", human_session_count: 3, pulled_session_count: 9 }] }));
     expect(container.querySelector("[data-memory-questions]")).toBeNull();
+    expect([...container.querySelectorAll("[data-memory-cards] [data-memory-card]")].map((element) => element.getAttribute("data-memory-card"))).toEqual(["3", "7"]);
+    expect(container.querySelector("[data-memory-outdated='7']")?.textContent).toContain("README.md");
+    expect(container.querySelector("[data-memory-uphold='3']")).toBeNull();
+    await click("[data-memory-uphold='7']");
+    expect(sent("memory_action")).toEqual([{ workspace_id: "p", action: "card_right", number: 7 }]);
   });
 
   it("says under each card why Memory holds it, and what happened behind a habit once it is open", async () => {
@@ -220,60 +202,6 @@ describe("the Memory tab", () => {
     expect(container.querySelector("[data-memory-card='7']")?.textContent).not.toContain("1,050");
     await render(memory({ rows: [row(3), row(7, { promotion: { ...promotion, state: "merged" } })] }));
     expect(container.querySelector("[data-memory-card='7']")?.textContent).toContain("AGENTS.md");
-  });
-
-  it("checks every confirmed correction up to five, leaves an unanswered comparison unchecked, and applies the checked ones", async () => {
-    const document = (authority: "card_newer" | "ask", at: number) => ({ authority, document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: at, operator_line: null, document_sentence: null, replacement: null });
-    const confirmed = [1, 2, 3, 4, 5, 6].map((number) => ({ kind: "docs_disagree" as const, number, title: `card ${number}`, document: document("card_newer", number) }));
-    await render(memory({ rows: [], questions: [...confirmed, { kind: "docs_disagree", number: 9, title: "card 9", document: document("ask", 99) }] }));
-    const box = (number: number) => container.querySelector<HTMLButtonElement>(`[data-memory-select='${number}']`)!;
-    // The five most recent are checked and the sixth cannot be added; the unanswered one cannot be checked at all.
-    expect([6, 5, 4, 3, 2, 1].map((number) => box(number).getAttribute("aria-checked"))).toEqual(["true", "true", "true", "true", "true", "false"]);
-    expect(box(1).disabled).toBe(true);
-    expect(box(9).disabled).toBe(true);
-    expect(container.querySelector("[data-memory-open-batch]")?.textContent).toBe("Apply to 5 documents");
-    await click("[data-memory-select='6']");
-    expect(box(1).disabled).toBe(false);
-    await click("[data-memory-open-batch]");
-    expect(sent("memory_action").at(-1)).toEqual({ workspace_id: "p", action: "promote", number: null, numbers: [5, 4, 3, 2] });
-    for (const number of [5, 4, 3, 2]) await click(`[data-memory-select='${number}']`);
-    expect(container.querySelector<HTMLButtonElement>("[data-memory-open-batch]")?.disabled).toBe(true);
-  });
-
-  it("shows a confirmed correction as the document sentence struck, its replacement, and the operator's words", async () => {
-    const document = { authority: "card_newer" as const, document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: Date.UTC(2026, 9, 20, 12), operator_line: "never run the full suite", document_sentence: "Run the full suite before a merge.", replacement: "Run only the lane the diff touches." };
-    await render(memory({ questions: [{ kind: "docs_disagree", number: 3, title: "card 3", document }] }));
-    const shown = container.querySelector("[data-memory-card='3'][data-memory-question]")!;
-    expect(shown.querySelector("del[data-memory-sentence='document']")?.textContent).toBe("Run the full suite before a merge.");
-    expect(shown.querySelector("ins[data-memory-sentence='replacement']")?.textContent).toBe("Run only the lane the diff touches.");
-    expect(shown.querySelector("[data-memory-said]")?.textContent).toContain('"never run the full suite"');
-    expect(shown.querySelector("[data-memory-document]")?.textContent).toBe("TESTING.md");
-    // Without a stored pair only the operator's line and 비교 remain.
-    await render(memory({ questions: [{ kind: "docs_disagree", number: 3, title: "card 3", document: { ...document, document_sentence: null, replacement: null } }] }));
-    expect(container.querySelector("[data-memory-pair]")).toBeNull();
-    expect(container.querySelector("[data-memory-said]")).not.toBeNull();
-    expect(container.querySelector("[data-memory-compare='3']")).not.toBeNull();
-  });
-
-  it("shows an unanswered comparison as the document's and the memory's sentence, and answers it", async () => {
-    const document = { authority: "ask" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, document_sentence: "Keep the hook slow.", replacement: "Keep the hook under 100 ms.", operator_line: null };
-    await render(memory({ questions: [{ kind: "docs_disagree", number: 3, title: "card 3", document }] }));
-    expect(container.querySelector("[data-memory-sides]")?.textContent).toBe("Doc:Keep the hook slow.Memory:Keep the hook under 100 ms.");
-    expect(container.querySelector("[data-memory-open-batch]")).toBeNull();
-    await click("[data-memory-promote='3']");
-    expect(sent("memory_action").at(-1)).toEqual({ workspace_id: "p", action: "card_right", number: 3 });
-  });
-
-  it("discloses a whole question row while its checkbox and buttons act on their own", async () => {
-    const document = { authority: "card_newer" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, operator_line: null, document_sentence: null, replacement: null };
-    await render(memory({ questions: [{ kind: "docs_disagree", number: 3, title: "card 3", document }] }));
-    await click("[data-memory-select='3']");
-    expect(sent("memory_expand")).toEqual([]);
-    await click("[data-memory-compare='3']");
-    expect(sent("memory_expand")).toEqual([{ workspace_id: "p", number: 3 }]);
-    events.length = 0;
-    await click("[data-memory-row-toggle='3']");
-    expect(sent("memory_expand")).toEqual([{ workspace_id: "p", number: 3 }]);
   });
 
   it("names the program of a gitlab.com project's host when it could not say whether the promotion's pull request came", async () => {
@@ -317,7 +245,7 @@ describe("the Memory tab", () => {
     const mark = container.querySelector("[data-memory-card='3'] [data-memory-verifying]");
     expect(mark).toBeNull();
     expect(container.querySelectorAll("[data-memory-checks]")).toHaveLength(1);
-    expect(container.querySelector("[data-memory-checks]")?.textContent).toContain("Unverified memories wait for a check");
+    expect(container.querySelector("[data-memory-checks]")?.textContent).toContain("Hide is still checking these memories");
     expect(container.querySelector("[data-memory-card='3']")?.className).toContain("opacity-");
     expect(container.querySelector("[data-memory-card='7'] [data-memory-verifying]")).toBeNull();
     // One status line at a time: a promotion that runs draws its own.

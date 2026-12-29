@@ -18,7 +18,7 @@ use crate::model::{
     SuggestionBranchPush, SuggestionBranchSnapshot, SuggestionCountsSnapshot,
     SuggestionDismissedSnapshot, SuggestionEscalationSnapshot, SuggestionEvidenceKind,
     SuggestionEvidenceSnapshot, SuggestionGlobalSnapshot, SuggestionGroup, SuggestionHold,
-    SuggestionLocalSnapshot, SuggestionMemorySnapshot, SuggestionRowSnapshot,
+    SuggestionLocalSnapshot, SuggestionMemoryCard, SuggestionRowSnapshot,
     SuggestionSettingsSnapshot, SuggestionSignalSnapshot, SuggestionSource, SuggestionState,
     SuggestionWatchSnapshot, SuggestionsAi, SuggestionsGithub, SuggestionsSnapshot,
     SuggestionsStatus, SuggestionsUnavailable,
@@ -177,11 +177,10 @@ fn suggestion_local_snapshot() -> SuggestionLocalSnapshot {
     }
 }
 
-fn suggestion_memory_snapshot() -> SuggestionMemorySnapshot {
-    SuggestionMemorySnapshot {
-        body: Some(text("body")),
-        human_sessions: 1,
-        pulled_sessions: 1,
+fn suggestion_memory_card() -> SuggestionMemoryCard {
+    SuggestionMemoryCard {
+        number: 1,
+        title: text("title"),
     }
 }
 
@@ -207,16 +206,12 @@ fn suggestion_row_snapshot() -> SuggestionRowSnapshot {
         watch: Some(suggestion_watch_snapshot()),
         local: Some(suggestion_local_snapshot()),
         evidence_unconfirmed: true,
-        memory_cards: vec![1],
-        memory: Some(suggestion_memory_snapshot()),
+        cards: vec![suggestion_memory_card()],
     }
 }
 
 fn suggestion_counts_snapshot() -> SuggestionCountsSnapshot {
-    SuggestionCountsSnapshot {
-        suggestions: 1,
-        rail: 1,
-    }
+    SuggestionCountsSnapshot { suggestions: 1 }
 }
 
 fn suggestion_global_snapshot() -> SuggestionGlobalSnapshot {
