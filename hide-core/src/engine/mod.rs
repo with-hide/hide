@@ -245,6 +245,11 @@ pub(crate) trait Engine: Send + Sync {
         Ok(false)
     }
 
+    /// The agent in `pane` began a turn, as its hook reported: one too short
+    /// for its screen to be read at work is a turn all the same
+    /// (`own::agents::Live::unturned`).
+    fn turn_taken(&self, _pane: &str) {}
+
     /// The resumes a heal typed since the last call, each given once, in
     /// the order typed (PRD letters-missions-simplify B17, B18): the core
     /// owes what each heal says from these, whatever order the resumed

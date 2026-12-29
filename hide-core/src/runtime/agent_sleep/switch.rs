@@ -182,6 +182,8 @@ impl Runtime {
                 Asks::AnotherAccount => Err("agent_switch_question".into()),
                 Asks::RefusedSend | Asks::UsageLimit => Ok(true),
             },
+            // A question no rule names, such as a menu of its start.
+            _ if row.blocked => Err("agent_switch_question".into()),
             _ => Ok(true),
         }
     }

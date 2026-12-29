@@ -1684,13 +1684,13 @@ pub fn switch_next_action(code: &str) -> &'static str {
             "The agent did not quit and runs on where it was; look at it with hide agent read <id>, then retry"
         }
         "agent_switch_not_resumed" => {
-            "The conversation was moved but the agent did not start on the profile; look at its pane with hide agent read <id>. Retry, or name the profile it came from to go back"
+            "The agent did not open its conversation on the profile; look at its pane with hide agent read <id>. Retry, or name the profile it came from to go back"
         }
         "agent_switch_not_copied" => {
-            "The conversation could not be copied to the profile's account, so the agent goes on where it was; the reason is in Hide's diagnostic log"
+            "The conversation could not be copied to the profile's account, so the agent stays where it was; the reason is in Hide's diagnostic log"
         }
         "agent_switch_diverged" => {
-            "The profile's account already holds this conversation with turns of its own, so nothing was overwritten and the agent goes on where it was; name another profile, or start a new agent there"
+            "The profile's account already holds this conversation with turns of its own, so nothing was overwritten and the agent stays where it was; name another profile, or start a new agent there"
         }
         "agent_switch_not_opened" => {
             "The agent was started on the profile but did not open its conversation; look at it with hide agent read <id>"

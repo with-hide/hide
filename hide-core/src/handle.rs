@@ -1940,6 +1940,9 @@ impl Core {
                 // One the engine did not heal was never cut (PRD
                 // letters-missions-simplify D-19, B17).
                 Ok(healed) => {
+                    if report.turn == Some(hide_node_link::panes::HookTurn::Working) {
+                        engine.turn_taken(&pane);
+                    }
                     // A resume the engine said is taken and settled first,
                     // in the same step, so this report never meets one
                     // taken and not settled.

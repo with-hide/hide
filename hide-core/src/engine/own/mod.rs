@@ -1957,6 +1957,10 @@ impl<'g> Engine for OwnEngine<'g> {
             .unwrap_or_else(PoisonError::into_inner) = carried;
     }
 
+    fn turn_taken(&self, pane: &str) {
+        self.topology().turn_taken(pane);
+    }
+
     fn hook_session(
         &self,
         pane: &str,

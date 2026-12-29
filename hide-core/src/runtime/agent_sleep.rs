@@ -888,12 +888,16 @@ impl Runtime {
                 if agent_sleep_engine::stayed(&reason)
                     && let Some(from) = record.moved_from.take()
                 {
-                    // Asleep where it was, should it not wake there at once.
+                    // Should it not wake there at once either, it reads as
+                    // any wake that did not start, and is asked again.
                     record.profile = from.profile;
-                    record.phase = SleepPhase::Sleeping;
-                    record.reason = None;
+                    record.reason = Some(agent_sleep_engine::WAKE_NOT_READY.to_owned());
                     self.end_agent_switch(pane_id, Err(switch::stayed_code(&reason)));
-                    self.begin_agent_wake(pane_id, mode, "switch_back");
+                    if !self.begin_agent_wake(pane_id, mode, "switch_back") {
+                        self.letter_wakes.failed_wake(pane_id, true);
+                        self.persist_ui_state();
+                        self.refresh_sleep_rows_of(pane_id);
+                    }
                     return true;
                 }
                 self.letter_wakes.failed_wake(pane_id, passing);

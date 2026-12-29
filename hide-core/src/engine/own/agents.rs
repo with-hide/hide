@@ -460,9 +460,13 @@ pub(super) struct Live {
     /// could not make. The agent's projection carries it, for the row that
     /// says why the agent stopped.
     pub(super) asks: Option<Asks>,
-    /// Whether the notice of a used-up usage limit on its screen is the one
-    /// its conversation already held when it was resumed.
-    pub(super) old_limit: OldLimit,
+    /// The conversation it was started to resume has taken no turn here yet
+    /// ([`PaneAgent::turn_taken`]), so the notice of a used-up usage limit on
+    /// its screen is the one it stopped at before: Codex CLI 0.180.0 draws it
+    /// again as the last block (seen 2026-12-29). In another account, or
+    /// after the reset, that stops nothing; read as a stop, it held the row
+    /// in Needs You and kept every letter from the agent.
+    pub(super) unturned: bool,
     pub(super) status: Status,
     /// Blocked by a fallback rule without a visible prompt or a program report.
     pub(super) inferred_blocker: bool,
@@ -481,10 +485,7 @@ pub(super) struct Live {
 impl PaneAgent {
     /// An agent the engine starts now.
     pub(super) fn started(kind: &str, name: Option<&str>, session: Option<String>) -> Self {
-        let old_limit = match session {
-            Some(_) => OldLimit::Expected,
-            None => OldLimit::Past,
-        };
+        let unturned = session.is_some();
         Self {
             kind: kind.to_owned(),
             name: name.map(str::to_owned),
@@ -494,11 +495,17 @@ impl PaneAgent {
                 Live {
                     started: Some(now),
                     settles_from: Some(now),
-                    old_limit,
+                    unturned,
                     ..Live::default()
                 }
             },
         }
+    }
+
+    /// The agent takes a turn of its own, as its screen or its hook says: a
+    /// notice its screen shows from now on is this run's.
+    pub(super) fn turn_taken(&mut self) {
+        self.live.unturned = false;
     }
 
     /// An agent of `kind` the pane shows running: a program a definition
@@ -671,34 +678,6 @@ impl PaneAgent {
             && self.live.ready != StartReady::Waiting
             && (matches!(self.live.status, Status::Idle | Status::Done) || self.live.rest_unread)
             && self.settle_passed(now)
-    }
-}
-
-/// A resumed conversation that stopped at its account's usage limit draws
-/// that notice again as its last block (Codex CLI 0.180.0, seen 2026-12-29),
-/// though the agent has taken no turn since: in another account, or after the
-/// reset, nothing stops it. Read as a stop, it held the row in Needs You and
-/// kept every letter from the agent.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum OldLimit {
-    /// A notice is this run's own.
-    #[default]
-    Past,
-    /// The start resumed a conversation, which may draw one.
-    Expected,
-    /// The screen shows one, until it reads anything else.
-    Shown,
-}
-
-impl OldLimit {
-    /// Where it stands after a read that shows the notice (`limit`) or the
-    /// agent at work.
-    fn after(self, limit: bool, working: bool) -> Self {
-        match self {
-            Self::Expected | Self::Shown if limit => Self::Shown,
-            Self::Expected if !working => Self::Expected,
-            _ => Self::Past,
-        }
     }
 }
 
@@ -1124,11 +1103,10 @@ pub(super) fn apply(
                     .and_then(|definition| definition.screen.as_ref())
                     .and_then(|screen| screen.rules.asks_of(rule))
             });
-            current.live.old_limit = current.live.old_limit.after(
-                asks == Some(Asks::UsageLimit),
-                *state == ScreenState::Working,
-            );
-            old_notice = current.live.old_limit == OldLimit::Shown;
+            if *state == ScreenState::Working {
+                current.turn_taken();
+            }
+            old_notice = current.live.unturned && asks == Some(Asks::UsageLimit);
             let asks = asks.filter(|_| !old_notice);
             // The projection carries it, so a change of it alone publishes,
             // as a move from one stop to another the status does not show.
@@ -2092,8 +2070,10 @@ mod tests {
     /// it.
     /// with-hide/hide#3359: a conversation that stopped at its usage limit and
     /// is resumed, in another account or after the reset, draws the old notice
-    /// again and is at rest, so it takes letters; a notice its own next turn
-    /// brings stops it, as does one an agent started anew meets.
+    /// again and is at rest, so it takes letters, whatever else its screen
+    /// shows in between; a notice its own turn brings stops it, whether its
+    /// screen or only its hook showed that turn, as does one a new
+    /// conversation meets.
     #[test]
     fn a_limit_notice_the_resumed_conversation_draws_again_stops_nothing() {
         let read = |state: ScreenState, rule: Option<&str>| PaneFacts {
@@ -2106,33 +2086,36 @@ mod tests {
             ..PaneFacts::default()
         };
         let limit = || read(ScreenState::Blocked, Some("usage_limit_reached"));
+        let started = |session: Option<&str>| {
+            let mut pane = Pane::new();
+            let session = session.map(str::to_owned);
+            pane.agent = Some(PaneAgent::started("codex", Some("worker"), session));
+            pane.facts(read(ScreenState::Unknown, None));
+            pane.facts(limit());
+            pane
+        };
         let now = |pane: &Pane| {
             let live = &pane.agent.as_ref().unwrap().live;
             (live.status, live.asks)
         };
-        let mut pane = Pane::new();
-        pane.agent = Some(PaneAgent::started(
-            "codex",
-            Some("worker"),
-            Some("s-1".to_owned()),
-        ));
-        pane.facts(read(ScreenState::Unknown, None));
-        pane.facts(limit());
-        assert_eq!(now(&pane), (Status::Idle, None));
-        // Its next turn, even one too short to be read at work.
-        pane.facts(read(ScreenState::Unknown, None));
-        pane.facts(limit());
-        assert_eq!(now(&pane), (Status::Blocked, Some(Asks::UsageLimit)));
+        let rests = (Status::Idle, None);
+        let stopped = (Status::Blocked, Some(Asks::UsageLimit));
 
-        let mut worked = Pane::new();
-        worked.agent = Some(PaneAgent::started(
-            "codex",
-            Some("worker"),
-            Some("s-1".to_owned()),
-        ));
+        let mut worked = started(Some("s-1"));
+        assert_eq!(now(&worked), rests);
+        worked.facts(read(ScreenState::Unknown, None));
+        worked.facts(limit());
+        assert_eq!(now(&worked), rests, "a menu opened over it and closed");
         worked.facts(read(ScreenState::Working, None));
         worked.facts(limit());
-        assert_eq!(now(&worked), (Status::Blocked, Some(Asks::UsageLimit)));
+        assert_eq!(now(&worked), stopped);
+
+        let mut refused_at_once = started(Some("s-1"));
+        refused_at_once.agent.as_mut().unwrap().turn_taken();
+        refused_at_once.facts(limit());
+        assert_eq!(now(&refused_at_once), stopped);
+
+        assert_eq!(now(&started(None)), stopped);
     }
 
     #[test]

@@ -2276,6 +2276,16 @@ impl Topology {
         }
     }
 
+    /// The agent in `pane` began a turn ([`PaneAgent::turn_taken`]); a pane
+    /// that is gone, or runs none, has none to note.
+    pub(super) fn turn_taken(&mut self, pane: &str) {
+        if let Ok(held) = self.pane_mut(pane)
+            && let Some(agent) = held.agent.as_mut()
+        {
+            agent.turn_taken();
+        }
+    }
+
     /// Records the session the `kind` agent in `pane` runs: on the agent the
     /// pane runs, or on a new record of it when the pane's agent has not
     /// shown yet (a start's report can come first). Whether anything moved.
