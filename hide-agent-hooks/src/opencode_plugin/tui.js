@@ -23,9 +23,9 @@ const SAY_BUDGET_MS = 1000;
 // While the server half does not answer, as where it could not load, its word waits twice as long each time, up to this.
 const SAY_AGAIN_MS = 15000;
 const CHILD_LIMIT = 64;
-// How long the start waits for OpenCode's server to make its conversation, and how often it looks for the default model.
+// How long the start waits for OpenCode's server to read its settings and make its conversation, and how often it looks.
 const OPEN_BUDGET_MS = 20000;
-const DEFAULT_EVERY_MS = 50;
+const OPEN_EVERY_MS = 50;
 // The prompt's file holds it as the start's own word would have.
 const PROMPT_OPTION = "--prompt=";
 
@@ -114,11 +114,25 @@ function takeStart() {
   return Object.keys(start).length ? start : null;
 }
 
+const folderHere = (api) => ({ directory: api.location?.directory ?? process.cwd() });
+
+/**
+ * Once OpenCode's server has read the settings of this folder, or at `end`. Until then it offers the models of any
+ * provider whose key is in the environment and none of the person's own, so a first prompt would go to another one. Its
+ * list of plugins is empty until that moment, and holds Hide's from then on.
+ */
+async function settled(api, end) {
+  const location = folderHere(api);
+  while (!(await api.client.plugin.list({ location }))?.data?.length && Date.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, OPEN_EVERY_MS));
+  }
+}
+
 /** The conversation such a start opens, or why there is none: a copy of the one it forks, or a new one. */
 async function makeConversation(api, { model, effort, fork }) {
   const end = Date.now() + OPEN_BUDGET_MS;
   if (fork) return answered(api.client.session.fork({ sessionID: fork }), end);
-  const location = { directory: api.location?.directory ?? process.cwd() };
+  const location = folderHere(api);
   let chosen;
   if (model) {
     const [providerID, ...id] = model.split("/");
@@ -126,11 +140,12 @@ async function makeConversation(api, { model, effort, fork }) {
     chosen = { providerID, id: id.join("/") };
   }
   // An effort is one of a model's, and a server that just started does not know its default model yet.
+  if (!chosen) await settled(api, end);
   while (!chosen) {
     const { data } = (await api.client.model.default({ location })) ?? {};
     if (data) chosen = { providerID: data.providerID, id: data.id };
     else if (Date.now() > end) throw new Error("OpenCode has no default model to take the effort");
-    else await new Promise((resolve) => setTimeout(resolve, DEFAULT_EVERY_MS));
+    else await new Promise((resolve) => setTimeout(resolve, OPEN_EVERY_MS));
   }
   return answered(api.client.session.create({ location, model: effort ? { ...chosen, variant: effort } : chosen }), end);
 }
@@ -156,8 +171,10 @@ function refuse(api, { model, effort, fork }, error) {
 function setup(api) {
   const start = takeStart();
   const watch = watchPane(api);
-  if (!start) return watch?.close;
-  return open(api, start, watch).then(() => watch?.close);
+  if (start) return open(api, start, watch).then(() => watch?.close);
+  // OpenCode sends the command line's prompt as soon as it knows any model.
+  if (!watch || !process.argv.some((word) => word.startsWith(PROMPT_OPTION))) return watch?.close;
+  return settled(api, Date.now() + OPEN_BUDGET_MS).catch(() => {}).then(() => watch.close);
 }
 
 /** The words of the start's first prompt, whose file goes once it is read; nothing without one. */

@@ -76,6 +76,8 @@ export class OpenCode {
   /** What the terminals' own plugin sent as a person's prompt, with what the model reads before it. */
   asked = [];
   made = 0;
+  /** Whether the server read the settings of the folder. */
+  settings = true;
   // What terminals said that no server half took.
   unheard = 0;
 
@@ -188,10 +190,10 @@ export class OpenCode {
 
   /**
    * A terminal in pane `id`, or outside every pane, showing the conversation `sessionID` or its start screen, started
-   * with the variables `env`. As OpenCode does, it shows and sends nothing before the plugin is set
+   * with the variables `env` and the words `argv`. As OpenCode does, it shows and sends nothing before the plugin is set
    * up; `opened` is that, so a test can look at what stands by then.
    */
-  async terminal(id, sessionID, env = {}) {
+  async terminal(id, sessionID, env = {}, argv = []) {
     const view = { sessionID, mode: "base", pending: [], focused: { plainText: "" }, toasts: [] };
     const names = { ...(id ? { HIDE_PANE_ID: id, HIDE_STATE_DIR: STATE } : {}), ...env };
     Object.assign(process.env, names);
@@ -199,6 +201,7 @@ export class OpenCode {
     const api = {
       location: { directory: PROJECT },
       client: {
+        plugin: { list: async () => ({ location: {}, data: this.settings ? [{ id: "hide.server" }] : [] }) },
         model: { default: async () => ({ location: {}, data: this.defaultModel ?? null }) },
         session: {
           create: async ({ location, model }) => {
@@ -263,7 +266,9 @@ export class OpenCode {
     const { default: tui } = await import(`${pathToFileURL(path.join(this.folder, "tui.js")).href}?${id}${this.terminals.length}`);
     this.terminals.push(view);
     // The file is loaded and the first of its setup runs before anything else does.
+    process.argv.push(...argv);
     const setup = tui.setup(api);
+    process.argv.splice(process.argv.length - argv.length, argv.length);
     view.left = Object.keys(names).filter((name) => name in process.env);
     for (const name of Object.keys(names)) delete process.env[name];
     view.opened = Promise.resolve(setup).then((cleanup) => (view.cleanup = cleanup));

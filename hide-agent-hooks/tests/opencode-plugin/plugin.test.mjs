@@ -374,6 +374,26 @@ test("a start with a model opens a conversation that has it before OpenCode send
   assert.equal(host.asked.length, 2, "one with no prompt sends none");
 });
 
+test("no first prompt goes before OpenCode read its settings, which name the model it goes to", async (t) => {
+  const { host } = await two(t);
+  host.settings = false;
+  host.defaultModel = { providerID: "other", id: "by-its-key" };
+  const plain = await host.terminal("w1:p3", undefined, {}, ["--prompt=fix it"]);
+  const effort = await host.terminal("w1:p4", undefined, { [EFFORT]: "low", ...prompted("fix it") });
+  let opened = 0;
+  for (const view of [plain, effort]) view.opened.then(() => (opened += 1));
+  await sleep(300);
+  assert.deepEqual([opened, host.asked], [0, []], "OpenCode sends nothing while it waits for a plugin");
+  host.defaultModel = { providerID: "acme", id: "usual" };
+  host.settings = true;
+  await Promise.all([plain.opened, effort.opened]);
+  assert.deepEqual(host.sessions.get(effort.sessionID).model, { providerID: "acme", id: "usual", variant: "low" });
+  // One with no prompt has nothing to hold back.
+  host.settings = false;
+  const bare = await host.terminal("w1:p5");
+  assert.equal(typeof bare.cleanup, "function");
+});
+
 test("a start whose conversation cannot be made ends in words and sends nothing", async (t) => {
   const { host } = await two(t);
   const words = [];

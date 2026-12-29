@@ -64,6 +64,8 @@ The terminal half takes them out of its environment as it loads, and the server 
   `[launch] prompt_file` names the variable that hands the terminal half the private file the first prompt is in, and the file goes as it is read.
 - With no first prompt the pane opens on an empty conversation that already names the model under its prompt; closed unused, it stays in OpenCode's list.
 - An effort alone goes with OpenCode's default model, which a server that just started learns within a second.
+- **No first prompt goes before the server read the folder's settings**, with no model chosen either: until every plugin is set up OpenCode offers the models of any provider whose key is in the environment, and sent a start line's prompt to one of those (2.6.7, a Windows runner, 2026-12-29; every time beside a plugin that took 1.5 s).
+  The terminal half waits while the server's list of plugins is empty, for 20 seconds at most.
 - A model or an effort OpenCode does not have is said by the pane, at once under the prompt (`nope (unavailable)`) and as the first turn's error (`Model unavailable: …`, `Variant unavailable for …`), and nothing goes to another model.
   A name with no provider, or a server that does not answer for 20 seconds, ends the program with the reason in the pane, and nothing was sent.
 - A prompt sent this way is words: one that begins with `/` is no command, as it is when the start names no model.
