@@ -123,19 +123,6 @@ function MemoryIntro({ actions }: { actions: Actions }) {
   );
 }
 
-/** Memory is off for every project: one line says where, since the project's own switch cannot turn it on. */
-function MemoryOffForAll({ actions }: { actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const off = useShellStore((state) => state.rest?.status?.background_ai?.memory === false);
-  if (!off) return null;
-  return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-sm gap-y-xxs px-lg pt-md text-caption text-subtle-foreground" data-memory-off-for-all="true">
-      <span className="break-keep">{t("hideAi.memoryOff")}</span>
-      <Button variant="text-link" size="inline" onClick={() => actions.openSettings("hideAi")}>{t("hideAi.memoryOffOpen")}</Button>
-    </div>
-  );
-}
-
 function Body({ project, actions }: { project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const tab = useUiStore((state) => state.hideAiTab);
@@ -159,7 +146,6 @@ function Body({ project, actions }: { project: ProjectSuggestions; actions: Acti
         <SuggestionsTab project={project} actions={actions} />
       </TabsContent>
       <TabsContent value="memory" className="flex min-h-0 flex-col" data-tool="memory">
-        <MemoryOffForAll actions={actions} />
         <MemoryTab actions={actions} />
       </TabsContent>
     </Tabs>

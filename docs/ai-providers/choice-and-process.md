@@ -19,7 +19,8 @@ The file names a provider, a model per provider, whether Hide AI is on, an order
 ```json
 {
   "provider": "claude",
-  "models": { "claude": "sonnet", "codex": "gpt-5.6-luna" },
+  "models": { "claude": "opus" },
+  "models_version": 2,
   "enabled": true,
   "fallback": [{ "provider": "codex", "model": "gpt-5.6-luna" }],
   "agent_summary": true,
@@ -52,6 +53,11 @@ A profile item is written as its agent with a `profile` field beside it, and its
 
 A file of default items alone is written byte for byte as before: `profile`, `profile_models` and `profile_machines` are left out when empty.
 A Hide that predates items ignores those fields, so it reads Runs on as its agent's default and drops a fallback entry of the Runs on agent or of an agent already listed, and its next write drops the profiles; [INSTALL.md](../INSTALL.md#what-each-system-supports) records that limit.
+`models` holds only what the operator picked, and `models_version` says so.
+An earlier Hide wrote each provider's default model there itself, so in a file without that field an entry equal to its provider's default is no pick; an entry that differs, such as `haiku`, was and stays.
+`ai_settings` with `model_auto` takes an item's pick away (`알아서` in Settings), and the snapshot's `model_picked` says whether Runs on has one.
+An item nobody picked a model for is asked for its provider's default, except by Memory, whose reading of every conversation asks the provider's light model where the registry names one (`light_model`, `haiku` for claude; `AiSettings::for_memory`): nobody waits for that answer, so the cheaper token matters more than its seconds.
+
 A profile item with no model of its own takes its agent's registry default, never the default item's choice, because a profile can run another provider's models.
 Another item of the Runs on agent may be a fallback; `add_fallback` refuses only the Runs on item itself and an item already listed.
 `models_by_item()` and `machines_by_item()` are what backends are built with: every agent's default item, and each profile item of the order.
@@ -75,13 +81,16 @@ Retired fallback entries are ignored, their raw per-provider model entries survi
 Off, the label analyzer asks nothing and cancels the request it is running, and no surface shows a label; worktree naming and Project Memory keep their own switches.
 Turning it does not rebuild the router, because it is not part of the router's choice.
 
+`memory` is the Settings › Hide AI › Memory switch for every project, on when the field is absent and written only when off.
+`memory_told` is the version of Memory's disclosure the operator answered, from the one-time notice, the Hide AI tool or Settings; until it is the version this build's Memory sends under (`hide_memory::MEMORY_DISCLOSURE_VERSION`), the snapshot's `memory_notice` asks for the answer and no project's Memory is turned on by itself.
+
 The defaults are the registry's own constants: `claude` with `sonnet`, `codex` with `gpt-5.6-luna`, and the CLI's own model for every other agent.
 `provider` is in the file only once it was chosen (`AiSettings.chosen`), so a file that only turned a switch makes no choice for the operator, and a settings value with nothing chosen asks no model anything (`router_config().enabled` is `enabled && chosen`).
 `AiSettings::provider_for_first_run(availability)` is the one rule for what a first run chooses: the first provider in the fixed order that is `Ready`, and none when none is, which leaves the feature off until the operator chooses.
 The core applies it, not the settings crate: while nothing is chosen and Use Hide AI is on, the coordinator asks only the agents that are switched on in this Mac's kit and installed whether they are signed in (`AiRequest.selecting`, availability only, no model list, every five minutes while the tab is closed and at once while it is open), and the first of the fixed order that answers `ready` is chosen with its default model and the choice is stored (D-18, D-27).
 Each connected device's switched-on agents are asked the same way (`AiRequest.devices`), and only once every agent switched on here has answered and none is signed in is the first agent signed in on a device chosen, in the devices' registered order, and stored with its device (PRD wsl-device B11).
 A stored choice is never replaced by that rule, an agent that is not switched on in the kit is never chosen by it, and with none signed in nothing is chosen and Hide features run without a model; signing in later is noticed without any setting being touched (B45, B47, B48).
-A file Hide wrote before this default changed names `haiku` for claude like any other choice, so it keeps haiku until the operator picks a model in Settings.
+A file Hide wrote while `haiku` was claude's default names it like any other choice, so it keeps haiku until the operator picks a model or `알아서` in Settings.
 A file that is not there means nobody has chosen, so the defaults stand and nothing is reported.
 A field that is missing takes its default and a field the crate does not know is ignored, so an older Hide reads a file a newer one wrote.
 A file that exists and cannot be read is never taken as the defaults in silence: Hide states the reason on the Hide AI tab and writes an `ai_settings` `settings.unreadable` record to its diagnostic log, and only then do the defaults apply.
@@ -92,11 +101,11 @@ A session with no home directory to write to reports that on the tab for the sam
 Choosing a provider changes which provider is asked first and nothing else.
 Every feature, Project Memory included, asks the chosen provider and then the fallback list under the policy below, while the router's retry, cooldown, cancellation, duplicate-suppression, process, and budget rules apply to all of them.
 
-The Hide AI tab reads `status.background_ai`, one section the core publishes (`hide-core/src/model.rs`, `BackgroundAiSnapshot`): `enabled`, `provider` (null until one is chosen) with its `profile`, `profile_missing`, `model` and `device` (null on the core's own machine), `chosen`, `agent_summary`, one `providers` row per registered agent in the fixed order (`agent` is the shared agent adapter id; `state` one of `ready`, `needs_login`, `usage_limited`, `not_installed`, `unavailable`, `unsupported`, `unread`, `installed`, `login_checked`, `selectable`, `retry_at_ms`, `model`, `models`, `models_fixed`, `cli_default`, and `models_unavailable_reason`), then the rows of each connected device's agents with its `device_id`, the ordered `fallback` list with each entry's `profile`, `profile_missing` and `device`, and `refusal`.
+The Hide AI tab reads `status.background_ai`, one section the core publishes (`hide-core/src/model.rs`, `BackgroundAiSnapshot`): `enabled`, `provider` (null until one is chosen) with its `profile`, `profile_missing`, `model` with `model_picked`, and `device` (null on the core's own machine), `chosen`, `agent_summary`, `memory` and `memory_notice`, one `providers` row per registered agent in the fixed order (`agent` is the shared agent adapter id; `state` one of `ready`, `needs_login`, `usage_limited`, `not_installed`, `unavailable`, `unsupported`, `unread`, `installed`, `login_checked`, `selectable`, `retry_at_ms`, `model`, `models`, `models_fixed`, `cli_default`, and `models_unavailable_reason`), then the rows of each connected device's agents with its `device_id`, the ordered `fallback` list with each entry's `profile`, `profile_missing` and `device`, and `refusal`.
 A row's `profile_models` carry each profile item's own `state`, `message`, `selectable`, `weekly` and `past_limit` beside its list, read with the profile's account, which is what Runs on and Add agent offer.
 An agent placed on a device that is not connected keeps a row whose state is `unavailable` with the code `device_not_connected`, and is not selectable until its device is back; a device's rows carry no weekly figure, since the usage reads are this machine's accounts.
 Every reason in it is a code the shell turns into words, never prose, an account, a path or a conversation, and the cause of a failed model-list read stays in the diagnostic log (B68) as an `ai.models.unavailable` record with the agent and a `reason=` code, written when the reason first appears or changes and not on every read.
-`ai_settings` carries `enabled`, `provider` (Runs on), `model` (for Runs on, or for an item in the fallback list, which keeps its own), `fallback_add`, `fallback_remove`, `profile` (the profile of whichever item the event names, absent for the built-in default), `device` (the connected device the `provider` or `fallback_add` agent runs on, absent or null for the core's own machine), `agent_summary` and the two observation hints; the core refuses an agent that the last read did not find selectable on that machine, or on a device that is not connected (`ai_settings.provider_not_selectable`), an unknown one (`ai_settings.unknown_provider`), a device Hide does not know (`ai_settings.unknown_device`), the Runs on agent as its own fallback (`ai_settings.fallback_is_runs_on`) and a listed one twice (`ai_settings.fallback_listed`).
+`ai_settings` carries `enabled`, `provider` (Runs on), `model` (for Runs on, or for an item in the fallback list, which keeps its own), `fallback_add`, `fallback_remove`, `profile` (the profile of whichever item the event names, absent for the built-in default), `device` (the connected device the `provider` or `fallback_add` agent runs on, absent or null for the core's own machine), `model_auto` (with `provider`), `memory`, `agent_summary` and the two observation hints; the core refuses an agent that the last read did not find selectable on that machine, or on a device that is not connected (`ai_settings.provider_not_selectable`), an unknown one (`ai_settings.unknown_provider`), a device Hide does not know (`ai_settings.unknown_device`), the Runs on agent as its own fallback (`ai_settings.fallback_is_runs_on`) and a listed one twice (`ai_settings.fallback_listed`).
 `refusal` is how the label analyzer last found the chosen item (`AiStanding`, written on the analyzer's thread after each job): its `profile`, its reason class (`profile_missing` among them), the end of a usage limit when the agent said, and the listed item a request made now would run on (`using` with `using_profile`), or none when no listed item can answer, which is the Runs on row's reason (B41, B42; PRD agent-profiles-phase2 B18).
 It is absent while the chosen agent answers and while Hide AI is off.
 

@@ -37,11 +37,13 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     await expect(tool.locator("[data-lane-header]")).toContainText("Hide AI");
     await expect(tool.locator("[data-lane-header]")).toContainText("hide-ai-repo");
 
-    // A Project that was never investigated is on, says when the first
-    // investigation comes, and shows the one-time line once, which it marks seen.
+    // A Project that was never investigated is on and opens on Memory, shows
+    // the one-time line once, which it marks seen, and its suggestions say
+    // when the first investigation comes.
     await expect(tool).toHaveAttribute("data-hide-ai", "on", { timeout: 15_000 });
     await expect(tool.locator('[data-hide-ai-switch="on"]')).toBeEnabled();
-    await expect(tool.locator('[data-hide-ai-tool-tab="suggestions"]')).toHaveAttribute("aria-selected", "true");
+    await expect(tool.locator('[data-hide-ai-tool-tab="memory"]')).toHaveAttribute("aria-selected", "true");
+    await tool.locator('[data-hide-ai-tool-tab="suggestions"]').click();
     await expect(tool.locator('[data-suggestions-status="first_run_pending"]')).toBeVisible();
     await expect(tool.locator("[data-hide-ai-intro]")).toBeVisible();
     await expect.poll(() => sent.get("suggestions_intro_seen") ?? 0).toBe(1);

@@ -7,7 +7,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { GITLAB } from "./gallery/PrCardScene";
 import { HideAiTool } from "./HideAiTool";
 import { clientI18n } from "./i18n/translator";
-import type { DeskSection, ProjectSuggestions, SnapshotRest } from "./snapshot";
+import type { BackgroundAi, DeskSection, ProjectSuggestions, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { ToolRail } from "./Tools";
 import { useUiStore } from "./ui";
@@ -45,6 +45,8 @@ describe("the Hide AI tool", () => {
   beforeEach(async () => {
     saved = useShellStore.getState();
     savedUi = useUiStore.getState();
+    // Most of these read the 제안 tab; the tool itself opens on Memory.
+    useUiStore.getState().showHideAiTab("suggestions");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     events = [];
     container = document.createElement("div");
@@ -102,6 +104,31 @@ describe("the Hide AI tool", () => {
     expect(q('[data-lane-tool="memory"] [data-lane-todo-count]')).toBeNull();
   });
 
+  it("says what Memory does and sends before anything of it, until the operator answers here or in the corner", async () => {
+    const untold = { ...rest.status!.background_ai!, memory: true, memory_notice: true } as BackgroundAi;
+    await render(suggestionsProject(), untold);
+    expect(q("[data-memory-intro]")?.textContent).toContain("Parts of conversations go to your own Claude Code login");
+    expect(q("[data-hide-ai-tool-tab]")).toBeNull();
+    await click('[data-memory-intro-answer="keep"]');
+    await click('[data-memory-intro-answer="off"]');
+    expect(sent("ai_settings")).toEqual([{ memory: true }, { memory: false }]);
+
+    useUiStore.setState({ hideAiTab: useUiStore.getInitialState().hideAiTab });
+    await render(suggestionsProject(), { ...untold, memory_notice: false });
+    expect(q("[data-memory-intro]")).toBeNull();
+    expect([...document.body.querySelectorAll("[data-hide-ai-tool-tab]")].map((tab) => tab.getAttribute("data-hide-ai-tool-tab"))).toEqual(["memory", "suggestions"]);
+    expect(q('[data-hide-ai-tool-tab="memory"]')?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("holds this project's Memory switch while Memory is off for every project, Memory standing before suggestions", async () => {
+    await render(suggestionsProject(), { ...rest.status!.background_ai!, memory: false, memory_notice: false } as BackgroundAi);
+    await press("[data-hide-ai-settings-open]");
+    const groups = [...document.body.querySelectorAll("[data-hide-ai-settings-group]")].map((group) => group.getAttribute("data-hide-ai-settings-group"));
+    expect(groups).toEqual(["memory", "suggestions"]);
+    expect(q('[data-hide-ai-group-switch="memory"]')?.hasAttribute("disabled")).toBe(true);
+    expect(q('[data-hide-ai-group-switch="memory"]')?.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("turns all of Hide AI off from the head, and with it off shows one line and nothing to count (B3)", async () => {
     await render(suggestionsProject());
     await click("[data-hide-ai-switch]");
@@ -109,7 +136,7 @@ describe("the Hide AI tool", () => {
     await render(suggestionsProject({ enabled: false, status: "off", rows: [suggestionRow("s1")] }));
     expect(q("[data-hide-ai-off]")?.textContent).toContain("Hide AI is off");
     // Off, the owl says what each tab gives once it is on.
-    expect([...document.querySelectorAll("[data-hide-ai-explainer-group]")].map((group) => group.getAttribute("data-hide-ai-explainer-group"))).toEqual(["Suggestions", "Memory"]);
+    expect([...document.querySelectorAll("[data-hide-ai-explainer-group]")].map((group) => group.getAttribute("data-hide-ai-explainer-group"))).toEqual(["Memory", "Suggestions"]);
     expect(q('[data-hide-ai-explainer-group="Memory"]')?.textContent).toContain("Every agent uses the same memories");
     expect(q('[role="tablist"]')).toBeNull();
     expect(q("[data-suggestion]")).toBeNull();

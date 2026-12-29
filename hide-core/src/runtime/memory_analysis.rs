@@ -656,6 +656,8 @@ impl Runtime {
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
+        // A Project turned on by default shows so in a tool that is open on it.
+        let turned_on = !outcome.settled_folders.is_empty();
         work.settled_folders.extend(outcome.settled_folders);
         if outcome.wants_usage {
             work.usage_wanted_until_unix_ms = now_ms().saturating_add(USAGE_WANTED_MS);
@@ -676,6 +678,9 @@ impl Runtime {
         }
         if changed {
             self.sync_project_memory();
+        }
+        if turned_on {
+            self.refresh_project_memory();
         }
         changed
     }
@@ -778,10 +783,13 @@ impl Runtime {
         if self.memory_work.seen_settings.as_ref() == Some(settings) {
             return;
         }
-        let first = self.memory_work.seen_settings.is_none();
-        self.memory_work.seen_settings = Some(settings.clone());
-        if first {
+        let seen = self.memory_work.seen_settings.replace(settings.clone());
+        let Some(seen) = seen else {
             return;
+        };
+        // Memory turned on for every project is not made to wait a minute.
+        if settings.memory && (!seen.memory || !memory_told(&seen)) {
+            self.memory_work.next_pass_unix_ms = 0;
         }
         let active = settings.enabled && settings.chosen;
         let moved = self
@@ -1292,8 +1300,29 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
 /// Turns Memory on for the Projects nobody chose for (operator decision
 /// 2026-12-29): each registered folder is resolved to its Project once, on
 /// its own machine, and a Project the store already knows keeps its switch.
-/// A folder that cannot be resolved now is tried again by the next pass.
+/// One whose whole Hide AI is off stays off, and is asked about again once it
+/// is back on. A folder that cannot be resolved now is tried by the next pass.
 fn turn_on_by_default(input: &PassInput, store: &MemoryStore, outcome: &mut PassOutcome) {
+    if input.unchosen.is_empty() {
+        return;
+    }
+    let off = input
+        .database
+        .parent()
+        .ok_or_else(|| "state_folder_missing".to_owned())
+        .and_then(|state| {
+            crate::suggestions::store::turned_off(&crate::suggestions::store::path(state))
+        });
+    let off = match off {
+        Ok(off) => off,
+        Err(message) => {
+            crate::diagnostic!(json!({
+                "component": "memory", "kind": "project.on_by_default_held",
+                "message": message,
+            }));
+            return;
+        }
+    };
     for folder in &input.unchosen {
         if input.cancel.is_cancelled() {
             return;
@@ -1303,13 +1332,17 @@ fn turn_on_by_default(input: &PassInput, store: &MemoryStore, outcome: &mut Pass
             continue;
         };
         let turned = project_identity(link.as_ref(), node, path).and_then(|identity| {
+            if off.contains(&identity.id) {
+                return Ok(None);
+            }
             store
                 .turn_on_by_default(&identity.id, &identity.root, node.as_str())
-                .map(|made| (identity.id, made))
+                .map(|made| Some((identity.id, made)))
                 .map_err(|error| error.to_string())
         });
         match turned {
-            Ok((project_id, made)) => {
+            Ok(None) => {}
+            Ok(Some((project_id, made))) => {
                 if made {
                     crate::diagnostic!(json!({
                         "component": "memory", "kind": "project.on_by_default",
@@ -5276,6 +5309,46 @@ mod tests {
         fixture.write(&fixture.lines);
         fixture.answer(&[]);
         assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    /// A project whose Hide AI the operator turned off as a whole never had a
+    /// Memory switch of its own to say so; it is not turned on behind that.
+    #[test]
+    fn a_project_whose_hide_ai_is_off_is_not_turned_on_until_it_is_back_on() {
+        let fixture = Fixture::new();
+        let folder = (
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        );
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.unchosen.borrow_mut().push(folder.clone());
+        let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+        let (mut suggestions, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+        let mut state = suggestions.state(&fixture.project_id).unwrap();
+        state.settings.hide_ai_enabled = false;
+        suggestions.save_state(&fixture.project_id, &state).unwrap();
+
+        let key = ("claude", SESSION.to_owned());
+        let (_, outcome) = fixture.pass_for(key.clone(), false, true);
+        assert!(outcome.settled_folders.is_empty());
+        assert!(matches!(
+            fixture.store().project_enabled(&fixture.project_id),
+            Err(hide_memory::MemoryError::ProjectMissing)
+        ));
+
+        state.settings.hide_ai_enabled = true;
+        suggestions.save_state(&fixture.project_id, &state).unwrap();
+        let (_, outcome) = fixture.pass_for(key, false, true);
+        assert_eq!(outcome.settled_folders, std::slice::from_ref(&folder));
+        assert!(
+            fixture
+                .store()
+                .project_enabled(&fixture.project_id)
+                .unwrap()
+        );
     }
 
     #[test]

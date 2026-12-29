@@ -48,7 +48,7 @@ const origin = (workspace: Workspace, request: string, response: string): Backlo
 });
 const background = {
   enabled: true, provider: "claude", chosen: true, fallback: [], refusal: null, unavailable_reason: null,
-  providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: false, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false }], profile: null, profile_missing: false, device: null, model: "", agent_summary: false, usage_limit: null,
+  providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: false, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false }], profile: null, profile_missing: false, device: null, model: "", agent_summary: false, usage_limit: null, memory: true, memory_notice: false, model_picked: true,
 } as BackgroundAi;
 
 // S1: two device project snapshots can share a path and L-1 without sharing content.

@@ -134,6 +134,30 @@ it("takes the rest out of reach while Use Hide AI is off and sends one event for
   await unmount();
 });
 
+it("turns Memory on and off for every project with one event", async () => {
+  const { events, q, unmount } = await mount(snapshot({ memory: true }));
+  expect(q("[data-ai-memory]")?.getAttribute("aria-checked")).toBe("true");
+  await act(async () => { q("[data-ai-memory]")?.click(); });
+  expect(events.filter((event) => event.kind === "ai_settings").map((event) => event.payload)).toContainEqual({ memory: false });
+  await unmount();
+});
+
+it("shows a model nobody picked as Hide's to pick, and gives one back with one event", async () => {
+  const providers = [provider("claude", "Claude Code", { models: ["sonnet", "opus"], model: "sonnet" })];
+  const auto = await mount(snapshot({ providers, model: "sonnet", model_picked: false }));
+  expect(auto.q("[data-ai-model]")?.textContent).toBe("Hide picks");
+  expect(auto.q("[data-ai-model-auto]")).not.toBeNull();
+  await auto.unmount();
+
+  const picked = await mount(snapshot({ providers, model: "opus", model_picked: true }));
+  expect(picked.q("[data-ai-model]")?.textContent).toBe("opus");
+  expect(picked.q("[data-ai-model-auto]")).toBeNull();
+  await picked.unmount();
+  const events: Parameters<DispatchFn>[0][] = [];
+  createActions((event) => { events.push(event); return true; }).chooseAiModelAuto({ provider: "claude", profile: null, device: null });
+  expect(events.map((event) => event.payload)).toEqual([{ provider: "claude", model_auto: true }]);
+});
+
 it("marks a fixed list, keeps the current model when the list failed, and names the default an agent asked with no model runs (B36)", async () => {
   const fixed = await mount(snapshot({ providers: [provider("claude", "Claude Code", { models_fixed: true, models: ["auto", "pro"], model: "auto", models_unavailable_reason: "fixed" })] }));
   expect(fixed.q("[data-ai-models-fixed]")).not.toBeNull();

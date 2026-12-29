@@ -10,9 +10,9 @@ use super::lifecycle::LineLife;
 use super::notebook::{Applied, Line, LineId, Notebook};
 use super::policy;
 use super::settings::Settings;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -109,6 +109,28 @@ pub enum Opened {
 
 pub struct SuggestionStore {
     connection: Connection,
+}
+
+/// The Projects whose Hide AI the operator turned off as a whole, read beside
+/// the worker that writes the store. A store not made yet holds none; one that
+/// cannot be read is an error, never "none".
+pub fn turned_off(path: &Path) -> Result<BTreeSet<String>, String> {
+    if !path.exists() {
+        return Ok(BTreeSet::new());
+    }
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(failed)?;
+    connection
+        .busy_timeout(Duration::from_secs(2))
+        .map_err(failed)?;
+    let store = SuggestionStore { connection };
+    let mut off = BTreeSet::new();
+    for project in store.projects()? {
+        if !store.state(&project)?.settings.hide_ai_enabled {
+            off.insert(project);
+        }
+    }
+    Ok(off)
 }
 
 enum OpenFailure {

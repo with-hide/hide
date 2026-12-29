@@ -153,6 +153,8 @@ function MemoryBody({ project, actions }: { project: ProjectMemory; actions: Act
     const refusal = state.rest?.status?.background_ai?.refusal;
     return refusal?.reason === "past_limit" && !refusal.using;
   });
+  // Off for every project in Settings › Hide AI: this Project's own switch turns nothing on, so the tab says where instead of offering it.
+  const offForAll = useShellStore((state) => state.rest?.status?.background_ai?.memory === false);
   const unavailable = project.unavailable;
   if (unavailable) {
     return (
@@ -176,7 +178,12 @@ function MemoryBody({ project, actions }: { project: ProjectMemory; actions: Act
             {t("memory.analyzing")}
           </span>
         ) : null}
-        {project.enabled ? null : (
+        {offForAll ? (
+          <div className="flex flex-wrap items-center gap-x-sm gap-y-xxs text-caption text-subtle-foreground" data-memory-off-for-all="true">
+            <span className="break-keep">{t("hideAi.memoryOff")}</span>
+            <Button variant="text-link" size="inline" onClick={() => actions.openSettings("hideAi")}>{t("hideAi.memoryOffOpen")}</Button>
+          </div>
+        ) : project.enabled ? null : (
           <div className="flex flex-col items-start gap-sm">
             <p className="break-keep text-caption text-subtle-foreground">{t("memory.disclosure")}</p>
             {project.consent_required ? <p className="break-keep text-caption text-subtle-foreground" data-memory-consent="required">{t("memory.reconsent")}</p> : null}

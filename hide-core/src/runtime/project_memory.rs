@@ -1418,16 +1418,8 @@ fn switch_project(
             Ok(None)
         }
         MemoryAction::Delete => {
-            let on = store.project_enabled(id).unwrap_or(false);
             let deletion = store
                 .delete_project_data(id)
-                .map_err(|error| error.to_string())?;
-            // The deletion takes the cards, not the switch: a Project that
-            // was on begins again from now, never from the conversations it
-            // just let go, and one that was off is not turned on by default.
-            store
-                .ensure_project(id, root, node.as_str())
-                .and_then(|()| store.set_enabled(id, on, on))
                 .map_err(|error| error.to_string())?;
             Ok(deletion.cleanup_warning.map(|warning| {
                 (
@@ -1464,6 +1456,11 @@ fn mutate_memory(
     match payload.action {
         // Turning Memory on is accepting the disclosure the switch shows.
         MemoryAction::Enable | MemoryAction::Disable | MemoryAction::Delete => {
+            // A deletion takes the cards, not the switch: a Project that was
+            // on begins again from now, never from the conversations it just
+            // let go, and one that was off is not turned on by default.
+            let kept = (payload.action == MemoryAction::Delete)
+                .then(|| store.project_enabled(&identity.id).unwrap_or(false));
             let diagnostic = switch_project(
                 &mut store,
                 &identity.id,
@@ -1471,6 +1468,12 @@ fn mutate_memory(
                 node,
                 payload.action,
             )?;
+            if let Some(on) = kept {
+                store
+                    .ensure_project(&identity.id, &identity.root, node.as_str())
+                    .and_then(|()| store.set_enabled(&identity.id, on, on))
+                    .map_err(|error| error.to_string())?;
+            }
             Ok(MemoryActionOutcome {
                 diagnostic,
                 ..outcome()
@@ -1957,6 +1960,30 @@ mod tests {
             unchanged.expanded.unwrap().body,
             "Run tests with nextest before a merge"
         );
+
+        // Deleting takes the cards and leaves the switch as it was.
+        for on in [true, false] {
+            store.set_enabled(&identity.id, on, true).unwrap();
+            mutate_memory(
+                &crate::node::test_node(),
+                node.as_ref(),
+                &database,
+                &root,
+                &events::MemoryActionPayload {
+                    workspace_id: "project".to_owned(),
+                    action: MemoryAction::Delete,
+                    number: None,
+                    numbers: Vec::new(),
+                    change: None,
+                },
+                None,
+                &|| (),
+            )
+            .unwrap();
+            let emptied = read(None, None);
+            assert_eq!(emptied.state.unwrap().enabled, on);
+            assert!(emptied.rows.is_empty());
+        }
     }
 
     #[test]
