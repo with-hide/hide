@@ -164,8 +164,8 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
  * list, indented to the agent's name. With nothing but the built-in profile
  * only the add button shows (B1). Add and edit open `ProfileFormDialog`.
  * `signIn` is the agent's own sign-in command, which the caller gives only
- * while the agent's default account reads signed out: that command signs the
- * default account in, so a named profile keeps its Open to sign in.
+ * while the agent's default account reads signed out: it stands in for that
+ * account's row while none is drawn.
  */
 export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onAutoSwitch, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; /** Given for an agent whose conversation Hide can carry to another account. */ autoSwitch?: AutoSwitchView; onAutoSwitch?: (on: boolean) => void; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
@@ -177,9 +177,9 @@ export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onA
       {own.length > 0 ? view.profiles.map((profile) => (
         <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} skipped={autoSwitch?.on && autoSwitch.skipped(profile.id)} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
       )) : null}
-      {signIn && !readOnly ? (
+      {signIn && own.length === 0 && !readOnly ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-sm py-xs" data-profile-sign-in={view.agent}>
-          {own.length === 0 ? <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status> : null}
+          <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status>
           {signIn}
         </div>
       ) : null}

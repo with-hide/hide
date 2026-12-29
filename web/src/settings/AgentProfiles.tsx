@@ -165,7 +165,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
 
   function view(agent: string) {
     const kit = device.kit?.agents.find((row) => row.id === agent);
-    return agentProfilesView(listed, agent, kit?.label ?? agent, ownUsage ? ownAgentUsage(ownUsage, agent) : null);
+    const shown = agentProfilesView(listed, agent, kit?.label ?? agent, ownUsage ? ownAgentUsage(ownUsage, agent) : null);
+    if (!shown || !signedOut(agent)) return shown;
+    return { ...shown, profiles: shown.profiles.map((row) => (row.builtIn ? { ...row, login: "signed_out" as const } : row)) };
   }
 
   const refusal = answerRefusal(answer);
