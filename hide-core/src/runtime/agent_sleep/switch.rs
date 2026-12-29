@@ -504,15 +504,15 @@ impl Runtime {
     /// Why `pane`'s agent was not ended for its switch. An end nobody could
     /// read goes on: the pane's next session says whether the agent ended,
     /// which wakes it on its new profile, or runs on
-    /// (`settle_agent_sleep_in`).
-    pub(super) fn switch_end_failed(&mut self, pane: &str, error: &EndError) {
+    /// (`settle_agent_sleep_in`). Answers whether that moved the row.
+    pub(super) fn switch_end_failed(&mut self, pane: &str, error: &EndError) -> bool {
         let code = match error {
-            EndError::Unread(_) => return,
+            EndError::Unread(_) => return false,
             EndError::Busy(_) => "agent_switch_working",
             EndError::Unsent(_) => "agent_switch_unsent_text",
             EndError::Failed(_) => "agent_switch_not_ended",
         };
-        self.end_agent_switch(pane, Err(code));
+        self.end_agent_switch(pane, Err(code))
     }
 }
 

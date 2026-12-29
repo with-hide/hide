@@ -721,9 +721,11 @@ impl Runtime {
         result: Result<u64, EndError>,
     ) -> bool {
         let now = unix_milliseconds();
-        if let Err(error) = &result {
-            self.switch_end_failed(pane_id, error);
-        }
+        // A move the operator pressed says on the row why it did not happen.
+        let told = match &result {
+            Err(error) => self.switch_end_failed(pane_id, error),
+            Ok(_) => false,
+        };
         // A letter that came while the agent was ending may wake it now.
         self.letter_wakes.touch();
         let store = &mut self.snapshot.ui_state.agent_sleep;
@@ -736,7 +738,7 @@ impl Runtime {
                 "pane_id": pane_id,
                 "outcome": "pane_gone",
             }));
-            return false;
+            return told;
         };
         let provider = record.kind.clone();
         match result {
@@ -806,8 +808,7 @@ impl Runtime {
                     "reason": reason,
                 }));
                 self.persist_ui_state();
-                // A move the operator pressed says why on the row.
-                self.refresh_sleep_rows_of(pane_id)
+                told
             }
         }
     }
