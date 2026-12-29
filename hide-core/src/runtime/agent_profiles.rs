@@ -165,7 +165,7 @@ impl Runtime {
     }
 
     /// The plan's link and version, taking the one slot changes share.
-    fn prepare_agent_profiles(
+    pub(super) fn prepare_agent_profiles(
         &mut self,
         machine: &str,
         change: Change,

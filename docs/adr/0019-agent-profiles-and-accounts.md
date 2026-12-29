@@ -111,7 +111,7 @@ Decided in #2271.
 
 #### An account made by its own sign-in
 
-A definition's `[account.sign_in]` says how the agent signs a new account in without its own screen: `run`, its arguments that open the page and wait; `browser_variable`, for an agent that hands its page to the program `BROWSER` names; and `who`, where the account's login file says whose it is (`id`, the values that together tell two accounts apart, and `name`, the email the operator knows it by, read under `/claims` when they stand in a signed token).
+A definition's `[account.sign_in]` says how the agent signs a new account in without its own screen: `run`, its arguments that open the page and wait; `without`, the variables of the operator's terminal it runs without, since they would keep the sign-in elsewhere (Claude Code's `CLAUDE_SECURESTORAGE_CONFIG_DIR` names the keychain item, so a new sign-in would replace the one in use); `browser_variable`, for an agent that hands its page to the program `BROWSER` names; and `who`, where the account's login file says whose it is (`id`, the values that together tell two accounts apart, and `name`, the email the operator knows it by, read under `/claims` when they stand in a signed token).
 Claude Code and Codex have one; another agent gets one once its own sign-in was measured.
 
 The node runs it (`Call::AccountSignIn`, protocol 117, `hide-host/src/account_sign_in.rs`) in a new private folder under `~/.hide/accounts/<agent>` (`hide_kit::layout::accounts`), one at a time, for at most ten minutes, reporting at least once a second; a report answered with false, or the node's end, ends the agent's whole process tree.

@@ -1448,6 +1448,26 @@ mod tests {
         }
     }
 
+    /// An account a sign-in made is the operator's once a profile names it, by
+    /// `~` too: its mark goes, and when the node ended before it took the mark
+    /// off, the profile's removal does, so no later sign-in removes the folder.
+    #[test]
+    fn a_named_account_is_never_one_to_remove() {
+        let node = Node::new();
+        let folder = hide_kit::layout::accounts(node.home(), "claude-code").join("1");
+        hide_platform::fs::private::create_dir_all(&folder).unwrap();
+        let mark = folder.join(crate::account_sign_in::MARK);
+        std::fs::write(&mark, "").unwrap();
+        let spelled = AccountRef::Folder("~/.hide/accounts/claude-code/1".into());
+        let added = node.apply(add("claude-code", "mine", Some(spelled)));
+        let id = added.added.expect("it is added");
+        assert!(!mark.exists());
+
+        std::fs::write(&mark, "").unwrap();
+        node.apply(ProfileOp::Remove { id });
+        assert!(folder.is_dir() && !mark.exists());
+    }
+
     fn add(kind: &str, name: &str, account: Option<AccountRef>) -> ProfileOp {
         add_with(kind, name, account, &[], false)
     }

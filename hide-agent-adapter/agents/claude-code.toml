@@ -103,6 +103,9 @@ any = ["/claudeAiOauth/accessToken", "/claudeAiOauth/refreshToken"]
 # one organization's, and one person can be in several.
 [account.sign_in]
 run = ["auth", "login", "--claudeai"]
+# It names the keychain item by this folder in place of the account's, so a
+# new sign-in would replace the one the operator works in.
+without = ["CLAUDE_SECURESTORAGE_CONFIG_DIR"]
 browser_variable = true
 
 [account.sign_in.who]

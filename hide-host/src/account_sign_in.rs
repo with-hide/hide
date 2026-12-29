@@ -30,7 +30,7 @@ use crate::error::{ErrorCode, HostError, HostResult};
 use crate::serve::Env;
 
 /// The file that marks an account's folder as no profile's yet.
-const MARK: &str = ".hide-signing-in";
+pub(crate) const MARK: &str = ".hide-signing-in";
 /// How old a marked folder is before it is one a stopped node left: longer
 /// than any sign-in, and than an operator stands at the name of a new one.
 const LEFT_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -204,6 +204,9 @@ fn run(
     command.args(&program.leading).args(&agent.rule.run);
     command.envs(environment.iter().map(|(name, value)| (name, value)));
     command.envs(account.env.iter().map(|(name, value)| (name, value)));
+    for name in &agent.rule.without {
+        command.env_remove(name);
+    }
     command.current_dir(&folder);
     let browser = agent
         .rule
@@ -575,7 +578,10 @@ mod tests {
                 home: &self.home(),
                 known,
                 program: &self.program,
-                environment: &[],
+                environment: &[
+                    ("FROM_TERMINAL".into(), "yes".into()),
+                    ("CLAUDE_SECURESTORAGE_CONFIG_DIR".into(), "/mine".into()),
+                ],
                 opener: "true",
                 within: Duration::from_secs(20),
             };
@@ -598,7 +604,8 @@ mod tests {
     }
 
     const CLAUDE: &str = r#"case "$2" in
-login) "$BROWSER" "https://sign.in/here?state=1"; echo "or visit https://sign.in/other"
+login) [ "$FROM_TERMINAL" = yes ]; [ -z "${CLAUDE_SECURESTORAGE_CONFIG_DIR+set}" ]
+  "$BROWSER" "https://sign.in/here?state=1"; echo "or visit https://sign.in/other"
   go; cp "$root"/left/.[a-z]* "$CLAUDE_CONFIG_DIR" ;;
 *) echo "$*" >> "$root/log" ;;
 esac"#;
@@ -621,9 +628,10 @@ esac"#;
         .to_string()
     }
 
-    /// The page the agent hands its browser is told, a new account waits in a
-    /// private folder with its mark, and it is no leftover once a profile
-    /// names it.
+    /// The agent signs in with what a terminal has but for a variable that
+    /// would keep the sign-in elsewhere. The page it hands its browser is told,
+    /// a new account waits in a private folder with its mark, and it is no
+    /// leftover once a profile names it.
     #[test]
     fn a_new_account_waits_in_its_folder_for_a_profile() {
         let fixture = claude();

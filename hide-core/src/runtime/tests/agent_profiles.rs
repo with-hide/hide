@@ -1808,13 +1808,14 @@ fn discards(node: &SignsIn) -> usize {
     asked.iter().filter(discard).count()
 }
 
-/// The add of the account in `FOLDER` as `Prepared` and what the node said.
+/// The add of the account in `FOLDER`, begun, and what the node said.
 fn added(
     runtime: &mut Runtime,
     result: Result<(), &'static str>,
 ) -> (profiles::Prepared, profiles::Outcome) {
-    let (mut job, outcome) = removal(runtime, result);
-    job.change = profiles::Change::Add {
+    let (_, outcome) = removal(runtime, result);
+    let node = runtime.node.to_string();
+    let add = profiles::Change::Add {
         kind: "claude-code".into(),
         name: "me".into(),
         account: Some(hide_agent_adapter::AccountRef::Folder(FOLDER.into())),
@@ -1822,7 +1823,9 @@ fn added(
         env: Vec::new(),
         default: false,
     };
-    runtime.account_add_begins(&job.change);
+    let mut job = runtime.prepare_agent_profiles(&node, add, None).unwrap();
+    // The test answers it, under the lock a dropped job would take.
+    job.settled = true;
     (job, outcome)
 }
 
@@ -1851,7 +1854,7 @@ fn a_new_account_waits_for_its_name_or_is_taken_away_again() {
         assert_eq!(waits.who.as_deref(), Some("me@example.invalid"));
         assert_eq!(waits.address, None);
         // Another change of the machine's profiles holds nothing.
-        shared.lock().unwrap().agent_profile_busy = true;
+        shared.lock().unwrap().agent_profile_busy = adds.is_none();
         let add = adds.map(|result| added(&mut shared.lock().unwrap(), result));
         let end = serde_json::json!({"op": "end", "request_id": "one"});
         assert!(sign_in(&shared, end));

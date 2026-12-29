@@ -1863,6 +1863,11 @@ pub struct AccountRule {
 pub struct SignInRule {
     /// Its arguments that sign in.
     pub run: Vec<String>,
+    /// Variables a terminal of the operator's may set that would keep the
+    /// sign-in somewhere other than the account's folder: it runs without
+    /// them.
+    #[serde(default)]
+    pub without: Vec<String>,
     /// It hands its page to the program `BROWSER` names, and the page it
     /// prints is another one, which wants a code pasted back. Without this
     /// the page it prints is the one it opens.
@@ -2248,6 +2253,9 @@ fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
     };
     if rule.run.is_empty() || rule.run.len() > 8 || !rule.run.iter().all(plain) {
         return Err(".run is 1 to 8 plain arguments".into());
+    }
+    if !rule.without.iter().all(|name| valid_variable(name)) {
+        return Err(".without names variables".into());
     }
     let WhoRule { id, name, claims } = &rule.who;
     let mut pointers = id.iter().chain(claims).chain([name]);
