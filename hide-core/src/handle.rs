@@ -1790,6 +1790,36 @@ impl Core {
         Ok(answer)
     }
 
+    /// Runs `hide agent switch` (with-hide/hide#3359): the end and the wake it
+    /// starts are the runtime's, so it is asked under the lock. `check` asks
+    /// how the switch the caller began stands and starts nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_switch(
+        &self,
+        device: &str,
+        caller: &str,
+        expected: &crate::workspace_control::Context,
+        id: &str,
+        actor: Option<&str>,
+        profile: &str,
+        check: bool,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.switch") {
+            return Err("agent_unavailable".into());
+        }
+        let mut runtime = lock_recover(&self.runtime);
+        let (answer, changed) = if check {
+            runtime.agent_switch_check(device, caller, expected, id, actor, profile)?
+        } else {
+            runtime.agent_switch_command(device, caller, expected, id, actor, profile)?
+        };
+        drop(runtime);
+        if changed {
+            notify_change(self);
+        }
+        Ok(answer)
+    }
+
     /// Runs `hide agent archive`: the screen's `세션 보관` for one registered
     /// agent, admitted under the lock like the screen's event.
     pub fn agent_archive(
@@ -1910,6 +1940,9 @@ impl Core {
                 // One the engine did not heal was never cut (PRD
                 // letters-missions-simplify D-19, B17).
                 Ok(healed) => {
+                    if report.turn == Some(hide_node_link::panes::HookTurn::Working) {
+                        engine.turn_taken(&pane);
+                    }
                     // A resume the engine said is taken and settled first,
                     // in the same step, so this report never meets one
                     // taken and not settled.

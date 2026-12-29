@@ -52,8 +52,18 @@ pub struct AnalysisInput {
     /// scoped to.
     pub project_id: String,
     pub records: RecordIndex,
+    /// What Memory tells every new session of the Project to stop doing;
+    /// `None` when Memory tells it nothing, being off or unreadable.
+    pub told: Option<Vec<Told>>,
     pub language: hide_ai::OutputLanguage,
     pub budget: AnalysisBudget,
+}
+
+/// A line every new session starts with, and the card it is, by name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Told {
+    pub memory: String,
+    pub line: String,
 }
 
 /// What an accepted edit answers.
@@ -292,6 +302,7 @@ mod tests {
         AnalysisInput {
             project_id: "p".into(),
             records: RecordIndex { entries },
+            told: None,
             language: hide_ai::OutputLanguage::English,
             budget: AnalysisBudget {
                 max_turns: 0,

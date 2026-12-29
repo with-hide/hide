@@ -591,6 +591,7 @@ fn row(
         returned_after_skip: false,
         escalated: None,
         evidence: Vec::new(),
+        sessions: 0,
         attempt: None,
         watch: None,
         local: None,
@@ -905,6 +906,7 @@ mod tests {
             batches: Vec::new(),
         };
         let mut project = tab();
+        project.settings.quantity = crate::suggestions::policy::Quantity::Normal;
         project.rows.push(SuggestionRowSnapshot {
             source: SuggestionSource::Notebook,
             ..row(0, "line", SuggestionGroup::Choose, SuggestionState::New)

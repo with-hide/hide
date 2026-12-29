@@ -246,7 +246,19 @@ pub struct AgentSleepStore {
     /// Sessions whose pane is intentionally closed, addressed by sleep id.
     #[serde(default, deserialize_with = "dormant::deserialize_records")]
     pub dormant: BTreeMap<SleepId, DormantRecord>,
+    /// The conversations Hide carried from one account of an agent to
+    /// another (`hide agent switch`), by session id, the last carried last:
+    /// every later resume of one, in this pane or another, opens a
+    /// conversation that began in another account
+    /// (`Engine::set_carried_sessions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
 }
+
+/// The most conversations [`AgentSleepStore::carried`] keeps, one for each
+/// that was ever carried. Past it the one carried longest ago goes, whose
+/// next resume its agent may ask about as it would without Hide.
+const CARRIED_LIMIT: usize = 512;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PaneStamps {
@@ -316,6 +328,15 @@ pub enum WakeMode {
 }
 
 /// One sleeping agent, as much of its row as it takes to draw it again.
+/// The profile a switch moves a sleeping agent from
+/// ([`SleepRecord::moved_from`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MovedFrom {
+    /// `None` for the built-in default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::launch::LaunchProfile>,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SleepRecord {
     pub phase: SleepPhase,
@@ -418,6 +439,13 @@ pub struct SleepRecord {
     /// hours, a finish, a report or a person asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<SleepCause>,
+    /// The profile a switch moves it from, while no start on `profile`,
+    /// already the one it moves to, has been typed (with-hide/hide#3359): its
+    /// conversation is still in that profile's account, which the wake
+    /// carries it from, and a move that fails before its start goes back
+    /// there. None for a wake on the profile it slept with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<MovedFrom>,
 }
 
 impl SleepRecord {
@@ -435,6 +463,7 @@ impl SleepRecord {
             hide_session::label_reference_token(&agent.agent_kind, "id", session_id)
         });
         Some(Self {
+            moved_from: None,
             phase: SleepPhase::Ending,
             kind: agent.agent_kind.clone(),
             session_id,
@@ -621,6 +650,28 @@ pub enum Settled {
 }
 
 impl AgentSleepStore {
+    /// The conversations Hide carried between accounts, as an engine takes
+    /// them.
+    pub(crate) fn carried_sessions(&self) -> std::collections::BTreeSet<String> {
+        self.carried.iter().cloned().collect()
+    }
+
+    /// Keeps `session` as one Hide carried to another account.
+    pub(crate) fn note_carried(&mut self, session: &str) {
+        self.carried.retain(|kept| kept != session);
+        self.carried.push(session.to_owned());
+        let past = self.carried.len().saturating_sub(CARRIED_LIMIT);
+        if past > 0 {
+            self.carried.drain(..past);
+            crate::diagnostic!(serde_json::json!({
+                "component": "agent_sleep",
+                "kind": "agent_sleep.carried_limit",
+                "limit": CARRIED_LIMIT,
+                "dropped": past,
+            }));
+        }
+    }
+
     /// A store read back at launch. An end or a wake that was in flight when
     /// the process stopped cannot be known to have happened, so its record
     /// reads asleep until an agent shows up in the pane.
@@ -1019,6 +1070,24 @@ mod tests {
     use super::*;
 
     const HOUR: u64 = 60 * 60 * 1000;
+
+    /// The conversations Hide carried are kept once each and at most
+    /// `CARRIED_LIMIT`: one carried again counts from then, and past the
+    /// limit the one carried longest ago goes.
+    #[test]
+    fn the_carried_conversations_keep_the_last_ones_at_their_limit() {
+        let mut store = AgentSleepStore::default();
+        for number in 0..CARRIED_LIMIT {
+            store.note_carried(&format!("s-{number}"));
+        }
+        store.note_carried("s-0");
+        assert_eq!(store.carried.len(), CARRIED_LIMIT);
+        store.note_carried("newest");
+        assert_eq!(store.carried.len(), CARRIED_LIMIT);
+        let kept = store.carried_sessions();
+        assert!(kept.contains("s-0") && kept.contains("newest"));
+        assert!(!kept.contains("s-1"));
+    }
 
     fn agent(pane_id: &str) -> SidebarAgentSnapshot {
         SidebarAgentSnapshot {

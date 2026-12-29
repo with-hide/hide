@@ -85,6 +85,10 @@ pub struct ProjectState {
     /// threshold (D-10).
     #[serde(default)]
     pub quiet_since: Option<u64>,
+    /// When suggestions were last turned back on: one open since before could
+    /// not be answered while they were off, so its two weeks begin here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at_unix_ms: Option<u64>,
     /// The last run failed, so nothing rose from it: the Project shows
     /// `조사 못 함` and the next run investigates even with no new records.
     #[serde(default)]
@@ -737,7 +741,7 @@ mod tests {
     use super::*;
     use crate::suggestions::ledger::{ImprovementKind, PrRef, SignalGroup};
     use crate::suggestions::notebook::{NotebookEdit, Stage};
-    use crate::suggestions::policy::DAY_MS;
+    use crate::suggestions::policy::{DAY_MS, Quantity};
 
     const NOW: u64 = 400 * DAY_MS;
 
@@ -1056,5 +1060,43 @@ mod tests {
         drop(store);
         let (store, _) = SuggestionStore::open(&file).unwrap();
         assert_eq!(store.state("p").unwrap(), loaded);
+    }
+
+    /// A store of before 적게 was the default holds 보통 where nobody chose:
+    /// that follows the default, and any other amount, or 보통 chosen since,
+    /// is the operator's.
+    #[test]
+    fn an_amount_nobody_chose_follows_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = SuggestionStore::open(&path(dir.path())).unwrap();
+        let state = |quantity: &str, picked: Option<bool>| {
+            let mut state = serde_json::to_value(ProjectState::default()).unwrap();
+            let settings = state["settings"].as_object_mut().unwrap();
+            settings.insert("quantity".into(), quantity.into());
+            match picked {
+                Some(picked) => settings.insert("quantity_picked".into(), picked.into()),
+                None => settings.remove("quantity_picked"),
+            };
+            state.to_string()
+        };
+        store.save_state("p", &ProjectState::default()).unwrap();
+        for (stored, quantity, picked) in [
+            (state("normal", None), Quantity::Few, false),
+            (state("many", None), Quantity::Many, true),
+            (state("few", None), Quantity::Few, true),
+            (state("normal", Some(true)), Quantity::Normal, true),
+            (state("normal", Some(false)), Quantity::Few, false),
+        ] {
+            store
+                .connection
+                .execute("UPDATE projects SET state=?1 WHERE id='p'", [&stored])
+                .unwrap();
+            let settings = store.state("p").unwrap().settings;
+            assert_eq!(
+                (settings.quantity, settings.quantity_picked),
+                (quantity, picked),
+                "{stored}"
+            );
+        }
     }
 }

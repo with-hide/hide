@@ -163,6 +163,7 @@ impl Run {
                         entry(3, Signal::AgentWait, "question", "b"),
                     ],
                 },
+                told: None,
                 language: OutputLanguage::Korean,
                 budget: AnalysisBudget {
                     max_turns,

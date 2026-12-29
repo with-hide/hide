@@ -1364,6 +1364,7 @@ impl OwnEngine<'_> {
             codex_daemon,
             resume.args.clone(),
         )?;
+        let argv = agents::with_carried(definition, argv, &self.shared.carried());
         let by_name = (argv.first().map(String::as_str) == Some(program.as_str()))
             .then(|| file.as_ref().err().copied().unwrap_or(ByName::AsNamed));
         let line = launch.line(argv)?;
@@ -2054,6 +2055,7 @@ pub(super) mod tests {
             windows: false,
             definitions: Arc::new(Catalog::read(Vec::new())),
             launches: Arc::new(BTreeMap::new()),
+            carried: Default::default(),
             switched: false,
         }
     }

@@ -293,6 +293,9 @@ pub struct SuggestionRowSnapshot {
     /// The problem came back after its fix merged (`문서로는 안 됐어요`).
     pub escalated: Option<SuggestionEscalationSnapshot>,
     pub evidence: Vec<SuggestionEvidenceSnapshot>,
+    /// The sessions the problem was seen in, each once: all of them, where
+    /// `evidence` holds the newest records alone.
+    pub sessions: usize,
     pub attempt: Option<SuggestionAttemptSnapshot>,
     pub watch: Option<SuggestionWatchSnapshot>,
     /// A global instruction line's own state; none for other rows.

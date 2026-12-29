@@ -2519,6 +2519,14 @@ fn seek_habits(
                 answered: false,
             });
         }
+        if let Some(client) = input.suggestions.as_ref()
+            && !sought.repeated.is_empty()
+        {
+            client.send(crate::suggestions::worker::Command::ObserveProject {
+                project_id: project_id.clone(),
+                facts: sought.repeated,
+            });
+        }
         if sought.asked {
             outcome.wants_usage = true;
             return;

@@ -11,7 +11,7 @@ import path from "node:path";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { aiSettingsFile, startHided, type Daemon } from "./hided-fixture";
 import { fixtureProgram } from "./platform-fixture";
-import { enterWorkspace, screenshot } from "./wire";
+import { enterWorkspace, openHideAiDetails, screenshot } from "./wire";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -52,6 +52,7 @@ async function openHideAi(page: Page, daemon: Daemon) {
   await enterWorkspace(page, "fixture");
   await page.locator("[data-open-settings]").click();
   await page.locator('[data-settings-tab="hideAi"]').click();
+  await openHideAiDetails(page);
   return page.locator("[data-hide-ai-tab]");
 }
 
@@ -239,6 +240,7 @@ test("Hide AI reads without sideways scrolling in all four languages, light and 
       await page.locator(`[data-theme-option="${theme}"]`).click();
       await expect(page.locator("[data-theme-choice]")).toHaveAttribute("data-theme-choice", theme);
       await page.locator('[data-settings-tab="hideAi"]').click();
+      await openHideAiDetails(page);
       await expect(tab).toBeVisible();
       await expect.poll(overflow).toBeLessThanOrEqual(0);
       await screenshot(page, `hide-ai-${language}-${theme}-narrow`);

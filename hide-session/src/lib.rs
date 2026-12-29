@@ -61,6 +61,7 @@ mod refusal;
 mod rows;
 pub mod session_account;
 pub mod session_activity;
+pub mod session_carry;
 mod sightings;
 mod source;
 mod sqlite;

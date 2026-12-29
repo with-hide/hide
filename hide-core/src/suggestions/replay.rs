@@ -236,6 +236,7 @@ fn replay(mut facts: Vec<Observation>, since: u64, now: u64) -> ProjectReplay {
             let input = AnalysisInput {
                 project_id: "replay".into(),
                 records: index.clone(),
+                told: None,
                 language: hide_ai::OutputLanguage::English,
                 budget: AnalysisBudget {
                     max_turns: policy::RUN_TURNS,
