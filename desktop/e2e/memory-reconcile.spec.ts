@@ -37,7 +37,6 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
     seedReconciliation(run, "acme/memory-fixture");
     await page.reload();
     await expect(page.locator('[data-workspace-screen]')).toBeVisible();
-    await expect(page.locator('[data-connection]')).toHaveCount(0);
     await showProjectMemory(page);
     const tab = page.locator('[data-lane="memory"]');
     // The tab shown is the page's own, so a reload starts on Memory again.

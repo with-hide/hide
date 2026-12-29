@@ -207,12 +207,16 @@ export function stillWanted(cached: CachedStill | undefined, url: string, rect: 
 /** The lane, or the files tool under another tool, out of sight. */
 const HIDDEN_LANE_SELECTOR = "[data-lane-hidden]";
 
-/** Where a shell layer is drawn; a tooltip is only read and stays under a page. Every layer can move with its anchor, so each is followed every frame. */
+/**
+ * Where a shell layer is drawn; a tooltip is only read and stays under a page. What the window waits on (`ConnectionNotice.tsx`)
+ * is one, since nothing else says why the window does not answer. Every layer can move with its anchor, so each is followed every frame.
+ */
 const OVERLAY_SELECTOR = [
   "[data-radix-popper-content-wrapper]",
   '[role="dialog"]',
   '[role="alertdialog"]',
   '[data-slot$="-overlay"]',
+  "[data-connection-notice]",
 ].join(",");
 
 function isOverlayNode(node: Node): boolean {

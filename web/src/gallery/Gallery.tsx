@@ -363,6 +363,7 @@ const renderers: Renderers = {
   "Toast": {
     "Info": () => <GalleryToast level="info">Studio Mac is not connected, so Split down was not sent.</GalleryToast>,
     "Important": () => <GalleryToast level="important">Reopening ended the agent but could not start it again. Its conversation is kept.</GalleryToast>,
+    "Busy": () => <div className="w-(--size-toast-w)"><Toast level="info" busy className="pr-md">Mac mini에 다시 연결하는 중</Toast></div>,
     "With Action": () => (
       <GalleryToast level="important" actions={<Button variant="text" size="inline">Check status</Button>}>
         Hide could not tell whether the close finished.
