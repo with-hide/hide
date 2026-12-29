@@ -1,4 +1,4 @@
-import { BookMarkedIcon, BrainIcon, ChevronRightIcon, LightbulbIcon, SettingsIcon, Trash2Icon, type LucideIcon } from "lucide-react";
+import { ChevronRightIcon, SettingsIcon, Trash2Icon } from "lucide-react";
 import { servesSuggestions, useProjectHost } from "./codeHost";
 import { useState, type ReactNode } from "react";
 import type { Actions, SuggestionSignalGroup } from "./actions";
@@ -27,7 +27,7 @@ import { suggestionTitle } from "./suggestionList";
 
 const QUANTITIES: readonly SuggestionQuantity[] = ["few", "normal", "many"];
 const APPLY_MODES: readonly SuggestionApplyMode[] = ["confirm", "auto_pr"];
-/** Where 읽을 곳 reads (D-52); the core keeps the nine signals and one switch turns a group's. */
+/** Where Hide reads (D-52); the core keeps the nine signals by these two places. */
 const SIGNAL_GROUPS: readonly { group: SuggestionSignalGroup; signals: readonly SuggestionSignal[] }[] = [
   { group: "session", signals: ["failed_tool", "agent_wait", "correction", "repeated_request", "memory_ignored", "label_missed", "improvement"] },
   { group: "github", signals: ["check_failed", "change_request"] },
@@ -38,14 +38,13 @@ const SIGNAL_GROUPS: readonly { group: SuggestionSignalGroup; signals: readonly 
  * B19), in three areas: what both share (the AI it uses, which Settings ›
  * Hide AI chooses, and what is sent to it); Memory, under its own head and
  * switch (deleting its memories); and 제안, under its own head and switch (how
- * many, how fixes are applied, where it reads, the skipped lines). With the
+ * many, how fixes are applied, the skipped lines). With the
  * head switch off every switch here is dimmed: nothing is read either way.
  */
 export function HideAiSettings({ project, actions }: { project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const id = project.workspace_id;
-  const label = useShellStore((state) => catalogWorkspaces(state.rest).find((row) => row.id === id)?.label ?? id);
   const settings = project.settings;
   const off = !project.enabled;
   const suggestionsOff = off || !settings.suggestions_enabled;
@@ -59,14 +58,9 @@ export function HideAiSettings({ project, actions }: { project: ProjectSuggestio
         </PopoverTrigger>
       </Hint>
       <PopoverContent align="end" className="flex flex-col gap-md p-md" aria-label={t("hideAiTool.settings")} data-hide-ai-settings={id}>
-        <h4 className="flex min-w-0 items-center gap-xs text-body font-semibold">
-          <BrainIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-          <span className="shrink-0">{t("hideAiTool.title")}</span>
-          <span className="min-w-0 truncate font-normal text-subtle-foreground">· {label}</span>
-        </h4>
         <Provider project={project} actions={actions} onLeave={() => setOpen(false)} />
         <MemoryGroup project={project} actions={actions} />
-        <Section icon={LightbulbIcon} name={t("suggestions.settings.suggestions")} note={t("suggestions.settings.suggestionsNote")} checked={settings.suggestions_enabled} disabled={off} dimmed={off} onChange={(on) => actions.suggestionSettings(id, { suggestions_enabled: on })} data="suggestions">
+        <Section name={t("suggestions.settings.suggestions")} note={t("suggestions.settings.suggestionsNote")} checked={settings.suggestions_enabled} disabled={off} dimmed={off} onChange={(on) => actions.suggestionSettings(id, { suggestions_enabled: on })} data="suggestions">
           <Choice
             name={t("suggestions.settings.quantity")}
             value={settings.quantity}
@@ -102,9 +96,9 @@ function Provider({ project, actions, onLeave }: { project: ProjectSuggestions; 
   const answering = ai?.refusal?.using ?? ai?.provider ?? null;
   const provider = answering ? ai?.providers.find((row) => row.id === answering) ?? null : null;
   return (
-    <div className="flex min-w-0 flex-col gap-xs rounded-md bg-secondary p-sm" data-hide-ai-provider={project.ai}>
+    <div className="flex min-w-0 flex-col gap-xs" data-hide-ai-provider={project.ai}>
       <div className="flex min-w-0 items-center gap-sm">
-        <span className="min-w-0 flex-1 text-caption font-medium text-foreground">{t("suggestions.settings.ai")}</span>
+        <span className="min-w-0 flex-1 text-body font-semibold text-foreground">{t("suggestions.settings.ai")}</span>
         <Button size="sm" variant="outline" className="min-w-0" onClick={() => { onLeave(); actions.openSettings("hideAi"); }} data-hide-ai-provider-chip={provider?.agent ?? "none"}>
           {provider ? <AgentLogo agent={provider.agent} /> : null}
           <span className="truncate">{provider ? provider.label : t("suggestions.settings.aiNone")}</span>
@@ -112,61 +106,50 @@ function Provider({ project, actions, onLeave }: { project: ProjectSuggestions; 
         </Button>
       </div>
       {project.ai === "not_ready" ? <span className="text-caption text-muted-foreground">{t("suggestions.settings.aiNotReady")}</span> : null}
-      <span className="break-keep text-micro text-muted-foreground" data-hide-ai-provider-order="true">{t("suggestions.settings.aiOrder")}</span>
-      <span className="break-keep text-micro text-muted-foreground" data-hide-ai-sent="true">{t("hideAiTool.sent")}</span>
+      <span className="break-keep text-caption text-muted-foreground" data-hide-ai-sent="true">{t("hideAiTool.sent")}</span>
     </div>
   );
 }
 
-/** One area of the sheet: its mark, name and what it does beside its own switch, and its settings under the name. */
-function Section({ icon: Icon, name, note, checked, disabled, dimmed, onChange, data, children }: { icon: LucideIcon; name: string; note: string; checked: boolean; disabled: boolean; dimmed: boolean; onChange: (on: boolean) => void; data: string; children?: ReactNode }) {
+/** One area of the sheet: its name and what it does beside its own switch, and its settings under them. */
+function Section({ name, note, checked, disabled, dimmed, onChange, data, children }: { name: string; note: string; checked: boolean; disabled: boolean; dimmed: boolean; onChange: (on: boolean) => void; data: string; children?: ReactNode }) {
   const switchId = `hide-ai-group-${data}`;
   return (
-    <section className={cn("grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-sm gap-y-md border-t border-border pt-md", dimmed && "opacity-(--opacity-dimmed)")} data-hide-ai-settings-group={data}>
-      <Icon aria-hidden="true" className="mt-xxs size-(--size-icon) text-foreground" />
+    <section className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-sm gap-y-md border-t border-border pt-md", dimmed && "opacity-(--opacity-dimmed)")} data-hide-ai-settings-group={data}>
       <label htmlFor={switchId} className="flex min-w-0 flex-col">
         <span className="text-body font-semibold text-foreground">{name}</span>
         <span className="break-keep text-caption text-muted-foreground">{note}</span>
       </label>
       <Switch id={switchId} checked={checked} disabled={disabled} onCheckedChange={onChange} data-hide-ai-group-switch={data} />
-      {children ? <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-md">{children}</div> : null}
+      {children ? <div className="col-span-2 flex min-w-0 flex-col gap-md">{children}</div> : null}
     </section>
   );
 }
 
 /**
- * 읽을 곳 (D-52, B5): `세션 기록` and `GitHub`, each with what it reads. A
- * switch is on while any signal it can read is, and one press turns the whole
- * group (`signal_group`). `GitHub` stays off with its reason when the
- * repository is not on GitHub; with Memory off, corrections are not read,
- * and with the turn-end analysis off, no improvement is recorded (B27).
+ * A place this Project was told not to read, while it is not: Hide chooses
+ * where it reads (operator decision 2026-12-29), and a choice made before
+ * that is kept until its switch here is turned back on, one press for the
+ * whole place (`signal_group`).
  */
 function ReadFrom({ project, actions, disabled }: { project: ProjectSuggestions; actions: Actions; disabled: boolean }) {
   const { t } = useInterfaceTranslation();
   const id = project.workspace_id;
   // GitHub's signals are read from its issues and checks; a project whose host offers neither, such as gitlab.com for now, does not draw them.
   const host = useProjectHost(id);
-  const groups = servesSuggestions(host) ? SIGNAL_GROUPS : SIGNAL_GROUPS.filter(({ group }) => group !== "github");
+  const groups = SIGNAL_GROUPS.filter(({ group }) => group !== "github" || servesSuggestions(host)).filter(({ signals }) => {
+    const readable = project.settings.signals.filter((row) => signals.includes(row.signal) && row.unavailable === null);
+    return readable.length > 0 && readable.every((row) => !row.enabled);
+  });
+  if (groups.length === 0) return null;
   return (
     <div className="flex flex-col gap-xs" data-hide-ai-read-from="true">
-      <span className="text-caption text-subtle-foreground">{t("suggestions.settings.readFrom")}</span>
-      {groups.map(({ group, signals }) => {
-        const rows = project.settings.signals.filter((row) => signals.includes(row.signal));
-        const readable = rows.filter((row) => row.unavailable === null);
-        const unavailable = readable.length === 0 ? rows.find((row) => row.unavailable !== null)?.unavailable ?? null : null;
-        const correctionOff = rows.some((row) => row.signal === "correction" && row.unavailable === "memory_off") && readable.length > 0;
-        const analysisOff = rows.some((row) => row.signal === "improvement" && row.unavailable === "analysis_off") && readable.length > 0;
+      {groups.map(({ group }) => {
         const switchId = `hide-ai-read-${id}-${group}`;
         return (
-          <div key={group} className="flex min-w-0 items-center gap-sm" data-hide-ai-signal-group={group} data-hide-ai-signal-group-unavailable={unavailable ?? undefined}>
-            <label htmlFor={switchId} className="flex min-w-0 flex-1 flex-col">
-              <span className="text-caption text-foreground">{t(`suggestions.settings.source.${group}`)}</span>
-              <span className="break-keep text-micro text-muted-foreground">{t(`suggestions.settings.source.${group}.note`)}</span>
-              {unavailable ? <span className="text-micro text-muted-foreground">{t(`suggestions.signalUnavailable.${unavailable}` as MessageKey)}</span> : null}
-              {correctionOff ? <span className="break-keep text-micro text-muted-foreground" data-hide-ai-correction-off="true">{t("suggestions.settings.source.correctionOff")}</span> : null}
-              {analysisOff ? <span className="break-keep text-micro text-muted-foreground" data-hide-ai-analysis-off="true">{t("suggestions.settings.source.analysisOff")}</span> : null}
-            </label>
-            <Switch id={switchId} checked={readable.some((row) => row.enabled)} disabled={disabled || readable.length === 0} onCheckedChange={(on) => actions.suggestionSettings(id, { signal_group: { group, enabled: on } })} />
+          <div key={group} className="flex min-w-0 items-center gap-sm" data-hide-ai-signal-group={group}>
+            <label htmlFor={switchId} className="min-w-0 flex-1 break-keep text-caption text-subtle-foreground">{t(`suggestions.settings.notRead.${group}`)}</label>
+            <Switch id={switchId} checked={false} disabled={disabled} onCheckedChange={() => actions.suggestionSettings(id, { signal_group: { group, enabled: true } })} />
           </div>
         );
       })}
@@ -229,7 +212,7 @@ function MemoryGroup({ project, actions }: { project: ProjectSuggestions; action
   const busy = !memory || memory.loading || memory.pending_action !== null || memory.unavailable !== null;
   const count = memory?.rows.length ?? 0;
   return (
-    <Section icon={BookMarkedIcon} name={t("suggestions.settings.memory")} note={t(offForAll ? "hideAi.memoryOff" : "suggestions.settings.memoryNote")} checked={memory?.enabled ?? false} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
+    <Section name={t("suggestions.settings.memory")} note={t(offForAll ? "hideAi.memoryOff" : "suggestions.settings.memoryNote")} checked={memory?.enabled ?? false} disabled={off || busy} dimmed={off} onChange={(on) => actions.memoryAction(project.workspace_id, on ? "enable" : "disable")} data="memory">
       {count > 0 ? (
         <Button size="sm" variant="ghost" disabled={busy} className="self-start text-destructive" onClick={() => setDeleting(true)} data-memory-delete="settings">
           <Trash2Icon aria-hidden="true" />

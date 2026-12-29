@@ -6,7 +6,7 @@ import { setAgentState } from "../../web/e2e/fixture-agents";
 import { continueFixtureTranscript } from "../../web/e2e/pane-fixture";
 import { FIRST_GOAL, NEXT_GOAL, nextWork, seedFirstWork, workFixture, workRepositoryReady } from "../../web/e2e/session-work-fixture";
 import { chord } from "../../web/e2e/chords";
-import { enterWorkspace, hoverSettledTaskRow, openTaskFolds, showExplorer, taskRow } from "../../web/e2e/wire";
+import { enterWorkspace, hoverSettledTaskRow, openHideAiDetails, openTaskFolds, showExplorer, taskRow } from "../../web/e2e/wire";
 import { fitWindow, launchShell, REPO, startStack, test } from "./fixture";
 import { captureElectronWindow } from "./electron-window";
 import { finishNative } from "./native-teardown";
@@ -103,6 +103,7 @@ test("session records by goal flow, ended work and search render in both themes 
       await captureElectronWindow(app, `record-narrow-${theme}`, { ...facts, tools: await page.locator("[data-lane-frame]").boundingBox() });
       await page.locator('[data-open-settings]').click();
       await page.locator('[data-settings-tab="hideAi"]').click();
+      await openHideAiDetails(page);
       await page.locator('[data-ai-agent-summary="true"]').click();
       await page.keyboard.press("Escape");
       // Summaries off: the parent's two requests as sent, no flow (B28); the child's are in its own record, behind its row.
@@ -114,6 +115,7 @@ test("session records by goal flow, ended work and search render in both themes 
       await captureElectronWindow(app, `record-summaries-off-${theme}`, facts);
       await page.locator('[data-open-settings]').click();
       await page.locator('[data-settings-tab="hideAi"]').click();
+      await openHideAiDetails(page);
       await page.locator('[data-ai-agent-summary="false"]').click();
       await page.keyboard.press("Escape");
     }

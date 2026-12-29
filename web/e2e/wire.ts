@@ -423,3 +423,9 @@ export async function otherCheckoutRow(page: Page, project: Locator, branch: str
   await openOtherCheckouts(project);
   return page.locator(`[data-checkout][aria-label^="${branch}"]`).first();
 }
+
+/** Opens 자세히 of Settings › Hide AI, which is folded each time the tab is drawn. */
+export async function openHideAiDetails(page: Page): Promise<void> {
+  const details = page.locator("[data-hide-ai-details]");
+  if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) await details.locator("summary").click();
+}

@@ -514,7 +514,7 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion-apply="local_held"]')?.hasAttribute("disabled")).toBe(true);
   });
 
-  it("draws no GitHub hold and no GitHub signals for a gitlab.com project, whose host files no issues (docs/UI_BEHAVIOR.md, Code hosts)", async () => {
+  it("draws no GitHub hold and no word of GitHub for a gitlab.com project, whose host files no issues (docs/UI_BEHAVIOR.md, Code hosts)", async () => {
     const project = suggestionsProject({ rows: [suggestionRow("s3", { outcome: "issue", hold: "github_needed" })] });
     project.settings.signals = project.settings.signals.map((row) => (row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const } : row));
     await render(project);
@@ -524,7 +524,6 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion="s3"] [data-suggestion-github-needed]')).toBeNull();
     expect(q('[data-suggestion="s3"] [data-suggestion-dismiss]')?.textContent).toBe("Skip");
     await press("[data-hide-ai-settings-open]");
-    expect([...q("[data-hide-ai-settings]")!.querySelectorAll("[data-hide-ai-signal-group]")].map((row) => row.getAttribute("data-hide-ai-signal-group"))).toEqual(["session"]);
     expect(q("[data-hide-ai-settings]")?.textContent).not.toContain("GitHub");
   });
 
@@ -537,47 +536,45 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion="s1"]')?.getAttribute("data-suggestion-open")).toBeNull();
   });
 
-  it("sets how many, how fixes are applied, where it reads and the skipped lines in ⚙ (B5, B13, B16, B19)", async () => {
+  it("sets how many, how fixes are applied and the skipped lines in ⚙ (B5, B13, B16, B19)", async () => {
     const project = suggestionsProject({ ai: "not_ready" });
-    // Not on GitHub, with Memory and the turn-end analysis off: GitHub reads nothing, the session records read all but corrections and improvements.
+    // What cannot be read, for want of a GitHub repository or with Memory off, is no choice: nothing is said of it.
     project.settings.signals = project.settings.signals.map((row) => (
       row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const }
-        : row.signal === "correction" ? { ...row, enabled: false, unavailable: "memory_off" as const }
-        : row.signal === "improvement" ? { ...row, enabled: false, unavailable: "analysis_off" as const } : row
+        : row.signal === "correction" ? { ...row, enabled: false, unavailable: "memory_off" as const } : row
     ));
     project.settings.dismissed = [{ id: "s9", discomfort: "Tab names come out wrong", basis: null, may_return: true }, { id: "s8", discomfort: "Bell too loud", basis: null, may_return: false }];
     await render(project);
     await press("[data-hide-ai-settings-open]");
     const sheet = q("[data-hide-ai-settings]");
     expect(sheet?.querySelector("[data-hide-ai-provider]")?.textContent).toContain("Hide AI is off or signed out");
-    expect(sheet?.querySelector("[data-hide-ai-provider-order]")?.textContent).toBe("Follows the order in Settings › Hide AI. At a usage limit, the next AI");
-    expect(sheet?.querySelector('[data-hide-ai-choice="quantity"]')?.getAttribute("data-hide-ai-choice-value")).toBe("normal");
-    expect(sheet?.textContent).toContain("Pressing the button fixes it on a branch or opens an issue");
-    await click("#hide-ai-quantity-few");
+    expect(sheet?.querySelector('[data-hide-ai-choice="quantity"]')?.getAttribute("data-hide-ai-choice-value")).toBe("few");
+    expect(sheet?.textContent).toContain("One at a time");
+    expect(sheet?.textContent).toContain("Press Fix it and an agent fixes it on its own branch.");
+    expect(sheet?.querySelector("[data-hide-ai-read-from]")).toBeNull();
+    await click("#hide-ai-quantity-many");
     await click("#hide-ai-apply_mode-auto_pr");
-    expect([...sheet!.querySelectorAll("[data-hide-ai-signal-group]")].map((row) => row.getAttribute("data-hide-ai-signal-group"))).toEqual(["session", "github"]);
-    const session = sheet?.querySelector('[data-hide-ai-signal-group="session"]');
-    expect(session?.textContent).toContain("Failed commands · agents stuck · my corrections · requests I repeat · memories not followed · problems left over in sessions · things to improve");
-    expect(session?.querySelector("[data-hide-ai-correction-off]")?.textContent).toBe("Memory is off, so my corrections and repeated requests aren't read");
-    expect(session?.querySelector("[data-hide-ai-analysis-off]")?.textContent).toBe("Things to improve are recorded only while the turn-end analysis is on");
-    expect(session?.querySelector("button")?.getAttribute("aria-checked")).toBe("true");
-    const github = sheet?.querySelector('[data-hide-ai-signal-group="github"]');
-    expect(github?.textContent).toContain("Not a GitHub repository");
-    expect(github?.querySelector("button")?.hasAttribute("disabled")).toBe(true);
-    expect(github?.querySelector("button")?.getAttribute("aria-checked")).toBe("false");
-    await click("#hide-ai-read-p-session");
     await click("[data-hide-ai-dismissed] button");
     expect(sheet?.querySelector("[data-hide-ai-dismissed] > button")?.textContent).toBe("2 skipped suggestions");
     expect([...sheet!.querySelectorAll("[data-hide-ai-dismissed-may-return]")].map((line) => line.textContent)).toEqual(["Comes back once if it piles up again", "Won't come back"]);
     await click('[data-hide-ai-restore="s9"]');
     expect(sent("suggestion_settings")).toEqual([
-      { workspace_id: "p", quantity: "few" },
+      { workspace_id: "p", quantity: "many" },
       { workspace_id: "p", apply_mode: "auto_pr" },
-      { workspace_id: "p", signal_group: { group: "session", enabled: false } },
     ]);
     expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "s9", action: "restore" }]);
     await click("[data-hide-ai-provider-chip]");
     expect(useUiStore.getState()).toMatchObject({ overlay: "settings", settingsTab: "hideAi" });
+  });
+
+  it("says a place an earlier choice keeps unread, until its switch turns it back on", async () => {
+    const project = suggestionsProject();
+    project.settings.signals = project.settings.signals.map((row) => (row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false } : row));
+    await render(project);
+    await press("[data-hide-ai-settings-open]");
+    expect([...q("[data-hide-ai-settings]")!.querySelectorAll("[data-hide-ai-signal-group]")].map((row) => row.textContent)).toEqual(["This project doesn't read GitHub"]);
+    await click("#hide-ai-read-p-github");
+    expect(sent("suggestion_settings")).toEqual([{ workspace_id: "p", signal_group: { group: "github", enabled: true } }]);
   });
 
   it("names the agent standing in under ⚙ while Runs on is past the limit, and nothing in the head", async () => {

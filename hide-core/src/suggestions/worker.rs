@@ -1107,7 +1107,10 @@ impl Worker {
                 }
             }
             SettingsChange::Suggestions(on) => settings.suggestions_enabled = on,
-            SettingsChange::Quantity(quantity) => settings.quantity = quantity,
+            SettingsChange::Quantity(quantity) => {
+                settings.quantity = quantity;
+                settings.quantity_picked = true;
+            }
             SettingsChange::ApplyMode(mode) => settings.apply_mode = mode,
             SettingsChange::SignalGroup(group, on) => {
                 if on {
