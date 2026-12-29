@@ -1786,28 +1786,20 @@ fn start_sign_in(shared: &SharedRuntime, request: &str, machine: Option<&str>) {
     assert!(sign_in(shared, payload));
 }
 
-/// Waits until the sign-in in the slot reads as `state`.
+/// Waits until the sign-in in the slot reads as `state`, one that waits with
+/// its page.
 fn sign_in_reads(
     shared: &SharedRuntime,
     state: crate::model::AccountSignInState,
 ) -> crate::model::AccountSignInSnapshot {
-    let mut shown = None;
-    wait_for("the sign-in", || {
-        shown = shared
-            .lock()
-            .unwrap()
-            .snapshot
-            .status
-            .account_sign_in
-            .clone();
-        let shown = shown.as_ref();
-        shown.is_some_and(|shown| {
-            shown.state == state
-                && (shown.address.is_some()
-                    || shown.state != crate::model::AccountSignInState::Waiting)
-        })
-    });
-    shown.unwrap()
+    let waits = state == crate::model::AccountSignInState::Waiting;
+    let shown = || {
+        let runtime = shared.lock().unwrap();
+        let shown = runtime.snapshot.status.account_sign_in.clone();
+        shown.filter(|shown| shown.state == state && shown.address.is_some() == waits)
+    };
+    wait_for("the sign-in", || shown().is_some());
+    shown().unwrap()
 }
 
 fn discards(node: &SignsIn) -> usize {
