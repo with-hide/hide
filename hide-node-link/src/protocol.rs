@@ -530,7 +530,10 @@ use crate::error::HostError;
 /// (`AccountSignIn::elsewhere`), with the code its page gives
 /// (`AccountSignInCode`) or asks for; a node on 117 would open a browser
 /// nobody sits at, so it is refused at Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 118;
+/// 119: a profile's account shares the default one's rules, skills and
+/// commands (`ProfileOp::Share`, `ProfileOp::Add::shares`); a node on 118
+/// would leave them out unsaid, so it is refused at Hello and upgraded.
+pub const PROTOCOL_VERSION: u32 = 119;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -2202,6 +2205,14 @@ mod tests {
                     program: Some("claude-gw".into()),
                     env: vec![("ANTHROPIC_BASE_URL".into(), "https://gw.example".into())],
                     default: true,
+                    shares: true,
+                },
+                expected_version: 3,
+            },
+            Call::ProfileApply {
+                change: ProfileOp::Share {
+                    id: ProfileId("p-1".into()),
+                    on: false,
                 },
                 expected_version: 3,
             },

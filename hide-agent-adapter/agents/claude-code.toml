@@ -118,6 +118,10 @@ pasted_code_has = "#"
 id = ["/oauthAccount/accountUuid", "/oauthAccount/organizationUuid"]
 name = "/oauthAccount/emailAddress"
 
+[account.shared]
+whole = ["CLAUDE.md", "commands", "agents"]
+each = ["skills"]
+
 [account.vars]
 CLAUDE_CONFIG_DIR = { default = "~/.claude", profile = "{account}" }
 

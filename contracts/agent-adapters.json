@@ -63,6 +63,7 @@
     "can_resume": true,
     "can_carry": true,
     "can_sign_in": true,
+    "can_share": true,
     "efforts": [
       "low",
       "medium",
@@ -176,6 +177,7 @@
     "can_resume": true,
     "can_carry": true,
     "can_sign_in": true,
+    "can_share": true,
     "efforts": [
       "minimal",
       "low",
@@ -308,6 +310,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "grok",
@@ -423,6 +426,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "pi",
@@ -529,6 +533,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "omp",
@@ -638,6 +643,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "agy",
@@ -759,6 +765,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "can_share": false,
     "efforts": [
       "none",
       "minimal",
@@ -884,6 +891,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "can_share": false,
     "efforts": [
       "none",
       "minimal",

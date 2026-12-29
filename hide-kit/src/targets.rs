@@ -147,6 +147,10 @@ pub struct KitProfiles {
     /// The machine's agent definition folder could not be read, so `live`
     /// says nothing of its copies: a pass leaves their accounts as they are.
     pub copies_unread: bool,
+    /// The profiles in use whose account may hold links into the default
+    /// one's folder that the node made (`hide-host`'s `shared_setup`). In any
+    /// other account such a link is the operator's.
+    pub sharing: BTreeSet<ProfileId>,
 }
 
 /// One profile after a pass or a read.
@@ -937,6 +941,17 @@ pub fn trust_writable(home: &Path, profile: &Profile) -> Result<(), String> {
         .map_err(|reason| reason.text)
 }
 
+/// Whether the node may make and take out links in the account `profile`
+/// runs in: one of its own whose folders pass the judgment every write Hide
+/// makes in a profile account does.
+pub fn account_writable(home: &Path, profile: &Profile) -> Result<(), String> {
+    let spelled = profile.account.as_ref().ok_or("it has no account")?;
+    match locate(home, &profile.kind, spelled).map_err(|reason| reason.text)? {
+        Located::Default => Err("it is the default account".to_owned()),
+        Located::Own(own) => checked(&own.root, &own.folder).map_err(|reason| reason.text),
+    }
+}
+
 /// What a pass may do: a read changes nothing.
 #[derive(Clone, Copy)]
 enum Mode<'a> {
@@ -1449,6 +1464,7 @@ impl Accounts {
 pub(crate) struct ProfileAccount {
     own: Own,
     profiles: Vec<String>,
+    shares: bool,
 }
 
 impl ProfileAccount {
@@ -1459,6 +1475,12 @@ impl ProfileAccount {
     /// The ids of the profiles that run in it.
     pub(crate) fn profiles(&self) -> &[String] {
         &self.profiles
+    }
+
+    /// Whether a link in it into the default account's folder is the node's
+    /// ([`KitProfiles::sharing`]).
+    pub(crate) fn shares(&self) -> bool {
+        self.shares
     }
 
     /// The account's own place `place`, as the account spells it.
@@ -1510,14 +1532,15 @@ pub(crate) fn accounts(target: &KitTarget, profiles: Option<&KitProfiles>) -> Ac
         };
         match locate(&target.home, &profile.kind, spelled) {
             Ok(Located::Own(own)) => {
-                by_key
+                let account = by_key
                     .entry(own.key.clone())
                     .or_insert_with(|| ProfileAccount {
                         own: *own,
                         profiles: Vec::new(),
-                    })
-                    .profiles
-                    .push(profile.id.0.clone());
+                        shares: false,
+                    });
+                account.profiles.push(profile.id.0.clone());
+                account.shares |= profiles.sharing.contains(&profile.id);
             }
             Ok(Located::Default) => {}
             Err(reason) => log("profile_target.unplaced", None, &reason.text),

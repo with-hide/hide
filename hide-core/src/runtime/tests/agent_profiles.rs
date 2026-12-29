@@ -21,6 +21,7 @@ fn profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         empty_env_keys: Vec::new(),
         version: 1,
         program_words: false,
+        shares: false,
         install: None,
         folder: None,
         hook: None,
@@ -1183,6 +1184,7 @@ fn a_project_default_being_removed_is_passed_over_by_the_start_and_the_screen_al
             account_variables: Vec::new(),
             account_key: Some(AccountKey::Folder(format!("/home/me/accounts/{name}"))),
             program_words: false,
+            shares: false,
         };
     let list = hide_node_link::profiles::ProfileList {
         version: 4,
@@ -1840,6 +1842,7 @@ fn added(
         program: None,
         env: Vec::new(),
         default: false,
+        shares: false,
     };
     let mut job = runtime.prepare_agent_profiles(&node, add, None).unwrap();
     // The test answers it, under the lock a dropped job would take.

@@ -47,6 +47,8 @@ export type ProfileView = {
   usageLeft: number | "shared" | null;
   /** The program started the agent in another registered folder (B25). */
   wrapperFolder: boolean;
+  /** Its account shares the default one's rules, skills and commands. */
+  shares: boolean;
 };
 
 /** `자동 계정 전환` of an agent with accounts to go on in: whether it is on, and the profiles the operator kept out of it. */
@@ -190,12 +192,22 @@ export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onA
 }
 
 /** `자동 계정 전환` with its switch at the end, for the agent under its accounts and for one account in its dialog. */
-function AutoSwitchRow({ note, on, onChange, ...data }: { note: string; on: boolean; onChange?: (on: boolean) => void } & { [data: `data-${string}`]: string }) {
+function AutoSwitchRow(props: Omit<Parameters<typeof SwitchRow>[0], "title">) {
   const { t } = useInterfaceTranslation();
+  return <SwitchRow title={t("agents.autoSwitch.title")} {...props} />;
+}
+
+/** `내 규칙과 스킬 함께 쓰기` of one account. */
+function SharesRow({ profile, ...props }: { profile: string; on: boolean; onChange?: (on: boolean) => void }) {
+  const { t } = useInterfaceTranslation();
+  return <SwitchRow title={t("agentProfiles.shares")} note={t("agentProfiles.sharesNote")} {...props} data-profile-shares={profile} />;
+}
+
+function SwitchRow({ title, note, on, onChange, ...data }: { title: string; note: string; on: boolean; onChange?: (on: boolean) => void } & { [data: `data-${string}`]: string }) {
   return (
     <label className="flex min-w-0 items-center justify-between gap-md py-xs" {...data}>
       <span className="flex min-w-0 flex-col">
-        <span className="text-subhead text-foreground">{t("agents.autoSwitch.title")}</span>
+        <span className="text-subhead text-foreground">{title}</span>
         <span className="break-keep text-caption text-muted-foreground">{note}</span>
       </span>
       <Switch checked={on} onCheckedChange={onChange} />
@@ -326,6 +338,9 @@ export type ProfileDialogHandlers = {
   error?: string | null;
   /** Whether the agent, which switches accounts by itself, goes on in this one too; absent while it does not. */
   switchedTo?: boolean;
+  /** Whether the account shares the default one's rules, skills and commands; absent where it cannot. */
+  shares?: boolean;
+  onShares?: (on: boolean) => void;
   onSwitchedTo?: (on: boolean) => void;
 };
 
@@ -341,7 +356,12 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
         </DialogHeader>
         <DialogBody>
           <ProfileForm view={view} mode={mode} draft={draft} refusals={refusals} builtIn={profile?.builtIn} idPrefix={`profile-${mode}`} onDraft={on.onDraft} onCommit={on.onCommit} onChooseFolder={on.onChooseFolder} canChoose={on.canChoose} envLoading={on.envLoading} />
-          {mode === "edit" && on.switchedTo !== undefined ? <div className="pt-md"><AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={on.switchedTo} onChange={on.onSwitchedTo} data-profile-switched-to={profile?.id ?? ""} /></div> : null}
+          {mode === "edit" && (on.shares !== undefined || on.switchedTo !== undefined) ? (
+            <div className="pt-md">
+              {on.shares === undefined ? null : <SharesRow on={on.shares} onChange={on.onShares} profile={profile?.id ?? ""} />}
+              {on.switchedTo === undefined ? null : <AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={on.switchedTo} onChange={on.onSwitchedTo} data-profile-switched-to={profile?.id ?? ""} />}
+            </div>
+          ) : null}
           {on.error ? <div className="pt-md"><Note tone="error" data-profile-error="true">{on.error}</Note></div> : null}
         </DialogBody>
         <DialogFooter className={mode === "edit" ? "justify-between" : undefined}>
@@ -376,7 +396,7 @@ export type SignInElsewhere = { way: "paste_code" | "type_code"; code: string | 
  * `계정 추가` for an agent that signs in by itself: the operator signs in in the browser, comes back and names the
  * account, and Hide makes its folder. Closing it at any step before `추가` leaves nothing behind.
  */
-export function AccountSignInDialog({ view, machine, step, name, refusal, error, busy = false, switchedTo, onName, onSwitchedTo, onClose, onCopy, onOpen, onCode, onManual, onAgain, onSubmit }: {
+export function AccountSignInDialog({ view, machine, step, name, refusal, error, busy = false, switchedTo, shares, onName, onSwitchedTo, onShares, onClose, onCopy, onOpen, onCode, onManual, onAgain, onSubmit }: {
   view: AgentProfilesView;
   /** Where the account is made, when the operator sits at another machine. */
   machine?: string;
@@ -389,6 +409,9 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
   busy?: boolean;
   /** Whether the agent, which switches accounts by itself, goes on in this one too; absent while it does not. */
   switchedTo?: boolean;
+  /** Whether the account shares the default one's rules, skills and commands; absent where it cannot. */
+  shares?: boolean;
+  onShares?: (on: boolean) => void;
   onName?: (name: string) => void;
   onSwitchedTo?: (on: boolean) => void;
   onClose?: () => void;
@@ -455,7 +478,12 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
                 {/* The dialog is open since the browser: the cursor comes to the name with it. */}
                 <Input id="account-sign-in-name" autoFocus value={name} onChange={(event) => onName?.(event.target.value)} onFocus={(event) => event.target.select()} disabled={busy} aria-invalid={refusal ? true : undefined} data-profile-input="name" />
               </Field>
-              {switchedTo === undefined ? null : <AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={switchedTo} onChange={onSwitchedTo} data-profile-switched-to="new" />}
+              {shares === undefined && switchedTo === undefined ? null : (
+                <div className="flex flex-col">
+                  {shares === undefined ? null : <SharesRow on={shares} onChange={onShares} profile="new" />}
+                  {switchedTo === undefined ? null : <AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={switchedTo} onChange={onSwitchedTo} data-profile-switched-to="new" />}
+                </div>
+              )}
               {error ? <Note tone="error" data-profile-error="true">{error}</Note> : null}
             </form>
           ) : step.step === "same" ? (

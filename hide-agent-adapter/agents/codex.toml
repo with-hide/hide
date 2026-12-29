@@ -99,6 +99,12 @@ claims = "/tokens/id_token"
 id = ["/tokens/account_id", "/claims/email"]
 name = "/claims/email"
 
+# A linked skill folder and a linked AGENTS.md are both read (0.180.0,
+# `codex debug prompt-input`); Codex keeps `skills/.system` of its own.
+[account.shared]
+whole = ["AGENTS.md", "agents", "prompts"]
+each = ["skills"]
+
 [account.vars]
 CODEX_HOME = { default = "~/.codex", profile = "{account}", isolated_home = true }
 

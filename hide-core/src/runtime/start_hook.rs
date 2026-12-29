@@ -760,6 +760,7 @@ mod tests {
                     env: None,
                     version: 1,
                     program_words: false,
+                    shares: false,
                     removing: false,
                     place: None,
                     login: None,

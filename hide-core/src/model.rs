@@ -1665,6 +1665,9 @@ pub struct ProfileSnapshot {
     /// the judgment, not this.
     #[serde(skip)]
     pub program_words: bool,
+    /// Its account shares the default one's rules, skills and commands.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shares: bool,
 }
 
 /// Where a profile's pieces are.
@@ -1758,6 +1761,7 @@ impl ProfilesSnapshot {
                     account_key: profile.account_key.clone(),
                     account_variables: profile.account_variables.clone(),
                     program_words: profile.program_words,
+                    shares: profile.shares,
                 })
                 .collect(),
             defaults: list

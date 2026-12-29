@@ -130,6 +130,23 @@ The page the agent opens answers to `localhost` of the machine that signs in, so
 A pasted code goes to the agent's input through `Call::AccountSignInCode`, which the node hands to the one sign-in that runs. The core sends only a whole one, since a wrong one ends the sign-in and Claude Code answers a short one with a line of its own words alone.
 A device whose node does not answer is refused before anything runs (`machine_unavailable`).
 
+#### What an account shares with the default one
+
+An account made for a second sign-in starts empty, so an agent that goes on in it would lose the operator's own rules and skills.
+A definition's `[account.shared]` names what may be shared, in the account's own folder (`state`): `whole`, files and folders shared as they are (Claude Code's `CLAUDE.md`, `commands` and `agents`; Codex's `AGENTS.md`, `agents` and `prompts`), and `each`, folders whose entries are shared one by one because the agent or Hide keeps some of its own there (`skills`).
+A settings file is never one: it holds Hide's hooks and the account's own choices.
+Skills and MCP servers kept in Hide reach every account by themselves ([ADR 0057](0057-install-kit.md#the-store-of-skills-and-mcp-items)), so this is for what the operator put in the default folder by hand.
+
+Sharing is a link, not a copy, so neither side goes stale (`hide-host/src/shared_setup.rs`, protocol 119).
+The profile file keeps `shares` with each profile, off for one that does not say; the node links at the add, at a change of it (`ProfileOp::Share`) and before each start, so what was added to the default account since is there.
+An account shares while one of the profiles that run in it does.
+A link is made only at a name the account has nothing at, and only a link into the default account's folder is taken out: when the original is gone, when the account stops sharing, and when the profile is removed.
+The file marks a profile whose account may hold such links (`linked`) before the first is made and until the last is out, so what a failure or the node's end left is taken out at the next change or start, and a profile being removed is not forgotten before; an account without the mark is never touched, so a link the operator made in it by hand stays.
+Every link is made and taken out while the file is held, and only in an account whose folders pass the kit's judgment of a profile account (`hide_kit::account_writable`).
+The skills the kit writes in every account, or once wrote, are never linked: it judges them as one piece, which a link among them stops.
+In an account so marked the store reads a link into the default account's skills as that account's skill (`Place::shares`): it is listed once, stays while the skill is the operator's, and makes way for Hide's own copy once the store keeps the skill.
+A link that cannot be made, such as one to a file on a Windows account that may not make one, is logged and left out, and the start goes on.
+
 #### The node's profile file
 
 Each machine's profiles are its node's, in one file in that node's state folder (`agent-profiles.json`, `hide_kit::layout::agent_profiles`), so a device's profiles name the device's own folders and stay with it (PRD agent-profiles D-04).

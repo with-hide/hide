@@ -60,7 +60,7 @@ const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label,
 
 const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("omp", "omp", 1), kit("antigravity", "Antigravity")];
 
-const base: Omit<ProfileView, "id" | "name"> = { builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false };
+const base: Omit<ProfileView, "id" | "name"> = { builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false, shares: false };
 const builtIn = (account: string, over: Partial<ProfileView> = {}): ProfileView => ({ ...base, id: "default", name: "", builtIn: true, isDefault: true, account, install: null, ...over });
 const profile = (id: string, over: Partial<ProfileView>): ProfileView => ({ ...base, id, name: id, ...over });
 
@@ -125,7 +125,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
       return <>{list()}<AccountSignInDialog view={claude} machine="Mac mini" step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "type_code", code: "ABCD-12345", checking: false, refused: null } }} name="" /></>;
     case "sign-in-named": {
       const who = long ? "a.very.long.name.of.someone@department.company.example.test" : "me.two@example.test";
-      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "named", who }} name={who} switchedTo /></>;
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "named", who }} name={who} switchedTo shares /></>;
     }
     case "sign-in-same":
       return <>{list()}<AccountSignInDialog view={claude} step={{ step: "same", who: "me@example.test", profile: long ? "회사-고객사-프로젝트-전용-계정" : "work" }} name="" /></>;

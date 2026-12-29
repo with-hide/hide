@@ -5217,6 +5217,10 @@ export interface AgentProfileWire {
    * and the kit's judgment of it ([`ProfilesSnapshot::judged`]).
    */
   startable: boolean;
+  /**
+   * Its account shares the default one's rules, skills and commands.
+   */
+  shares?: boolean;
 }
 export interface KitPiece {
   state: KitComponentState;

@@ -4090,6 +4090,7 @@ fn conductor_runs_team(runtime: &mut Runtime) {
             empty_env_keys: Vec::new(),
             version: 1,
             program_words: false,
+            shares: false,
             install: None,
             folder: None,
             hook: None,

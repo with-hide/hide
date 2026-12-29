@@ -149,6 +149,7 @@ fn profile_snapshot() -> ProfileSnapshot {
         account_key: Default::default(),
         account_variables: Default::default(),
         program_words: Default::default(),
+        shares: true,
     }
 }
 
