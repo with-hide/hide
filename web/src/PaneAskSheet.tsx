@@ -181,6 +181,8 @@ export function AskSheet({ paneId, agent, asks, actions, writing, onPutAway, onC
 
   const answer = (ask: AskLine, words: string, typed?: string) => {
     if (words.trim() === "") return;
+    // One question has nothing to collect: Enter sends it. `알아서 해 줘` (`typed`) still waits, to be undone in place.
+    if (single && typed === undefined) return send();
     change(writeAnswer, asked(ask), words, !single, typed);
     if (single) wanted.current = "send";
     else goTo(firstUnanswered(ask));

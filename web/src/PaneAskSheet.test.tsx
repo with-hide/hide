@@ -132,17 +132,32 @@ it("takes an Enter as the answer and goes to the next, sending nothing (2, 4)", 
   expect(at.sent()).toEqual([]);
 });
 
-it("leaves an Enter that ends a composition, and one held down, to the field (3)", async () => {
+it("sends the one question's answer on Enter, once, and never on the Enter that ends a composition (3)", async () => {
   const at = await pane([PAY]);
   await at.open();
+  await at.key("Enter");
   await at.type("토스");
   await at.key("Enter", { isComposing: true });
   await at.key("Enter", { keyCode: 229 });
-  expect(document.activeElement).toBe(at.field());
-  await at.key("Enter");
-  expect(document.activeElement, "the last answer puts the keyboard on Send").toBe(at.send());
   await at.key("Enter", { repeat: true });
-  expect(at.sent(), "the same press held down sends nothing").toEqual([]);
+  expect([document.activeElement, at.sent()]).toEqual([at.field(), []]);
+  await at.key("Enter");
+  expect(at.sent()).toHaveLength(1);
+  await at.key("Enter", { repeat: true });
+  await at.key("Enter");
+  expect(at.sent(), "on its way, it goes once").toHaveLength(1);
+});
+
+it("puts the keyboard on Send with the last of several answers, and the same press held down sends nothing", async () => {
+  const at = await pane([PAY, PICTURE]);
+  await at.open();
+  await at.type("Toss first");
+  await at.key("Enter");
+  await at.type("Yes");
+  await at.key("Enter");
+  expect(document.activeElement).toBe(at.send());
+  await at.key("Enter", { repeat: true });
+  expect(at.sent()).toEqual([]);
   await at.key("Enter");
   expect(at.sent()).toHaveLength(1);
 });
