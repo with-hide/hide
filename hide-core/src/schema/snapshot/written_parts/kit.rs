@@ -11,7 +11,7 @@ use crate::model::{
     KitComponentSnapshot, KitFeatureSnapshot, KitPieceSnapshot, KitProblemSnapshot,
     KitRefusalSnapshot, KitSnapshot, KitUnavailable, MachineProfileRefusal, MachineProfileSnapshot,
     MachineProfilesSnapshot, MachineProfilesState, ProfileInstall, ProfileSnapshot,
-    ProfilesSnapshot, ProfilesState, ScreenIntro, StoreCellRef,
+    ProfilesSnapshot, ProfilesState, ScreenIntro, SignInElsewhere, StoreCellRef,
 };
 use hide_agent_adapter::Feature;
 use hide_agent_hooks::state_folder::StateVariable;
@@ -232,6 +232,8 @@ fn account_sign_in() -> AccountSignInSnapshot {
         agent: text("agent"),
         state: AccountSignInState::Waiting,
         address: Some(text("address")),
+        elsewhere: Some(SignInElsewhere::PasteCode),
+        page_code: Some(text("page_code")),
         folder: Some(text("folder")),
         who: Some(text("who")),
         profile: Some(text("profile")),

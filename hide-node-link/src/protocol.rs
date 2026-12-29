@@ -526,7 +526,11 @@ use crate::error::HostError;
 /// sign-in and says who it is (`AccountSignIn`, `AccountSignInDiscard`); a
 /// node on 116 does not know the calls, so it is refused at Hello and
 /// upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 117;
+/// 118: that sign-in can be one of an operator who sits at another machine
+/// (`AccountSignIn::elsewhere`), with the code its page gives
+/// (`AccountSignInCode`) or asks for; a node on 117 would open a browser
+/// nobody sits at, so it is refused at Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 118;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1118,8 +1122,18 @@ pub enum Call {
     /// sign-in (`account_sign_in::SignInAnswer`), reporting while it waits
     /// (`account_sign_in::SignInReport`); a report answered with false ends
     /// it and leaves nothing behind.
+    ///
+    /// `elsewhere` when the operator sits at another machine: nothing opens
+    /// here, and a code goes between the page and the agent.
     AccountSignIn {
         kind: String,
+        elsewhere: bool,
+    },
+    /// Hands the code the page gave to the sign-in that runs; answers whether
+    /// one of `kind` waits for it.
+    AccountSignInCode {
+        kind: String,
+        code: String,
     },
     /// Removes the account an `AccountSignIn` left in `folder`, with its
     /// sign-in, unless a profile runs in it by now.
@@ -1688,6 +1702,7 @@ impl Call {
             | Self::ProfileInstall { .. }
             | Self::ProfileLaunch { .. }
             | Self::AccountSignIn { .. }
+            | Self::AccountSignInCode { .. }
             | Self::AccountSignInDiscard { .. }
             | Self::HookDiagnosis
             | Self::OwedConfirmations { .. }

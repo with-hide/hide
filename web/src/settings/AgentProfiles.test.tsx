@@ -33,7 +33,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unknown[] = [], ui_state: Record<string, unknown> = {}) {
+async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unknown[] = [], ui_state: Record<string, unknown> = {}, others: Device[] = []) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
   const events: Parameters<DispatchFn>[0][] = [];
@@ -44,7 +44,7 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
   const saved = useShellStore.getState();
   let slot: AccountSignIn | null = null;
   let answered: AgentProfileAnswer | undefined;
-  const rest = (answer = answered) => { answered = answer; return { navigator: { focused_device_id: "local", devices: [device(profiles)], workspaces }, status: { agent_profile_answer: answer, account_sign_in: slot }, ui_state }; };
+  const rest = (answer = answered) => { answered = answer; return { navigator: { focused_device_id: "local", devices: [device(profiles), ...others], workspaces }, status: { agent_profile_answer: answer, account_sign_in: slot }, ui_state }; };
   await act(async () => {
     useShellStore.setState({ connection: "live", rest: rest() } as never);
     root.render(<TooltipProvider><AgentsTab actions={actions} /></TooltipProvider>);
@@ -65,11 +65,11 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
     const last = changes().at(-1)!;
     await act(async () => { useShellStore.setState({ rest: rest({ request_id: last.request_id, device_id: "local", state: "done", ...over }) } as never); });
   };
-  const signIns = () => events.filter((event) => event.kind === "agent_account_sign_in").map((event) => event.payload as { op: string; request_id: string; agent?: string });
+  const signIns = () => events.filter((event) => event.kind === "agent_account_sign_in").map((event) => event.payload as { op: string; request_id: string; device_id?: string; agent?: string });
   /** Where the core's slot of the last sign-in stands; none once it is gone. */
   const signedIn = async (over: Partial<AccountSignIn> | null) => {
     const last = signIns().filter((event) => event.op === "start").at(-1)!;
-    slot = over && { request_id: last.request_id, device_id: "local", agent: "claude-code", state: "waiting", ...over };
+    slot = over && { request_id: last.request_id, device_id: last.device_id!, agent: last.agent!, state: "waiting", ...over };
     await act(async () => { useShellStore.setState({ rest: rest() } as never); });
   };
   return { q, all, click, type, changes, answer, signIns, signedIn, events, unmount: async () => { await act(async () => root.unmount()); useShellStore.setState(saved, true); } };
@@ -339,6 +339,42 @@ it("signs a new account in in the browser, offers its email as the name, and add
   expect(tab.q("[data-account-sign-in]")).toBeNull();
   expect(tab.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "skip", agent: "claude-code", profile: "p-new", skipped: true } });
   expect(tab.signIns()).toHaveLength(1);
+  await tab.unmount();
+});
+
+it("signs a device's account in with the page opened here, and a code to paste or to type", async () => {
+  const studio = { ...device(listed()), id: "studio", label: "Studio", kind: "remote", state: "ready" } as Device;
+  const tab = await mount(listed(), [], {}, [studio]);
+  const opened = vi.spyOn(window, "open").mockReturnValue(null);
+  await tab.click(tab.q('[data-agents-machine="studio"]'));
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "studio", agent: "claude-code" }]);
+  expect(tab.q("[data-account-sign-in-machine]")?.textContent).toBe("Studio");
+  expect(tab.q("[data-account-sign-in='waiting']")?.textContent).toContain("Getting the sign-in page");
+
+  await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code" });
+  await tab.click(tab.q("[data-account-sign-in-open]"));
+  expect(opened).toHaveBeenCalledWith("https://sign.in/other", "_blank", "noopener,noreferrer");
+  await tab.type(tab.q("[data-account-sign-in-code]"), "abc#def");
+  await tab.click(tab.q("[data-account-sign-in-check]"));
+  expect(tab.signIns().at(-1)).toMatchObject({ op: "code", code: "abc#def" });
+  await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code", state: "checking" });
+  expect(tab.q("[data-account-sign-in-code]")).toBeNull();
+  // One that did not arrive is still there to send again.
+  await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code", code: "code_unsent" });
+  expect(tab.q("[data-account-sign-in='waiting']")?.textContent).toContain("The code did not arrive. Paste it again.");
+  expect((tab.q("[data-account-sign-in-code]") as HTMLInputElement).value).toBe("abc#def");
+  await tab.signedIn({ state: "failed", code: "code_refused" });
+  expect(tab.q("[data-account-sign-in-failed='code_refused']")).not.toBeNull();
+  await tab.click(tab.q("[data-account-sign-in-cancel]"));
+
+  await tab.click(tab.q('[data-inline-profiles="codex"] [data-profile-add]'));
+  await tab.signedIn({ address: "https://sign.in/device", elsewhere: "type_code", page_code: "ABCD-12345" });
+  expect(tab.q("[data-account-sign-in-page-code]")?.textContent).toBe("ABCD-12345");
+  expect(tab.q("[data-account-sign-in-code]")).toBeNull();
+  await tab.click(tab.q("[data-account-sign-in-open]"));
+  expect(opened).toHaveBeenLastCalledWith("https://sign.in/device", "_blank", "noopener,noreferrer");
+  opened.mockRestore();
   await tab.unmount();
 });
 

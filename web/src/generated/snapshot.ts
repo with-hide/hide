@@ -12,7 +12,11 @@ export type AccountKey =
   | {
       name: string;
     };
-export type AccountSignInState = "failed" | "waiting" | "signed_in" | "same_account";
+export type AccountSignInState = "failed" | "waiting" | "checking" | "signed_in" | "same_account";
+/**
+ * Which way the code of a sign-in elsewhere goes.
+ */
+export type SignInElsewhere = "paste_code" | "type_code";
 /**
  * How far an added agent's test is.
  */
@@ -4529,6 +4533,7 @@ export interface SnapshotTypes {
   SidebarSection?: SidebarSection;
   SidebarSections?: SidebarSections;
   SidebarTabName?: SidebarTabName;
+  SignInElsewhere?: SignInElsewhere;
   Skip?: Skip;
   SleepCause?: SleepCause;
   SleepWait?: SleepWait;
@@ -4726,6 +4731,15 @@ export interface AccountSignIn {
    */
   address?: string;
   /**
+   * The operator sits at another machine than the one that signs in: they
+   * open the page themselves, and a code goes between the two.
+   */
+  elsewhere?: SignInElsewhere;
+  /**
+   * The code the page asks for, once the agent said it.
+   */
+  page_code?: string;
+  /**
    * Signed in: the account's folder, which the add of its profile names.
    */
   folder?: string;
@@ -4738,7 +4752,8 @@ export interface AccountSignIn {
    */
   profile?: string;
   /**
-   * Failed: why, as a code the web words.
+   * Failed: why, as a code the web words; while it waits: why the last
+   * pasted code was not taken.
    */
   code?: string;
 }

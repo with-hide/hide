@@ -57,6 +57,18 @@
           "type": "string",
           "description": "While it waits: the page it signs in on, once the agent named one."
         },
+        "elsewhere": {
+          "description": "The operator sits at another machine than the one that signs in: they\nopen the page themselves, and a code goes between the two.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/SignInElsewhere"
+            }
+          ]
+        },
+        "page_code": {
+          "type": "string",
+          "description": "The code the page asks for, once the agent said it."
+        },
         "folder": {
           "type": "string",
           "description": "Signed in: the account's folder, which the add of its profile names."
@@ -71,7 +83,7 @@
         },
         "code": {
           "type": "string",
-          "description": "Failed: why, as a code the web words."
+          "description": "Failed: why, as a code the web words; while it waits: why the last\npasted code was not taken."
         }
       },
       "description": "A new account of an agent, signed in by the agent itself in the browser\n(`runtime/account_sign_in.rs`).",
@@ -94,6 +106,11 @@
           "type": "string",
           "const": "waiting",
           "description": "The operator signs in in the browser."
+        },
+        {
+          "type": "string",
+          "const": "checking",
+          "description": "The pasted code is with the agent."
         },
         {
           "type": "string",
@@ -35875,6 +35892,21 @@
         "program"
       ],
       "description": "What a tab's sidebar line names itself by."
+    },
+    "SignInElsewhere": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "paste_code",
+          "description": "The page shows it, and the operator pastes it in Hide."
+        },
+        {
+          "type": "string",
+          "const": "type_code",
+          "description": "Hide shows it, and the operator types it in the page."
+        }
+      ],
+      "description": "Which way the code of a sign-in elsewhere goes."
     },
     "Skip": {
       "type": "object",

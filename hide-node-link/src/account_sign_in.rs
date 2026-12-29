@@ -19,9 +19,12 @@ pub const SIGN_IN_WITHIN: Duration = Duration::from_secs(10 * 60);
 #[serde(tag = "report", rename_all = "snake_case")]
 pub enum SignInReport {
     Waiting,
-    /// The page the agent signs in on, for a browser it did not open.
+    /// The page the agent signs in on, for a browser it did not open, and the
+    /// code that page asks for.
     Address {
         address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
     },
 }
 

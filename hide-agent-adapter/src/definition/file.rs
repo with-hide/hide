@@ -1873,8 +1873,38 @@ pub struct SignInRule {
     /// the page it prints is the one it opens.
     #[serde(default)]
     pub browser_variable: bool,
+    pub elsewhere: ElsewhereRule,
     pub who: WhoRule,
 }
+
+/// How it signs an account in on a machine the operator does not sit at,
+/// where the page cannot come back to it: it prints the page, and a code goes
+/// between the two.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ElsewhereRule {
+    pub run: Vec<String>,
+    /// The page gives the code, which it reads from its input: what stands
+    /// inside a whole one. Without this it prints the code the page asks for.
+    #[serde(default)]
+    pub pasted_code_has: Option<String>,
+}
+
+impl ElsewhereRule {
+    /// Whether `code` is one the page gives, whole.
+    pub fn takes(&self, code: &str) -> bool {
+        let inside = |has: &str| code.split_once(has);
+        code.len() <= MAX_PASTED_CODE_BYTES
+            && code.chars().all(|c| c.is_ascii_graphic())
+            && self
+                .pasted_code_has
+                .as_deref()
+                .and_then(inside)
+                .is_some_and(|(before, after)| !before.is_empty() && !after.is_empty())
+    }
+}
+
+const MAX_PASTED_CODE_BYTES: usize = 4096;
 
 /// Where a signed-in account says whose it is. Two sign-ins are one account,
 /// with one usage limit, when every value of `id` is the same.
@@ -2251,8 +2281,13 @@ fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
     let plain = |word: &String| {
         !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
-    if rule.run.is_empty() || rule.run.len() > 8 || !rule.run.iter().all(plain) {
-        return Err(".run is 1 to 8 plain arguments".into());
+    for (at, run) in [("", &rule.run), (".elsewhere", &rule.elsewhere.run)] {
+        if run.is_empty() || run.len() > 8 || !run.iter().all(plain) {
+            return Err(format!("{at}.run is 1 to 8 plain arguments"));
+        }
+    }
+    if rule.elsewhere.pasted_code_has.as_deref() == Some("") {
+        return Err(".elsewhere.pasted_code_has is empty".into());
     }
     if !rule.without.iter().all(|name| valid_variable(name)) {
         return Err(".without names variables".into());

@@ -1587,11 +1587,15 @@ pub fn handle_with_progress(
             &ours,
             std::time::Duration::from_millis(wait_ms),
         )),
-        Call::AccountSignIn { kind } => to_value(crate::account_sign_in::sign_in(
+        Call::AccountSignIn { kind, elsewhere } => to_value(crate::account_sign_in::sign_in(
             env,
             &kind,
+            elsewhere,
             &mut |report| serde_json::to_value(report).is_ok_and(&mut *progress),
         )?),
+        Call::AccountSignInCode { kind, code } => {
+            to_value(crate::account_sign_in::take_code(&kind, code))
+        }
         Call::AccountSignInDiscard { kind, folder } => {
             to_value(crate::account_sign_in::discard(env, &kind, &folder)?)
         }

@@ -165,6 +165,22 @@ impl Runtime {
     }
 
     /// The plan's link and version, taking the one slot changes share.
+    /// The link to the machine whose profiles are changed, or the code of why
+    /// it cannot be asked now.
+    pub(super) fn profiles_node(&self, machine: &str) -> Result<Arc<dyn NodeLink>, &'static str> {
+        if machine == self.node.as_str() {
+            return Ok(self.own_node());
+        }
+        self.ready_device_channels()
+            .into_iter()
+            .find_map(|(ready, link)| (ready == machine).then_some(link))
+            .ok_or(if self.device_registration(machine).is_some() {
+                "machine_unavailable"
+            } else {
+                "machine_unknown"
+            })
+    }
+
     pub(super) fn prepare_agent_profiles(
         &mut self,
         machine: &str,
@@ -174,20 +190,7 @@ impl Runtime {
         if self.agent_profile_busy {
             return Err(Refusal::code(profiles::BUSY));
         }
-        let link = if machine == self.node.as_str() {
-            self.own_node()
-        } else {
-            self.ready_device_channels()
-                .into_iter()
-                .find_map(|(ready, link)| (ready == machine).then_some(link))
-                .ok_or_else(|| {
-                    Refusal::code(if self.device_registration(machine).is_some() {
-                        "machine_unavailable"
-                    } else {
-                        "machine_unknown"
-                    })
-                })?
-        };
+        let link = self.profiles_node(machine).map_err(Refusal::code)?;
         let context = self
             .worker_context
             .as_ref()
