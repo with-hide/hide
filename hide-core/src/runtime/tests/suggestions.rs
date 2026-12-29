@@ -1465,6 +1465,7 @@ impl OfferedCard {
 /// one the operator turned off by hand stays off after it.
 #[test]
 fn hide_ai_off_gives_memory_back_only_where_its_own_switch_was_on() {
+    use crate::suggestions::worker::{Command, SettingsChange, SuggestionClient};
     for was_on in [true, false] {
         let offered = offered_card();
         hide_memory::MemoryStore::open(&offered.database)
