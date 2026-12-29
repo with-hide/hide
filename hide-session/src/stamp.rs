@@ -5,11 +5,15 @@
 use std::fs;
 use std::path::Path;
 
+use crate::source::rollout;
+
 /// The current stamp of the file at `path`, `None` when it is gone or
 /// unreadable.
 pub fn stamp_at(path: &Path) -> Option<String> {
     if path.file_name().is_some_and(|name| name == "store.db") {
         crate::cursor::source_stamp(path)
+    } else if rollout::is_rollout(path) {
+        rollout_stamp(&rollout::metadata(path).ok()?)
     } else {
         metadata_stamp(&fs::metadata(path).ok()?)
     }
@@ -30,12 +34,24 @@ pub enum Seen {
 /// The file at `path` as a look at it finds it, telling a file that is not
 /// there from one that could not be looked at, which [`stamp_at`] does not.
 pub fn seen_at(path: &Path) -> Seen {
-    match fs::metadata(path) {
-        Ok(metadata) => metadata_stamp(&metadata)
-            .map_or(Seen::Unseen(std::io::ErrorKind::Unsupported), Seen::At),
+    let stamp = if rollout::is_rollout(path) {
+        rollout::metadata(path).map(|metadata| rollout_stamp(&metadata))
+    } else {
+        fs::metadata(path).map(|metadata| metadata_stamp(&metadata))
+    };
+    match stamp {
+        Ok(stamp) => stamp.map_or(Seen::Unseen(std::io::ErrorKind::Unsupported), Seen::At),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Seen::Absent,
         Err(error) => Seen::Unseen(error.kind()),
     }
+}
+
+/// A rollout's stamp is its size and time alone, which its plain and
+/// compressed forms share; the file on disk changes between them.
+fn rollout_stamp(metadata: &rollout::Metadata) -> Option<String> {
+    let modified = metadata.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("rollout:{}:{}", metadata.len(), since.as_nanos()))
 }
 
 fn metadata_stamp(m: &fs::Metadata) -> Option<String> {

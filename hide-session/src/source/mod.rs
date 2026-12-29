@@ -7,6 +7,8 @@
 //! - [`file`]: opening a session file without waiting on it, and the
 //!   identity of the file opened, spelled one way for every reader that
 //!   keeps it.
+//! - [`rollout`]: a `Codex` rollout's two forms on disk, plain and compressed,
+//!   which every look and open answers as one session at its plain path.
 //! - [`frame`]: where a record ends. A record longer than its reader's cap
 //!   is passed over piece by piece and never held, so a pasted image never
 //!   refuses a session; a last record without its newline is held until it
@@ -26,6 +28,9 @@
 pub(crate) mod facts;
 pub(crate) mod file;
 pub(crate) mod frame;
+pub(crate) mod rollout;
 pub(crate) mod window;
 
-pub(crate) use file::{FileIdentity, open, open_nofollow};
+pub use file::incarnation_continues;
+pub(crate) use file::{FileIdentity, SessionFile, open, open_disk_nofollow, open_nofollow};
+pub(crate) use rollout::metadata;
