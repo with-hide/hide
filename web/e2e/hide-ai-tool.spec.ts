@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { openProject, withControl } from "./daemon-actions";
+import { openProject, untilLogged, withControl } from "./daemon-actions";
 import { startEngine } from "./engine-fixture";
 import { aiSettingsFile, startHided, type Daemon } from "./hided-fixture";
 import { countSent, projectOpener, showProjectMemory, showProjectRow } from "./wire";
@@ -46,18 +46,19 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     // Until the operator answered, the corner and the tool say what Memory does
     // and sends, and nothing of it is on. One answer settles both and is kept,
     // and this Project's Memory turns on with no switch of its own pressed.
-    await expect(page.locator("[data-notice] [data-notice-memory='keep']")).toBeVisible({ timeout: 15_000 });
+    await expect(tool).toHaveAttribute("data-hide-ai", "on", { timeout: 15_000 });
+    await expect(page.locator("[data-notice] [data-notice-memory='keep']")).toBeVisible();
     await expect(tool.locator("[data-memory-intro]")).toContainText("your own Claude Code login");
     expect(memoryAnswer(daemon)).toEqual({ memory: undefined, memory_told: undefined });
     await tool.locator("[data-memory-intro-answer='keep']").click();
     await expect(page.locator("[data-notice-memory]")).toHaveCount(0);
     await expect.poll(() => memoryAnswer(daemon!).memory_told).toBeGreaterThan(0);
-    await expect(tool.locator('[data-memory="on"]')).toBeVisible({ timeout: 20_000 });
+    await untilLogged(daemon, { kind: "project.on_by_default" }, 1, "the pass that turns this Project's Memory on");
+    await expect(tool.locator('[data-memory="on"]')).toBeVisible();
 
     // A Project that was never investigated is on and opens on Memory, shows
     // the one-time line once, which it marks seen, and its suggestions say
     // when the first investigation comes.
-    await expect(tool).toHaveAttribute("data-hide-ai", "on", { timeout: 15_000 });
     await expect(tool.locator('[data-hide-ai-switch="on"]')).toBeEnabled();
     await expect(tool.locator('[data-hide-ai-tool-tab="memory"]')).toHaveAttribute("aria-selected", "true");
     await tool.locator('[data-hide-ai-tool-tab="suggestions"]').click();
@@ -83,7 +84,7 @@ test("Hide AI opens the front checkout's Project with its two tabs, and its head
     await expect.poll(() => last.get("hide_ai_switch")).toEqual({ workspace_id: workspaceId, on: true });
     await expect(tool).toHaveAttribute("data-hide-ai", "on", { timeout: 15_000 });
     await expect(tool.locator('[data-hide-ai-tool-tab="memory"]')).toBeVisible();
-    await expect(tool.locator('[data-memory="on"]')).toBeVisible({ timeout: 15_000 });
+    await expect(tool.locator('[data-memory="on"]')).toBeVisible();
   } finally {
     daemon?.stop();
     engine.stop();
