@@ -35,6 +35,9 @@ The file has a version of its own, starting at 1.
   A Hide Bot on gjc answers so ([systems.md](../install/systems.md)).
 
 - **Skills.** Its prompt lists none: the model finds a skill of `~/.gjc/agent/skills` by the `skill_discovery` tool and reads it by `skill`, and both gave it Hide's.
+- **An older phone app.** The phone's own tests of release 1.4.3 (tag `v1.4.3`, eight files that name an agent) were run with `gjc` in place of `codex`: 171 of 178 pass (2026-12-29).
+  The seven others look for Codex's name where the app writes the word it does not know as it came, or are the bot screen on an agent outside its six, which the computer never sends that app ([systems.md](../install/systems.md)).
+  Whether an older app is still in use, and the app itself on a phone, were not looked at; closes with the same run at the tag of the oldest app the stores still count.
 - **A question of several answers** is marked `multi` in the `ask` call, and a choice then only toggles.
 
 ### The tools the guards judge
@@ -59,7 +62,7 @@ The built-in tools of gjc 0.24.1; what being judged means and what no guard sees
   On Windows gjc takes the path by its volume's name (`hide_platform::fs::identity::volume_path`), read from its source and not yet measured there.
 - A title given later stands in a `header_patch` record; the header is not written over.
 - gjc puts a new file in the old one's place with each record it adds, so every reader knows the file by its header rather than by the filesystem's name for it (`Store::replaces_file`).
-  A reader's place carries a digest of the 4 KiB before it and the file's length (`source::window::Witness`), so a file written anew under the same header is read from its start; a change of older bytes alone is not seen.
+  A reader's place carries a digest of the 4 KiB before it and the file's length (`source::window::Witness`), made of what the step read anyway and counted in its allowance, so a file written anew under the same header is read from its start; a change of older bytes alone is not seen.
 
 A conversation is not carried to another profile of gjc (`hide agent switch`): its definition leaves out `[session] carries`, as Pi's and omp's do, since whether gjc opens one that was put into another account's folder was not measured.
 

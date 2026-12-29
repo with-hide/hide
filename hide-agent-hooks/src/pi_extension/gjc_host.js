@@ -78,9 +78,11 @@ function goesOn(event) {
 
 /**
  * `/clear` keeps the session and empties what the model knows: the guidance and Memory's index are given again with
- * the next prompt.
+ * the next prompt. A move made at rest just before it is told first, or the next prompt would find it and bring back
+ * what the clear forgot.
  */
 function onCleared(state, ctx) {
+  onMaybeMoved(state, ctx);
   const session = sessionFile(ctx);
   state.guided.delete(session);
   state.memoryStarted.delete(session);

@@ -1104,6 +1104,37 @@ if (AGENT === "omp") {
     }
   });
 
+  // Neither `/move` nor `/clear` starts a prompt: the clear is the first to name the new file, and forgets what was given.
+  test("a session moved and then cleared at rest is told once, and given the start again in its new file", async () => {
+    const host = await extension();
+    await started(host);
+    answer({ session: { reported: true }, prompt: { context: "MEMORY", letters: [], memory_start: true } });
+    await written(host, (await prompt(host)).message);
+    await settled(host);
+    rmSync(LOG, { force: true });
+
+    const here = { sessionFile: file("moved") };
+    await host.emit("session_context_clear", { type: "session_context_clear", sessionId: "s" }, context("session_start", here));
+    await until("session", 1, (input) => input.session_id === file("moved"));
+    answer({ prompt: { context: "MEMORY", letters: ["l1"], memory_start: true } });
+    const again = await prompt(host, "go on", context("before_agent_start", here));
+    assert.match(again.message.content, /HIDE-GUIDANCE/);
+    assert.match(again.message.content, /MEMORY/);
+    const flags = ({ input }) => [input.session_id, input.first, input.memory_first];
+    assert.deepEqual(made("prompt").map(flags), [[file("moved"), true, true]]);
+    assert.equal(made("confirm").length, 0);
+    await host.emit("message_end", { type: "message_end", message: { role: "custom", ...again.message } }, context("message_end.custom", here));
+    await host.emit("message_end", sample("message_end.assistant").event, context("message_end.assistant", here));
+    const [confirmed] = await until("confirm");
+    assert.deepEqual([confirmed.input.session_id, confirmed.input.letters], [file("moved"), ["l1"]]);
+    answer({ prompt: { context: "", letters: [], memory_start: false } });
+    assert.equal(await prompt(host, "and on", context("before_agent_start", here)), undefined);
+    assert.deepEqual(flags(made("prompt").at(-1)), [file("moved"), false, false]);
+    await settled(host);
+    assert.equal(made("session").length, 1, "one report for one move");
+    assert.equal(made("confirm").length, 1);
+  });
+
   // Each is another conversation, or one the model forgot: it is given the start again under its own name, and a letter
   // the old one was handed and never wrote comes again there and is confirmed there alone.
   test("letters and the start of Memory follow a cleared, a forked and a resumed session", async () => {

@@ -1,4 +1,4 @@
-// hide-extension@1 sha256=6d419f2694afd8eef8582d58e7aa14ff208190a19f22d3be55c7da39851df499
+// hide-extension@1 sha256=9ae8b21d437f5c23378a929073d04d3b2a6f84a9af850e1d6ae3d2c0fe1eebc9
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -954,9 +954,11 @@ function goesOn(event) {
 
 /**
  * `/clear` keeps the session and empties what the model knows: the guidance and Memory's index are given again with
- * the next prompt.
+ * the next prompt. A move made at rest just before it is told first, or the next prompt would find it and bring back
+ * what the clear forgot.
  */
 function onCleared(state, ctx) {
+  onMaybeMoved(state, ctx);
   const session = sessionFile(ctx);
   state.guided.delete(session);
   state.memoryStarted.delete(session);
