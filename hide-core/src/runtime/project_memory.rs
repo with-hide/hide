@@ -34,6 +34,12 @@ pub(super) struct ProjectMemoryWork {
     path: Option<(crate::node::NodeId, String)>,
     /// Memory's id for the opened Project, once a read resolved it.
     pub(super) project_id: Option<String>,
+    /// The Project whose Memory the running action turns off with the whole
+    /// of its Hide AI (`memory_turned_off_with_hide_ai`).
+    head_off: Option<String>,
+    /// The opened Project's own switch as the last read found it, whatever
+    /// the one for every project says.
+    pub(super) row_on: bool,
     /// The card shown in full and the screen's search words.
     expanded: Option<u64>,
     search: Option<String>,
@@ -265,6 +271,9 @@ impl Runtime {
             ai_usage: self.ai_usage(),
             database: self.memory_database_path(),
             caller: caller_kind,
+            on: self.memory_on(),
+            // An `add` has its caller waiting, so it is asked of the model
+            // the rest of Hide AI uses, not Memory's light one.
             settings: self.ai_active().then(|| self.ai_settings.clone()).flatten(),
             language: self.output_language(),
             caller_agents,
@@ -415,6 +424,7 @@ impl Runtime {
             if open {
                 self.project_memory = ProjectMemoryWork {
                     action: self.project_memory.action.take(),
+                    head_off: self.project_memory.head_off.take(),
                     failure: self.project_memory.failure.take(),
                     enable_after_hook_update: self.project_memory.enable_after_hook_update.take(),
                     enable_after_hook_read: self.project_memory.enable_after_hook_read.take(),
@@ -438,6 +448,7 @@ impl Runtime {
         if !same {
             self.project_memory.reads.succeeded();
             self.project_memory.project_id = None;
+            self.project_memory.row_on = false;
             self.project_memory.expanded = None;
             self.project_memory.search = None;
             self.memory_section().project = Some(ProjectMemorySnapshot {
@@ -459,6 +470,7 @@ impl Runtime {
                 }
             }
             Ok(path) => {
+                self.settle_opened_memory(&path);
                 self.project_memory.path = Some(path);
                 self.refresh_project_memory();
             }
@@ -469,7 +481,7 @@ impl Runtime {
     /// Where a catalog Project's Memory is read from, with the machine that
     /// reads its files. Every registered device keeps its Projects' Memory
     /// in the core's store; reading waits for its link and reader.
-    fn memory_folder(
+    pub(super) fn memory_folder(
         &self,
         workspace_id: &str,
     ) -> Result<(crate::node::NodeId, String), MemoryUnavailableSnapshot> {
@@ -477,13 +489,19 @@ impl Runtime {
             .catalog_workspaces()
             .find(|workspace| workspace.id == workspace_id)
             .ok_or(MemoryUnavailableSnapshot::Unregistered)?;
-        let node = match self.linked_node(&workspace.device_id) {
-            Ok((node, _)) => Some(node),
-            Err("link_down") => crate::node::NodeId::parse(&workspace.device_id).ok(),
-            Err(_) => None,
-        };
-        let node = node.ok_or(MemoryUnavailableSnapshot::Unregistered)?;
+        let node = self
+            .memory_folder_node(&workspace.device_id)
+            .ok_or(MemoryUnavailableSnapshot::Unregistered)?;
         Ok((node, workspace.path.clone()))
+    }
+
+    /// The machine a catalog Project's folder is on, its link down or not.
+    pub(super) fn memory_folder_node(&self, device_id: &str) -> Option<crate::node::NodeId> {
+        match self.linked_node(device_id) {
+            Ok((node, _)) => Some(node),
+            Err("link_down") => crate::node::NodeId::parse(device_id).ok(),
+            Err(_) => None,
+        }
     }
 
     /// Shows one card of the opened Project in full, or none.
@@ -719,12 +737,17 @@ impl Runtime {
             }
         };
         self.project_memory.project_id = Some(load.project_id);
+        let row_on = load.state.as_ref().is_some_and(|state| state.enabled);
+        self.project_memory.row_on = row_on;
+        // Off for every project, no project's Memory is on, whatever its own
+        // switch keeps; every screen draws this one answer.
+        let on_for_all = self.memory_on();
         let Some(project) = self.memory_section().project.as_mut() else {
             return false;
         };
         project.loading = false;
         project.unavailable = None;
-        project.enabled = load.state.as_ref().is_some_and(|state| state.enabled);
+        project.enabled = row_on && on_for_all;
         project.consent_required = load
             .state
             .as_ref()
@@ -936,6 +959,20 @@ impl Runtime {
         project.pending_action = action.or(preparing.then_some(MemoryAction::Enable));
         project.preparing_hooks = preparing;
         project.action_failure = failure;
+    }
+
+    /// Being told of Memory for every project brings the agent hooks that
+    /// carry it up to date, as turning one Project on does; hooks not read
+    /// yet are the kit's own to keep.
+    pub(super) fn bring_memory_hooks_up_to_date(&mut self) {
+        if self.hook_diagnosis.is_none() || self.hooks_support_memory() {
+            return;
+        }
+        let parts = self.local_hook_parts_to_repair();
+        if !parts.is_empty() {
+            let node = self.node.clone();
+            self.queue_kit_reinstall(node.as_str(), parts);
+        }
     }
 
     pub(super) fn hooks_support_memory(&self) -> bool {
@@ -1155,6 +1192,36 @@ impl Runtime {
         Ok(())
     }
 
+    /// Turns a Project's Memory off with the whole of its Hide AI, whatever
+    /// the screen knew of it. One that cannot be turned off now (another
+    /// change runs, its machine is away) is turned off by the next pass,
+    /// which is asked for at once and reads nothing of it.
+    pub(super) fn turn_memory_off_with_hide_ai(&mut self, workspace_id: String) -> bool {
+        // The pass it may be read by stops even when the switch cannot be written.
+        self.cancel_memory_pass();
+        let begun = self.begin_memory_action(events::MemoryActionPayload {
+            numbers: Vec::new(),
+            workspace_id: workspace_id.clone(),
+            action: MemoryAction::Disable,
+            number: None,
+            change: None,
+        });
+        match begun {
+            Ok(()) => {
+                self.project_memory.head_off = Some(workspace_id);
+                true
+            }
+            Err(refusal) => {
+                self.wake_memory_pass();
+                crate::diagnostic!(json!({
+                    "component": "memory", "kind": "hide_ai_off.switch_kept",
+                    "workspace_id": workspace_id, "reason": refusal.kind,
+                }));
+                false
+            }
+        }
+    }
+
     pub(super) fn memory_action_failed(
         &mut self,
         workspace: &str,
@@ -1196,12 +1263,19 @@ impl Runtime {
             });
         }
         let refused = result.as_ref().err().cloned();
+        let head_off = self
+            .project_memory
+            .head_off
+            .take_if(|_| action == MemoryAction::Disable);
         match result {
             Ok(outcome) => {
                 if let Some((kind, message)) = outcome.diagnostic {
                     self.push_diagnostic(kind, message);
                 }
                 let project_id = outcome.project_id;
+                if let Some(head_off) = head_off {
+                    self.memory_turned_off_with_hide_ai(head_off, outcome.was);
+                }
                 match (action, number) {
                     (MemoryAction::Enable, _) => self.wake_project_memory(&project_id),
                     // A pass that started between the request and the store
@@ -1340,6 +1414,9 @@ impl MemoryRefusal {
 
 struct MemoryActionOutcome {
     project_id: String,
+    /// What the switch said before it was turned off, none for a Project the
+    /// store never held.
+    was: Option<bool>,
     diagnostic: Option<(String, String)>,
     /// A promotion whose agent was started but not seen yet: the card, the
     /// attempt and its start, for the tracker to ask again.
@@ -1389,12 +1466,11 @@ fn switch_project(
                 .map_err(|error| error.to_string())?;
             Ok(None)
         }
-        MemoryAction::Disable => {
-            store
-                .set_enabled(id, false, false)
-                .map_err(|error| error.to_string())?;
-            Ok(None)
-        }
+        // A Project the store never held has no Memory to turn off.
+        MemoryAction::Disable => match store.set_enabled(id, false, false) {
+            Ok(()) | Err(hide_memory::MemoryError::ProjectMissing) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        },
         MemoryAction::Delete => {
             let deletion = store
                 .delete_project_data(id)
@@ -1426,6 +1502,7 @@ fn mutate_memory(
         super::memory::open_memory_store(database).map_err(|error| error.to_string())?;
     let outcome = || MemoryActionOutcome {
         project_id: identity.id.clone(),
+        was: None,
         diagnostic: None,
         unseen: None,
     };
@@ -1434,6 +1511,14 @@ fn mutate_memory(
     match payload.action {
         // Turning Memory on is accepting the disclosure the switch shows.
         MemoryAction::Enable | MemoryAction::Disable | MemoryAction::Delete => {
+            // A deletion takes the cards, not the switch: a Project that was
+            // on begins again from now, never from the conversations it just
+            // let go, and one that was off is not turned on by default.
+            let was = match store.project_enabled(&identity.id) {
+                Ok(on) => Some(on),
+                Err(hide_memory::MemoryError::ProjectMissing) => None,
+                Err(error) => return Err(error.to_string()),
+            };
             let diagnostic = switch_project(
                 &mut store,
                 &identity.id,
@@ -1441,7 +1526,16 @@ fn mutate_memory(
                 node,
                 payload.action,
             )?;
+            if payload.action == MemoryAction::Delete
+                && let Some(on) = was
+            {
+                store
+                    .ensure_project(&identity.id, &identity.root, node.as_str())
+                    .and_then(|()| store.set_enabled(&identity.id, on, on))
+                    .map_err(|error| error.to_string())?;
+            }
             Ok(MemoryActionOutcome {
+                was,
                 diagnostic,
                 ..outcome()
             })
@@ -1927,6 +2021,33 @@ mod tests {
             unchanged.expanded.unwrap().body,
             "Run tests with nextest before a merge"
         );
+
+        // Deleting takes the cards and leaves the switch as it was.
+        for on in [true, false] {
+            MemoryStore::open(&database)
+                .unwrap()
+                .set_enabled(&identity.id, on, true)
+                .unwrap();
+            mutate_memory(
+                &crate::node::test_node(),
+                node.as_ref(),
+                &database,
+                &root,
+                &events::MemoryActionPayload {
+                    workspace_id: "project".to_owned(),
+                    action: MemoryAction::Delete,
+                    number: None,
+                    numbers: Vec::new(),
+                    change: None,
+                },
+                None,
+                &|| (),
+            )
+            .unwrap();
+            let emptied = read(None, None);
+            assert_eq!(emptied.state.unwrap().enabled, on);
+            assert!(emptied.rows.is_empty());
+        }
     }
 
     #[test]

@@ -87,9 +87,13 @@ pub(crate) fn node_resolver() -> Resolver {
 /// A change to a Project's settings, one per event (B3, B5, D-09, D-28).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsChange {
-    /// The head switch went off, with whether Memory was on as it did.
-    HideAiOff {
-        memory_on: bool,
+    /// The head switch went off.
+    HideAiOff,
+    /// Memory's store said its switch was on as the head switch turned it
+    /// off, so it comes back with it: at once for `workspace_id` when the
+    /// head switch is on again already.
+    MemoryWasOn {
+        workspace_id: String,
     },
     /// The head switch went on; Memory comes back on for `workspace_id`
     /// when the switch was what turned it off.
@@ -1081,10 +1085,17 @@ impl Worker {
         let settings = &mut state.settings;
         let mut restore = None;
         match change {
-            SettingsChange::HideAiOff { memory_on } => {
+            SettingsChange::HideAiOff => {
                 if settings.hide_ai_enabled {
                     settings.hide_ai_enabled = false;
-                    settings.memory_was_on = memory_on;
+                    settings.memory_was_on = false;
+                }
+            }
+            SettingsChange::MemoryWasOn { workspace_id } => {
+                if settings.hide_ai_enabled {
+                    restore = Some(workspace_id);
+                } else {
+                    settings.memory_was_on = true;
                 }
             }
             SettingsChange::HideAiOn { workspace_id } => {
@@ -3107,13 +3118,17 @@ mod tests {
     fn the_head_switch_off_keeps_no_record_and_on_gives_memory_back() {
         let fixture = Fixture::new();
         fixture.open();
-        let off = fixture.settings(SettingsChange::HideAiOff { memory_on: true });
+        let off = fixture.settings(SettingsChange::HideAiOff);
         assert!(!off.enabled);
         assert_eq!(off.status, SuggestionsStatus::Off);
 
         fixture.fail_in_sessions("cargo test", &["s1", "s2", "s3"]);
         fixture.wake_and_wait_out_the_delay();
         fixture.next_read();
+        assert!(fixture.restored.try_recv().is_err());
+        fixture.settings(SettingsChange::MemoryWasOn {
+            workspace_id: "w1".into(),
+        });
         assert!(fixture.restored.try_recv().is_err());
 
         let on = fixture.settings(SettingsChange::HideAiOn {
@@ -3133,6 +3148,12 @@ mod tests {
             workspace_id: "w1".into(),
         });
         assert!(fixture.restored.try_recv().is_err());
+
+        // Off and on again before Memory's store answered: it comes back then.
+        fixture.settings(SettingsChange::MemoryWasOn {
+            workspace_id: "w1".into(),
+        });
+        assert_eq!(fixture.restored.recv_timeout(WAIT).unwrap(), "w1");
     }
 
     #[test]

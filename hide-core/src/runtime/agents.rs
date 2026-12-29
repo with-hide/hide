@@ -2674,6 +2674,16 @@ impl Runtime {
         if let Some(limit) = payload.usage_limit {
             next.usage_limit = limit;
         }
+        if let Some(on) = payload.memory {
+            if on && !next.memory {
+                next.memory_since_unix_ms = crate::runtime::memory::now_ms();
+            }
+            next.memory = on;
+            next.memory_told = hide_memory::MEMORY_DISCLOSURE_VERSION as u32;
+            if on {
+                self.bring_memory_hooks_up_to_date();
+            }
+        }
         let device = match self.ai_device_named(payload.device.as_deref()) {
             Ok(device) => device,
             Err(()) => return true,
@@ -2688,6 +2698,12 @@ impl Runtime {
             };
             let item = hide_ai::Item::of(provider, profile.clone());
             match payload.model {
+                _ if payload.model_auto == Some(true) => {
+                    if next.fallback.iter().any(|entry| entry.item == item) {
+                        next.set_fallback_model(&item, None);
+                    }
+                    next.clear_model(&item);
+                }
                 // A model names the item it is for: Runs on, or an item in
                 // the fallback list, which keeps its own model. Choosing a
                 // model for the item that is already selected is also
@@ -3354,8 +3370,12 @@ impl Runtime {
                 },
             )
             .collect();
+        let memory_notice = self.memory_notice_due();
         let snapshot = &mut self.snapshot.status.background_ai;
         snapshot.enabled = settings.enabled;
+        snapshot.memory = settings.memory;
+        snapshot.memory_notice = memory_notice;
+        snapshot.model_picked = settings.picked_model(runs_on);
         snapshot.chosen = settings.chosen;
         snapshot.provider = settings
             .chosen

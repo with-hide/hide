@@ -53,6 +53,7 @@ If the app does not open after an update, install the previous release from the 
 After you have used a profile in the agent list (Settings › Models by purpose) or Hide AI's agent items, 1.2.6 or earlier cannot read those choices; 1.2.5 or earlier also drops a session's profile from its launch record when it saves.
 Read the profile rows of [What each system supports](systems.md#what-each-system-supports) before installing one of them by hand.
 Before installing 1.5.2 or earlier by hand, let the bots finish or run `hide stop --bots`: those builds do not know the room a bot works in, read its turn as cut or ended, and can open its session a second time while it still works.
+Memory turned off for every project (Settings › Hide AI) is a choice 1.5.4 or earlier does not know: it goes on reading each project whose own switch is on, and forgets the choice when it saves Hide AI's settings; turn those projects off one by one before installing one of them by hand.
 While a mission holds a stalled node (`멈춤` in 내 차례), 1.2.6 or earlier cannot read the missions at all, since it does not know that reason; settle the card, or wait for its move, before installing one of them by hand. A phone app from 1.2.6 or earlier shows such a card's reason as a raw key until it updates.
 The app never installs a lower version by itself.
 An install cut off partway is finished by installing again:

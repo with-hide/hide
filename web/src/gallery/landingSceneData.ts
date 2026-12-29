@@ -265,7 +265,7 @@ export function withoutHideAi(scene: { rest: SnapshotRest; agents: AgentRow[] })
     const ask = question && row.group === "needs_you" ? { verb: "answer" as const, what: question, more: 0 } : null;
     return { ...row, identity_label: title, mark, request: row.request ? { ...row.request, request: null } : row.request, state: { ...row.state, line, ask, session: { ...row.state.session, line: null } } };
   });
-  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } as SnapshotRest["status"] };
+  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null, memory: true, memory_notice: false, model_picked: true } } as SnapshotRest["status"] };
   return { rest, agents };
 }
 

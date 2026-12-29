@@ -272,7 +272,7 @@ export function overviewWorld(now: number): OverviewWorld {
     },
     issue_work: issueWork,
     // Summaries on, so a record draws its flows and summaries rather than the plain request list.
-    status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", usage_limit: null, fallback: [], refusal: null } },
+    status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", usage_limit: null, memory: true, memory_notice: false, model_picked: true, fallback: [], refusal: null } },
   } as SnapshotRest;
 
   const request = (offset: number, text: string, ago: number, summary: string | null = null) => ({ offset, text, at_unix_ms: now - ago, author: "operator" as const, images: 0, summary, answers: null, letter_from: null, count: 1, goal_command: false });

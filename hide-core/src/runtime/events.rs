@@ -1720,6 +1720,14 @@ pub(super) struct AiSettingsPayload {
     /// 100, or `"none"`. A value that is neither is refused with the event.
     #[serde(default)]
     pub(super) usage_limit: Option<hide_ai::UsageLimit>,
+    /// Memory for every project. Either value also says the operator was
+    /// told of it: it comes from the one-time notice or from Settings, which
+    /// both say what Memory sends.
+    #[serde(default)]
+    pub(super) memory: Option<bool>,
+    /// Gives the model of the item `provider` names back to Hide (`알아서`).
+    #[serde(default)]
+    pub(super) model_auto: Option<bool>,
 }
 
 /// One pane search. An empty `term` clears the search rather than needing its

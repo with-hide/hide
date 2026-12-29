@@ -703,6 +703,9 @@ impl Runtime {
     /// and prompt as a project's is; none while the bot's Memory is off, or
     /// for a grant no seat holds.
     pub(crate) fn desk_seat_memory(&self, grant: u64) -> Option<crate::memory_hook::Scope> {
+        if !self.memory_on() {
+            return None;
+        }
         let (bot, memory) = self.desk_seat_bot(grant)?;
         let project = memory?
             .identity(&self.node)

@@ -14,7 +14,7 @@ import { bundledExecutable, linkBundle } from "../../web/e2e/bundled-app";
 import { dumpOnFailure, pageSide } from "../../web/e2e/failure-dump";
 import { failOnPolicyRefusal } from "../../web/e2e/page-policy";
 import { startFixture, type AgentFixture } from "../../web/e2e/engine-fixture";
-import { aiSettingsFile, type Daemon } from "../../web/e2e/hided-fixture";
+import { aiSettingsFile, seededHideAi, type Daemon } from "../../web/e2e/hided-fixture";
 import { endPaneHolders } from "../../web/e2e/pane-holders.mjs";
 import { afterCleanup, ownUntilWorkerExit } from "../../web/e2e/worker-owned";
 import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, fixtureToolPath, holderEnding, inheritedFixtureEnv } from "../../web/e2e/platform-fixture";
@@ -80,7 +80,7 @@ export function isolate(engine: IsolatedEngine, label: string): Isolated {
       // the `claude` fixture shim, as a saved choice that is kept (B48).
       const aiFile = aiSettingsFile(home);
       fs.mkdirSync(path.dirname(aiFile), { recursive: true });
-      fs.writeFileSync(aiFile, JSON.stringify({ provider: "claude" }));
+      fs.writeFileSync(aiFile, seededHideAi());
     }
     env = {
       ...inheritedFixtureEnv(),

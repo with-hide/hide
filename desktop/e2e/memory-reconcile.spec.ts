@@ -40,7 +40,7 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
     await expect(page.locator('[data-connection]')).toHaveCount(0);
     await showProjectMemory(page);
     const tab = page.locator('[data-lane="memory"]');
-    // The tab shown is the page's own, so a reload starts on 제안.
+    // The tab shown is the page's own, so a reload starts on Memory again.
     await tab.locator('[data-hide-ai-tool-tab="memory"]').click();
     await expect(tab.locator('[data-memory="on"]')).toBeVisible();
     // A promotion is a row of the 제안 tab now (PRD hide-ai-suggestions D-02); the Memory tab holds no PR group.

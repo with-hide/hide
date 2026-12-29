@@ -855,3 +855,90 @@ fn a_recheck_from_the_memory_tab_is_refused_while_hide_ai_is_off() {
     );
     assert_eq!(guard.project_memory.action, None);
 }
+
+/// Operator decision 2026-12-29: Memory is on for every project once the
+/// operator was told of it, and the switch in Settings stops every read.
+#[test]
+fn the_operator_is_told_of_memory_once_and_turning_it_off_answers_no_hook() {
+    let (mut runtime, workspace) = opened_project();
+    runtime.ai_settings = Some(hide_ai::AiSettings {
+        chosen: true,
+        ..hide_ai::AiSettings::default()
+    });
+    runtime.refresh_background_ai();
+    let shown = |runtime: &Runtime| {
+        let ai = &runtime.snapshot.status.background_ai;
+        (ai.memory, ai.memory_notice)
+    };
+    assert_eq!(shown(&runtime), (true, true));
+    assert!(
+        runtime.memory_unchosen_folders().is_empty(),
+        "nothing turns on before the operator was told"
+    );
+    let answer = |runtime: &mut Runtime, on: bool| {
+        super::device_catalog::dispatch(runtime, "ai_settings", serde_json::json!({"memory": on}));
+    };
+
+    answer(&mut runtime, true);
+    assert_eq!(shown(&runtime), (true, false));
+    assert!(runtime.memory_on());
+    // The fixture's rows are folders panes stand in, nobody's projects.
+    assert!(runtime.memory_unchosen_folders().is_empty());
+    assert!(!runtime.memory_defaults_on(&workspace));
+    let mut theirs = |change: fn(&mut crate::model::WorkspaceSnapshot)| {
+        let rows = &mut runtime.snapshot.navigator.workspaces;
+        change(rows.iter_mut().find(|row| row.id == workspace).unwrap());
+        let on = runtime.memory_defaults_on(&workspace);
+        assert_eq!(runtime.memory_unchosen_folders().len(), usize::from(on));
+        on
+    };
+    assert!(
+        theirs(|row| row.registered = true),
+        "a registered project's Memory turns on once the operator was told"
+    );
+    assert!(
+        !theirs(|row| row.unlisted = true),
+        "an automation's own folder"
+    );
+    assert!(theirs(|row| row.unlisted = false));
+
+    // One an agent added with `hide <path>` is not the operator's until they
+    // take it, which its registration alone says.
+    super::agent_areas::register_folder(&mut runtime, "added");
+    let added = "workspace:added";
+    assert!(runtime.memory_defaults_on(added));
+    let registrations = &mut runtime.snapshot.ui_state.workspace_registrations;
+    registrations
+        .iter_mut()
+        .find(|registration| registration.id == added)
+        .unwrap()
+        .temporary = Some(Default::default());
+    runtime.rebuild_catalog();
+    assert!(!runtime.memory_defaults_on(added));
+
+    answer(&mut runtime, false);
+    assert_eq!(shown(&runtime), (false, false));
+    assert!(!runtime.memory_defaults_on(&workspace));
+    let context = crate::workspace_control::Context {
+        device_id: runtime.node.as_str().to_owned(),
+        workspace_id: "w".into(),
+        checkout_id: "c".into(),
+        checkout_path: "/checkouts/fixture".into(),
+    };
+    assert_eq!(
+        runtime.memory_scope(&context, "pane").err(),
+        Some("memory_off")
+    );
+
+    // Back on, what was said while it was off stays unread.
+    let before = crate::runtime::memory::now_ms();
+    answer(&mut runtime, true);
+    let since = runtime.ai_settings.as_ref().unwrap().memory_since_unix_ms;
+    assert!(since >= before);
+    answer(&mut runtime, true);
+    assert_eq!(
+        runtime.ai_settings.as_ref().unwrap().memory_since_unix_ms,
+        since,
+        "an answer that turns nothing on moves nothing"
+    );
+}
