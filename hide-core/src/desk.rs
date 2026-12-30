@@ -1832,7 +1832,9 @@ pub(crate) enum QueuedState {
     Starting,
     Cancelled,
     /// Its start failed, whether it came from the queue or Desk's own
-    /// spawn; `다시 시도` puts it back in the queue (B22).
+    /// spawn; `다시 시도` puts it back in the queue (B22). Once the ledger
+    /// holds the start, its record says that it failed and this job only
+    /// keeps why.
     Failed,
 }
 

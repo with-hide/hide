@@ -50,7 +50,15 @@ A seat's spawn without a parent is refused with `mission_spawn_parent_required` 
 Arguments for the agent's own CLI after `--` are refused with `desk_spawn_args`.
 `hide:desk` and each thread's `hide:thread:<n>` are in `code_owned_authority_current` while this daemon runs Desk and keeps that thread, so a spawn waiting in its queue starts after a restart as the thread that asked for it; a seat's `hide:desk:<grant>` holds there only while its seat holds the grant, so a command checked again after the seat let its process go is refused, and its capability holds only while its process runs.
 A spawn of Desk's past its places (Settings › 봇, 8 at most) is taken into Desk's queue in `desk.json` and answered `{"queued":true,"intent","position","next_action"}` without running; asking again with the same intent answers the same place.
-The core starts the first waiting spawn as the thread that asked for it (`hide:desk` for one queued before threads were parents) on an OS thread of its own when a place frees, and a spawn whose start failed waits in the queue as failed until the operator retries it; a retry resumes the same intent, so the ledger's unfinished record converges.
+The core starts the first waiting spawn as the thread that asked for it (`hide:desk` for one queued before threads were parents) on an OS thread of its own when a place frees.
+An unfinished start in the ledger reads starting, on its card and in its thread's work, only while a run carries it (`coordination::running`).
+With no run it reads failed, also when hided ended under it and when an earlier build left it (with-hide/hide#4585); while the queue has it waiting, starting again or cancelled, its card is the queue's.
+A mission's and a plan's cap go by `SpawnRecord::going` instead, which also counts a start whose agent is still owed its registration, so one whose agent rests unregistered reads failed here and keeps its place there.
+The queue's failed job only adds the code that says why, and is all there is of a start refused before the ledger held it.
+The card of a failed start follows the agent it left in its pane, open while that agent works or asks, only while the ledger owes that agent its registration (`identity_wait`), since the pane's id can name another agent's later.
+`다시 시도` queues a failed start again, from the queue's job or else from the ledger's record (`SpawnRecord::command`), and resumes the same intent, so the unfinished record converges.
+It is offered only while the start can go on: one that made no place yet makes it, and one placed goes on only in the pane it made, so once that pane is gone the card reads failed with nothing to press (`no_retry`).
+The queue asks the thread's mission again for a start whose command names none, as one read back from `desk.json` or made from the record does (`desk_admitted`): a mission's worker starts as one, or fails with the mission's refusal.
 The parent's watch follows an ordinary delegation.
 Older stored starts keep their existing watch handling.
 The job counts as watched once the watch's answer came back; a refused ask is logged (`desk.watch_refused`) and asked again on a later publish, three times at most.

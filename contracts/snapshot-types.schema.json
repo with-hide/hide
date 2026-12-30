@@ -11243,6 +11243,10 @@
           },
           "description": "The panes of a Conductor's workers, each its thread's key."
         },
+        "no_retry": {
+          "type": "boolean",
+          "description": "A failed start that cannot go on, since the pane it made is gone:\n`다시 시도` is not offered. Absent for every other card."
+        },
         "thread": {
           "type": [
             "integer",
