@@ -185,8 +185,8 @@ impl Desk {
                 number: thread,
                 title: None,
                 working_line: None,
-                reply,
-                verdict: Some((line.into(), true)),
+                reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
+                line: Some(line.into()),
                 relayed: Vec::new(),
             }]);
         format!("desk:{thread}:{}", reply.unwrap())
@@ -757,8 +757,8 @@ fn a_card_put_away_does_not_come_back_as_its_reply_read_as_a_question() {
             number: asks,
             title: None,
             working_line: None,
-            reply,
-            verdict: Some(("Which day suits you?".into(), true)),
+            reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
+            line: Some("Which day suits you?".into()),
             relayed: Vec::new(),
         }]);
     assert!(desk.checks().is_empty(), "{:?}", desk.checks());

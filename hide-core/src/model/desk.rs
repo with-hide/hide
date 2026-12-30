@@ -1559,10 +1559,18 @@ pub enum DeskItem {
         /// before it reads past it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
-        /// An event, letter or answer opened this turn while the thread
-        /// conducted active work. It leaves the operator's read mark alone.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        mission_wake: bool,
+        /// It answers no message of the operator's: a session's letter, an
+        /// event or an answer Hide handed the agent, another bot, a
+        /// connection or the agent itself began its turn. The operator has no
+        /// such reply to read while the thread's work goes on, as a
+        /// session's turn a child's letter woke. Saved as `mission_wake`
+        /// while only a mission's wakes were told apart.
+        #[serde(
+            default,
+            alias = "mission_wake",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        wake: bool,
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
@@ -2666,7 +2674,8 @@ pub enum DeskThreadState {
     /// its line is stopped with ■, or a failed turn was not tried again.
     Stopped,
     /// A session it started waits, starts, works, or is open on a device
-    /// that is not connected.
+    /// that is not connected, or work its bot left running after its turn
+    /// goes on.
     Working,
     Done,
 }
@@ -2981,7 +2990,9 @@ pub struct DeskThreadRow {
     /// `desk_live` gives its own). None otherwise and from a core before it.
     #[serde(default)]
     pub waiting_since_unix_ms: Option<u64>,
-    /// Hide Bot replied since the operator last read its replies.
+    /// It holds something for the operator to read, by the rule its mark
+    /// follows: over work of its own that goes on, only a finished answer to
+    /// them, a mission's end or a reply they marked unread.
     pub unread: bool,
     /// Its state as the sidebar's status mark draws a task row's (D-30), read
     /// as a session whose parent is its bot: `turn` while it asks, `going`

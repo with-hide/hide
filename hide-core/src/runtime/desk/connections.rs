@@ -1036,6 +1036,7 @@ mod tests {
             reply,
             line: "Merge it now?".into(),
             question: true,
+            end: None,
         });
         assert_eq!(
             runtime

@@ -109,11 +109,11 @@ A quiet pass checks a single flag.
 It builds only cells addressed to live thread Conductors, up to 32 standing Conductor subjects per mission and 1,024 posted notices across the core, with at most 3 KiB of cell text per recipient.
 The book has a 7 MiB write budget.
 A report follows its current owner and cancelled missions contribute no input.
-A successful reply to a wake during planning or running leaves the read mark alone.
-A wake the operator stops stays quiet too.
-An explicit mark-unread still brings back the last reply or resting question.
-That mark survives a later quiet wake and a restart on both desktop and phone until the operator reads it.
-An operator message still produces an ordinary reply.
+A reply to a wake during planning or running waits with the mission, as one a session's report woke waits with that session: it is no line to read until that work ends ([A quiet row that waits](quiet-row-and-sources.md#a-quiet-row-that-waits)).
+A wake the operator stops waits with it too.
+A finished answer to an operator's message is a line to read at once, and stays one through the wakes after it until the operator reads it (`ThreadLine::finished_answer`).
+An explicit mark-unread still brings back the last reply or resting question whatever its turn says.
+That mark (`ThreadLine::marked`) survives a later wake and a restart on both desktop and phone until the operator reads it.
 The transition out of active work marks the thread unread once, including a close into merge wait without a reply.
 Regression owners include `only_the_threads_delegated_work_stays_off_the_desktop_and_phone_lists`, `binding_a_worker_does_not_reparent_it_or_grant_the_thread_input` and `thread_conductor_gets_the_latest_own_cell_and_only_confirms_the_revision_it_read`.
 

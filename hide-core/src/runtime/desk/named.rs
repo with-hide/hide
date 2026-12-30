@@ -421,7 +421,7 @@ mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: panes
                 .iter()

@@ -3926,7 +3926,7 @@ pub(super) mod tests {
             .unwrap()["id"]
             .as_u64();
         assert_eq!(
-            runtime.desk.threads.line(1).unwrap().last_reply_to_read,
+            Some(runtime.desk.threads.line(1).unwrap().marked),
             notice_item
         );
         assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
@@ -4018,6 +4018,7 @@ pub(super) mod tests {
         let line = runtime.desk.threads.line_mut(first.thread).unwrap();
         line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
             question: true,
+            end: None,
             reply: 2,
             line: "more?".into(),
         });
@@ -4625,8 +4626,8 @@ pub(super) mod tests {
         assert!(
             runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(reply),
-                verdict: Some(("A와 B 중 고르기".into(), true)),
+                reply: Some((reply, crate::labels::analysis::LabelEnd::Question)),
+                line: Some("A와 B 중 고르기".into()),
                 ..Default::default()
             }])
         );
@@ -5474,7 +5475,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),

@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use super::cut::{CUT_HERE, LOOK_FIRST};
 use super::threads::{Facts, desk_thread_state};
-use crate::desk::thread_store::ThreadLine;
 use crate::desk::thread_store::talk::{
     Called, HeldCall, TALK_EXPECT_CHARS, TalkRefused, TalkStart, ThreadGuest, ThreadTalk,
 };
+use crate::desk::thread_store::{ReplyCopy, ThreadLine};
 use crate::model::{
     DeskAttachment, DeskCall, DeskItem, DeskMention, DeskNotice, DeskParticipantRole,
     DeskQueuedMessage, DeskThreadOpener, DeskThreadParticipant, DeskThreadState, DeskThreadTalk,
@@ -174,6 +174,7 @@ impl Facts {
         self.owed |= guest.owed;
         self.spawned_open |= guest.spawned_open;
         self.spawned_working |= guest.spawned_working;
+        self.left_running |= guest.left_running;
         self.sessions_owed |= guest.sessions_owed;
         self.owes |= guest.owes;
         self.asks |= guest.asks;
@@ -2041,6 +2042,10 @@ impl Runtime {
         }
         body.conversation.push(item);
         self.desk.threads.changed(host);
+        if let Some(line) = self.desk.threads.line_mut(seat_line) {
+            line.copied = Some(ReplyCopy { reply, item: id });
+            self.desk.threads.line_changed(seat_line);
+        }
         Some(id)
     }
 
@@ -2912,6 +2917,7 @@ mod tests {
                 reply,
                 line: "Which build?".into(),
                 question: true,
+                end: None,
             });
             runtime.compose_desk_threads();
             let section = runtime.snapshot.desk_threads.as_deref().unwrap();
@@ -3519,8 +3525,8 @@ mod tests {
                     number: seat_line,
                     title: None,
                     working_line: None,
-                    reply,
-                    verdict: Some(("어느 걸로 낼까요?".into(), true)),
+                    reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
+                    line: Some("어느 걸로 낼까요?".into()),
                     relayed: Vec::new(),
                 }]);
             }
@@ -3665,6 +3671,24 @@ mod tests {
             work.tag,
             "봇이 봇을 부르고, 받아쓰기는 두 배.",
         );
+        // How Hide AI read it on the guest's seat is laid on the thread too,
+        // where it is an answer to the person.
+        let judged = |runtime: &Runtime| {
+            let line = runtime.desk.threads.line(thread).unwrap();
+            (line.unread_answer(), line.newest_verdict())
+        };
+        assert_eq!(judged(&runtime), (None, None));
+        runtime.test_thread_judged(seat_line, crate::labels::analysis::LabelEnd::Done);
+        let finished = Some(crate::agent_state::StopVerdict::Finished);
+        assert_eq!(judged(&runtime), (finished, finished));
+        // A question the thread's own bot still waits on is not taken down
+        // by how the guest's reply is read.
+        let verdict = &mut runtime.desk.threads.line_mut(thread).unwrap().verdict;
+        let read = verdict.clone();
+        verdict.as_mut().unwrap().question = true;
+        runtime.test_thread_judged(seat_line, crate::labels::analysis::LabelEnd::Waiting);
+        assert!(runtime.desk.threads.line(thread).unwrap().asks());
+        runtime.desk.threads.line_mut(thread).unwrap().verdict = read;
         assert!(runtime.test_thread_items(thread).unwrap().iter().any(|item| matches!(
             item,
             DeskItem::Reply { bot: Some(bot), text, .. } if bot == "b1" && text.contains("받아쓰기는 두 배")

@@ -427,8 +427,8 @@ fn what_hide_ai_reads_beside_a_card_there_is_over_with_its_answer() {
                 number: thread,
                 title: None,
                 working_line: None,
-                reply,
-                verdict: Some(("어느 폴더를 지울까요?".into(), true)),
+                reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
+                line: Some("어느 폴더를 지울까요?".into()),
                 relayed: Vec::new(),
             };
             runtime.desk_thread_labels(vec![read]);

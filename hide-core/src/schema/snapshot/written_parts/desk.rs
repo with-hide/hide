@@ -260,7 +260,7 @@ pub(super) fn written() -> Vec<Written> {
                 at_ms: 1,
                 state: DeskReplyState::Done,
                 bot: Some(text("bot")),
-                mission_wake: true,
+                wake: true,
                 thought_ms: Some(1),
                 end: Some(desk_reply_end()),
                 lines: vec![DeskTurnLine::Tool {
