@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::super::Runtime;
 use crate::desk::thread_store::ThreadVerdict;
+use crate::labels::analysis::LabelEnd;
 use crate::labels::thread::{
     RelayQuestion, ThreadFacts, ThreadNews, ThreadTranscript, ThreadTurn, events_after,
 };
@@ -259,7 +260,7 @@ impl Runtime {
         let mut changed = false;
         // A newer reply supersedes the row's summary, but it cannot unsay a
         // question an earlier reply conveyed.
-        if let Some(reply) = label.reply
+        if let Some((reply, _)) = label.reply
             && self.desk_asks_replied(thread, &label.relayed, reply)
         {
             self.desk.threads.moved(thread);
@@ -275,15 +276,23 @@ impl Runtime {
             held.ai_title.clone_from(&label.title);
             line_moved = true;
         }
-        if let (Some(reply), Some((line, question))) = (label.reply, label.verdict)
+        let said = label.line.clone();
+        // How an answer ended holds though a report woke the thread again
+        // before this came.
+        if let Some((reply, end)) = label.reply {
+            line_moved |= held.answer_judged(reply, end);
+        }
+        if let (Some((reply, end)), Some(line)) = (label.reply, label.line)
             && held.last_reply == Some(reply)
         {
             // A reply the operator already queued answers the question, so a
             // late verdict never puts the thread back on Needs You.
+            let asks = end == LabelEnd::Question;
             let verdict = ThreadVerdict {
                 reply,
                 line,
-                question: question && !running && held.queued == 0 && carded != Some(reply),
+                question: asks && !running && held.queued == 0 && carded != Some(reply),
+                end: Some(end),
             };
             if held.verdict.as_ref() != Some(&verdict) {
                 held.verdict = Some(verdict);
@@ -293,9 +302,15 @@ impl Runtime {
                 line_moved = true;
             }
         }
+        let copy = held.host.zip(held.copied);
         if line_moved {
             self.desk.threads.line_changed(thread);
             changed = true;
+        }
+        if let (Some((reply, end)), Some((host, copied))) = (label.reply, copy)
+            && copied.reply == reply
+        {
+            changed |= self.desk_label_copied(host, copied.item, end, said);
         }
         if let Some(working) = label.working_line
             && running
@@ -306,6 +321,39 @@ impl Runtime {
             changed = true;
         }
         changed
+    }
+
+    /// Hide AI read the guest's reply that stands in thread `host` as `item`
+    /// to end as `end`, in the line `said`: it is that thread's to show and
+    /// to be read by, while a question it ends on is called from the guest's
+    /// own seat, and one the thread's own bot still waits on stays the
+    /// thread's. Whether that moved the thread's line.
+    fn desk_label_copied(
+        &mut self,
+        host: u64,
+        item: u64,
+        end: LabelEnd,
+        said: Option<String>,
+    ) -> bool {
+        let Some(line) = self.desk.threads.line_mut(host) else {
+            return false;
+        };
+        let mut moved = line.answer_judged(item, end);
+        let asks = line.verdict.as_ref().is_some_and(|held| held.question);
+        if let Some(said) = said.filter(|_| line.last_reply == Some(item) && !asks) {
+            let verdict = ThreadVerdict {
+                reply: item,
+                line: said,
+                question: false,
+                end: Some(end),
+            };
+            moved |= line.verdict.as_ref() != Some(&verdict);
+            line.verdict = Some(verdict);
+        }
+        if moved {
+            self.desk.threads.line_changed(host);
+        }
+        moved
     }
 
     /// The questions of thread `thread`'s sessions its last reply was

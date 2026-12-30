@@ -1258,6 +1258,7 @@ mod tests {
             reply: 2,
             line: words.clone(),
             question: false,
+            end: None,
         });
         let said = thread(&mut runtime, "제목", 4, |_| {});
         say(&mut runtime, said, &[&words]);

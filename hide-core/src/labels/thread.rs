@@ -11,7 +11,7 @@
 //! | Item | Event |
 //! | --- | --- |
 //! | `User` (the operator, a connection, an automation) | a request (`Human`, no sender) |
-//! | `Reply` | the assistant's words; a stopped one ends its turn unjudged, as an interrupted turn does |
+//! | `Reply` | the assistant's words; a stopped one ends its turn unjudged, as an interrupted turn does; one nothing above it asked for (`wake`) comes after a letter from Hide, so its turn is judged by itself |
 //! | `Letter` from a session the thread started | a letter (`Human` with its sender), never a request (D-04, B14) |
 //! | `SessionEnd` | the line a parent reads for a child's end, a letter from that child |
 //! | `Ask` | the assistant's words: the question it put to the operator, whose answer comes as the next `User` |
@@ -85,6 +85,10 @@ pub(crate) struct ThreadFacts {
     pub(crate) places: Vec<(String, String)>,
 }
 
+/// What stands before a reply nothing in the thread asked for: its agent
+/// woke by itself, or on an event of its mission the thread keeps no item of.
+const OWN_TURN: &str = "Work left running, or an event of the mission, woke the agent.";
+
 /// The events of `items` after the item `after`, and the last item read.
 pub(crate) fn events_after(
     items: &[DeskItem],
@@ -93,10 +97,21 @@ pub(crate) fn events_after(
     let mut events = Vec::new();
     let mut last = after;
     let mut unanswered = false;
-    for item in items
-        .iter()
-        .filter(|item| after.is_none_or(|after| item.id() > after))
-    {
+    // Whether a message or a letter came since the reply before.
+    let mut asked = true;
+    for item in items {
+        let read = after.is_some_and(|after| item.id() <= after);
+        let own_turn = matches!(item, DeskItem::Reply { wake: true, .. }) && !asked;
+        match item {
+            DeskItem::User { .. } | DeskItem::Letter { .. } | DeskItem::SessionEnd { .. } => {
+                asked = true;
+            }
+            DeskItem::Reply { .. } => asked = false,
+            _ => {}
+        }
+        if read {
+            continue;
+        }
         last = Some(last.map_or(item.id(), |last| last.max(item.id())));
         let event = |kind, text: &str, at_unix_ms, sender: Option<&str>, images| LabelEvent {
             kind,
@@ -145,6 +160,10 @@ pub(crate) fn events_after(
             } => {
                 unanswered = *state == DeskReplyState::Stopped || text.trim().is_empty();
                 if !text.trim().is_empty() {
+                    if own_turn {
+                        let woke = Some("Hide");
+                        events.push(event(LabelEventKind::Human, OWN_TURN, *at_ms, woke, 0));
+                    }
                     events.push(event(LabelEventKind::Assistant, text, *at_ms, None, 0));
                 }
             }
@@ -214,6 +233,42 @@ mod tests {
             agent_kind: None,
             mark: None,
         }
+    }
+
+    /// A reply nothing in the thread asked for, its agent waking by itself or
+    /// on an event of its mission, is a turn of its own to judge: a letter
+    /// from Hide stands before it, never a request, also when the read starts
+    /// at that reply. One a letter woke has that letter.
+    #[test]
+    fn a_reply_nothing_asked_for_comes_after_a_letter_from_hide() {
+        let woken = |id| {
+            serde_json::from_value(serde_json::json!({
+                "kind": "reply", "id": id, "agent": AdapterId::CLAUDE, "text": "통과",
+                "at_ms": id, "state": "done", "wake": true,
+            }))
+            .unwrap()
+        };
+        let items = [
+            user(1, "테스트 돌려줘"),
+            reply(2, "돌리는 중이에요", DeskReplyState::Done),
+            woken(3),
+            letter(4, "worker", "끝났어요"),
+            woken(5),
+        ];
+        let senders = |after| -> Vec<(u64, Option<String>)> {
+            events_after(&items, after)
+                .0
+                .into_iter()
+                .filter(|event| event.kind == LabelEventKind::Human)
+                .map(|event| (event.offset, event.sender))
+                .collect()
+        };
+        let (hide, worker) = (Some("Hide".to_owned()), Some("worker".to_owned()));
+        assert_eq!(
+            senders(None),
+            [(1, None), (3, hide.clone()), (4, worker.clone())]
+        );
+        assert_eq!(senders(Some(2)), [(3, hide), (4, worker)]);
     }
 
     /// D-04, B14: the operator's post is a request with no sender, a child's

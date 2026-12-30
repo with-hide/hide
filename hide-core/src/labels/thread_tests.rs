@@ -16,6 +16,7 @@ use super::super::thread::{
 use super::super::worker::{LabelWorker, ReadFailure, ThreadLabel, TranscriptSource};
 use super::{Harness, Links, settle};
 use crate::desk::AdapterId;
+use crate::labels::analysis::LabelEnd;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, MissedKind, SessionIdentity};
 use crate::model::{DeskItem, DeskThreadOpener};
 use crate::suggestions::ledger::Signal;
@@ -242,8 +243,8 @@ fn a_threads_turn_is_judged_at_its_start_and_end_as_a_sessions_is() {
     }));
     bench.turn(&harness, false, 2, 2);
     let [label] = bench.worker.take_thread_labels().try_into().unwrap();
-    assert_eq!(label.reply, Some(2));
-    assert_eq!(label.verdict, Some((question.to_owned(), true)));
+    assert_eq!(label.reply, Some((2, LabelEnd::Question)));
+    assert_eq!(label.line.as_deref(), Some(question));
 
     let record = bench.record(|record| {
         record
@@ -332,7 +333,8 @@ fn a_childs_letter_is_no_request_and_the_question_its_reply_relays_stays_the_chi
     );
     let [label] = bench.worker.take_thread_labels().try_into().unwrap();
     assert_eq!(label.relayed, [key]);
-    assert_eq!(label.verdict, Some((question.to_owned(), true)));
+    assert_eq!(label.line.as_deref(), Some(question));
+    assert_eq!(label.reply.unwrap().1, LabelEnd::Question);
     assert_eq!(
         label.title.as_deref(),
         Some("릴리스 준비 작업"),
@@ -524,6 +526,10 @@ fn a_post_while_the_last_end_is_judged_still_gets_its_start() {
     harness.backend.begin("README 한 줄 작성");
     harness.backend.release();
     settle(&mut bench.worker, &bench.woken);
+    // The answer's end still reaches its thread, without the line the newer
+    // turn took over: an answer not read stays one to read.
+    let [late] = bench.worker.take_thread_labels().try_into().unwrap();
+    assert_eq!((late.reply, late.line), (Some((2, LabelEnd::Done)), None));
     assert_eq!(harness.backend.calls(), 2, "the start waits its delay");
 
     run_until(&mut bench, 3, Duration::from_secs(16));

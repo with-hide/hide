@@ -2660,6 +2660,12 @@ pub(super) mod tests {
         bot.runtime.desk_read_through_newest([1]);
         assert!(send(&mut bot.runtime, Some(1), json!({"text":"how far?"})));
         reply(&mut bot, "Halfway");
+        assert!(
+            !bot.runtime.test_thread_unread(1),
+            "waits on its mission until Hide AI reads it as finished"
+        );
+        bot.runtime
+            .test_thread_judged(1, crate::labels::analysis::LabelEnd::Done);
         assert!(bot.runtime.test_thread_unread(1));
         cell(&mut bot, 1, 7319, None);
         bot.runtime.desk_note_mission_inputs();
@@ -3177,8 +3183,15 @@ pub(super) mod tests {
         bot.runtime
             .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(through),
-                verdict: Some(("Which signing key?".into(), question)),
+                reply: Some((
+                    through,
+                    if question {
+                        crate::labels::analysis::LabelEnd::Question
+                    } else {
+                        crate::labels::analysis::LabelEnd::Done
+                    },
+                )),
+                line: Some("Which signing key?".into()),
                 relayed,
                 ..Default::default()
             }]);
@@ -4043,7 +4056,7 @@ pub(super) mod tests {
         bot.runtime
             .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(through),
+                reply: Some((through, crate::labels::analysis::LabelEnd::Question)),
                 relayed: vec![tenth],
                 ..Default::default()
             }]);
@@ -4068,8 +4081,8 @@ pub(super) mod tests {
         bot.runtime
             .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(later),
-                verdict: Some(("Which version?".into(), true)),
+                reply: Some((later, crate::labels::analysis::LabelEnd::Question)),
+                line: Some("Which version?".into()),
                 ..Default::default()
             }]);
         assert!(event(

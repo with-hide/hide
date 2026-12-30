@@ -19,6 +19,7 @@ use super::parent::{Fold, Read};
 use super::seat::SeatOrder;
 use super::seats::{Close, Seat};
 use super::worker::Order;
+use crate::agent_state::{RowMark, StopVerdict, StoppedTurn};
 use crate::delivery::Actor;
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
@@ -1234,6 +1235,41 @@ pub(super) struct Facts {
     /// there (PRD bot-other-device): the thread reads at work, while its
     /// result returns once the turn ended, as any thread's does.
     pub(super) behind: bool,
+    /// Work its own agent left running after its turn goes on
+    /// ([`left_running`]): the thread reads at work as a session waiting on
+    /// its own background work does, while its turn is over for what follows
+    /// a turn, its result and its automation's run.
+    pub(super) left_running: bool,
+}
+
+impl Facts {
+    /// Work of the thread's own goes on whatever its turn does: a session or
+    /// a mission of it, or what a bot left running. What its reply is weighed
+    /// against.
+    fn work_moves(&self) -> bool {
+        self.mission_running || self.spawned_working || self.behind || self.left_running
+    }
+
+    /// The same without what its own agent left running: what follows the
+    /// end of its turn reads these.
+    pub(super) fn of_turn(&self) -> Self {
+        Self {
+            left_running: false,
+            ..*self
+        }
+    }
+}
+
+/// Whether what thread `line`'s agent left running after its turn keeps the
+/// thread at work, by what keeps a session's row waiting on its own: its
+/// subagents, and a background command or watch only while Hide AI has not
+/// read the turn as finished (`agent_turn::background_pending`), since a
+/// finished turn may leave a server up for good. Work only counted may have
+/// ended without saying which it was, so it keeps nothing.
+fn left_running(line: &ThreadLine, work: &crate::model::DeskRunningWork) -> bool {
+    !work.subagent_rows.is_empty()
+        || (!work.background_rows.is_empty()
+            && line.newest_verdict() != Some(StopVerdict::Finished))
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -1335,29 +1371,49 @@ pub(super) fn row_missions(open: &[String], ended: &[String]) -> Vec<String> {
 /// row in the same state, read as a session whose parent is its bot: the bot
 /// at work is the working dot, the bot at rest while a session it started
 /// works is the still dot a parent waiting on its child wears, and a thread
-/// with a reply no window has read is a session's turn to read (`RowMark::awake`):
-/// green when its bot finished that reply (`finished`), the plain dot to read
-/// when it was cut or the thread stopped; read, it rests on the quiet ring, a
-/// stopped one saying so in words. A finished reply not read stands over a
-/// session it started at work as a session's finished turn stands over its
-/// children, the one rule both follow (`turn_to_read_over_work_below`,
-/// with-hide/hide#3821): green until read, then the still dot again; a cut
-/// one does not, as a session's stop does not. It is the thread's one mark
-/// (operator decision 2026-12-06): no other dot stands for its unread reply.
-pub(super) fn thread_mark(
-    state: DeskThreadState,
-    unread: bool,
-    finished: bool,
-) -> crate::agent_state::RowMark {
-    use crate::agent_state::{RowMark, turn_to_read_over_work_below};
+/// with something to read is a session's turn to read, at rest and over a
+/// session it started at work alike ([`Reading`]); read, it rests on the
+/// quiet ring, a stopped one saying so in words and drawing the plain dot
+/// until then. It is the thread's one mark (operator decision 2026-12-06):
+/// no other dot stands for its unread reply.
+pub(super) fn thread_mark(state: DeskThreadState, reading: Reading) -> RowMark {
     match state {
         DeskThreadState::Asking => RowMark::Turn,
         DeskThreadState::Thinking => RowMark::Going,
-        DeskThreadState::Working if turn_to_read_over_work_below(unread, finished) => RowMark::Done,
-        DeskThreadState::Waiting | DeskThreadState::Working => RowMark::Waiting,
-        DeskThreadState::Done if unread && finished => RowMark::Done,
-        DeskThreadState::Stopped | DeskThreadState::Done if unread => RowMark::Unread,
-        DeskThreadState::Stopped | DeskThreadState::Done => RowMark::Quiet,
+        DeskThreadState::Waiting => RowMark::Waiting,
+        DeskThreadState::Working => reading.mark(true).unwrap_or(RowMark::Waiting),
+        DeskThreadState::Stopped => reading
+            .mark(false)
+            .map_or(RowMark::Quiet, |_| RowMark::Unread),
+        DeskThreadState::Done => reading.mark(false).unwrap_or(RowMark::Quiet),
+    }
+}
+
+/// What a thread holds for the operator to read; nothing by default. Its
+/// bot's turn is judged as a session's own turn is, by the one rule both
+/// follow (`StoppedTurn::to_read`), so a reply that only says the work went
+/// on, or that a session's report woke, waits with that work. Beside it
+/// stand the two things no session holds: a mission it recorded that closed,
+/// and what was put to the operator by hand or by a failure.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Reading {
+    turn: StoppedTurn,
+    /// The end of its missions no window has shown.
+    mission_end: StoppedTurn,
+    /// The operator marked a reply unread, or a failure left a notice
+    /// (`ThreadLine::mark_for_reading`): it stands whatever its turn says.
+    marked: bool,
+}
+
+impl Reading {
+    /// The mark to read, green when any of it finished; `None` with nothing
+    /// to read now. `over_work` says a session or a mission of it works.
+    fn mark(self, over_work: bool) -> Option<RowMark> {
+        [self.turn, self.mission_end]
+            .into_iter()
+            .filter_map(|turn| turn.to_read(over_work))
+            .max_by_key(|mark| *mark == RowMark::Done)
+            .or_else(|| self.marked.then(|| RowMark::to_read(self.turn.verdict)))
     }
 }
 
@@ -1368,27 +1424,24 @@ pub(super) fn thread_mark(
 /// A question laid on a row stays read): the thread wears the mark it would
 /// without the question, and once that is read rests on the dimmed turn
 /// again. `calls_now` says a 내 차례 line of it, its guest's included, is
-/// still the operator's to take, which nothing steps over; `lists` whether
-/// 읽을 것 takes the thread at all: while it does not, no reply of it is one
-/// to read, so its mark and its group are what they are without it.
+/// still the operator's to take, which nothing steps over; `reading` is
+/// nothing while 읽을 것 does not take the thread at all, so its mark and its
+/// group are then what they are without a reply.
 fn standing_mark(
     line: &ThreadLine,
     facts: &Facts,
     calls_now: bool,
-    lists: bool,
-    finished: bool,
-) -> (crate::agent_state::RowMark, bool) {
-    use crate::agent_state::RowMark;
+    reading: Reading,
+) -> (RowMark, bool) {
     let state = desk_thread_state(line, facts);
-    let unread = lists && line.unread();
     if state != DeskThreadState::Asking || calls_now {
-        return (thread_mark(state, unread, finished), false);
+        return (thread_mark(state, reading), false);
     }
     let under = Facts {
         asks: false,
         ..*facts
     };
-    match thread_mark(desk_thread_state(line, &under), unread, finished) {
+    match thread_mark(desk_thread_state(line, &under), reading) {
         mark @ (RowMark::Done | RowMark::Unread) => (mark, false),
         _ => (RowMark::Turn, true),
     }
@@ -1396,7 +1449,7 @@ fn standing_mark(
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// working for a mission it records that plans or runs, stopped, working
-/// (a session it started at work), done. It asks while it puts up a 내 차례 line, read
+/// (a session it started at work, or what its bot left running), done. It asks while it puts up a 내 차례 line, read
 /// from that line's own pick (`Facts::asks`) and from nothing else, so the
 /// dot never asks what the thread does not show (with-hide/hide#3838); a
 /// seat still opening waits: its agent thinks once it took the message.
@@ -1426,7 +1479,7 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         || line.cut_turn().is_some()
     {
         DeskThreadState::Stopped
-    } else if facts.spawned_working || facts.behind {
+    } else if facts.spawned_working || facts.behind || facts.left_running {
         DeskThreadState::Working
     } else {
         DeskThreadState::Done
@@ -1434,13 +1487,13 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
 }
 
 /// Whether thread `line` rests with its result to return: nothing of it goes
-/// on but what a bot of another device left running ([`Facts::behind`]),
+/// on but what a bot left running ([`Facts::behind`], [`Facts::left_running`]),
 /// whatever it asks the operator.
 pub(super) fn result_returns(line: &ThreadLine, facts: &Facts) -> bool {
     let facts = Facts {
         asks: false,
         behind: false,
-        ..*facts
+        ..facts.of_turn()
     };
     desk_thread_state(line, &facts) == DeskThreadState::Done
 }
@@ -1494,7 +1547,6 @@ fn calls_now(facts: &Facts, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool 
 /// dot read; a thread that asks stands in Needs You instead, and
 /// one at work among the working.
 fn reads_as_finished(row: &DeskThreadRow) -> bool {
-    use crate::agent_state::RowMark;
     matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
@@ -1538,6 +1590,11 @@ impl Runtime {
             entry.loading |= loading;
             entry.approval |= !seat.approvals.is_empty();
             entry.owed |= seat.refusal.is_some() || seat.untold.is_some();
+            entry.left_running |= self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(|line| left_running(line, &seat.running));
         }
         for (place, number) in self.desk_seat_line().into_iter().enumerate() {
             facts.entry(number).or_default().wait = u32::try_from(place + 1).ok();
@@ -2180,22 +2237,33 @@ impl Runtime {
         self.desk.stored.settings.enabled
     }
 
-    /// Whether what thread `line` has unread finished, the green of a
-    /// finished turn to read rather than the plain dot of a cut one: its
-    /// reply when that is unread, as it ended; else a mission's end, unless
-    /// every unread end is a cancel, a stop as a cut reply is.
-    fn desk_thread_finished(&self, line: &ThreadLine) -> bool {
-        if line.reply_unread() || line.ended_missions.is_empty() {
-            return !line.last_reply_cut;
-        }
-        line.ended_missions.iter().any(|id| {
+    /// What thread `line` holds for the operator to read. The end of a
+    /// mission is a finished answer to them, unless every unread end is a
+    /// cancel, which is a stop as a cut reply is.
+    fn desk_thread_reading(&self, line: &ThreadLine) -> Reading {
+        let ended = !line.ended_missions.is_empty();
+        let finished = line.ended_missions.iter().any(|id| {
             self.snapshot
                 .missions
                 .items
                 .iter()
                 .find(|mission| mission.id == *id)
                 .is_none_or(|mission| mission.status != crate::missions::MissionStatus::Cancelled)
-        })
+        });
+        let end = finished.then_some(StopVerdict::Finished);
+        Reading {
+            turn: StoppedTurn {
+                unread: line.reply_unread(),
+                verdict: line.newest_verdict(),
+                answer: line.unread_answer(),
+            },
+            mission_end: StoppedTurn {
+                unread: ended,
+                verdict: end,
+                answer: end,
+            },
+            marked: line.marked_unread(),
+        }
     }
 
     /// Thread `line`'s row with the pick of its 내 차례 line made (`ask`),
@@ -2212,8 +2280,16 @@ impl Runtime {
     ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
         let calls_now = calls_now(facts, ask);
-        let finished = self.desk_thread_finished(line);
-        let (mark, read) = standing_mark(line, facts, calls_now, lists, finished);
+        let reading = self.desk_thread_reading(line);
+        let listed = if lists { reading } else { Reading::default() };
+        let (mark, read) = standing_mark(line, facts, calls_now, listed);
+        // What it asks now is to read whatever its work does.
+        let over_work = match state {
+            DeskThreadState::Asking => !calls_now && facts.work_moves(),
+            DeskThreadState::Thinking | DeskThreadState::Waiting => facts.work_moves(),
+            DeskThreadState::Working => true,
+            DeskThreadState::Stopped | DeskThreadState::Done => false,
+        };
         DeskThreadRow {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
@@ -2274,10 +2350,10 @@ impl Runtime {
             waiting_since_unix_ms: (state == DeskThreadState::Waiting)
                 .then_some(line.line_since_ms)
                 .flatten(),
-            unread: line.unread(),
+            unread: reading.mark(over_work).is_some(),
             mark,
             // Off, Hide Bot calls no one: what a thread asks is drawn read.
-            mark_read: mark == crate::agent_state::RowMark::Turn && (read || !calls),
+            mark_read: mark == RowMark::Turn && (read || !calls),
             blocked: self.desk_thread_blocked(line),
             limit: self.desk_line_limit(line),
             made: self
@@ -2366,7 +2442,7 @@ impl Runtime {
             let lists = calls && !waking.contains(&line.number);
             let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), (calls, lists));
             let calls_now = calls_now(facts, ask.as_ref());
-            states.push((line.number, row.state));
+            states.push((line.number, desk_thread_state(line, &facts.of_turn())));
             // Off, its ask and its unread reply stand on no list.
             let ask = ask.filter(|_| calls);
             // A thread stands in the sidebar's groups as a session's row
@@ -2421,8 +2497,11 @@ impl Runtime {
             }
             if at >= newest {
                 rows.push(row);
-            } else if has_work(line, facts) || row.unread || row.state == DeskThreadState::Asking {
-                live.push((has_work(line, facts), row));
+            } else {
+                let works = has_work(line, facts) || facts.work_moves();
+                if works || row.unread || row.state == DeskThreadState::Asking {
+                    live.push((works, row));
+                }
             }
             at += 1;
         }
@@ -4060,7 +4139,10 @@ mod tests {
             answers_to_draw: Vec::new(),
             ended_missions: Vec::new(),
             last_reply: None,
-            last_reply_to_read: None,
+            last_answer: None,
+            finished_answer: 0,
+            copied: None,
+            marked: 0,
             last_reply_at_ms: None,
             last_reply_cut: false,
             said: None,
@@ -4122,7 +4204,6 @@ mod tests {
     /// thread rests its mark and says so in words.
     #[test]
     fn a_thread_s_state_draws_the_sidebar_s_mark() {
-        use crate::agent_state::RowMark;
         let marks: Vec<RowMark> = [
             DeskThreadState::Asking,
             DeskThreadState::Thinking,
@@ -4132,7 +4213,7 @@ mod tests {
             DeskThreadState::Done,
         ]
         .into_iter()
-        .map(|state| thread_mark(state, false, true))
+        .map(|state| thread_mark(state, Reading::default()))
         .collect();
         assert_eq!(
             marks,
@@ -4148,50 +4229,71 @@ mod tests {
     }
 
     /// A thread with a reply not read wears a session's turn to read as its
-    /// one mark (operator decision 2026-12-06): green when its bot finished
-    /// that reply, over a session it started at work too, as a session's
-    /// finished turn stands over its children (with-hide/hide#3821), and the
-    /// plain dot when the reply was cut, which waits on the session's work as
-    /// a session's stop does; an ask, its bot at work or a wait for it keeps
-    /// its own mark over it.
+    /// one mark (operator decision 2026-12-06), by the rule a session's row
+    /// follows (operator decision 2026-12-30): at rest green when Hide AI
+    /// read its turn as finished, else the plain dot; over a session it
+    /// started at work only a finished answer to the operator stands, and a
+    /// reply that says the work goes on, one a session's report woke and one
+    /// not judged wait with that work. A closed mission is a finished
+    /// answer, and what the operator marked unread stands whatever its turn
+    /// says. An ask, its bot at work or a wait for it keeps its own mark.
     #[test]
-    fn an_unread_reply_draws_a_session_s_turn_to_read_by_how_it_ended() {
-        use crate::agent_state::RowMark;
-        let marks = |finished: bool| -> Vec<RowMark> {
-            [
-                DeskThreadState::Asking,
-                DeskThreadState::Thinking,
-                DeskThreadState::Waiting,
-                DeskThreadState::Stopped,
-                DeskThreadState::Working,
-                DeskThreadState::Done,
-            ]
-            .into_iter()
-            .map(|state| thread_mark(state, true, finished))
-            .collect()
+    fn a_reply_not_read_stands_over_work_only_as_a_finished_answer_to_the_operator() {
+        use StopVerdict::{Finished, Unfinished};
+        let turn = |verdict, answer| StoppedTurn {
+            unread: true,
+            verdict,
+            answer,
         };
-        assert_eq!(
-            marks(true),
-            [
-                RowMark::Turn,
-                RowMark::Going,
-                RowMark::Waiting,
-                RowMark::Unread,
-                RowMark::Done,
-                RowMark::Done
-            ]
-        );
-        assert_eq!(
-            marks(false),
-            [
-                RowMark::Turn,
-                RowMark::Going,
-                RowMark::Waiting,
-                RowMark::Unread,
-                RowMark::Waiting,
-                RowMark::Unread
-            ]
-        );
+        let of = |verdict, answer| Reading {
+            turn: turn(verdict, answer),
+            ..Reading::default()
+        };
+        let answered = of(Some(Finished), Some(Finished));
+        let under_way = of(Some(Unfinished), Some(Unfinished));
+        let not_judged = of(None, None);
+        let woken = of(Some(Finished), None);
+        let woken_after_an_answer = of(Some(Unfinished), Some(Finished));
+        let mission_closed = Reading {
+            mission_end: turn(Some(Finished), Some(Finished)),
+            ..of(Some(Unfinished), None)
+        };
+        let marked_unread = Reading {
+            marked: true,
+            ..under_way
+        };
+        // (what it holds, its mark over work, at rest)
+        for (reading, over_work, at_rest) in [
+            (answered, RowMark::Done, RowMark::Done),
+            (under_way, RowMark::Waiting, RowMark::Unread),
+            (not_judged, RowMark::Waiting, RowMark::Unread),
+            (woken, RowMark::Waiting, RowMark::Done),
+            (woken_after_an_answer, RowMark::Done, RowMark::Unread),
+            (mission_closed, RowMark::Done, RowMark::Done),
+            (marked_unread, RowMark::Unread, RowMark::Unread),
+        ] {
+            let mark = |state| thread_mark(state, reading);
+            assert_eq!(
+                (mark(DeskThreadState::Working), mark(DeskThreadState::Done)),
+                (over_work, at_rest),
+                "{reading:?}"
+            );
+            assert_eq!(
+                (
+                    mark(DeskThreadState::Asking),
+                    mark(DeskThreadState::Thinking),
+                    mark(DeskThreadState::Waiting),
+                    mark(DeskThreadState::Stopped),
+                ),
+                (
+                    RowMark::Turn,
+                    RowMark::Going,
+                    RowMark::Waiting,
+                    RowMark::Unread
+                ),
+                "{reading:?}"
+            );
+        }
     }
 
     #[test]
@@ -4260,6 +4362,7 @@ mod tests {
                     reply: 2,
                     line: "Which build?".into(),
                     question: true,
+                    end: None,
                 });
             }
             runtime.desk.threads.lines.insert(number, thread);
@@ -4299,6 +4402,7 @@ mod tests {
             reply: 2,
             line: "Which build?".into(),
             question: true,
+            end: None,
         });
         runtime.desk.threads.lines.insert(1, thread);
         runtime.compose_desk_threads();
@@ -4306,7 +4410,7 @@ mod tests {
         let row = section.rows.iter().find(|row| row.number == 1).unwrap();
         assert_eq!(
             (row.state, row.mark),
-            (DeskThreadState::Asking, crate::agent_state::RowMark::Turn)
+            (DeskThreadState::Asking, RowMark::Turn)
         );
         assert_eq!(section.asks.len(), 1);
     }
@@ -4324,6 +4428,7 @@ mod tests {
                 reply: 2,
                 line: "Which build?".into(),
                 question: true,
+                end: None,
             });
             runtime.desk.threads.lines.insert(number, thread);
         }
@@ -4355,6 +4460,7 @@ mod tests {
             reply: 3,
             line: "물음".into(),
             question: true,
+            end: None,
         });
         assert!(!has_work(&thread, &quiet), "a question alone keeps no body");
         for facts in [

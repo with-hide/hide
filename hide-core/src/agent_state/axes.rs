@@ -4,8 +4,8 @@ pub(crate) use super::agent_turn::{
     screen_asks,
 };
 use super::agent_turn::{background_pending, reports_nothing};
+use super::to_read::{StopVerdict, StoppedTurn};
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
-use crate::labels::analysis::LabelEnd;
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};
 use crate::sidebar::SessionAgentPayload;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -458,14 +458,13 @@ pub(crate) fn subagents_waited_on(agent: &SidebarAgentSnapshot) -> u32 {
 /// What a row the lineage found quiet over moving work waits on: its
 /// children, unless its own turn completed, the label read it as finished
 /// and it answers a request the operator made since they last read the row
-/// (`answer_unread`, `turn_to_read_over_work_below`). Once read, the row
-/// waits on them again until they end. A turn a child's letter woke it for
-/// answers no one the operator has to read, so the row goes on waiting
-/// (operator decision 2026-12-13), and one after an answer the operator has
-/// not read yet leaves that answer standing. A child finishing turns the
-/// root unread through its descendant signals, not its own turn
-/// (`own_unread`), so it never brings an old result back. Its own wait, a
-/// reply or running checks, still holds whatever the verdict. Called first by `derive_from_axes`, the one place derived again
+/// (`StoppedTurn::to_read`). Once read, the row waits on them again until
+/// they end, and a turn a child's letter woke it for leaves it waiting; one
+/// after an answer the operator has not read yet leaves that answer
+/// standing. A child finishing turns the root unread through its descendant
+/// signals, not its own turn (`own_unread`), so it never brings an old result
+/// back. Its own wait, a reply or running checks, still holds whatever the
+/// verdict. Called first by `derive_from_axes`, the one place derived again
 /// whenever the read axis moves, so every reader of `wait` sees one answer.
 ///
 /// Its own subagents still running are settled the same way, after its
@@ -475,28 +474,23 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     if !agent.children_moving && !subagents {
         return;
     }
-    let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
-    agent.wait = if turn_to_read_over_work_below(agent.answer_unread, finished) {
+    let verdict = agent
+        .row_facts
+        .as_ref()
+        .filter(|_| agent.completed)
+        .and_then(verdict_of);
+    let turn = StoppedTurn {
+        unread: agent.own_unread,
+        verdict,
+        answer: verdict.filter(|_| agent.answer_unread),
+    };
+    agent.wait = if turn.to_read(true).is_some() {
         agent.own_wait
     } else if agent.children_moving {
         Some(AgentWait::Children)
     } else {
         Some(AgentWait::Subagents)
     };
-}
-
-/// Whether a row's own finished answer to the operator that they have not
-/// read stands over the work still moving under it, its children or its
-/// subagents: it does, as background tasks do not hide it either
-/// (`background_wait`), so the row is a turn to read (green) until read, and
-/// then waits on that work again until it ends. `unread` is an answer to the
-/// operator not read: a session's turn answering a request of theirs
-/// (`answer_unread`), a thread's reply to read, which a mission's quiet wake
-/// never is. The one rule a session's row (`settle_wait`) and a Hide Bot
-/// thread's row (`thread_mark`) follow, a thread read as a session whose
-/// children are the sessions it started (with-hide/hide#3821).
-pub(crate) fn turn_to_read_over_work_below(unread: bool, finished: bool) -> bool {
-    unread && finished
 }
 
 /// Whether the label read the turn's end as finished, before any wait is
@@ -573,18 +567,9 @@ fn rests_on_work(agent: &SidebarAgentSnapshot, answering: bool, children: bool) 
         || (!finished && quiet(agent, true) && (children || agent.subagents > 0))
 }
 
-/// How the label read a stopped turn that nothing proven will wake: finished,
-/// or with work left, which a wait the session cannot prove is running is too
-/// (status-marks D-17). A turn whose awaited work died with its process has
-/// work left whatever the label said (B16). `None` without a label (summaries
-/// off, a failed or pending analysis), and for a row with a demand, running
-/// work or a proven wait.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum StopVerdict {
-    Finished,
-    Unfinished,
-}
-
+/// How the label read the row's stopped turn, `None` too for a row with a
+/// demand, running work or a proven wait. A turn whose awaited work died with
+/// its process has work left whatever the label said (B16).
 pub(crate) fn stop_verdict(agent: &SidebarAgentSnapshot) -> Option<StopVerdict> {
     let (demand, activity, _) = axes_of(agent);
     if demand != AgentDemand::None || activity != AgentActivity::Stopped || agent.wait.is_some() {
@@ -599,11 +584,7 @@ fn verdict_of(facts: &crate::request_view::RowFacts) -> Option<StopVerdict> {
     if super::agent_turn::work_vanished(facts) {
         return Some(StopVerdict::Unfinished);
     }
-    match end {
-        LabelEnd::Done => Some(StopVerdict::Finished),
-        LabelEnd::Unfinished | LabelEnd::Waiting => Some(StopVerdict::Unfinished),
-        _ => None,
-    }
+    StopVerdict::of(end)
 }
 
 /// Whether the label read this stopped turn as not finished and nothing is

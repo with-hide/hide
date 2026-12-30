@@ -104,6 +104,7 @@ fn a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both() {
         reply: 900,
         line: "m-old?".into(),
         question: true,
+        end: None,
     });
     runtime.refresh_desk_mission_calls();
     runtime.refresh_desk_jobs();
@@ -170,8 +171,8 @@ fn a_reply_beside_its_missions_question_never_stands_as_one_itself() {
             number: thread,
             title: None,
             working_line: None,
-            reply: Some(reply),
-            verdict: Some(("Which one?".into(), true)),
+            reply: Some((reply, crate::labels::analysis::LabelEnd::Question)),
+            line: Some("Which one?".into()),
             relayed: Vec::new(),
         }]);
         let line = runtime.desk.threads.line(thread).unwrap();

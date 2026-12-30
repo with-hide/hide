@@ -10242,9 +10242,9 @@
               "type": "string",
               "description": "The bot that wrote it when it is not its thread's seat bot: a\nguest's reply placed in the thread it takes part in (PRD\nbot-to-bot-talk 3). None for the thread's own; a reader from\nbefore it reads past it."
             },
-            "mission_wake": {
+            "wake": {
               "type": "boolean",
-              "description": "An event, letter or answer opened this turn while the thread\nconducted active work. It leaves the operator's read mark alone."
+              "description": "It answers no message of the operator's: a session's letter, an\nevent or an answer Hide handed the agent, another bot, a\nconnection or the agent itself began its turn. The operator has no\nsuch reply to read while the thread's work goes on, as a\nsession's turn a child's letter woke. Saved as `mission_wake`\nwhile only a mission's wakes were told apart."
             },
             "thought_ms": {
               "type": [
@@ -14203,7 +14203,7 @@
         },
         "unread": {
           "type": "boolean",
-          "description": "Hide Bot replied since the operator last read its replies."
+          "description": "It holds something for the operator to read, by the rule its mark\nfollows: over work of its own that goes on, only a finished answer to\nthem, a mission's end or a reply they marked unread."
         },
         "mark": {
           "description": "Its state as the sidebar's status mark draws a task row's (D-30), read\nas a session whose parent is its bot: `turn` while it asks, `going`\nwhile its bot thinks, `waiting` while it waits for its bot to take a\nmessage or a session it started works, `done` (green) or `unread` at\nrest with a reply not read, as a session's finished turn to read,\n`quiet` otherwise (stopped is a word on its last line); it is the\nthread's one dot (operator decision 2026-12-06).",
@@ -14474,7 +14474,7 @@
         {
           "type": "string",
           "const": "working",
-          "description": "A session it started waits, starts, works, or is open on a device\nthat is not connected."
+          "description": "A session it started waits, starts, works, or is open on a device\nthat is not connected, or work its bot left running after its turn\ngoes on."
         }
       ],
       "description": "A Hide Bot thread's one state, decided once by the core (PRD\nhide-bot-threads D-11), in the order the first that holds wins."
