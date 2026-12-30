@@ -2804,7 +2804,16 @@ fn moving() -> (String, String, Option<String>, Option<String>, bool) {
 /// a turn of it finishes.
 #[test]
 fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
+    use crate::product_analytics::{Event, Feature};
     let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+    let statistics = Arc::new(RecordedStatistics::default());
+    runtime.install_product_analytics(statistics.clone());
+    let counted = || -> Vec<Event> {
+        let events = statistics.take().into_iter();
+        events
+            .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+            .collect()
+    };
     let set = |runtime: &mut Runtime, change: serde_json::Value| {
         assert!(runtime.set_auto_switch(serde_json::from_value(change).unwrap()));
     };
@@ -2833,8 +2842,11 @@ fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
         "the operator did not pick it"
     );
     runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    assert_eq!(counted(), [], "it is not there yet");
     runtime.end_agent_switch(WORKER, Ok(()));
     assert!(runtime.input_queue_panes().contains(WORKER));
+    let feature = Feature::LimitContinue;
+    assert_eq!(counted(), [Event::FeatureUsed { feature }]);
 
     // The next account refuses it too: the woken agent, seen anew.
     worker_in(&mut shown).state_change_seq = Some(9);
