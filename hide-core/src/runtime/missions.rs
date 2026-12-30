@@ -1872,7 +1872,7 @@ pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<
                         ),
                         match warning.cause {
                             Some(StopCause::Limit { .. }) => {
-                                "send it on with a letter once the limit resets, hold the mission until then with `hide mission delay`, or give the node a fresh worker on another model"
+                                "send it on with a letter once the limit resets (`hide mission delay` until then), `hide agent switch` it to an account the operator agreed to, or give the node a fresh worker on another agent or model"
                             }
                             _ => {
                                 "send it on with a letter saying what is left, or give the node a fresh worker"
