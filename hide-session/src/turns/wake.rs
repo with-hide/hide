@@ -856,9 +856,11 @@ mod tests {
             )),
             [WakeMark::Lost]
         );
+        // An error stops nothing, whatever fields stand beside it.
         let mut refused = stopped("local_bash", "bz0nfp0pu");
-        refused["toolUseResult"] = json!("Error: No task found with ID: bz0nfp0pu");
         refused["message"]["content"][0]["is_error"] = json!(true);
+        assert!(marks(refused.clone()).is_empty());
+        refused["toolUseResult"] = json!("Error: No task found with ID: bz0nfp0pu");
         assert!(marks(refused).is_empty());
     }
 

@@ -791,6 +791,15 @@ mod tests {
         record.marks([end(&past, Some(6_000))], true);
         record.marks([end(&past, Some(6_006))], true);
         assert_eq!(record.unlisted().other, 1, "one more still runs");
+        // The rest of the list ends too, one end more than is remembered: the
+        // oldest makes room, so the newest told again still takes nothing off.
+        let rest = (1..MAX_RUNNING as u64).map(|at| end(&format!("b{at}"), Some(7_000)));
+        record.marks(rest.collect::<Vec<_>>(), true);
+        assert!(record.running().is_empty());
+        assert_eq!(record.ended.len(), MAX_ENDED);
+        let newest = end(&format!("b{}", MAX_RUNNING - 1), Some(7_006));
+        record.marks([newest], true);
+        assert_eq!(record.unlisted().other, 1, "past what is remembered");
     }
 
     /// The node a read asks through, telling the test of each read.

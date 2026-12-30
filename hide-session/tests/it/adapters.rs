@@ -810,6 +810,18 @@ mod wake_devices {
         record
     }
 
+    /// A `TaskStop` call in a record over the limit.
+    fn stop_call_beside_a_long_write(id: &str, task: &str) -> serde_json::Value {
+        let mut record = stop_call(id, task);
+        let write = json!({"type": "tool_use", "id": "toolu_w", "name": "Write",
+            "input": {"file_path": "/x", "content": "y".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)}});
+        record["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, write);
+        record
+    }
+
     /// PRD agent-blocked-state B18: a record too large to keep is read by its
     /// structure alone, so what it said about a device is known only by which
     /// kind of record it is and which call it names (#904). One that may have
@@ -837,11 +849,7 @@ mod wake_devices {
         ];
         // The answer to a stop, its call in a record too large to keep as well.
         let stopping = [
-            json!({"type": "assistant", "timestamp": "2026-10-03T01:11:00.000Z",
-            "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": "toolu_w", "name": "Write",
-                    "input": {"file_path": "/x", "content": "y".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)}},
-                {"type": "tool_use", "id": "toolu_s", "name": "TaskStop", "input": {"task_id": "bg1"}}]}}),
+            stop_call_beside_a_long_write("toolu_s", "bg1"),
             oversized(stopped("toolu_s", "bg1"), "/toolUseResult/command"),
         ];
         let booting = oversized(
@@ -1005,6 +1013,27 @@ mod wake_devices {
             answer.turns.as_ref().unwrap().wake_loss(),
             Some(WakeLoss::Lost)
         );
+    }
+
+    /// A stop's result names its task by itself, so a call too large to keep
+    /// loses nothing: the task it stopped ends and the others stay proven.
+    #[test]
+    fn a_stop_whose_call_is_too_large_to_keep_ends_its_task_and_no_other() {
+        let home = home(Agent::Claude);
+        let path = session_file(home.path(), Agent::Claude);
+        append(
+            &path,
+            &[
+                boot("SessionStart:startup"),
+                started("Command running in background with ID: bg1"),
+                started("Command running in background with ID: bg2"),
+                stop_call_beside_a_long_write("toolu_s", "bg1"),
+                stopped("toolu_s", "bg1"),
+            ],
+        );
+        let answer = read_whole(home.path(), Agent::Claude);
+        assert_eq!(live(&answer), [None]);
+        assert_eq!(answer.turns.as_ref().unwrap().wake_loss(), None);
     }
 
     /// agy 1.5.30's transcript of 2026-12-15 (with-hide/hide#3989), cut to
