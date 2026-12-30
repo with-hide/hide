@@ -106,7 +106,21 @@ it("leaves out a file past 10 MB, or past the reply's 40 MB, with one line, and 
   // An eighth file is the last one a reply attaches.
   for (let index = 0; index < 4; index += 1) attach(`n-${index}.txt`, 1);
   expect(reserveFile(REPLY_BAR, "ninth.txt", "file")).toBeNull();
-  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many" });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 1 });
+});
+
+it("attaches the first eight of a pick past the cap and says how many it left out, for that pick alone", async () => {
+  const picked = (count: number) => Array.from({ length: count }, (_, index) => new File(["a"], `${index}.txt`, { type: "text/plain" }));
+  await attachPicked(REPLY_BAR, picked(11));
+  expect(usePhone.getState().files.map((file) => file.name)).toEqual(picked(8).map((file) => file.name));
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 3 });
+  await attachPicked(REPLY_BAR, picked(2));
+  expect(usePhone.getState().files).toHaveLength(8);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 2 });
+  removeFile(usePhone.getState().files[0]!.id);
+  await attachPicked(REPLY_BAR, picked(1));
+  expect(usePhone.getState().files).toHaveLength(8);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toBeUndefined();
 });
 
 /** Answers the oldest upload frame not yet answered, as the computer does, in order; returns false when none is out. */

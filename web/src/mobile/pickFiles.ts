@@ -1,7 +1,7 @@
 // The `+` of the reply bar (Doop 08): the system's own picker (the photo library, a new photo, a file), and each picked photo made
 // smaller on the phone before it is uploaded. Text, code, logs and PDFs go as they are.
 
-import { FILE_BYTES, addFile, fileName, leaveFile, reserveFile, uploadGeneration, type PreparedFile } from "./uploads";
+import { FILE_BYTES, addFile, fileName, leaveFile, leftOut, reserveFile, uploadGeneration, type PreparedFile } from "./uploads";
 
 /**
  * A photo's longer side once made smaller: the size an agent reads an image at (Claude scales anything longer down to about 1,568 px,
@@ -100,6 +100,7 @@ export function pickInto(box: string): void {
 /** Puts the picked files in `box` in the order picked, each one uploading once it is ready. */
 export async function attachPicked(box: string, picked: readonly File[]): Promise<void> {
   const slots = picked.map((file) => ({ file, id: reserveFile(box, file.name, isPhoto(file) ? "photo" : "file") }));
+  leftOut(box, slots.filter(({ id }) => !id).length);
   for (const { file, id } of slots) {
     if (!id) continue;
     if (isPhoto(file)) {
