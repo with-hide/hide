@@ -31059,7 +31059,7 @@
           "items": {
             "$ref": "#/$defs/PrFailedCheck"
           },
-          "description": "The checks of an open pull request that failed, by name, and how many\nare still running: the second line's `<name> failed` and `CI · N`."
+          "description": "The checks of an open pull request that failed, by name, and how many\nare still running: the second line's `✗ <name>` and `CI · N`."
         },
         "pending_checks": {
           "type": "integer",
