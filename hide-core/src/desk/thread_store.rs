@@ -1993,11 +1993,18 @@ impl ThreadStore {
 /// Reads thread `number`'s file from `dir`, off the lock.
 /// Thread `number`'s body, none when its file is not there.
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
-    match read_body_within(dir, number, BODY_READ_CAP) {
-        Within::Read { value, .. } => Ok(Some(value)),
-        Within::Missing => Ok(None),
-        Within::Over => Err(past_cap(BODY_READ_CAP)),
-        Within::Failed { reason, .. } => Err(reason),
+    read_body_within(dir, number, BODY_READ_CAP).whole()
+}
+
+impl Within<ThreadBody> {
+    /// The body, none when its file is not there, or why it was not read.
+    pub(crate) fn whole(self) -> Result<Option<ThreadBody>, String> {
+        match self {
+            Self::Read { value, .. } => Ok(Some(value)),
+            Self::Missing => Ok(None),
+            Self::Over => Err(past_cap(BODY_READ_CAP)),
+            Self::Failed { reason, .. } => Err(reason),
+        }
     }
 }
 
@@ -2012,9 +2019,11 @@ pub(crate) enum Within<T> {
     Missing,
     /// It is more than the caller can take, and no more is known of it.
     Over,
+    /// `held` says another program held the file ([`Capped::Failed`]).
     Failed {
         reason: String,
         bytes: u64,
+        held: bool,
     },
     Read {
         value: T,
@@ -2037,13 +2046,26 @@ fn read_file_within<T>(
         Capped::Over(_) => Within::Failed {
             reason: past_cap(cap),
             bytes: 0,
+            held: false,
         },
-        Capped::Failed { reason, bytes } => Within::Failed { reason, bytes },
+        Capped::Failed {
+            reason,
+            bytes,
+            held,
+        } => Within::Failed {
+            reason,
+            bytes,
+            held,
+        },
         Capped::Bytes(read) => {
             let bytes = read.len() as u64;
             match decode(&read) {
                 Ok(value) => Within::Read { value, bytes },
-                Err(reason) => Within::Failed { reason, bytes },
+                Err(reason) => Within::Failed {
+                    reason,
+                    bytes,
+                    held: false,
+                },
             }
         }
     }

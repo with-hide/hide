@@ -66,9 +66,8 @@ pub(super) struct Parent {
     mission_owed: BTreeMap<u64, Vec<MissionInput>>,
     /// Threads whose body is being read off the lock for their letters.
     loading: BTreeSet<u64>,
-    /// Threads whose body the last such read failed on. A dispatch, which
-    /// follows every report, does not ask for one again; the minute pass
-    /// (`desk_read_again`) or something new that its thread is owed does.
+    /// Threads whose body the last such read failed on: not read again until
+    /// they are owed something new (`desk_parent_moved`).
     unreadable: BTreeSet<u64>,
     /// Threads that left whose registration's end is on its way, one each;
     /// the worker lets go of its number when it ends, done or failed.
@@ -778,6 +777,10 @@ impl Runtime {
                     && told.ends.is_empty()
                     && told.missions.is_empty())
         });
+        self.desk
+            .parent
+            .unreadable
+            .retain(|number| !moved.contains(number));
         self.desk_load_owed_bodies();
         if self.desk_dispatch() {
             self.compose_desk_live();
@@ -1599,9 +1602,11 @@ impl Runtime {
         }
     }
 
-    /// Reads off the lock the body of each thread its sessions owe a read
-    /// whose body memory does not hold, so `desk_dispatch` can start it, and
-    /// of each that holds an end or a mission answer to draw.
+    /// Reads off the lock the body memory does not hold of each thread that
+    /// has something to draw or to hand on in it: an end, a mission answer,
+    /// an automation's run, the words of a talk. A thread that goes for what
+    /// its sessions owe it is the dispatch's to read in
+    /// (`desk_read_going_bodies`).
     pub(in crate::runtime) fn desk_load_owed_bodies(&mut self) {
         let wanted: Vec<u64> = self
             .desk
@@ -1610,8 +1615,7 @@ impl Runtime {
             .filter(|line| self.desk.threads.body(line.number).is_none())
             .filter(|line| !self.desk.parent.loading.contains(&line.number))
             .filter(|line| {
-                (self.desk_owes(line) && self.desk_thread_can_move(line))
-                    || line.ends.to_draw()
+                line.ends.to_draw()
                     || !line.answers_to_draw.is_empty()
                     || self.automation_wakes(line.number)
                     // A thread that owes its guest or its room's bot words,
@@ -1638,9 +1642,9 @@ impl Runtime {
     }
 
     /// Reads off the lock the body of each thread that goes for what its
-    /// sessions owe it and whose body memory does not hold: its agent could
-    /// not run when a letter came, and nothing the letter moves reads it in
-    /// once the agent can (with-hide/hide#4635).
+    /// sessions owe it and whose body memory does not hold. Asked by every
+    /// dispatch rather than by the letter: an agent that could not run when
+    /// the letter came reads it once it can (with-hide/hide#4635).
     pub(super) fn desk_read_going_bodies(&mut self) {
         let parent = &self.desk.parent;
         let going: Vec<u64> = self
@@ -1657,16 +1661,6 @@ impl Runtime {
         self.desk_read_bodies(going);
     }
 
-    /// Asks again for the bodies a read failed on, once a minute: another
-    /// program on Windows can hold a thread's file past the second a read
-    /// waits (`hide_platform::fs::atomic::open_when_free`), and the letter
-    /// would wait for the next one (with-hide/hide#4635).
-    pub(in crate::runtime) fn desk_read_again(&mut self) {
-        if !std::mem::take(&mut self.desk.parent.unreadable).is_empty() {
-            self.desk_read_going_bodies();
-        }
-    }
-
     fn desk_read_bodies(&mut self, wanted: Vec<u64>) {
         if wanted.is_empty() {
             return;
@@ -1680,7 +1674,10 @@ impl Runtime {
             let started = std::thread::Builder::new()
                 .name("hide-core-desk-body".into())
                 .spawn(move || {
-                    let body = crate::desk::thread_store::read_body(&dir, number);
+                    let read =
+                        || crate::desk::thread_store::read_body_within(&dir, number, u64::MAX);
+                    #[allow(clippy::disallowed_methods)] // a production wait, off the lock
+                    let body = read_while_held(read, std::thread::sleep).whole();
                     handle.apply(move |runtime| runtime.desk_owed_body_read(number, body));
                 })
                 .is_ok();
@@ -1688,6 +1685,27 @@ impl Runtime {
                 self.desk.parent.loading.insert(number);
             }
         }
+    }
+
+    /// Thread `number`'s saved words could not be read, so no turn starts for
+    /// the letters that would wake it: each waits as one a sleeping pane
+    /// agent's failed wake leaves, and its sender is told the same way.
+    fn desk_letters_unread(&mut self, number: u64) {
+        let parent = &self.desk.parent;
+        let told = parent.told.get(&number);
+        let letters: Vec<String> = parent
+            .letters
+            .get(&number)
+            .into_iter()
+            .flatten()
+            .filter(|owed| owed.wakes && told.is_none_or(|told| !told.letters.contains(&owed.id)))
+            .map(|owed| owed.id.clone())
+            .collect();
+        self.letters_unwoken(
+            letters,
+            super::super::agent_sleep::letters::THREAD_UNREADABLE,
+        );
+        self.letter_wakes.touch();
     }
 
     /// Whether a thread's words are asked for and not here yet.
@@ -1722,6 +1740,7 @@ impl Runtime {
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
             self.desk.parent.unreadable.insert(number);
+            self.desk_letters_unread(number);
             // Its runs cannot be followed: they end rather than have it read
             // again at every look of the clock.
             return unread && self.automations_thread_unread(number);
@@ -1752,6 +1771,31 @@ impl Runtime {
         }
         self.compose_desk_threads();
         true
+    }
+}
+
+/// What `read` of a thread's file came to, asked again while another program
+/// holds the file, as Windows lets one: as many tries in all as a sleeping
+/// pane agent's letter wake gets, after the same waits (`wake_failed`). Any
+/// other failure, a file that does not decode among them, is the answer at
+/// once, since the next read would meet it too.
+fn read_while_held<T>(
+    mut read: impl FnMut() -> crate::desk::thread_store::Within<T>,
+    wait: impl Fn(std::time::Duration),
+) -> crate::desk::thread_store::Within<T> {
+    use super::super::agent_sleep::letters::{WAKE_TRIES, wake_retry_ms};
+    let mut tries = 1;
+    loop {
+        let came = read();
+        let held = matches!(
+            came,
+            crate::desk::thread_store::Within::Failed { held: true, .. }
+        );
+        if !held || tries >= WAKE_TRIES {
+            return came;
+        }
+        wait(std::time::Duration::from_millis(wake_retry_ms(tries)));
+        tries += 1;
     }
 }
 
@@ -3303,23 +3347,116 @@ pub(super) mod tests {
         }
     }
 
-    /// with-hide/hide#4635: a letter whose thread's words could not be read,
-    /// as while another program on Windows holds the file, has them read
-    /// again at the next minute. The reports between ask for none, so a file
-    /// that stays broken is not read at each of them.
+    /// with-hide/hide#4635: a file another program holds is read again after
+    /// the waits a refused letter wake takes, three times in all; a file that
+    /// is broken is read once.
     #[test]
-    fn a_letter_whose_threads_words_could_not_be_read_wakes_it_at_the_next_minute() {
+    fn a_threads_file_is_read_again_only_while_it_is_held_and_three_times_in_all() {
+        use crate::desk::thread_store::Within;
+        let failed = |held| Within::Failed {
+            reason: "refused".into(),
+            bytes: 0,
+            held,
+        };
+        let whole = |value| Within::Read { value, bytes: 0 };
+        let seconds = |waits: &[u64]| -> Vec<_> {
+            let second = std::time::Duration::from_secs;
+            waits.iter().map(|wait| second(*wait)).collect()
+        };
+        for (answers, read, waits) in [
+            (
+                vec![failed(true), failed(true), whole(7)],
+                true,
+                &[5, 10][..],
+            ),
+            (
+                vec![failed(true), failed(true), failed(true), whole(7)],
+                false,
+                &[5, 10],
+            ),
+            (vec![failed(false), whole(7)], false, &[]),
+        ] {
+            let mut answers = answers.into_iter();
+            let waited = std::cell::RefCell::new(Vec::new());
+            let came = read_while_held(
+                || answers.next().expect("no more reads than answers"),
+                |wait| waited.borrow_mut().push(wait),
+            );
+            assert_eq!(matches!(came, Within::Read { value: 7, .. }), read);
+            assert_eq!(waited.into_inner(), seconds(waits));
+        }
+    }
+
+    /// with-hide/hide#4635: a thread's words that could not be read are not
+    /// asked for again by the reports that follow, only once the thread is
+    /// owed something new, whose turn then reads both letters.
+    #[test]
+    fn unreadable_words_are_read_again_only_when_their_thread_is_owed_something_new() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::stored(root.path()).restart(root.path());
         bot.letter("report", "merged");
-        bot.runtime
-            .desk_owed_body_read(1, Err("held by another program".into()));
+        bot.runtime.desk_owed_body_read(1, Err("is broken".into()));
+        let mut ledger = bot.ledger.clone();
+        crate::delivery::mailbox::send(
+            &mut ledger,
+            &bot.child,
+            &bot.thread,
+            "next",
+            "deployed too",
+            "report",
+            None,
+            20,
+        )
+        .unwrap();
         let text = bot.turn_after(|runtime| {
             runtime.desk_report(Report::Availability(Vec::new()));
             assert!(!runtime.desk_reads_a_body());
-            runtime.desk_read_again();
+            runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+            runtime.desk_note_letters(&ledger);
         });
-        assert!(text.is_some_and(|text| text.contains("merged")));
+        let text = text.expect("the new letter's turn");
+        assert!(
+            text.contains("merged") && text.contains("deployed too"),
+            "{text}"
+        );
+    }
+
+    /// with-hide/hide#4635: the sender of a letter whose thread's words could
+    /// not be read is told as one whose sleeping recipient could not be
+    /// woken, once; a bot thread reads it with a turn of its own.
+    #[test]
+    fn the_sender_of_a_letter_to_an_unreadable_thread_is_told_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let unreadable = bot.runtime.test_new_thread();
+        bot.runtime.desk.threads.drop_body(unreadable);
+        let sent = crate::delivery::mailbox::send(
+            &mut bot.ledger,
+            &bot.thread,
+            &Actor::desk_thread(unreadable, NODE),
+            "merged",
+            "merged, ready to deploy",
+            "report",
+            None,
+            10,
+        )
+        .unwrap();
+        bot.install();
+        assert!(bot.sends().is_empty());
+        bot.runtime
+            .desk_owed_body_read(unreadable, Err("is broken".into()));
+        bot.runtime.drive_letter_wakes();
+        assert!(bot.runtime.tick_desk_mission_inputs());
+        let (tag, text) = bot.sends().pop().expect("the sender's turn");
+        assert!(
+            text.contains(&sent.id) && text.contains("its saved conversation could not be read"),
+            "{text}"
+        );
+        ended(&mut bot.runtime, 0, tag);
+        bot.runtime.letter_wakes.touch();
+        bot.runtime.drive_letter_wakes();
+        bot.runtime.tick_desk_mission_inputs();
+        assert!(bot.sends().is_empty(), "told once");
     }
 
     /// B16: a letter that comes while the thread works waits for the turn
