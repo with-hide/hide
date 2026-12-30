@@ -241,6 +241,10 @@ pub struct SessionAgentPayload {
     /// the rows that declare it as their parent are compared with.
     #[serde(default)]
     pub lineage_session: Option<String>,
+    /// Which run of an agent the engine lists here (`ProjectedAgent::run`);
+    /// none on a row a sleep record draws, whose run ended.
+    #[serde(default)]
+    pub run: Option<u64>,
     #[serde(default)]
     pub state_change_seq: Option<u64>,
     /// The engine's record that the agent's current stop finished work, which a

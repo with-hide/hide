@@ -2448,7 +2448,7 @@ fn a_daemon_that_dies_at_any_moment_of_a_sleep_starts_again_with_the_row() {
         tell.send((method, std::fs::read(&read).ok())).unwrap();
         match method {
             "agent_state" => reply(fake::agent_state(&serde_json::json!({
-                "agent": "claude", "agent_status": "idle", "state_change_seq": 4
+                "agent": "claude", "agent_status": "idle", "run": 4
             }))),
             "pane_processes" => reply(fake::processes(&serde_json::json!({
                 "shell_pid": 42, "foreground_process_group_id": if ended { 42 } else { 4242 }
@@ -2707,7 +2707,7 @@ const CHILD_NATIVE: &str = "child-native";
 pub(super) fn delivery_agent(id: &str, pane: &str, kind: &str, session: &str) -> serde_json::Value {
     serde_json::json!({
         "id": id, "pane_id": pane, "agent": kind, "agent_status": "idle",
-        "state_change_seq": 4, "lineage_session": crate::engine::tokens::session_digest(session)
+        "run": 4, "state_change_seq": 4, "lineage_session": crate::engine::tokens::session_digest(session)
     })
 }
 

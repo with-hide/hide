@@ -747,9 +747,9 @@ impl Runtime {
         };
         let provider = record.kind.clone();
         match result {
-            Ok(state_change_seq) => {
+            Ok(run) => {
                 record.phase = SleepPhase::Sleeping;
-                record.ended_seq = Some(state_change_seq);
+                record.ended_run = Some(run);
                 record.since_unix_ms = now;
                 let pending_wake = record.pending_wake.take();
                 // Keys for the sleeping pane are dropped at its node from now.

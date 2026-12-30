@@ -3094,7 +3094,7 @@ impl<'g> Engine for OwnEngine<'g> {
         Ok(AgentState {
             agent: Some(shown_kind(&catalog, &agent.kind)),
             status: agent.live.status.screen(),
-            state_change_seq: agent.live.seq,
+            run: agent.live.run.0,
         })
     }
 
@@ -5868,7 +5868,10 @@ mod tests {
         holders.say(&pane, &claude_at_prompt());
         let done = engine.agent_state(WAIT, "worker").unwrap();
         assert_eq!(done.status.to_string(), "done", "a rest after work is done");
-        assert!(done.state_change_seq > working.state_change_seq);
+        assert_eq!(
+            done.run, working.run,
+            "a run keeps its number through its states"
+        );
         assert_eq!(
             engine.delivery_agent(WAIT, &pane).unwrap().readiness,
             Readiness::Ready
@@ -5877,10 +5880,15 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name.as_deref(), Some("worker"));
         assert_eq!(listed[0].agent_status, "done".into());
+        assert_eq!(listed[0].run, working.run);
         assert_eq!(
             engine.pane_agent_status(WAIT, &pane).unwrap().to_string(),
             "done"
         );
+        // The agent that runs in the pane after it is another run.
+        holders.say(&pane, &PaneFacts::default());
+        holders.say(&pane, &running("claude", ScreenState::Idle));
+        assert_ne!(engine.agents(WAIT).unwrap()[0].run, working.run);
     }
 
     /// The executor of a profile's start as a fresh read of the pane's

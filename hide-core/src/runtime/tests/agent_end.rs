@@ -1696,7 +1696,6 @@ fn ending_and_routing_a_sleeping_omp_agent_recognizes_its_engine_session() {
             crate::agent_sleep::SleepRecord::ending(&live_row, Some(WORKTREE.into()), 1_000)
                 .expect("proven omp row sleeps");
         slept.server_mark = runtime.read_mark(runtime.node.as_str());
-        slept.ended_seq = live_row.state_change_seq;
         slept.phase = crate::agent_sleep::SleepPhase::Sleeping;
         runtime
             .snapshot

@@ -64,7 +64,9 @@ pub(crate) struct AgentState {
     pub(crate) agent: Option<String>,
     /// The engine's screen, which only the turn module reads.
     pub(crate) status: crate::agent_state::agent_turn::Screen,
-    pub(crate) state_change_seq: u64,
+    /// Which run of an agent this is, the same one a session lists it as
+    /// (`ProjectedAgent::run`).
+    pub(crate) run: u64,
 }
 
 /// Fresh delivery guard, converted here rather than exposing generated types.

@@ -77,7 +77,7 @@ fn hosting(
     if let Some((kind, name, session)) = agent {
         let mut row = json!({
             "id": name.unwrap_or(AGENT), "pane_id": AGENT, "agent": kind,
-            "agent_status": "idle", "state_change_seq": 4, "cwd": checkout,
+            "agent_status": "idle", "run": 4, "state_change_seq": 4, "cwd": checkout,
             "tokens": {"task": "Review the parser"}
         });
         if let Some(name) = name {
@@ -793,7 +793,7 @@ fn a_profile_agent_keeps_its_title_and_its_row_names_the_profile_beside_it() {
         payload.agents.push(
             serde_json::from_value(json!({
                 "id": NAME, "name": NAME, "pane_id": AGENT, "agent": "claude",
-                "agent_status": "idle", "state_change_seq": 4, "cwd": checkout,
+                "agent_status": "idle", "run": 4, "state_change_seq": 4, "cwd": checkout,
             }))
             .unwrap(),
         );

@@ -378,16 +378,14 @@ pub struct SleepRecord {
     /// an agent kept asleep at a restore, which no engine of this run listed.
     #[serde(default)]
     pub state_change_seq: Option<u64>,
-    /// The engine's state change sequence of the ended agent, as the end read
-    /// it just before ending it (`agent_sleep_engine::end_agent`). A listed
-    /// agent on the pane with this sequence and server mark is that agent
-    /// still being reported; another engine can reuse the sequence (B18).
-    /// The end reads the engine itself, so it can be ahead of the turn the
-    /// row showed (`state_change_seq`), which is why the two are kept apart.
+    /// Which run of an agent the end ended (`agent_sleep_engine::end_agent`).
+    /// An agent listed on the pane as this run, on the engine of this server
+    /// mark, is that agent still being reported, whatever state it passed
+    /// through while it quit; another engine can reuse the number (B18).
     /// None until the end lands, and for an agent kept asleep at a restore,
     /// so any agent listed there is a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended_seq: Option<u64>,
+    pub ended_run: Option<u64>,
     /// The end was asked and nobody could read whether it landed
     /// ([`Self::end_unknown`]): the pane's next session says, and no wake
     /// starts until then, since the agent may still run there.
@@ -397,7 +395,7 @@ pub struct SleepRecord {
     /// It is this process's own wait, so the file does not carry it.
     #[serde(skip)]
     pub end_waits_for_save: bool,
-    /// The existing read-axis engine mark that scopes `ended_seq`.
+    /// The existing read-axis engine mark that scopes `ended_run`.
     /// Older records have none and cannot identify a newly listed agent as
     /// the ended one on this engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -493,7 +491,7 @@ impl SleepRecord {
             progress: agent.progress.clone(),
             last_activity: agent.last_activity.clone(),
             state_change_seq: agent.state_change_seq,
-            ended_seq: None,
+            ended_run: None,
             end_unread: false,
             end_waits_for_save: true,
             server_mark: agent.server_mark.clone(),
@@ -614,6 +612,7 @@ impl SleepRecord {
             declared_parent_session: self.parent_session.clone(),
             lineage_session: lineage_session.clone(),
             completion_seq: None,
+            run: None,
             state_change_seq: self.state_change_seq,
             tokens: self
                 .fork_source
@@ -749,11 +748,6 @@ impl AgentSleepStore {
                 SleepPhase::Waking => record.phase = SleepPhase::Sleeping,
                 SleepPhase::Sleeping | SleepPhase::Failed => {}
             }
-            // An earlier build kept the end's sequence in place of the
-            // turn's: it still names the ended agent.
-            if record.ended_seq.is_none() && !record.end_unread {
-                record.ended_seq = record.state_change_seq;
-            }
         }
     }
 
@@ -799,11 +793,11 @@ impl AgentSleepStore {
             {
                 return true;
             }
-            // Only an entry that names a provider and carries another state
-            // sequence or engine mark is a new agent. Sequences restart with
-            // the engine; a pane without a mark uses its read connection's,
+            // Only an entry that names a provider and is another run or on
+            // another engine is a new agent. Run numbers restart with the
+            // engine; a pane without a mark uses its read connection's,
             // as the read axis does. The ended agent can stay listed a
-            // moment with its old sequence, and a pane whose metadata a
+            // moment, in any state it quit through, and a pane whose metadata a
             // plugin reports stays listed with no provider at all. A start
             // the engine typed and whose program has not shown is not one
             // yet: the wake's own start is listed so before its input is
@@ -819,7 +813,7 @@ impl AgentSleepStore {
                         .is_some_and(|kind| !kind.trim().is_empty())
                     && !agent.start_unshown
                     && (record.end_unread
-                        || agent.state_change_seq != record.ended_seq
+                        || agent.run != record.ended_run
                         || crate::engine::tokens::server_mark(&agent.tokens)
                             .as_deref()
                             .or(connection_mark)
@@ -1355,10 +1349,13 @@ mod tests {
         .unwrap()
     }
 
+    /// The run [`asleep`] ended.
+    const ENDED_RUN: u64 = 4;
+
     fn asleep(store: &mut AgentSleepStore, agent: &SidebarAgentSnapshot) {
         let mut record = SleepRecord::ending(agent, Some("/tmp".into()), 5).unwrap();
         record.phase = SleepPhase::Sleeping;
-        record.ended_seq = agent.state_change_seq;
+        record.ended_run = Some(ENDED_RUN);
         store.records.insert(agent.pane_id.clone(), record);
     }
 
@@ -1799,13 +1796,13 @@ mod tests {
         asleep(&mut store, &agent("w1:p1"));
         asleep(&mut store, &agent("w1:p2"));
         let stale = serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
-            "agent_status": "idle", "state_change_seq": 4}]);
+            "agent_status": "blocked", "run": ENDED_RUN, "state_change_seq": 6}]);
         let mut session = payload(stale, &["w1:p1", "w1:p2"]);
         assert!(
             store
                 .settle_payload(&mut session, SleepScope::Core, None)
                 .is_empty(),
-            "the ended agent still reported"
+            "the ended agent still reported, in a state it quit through"
         );
         assert_eq!(session.agents.len(), 2, "both drawn from their records");
         assert!(
@@ -1834,7 +1831,7 @@ mod tests {
 
         // The wake's own start, typed and not shown yet, is no new agent.
         let starting = serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
-            "agent_status": "unknown", "state_change_seq": 0, "launch_pending": true,
+            "agent_status": "unknown", "run": 5, "state_change_seq": 0, "launch_pending": true,
             "start_unshown": true}]);
         let mut session = payload(starting, &["w1:p1", "w1:p2"]);
         assert!(
@@ -1848,7 +1845,7 @@ mod tests {
         // A program that showed is the new agent even while its start waits
         // on a question it asks (folder trust), so the operator can answer.
         let asking = serde_json::json!([{"pane_id": "w1:p2", "agent": "claude",
-            "agent_status": "blocked", "state_change_seq": 8, "launch_pending": true}]);
+            "agent_status": "blocked", "run": 6, "state_change_seq": 8, "launch_pending": true}]);
         let mut session = payload(asking, &["w1:p1", "w1:p2"]);
         assert_eq!(
             store.settle_payload(&mut session, SleepScope::Core, None),
@@ -1860,7 +1857,7 @@ mod tests {
         asleep(&mut store, &agent("w1:p2"));
 
         let fresh = serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
-            "agent_status": "idle", "state_change_seq": 9}]);
+            "agent_status": "idle", "run": 7, "state_change_seq": 9}]);
         let mut session = payload(fresh, &["w1:p1"]);
         assert_eq!(
             store.settle_payload(&mut session, SleepScope::Core, None),
@@ -1878,43 +1875,18 @@ mod tests {
         assert_eq!(session.agents.len(), 1, "the new agent alone");
     }
 
-    /// A record an earlier build saved kept the end's sequence in place of
-    /// the turn's, and still names the ended agent after a launch.
     #[test]
-    fn a_record_an_earlier_build_saved_still_names_its_ended_agent() {
-        let mut store: AgentSleepStore = serde_json::from_value(serde_json::json!({
-            "records": {"w1:p1": {
-                "phase": "sleeping", "kind": "claude", "session_id": "session-a",
-                "identity_label": "Refactor the parser", "last_activity": "0",
-                "state_change_seq": 7, "workspace_label": "hide", "since_unix_ms": 5
-            }}
-        }))
-        .unwrap();
-        store.after_load();
-        let stale = serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
-            "agent_status": "idle", "state_change_seq": 7}]);
-        let mut session = payload(stale, &["w1:p1"]);
-        assert!(
-            store
-                .settle_payload(&mut session, SleepScope::Core, None)
-                .is_empty(),
-            "the ended agent still reported"
-        );
-    }
-
-    #[test]
-    fn a_restarted_engine_wakes_an_agent_even_when_its_sequence_is_reused() {
+    fn a_restarted_engine_wakes_an_agent_even_when_its_run_number_is_reused() {
         let mut store = AgentSleepStore::default();
         let mut ended = agent("w1:p1");
         ended.agent_kind = "codex".into();
-        ended.state_change_seq = Some(7);
         ended.server_mark = Some("before-restart".into());
         asleep(&mut store, &ended);
 
         // Reconnecting to the same engine does not change the pane's mark.
         let mut stale = payload(
             serde_json::json!([{"pane_id": "w1:p1", "agent": "codex",
-                "agent_status": "idle", "state_change_seq": 7,
+                "agent_status": "idle", "run": ENDED_RUN,
                 "tokens": {"hide_server": "before-restart"}}]),
             &["w1:p1"],
         );
@@ -1927,7 +1899,7 @@ mod tests {
 
         let mut session = payload(
             serde_json::json!([{"pane_id": "w1:p1", "agent": "codex",
-                "agent_status": "idle", "state_change_seq": 7,
+                "agent_status": "idle", "run": ENDED_RUN,
                 "tokens": {"hide_server": "after-restart"}}]),
             &["w1:p1"],
         );
@@ -1945,7 +1917,7 @@ mod tests {
                 pane_id: "w1:p1".into(),
                 phase: SleepPhase::Sleeping,
             }],
-            "state sequences are only comparable within the engine that issued them"
+            "run numbers are only comparable within the engine that gave them"
         );
         assert!(store.records.is_empty());
     }
@@ -1981,7 +1953,7 @@ mod tests {
         store.after_load();
         let panes = ["w1:p1", "w1:p2"];
         let listed = serde_json::json!([{"pane_id": "w1:p1", "agent": "claude",
-            "agent_status": "idle", "state_change_seq": 7,
+            "agent_status": "idle", "run": 7, "state_change_seq": 7,
             "tokens": {"hide_server": "engine"}}]);
 
         // It did not land: the same agent, at the same turn on the same

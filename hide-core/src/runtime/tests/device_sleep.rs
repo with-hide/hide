@@ -54,7 +54,7 @@ fn device_engine() -> Arc<FakeEngine<'static>> {
     let quit = Arc::new(AtomicBool::new(false));
     FakeEngine::start(move |method, _| match method {
         "agent_state" => reply(fake::agent_state(&json!({
-            "agent": "claude", "agent_status": "idle", "state_change_seq": 4
+            "agent": "claude", "agent_status": "idle", "run": 4
         }))),
         "pane_processes" => {
             let foreground = if quit.load(Ordering::SeqCst) {
@@ -162,7 +162,7 @@ fn reported(seq: Option<u64>) -> RemoteSessionSnapshot {
         reported.agents = project_agents(
             crate::sidebar::owned_label_fixture(json!({"agents": [{
                 "id": PANE, "pane_id": PANE, "agent": "claude", "agent_status": "idle",
-                "state_change_seq": seq, "cwd": PATH,
+                "run": seq, "state_change_seq": seq, "cwd": PATH,
                 "agent_session": {"kind": "id", "value": SESSION},
                 "tokens": {"task": "Review the parser"}
             }]}))
@@ -178,7 +178,7 @@ fn reported(seq: Option<u64>) -> RemoteSessionSnapshot {
 fn engine_session(seq: u64) -> SessionSnapshotPayload {
     serde_json::from_value(json!({
         "agents": [{"pane_id": DEVICE_PANE, "agent": "claude", "agent_status": "idle",
-            "state_change_seq": seq,
+            "run": seq, "state_change_seq": seq,
             "agent_session": {"kind": "id", "value": SESSION}}],
         "workspaces": [{"workspace_id": "w1", "label": "repo"}],
         "layouts": [{"workspace_id": "w1", "tab_id": "w1:t1", "zoomed": false,
