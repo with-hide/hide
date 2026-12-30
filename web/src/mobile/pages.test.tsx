@@ -3,7 +3,7 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pr } from "./prFixture";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, openHead, ON_VIEW, pageRoot, pairOn } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openHead, ON_VIEW, pageRoot, pairOn } from "./testPage";
 
 // A screen under another, on the whole app: it keeps what was written in it and what it had read, and until it is on view again it
 // asks the computer for nothing, holds no timer and draws nothing. And which presses the phone answers with a tap.
@@ -21,7 +21,7 @@ class FakeSocket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   constructor() { FakeSocket.last = this; }
-  send(data: string) { this.sent.push(JSON.parse(data) as Record<string, unknown>); }
+  send(data: string) { if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>); }
   close() {}
 }
 

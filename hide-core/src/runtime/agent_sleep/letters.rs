@@ -281,7 +281,22 @@ impl Runtime {
         facts
     }
 
-    /// [`Self::sleeping_registrations`] with the profile each live agent
+    /// [`Self::sleeping_registrations`] as an answer about any registration
+    /// says it, with the Hide Bot threads that sleep, which are no mission's
+    /// workers: what `hide ps` answers from, and `registration_facts`.
+    pub(crate) fn answered_registrations(
+        &self,
+        records: &[crate::coordination::AgentRecord],
+    ) -> crate::coordination::RegistrationFacts {
+        let mut facts = self.sleeping_registrations(records);
+        let threads = records
+            .iter()
+            .filter(|record| !record.ended && self.desk_thread_asleep(&record.actor));
+        facts.asleep.extend(threads.map(|record| record.id.clone()));
+        facts
+    }
+
+    /// [`Self::answered_registrations`] with the profile each live agent
     /// runs with (`Runtime::registration_profiles`): what `hide agent list`
     /// and `hide agent show` answer from.
     pub(crate) fn registration_facts(
@@ -290,7 +305,7 @@ impl Runtime {
     ) -> crate::coordination::RegistrationFacts {
         crate::coordination::RegistrationFacts {
             profiles: self.registration_profiles(records),
-            ..self.sleeping_registrations(records)
+            ..self.answered_registrations(records)
         }
     }
 
@@ -375,7 +390,7 @@ impl Runtime {
             .iter()
             .filter(|letter| {
                 letter.state == State::Pending
-                    && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
+                    && self.letter_wakes_recipient(&ledger, letter).is_ok()
                     && !self.letter_wakes.failed.contains_key(&letter.id)
                     // A letter that already woke its recipient once waits for
                     // it to look, as one to an awake agent; any still-pending
@@ -686,7 +701,7 @@ impl Runtime {
             .iter()
             .filter(|letter| {
                 letter.state == State::Pending
-                    && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
+                    && self.letter_wakes_recipient(ledger, letter).is_ok()
                     && self
                         .asleep_route(&letter.recipient)
                         .is_some_and(|(sleeps, _)| sleeps == *route)

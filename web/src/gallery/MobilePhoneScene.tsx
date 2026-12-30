@@ -49,8 +49,8 @@ import { agentPlace } from "../mobile/sentWords";
 /** Words just sent, which the computer does not show yet (mission-186): to a session at rest, to one at work, and to a bot's thread; then said with no link, and waiting for the person once it is back. */
 const PHONE_SENT_SCENES = ["phone-sent", "phone-sent-waits", "phone-bot-sent", "phone-kept", "phone-kept-files", "phone-kept-files-up", "phone-kept-asks", "phone-bot-kept-asks", "phone-bot-kept-files-up"] as const;
 type PhoneSentScene = (typeof PHONE_SENT_SCENES)[number];
-/** Files on a reply's box: refused by the computer, past the message's 40 MB, and photos of a kind the phone cannot draw. */
-const PHONE_FILES_SCENES = ["phone-files-refused", "phone-files-too-much", "phone-files-heic"] as const;
+/** Files on a reply's box: going up again after a lost link, and stopped after the third; refused by the computer, past the message's 40 MB, and photos of a kind the phone cannot draw. */
+const PHONE_FILES_SCENES = ["phone-files-again", "phone-files-cut", "phone-files-refused", "phone-files-too-much", "phone-files-heic"] as const;
 type PhoneFilesScene = (typeof PHONE_FILES_SCENES)[number];
 const PHONE_START_SCENES = ["phone-start", "phone-start-no-list", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
 type PhoneStartScene = (typeof PHONE_START_SCENES)[number];
@@ -101,11 +101,13 @@ const startFiles = (): ComposerFile[] => [
   { id: "s2", box: START_BOX, name: "정산표.xlsx", size: 86_016, kind: "file", thumb: null, state: "uploading", sent: 48_000, reason: null },
 ];
 
-/** Three files on the reply bar of `PHONE_FILES_SCENES`: in, or two of them refused, each with its own reason. */
+/** Three files on the reply bar of `PHONE_FILES_SCENES`: in, or two of them going up again, stopped or refused, each with its own reason. */
 const replyFiles = (state: string): ComposerFile[] =>
   ["IMG_2041.jpg", "IMG_2042.jpg", "test.log"].map((name, at) => {
     const photo = name.endsWith(".jpg");
     const file: ComposerFile = { id: `r${at}`, box: REPLY_BAR, name, size: 1_258_291, kind: photo ? "photo" : "file", thumb: photo ? sampleShot() : null, state: "ready", sent: 1_258_291, reason: null };
+    if (at > 0 && state === "phone-files-again") return { ...file, state: "uploading", sent: at === 1 ? 500_000 : 0, lost: "again" };
+    if (at > 0 && state === "phone-files-cut") return { ...file, state: "failed", sent: 0, reason: "cut" };
     return state === "phone-files-refused" && at > 0 ? { ...file, state: "failed", sent: 0, reason: at === 1 ? "stage_failed" : "staging_full" } : file;
   });
 /** What the last pick left out there. */

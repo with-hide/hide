@@ -7,7 +7,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PhoneAutomation, PhoneNotices, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
 import { notice } from "../../test/notices";
 
 /** The computer's notice list: its automations' items in the groups its core stands them in, 내 차례 counted as the core counts it. */
@@ -38,7 +38,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }

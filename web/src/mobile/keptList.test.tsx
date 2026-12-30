@@ -452,7 +452,8 @@ describe("a conversation opens on what this phone kept of it", () => {
     expect(await readTalk(by, PANE)).toBeNull();
   });
 
-  it("stands the line over what came while the app was put away, on the link that held", async () => {
+  // With every place of its sends taken no ping can go on the way back, and the one still out stands for it.
+  it.each([["held", 0], ["held, with all its places taken", 8]])("stands the line over what came while the app was put away, on the link that %s", async (_, sends) => {
     const page = await load();
     await page.greet();
     await page.serve(working(), NOTICES);
@@ -460,15 +461,17 @@ describe("a conversation opens on what this phone kept of it", () => {
     await page.serve(spoken(1, FIRST));
     const seen = vi.spyOn(document, "visibilityState", "get");
     const go = (state: DocumentVisibilityState) => act(async () => { seen.mockReturnValue(state); document.dispatchEvent(new Event("visibilitychange")); });
+    const pong = () => ({ ...page.socket.sent.map((text) => JSON.parse(text) as { type: string }).findLast(({ type }) => type === "ping"), type: "pong" });
+    for (let sent = 0; sent < sends; sent += 1) page.connection.send({ type: "voice_model_warm" }, false);
     await go("hidden");
     await go("visible");
-    await page.serve(spoken(3, [["agent", "말 셋"]], { mode: "append" }), { type: "pong", id: 1 });
+    await page.serve(spoken(3, [["agent", "말 셋"]], { mode: "append" }), pong());
     await settled("말 셋");
     expect(talk()).toEqual(["말 하나", "말 둘", "—", "말 셋"]);
     // Nothing came the next time: a word said afterwards is no news.
     await go("hidden");
     await go("visible");
-    await page.serve({ type: "pong", id: 2 }, spoken(4, [["agent", "말 넷"]], { mode: "append" }));
+    await page.serve(pong(), spoken(4, [["agent", "말 넷"]], { mode: "append" }));
     await settled("말 넷");
     expect(talk()).toEqual(["말 하나", "말 둘", "—", "말 셋", "말 넷"]);
   });

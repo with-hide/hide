@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -32,7 +32,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }
@@ -140,6 +140,13 @@ it("sends the words and the files as one input once every file is in, and draws 
   }
 });
 
+/** Every upload frame is answered, as a computer does and a lost link makes no more of them, for a test that says only what its files come to. */
+async function freed(of: (type: string) => Record<string, unknown>[], serve: (frame: ServerFrame) => Promise<unknown>): Promise<void> {
+  for (const { stage } of of("attach_begin")) await serve({ type: "attach_ack", stage, begun: true } as ServerFrame);
+  for (const { stage, seq } of of("attach_chunk")) await serve({ type: "attach_ack", stage, seq } as ServerFrame);
+  for (const { stage } of of("attach_end")) await serve({ type: "attach_ack", stage, done: true } as ServerFrame);
+}
+
 it("keeps a message with files in its place while the link is out and while they go up again, says how many are in, and gives it back whole", async () => {
   const { container, serve, type, submit, of, send, uploads, unmount } = await openDetail({ attachments: true });
   const { patch, usePhone } = await import("./store");
@@ -150,6 +157,7 @@ it("keeps a message with files in its place while the link is out and while they
     for (const name of ["a.log", "b.log"]) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(3), kind: "file", thumb: null }));
     // The link goes with both on their way, and the phone holds them: they can be sent.
     await act(async () => { uploads.uploadsLost(null); patch({ connected: false, away: "retrying" }); });
+    await freed(of, serve);
     await type("이걸로요");
     expect(send().disabled).toBe(false);
     await submit();
@@ -168,6 +176,33 @@ it("keeps a message with files in its place while the link is out and while they
     await act(async () => patch({ sent }));
     await press("[data-sent-back]");
     expect([row(), container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value, usePhone.getState().files.map((file) => [file.name, file.box, file.state])]).toEqual([null, "이걸로요", [["a.log", "reply", "ready"], ["b.log", "reply", "uploading"]]]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("says under the box how many files are in while the others go up again after a lost link, and that they stopped after the third", async () => {
+  const { container, serve, of, uploads, unmount } = await openDetail({ attachments: true });
+  const { patch } = await import("./store");
+  const lines = () => [...container.querySelectorAll("[data-phone-attach-notice]")].map((line) => line.textContent);
+  const drawn = () => [...container.querySelectorAll<HTMLElement>("[data-phone-attached]")].map((file) => file.dataset.phoneAttached);
+  const front = () => (of("attach_begin") as { stage: string }[]).at(-1)!.stage;
+  const lose = async () => { await act(async () => { uploads.uploadsLost(null); patch({ connected: false, away: "retrying" }); }); await freed(of, serve); };
+  const back = () => act(async () => { patch({ connected: true }); uploads.uploadsConnected(); });
+  try {
+    for (const name of ["a.log", "b.log", "c.log"]) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(uploads.CHUNK * 8), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: front(), done: true });
+    await lose();
+    expect(drawn()).toEqual(["ready", "uploading", "uploading"]);
+    await back();
+    expect(lines()).toEqual(["Connection lost. Uploading again (1/3)"]);
+    for (let at = 0; at < 2; at += 1) {
+      await serve({ type: "attach_ack", stage: front(), done: true });
+      await lose();
+      await back();
+    }
+    expect(lines()).toEqual(["The connection kept dropping, so uploading stopped. Tap a file to upload it again."]);
+    expect(drawn()).toEqual(["ready", "failed", "failed"]);
   } finally {
     await unmount();
   }
@@ -203,6 +238,7 @@ it("offers the same + on a page the agent opened, sending a photo and a log with
     await act(async () => uploads.addFile(log, { name: "build.log", bytes: new TextEncoder().encode("ok"), kind: "file", thumb: null }));
     expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(2);
     const shot = (of("attach_begin")[0] as { stage: string }).stage;
+    await serve({ type: "attach_ack", stage: shot, begun: true });
     await serve({ type: "attach_ack", stage: shot, done: true });
     const logStage = (of("attach_begin")[1] as { stage: string }).stage;
     await serve({ type: "attach_ack", stage: logStage, done: true });
@@ -386,6 +422,7 @@ it("starts an agent with the files picked in the start sheet once they are in, k
     expect(submit().disabled).toBe(true);
     const stages = () => (of("attach_begin") as { stage: string }[]).map((frame) => frame.stage);
     await serve({ type: "attach_ack", stage: stages()[0]!, done: true });
+    await freed(of, serve);
     // The file alone is an instruction, as it is a reply.
     expect(submit().disabled).toBe(false);
     await act(async () => connection.editStartSheet({ text: "이 화면처럼 고쳐 줘" }));
