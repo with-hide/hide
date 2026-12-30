@@ -321,6 +321,22 @@ describe("where background work ended (the background end mockup, option A)", ()
     expect(threadLines([start({ kind: "command" }), { sessionUpdate: "tool_call_update", toolCallId: "bg:t9", status: "completed" }])).toEqual([]);
   });
 
+  it("draws a stop its agent made and was then told of again as one line, and a later stop of the same work as its own", () => {
+    // Claude Code 2.1.358's records of a subagent its agent stopped: the stop's result, then a notification of it.
+    const start: AcpSessionUpdate = { sessionUpdate: "tool_call_update", toolCallId: "bg:a1", _meta: { hide: { at_ms: 1_000, background_start: { kind: "subagent", call: "c1" } } } };
+    const stop = (at: number, hide: Record<string, unknown> = {}, content?: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: "bg:a1", title: "", kind: "think", status: "completed", content: content ? [{ type: "content", content: { type: "text", text: content } }] : [], _meta: { hide: { at_ms: at, background_end: { kind: "subagent", result: "stopped", description: "Review", ...hide } as never } } });
+    const told = stop(13_006, { call: "c1", tool_uses: 6 }, "Half done.");
+    const lines = (updates: AcpSessionUpdate[]) => threadLines(updates).filter((one): one is Extract<ThreadLine, { kind: "background" }> => one.kind === "background");
+    const once = lines([started, start, stop(13_000), say("agent_message_chunk", "멈췄어요."), told]);
+    expect(once).toMatchObject([{ at: "u2", end: { kind: "subagent", result: "stopped", description: "Review", tool_uses: 6 }, durationMs: 12_000, output: "Half done." }]);
+    // Continued with a message (the call c2) and stopped again: one more line, whether its agent stopped it and it was
+    // told of again, or the operator did and the notice alone says so.
+    expect(lines([started, start, stop(13_000), told, stop(60_000), stop(60_006, { call: "c2" })])).toHaveLength(2);
+    expect(lines([started, start, stop(13_000), stop(60_000, { call: "c2" })])).toHaveLength(2);
+    // An end by itself after the stop is no telling of it.
+    expect(lines([started, start, stop(13_000), stop(60_000, { result: "ended", call: "c1" })]).map((line) => line.end.result)).toEqual(["stopped", "ended"]);
+  });
+
   it("says a subagent's handed-back text was cut where the thread's text cap cut it", () => {
     const update: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "bg:a1", title: "", kind: "think", status: "completed", content: [{ type: "content", content: { type: "text", text: "긴 답", _meta: { hide: { truncated: true } } } }], _meta: { hide: { background_end: { kind: "subagent", result: "ended" } } } };
     expect(threadLines([update]).find((one) => one.kind === "background")).toMatchObject({ output: "긴 답", cut: true });

@@ -799,6 +799,7 @@ fn desk_job_snapshot() -> DeskJobSnapshot {
         read: true,
         mission: Some(desk_job_mission()),
         workers: vec![text("workers")],
+        no_retry: true,
         thread: Some(1),
         bot: Some(text("bot")),
     }

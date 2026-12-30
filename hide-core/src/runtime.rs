@@ -3140,12 +3140,14 @@ impl Runtime {
 
     /// Tells the shell that the start whose run holds the start line moved
     /// (`coordination::executor::StartLine`), so a mission's view, which
-    /// counts that start under its cap, is made again on the next snapshot.
+    /// counts that start under its cap, is made again on the next snapshot,
+    /// and makes Desk's cards again, which read a start by its run.
     /// A run that let the line go answered for its start's wait until now:
     /// the machine that start waits on (`released`) reads its session again,
     /// so the wait is judged by lists read after the run whether or not
     /// anything there moved (`identity_wait::plan`).
     pub(crate) fn start_line_moved(&mut self, released: Option<&str>) {
+        self.compose_desk_jobs();
         if let Some(context) = self.worker_context.as_ref() {
             context.notifier.notify();
         }

@@ -113,6 +113,7 @@ export function overLast(last: Presence | undefined, now: Presence): Presence {
 export function watchHost(host: PairedHost & { credential: string }, changed: (presence: Presence) => void): () => void {
   let ended = false;
   let socket: RelaySocket | null = null;
+  let socketAcks: Acks | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastSeen = host.lastSeen;
   let name: string | undefined;
@@ -149,6 +150,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     socket = ws;
     // It asks to be paced like the phone's own session, and confirms what it reads to a computer that does (`acks.ts`).
     const acks = new Acks();
+    socketAcks = acks;
     const confirm = (ack: string) => {
       if (ws.readyState !== WebSocket.OPEN) return;
       try { ws.send(ack); } catch { ws.close(); }
@@ -185,7 +187,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     };
     timer = setTimeout(health, 10_000);
     ws.onclose = () => {
-      clear(); socket = null;
+      clear(); socket = null; acks.closed();
       unanswered();
       if (denied) clock.rest(); else clock.lost();
       lost(denied ? { away: undefined, protocolMismatch, ...(revoked ? { revoked } : {}) } : {});
@@ -194,7 +196,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
   };
   open();
   return () => {
-    ended = true; clear(); clock.rest();
+    ended = true; clear(); clock.rest(); socketAcks?.closed();
     if (socket) { socket.onclose = socket.onmessage = socket.onopen = null; socket.close(); socket = null; }
     unanswered();
   };

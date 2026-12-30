@@ -72,6 +72,10 @@ const RUNNING_READ: Duration = Duration::from_secs(3);
 /// (`desk.record_running_full`); the screen names fewer still and counts the
 /// rest (`seat::MAX_NAMED_RUNNING`).
 const MAX_RUNNING: usize = 1024;
+/// The newest ended work a record remembers by its id, so an end told again
+/// takes nothing off ([`Record::track`]): as much as it lists running at most,
+/// past which the oldest goes, whose end is by then long told.
+const MAX_ENDED: usize = MAX_RUNNING;
 /// What a start's description keeps, enough for the one line a row shows.
 const MAX_STARTED_WORDS: usize = 512;
 /// The turns a mark may belong to: the running one and the one before it,
@@ -119,6 +123,9 @@ pub(super) struct Record {
     /// The work started past [`MAX_RUNNING`], counted by kind and listed
     /// nowhere ([`Self::unlisted`]).
     unlisted: Unlisted,
+    /// The newest work whose end took it off the list or the count, by its
+    /// `bg:<task>` id, oldest first: at most [`MAX_ENDED`].
+    ended: VecDeque<String>,
     /// A start past [`MAX_RUNNING`] was logged; the next is logged only
     /// after the list has room again.
     full: bool,
@@ -216,6 +223,7 @@ impl Record {
             opened_ms: None,
             running: Vec::new(),
             unlisted: Unlisted::default(),
+            ended: VecDeque::new(),
             full: false,
             choice: SessionChoice::default(),
             unread: BTreeSet::new(),
@@ -325,16 +333,25 @@ impl Record {
             self.running.retain(|started| started.id != id);
             // An end this process wrote that names no listed start is one of
             // the work counted unlisted, an earlier process's work having
-            // ended with it. Only an end read forward takes one off: a newest
+            // ended with it. An end told again (a subagent its agent stopped,
+            // by the stop's result and then by a notification) takes no
+            // second one off. Only an end read forward takes one off: a newest
             // page read again after a refused cursor may hold an end the last
-            // read already took, and a count names no job to tell them apart
+            // read already took, longer ago than `ended` remembers
             // (verify round 3). An end first read on such a page leaves its
             // work counted, the one error left: ended work that still shows
             // as running until the process ends, never running work that
             // leaves the row early.
-            if self.running.len() == listed && this_process && forward {
+            if self.running.len() == listed {
+                if !this_process || !forward || self.ended.iter().any(|ended| ended == id) {
+                    return;
+                }
                 self.unlisted.ended(end.get("kind").and_then(Value::as_str));
             }
+            if self.ended.len() == MAX_ENDED {
+                self.ended.pop_front();
+            }
+            self.ended.push_back(id.to_owned());
             return;
         }
         let Some(start) = hide.and_then(|hide| hide.get("background_start")) else {
@@ -753,6 +770,36 @@ mod tests {
         );
         record.marks([end(&format!("b{MAX_RUNNING}"), Some(6_000))], true);
         assert!(!record.runs());
+    }
+
+    /// An end told again, as Claude Code tells a subagent its agent stopped at
+    /// work by the stop's result and then by a notification, ends that work
+    /// once: it takes no other work off the count, listed work or not.
+    #[test]
+    fn an_end_told_again_takes_no_other_work_off_the_count() {
+        let mut record = record();
+        record.turn(1, 100);
+        let starts: Vec<Value> = (0..MAX_RUNNING as u64 + 2)
+            .map(|at| start(&format!("b{at}"), Some(200 + at)))
+            .collect();
+        record.marks(starts, true);
+        assert_eq!(record.unlisted().other, 2);
+        let listed = [end("b0", Some(5_000)), end("b0", Some(5_006))];
+        record.marks(listed, true);
+        assert_eq!(record.unlisted().other, 2, "b0 was listed");
+        let past = format!("b{MAX_RUNNING}");
+        record.marks([end(&past, Some(6_000))], true);
+        record.marks([end(&past, Some(6_006))], true);
+        assert_eq!(record.unlisted().other, 1, "one more still runs");
+        // The rest of the list ends too, one end more than is remembered: the
+        // oldest makes room, so the newest told again still takes nothing off.
+        let rest = (1..MAX_RUNNING as u64).map(|at| end(&format!("b{at}"), Some(7_000)));
+        record.marks(rest.collect::<Vec<_>>(), true);
+        assert!(record.running().is_empty());
+        assert_eq!(record.ended.len(), MAX_ENDED);
+        let newest = end(&format!("b{}", MAX_RUNNING - 1), Some(7_006));
+        record.marks([newest], true);
+        assert_eq!(record.unlisted().other, 1, "past what is remembered");
     }
 
     /// The node a read asks through, telling the test of each read.

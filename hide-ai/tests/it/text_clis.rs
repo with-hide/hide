@@ -74,6 +74,7 @@ record = {
     "argv": argv,
     "stdin": stdin,
     "cwd": os.getcwd(),
+    "names": os.listdir(),
     "env": {key: os.environ.get(key) for key in SCRIPT.get("env_keys", [])},
     "files": files,
 }
@@ -93,7 +94,6 @@ sys.exit(99)
 struct Fake {
     /// Removed with the stand-in; a name no other test can share.
     _folder: tempfile::TempDir,
-    dir: PathBuf,
     binary: PathBuf,
     record: PathBuf,
 }
@@ -104,7 +104,7 @@ impl Fake {
             .prefix(&format!("hide-ai-fake-{name}-"))
             .tempdir()
             .unwrap();
-        let dir = folder.path().to_path_buf();
+        let dir = folder.path();
         let record = dir.join("record.jsonl");
         let mut script = script;
         script["record"] = json!(record);
@@ -113,7 +113,6 @@ impl Fake {
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             _folder: folder,
-            dir,
             binary,
             record,
         }
@@ -123,7 +122,7 @@ impl Fake {
         TextCliConfig {
             binary: Some(self.binary.clone()),
             model: model.to_owned(),
-            cwd: self.dir.clone(),
+            cwd: None,
             search_path: None,
             run: hide_ai::ItemRun::default(),
         }
@@ -195,6 +194,13 @@ fn assert_transcript_not_in_argv(start: &Value) {
     );
 }
 
+/// The child ran in the empty folder every backend shares: not in the
+/// temporary folder, which holds the stand-in itself, and not in one made for
+/// the request, which would hold its prompt file (with-hide/hide#4675).
+fn assert_ran_in_the_empty_folder(start: &Value) {
+    assert_eq!(start["names"], json!([]), "{}", start["cwd"]);
+}
+
 fn missing(config: TextCliConfig) -> TextCliConfig {
     TextCliConfig {
         binary: Some(PathBuf::from("/nonexistent/hide-ai-no-such-cli")),
@@ -226,6 +232,7 @@ fn grok_reads_the_transcript_from_a_private_file_with_every_tool_off() {
 
     let start = fake.last();
     let args = argv(&start);
+    assert_ran_in_the_empty_folder(&start);
     assert_transcript_not_in_argv(&start);
     assert_eq!(
         start["stdin"], "",
@@ -273,6 +280,7 @@ fn grok_login_and_models_come_from_what_grok_models_prints() {
     }]));
     let backend = GrokCliBackend::new(signed_in.config(""));
     assert_eq!(backend.availability(), Availability::Ready);
+    assert_ran_in_the_empty_folder(&signed_in.last());
     assert_eq!(
         backend.models(),
         ModelCatalog::plain(["grok-4.6", "grok-4.5"]).with_default(Some("grok-4.6"))
@@ -339,6 +347,7 @@ fn pi_runs_with_everything_off_and_the_transcript_on_stdin() {
 
     let start = fake.last();
     let args = argv(&start);
+    assert_ran_in_the_empty_folder(&start);
     assert_transcript_not_in_argv(&start);
     assert_eq!(start["stdin"], TRANSCRIPT);
     assert_eq!(args.first().map(String::as_str), Some("-p"));
@@ -383,6 +392,7 @@ fn pi_login_for_a_named_provider_is_the_auth_check_exit_code() {
         let backend = PiCliBackend::new(fake.config("anthropic/claude-x"));
         assert_eq!(backend.availability(), expected, "exit {exit}");
         let start = fake.last();
+        assert_ran_in_the_empty_folder(&start);
         assert!(
             argv(&start)
                 .windows(2)

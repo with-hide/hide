@@ -2178,7 +2178,8 @@ mod tests {
                 }
                 Agent::Antigravity => {
                     let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
-                    let transcript = hide_session::antigravity::transcript(&session.home, id);
+                    let sessions = session.home.join(".gemini/antigravity-cli/brain");
+                    let transcript = hide_session::antigravity::transcript(&sessions, id);
                     install(
                         &fixtures.join("antigravity-1.4.11/transcript_full.jsonl"),
                         &transcript,

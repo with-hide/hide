@@ -457,7 +457,46 @@ it("confirms every message, one it cannot read too, to a computer whose hello pa
   socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
   socket.onmessage?.({ data: "not json" });
   socket.receive({ type: "pong", id: 1 });
-  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([1, 2, 3, 4].map((received) => ({ type: "ack", received })));
+  // One `ack` for the four that came together; one that nothing follows is confirmed soon after.
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([{ type: "ack", received: 4 }]);
+  socket.receive({ type: "pong", id: 2 });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([{ type: "ack", received: 4 }, { type: "ack", received: 5 }]);
+});
+
+// The relay and hided each hold eight envelopes of a phone and end its connection at the next (docs/relay-protocol/routing.md, Who
+// paces what). A mobile link hands over what waited in one burst: the answers of a whole upload window and what else a busy
+// computer said. The stand-in computer reads nothing while the phone answers that burst, and lets the phone go at a ninth envelope.
+it("keeps its connection and its upload when a computer's answers and lists arrive in one burst", async () => {
+  await freshPage();
+  const connection = await import("./connection");
+  const { usePhone } = await import("./store");
+  const uploads = await import("./uploads");
+  current = connection;
+  await pairOn(connection);
+  const socket = FakeSocket.all[0]!;
+  socket.open();
+  socket.receive({ ...HELLO, acks: true, attachments: true });
+  const id = uploads.reserveFile(uploads.REPLY_BAR, "a.bin", "file")!;
+  uploads.addFile(id, { name: "a.bin", bytes: new Uint8Array(uploads.CHUNK * 20), kind: "file", thumb: null });
+  const begin = socket.sent.find((message) => message.type === "attach_begin") as unknown as { stage: string };
+  await vi.advanceTimersByTimeAsync(1_000);
+  let unread = 0;
+  const send = socket.send.bind(socket);
+  socket.send = (data) => {
+    send(data);
+    unread += 1;
+    if (unread > 8) socket.onclose?.();
+  };
+  socket.receive({ type: "attach_ack", stage: begin.stage, begun: true });
+  for (let seq = 0; seq < 3; seq += 1) socket.receive({ type: "attach_ack", stage: begin.stage, seq });
+  for (let list = 0; list < 3; list += 1) socket.receive({ type: "meta", push_mode: "app_closed", other_phones: list });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(usePhone.getState().connected).toBe(true);
+  expect(usePhone.getState().files[0]).toMatchObject({ state: "uploading", sent: uploads.CHUNK * 3 });
+  // Room is left for a ping and a request, and everything it read is confirmed.
+  expect(unread).toBeLessThanOrEqual(6);
+  expect(socket.sent.filter((message) => message.type === "ack").at(-1)).toEqual({ type: "ack", received: 8 });
 });
 
 // Operator 2026-12-22: a computer that let the phone go waits to hear that its refusal was read, and only then stops waiting for it.

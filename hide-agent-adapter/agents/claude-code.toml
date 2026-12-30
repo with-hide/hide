@@ -504,10 +504,13 @@ keys = ["esc"]
 
 # Claude Code's session records prove which background tasks still run and
 # when a new process began (PRD agent-blocked-state B18, D-26), and say where
-# each ended: the `<task-notification>` it hands the agent. The result of the
-# call that starts one says so, and a call whose later work they do not follow
-# is counted (`task_start` and `followed` in `hide-session/src/turns/wake.rs`,
-# checked against Claude Code 2.1.312 and 2.1.357 on 2026-12-24).
+# each ended: the `<task-notification>` it hands the agent, or the result of the
+# agent's own `TaskStop` (`task_stopped` in `hide-session/src/turns/wake.rs`,
+# checked against 2.1.312 and 2.1.358 on 2026-12-30; a stopped subagent's own
+# background commands ended with it, at work or waiting on them). The result
+# of the call that starts one says so, and a call whose later work they do not
+# follow is counted (`task_start` and `followed` there, checked against Claude
+# Code 2.1.312 and 2.1.357 on 2026-12-24).
 [session]
 jsonl = true
 turns = true

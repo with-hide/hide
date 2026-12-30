@@ -683,13 +683,11 @@ mod wake_devices {
     }
 
     fn stopped(call: &str, task: &str) -> serde_json::Value {
-        stop_result(
-            call,
-            &format!(
-                "{{\"message\":\"Successfully stopped task: {task} (sleep 600)\",\"task_id\":\"{task}\",\"task_type\":\"local_bash\"}}"
-            ),
-            false,
-        )
+        let said = json!({"message": format!("Successfully stopped task: {task} (sleep 600)"),
+            "task_id": task, "task_type": "local_bash", "command": "sleep 600"});
+        let mut record = stop_result(call, &said.to_string(), false);
+        record["toolUseResult"] = said;
+        record
     }
 
     fn stop_refused(call: &str, task: &str) -> serde_json::Value {
@@ -712,9 +710,9 @@ mod wake_devices {
     }
 
     /// PRD agent-blocked-state B18: a `TaskStop` call ends a device only when
-    /// its own result says it stopped the task, found by `tool_use_id`, or when
-    /// the task's notification says it ended (#906). Until a result arrives
-    /// the task is still running as far as the records show.
+    /// its result says it stopped the task, or when the task's notification
+    /// says it ended (#906). Until a result arrives the task is still running
+    /// as far as the records show.
     #[test]
     fn a_task_stop_ends_a_device_only_when_its_result_says_it_stopped() {
         let home = home(Agent::Claude);
@@ -751,11 +749,14 @@ mod wake_devices {
             "a stop that succeeded ends its task and no other"
         );
 
-        append(&path, &[stopped("toolu_unrelated", "bg2")]);
+        // A command that printed a record holds the stop's words and none of
+        // its fields.
+        let quoted = stopped("", "bg2")["toolUseResult"].to_string();
+        append(&path, &[stop_result("toolu_cat", &quoted, false)]);
         assert_eq!(
             live(&read_whole(home.path(), Agent::Claude)).len(),
             1,
-            "a result of a call that was no stop of bg2 ends nothing"
+            "a stop's words quoted in a command's output end nothing"
         );
 
         append(&path, &[ended("bg2")]);
@@ -782,31 +783,7 @@ mod wake_devices {
         request.checkpoint = Some(first.checkpoint.clone());
         request.turns = first.turns.clone();
         let second = read(&hide_session::Accounts::new(home.path()), &request).unwrap();
-        assert_eq!(
-            live(&second),
-            [],
-            "the tracker remembers the call it waits on"
-        );
-    }
-
-    #[test]
-    fn a_stop_nobody_answers_before_the_next_process_ends_with_that_process() {
-        let home = home(Agent::Claude);
-        let path = session_file(home.path(), Agent::Claude);
-        append(
-            &path,
-            &[
-                boot("SessionStart:startup"),
-                started("Command running in background with ID: bg1"),
-                stop_call("toolu_s1", "bg1"),
-                boot("SessionStart:resume"),
-                started("Command running in background with ID: bg1"),
-            ],
-        );
-        // The call belonged to the process before; its result, if one is ever
-        // written, does not stop the task the new process started.
-        append(&path, &[stopped("toolu_s1", "bg1")]);
-        assert_eq!(live(&read_whole(home.path(), Agent::Claude)), [None]);
+        assert_eq!(live(&second), [], "the result names its task by itself");
     }
 
     /// A call to the tool `name`, and the result of a call, as Claude Code
@@ -830,6 +807,18 @@ mod wake_devices {
             "{text}{}",
             "x".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)
         ));
+        record
+    }
+
+    /// A `TaskStop` call in a record over the limit.
+    fn stop_call_beside_a_long_write(id: &str, task: &str) -> serde_json::Value {
+        let mut record = stop_call(id, task);
+        let write = json!({"type": "tool_use", "id": "toolu_w", "name": "Write",
+            "input": {"file_path": "/x", "content": "y".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)}});
+        record["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, write);
         record
     }
 
@@ -858,11 +847,11 @@ mod wake_devices {
                 "/message/content/0/content",
             ),
         ];
-        let stopping = json!({"type": "assistant", "timestamp": "2026-10-03T01:11:00.000Z",
-            "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": "toolu_w", "name": "Write",
-                    "input": {"file_path": "/x", "content": "y".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)}},
-                {"type": "tool_use", "id": "toolu_s", "name": "TaskStop", "input": {"task_id": "bg1"}}]}});
+        // The answer to a stop, its call in a record too large to keep as well.
+        let stopping = [
+            stop_call_beside_a_long_write("toolu_s", "bg1"),
+            oversized(stopped("toolu_s", "bg1"), "/toolUseResult/command"),
+        ];
         let booting = oversized(
             json!({"type": "attachment", "timestamp": "2026-10-03T01:30:00.000Z",
                 "attachment": {"type": "hook_success", "hookName": "SessionStart:resume", "content": "ctx\n"}}),
@@ -893,7 +882,7 @@ mod wake_devices {
             (vec![unpaired], "a result that names no call"),
             (vec![empty_call], "a call with an empty id"),
             (vec![empty_result], "a result with an empty id"),
-            (vec![stopping], "a TaskStop call"),
+            (stopping.to_vec(), "the answer to a TaskStop call"),
             (vec![booting], "a process start"),
         ] {
             let home = home(Agent::Claude);
@@ -1024,6 +1013,27 @@ mod wake_devices {
             answer.turns.as_ref().unwrap().wake_loss(),
             Some(WakeLoss::Lost)
         );
+    }
+
+    /// A stop's result names its task by itself, so a call too large to keep
+    /// loses nothing: the task it stopped ends and the others stay proven.
+    #[test]
+    fn a_stop_whose_call_is_too_large_to_keep_ends_its_task_and_no_other() {
+        let home = home(Agent::Claude);
+        let path = session_file(home.path(), Agent::Claude);
+        append(
+            &path,
+            &[
+                boot("SessionStart:startup"),
+                started("Command running in background with ID: bg1"),
+                started("Command running in background with ID: bg2"),
+                stop_call_beside_a_long_write("toolu_s", "bg1"),
+                stopped("toolu_s", "bg1"),
+            ],
+        );
+        let answer = read_whole(home.path(), Agent::Claude);
+        assert_eq!(live(&answer), [None]);
+        assert_eq!(answer.turns.as_ref().unwrap().wake_loss(), None);
     }
 
     /// agy 1.5.30's transcript of 2026-12-15 (with-hide/hide#3989), cut to
