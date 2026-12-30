@@ -6,8 +6,9 @@
 // The record names no message of the phone's, so one is known by its words, its order and where the record stood at the press: the
 // first line after that place that says the same. No clock hides one.
 //
-// A message with no link waits as `later`, on the phone too (`keptBoxes.ts`), and goes by itself once the link is back and its
-// conversation still stands where it stood at the press; else, or where that cannot be told, it `asks` the person (`later.ts`).
+// A message with no link waits as `later`, on the phone too (`keptBoxes.ts`), and goes by itself once the link is back, its files are in
+// again and its conversation still stands where it stood at the press; else, or where that cannot be told, it `asks` the person
+// (`later.ts`).
 
 import { sentWords } from "../deskComposer";
 import type { DeskItem, ThreadLine } from "../desk";
@@ -37,6 +38,8 @@ export type SentMessage = {
   wrote?: string | null;
   /** The computer says its conversation is no more. */
   gone?: true;
+  /** Its files went up again once, since the computer held one no more (`goAgain` in `later.ts`). */
+  again?: true;
   /** It stands in the waiting line over the box, not in the conversation: the computer holds words back while the agent works. */
   line: boolean;
   /** The computer shows it already, though its answer has not come: drawn no more, and nothing of it goes back to the box. */
@@ -44,8 +47,6 @@ export type SentMessage = {
   /** The words as they go, a question's or a View's name before them. */
   text: string;
   files: readonly { name: string; path: string }[];
-  /** The session an agent's pane ran at the press, by its row's name for it: files go to no other. */
-  session?: string;
   /** This phone's clock at the press (`pressedAt`). */
   at: number;
   spoken?: true;
@@ -101,14 +102,11 @@ export const taken = (sent: readonly SentMessage[], id: number, line: boolean): 
 /** The messages drawn in the conversation of `place`, or in its waiting line. */
 export const drawnSent = (sent: readonly SentMessage[], place: string | null, line: boolean): SentMessage[] => sent.filter((one) => one.place === place && !one.shown && one.line === line);
 
-/** A message as a session's conversation draws the record's own, its files by their names as it names a photo's (`lineFiles`), with its `sending` (`sendingOf`). */
+/** A message as a session's conversation draws the record's own, its files by their names as it names a photo's (`lineFiles`), with its `sending` (`useSending`). */
 export function sentLine({ id, text, files, at }: SentMessage, sending: boolean | SentChoice): ThreadLine {
   const images = files.map((file) => ({ type: "image" as const, data: "", mimeType: "", uri: file.path }));
   return { kind: "user", id: `sent:${id}`, message: null, text, images, origin: "operator", peer: null, letterKind: null, summary: null, end: null, atMs: at, sending };
 }
-
-/** What stands by a message: the ring until the computer took it, or what the person can do with one that asks. */
-export const sendingOf = (message: SentMessage, choice: (message: SentMessage) => SentChoice): boolean | SentChoice => (message.state === "asks" ? choice(message) : message.state !== "taken");
 
 /** The same as a bot's conversation draws its page's own; its number is below every item's. */
 export function sentItem({ id, text, files, at, spoken }: SentMessage): Extract<DeskItem, { kind: "user" }> {

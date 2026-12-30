@@ -27,7 +27,7 @@ Pacing keeps every hop inside its cap without a new limit:
 - Every chunk is charged to the room's 1 GiB a day as any frame is; when it is spent the relay closes the phone with `daily_limit`, the phone marks every file not yet in as failed with one line that says the day's budget is used up, and it does not retry.
 
 One file uploads at a time, in the order it was picked.
-A lost connection releases the stages still on their way, as a desktop window's are released (`Attachments::release`), so after the phone is back it uploads those again under new stages.
+A lost connection releases the stages still on their way, as a desktop window's are released (`Attachments::release`), so after the phone is back it uploads those again under new stages, those of a message that waits for the link too.
 A stage the phone had finished stays on the computer for ten minutes (`LEFT_KEPT`), within the staging caps: the phone names it again with the same `attach_begin`, and hided answers `attach_ack {stage, done: true}` when it holds that stage from that phone with that name and size, so no byte of it crosses again (`Attachments::begin_phone`).
 The phone sends no chunk of such a stage until the answer: `begun` (a computer that no longer holds it, or one before this) uploads it as a new file, and `failed` uploads it under a new stage.
 A file whose upload failed waits for a press on it.
