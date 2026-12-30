@@ -151,7 +151,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     actions.startAccountSignIn(device.id, id, agent, signInMachine !== null);
   };
   const signInStep = (agent: string): SignInStep => {
-    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: here ? undefined : { way: "type_code", code: null, checking: false, refused: null } };
+    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: { way: "type_code", code: null, checking: false, refused: null } };
     const who = slot.who ?? null;
     switch (slot.state) {
       case "waiting":

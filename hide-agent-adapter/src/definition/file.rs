@@ -1876,8 +1876,11 @@ pub struct SharedRule {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SignInRule {
-    /// Its arguments that sign in.
-    pub run: Vec<String>,
+    /// Its arguments that sign in, at the machine the operator sits at, with
+    /// a page that comes back to it. None for an agent whose page never does:
+    /// it signs in as `elsewhere` everywhere.
+    #[serde(default)]
+    pub run: Option<Vec<String>>,
     /// Variables a terminal of the operator's may set that would keep the
     /// sign-in somewhere other than the account's folder: it runs without
     /// them.
@@ -1926,7 +1929,8 @@ const MAX_PASTED_CODE_BYTES: usize = 4096;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WhoRule {
-    /// JSON pointers into the account's `login` file.
+    /// JSON pointers into the account's `login` file; an initial `/*/` visits
+    /// each value of the file's object, and the first that says it is taken.
     pub id: Vec<String>,
     /// The pointer to what the operator knows it by, an email.
     pub name: String,
@@ -2312,7 +2316,8 @@ fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
     let plain = |word: &String| {
         !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
-    for (at, run) in [("", &rule.run), (".elsewhere", &rule.elsewhere.run)] {
+    let here = rule.run.iter().map(|run| ("", run));
+    for (at, run) in here.chain([(".elsewhere", &rule.elsewhere.run)]) {
         if run.is_empty() || run.len() > 8 || !run.iter().all(plain) {
             return Err(format!("{at}.run is 1 to 8 plain arguments"));
         }
