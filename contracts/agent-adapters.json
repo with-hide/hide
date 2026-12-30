@@ -309,7 +309,7 @@
     "can_start": true,
     "can_resume": true,
     "can_carry": false,
-    "can_sign_in": false,
+    "can_sign_in": true,
     "can_share": false,
     "efforts": [],
     "can_pick_model": true,
