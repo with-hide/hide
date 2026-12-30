@@ -197,6 +197,16 @@ impl Account {
     pub fn place(&self, feature: AccountPath) -> &Place {
         self.paths.get(&feature).unwrap_or(&Place::Absent)
     }
+
+    /// The folder everything of the account is in: the one its profile names,
+    /// which holds the agent's own folder ([`AccountPath::State`]) or is it,
+    /// and the agent's own where no folder was named.
+    pub fn folder(&self) -> Option<&Path> {
+        match &self.key {
+            AccountKey::Folder(folder) => Some(Path::new(folder)),
+            AccountKey::Default | AccountKey::Name(_) => self.path(AccountPath::State),
+        }
+    }
 }
 
 /// The system a node runs on, which decides what an absolute path is and
