@@ -124,7 +124,6 @@ fn stand_in(body: &str) -> PathBuf {
 /// Puts `program`, ready to run, at `at`, replacing what is there: as a hard
 /// link, or as a copy started once when `at` is on another filesystem.
 /// Native macOS executables are copied and signed without changing `program`.
-#[cfg(unix)]
 pub fn place(program: &Path, at: &Path) {
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     if let Err(error) = std::fs::remove_file(at) {

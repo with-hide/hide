@@ -72,6 +72,7 @@ impl Installed {
 }
 
 /// Runs a test file against the plugin and the stand-in helper.
+// Not on Windows: the stand-in is a script, which Node starts there only through a shell; `both_halves_run_the_real_helper_on_every_system` runs there.
 #[cfg(unix)]
 fn run_in_node(file: &str) {
     let installed = Installed::new("hide-agent-hooks", Path::new(crate::HOOK_STATE));
@@ -137,10 +138,7 @@ fn both_halves_run_the_real_helper_on_every_system() {
         Some(json!({"ok": true, "result": result}))
     });
     let installed = Installed::new(hide_agent_hooks::HELPER_BINARY_NAME, daemon.state());
-    #[cfg(unix)]
     crate::stand_ins::place(crate::programs::hook(), &installed.helper);
-    #[cfg(windows)]
-    std::fs::copy(crate::programs::hook(), &installed.helper).unwrap();
     let project = installed.root.join("project");
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();

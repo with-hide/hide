@@ -7,8 +7,7 @@
 //! thread's next turn carries them. Pi and omp are `plugin_helper`'s, and
 //! every agent's opener guard is `opener_guard`'s.
 
-#![cfg(unix)]
-
+use std::cell::Cell;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -17,27 +16,28 @@ use std::time::{Duration, Instant};
 use hide_platform::process::OwnedChild;
 use serde_json::{Value, json};
 
+use crate::programs;
 use crate::stand_in_daemon::StandInDaemon;
-use crate::{programs, stand_ins};
 
 const PANE: &str = "w1:p4";
 const CONVERSATION: &str = "ade08778-fcdd-4e96-88ba-fd1c4e594fa2";
 
-/// Records each request and answers it as the daemon does for a caller of
-/// a registered project with one letter waiting.
-const FAKE_HIDE: &str = r#"#!/bin/sh
-[ "$1" = --help ] && exit 0
-echo "$@" >> "${HOME%/*}/hide-calls"
-case "$1 $2" in
-  "workspace bootstrap") echo '{"ok":true,"reference":"/x"}' ;;
-  "hook memory") printf '%s\n' '{"type":"workspace_result","ok":true,"result":{"context":"MEMORY-CARDS\n","outcome":"provided","count":1,"global":"GLOBAL-INSTRUCTION\n"}}' ;;
-  "hook workspace_info") printf '%s\n' '{"ok":true,"result":{"context":{"device_id":"local","workspace_id":"w1","checkout_path":"/srv/fixture-checkout"},"capabilities":["workspace.info"]}}' ;;
-  "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}' ;;
-  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-  "hook status") cat > /dev/null; echo '{"ok":true,"result":{"recorded":true}}' ;;
-  *) exit 1 ;;
-esac
-"#;
+/// Answers each request as the daemon does for a caller of a registered
+/// project with one letter waiting.
+fn answer(command: &Value) -> Option<Value> {
+    let result = match command["kind"].as_str()? {
+        "registration" => return Some(json!({"ok": true, "reference": "/x"})),
+        "memory" => json!({"context": "MEMORY-CARDS\n", "outcome": "provided", "count": 1,
+            "global": "GLOBAL-INSTRUCTION\n"}),
+        "workspace_info" => json!({"context": {"device_id": "local", "workspace_id": "w1",
+            "checkout_path": "/srv/fixture-checkout"}, "capabilities": ["workspace.info"]}),
+        "letter_pull" => json!({"context": "LETTER-BODY", "ids": ["letter-1"], "remaining": 0}),
+        "letter_confirm" => json!({"confirmed": ["letter-1"]}),
+        "status" => json!({"recorded": true}),
+        _ => return None,
+    };
+    Some(json!({"ok": true, "result": result}))
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Who {
@@ -48,37 +48,31 @@ enum Who {
 struct Machine {
     daemon: StandInDaemon,
     _dir: tempfile::TempDir,
-    root: PathBuf,
     home: PathBuf,
     hook: PathBuf,
+    /// The requests already looked at ([`take_calls`](Self::take_calls)).
+    taken: Cell<usize>,
 }
 
 impl Machine {
     fn new() -> Self {
-        // Short whatever `TMPDIR` is: the stand-in daemon's socket is below it.
-        let dir = tempfile::Builder::new()
-            .prefix("sh")
-            .tempdir_in("/tmp")
-            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        let hook = bin.join("hide-agent-hooks");
-        stand_ins::place(programs::hook(), &hook);
-        stand_ins::program(&bin.join("hide"), FAKE_HIDE);
+        let hook = programs::kit(&bin);
         // The guardrails policy the core writes at its start: no protection on.
         let policy = home.join(".hide/agent-hooks/guardrails.json");
         std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
         std::fs::write(policy, r#"{"version":1,"projects":[]}"#).unwrap();
-        let daemon = StandInDaemon::serve(&bin.join("hide"), &[("HOME", home.clone().into())]);
         Self {
-            daemon,
+            daemon: StandInDaemon::serve_table(answer),
             _dir: dir,
-            root,
             home,
             hook,
+            taken: Cell::new(0),
         }
     }
 
@@ -125,13 +119,12 @@ impl Machine {
         String::from_utf8(output.stdout).unwrap()
     }
 
-    /// The requests the hook sent, as the `hide` commands that send them,
-    /// and forgets them.
+    /// The requests the hook sent since the last look, as words.
     fn take_calls(&self) -> Vec<String> {
-        let path = self.root.join("hide-calls");
-        let calls = std::fs::read_to_string(&path).unwrap_or_default();
-        let _ = std::fs::remove_file(path);
-        calls.lines().map(str::to_owned).collect()
+        let mut asked = self.daemon.words();
+        let new = asked.split_off(self.taken.get());
+        self.taken.set(asked.len() + new.len());
+        new
     }
 }
 

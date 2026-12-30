@@ -22,7 +22,7 @@ and `fake-pid` (its own pid). `$CODEX_HOME/fake-mode` selects the behaviour:
                 the way codex-cli 0.160.0 reports a hooks.json it cannot read
   warning       answers normally with a warning about another tool's hook
   escape        answers normally and leaves a process outside its tree
-                holding its output open
+                holding its output open (Unix only)
   no_server     ends at once, before it reads the handshake, the way a
                 program with no app-server does
   exit          ends right after initialize
@@ -184,7 +184,7 @@ if MODE == "no_server":
 if MODE == "hang":
     # The child starts before any request, so a check that times out before
     # `hooks/list` arrives (a slow start under load) still has one to stop.
-    child = subprocess.Popen(["sleep", "600"])
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     with open(path("fake-child-pid"), "w") as f:
         f.write(str(child.pid))
 

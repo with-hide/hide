@@ -1,15 +1,14 @@
 //! The opener guard, run as an agent runs it: the compiled helper with a
-//! runtime's `PreToolUse` payload on stdin, beside the stand-in `hide` of
+//! runtime's `PreToolUse` payload on stdin, beside the stand-in daemon of
 //! `pre_tool`. What it proves is what the agent observes: a call that hands a
 //! result to the system opener is refused with the `hide` command that shows
 //! it in Hide's View, and every other call runs without a word or a question
 //! to the daemon.
 
-#![cfg(unix)]
-
 use serde_json::json;
 
 use super::pre_tool::{Machine, PANE};
+use super::programs;
 
 const GROK: &[(&str, &str)] = &[
     ("GROK_HOOK_EVENT", "pre_tool_use"),
@@ -38,9 +37,17 @@ fn grok_shell(machine: &Machine, command: &str) -> String {
     .to_string()
 }
 
-/// The `hide` the refusal names: the one beside the helper.
-fn hide(machine: &Machine) -> String {
-    machine.hook.with_file_name("hide").display().to_string()
+/// The `hide` the refusal names, the one beside the helper, as the shell that
+/// runs `runtime`'s calls takes it: on Windows Git Bash, Claude Code's, reads
+/// a path with `\` only in quotes, and PowerShell, Codex's and Grok's, as it
+/// is.
+fn hide(machine: &Machine, runtime: &str) -> String {
+    let path = programs::hide_beside(&machine.hook).display().to_string();
+    if cfg!(windows) && runtime == "claude-code" {
+        format!("'{path}'")
+    } else {
+        path
+    }
 }
 
 #[test]
@@ -57,7 +64,7 @@ fn an_opened_result_is_refused_with_the_hide_command_that_shows_it() {
         );
         assert!(run.status_ok, "a refusal is an answer, not a failure");
         let reason = machine.reason(&run);
-        let hide = hide(&machine);
+        let hide = hide(&machine, runtime);
         assert!(
             reason.contains(&format!(
                 "{hide} browser open dist/index.html\n{hide} file open shots/home.png"
@@ -81,7 +88,7 @@ fn an_opened_result_is_refused_with_the_hide_command_that_shows_it() {
 #[test]
 fn every_system_opener_of_a_url_is_refused_for_a_browser_display() {
     let machine = Machine::new("registered");
-    let hide = hide(&machine);
+    let hide = hide(&machine, "codex");
     for command in [
         "xdg-open http://localhost:5173",
         "sensible-browser http://localhost:5173",
@@ -188,7 +195,7 @@ fn a_grok_opener_is_refused_in_the_envelope_grok_reads() {
     assert!(run.status_ok);
     let reason = machine.reason(&run);
     assert!(
-        reason.contains(&format!("{} file open report.pdf", hide(&machine))),
+        reason.contains(&format!("{} file open report.pdf", hide(&machine, "grok"))),
         "{reason}"
     );
     assert!(machine.guard_log().contains("\"runtime\":\"grok\""));
@@ -215,7 +222,7 @@ fn a_hide_bot_seat_s_opener_is_refused_as_a_pane_s() {
         let run = machine.run_event(runtime, "PreToolUse", &payload, None, &env);
         let reason = machine.reason(&run);
         assert!(
-            reason.contains(&format!("{} file open report.pdf", hide(&machine))),
+            reason.contains(&format!("{} file open report.pdf", hide(&machine, runtime))),
             "{runtime}: {reason}"
         );
         assert_eq!(machine.calls(), ["workspace bootstrap"], "{runtime}");

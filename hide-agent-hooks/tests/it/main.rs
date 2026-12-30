@@ -22,7 +22,6 @@ mod guidance_hook;
 mod hermes_plugin;
 mod hook_deadline;
 mod host_helper;
-#[cfg(unix)]
 mod kept_open;
 mod letter_origin;
 mod lossless_install;

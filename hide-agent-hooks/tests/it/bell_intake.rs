@@ -1,20 +1,20 @@
 //! The prompt hook as the agent runs it: the compiled helper beside a stand-in
-//! `hide` that records what it was asked. The helper names the submitted
+//! daemon that keeps what it was asked. The helper names the submitted
 //! prompt by its digest and never by its text, hands the agent what the core
 //! answers for it, and confirms only letters it actually handed over.
 
-#![cfg(unix)]
-
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hide_platform::process::OwnedChild;
+use serde_json::{Value, json};
 
 use crate::programs;
-use crate::stand_in_daemon::StandInDaemon;
-use crate::stand_ins;
+use crate::stand_in_daemon::{Answer, Request, StandInDaemon};
 
 /// The line the stand-in core rang with.
 const LINE: &str = "🦉 label-end-fix 보고: PR #881을 열었습니다";
@@ -23,65 +23,81 @@ const LINE: &str = "🦉 label-end-fix 보고: PR #881을 열었습니다";
 const LINE_DIGEST: &str = "00a23306f40d42e3b7b2106eb079ab1f8f393cd8ca7c13a1a5b57832eb6b4b3a";
 const OPERATOR_DIGEST: &str = "d5f5d18e68c6739345b7f53abb632b17c1c3663c1aebedc5a7d23987ec1ae706";
 
-/// A stand-in `hide` that answers the bell's digest with a letter and any
-/// other prompt with a count, as the core does once it has rung `LINE`.
-fn fake_hide() -> String {
-    format!(
-        r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-case "$*" in
-  "hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "hook letter_pull --prompt-digest "*" --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTERS-WAITING","ids":[],"remaining":0}}}}' ;;
-  "hook letter_confirm letter-1") echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
-  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
-esac
-"#
-    )
+/// Whether `request` pulls the letters of the prompt `LINE`, the bell's.
+fn pulls_the_bell(request: &Request) -> bool {
+    request.kind() == "letter_pull" && request.command["prompt_digest"] == LINE_DIGEST
+}
+
+fn letter() -> Value {
+    json!({"ok": true, "result": {"context": "LETTER-BODY", "ids": ["letter-1"], "remaining": 0}})
+}
+
+fn confirmed() -> Value {
+    json!({"ok": true, "result": {"confirmed": ["letter-1"]}})
+}
+
+fn refused(reason: &str) -> Value {
+    json!({"ok": false, "reason": reason})
+}
+
+/// Answers the bell's digest with a letter and any other prompt with a count,
+/// as the core does once it has rung `LINE`.
+fn rung(request: &Request) -> Value {
+    match request.kind() {
+        "letter_pull" if pulls_the_bell(request) => letter(),
+        "letter_pull" => {
+            json!({"ok": true, "result": {"context": "LETTERS-WAITING", "ids": [], "remaining": 0}})
+        }
+        "letter_confirm" => confirmed(),
+        _ => refused("unexpected"),
+    }
+}
+
+/// Answers the bell's digest with a letter, its confirmation with `confirm`,
+/// and nothing else.
+fn rung_and_confirmed_by<A: Into<Answer>>(
+    confirm: impl Fn() -> A + Send + Sync + 'static,
+) -> impl Fn(&Request) -> Answer + Send + Sync + 'static {
+    move |request| match request.kind() {
+        "letter_pull" if pulls_the_bell(request) => letter().into(),
+        "letter_confirm" => confirm().into(),
+        _ => refused("unexpected").into(),
+    }
 }
 
 struct Kit {
     daemon: StandInDaemon,
     root: tempfile::TempDir,
+    hook: PathBuf,
 }
 
 impl Kit {
-    /// A folder holding the helper and a `hide` beside it, as the install kit
-    /// lays them out, and a daemon answering from the same table, so the
-    /// helper reaches the stand-ins and nothing else.
+    /// The helper as the install kit lays it out, and a daemon answering as
+    /// [`rung`] does.
     fn new() -> Self {
-        Self::answering(&fake_hide())
+        Self::answering(rung)
     }
 
-    /// [`new`](Self::new) with a stand-in `hide` that answers by `script`.
-    fn answering(script: &str) -> Self {
+    /// [`new`](Self::new) with a daemon that answers by `table`.
+    fn answering<A: Into<Answer>>(table: impl Fn(&Request) -> A + Send + Sync + 'static) -> Self {
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        stand_ins::place(programs::hook(), &bin.join("hide-agent-hooks"));
-        stand_ins::program(&bin.join("hide"), script);
-        let daemon = StandInDaemon::serve(
-            &bin.join("hide"),
-            &[("FAKE_HIDE_LOG", root.path().join("asked.log").into())],
-        );
-        Self { daemon, root }
-    }
-
-    fn log(&self) -> PathBuf {
-        self.root.path().join("asked.log")
+        Self {
+            daemon: StandInDaemon::serve(table),
+            hook: programs::kit(&bin),
+            root,
+        }
     }
 
     fn asked(&self) -> Vec<String> {
-        std::fs::read_to_string(self.log())
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect()
+        self.daemon.words()
     }
 
     /// Runs the Claude Code prompt hook with `prompt` submitted and returns
     /// its stdout.
     fn prompt(&self, prompt: &str) -> String {
-        let payload = serde_json::json!({
+        let payload = json!({
             "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
             "hook_event_name": "UserPromptSubmit", "prompt": prompt,
         });
@@ -90,35 +106,28 @@ impl Kit {
 
     /// Runs the Claude Code hook for `event` with `payload` on its input and
     /// `envs` beside the fixture's, and returns its stdout.
-    fn hook(&self, event: &str, payload: &serde_json::Value, envs: &[(&str, &str)]) -> String {
+    fn hook(&self, event: &str, payload: &Value, envs: &[(&str, &str)]) -> String {
         self.run(event, Some(payload), envs)
     }
 
     /// [`hook`](Self::hook), or with no `payload` the hook whose input stays
     /// open and empty until it ends, as a stalled machine holds it past the
     /// hook's read budget.
-    fn run(
-        &self,
-        event: &str,
-        payload: Option<&serde_json::Value>,
-        envs: &[(&str, &str)],
-    ) -> String {
+    fn run(&self, event: &str, payload: Option<&Value>, envs: &[(&str, &str)]) -> String {
         self.run_delayed(event, payload, Duration::ZERO, envs)
     }
 
     fn run_delayed(
         &self,
         event: &str,
-        payload: Option<&serde_json::Value>,
+        payload: Option<&Value>,
         stdin_delay: Duration,
         envs: &[(&str, &str)],
     ) -> String {
-        let home: &Path = self.root.path();
-        let mut command = Command::new(self.root.path().join("bin/hide-agent-hooks"));
+        let mut command = Command::new(&self.hook);
         command
             .args(["hook", "--runtime", "claude-code", "--event", event])
-            .env(hide_platform::host::HOME_VARIABLE, home)
-            .env("FAKE_HIDE_LOG", self.log())
+            .env(hide_platform::host::HOME_VARIABLE, self.root.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -199,15 +208,12 @@ fn an_operator_prompt_receives_only_the_count_and_confirms_nothing() {
 #[test]
 fn a_prompt_whose_input_never_arrives_names_no_prompt_and_records_the_missed_read() {
     let kit = Kit::answering(
-        r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
-"#,
+        |_: &Request| json!({"ok": true, "result": {"context": "", "ids": [], "remaining": 0}}),
     );
     let stdout = kit.run("UserPromptSubmit", None, &[]);
     assert_eq!(stdout, "");
     assert_eq!(kit.asked(), ["hook letter_pull"]);
-    let recorded: serde_json::Value = serde_json::from_slice(
+    let recorded: Value = serde_json::from_slice(
         &std::fs::read(kit.daemon.records().join("delivery-diagnostics.json")).unwrap(),
     )
     .unwrap();
@@ -223,37 +229,25 @@ fn a_prompt_that_only_starts_like_the_bell_is_another_prompt() {
     assert!(!asked[0].contains(LINE_DIGEST), "{asked:?}");
 }
 
-/// A stand-in `hide` whose letter confirmation fails while the file
-/// `<FAKE_HIDE_LOG>.late` exists, as a confirmation that reaches the core too
-/// late for the hook's deadline does, and is taken otherwise. It is a file,
-/// not a variable of the hook, because the stand-in daemon runs it, not the
-/// hook.
-fn late_confirm_hide() -> String {
-    format!(
-        r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-case "$*" in
-  *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "hook letter_confirm letter-1")
-    if [ -e "$FAKE_HIDE_LOG.late" ]; then echo '{{"ok":false,"reason":"request_timeout"}}'
-    else echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}'; fi ;;
-  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
-esac
-"#
-    )
-}
-
 /// The letters the prompt hook handed the agent but could not confirm in
 /// time are kept on the pane's machine, where its node hands them to the
 /// core once the pane rests (`owed::take`): no later hook, which has the
 /// same deadline, sends them, so a turn end asks nothing.
 #[test]
 fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_it() {
-    let kit = Kit::answering(&late_confirm_hide());
-    let late = kit.log().with_extension("log.late");
-    std::fs::write(&late, "").unwrap();
+    // A confirmation that reaches the core too late for the hook's deadline
+    // fails, and one after it is taken.
+    let late = Arc::new(AtomicBool::new(true));
+    let is_late = Arc::clone(&late);
+    let kit = Kit::answering(rung_and_confirmed_by(move || {
+        if is_late.load(Ordering::SeqCst) {
+            refused("request_timeout")
+        } else {
+            confirmed()
+        }
+    }));
     let pane = [("HIDE_PANE_ID", "w1:p1")];
-    let prompt = serde_json::json!({
+    let prompt = json!({
         "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
         "hook_event_name": "UserPromptSubmit", "prompt": LINE,
     });
@@ -266,8 +260,8 @@ fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_
             .count()
     };
     assert_eq!(confirms(), 1, "{:?}", kit.asked());
-    std::fs::remove_file(&late).unwrap();
-    let stop = serde_json::json!({
+    late.store(false, Ordering::SeqCst);
+    let stop = json!({
         "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
         "hook_event_name": "Stop", "stop_hook_active": false,
     });
@@ -292,14 +286,9 @@ fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_
 /// owed-confirmation record (even if the daemon later processed the pull).
 #[test]
 fn a_timed_out_pull_prints_nothing_and_writes_no_owed_confirmation() {
-    let kit = Kit::answering(
-        r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-echo '{"ok":false,"reason":"request_timeout"}'
-"#,
-    );
+    let kit = Kit::answering(|_: &Request| refused("request_timeout"));
     let pane = [("HIDE_PANE_ID", "w1:p1")];
-    let prompt = serde_json::json!({
+    let prompt = json!({
         "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
         "hook_event_name": "UserPromptSubmit", "prompt": LINE,
     });
@@ -340,19 +329,9 @@ fn a_device_link_drop_during_confirm_keeps_the_owed_confirmation() {
         "delivery_timeout",
         "capacity",
     ] {
-        let script = format!(
-            r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-case "$*" in
-  *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "hook letter_confirm letter-1") echo '{{"ok":false,"reason":"{reason}"}}' ;;
-  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
-esac
-"#
-        );
-        let kit = Kit::answering(&script);
+        let kit = Kit::answering(rung_and_confirmed_by(move || refused(reason)));
         let pane = [("HIDE_PANE_ID", "w1:p1")];
-        let prompt = serde_json::json!({
+        let prompt = json!({
             "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
             "hook_event_name": "UserPromptSubmit", "prompt": LINE,
         });
@@ -381,19 +360,9 @@ esac
 /// settled rather than delivered a second time.
 #[test]
 fn a_late_payload_with_an_unanswered_confirm_still_keeps_the_owed_confirmation() {
-    let script = format!(
-        r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-case "$*" in
-  *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "hook letter_confirm letter-1") sleep 3; echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
-  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
-esac
-"#
-    );
-    let kit = Kit::answering(&script);
+    let kit = Kit::answering(rung_and_confirmed_by(|| Answer::Never));
     let pane = [("HIDE_PANE_ID", "w1:p1")];
-    let prompt = serde_json::json!({
+    let prompt = json!({
         "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
         "hook_event_name": "UserPromptSubmit", "prompt": LINE,
     });
@@ -424,7 +393,7 @@ esac
 fn a_confirmed_handover_clears_its_owed_confirmation() {
     let kit = Kit::new();
     let pane = [("HIDE_PANE_ID", "w1:p1")];
-    let prompt = serde_json::json!({
+    let prompt = json!({
         "session_id": "fixture-session", "cwd": "/tmp/fixture-project",
         "hook_event_name": "UserPromptSubmit", "prompt": LINE,
     });

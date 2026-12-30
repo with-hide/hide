@@ -1,11 +1,9 @@
 //! agy's hook block (PRD antigravity-first-class), run as agy runs it: the
 //! compiled helper with agy's own payload on stdin (camelCase keys, the call
-//! under `toolCall`, agy 1.4.0, measured), beside a stand-in `hide` that
-//! registers the checkout, hands over one letter and records every call.
+//! under `toolCall`, agy 1.4.0, measured), beside a stand-in daemon that
+//! registers the checkout, hands over one letter and keeps every request.
 //! What it asserts is what agy observes: the answer on stdout, in the shape
-//! agy reads, and the letters `hide` was asked to confirm.
-
-#![cfg(unix)]
+//! agy reads, and the letters the daemon was asked to confirm.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,8 +14,7 @@ use hide_platform::process::OwnedChild;
 use serde_json::{Value, json};
 
 use crate::programs;
-use crate::stand_in_daemon::StandInDaemon;
-use crate::stand_ins;
+use crate::stand_in_daemon::{Answer, Request, StandInDaemon};
 
 const PANE: &str = "w1:p3";
 const CONVERSATION: &str = "ade08778-fcdd-4e96-88ba-fd1c4e594fa2";
@@ -25,27 +22,22 @@ const SUBAGENT: &str = "7956974a-cd2e-41c0-bd3b-4c12822badd5";
 /// The account's earlier conversation, which another agy opened elsewhere.
 const EARLIER: &str = "9aacde14-30b8-4ffe-b00e-ef4b9647aa5f";
 
-/// The stand-in `hide`: the checkout is registered, the pane has one letter
-/// and every other call (Memory, the Workspace) is
-/// not answered.
-const FAKE_HIDE: &str = r#"#!/bin/sh
-[ "$1" = --help ] && exit 0
-echo "$@" >> "${HOME%/*}/hide-calls"
-case "$1 $2" in
-  "workspace bootstrap") echo '{"ok":true,"reference":"/x"}' ;;
-  "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"]}}' ;;
-  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-  "hook status") cat >> "${HOME%/*}/hide-reports"; echo >> "${HOME%/*}/hide-reports"; exit 1 ;;
-  *) exit 1 ;;
-esac
-"#;
+/// The stand-in daemon: the checkout is registered, the pane has one letter
+/// and every other request (Memory, the Workspace) is not answered.
+fn answer(command: &Value) -> Option<Value> {
+    match command["kind"].as_str()? {
+        "registration" => Some(json!({"ok": true, "reference": "/x"})),
+        "letter_pull" => Some(
+            json!({"ok": true, "result": {"context": "LETTER-FOR-THIS-PANE", "ids": ["letter-1"]}}),
+        ),
+        "letter_confirm" => Some(json!({"ok": true, "result": {"confirmed": ["letter-1"]}})),
+        _ => None,
+    }
+}
 
-/// A `hide` that is there and never answers: the daemon is stuck.
-const SILENT_HIDE: &str = r#"#!/bin/sh
-[ "$1" = --help ] && exit 0
-echo "$@" >> "${HOME%/*}/hide-calls"
-exec /bin/sleep 60
-"#;
+/// The largest payload an empty pipe takes whole on every system: the least
+/// POSIX lets `PIPE_BUF` be, which macOS's is.
+const PIPE_BUF: usize = 512;
 
 struct Machine {
     daemon: StandInDaemon,
@@ -65,13 +57,12 @@ struct Run {
 
 impl Machine {
     fn new() -> Self {
-        Self::with_hide(FAKE_HIDE)
+        Self::beside(StandInDaemon::serve_table(answer))
     }
 
-    fn with_hide(hide: &str) -> Self {
+    fn beside(daemon: StandInDaemon) -> Self {
         // Short whatever `TMPDIR` is: the payload below carries paths from
-        // here and must fit PIPE_BUF, and the stand-in daemon's socket is below it.
-        // Windows has no `/tmp` and no such limit.
+        // here and must fit PIPE_BUF. Windows has no `/tmp`.
         let mut folder = tempfile::Builder::new();
         folder.prefix("ah");
         #[cfg(unix)]
@@ -86,14 +77,11 @@ impl Machine {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(checkout.join(".git")).unwrap();
         std::fs::write(checkout.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
-        let hook = bin.join("hide-agent-hooks");
-        stand_ins::place(programs::hook(), &hook);
-        stand_ins::program(&bin.join("hide"), hide);
+        let hook = programs::kit(&bin);
         // The guardrails policy the core writes at its start: no protection on.
         let policy = home.join(".hide/agent-hooks/guardrails.json");
         std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
         std::fs::write(policy, r#"{"version":1,"projects":[]}"#).unwrap();
-        let daemon = StandInDaemon::serve(&bin.join("hide"), &[("HOME", home.clone().into())]);
         Self {
             daemon,
             _dir: dir,
@@ -110,18 +98,17 @@ impl Machine {
         // The input is ready before the hook's 500 ms payload budget starts.
         // PIPE_BUF fits in an empty pipe, so this write cannot wait for a
         // reader that has not started yet. Larger fixture input fails here.
-        assert!(payload.len() <= libc::PIPE_BUF);
+        assert!(payload.len() <= PIPE_BUF);
         let (reader, mut writer) = std::io::pipe().unwrap();
         writer.write_all(payload.as_bytes()).unwrap();
         drop(writer);
         self.run_with_input(event, pane, reader.into(), None)
     }
 
-    /// [`Self::run`] from an agy that works in `folder`: the hook's parent
-    /// is a shell there, as agy starts the block's command.
+    /// [`Self::run`] from an agy that works in `folder` ([`under_agy_in`]).
     fn run_in(&self, folder: &Path, event: &str, payload: &Value, pane: Option<&str>) -> Run {
         let payload = payload.to_string();
-        assert!(payload.len() <= libc::PIPE_BUF);
+        assert!(payload.len() <= PIPE_BUF);
         let (reader, mut writer) = std::io::pipe().unwrap();
         writer.write_all(payload.as_bytes()).unwrap();
         drop(writer);
@@ -135,22 +122,24 @@ impl Machine {
         input: Stdio,
         folder: Option<&Path>,
     ) -> Run {
-        // A shell that runs the hook and waits for it, so the hook runs
-        // under a process working in `folder`.
+        let arguments = [
+            "hook",
+            "--runtime",
+            "antigravity",
+            "--event",
+            event,
+            "--source",
+            "hide-subagents@6",
+        ];
         let mut command = match folder {
-            Some(folder) => {
-                let mut shell = Command::new("/bin/sh");
-                shell
-                    .args(["-c", r#""$0" "$@"; exit $?"#])
-                    .arg(&self.hook)
-                    .current_dir(folder);
-                shell
+            Some(folder) => under_agy_in(folder, &self.hook, &arguments),
+            None => {
+                let mut command = Command::new(&self.hook);
+                command.args(arguments);
+                command
             }
-            None => Command::new(&self.hook),
         };
         command
-            .args(["hook", "--runtime", "antigravity", "--event", event])
-            .args(["--source", "hide-subagents@6"])
             .env(hide_platform::host::HOME_VARIABLE, &self.home)
             .env("PATH", &self.home)
             .stdin(input)
@@ -177,10 +166,10 @@ impl Machine {
             stdout: String::from_utf8(output.stdout).unwrap(),
             status_ok: output.status.success(),
             diagnostics: format!(
-                "stderr={:?}; guard={:?}; hide_calls={:?}",
+                "stderr={:?}; guard={:?}; asked={:?}",
                 String::from_utf8_lossy(&output.stderr),
                 std::fs::read_to_string(self.daemon.records().join("spawn-guard.log")),
-                std::fs::read_to_string(self.root.join("hide-calls")),
+                self.daemon.words(),
             ),
         }
     }
@@ -194,12 +183,9 @@ impl Machine {
 
     /// The letter requests the stand-in was asked.
     fn inbox_calls(&self) -> Vec<String> {
-        std::fs::read_to_string(self.root.join("hide-calls"))
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| line.starts_with("hook letter_"))
-            .map(str::to_owned)
-            .collect()
+        let mut asked = self.daemon.words();
+        asked.retain(|words| words.starts_with("hook letter_"));
+        asked
     }
 
     /// agy's transcript of `conversation`, opened by `parent`'s message as
@@ -224,10 +210,9 @@ impl Machine {
 
     /// The sessions the hook reported to the daemon, in order.
     fn reported_sessions(&self) -> Vec<String> {
-        std::fs::read_to_string(self.root.join("hide-reports"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        self.daemon
+            .reports()
+            .iter()
             .filter_map(|report| report["session"].as_str().map(str::to_owned))
             .collect()
     }
@@ -238,6 +223,35 @@ impl Machine {
             .into_iter()
             .find(|record| record.session.as_deref() == Some(session))
     }
+}
+
+/// The hook run with `arguments` under processes that work in `folder`, as many
+/// as stand between agy and its hook: one shell, or on Windows the `cmd /c`
+/// and the PowerShell the installed command runs in, here a second `cmd`,
+/// since what counts is how far up agy is and not which shells are between
+/// (`windows_hook_command` runs the installed command itself).
+fn under_agy_in(folder: &Path, hook: &Path, arguments: &[&str]) -> Command {
+    #[cfg(unix)]
+    let mut shell = {
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args(["-c", r#""$0" "$@"; exit $?"#])
+            .arg(hook)
+            .args(arguments);
+        shell
+    };
+    #[cfg(windows)]
+    let mut shell = {
+        use std::os::windows::process::CommandExt;
+        // `/s` takes off the outer quotes alone, so what is inside them is
+        // the line as written.
+        let line = format!("\"{}\" {}", hook.display(), arguments.join(" "));
+        let mut shell = Command::new("cmd.exe");
+        shell.raw_arg(format!("/d /s /c \"cmd.exe /d /s /c \"{line}\"\""));
+        shell
+    };
+    shell.current_dir(folder);
+    shell
 }
 
 fn transcript(home: &Path, conversation: &str) -> PathBuf {
@@ -305,11 +319,7 @@ fn an_open_pipe_without_a_payload_leaves_the_call_to_agy() {
         "{}",
         run.diagnostics
     );
-    assert!(
-        !machine.root.join("hide-calls").exists(),
-        "{}",
-        run.diagnostics
-    );
+    assert!(machine.daemon.asked().is_empty(), "{}", run.diagnostics);
 }
 
 #[test]
@@ -321,7 +331,7 @@ fn a_result_handed_to_the_system_opener_is_denied_in_agys_shape() {
         Some(PANE),
     ));
     let reason = denied["reason"].as_str().unwrap();
-    let hide = machine.hook.with_file_name("hide");
+    let hide = programs::hide_beside(&machine.hook);
     assert!(
         reason.contains(&format!("{} browser open out/report.html", hide.display())),
         "{reason}"
@@ -576,7 +586,8 @@ fn a_guarded_file_is_refused_to_each_of_agys_file_tools_and_its_shell() {
 
 #[test]
 fn a_hide_that_never_answers_lets_the_call_run_well_inside_the_blocks_timeout() {
-    let machine = Machine::with_hide(SILENT_HIDE);
+    // The daemon is there and stuck.
+    let machine = Machine::beside(StandInDaemon::serve(|_: &Request| Answer::Never));
     // The timeout agy is told, from the block Hide writes.
     std::fs::create_dir_all(machine.home.join(".gemini/config")).unwrap();
     hide_agent_hooks::guidance::install(
@@ -607,8 +618,11 @@ fn a_hide_that_never_answers_lets_the_call_run_well_inside_the_blocks_timeout() 
         assert_eq!(answer(&run), json!({ "decision": "ask" }), "{payload}");
         assert!(took * 2 < timeout, "{took:?} of {timeout:?} for {payload}");
     }
-    let asked = std::fs::read_to_string(machine.root.join("hide-calls")).unwrap();
-    assert!(asked.contains("workspace bootstrap"), "{asked}");
+    let asked = machine.daemon.words();
+    assert!(
+        asked.iter().any(|words| words == "workspace bootstrap"),
+        "{asked:?}"
+    );
 }
 
 /// agy can call the model with an earlier conversation of the account that
