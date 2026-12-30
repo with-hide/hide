@@ -1,0 +1,63 @@
+{
+  "source": "docs/adr/0019-agent-profiles-and-accounts.md",
+  "folder": "docs/adr/0019-agent-profiles-and-accounts",
+  "pieces": [
+    {
+      "name": "definitions",
+      "title": "What a definition says of an account",
+      "code": [
+        "hide-agent-adapter/src/account.rs",
+        "hide-agent-adapter/src/definition/file.rs",
+        "scripts/check-agent-folders.sh"
+      ],
+      "sections": [
+        "Decision",
+        "A copy's own account"
+      ]
+    },
+    {
+      "name": "sign-in-and-sharing",
+      "title": "An account made by signing in, and what it shares",
+      "code": [
+        "hide-host/src/account_sign_in.rs",
+        "hide-host/src/shared_setup.rs",
+        "hide-core/src/runtime/account_sign_in.rs",
+        "hide-node-link/src/account_sign_in.rs"
+      ],
+      "sections": [
+        "An account made by its own sign-in",
+        "What an account shares with the default one"
+      ]
+    },
+    {
+      "name": "profile-file",
+      "title": "A machine's profiles and their changes",
+      "code": [
+        "hide-host/src/profiles.rs",
+        "hide-node-link/src/profiles.rs",
+        "hide-core/src/agent_profiles.rs",
+        "hide-core/src/agent_profiles/",
+        "hide-core/src/runtime/agent_profiles.rs"
+      ],
+      "sections": [
+        "The node's profile file",
+        "Changing a machine's profiles"
+      ]
+    },
+    {
+      "name": "starts",
+      "title": "Starts, a bot's seat and usage in an account",
+      "code": [
+        "hide-core/src/launch.rs",
+        "hide-core/src/runtime/desk/profiles.rs",
+        "hide-host/src/login.rs",
+        "hide-host/src/usage.rs"
+      ],
+      "sections": [
+        "Starting an agent with a profile",
+        "A bot's seat",
+        "A profile account's usage, sign-in and the account a hook reports"
+      ]
+    }
+  ]
+}

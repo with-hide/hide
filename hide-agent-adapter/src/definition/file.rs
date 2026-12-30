@@ -1876,8 +1876,11 @@ pub struct SharedRule {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SignInRule {
-    /// Its arguments that sign in.
-    pub run: Vec<String>,
+    /// Its arguments that sign in, at the machine the operator sits at, with
+    /// a page that comes back to it. None for an agent whose page never does:
+    /// it signs in as `elsewhere` everywhere.
+    #[serde(default)]
+    pub run: Option<Vec<String>>,
     /// Variables a terminal of the operator's may set that would keep the
     /// sign-in somewhere other than the account's folder: it runs without
     /// them.
@@ -1926,7 +1929,11 @@ const MAX_PASTED_CODE_BYTES: usize = 4096;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WhoRule {
-    /// JSON pointers into the account's `login` file.
+    /// JSON pointers into the account's `login` file, to what together tells
+    /// two accounts apart: the first is always there, and an account may lack
+    /// the others. With an initial `/*/`, which all of them and `name` have or
+    /// none, they are read in the first value of the file's object that has
+    /// the first.
     pub id: Vec<String>,
     /// The pointer to what the operator knows it by, an email.
     pub name: String,
@@ -2312,7 +2319,8 @@ fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
     let plain = |word: &String| {
         !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
-    for (at, run) in [("", &rule.run), (".elsewhere", &rule.elsewhere.run)] {
+    let here = rule.run.iter().map(|run| ("", run));
+    for (at, run) in here.chain([(".elsewhere", &rule.elsewhere.run)]) {
         if run.is_empty() || run.len() > 8 || !run.iter().all(plain) {
             return Err(format!("{at}.run is 1 to 8 plain arguments"));
         }
@@ -2327,6 +2335,16 @@ fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
     let mut pointers = id.iter().chain(claims).chain([name]);
     if id.is_empty() || id.len() > 4 || !pointers.all(|pointer| is_pointer(pointer)) {
         return Err(".who names 1 to 4 JSON pointers in id, one in name and one in claims".into());
+    }
+    let mut read = id
+        .iter()
+        .chain([name])
+        .map(|pointer| pointer.starts_with("/*/"));
+    if read
+        .next()
+        .is_some_and(|first| read.any(|other| other != first))
+    {
+        return Err(".who reads id and name in one place: all of them under /*/ or none".into());
     }
     Ok(())
 }

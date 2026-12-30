@@ -54,6 +54,16 @@ by = "folder"
 at = "login"
 any = ["/*/key", "/*/access_token", "/*/refresh_token"]
 
+# Its sign-in, measured with 1.0.122 without a terminal (2026-12-30): a page
+# that asks to confirm the code it prints, and it asks by itself whether that
+# was done. A usage limit is one team's, and one person can be in several.
+[account.sign_in.elsewhere]
+run = ["login", "--device-auth"]
+
+[account.sign_in.who]
+id = ["/*/user_id", "/*/team_id"]
+name = "/*/email"
+
 [account.vars]
 GROK_HOME = { default = "~/.grok", profile = "{account}" }
 

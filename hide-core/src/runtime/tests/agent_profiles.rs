@@ -1998,6 +1998,23 @@ fn a_devices_account_is_signed_in_with_a_code_between_its_page_and_its_agent() {
         &shared,
         serde_json::json!({"op": "end", "request_id": "two"})
     ));
+
+    // An agent whose page never comes back to it signs in with a code on this
+    // machine too.
+    let grok = serde_json::json!({"op": "start", "request_id": "grok",
+        "device_id": shared.lock().unwrap().node.to_string(), "agent": "grok"});
+    assert!(sign_in(&shared, grok));
+    let waits = sign_in_reads(&shared, Waiting);
+    assert_eq!(waits.elsewhere, Some(SignInElsewhere::TypeCode));
+    let grok = Call::AccountSignIn {
+        kind: "grok".to_owned(),
+        elsewhere: true,
+    };
+    assert_eq!(*here.asked.lock().unwrap(), [grok]);
+    here.asked.lock().unwrap().clear();
+    let end = serde_json::json!({"op": "end", "request_id": "grok"});
+    assert!(sign_in(&shared, end));
+
     assert!(sign_in(&shared, away));
     let waits = sign_in_reads(&shared, Waiting);
     assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));

@@ -398,6 +398,8 @@ it("signs a device's account in with the page opened here, and a code to paste o
   await tab.signedIn({ address: "https://sign.in/device", elsewhere: "type_code", page_code: "ABCD-12345" });
   expect(tab.q("[data-account-sign-in-page-code]")?.textContent).toBe("ABCD-12345");
   expect(tab.q("[data-account-sign-in-code]")).toBeNull();
+  // The code's own copy, and the address for a private window.
+  expect(document.querySelectorAll("[data-account-sign-in-copy]")).toHaveLength(2);
   await tab.click(tab.q("[data-account-sign-in-open]"));
   expect(opened).toHaveBeenLastCalledWith("https://sign.in/device", "_blank", "noopener,noreferrer");
   opened.mockRestore();

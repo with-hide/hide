@@ -87,6 +87,7 @@ pub fn sign_in(
     report: &mut dyn FnMut(SignInReport) -> bool,
 ) -> HostResult<SignInAnswer> {
     let agent = agent(kind)?;
+    let elsewhere = elsewhere || agent.rule.run.is_none();
     let program = crate::profiles::program_start(agent.adapter.executables[0]);
     let home = env.home("HOME is not set, so no account can be made under it")?;
     let known = crate::profiles::accounts(env, agent.adapter)?;
@@ -230,7 +231,8 @@ fn run(
         elsewhere,
     } = *machine;
     let away = elsewhere.then(|| (&agent.rule.elsewhere, Codes::of(agent.adapter.id)));
-    let arguments = away.as_ref().map_or(&agent.rule.run, |(rule, _)| &rule.run);
+    let here = agent.rule.run.as_ref().filter(|_| !elsewhere);
+    let arguments = here.unwrap_or(&agent.rule.elsewhere.run);
     // Nothing opens where nobody sits.
     let opener = if elsewhere { "true" } else { opener };
     let io = |step: &str, error: &dyn std::fmt::Display| {
@@ -507,12 +509,31 @@ fn who(rule: &WhoRule, account: &Account) -> Option<Who> {
         let claims = claims_of(kept.pointer(claims)?.as_str()?)?;
         kept.as_object_mut()?.insert("claims".to_owned(), claims);
     }
-    let said = |pointer: &String| {
-        let text = kept.pointer(pointer)?.as_str()?.trim();
+    let text = |value: Option<&serde_json::Value>| {
+        let text = value?.as_str()?.trim();
         (!text.is_empty()).then(|| text.to_owned())
     };
+    let (first, others) = rule.id.split_first()?;
+    // One of the file's values for all of them, so no two sign-ins mix.
+    let within = match first.strip_prefix("/*") {
+        Some(below) => {
+            let mut each = kept.as_object()?.values();
+            each.find(|value| text(value.pointer(below)).is_some())?
+        }
+        None => &kept,
+    };
+    let said = |pointer: &String| {
+        text(within.pointer(pointer.strip_prefix("/*").unwrap_or(pointer.as_str())))
+    };
+    let mut id = vec![said(first)?];
+    // An account may have no team or organization to name.
+    id.extend(
+        others
+            .iter()
+            .map(|pointer| said(pointer).unwrap_or_default()),
+    );
     Some(Who {
-        id: rule.id.iter().map(said).collect::<Option<_>>()?,
+        id,
         name: said(&rule.name)?,
     })
 }
@@ -891,6 +912,55 @@ go; exit 1"#;
             heard.last(),
             Some(&page("https://sign.in/device", Some("ABCD-12345")))
         );
+    }
+
+    /// Grok's page asks to confirm a code wherever the operator sits, and its
+    /// sign-in is kept under a name of its own: one person in two teams is two
+    /// accounts, and one in none is known by the person alone.
+    #[test]
+    fn grok_is_known_by_its_person_and_team_under_any_scope() {
+        let script = r#"[ "$*" = "login --device-auth" ]
+printf '\nTo sign in, open this URL in your browser:\n\n  https://sign.in/device?user_code=ABCD-EFGH\n\n'
+printf 'Confirm this code in your browser:\n\n  ABCD-EFGH\n\n\033[90mOnly continue with a code you requested.\033[0m\n'
+go; cp "$root/left/auth.json" "$GROK_HOME""#;
+        // Another scope stands first, and is nobody's sign-in.
+        let auth = |team: Option<&str>| {
+            serde_json::json!({
+                "https://a.old::client": {"key": "k", "email": "old@example.invalid"},
+                "https://sign.in::client": {
+                    "key": "k", "user_id": "me", "team_id": team, "email": "me@example.invalid",
+                },
+            })
+            .to_string()
+        };
+        let (one, other) = (Some("one"), Some("other"));
+        for (new, team, again) in [(one, one, true), (one, other, false), (None, None, true)] {
+            let fixture = Fixture::new("grok", script);
+            assert!(fixture.agent.rule.run.is_none());
+            fixture.write("left/auth.json", &auth(new));
+            let there = fixture.root.join("there");
+            std::fs::create_dir(&there).unwrap();
+            fixture.write("there/auth.json", &auth(team));
+            let root = fixture.root.clone();
+            let known = fixture.known(&[&there]);
+            let (answer, heard) = fixture.sign_in_for(true, &known, &|report| {
+                if matches!(report, SignInReport::Address { .. }) {
+                    std::fs::write(root.join("go"), "").unwrap();
+                }
+                true
+            });
+            let asked = page(
+                "https://sign.in/device?user_code=ABCD-EFGH",
+                Some("ABCD-EFGH"),
+            );
+            assert!(heard.contains(&asked));
+            let who = match answer.unwrap() {
+                SignInAnswer::SameAccount { who, .. } if again => who,
+                SignInAnswer::SignedIn { who, .. } if !again => who,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(who.as_deref(), Some("me@example.invalid"));
+        }
     }
 
     /// Codex prints the page it opens, and says who signed in in the claims of
