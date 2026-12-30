@@ -1987,6 +1987,18 @@ fn a_devices_account_is_signed_in_with_a_code_between_its_page_and_its_agent() {
     );
     assert!(here.asked.lock().unwrap().is_empty());
 
+    // This machine's from a window at another one goes the same way, and a
+    // code the agent refuses says so.
+    here.reads_codes.store(true, SeqCst);
+    here.refuses.store(true, SeqCst);
+    let node = shared.lock().unwrap().node.to_string();
+    let away = serde_json::json!({"op": "start", "request_id": "two", "device_id": node,
+        "agent": "claude-code", "away": true});
+    assert!(sign_in(
+        &shared,
+        serde_json::json!({"op": "end", "request_id": "two"})
+    ));
+
     // An agent whose page never comes back to it signs in with a code on this
     // machine too.
     let grok = serde_json::json!({"op": "start", "request_id": "grok",
@@ -2003,17 +2015,6 @@ fn a_devices_account_is_signed_in_with_a_code_between_its_page_and_its_agent() {
     let end = serde_json::json!({"op": "end", "request_id": "grok"});
     assert!(sign_in(&shared, end));
 
-    // This machine's from a window at another one goes the same way, and a
-    // code the agent refuses says so.
-    here.reads_codes.store(true, SeqCst);
-    here.refuses.store(true, SeqCst);
-    let node = shared.lock().unwrap().node.to_string();
-    let away = serde_json::json!({"op": "start", "request_id": "two", "device_id": node,
-        "agent": "claude-code", "away": true});
-    assert!(sign_in(
-        &shared,
-        serde_json::json!({"op": "end", "request_id": "two"})
-    ));
     assert!(sign_in(&shared, away));
     let waits = sign_in_reads(&shared, Waiting);
     assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));
