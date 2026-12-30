@@ -338,6 +338,7 @@ export function App() {
   // on is the top of them, so its coming and going moves no other.
   const remoteScreen = useUiStore((s) => s.remoteScreen);
   const noticeFloor = useUiStore((s) => s.noticeFloor);
+  const noticeShift = useUiStore((s) => s.noticeShift);
   const notices: [string, ReactNode][] = [
     ["connection", <ConnectionNotice actions={actions} />],
     ["agent_close_notice", <AgentCloseNotice actions={actions} />],
@@ -404,7 +405,7 @@ export function App() {
                 </>
               )}
             </div>
-            <ToastStack floor={noticeFloor}>{notices.map(leftOut)}</ToastStack>
+            <ToastStack floor={noticeFloor} shift={noticeShift}>{notices.map(leftOut)}</ToastStack>
             {overlays.map(leftOut)}
           </div>
         </RenderBoundary>

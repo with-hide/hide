@@ -13,7 +13,7 @@ import type { LaneFrame, LaneSizes, WorkspaceView } from "../workspace";
 import { hideAiSceneProject } from "./HideAiScene";
 import { blankWorkspaceView } from "../blankRows";
 
-export const MEMORY_SCENE_STATES = ["workspace", "correction", "off", "ai_not_ready", "analyzing", "empty", "unreadable", "forgotten", "verifying", "reconsent", "checking", "check_budget_exhausted", "evicted", "full", "upkeep", "habit"] as const;
+export const MEMORY_SCENE_STATES = ["workspace", "outdated", "off", "ai_not_ready", "analyzing", "empty", "unreadable", "forgotten", "verifying", "reconsent", "checking", "check_budget_exhausted", "evicted", "full", "upkeep", "habit"] as const;
 export type MemorySceneState = (typeof MEMORY_SCENE_STATES)[number];
 export type MemorySceneLanguage = "en" | "ko" | "zh-CN" | "ja";
 export type MemorySceneParams = { theme: "light" | "dark"; state: MemorySceneState; width: number; language: MemorySceneLanguage };
@@ -64,12 +64,11 @@ const EXPANDED: ProjectMemory["expanded"] = {
 export function memorySceneProject(state: MemorySceneState): ProjectMemory {
   const base: ProjectMemory = {
     workspace_id: "herdr-ide", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-    rows: ROWS, questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
+    rows: ROWS, analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
   };
   switch (state) {
     case "workspace":
       return { ...base, expanded: EXPANDED };
-    case "correction": return { ...base, rows: [{ ...ROWS[6]!, title: "Use the repository verification script", body_preview: "Use the verification script so local checks and CI use the same toolchain." }], questions: [{ kind: "docs_disagree", number: ROWS[6]!.number, title: "Use the repository verification script", document: { authority: "card_newer", document: "docs/TESTING.md", document_at_unix_ms: Date.now(), operator_at_unix_ms: Date.now() - 1440 * MINUTE, operator_line: "검증은 저장소 스크립트로 해. 로컬이랑 CI가 같아야 해", document_sentence: "Run cargo test and pnpm test directly before a merge.", replacement: "Run the repository verification script before a merge." } }] };
     case "off": return { ...base, enabled: false, usable_cards: 0 };
     case "ai_not_ready": return { ...base, analysis: "ai_not_ready" };
     case "analyzing": return { ...base, analysis: "analyzing" };
@@ -79,6 +78,11 @@ export function memorySceneProject(state: MemorySceneState): ProjectMemory {
     case "checking": return { ...base, usable_cards: 0, analysis: "checking", checking_card: 17, rows: [{ ...ROWS[0]!, verifying: true }, { ...ROWS[5]!, verifying: true }] };
     case "check_budget_exhausted": return { ...base, usable_cards: 0, analysis: "check_budget_exhausted", check_resume_at_unix_ms: (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000, rows: [{ ...ROWS[0]!, verifying: true }, { ...ROWS[5]!, verifying: true }] };
     case "verifying": return { ...base, rows: [{ ...ROWS[0]!, verifying: true }, ROWS[5]!, { ...ROWS[6]!, verifying: true }] };
+    // Hide went by the document over a memory: the row is dim, and its open card shows both and how to say otherwise.
+    case "outdated": {
+      const document = { authority: "outdated" as const, document: "docs/README.md", document_at_unix_ms: Date.now() - 2 * 1440 * MINUTE, operator_at_unix_ms: Date.now() - 9 * 1440 * MINUTE, operator_line: "초록 되면 머지해", document_sentence: null, replacement: null };
+      return { ...base, rows: [ROWS[0]!, { ...ROWS[6]!, promotion: null, title: "CI가 초록이면 PR 머지", document_comparison: document }, ROWS[5]!], expanded: { ...EXPANDED!, number: ROWS[6]!.number, body: "CI가 초록이면 PR을 머지한다.", cited_paths: [], sources: [], previous: null, document_comparison: { authority: "outdated", document: document.document, document_text: "docs/CODE_REVIEW.md says which grades block a merge.", document_at_unix_ms: document.document_at_unix_ms, operator_text: document.operator_line, operator_at_unix_ms: document.operator_at_unix_ms, source_session: null, document_sentence: null, replacement: null } } };
+    }
     case "forgotten": return { ...base, rows: ROWS.filter((card) => card.number !== 9), forgotten: 9 };
     case "evicted": return { ...base, evicted_cards: 3, evicted_through_unix_ms: Date.now() - 5 * MINUTE };
     case "full": return { ...base, capacity_reached: true, evicted_cards: 3, evicted_through_unix_ms: Date.now() - 5 * MINUTE };
@@ -145,7 +149,7 @@ export function MemoryScene({ theme, state, width, language }: MemorySceneParams
     ui_state: { interface_language: language },
   }) as unknown as SnapshotRest, [state, language]);
   useLayoutEffect(() => {
-    useShellStore.setState({ rest, memory: { project: memorySceneProject(state) }, suggestions: { project: { ...hideAiSceneProject(state === "off" ? "off" : "memory"), counts: { suggestions: 5, rail: 5 } } }, connection: "gone" });
+    useShellStore.setState({ rest, memory: { project: memorySceneProject(state) }, suggestions: { project: { ...hideAiSceneProject(state === "off" ? "off" : "memory"), counts: { suggestions: 5 } } }, connection: "gone" });
     useUiStore.setState({ hideAiTab: "memory" });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");

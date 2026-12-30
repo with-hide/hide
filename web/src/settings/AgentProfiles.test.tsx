@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { emptyScope } from "../../test/legacyAgentScope";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
-import type { AgentProfileAnswer, Device, KitAgent, KitPiece, MachineAgentProfiles } from "../snapshot";
+import type { AccountSignIn, AgentProfileAnswer, Device, KitAgent, KitPiece, MachineAgentProfiles } from "../snapshot";
 import { useStartPanel } from "../startDraft";
 import { useShellStore } from "../store";
 import type { DispatchFn } from "../ws";
@@ -33,7 +33,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unknown[] = []) {
+async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unknown[] = [], ui_state: Record<string, unknown> = {}, others: Device[] = []) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
   const events: Parameters<DispatchFn>[0][] = [];
@@ -42,7 +42,9 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
   document.body.append(container);
   const root = createRoot(container);
   const saved = useShellStore.getState();
-  const rest = (answer?: AgentProfileAnswer) => ({ navigator: { focused_device_id: "local", devices: [device(profiles)], workspaces }, status: { agent_profile_answer: answer }, ui_state: {} });
+  let slot: AccountSignIn | null = null;
+  let answered: AgentProfileAnswer | undefined;
+  const rest = (answer = answered) => { answered = answer; return { navigator: { focused_device_id: "local", devices: [device(profiles), ...others], workspaces }, status: { agent_profile_answer: answer, account_sign_in: slot }, ui_state }; };
   await act(async () => {
     useShellStore.setState({ connection: "live", rest: rest() } as never);
     root.render(<TooltipProvider><AgentsTab actions={actions} /></TooltipProvider>);
@@ -63,7 +65,14 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
     const last = changes().at(-1)!;
     await act(async () => { useShellStore.setState({ rest: rest({ request_id: last.request_id, device_id: "local", state: "done", ...over }) } as never); });
   };
-  return { q, all, click, type, changes, answer, events, unmount: async () => { await act(async () => root.unmount()); useShellStore.setState(saved, true); } };
+  const signIns = () => events.filter((event) => event.kind === "agent_account_sign_in").map((event) => event.payload as { op: string; request_id: string; device_id?: string; agent?: string; away?: boolean });
+  /** Where the core's slot of the last sign-in stands; none once it is gone. */
+  const signedIn = async (over: Partial<AccountSignIn> | null) => {
+    const last = signIns().filter((event) => event.op === "start").at(-1)!;
+    slot = over && { request_id: last.request_id, device_id: last.device_id!, agent: last.agent!, state: "waiting", ...over };
+    await act(async () => { useShellStore.setState({ rest: rest() } as never); });
+  };
+  return { q, all, click, type, changes, answer, signIns, signedIn, events, unmount: async () => { await act(async () => root.unmount()); useShellStore.setState(saved, true); } };
 }
 
 it("adds nothing to the tab on a machine whose profiles were never read, and only an add button per agent with no profile (B1)", async () => {
@@ -82,6 +91,12 @@ it("adds nothing to the tab on a machine whose profiles were never read, and onl
 it("adds a profile through the core, shows the machine's refusal under its field, and closes once it is added (B3, B4)", async () => {
   const tab = await mount(listed());
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  // The two ways come first, and nothing opens before one is picked.
+  expect(tab.q("[data-account-sign-in='choose']")).not.toBeNull();
+  await tab.click(tab.q('[data-account-add-way="form"]'));
+  await tab.click(tab.q("[data-profile-back]"));
+  await tab.click(tab.q('[data-account-add-way="form"]'));
+  expect(tab.signIns()).toEqual([]);
   expect(tab.q("[data-profile-dialog='add']")).not.toBeNull();
   await tab.type(tab.q("#profile-add-name"), " work ");
   await tab.type(tab.q("#profile-add-account"), "~/.claude");
@@ -276,4 +291,156 @@ it("keeps only profile names and the default mark when the device disconnects", 
   expect(tab.all("[data-profile-state], [data-profile-usage]")).toHaveLength(0);
   expect(tab.changes()).toEqual([]);
   await tab.unmount();
+});
+
+it("offers to switch accounts by itself only where a conversation can go to another account, and keeps one out of it from its dialog", async () => {
+  const other = { ...work, id: "p-agy", kind: "antigravity", name: "agy" };
+  const off = await mount(listed([work, other]));
+  // Codex has one account, and Hide cannot carry an Antigravity conversation.
+  expect(off.all("[data-auto-switch]").map((row) => row.dataset.autoSwitch)).toEqual(["claude-code"]);
+  const at = (tab: typeof off) => tab.q('[data-auto-switch="claude-code"] [role="switch"]');
+  expect(at(off)?.getAttribute("aria-checked")).toBe("false");
+  await off.click(at(off));
+  expect(off.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "enable", agent: "claude-code", enabled: true } });
+  await off.unmount();
+  document.body.innerHTML = "";
+
+  const on = await mount(listed([work]), [], { auto_switch: { agents: ["claude-code"], skipped: ["claude-code/p-work"] } });
+  expect(at(on)?.getAttribute("aria-checked")).toBe("true");
+  expect(on.all("[data-profile-skipped]").map((row) => row.dataset.profileSkipped)).toEqual(["p-work"]);
+  await on.click(on.q('[data-profile-row="default"] button'));
+  const switchedTo = on.q("[data-profile-switched-to='default'] [role='switch']");
+  expect(switchedTo?.getAttribute("aria-checked")).toBe("true");
+  await on.click(switchedTo);
+  expect(on.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "skip", agent: "claude-code", profile: "default", skipped: true } });
+  await on.unmount();
+});
+
+it("signs a new account in in the browser, offers its email as the name, and adds it", async () => {
+  const tab = await mount(listed(), [], { auto_switch: { agents: ["claude-code"], skipped: [] } });
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
+  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", agent: "claude-code", away: false }]);
+  expect(tab.q("[data-account-sign-in='waiting']")).not.toBeNull();
+  expect(tab.q("[data-account-sign-in-copy]")).toBeNull();
+  await tab.signedIn({ address: "https://sign.in/here" });
+  expect(tab.q("[data-account-sign-in-copy]")).not.toBeNull();
+
+  await tab.signedIn({ state: "signed_in", folder: "/accounts/new", who: "me@example.invalid" });
+  expect(tab.q("[data-account-sign-in-who]")?.textContent).toContain("Signed in as me@example.invalid");
+  expect((tab.q("#account-sign-in-name") as HTMLInputElement).value).toBe("me@example.invalid");
+  expect(document.activeElement?.id).toBe("account-sign-in-name");
+  await tab.click(tab.q('[data-profile-switched-to="new"] [role="switch"]'));
+  await tab.click(tab.q("[data-profile-submit]"));
+  const add = { op: "add", kind: "claude-code", name: "me@example.invalid", account: "/accounts/new", program: null, env: [], shares: true };
+  expect(tab.changes().at(-1)?.change).toEqual(add);
+  // The name is refused under its field, and typed anew.
+  await tab.answer({ state: "refused", code: "profile_refused", field: "name", reason: "name_taken" });
+  expect(tab.q("[data-account-sign-in='named']")?.textContent).toContain("This agent already has a profile with this name.");
+  await tab.type(tab.q("#account-sign-in-name"), "Personal 2");
+  await tab.click(tab.q('[data-profile-shares="new"] [role="switch"]'));
+  await tab.click(tab.q("[data-profile-submit]"));
+  expect(tab.changes().at(-1)?.change).toEqual({ ...add, name: "Personal 2", shares: false });
+  await tab.answer({ added: "p-new" });
+  expect(tab.q("[data-account-sign-in]")).toBeNull();
+  expect(tab.events.at(-1)).toMatchObject({ kind: "auto_switch_set", payload: { op: "skip", agent: "claude-code", profile: "p-new", skipped: true } });
+  expect(tab.signIns()).toHaveLength(1);
+  await tab.unmount();
+});
+
+it("shares the default account's rules and skills from an account's dialog, and only where an account can", async () => {
+  const agy = { ...work, id: "p-agy", kind: "antigravity", name: "agy", account: null };
+  const tab = await mount(listed([{ ...work, shares: true }, agy]));
+  await tab.click(tab.q('[data-profile-row="p-work"] button'));
+  await tab.answer({ values: [["A", "1"]] });
+  const at = tab.q('[data-profile-shares="p-work"] [role="switch"]');
+  expect(at?.getAttribute("aria-checked")).toBe("true");
+  await tab.click(at);
+  expect(tab.changes().at(-1)?.change).toEqual({ op: "share", id: "p-work", on: false });
+  await tab.unmount();
+
+  const other = await mount(listed([agy]));
+  await other.click(other.q('[data-profile-row="p-agy"] button'));
+  expect(other.q("[data-profile-dialog]")).not.toBeNull();
+  expect(other.q("[data-profile-shares]")).toBeNull();
+  await other.unmount();
+});
+
+it("signs a device's account in with the page opened here, and a code to paste or to type", async () => {
+  const studio = { ...device(listed()), id: "studio", label: "Studio", kind: "remote", state: "ready" } as Device;
+  const tab = await mount(listed(), [], {}, [studio]);
+  const opened = vi.spyOn(window, "open").mockReturnValue(null);
+  await tab.click(tab.q('[data-agents-machine="studio"]'));
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
+  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "studio", agent: "claude-code" }]);
+  expect(tab.q("[data-account-sign-in-machine]")?.textContent).toBe("Studio");
+  expect(tab.q("[data-account-sign-in='waiting']")?.textContent).toContain("Getting the sign-in page");
+
+  await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code" });
+  await tab.click(tab.q("[data-account-sign-in-open]"));
+  expect(opened).toHaveBeenCalledWith("https://sign.in/other", "_blank", "noopener,noreferrer");
+  await tab.type(tab.q("[data-account-sign-in-code]"), "code#state");
+  await tab.click(tab.q("[data-account-sign-in-check]"));
+  expect(tab.signIns().at(-1)).toMatchObject({ op: "code", code: "code#state" });
+  await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code", state: "checking" });
+  expect(tab.q("[data-account-sign-in-code]")).toBeNull();
+  // One that did not arrive is still there to send again.
+  await tab.signedIn({ address: "https://sign.in/other", elsewhere: "paste_code", code: "code_unsent" });
+  expect(tab.q("[data-account-sign-in='waiting']")?.textContent).toContain("The code did not arrive. Paste it again.");
+  expect((tab.q("[data-account-sign-in-code]") as HTMLInputElement).value).toBe("code#state");
+  await tab.signedIn({ state: "failed", code: "code_refused" });
+  expect(tab.q("[data-account-sign-in-failed='code_refused']")).not.toBeNull();
+  await tab.click(tab.q("[data-account-sign-in-back]"));
+
+  await tab.click(tab.q('[data-inline-profiles="codex"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
+  await tab.signedIn({ address: "https://sign.in/device", elsewhere: "type_code", page_code: "ABCD-12345" });
+  expect(tab.q("[data-account-sign-in-page-code]")?.textContent).toBe("ABCD-12345");
+  expect(tab.q("[data-account-sign-in-code]")).toBeNull();
+  await tab.click(tab.q("[data-account-sign-in-open]"));
+  expect(opened).toHaveBeenLastCalledWith("https://sign.in/device", "_blank", "noopener,noreferrer");
+  opened.mockRestore();
+  await tab.unmount();
+});
+
+it("signs this machine's account in the same way from a window at another computer", async () => {
+  window.location.hash = "#node=laptop";
+  const tab = await mount(listed());
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
+  expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", away: true }]);
+  expect(tab.q("[data-account-sign-in-machine]")).not.toBeNull();
+  await tab.signedIn({ state: "failed", code: "not_installed" });
+  expect(tab.q("[data-account-sign-in-failed]")?.textContent).toContain(tab.q("[data-account-sign-in-machine]")!.textContent!);
+  await tab.unmount();
+  window.location.hash = "";
+});
+
+it("names the account the machine has already, says why nobody signed in, and ends what it leaves", async () => {
+  const tab = await mount(listed([work]));
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
+  await tab.signedIn({ state: "same_account", profile: "p-work", who: "me@example.invalid" });
+  expect(tab.q("[data-account-sign-in='same']")?.textContent).toContain("me@example.invalid is already here as work");
+  await tab.click(tab.q("[data-account-sign-in-again]"));
+  expect(tab.signIns().map((event) => event.op)).toEqual(["start", "start"]);
+  expect(tab.q("[data-account-sign-in='waiting']")).not.toBeNull();
+  await tab.signedIn({ state: "failed", code: "refused" });
+  expect(tab.q("[data-account-sign-in-failed='refused']")?.textContent).toBe("Claude Code did not finish the sign-in. No account was added.");
+  // Another window's start takes the slot: this one says it stopped.
+  await tab.click(tab.q("[data-account-sign-in-again]"));
+  await tab.signedIn({});
+  await tab.signedIn(null);
+  expect(tab.q("[data-account-sign-in-failed='other']")).not.toBeNull();
+  // Back ends it and offers the two ways again.
+  await tab.click(tab.q("[data-account-sign-in-back]"));
+  expect(tab.q("[data-account-sign-in='choose']")).not.toBeNull();
+  expect(tab.signIns().at(-1)?.op).toBe("end");
+  // Leaving Settings ends one that waits.
+  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
+  const waits = tab.signIns().at(-1)!;
+  await tab.unmount();
+  expect(tab.signIns().at(-1)).toEqual({ op: "end", request_id: waits.request_id });
 });

@@ -28,6 +28,7 @@ fn profile(id: &str, name: &str, folder: &str) -> ProfileSnapshot {
         startable: true,
         account_key: Some(AccountKey::Folder(folder.to_owned())),
         program_words: false,
+        shares: false,
         account_variables: vec![("CLAUDE_CONFIG_DIR".to_owned(), folder.to_owned())],
     }
 }
@@ -249,6 +250,7 @@ fn a_wrapper_that_runs_another_account_is_read_there_and_warns_on_its_profile() 
                     account_variables: vec![("CLAUDE_CONFIG_DIR".into(), folder.into())],
                     account_key: Some(AccountKey::Folder(folder.into())),
                     program_words: false,
+                    shares: false,
                 }
             })
             .collect(),

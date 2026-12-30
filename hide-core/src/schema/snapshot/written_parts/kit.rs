@@ -6,11 +6,12 @@ use super::store::report;
 use super::{Written, assert_described, text, value};
 use crate::agent_profiles::{AnswerState, InUse, ProfileAnswer};
 use crate::model::{
-    CodexDaemonOffSnapshot, FirstRun, FirstRunChoices, FirstRunProjectForm, FirstRunStep,
-    FirstRunWay, KitAgentSnapshot, KitCheckFailure, KitComponentSnapshot, KitFeatureSnapshot,
-    KitPieceSnapshot, KitProblemSnapshot, KitRefusalSnapshot, KitSnapshot, KitUnavailable,
-    MachineProfileRefusal, MachineProfileSnapshot, MachineProfilesSnapshot, MachineProfilesState,
-    ProfileInstall, ProfileSnapshot, ProfilesSnapshot, ProfilesState, ScreenIntro, StoreCellRef,
+    AccountSignInSnapshot, AccountSignInState, CodexDaemonOffSnapshot, FirstRun, FirstRunChoices,
+    FirstRunProjectForm, FirstRunStep, FirstRunWay, KitAgentSnapshot, KitCheckFailure,
+    KitComponentSnapshot, KitFeatureSnapshot, KitPieceSnapshot, KitProblemSnapshot,
+    KitRefusalSnapshot, KitSnapshot, KitUnavailable, MachineProfileRefusal, MachineProfileSnapshot,
+    MachineProfilesSnapshot, MachineProfilesState, ProfileInstall, ProfileSnapshot,
+    ProfilesSnapshot, ProfilesState, ScreenIntro, SignInElsewhere, StoreCellRef,
 };
 use hide_agent_adapter::Feature;
 use hide_agent_hooks::state_folder::StateVariable;
@@ -31,6 +32,7 @@ pub(super) fn written() -> Vec<Written> {
         ("Kit", value(kit_snapshot())),
         ("Kit", value(KitSnapshot::default())),
         ("AgentProfileAnswer", value(profile_answer())),
+        ("AccountSignIn", value(account_sign_in())),
         ("FirstRun", value(first_run())),
         ("FirstRunChoices", value(first_run_choices())),
         ("FirstRunChoices", value(FirstRunChoices::default())),
@@ -147,6 +149,7 @@ fn profile_snapshot() -> ProfileSnapshot {
         account_key: Default::default(),
         account_variables: Default::default(),
         program_words: Default::default(),
+        shares: true,
     }
 }
 
@@ -220,6 +223,22 @@ fn profile_answer() -> ProfileAnswer {
         hide_ai: true,
         values: Some(vec![(text("values"), text("values"))]),
         added: Some(text("added")),
+    }
+}
+
+fn account_sign_in() -> AccountSignInSnapshot {
+    AccountSignInSnapshot {
+        request_id: text("request_id"),
+        device_id: text("device_id"),
+        agent: text("agent"),
+        state: AccountSignInState::Waiting,
+        address: Some(text("address")),
+        elsewhere: Some(SignInElsewhere::PasteCode),
+        page_code: Some(text("page_code")),
+        folder: Some(text("folder")),
+        who: Some(text("who")),
+        profile: Some(text("profile")),
+        code: Some(text("code")),
     }
 }
 

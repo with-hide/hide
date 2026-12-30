@@ -213,6 +213,7 @@ pub(in crate::runtime::desk) mod tests {
             account_variables: Vec::new(),
             account_key: None,
             program_words: false,
+            shares: false,
         }
     }
 
@@ -807,6 +808,7 @@ pub(in crate::runtime::desk) mod tests {
                     ListedProfile {
                         program: Some("C:/npm/agent.cmd".into()),
                         program_words: true,
+                        shares: false,
                         ..profile(agent, "p-npm", "npm")
                     },
                     ListedProfile {

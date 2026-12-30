@@ -87,7 +87,8 @@ All test daemons and temporary files are cleaned up on failure as well as succes
 
 ## An attached check on a shared macOS builder
 
-For a remote Rust check, prepare a private clean Git checkout of the commit on the builder and check free space first.
+Where the operator keeps a shared macOS builder, such as the Mac mini, run Rust builds and tests there, not on the Mac they work at, even when `cargo` is installed on it.
+Prepare a private clean Git checkout of the commit on the builder and check free space first.
 Use the absolute remote checkout path and the same absolute lock path as every other build on that machine.
 Keep the SSH command attached and let your runtime notify you when it exits, including when it fails.
 
@@ -104,7 +105,8 @@ A busy lock (exit 75) means the check did not run. Keep independent work moving 
 The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
 Save the output in the local run evidence when a later handoff needs it.
 It checks the commit and clean tree under the lock before and after the command.
-Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
+Keep the checkout exclusive throughout.
+After the process ends, delete only that checkout's own `target/`; every other folder there belongs to another session.
 The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
 SSH probes a silent connection every 15 seconds and allows three missed replies.
 On disconnect the helper checks the host's boot session once.

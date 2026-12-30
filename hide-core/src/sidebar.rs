@@ -1081,6 +1081,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         spawn_origin_pane_id: None,
         lineage_collapsed: false,
         at_limit,
+        before_move: None,
         limit_stop: None,
         sleep: None,
         row_facts: agent.facts,

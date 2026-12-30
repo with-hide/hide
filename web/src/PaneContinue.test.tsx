@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
+import { AGENT_ADAPTERS } from "./agentAdapters";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { UsageSnapshot } from "./generated/hided-ws";
 import { initializeInterfaceI18n } from "./i18n/instance";
@@ -30,8 +31,8 @@ const at = (hour: number, minute: number) => new Date(2026, 11, 29, hour, minute
 const window = (kind: string, used_percent: number, resets_at_s: number) => ({ kind, scope: { kind: "all" }, outcome: { state: "open", used_percent, resets_at_s } });
 const limits = (...windows: unknown[]) => ({ state: "reading", value: { windows } });
 
-/** The pane of a Claude at its limit in the account `first`, on a machine that also has `second` and the agent's own. */
-async function mount(stop: Partial<AgentLimitStop>, mode: "one_line" | "off" = "one_line") {
+/** The pane of a Claude at its limit in the account `first`, on a machine that also has `second`, the agent's own and the agents `installed`. */
+async function mount(stop: Partial<AgentLimitStop>, mode: "one_line" | "off" = "one_line", installed: readonly string[] = []) {
   const accounts = ["first", "second"];
   const limit_stop = { current: "first", elsewhere: ["default", "second"], known: [], ...stop };
   vi.useFakeTimers({ now: NOW });
@@ -40,10 +41,12 @@ async function mount(stop: Partial<AgentLimitStop>, mode: "one_line" | "off" = "
   Element.prototype.scrollIntoView = () => {};
   initializeInterfaceI18n("en");
   const profiles = accounts.map((id) => ({ id, kind: "claude-code", name: id, account: `/accounts/${id}`, program: null, env_keys: [], version: 1 }));
+  const codexWork = { ...profiles[0]!, id: "codex-work", kind: "codex", name: "work" };
+  const missing = AGENT_ADAPTERS.map((row) => row.id).filter((id) => id !== "claude-code" && !installed.includes(id));
   const subject = { cause: "screen", asks: "usage_limit" } as const;
   const agent = legacyAgentRow({ pane_id: "p1", agent_kind: "claude", demand: "error", ask_subject: subject, limit_stop });
   const rest = {
-    navigator: { siblings_shown: 5, devices: [{ id: agent.device_id, kind: "local", kit: { profiles: { state: "listed", version: 1, profiles, defaults: {} } } }] },
+    navigator: { siblings_shown: 5, devices: [{ id: agent.device_id, kind: "local", kit: { agents: missing.map((id) => ({ id, availability: "not_installed" })), profiles: { state: "listed", version: 1, profiles: [...profiles, codexWork], defaults: {} } } }] },
     status: { pane_focus_request: null },
     ui_state: { pane_turn_row_mode: mode },
   } as unknown as SnapshotRest;
@@ -103,4 +106,41 @@ it("stands on the head while the View menu draws no second row", async () => {
   expect(container.querySelector("[data-pane-header-band]")).toBeNull();
   await pick("second");
   expect(events).toEqual(moved("second"));
+});
+
+it("says only where the conversation goes while it moves", async () => {
+  const { container, button } = await mount({ moving: { to: "second" } });
+  expect(container.querySelector("[data-pane-own-progress]")!.textContent).toBe("Moving to second");
+  expect(button()).toBeNull();
+});
+
+it("says that every account is at its limit once each refused the agent", async () => {
+  const { said, button } = await mount({ spent: true });
+  expect(said()).toBe("Every account is at its limit");
+  expect(button()).not.toBeNull();
+});
+
+it("offers the other agents its machine has under its accounts, and asks once before its work goes to one", async () => {
+  const { button, pick, events } = await mount({ known_agents: ["codex/codex-work"] }, "one_line", ["codex"]);
+  await act(async () => { button()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const offered = [...document.querySelectorAll("[data-pane-continue-to]")].map((row) => row.getAttribute("data-pane-continue-to"));
+  expect(offered).toEqual(["default", "second", "codex/default", "codex/codex-work"]);
+  await act(async () => { document.querySelector<HTMLElement>('[data-pane-continue-to="codex/default"]')!.click(); });
+  expect(events).toEqual([]);
+  expect(asked()!.textContent).toContain("Continue in Codex?");
+  await act(async () => { [...asked()!.querySelectorAll("button")].at(-1)!.click(); });
+  const handed = (profile: string) => ({ schema_version: 2, kind: "agent_continue", payload: { pane_id: "p1", profile, agent: "codex" } });
+  expect(events).toEqual([handed("default")]);
+  await pick("codex/codex-work");
+  expect(events).toEqual([handed("default"), handed("codex-work")]);
+});
+
+it("offers another agent where the agent has one account, and names it while and after its work moves", async () => {
+  expect((await mount({ elsewhere: [] }, "one_line", ["codex"])).button()).not.toBeNull();
+  await unmount();
+  const failed = await mount({ failed: { agent: "codex", to: "work", code: "agent_switch_not_opened" } });
+  expect(failed.said()).toBe("Could not open it on Codex work · the conversation is still here");
+  await unmount();
+  const { container } = await mount({ moving: { agent: "codex", to: null } });
+  expect(container.querySelector("[data-pane-own-progress]")!.textContent).toBe("Handing over to Codex");
 });

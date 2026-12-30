@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) mod access;
 mod account_reports;
+mod account_sign_in;
 mod agent_areas;
 mod agent_asks;
 pub(crate) mod agent_catalog;
@@ -207,6 +208,8 @@ pub(crate) use store_cli::StoreAskWhat;
 
 use agent_areas::AgentLayoutPayload;
 use agent_groups::AgentGroupPayload;
+use agent_sleep::auto_switch::AutoSwitchSetPayload;
+pub(crate) use agent_sleep::auto_switch::BeforeMove;
 use agent_sleep::switch::AgentContinuePayload;
 use agent_sleep::{AgentSleepSetPayload, AgentWakePayload, SleepingSessionPayload};
 use control_lane::ControlLane;
@@ -2145,6 +2148,9 @@ pub struct Runtime {
     /// The panes whose agent moves to another profile of its own, and how
     /// each move ended until its caller is told (`hide agent switch`).
     agent_switches: HashMap<String, agent_sleep::switch::AgentSwitch>,
+    /// The accounts that refused each pane's agent, one a pane, dropped with
+    /// it.
+    auto_switch_tried: HashMap<String, agent_sleep::auto_switch::Tried>,
     /// Each machine's last memory pressure answer, by device id (the core's
     /// own under its node id), which each machine's coordinator reads off
     /// the lock and the minute decision acts on: one entry per machine.
@@ -2312,6 +2318,11 @@ pub struct Runtime {
     /// count it started under, so the core can tell a read that began before
     /// a removal from one that began after it.
     worktree_removals: u64,
+    /// What the stored worktree catalog of this machine answers.
+    worktrees_answered: Option<crate::worktrees::WorktreeRequest>,
+    /// The reads of worktrees a command waits for, at most one a machine:
+    /// what is asked later holds what was asked before.
+    awaited_worktrees: Vec<crate::worktree_command::WorktreesRead>,
     /// Checkouts a settled removal dropped from the catalog, with the count
     /// that dropped them. A read that started earlier still lists them; a
     /// read that started later retires the entry.
@@ -2336,6 +2347,9 @@ pub struct Runtime {
     next_repository_clone_id: u64,
     /// The clone `snapshot.repository_clone` reports, while its worker runs.
     repository_clone_job: Option<clone::CloneJob>,
+    /// The sign-in of a new account in the `account_sign_in` slot.
+    account_sign_in_job: Option<account_sign_in::SignInJob>,
+    account_added: Option<account_sign_in::AddedAccount>,
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
@@ -3004,6 +3018,7 @@ impl Runtime {
             node_sleep_shown_tabs: HashMap::new(),
             agent_sleep_backoff: HashMap::new(),
             agent_switches: HashMap::new(),
+            auto_switch_tried: HashMap::new(),
             memory_pressure: HashMap::new(),
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),
@@ -3056,6 +3071,8 @@ impl Runtime {
             review_merge_proofs: BTreeMap::new(),
             worktree_generation: 0,
             worktree_removals: 0,
+            worktrees_answered: None,
+            awaited_worktrees: Vec::new(),
             removed_worktrees: Vec::new(),
             next_worktree_removal_id: 0,
             unlisted_worktree_removal: None,
@@ -3064,6 +3081,8 @@ impl Runtime {
             next_task_operation_id: 0,
             next_repository_clone_id: 0,
             repository_clone_job: None,
+            account_sign_in_job: None,
+            account_added: None,
             next_ssh_hosts_id: 0,
             ssh_hosts_job: None,
             agent_definitions: None,

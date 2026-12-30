@@ -4,6 +4,9 @@ This document says what every review of a change in this repository looks at, ho
 It applies to anyone who reviews: a person, a mission's reviewer agent, a reviewer started by hand, and the author reading their own diff before opening a pull request.
 `CONTRIBUTING.md` owns the gates a pull request must pass; this document owns the judgment a gate cannot make.
 
+A new review or verification agent in this repository is a Claude one, never a Codex one, whichever agent wrote the change.
+That replaces, for this repository only, the advice in `hide mission help review` and `hide task help` to prefer a different kind of agent than the author's; how a worker is chosen does not change.
+
 ## Why this exists
 
 Most of the bugs this repository has shipped did not come from a wrong line.
@@ -60,7 +63,7 @@ So every review covers the perspectives below, and names the perspective of each
 - A test asserts what a caller observes, with the expected answer taken from outside the implementation.
 - A test that costs more to keep than it returns, or that would still pass with the fix reverted, is a finding.
   Apply [Choosing what to keep](testing/strategy.md#choosing-what-to-keep) to each disputed assertion.
-- Dropping a distinct failure path, OS or device check without equivalent protection or a retired requirement is a finding.
+- Dropping a distinct failure path, OS or device check is a finding unless equivalent protection remains, the requirement is retired, or the pull request shows that the fault would do a user little harm.
   For a replacement, check that the surviving test fails on the fault and runs where needed.
   Treat an unexplained loss of input or data as a possible product defect even when a retry passed.
 - A mission plan's verification row that rests on a weaker check than its claim needs (a unit test for a flow a user performs, an isolated-app row missing on a node that changes what a user runs) is an ordinary finding; `docs/VERIFICATION.md`, Pick the check by the claim, names the check each claim needs.

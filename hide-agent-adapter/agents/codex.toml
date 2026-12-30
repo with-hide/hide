@@ -84,6 +84,27 @@ by = "folder"
 at = "login"
 any = ["/OPENAI_API_KEY", "/tokens/access_token"]
 
+# Its sign-in in a new account's folder, measured with 0.180.0 (2026-12-29): it
+# opens its page itself, whatever `BROWSER` says, and prints the same one. A
+# team's account id is every member's, so the email tells two of them apart.
+[account.sign_in]
+run = ["login"]
+
+# It prints a page and a code to type there, and asks by itself whether it was.
+[account.sign_in.elsewhere]
+run = ["login", "--device-auth"]
+
+[account.sign_in.who]
+claims = "/tokens/id_token"
+id = ["/tokens/account_id", "/claims/email"]
+name = "/claims/email"
+
+# A linked skill folder and a linked AGENTS.md are both read (0.180.0,
+# `codex debug prompt-input`); Codex keeps `skills/.system` of its own.
+[account.shared]
+whole = ["AGENTS.md", "agents", "prompts"]
+each = ["skills"]
+
 [account.vars]
 CODEX_HOME = { default = "~/.codex", profile = "{account}", isolated_home = true }
 

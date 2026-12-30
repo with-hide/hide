@@ -21,6 +21,7 @@ fn profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         empty_env_keys: Vec::new(),
         version: 1,
         program_words: false,
+        shares: false,
         install: None,
         folder: None,
         hook: None,
@@ -1183,6 +1184,7 @@ fn a_project_default_being_removed_is_passed_over_by_the_start_and_the_screen_al
             account_variables: Vec::new(),
             account_key: Some(AccountKey::Folder(format!("/home/me/accounts/{name}"))),
             program_words: false,
+            shares: false,
         };
     let list = hide_node_link::profiles::ProfileList {
         version: 4,
@@ -1715,4 +1717,318 @@ fn a_copy_with_a_folder_of_its_own_starts_as_itself_beside_the_agent_it_copies()
     assert!(runtime.local_kit_pending.take().is_some(), "its hook goes");
     assert!(!crate::agent_sleep::sleeps_kind("mine"));
     assert_eq!(hide_agent_adapter::start_kind("mine"), None);
+}
+
+/// A node whose sign-in names its page, then waits until it is let go of or
+/// `finish` is raised, and answers with an account in `FOLDER`, or that
+/// nobody signed in while it `refuses`. It takes the code its page gave once
+/// `reads_codes`.
+#[derive(Default)]
+struct SignsIn {
+    finish: std::sync::atomic::AtomicBool,
+    reads_codes: std::sync::atomic::AtomicBool,
+    refuses: std::sync::atomic::AtomicBool,
+    asked: Mutex<Vec<hide_node_link::protocol::Call>>,
+}
+
+const FOLDER: &str = "/home/me/.hide/accounts/claude-code/1";
+const PAGE: &str = "https://sign.in/here";
+
+impl crate::node_access::NodeLink for SignsIn {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: std::time::Duration,
+    ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+        let code = matches!(
+            call,
+            hide_node_link::protocol::Call::AccountSignInCode { .. }
+        );
+        self.asked.lock().unwrap().push(call);
+        let reads = self.reads_codes.load(std::sync::atomic::Ordering::SeqCst);
+        Ok(if code {
+            reads.into()
+        } else {
+            serde_json::Value::Null
+        }
+        .into())
+    }
+
+    fn call_with_progress(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: std::time::Duration,
+        progress: &mut dyn FnMut(serde_json::Value) -> bool,
+    ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+        self.asked.lock().unwrap().push(call);
+        progress(serde_json::json!({"report": "address", "address": PAGE, "code": "ABCD-123"}));
+        while !self.finish.load(std::sync::atomic::Ordering::SeqCst) {
+            if !progress(serde_json::json!({"report": "waiting"})) {
+                let ended = serde_json::json!({"answer": "failed", "failure": "cancelled"});
+                return Ok(ended.into());
+            }
+            std::thread::yield_now();
+        }
+        if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
+            let refused = serde_json::json!({"answer": "failed", "failure": "refused"});
+            return Ok(refused.into());
+        }
+        let signed_in = serde_json::json!({"answer": "signed_in", "folder": FOLDER, "who": "me@example.invalid"});
+        Ok(signed_in.into())
+    }
+}
+
+/// The runtime of `listed` with a node that signs in.
+fn signing_in() -> (SharedRuntime, Arc<SignsIn>) {
+    let node = Arc::new(SignsIn::default());
+    let mut runtime = listed();
+    runtime.use_own_node(Arc::clone(&node) as _);
+    let shared = SharedRuntime::new(runtime);
+    shared.lock().unwrap().worker_context = Some(RuntimeWorkerContext {
+        runtime: shared.weak(),
+        notifier: crate::handle::ChangeNotifier::noop(),
+    });
+    (shared, node)
+}
+
+fn sign_in(shared: &SharedRuntime, payload: serde_json::Value) -> bool {
+    let event = serde_json::json!({
+        "schema_version": SCHEMA_VERSION, "kind": "agent_account_sign_in", "payload": payload,
+    });
+    let event = serde_json::to_vec(&event).unwrap();
+    shared.lock().unwrap().dispatch_json(&event)
+}
+
+fn start_sign_in(shared: &SharedRuntime, request: &str, machine: Option<&str>) {
+    let node = shared.lock().unwrap().node.to_string();
+    let payload = serde_json::json!({"op": "start", "request_id": request,
+        "device_id": machine.unwrap_or(&node), "agent": "claude-code"});
+    assert!(sign_in(shared, payload));
+}
+
+/// Waits until the sign-in in the slot reads as `state`, one that waits with
+/// its page.
+fn sign_in_reads(
+    shared: &SharedRuntime,
+    state: crate::model::AccountSignInState,
+) -> crate::model::AccountSignInSnapshot {
+    let waits = state == crate::model::AccountSignInState::Waiting;
+    let shown = || {
+        let runtime = shared.lock().unwrap();
+        let shown = runtime.snapshot.status.account_sign_in.clone();
+        shown.filter(|shown| shown.state == state && shown.address.is_some() == waits)
+    };
+    wait_for("the sign-in", || shown().is_some());
+    shown().unwrap()
+}
+
+fn discards(node: &SignsIn) -> usize {
+    let asked = node.asked.lock().unwrap();
+    let discard = |call: &&hide_node_link::protocol::Call| matches!(call, hide_node_link::protocol::Call::AccountSignInDiscard { kind, folder } if kind == "claude-code" && folder == FOLDER);
+    asked.iter().filter(discard).count()
+}
+
+/// The add of the account in `FOLDER`, begun, and what the node said.
+fn added(
+    runtime: &mut Runtime,
+    result: Result<(), &'static str>,
+) -> (profiles::Prepared, profiles::Outcome) {
+    let (_, outcome) = removal(runtime, result);
+    let node = runtime.node.to_string();
+    let add = profiles::Change::Add {
+        kind: "claude-code".into(),
+        name: "me".into(),
+        account: Some(hide_agent_adapter::AccountRef::Folder(FOLDER.into())),
+        program: None,
+        env: Vec::new(),
+        default: false,
+        shares: false,
+    };
+    let mut job = runtime.prepare_agent_profiles(&node, add, None).unwrap();
+    // The test answers it, under the lock a dropped job would take.
+    job.settled = true;
+    (job, outcome)
+}
+
+/// `계정 추가`: the window is told the page, then who signed in and where the
+/// account waits. The ordinary add takes it out of the slot; the window that
+/// lets go of it has the machine take it away, but never while its add is on
+/// the way: only that add's refusal does then, and an add nobody answered
+/// takes nothing away.
+#[test]
+fn a_new_account_waits_for_its_name_or_is_taken_away_again() {
+    use crate::model::AccountSignInState::{SignedIn, Waiting};
+    let answers = [
+        (None, 1),
+        (Some(Ok(())), 0),
+        (Some(Err(profiles::REFUSED)), 1),
+        (Some(Err(profiles::UNANSWERED)), 0),
+    ];
+    for (adds, taken_away) in answers {
+        let (shared, node) = signing_in();
+        start_sign_in(&shared, "one", None);
+        let waits = sign_in_reads(&shared, Waiting);
+        assert_eq!(waits.address.as_deref(), Some(PAGE));
+        node.finish.store(true, std::sync::atomic::Ordering::SeqCst);
+        let waits = sign_in_reads(&shared, SignedIn);
+        assert_eq!(waits.folder.as_deref(), Some(FOLDER));
+        assert_eq!(waits.who.as_deref(), Some("me@example.invalid"));
+        assert_eq!(waits.address, None);
+        // Another change of the machine's profiles holds nothing.
+        shared.lock().unwrap().agent_profile_busy = adds.is_none();
+        let add = adds.map(|result| added(&mut shared.lock().unwrap(), result));
+        let end = serde_json::json!({"op": "end", "request_id": "one"});
+        assert!(sign_in(&shared, end));
+        let slot = || {
+            shared
+                .lock()
+                .unwrap()
+                .snapshot
+                .status
+                .account_sign_in
+                .clone()
+        };
+        assert_eq!(slot(), None);
+        if let Some((job, outcome)) = &add {
+            assert_eq!(discards(&node), 0, "its add is on the way");
+            shared.lock().unwrap().settle_agent_profiles(job, outcome);
+        }
+        if taken_away == 1 {
+            wait_for("the account's end", || discards(&node) == 1);
+        }
+        assert_eq!(discards(&node), taken_away);
+    }
+
+    // A window that stays: a refused add leaves the account to be named again,
+    // and the one that is made takes it out of the slot.
+    let (shared, node) = signing_in();
+    node.finish.store(true, std::sync::atomic::Ordering::SeqCst);
+    start_sign_in(&shared, "one", None);
+    sign_in_reads(&shared, SignedIn);
+    for (result, waits) in [(Err(profiles::REFUSED), true), (Ok(()), false)] {
+        let mut runtime = shared.lock().unwrap();
+        let (job, outcome) = added(&mut runtime, result);
+        runtime.settle_agent_profiles(&job, &outcome);
+        assert_eq!(runtime.snapshot.status.account_sign_in.is_some(), waits);
+    }
+    assert_eq!(discards(&node), 0);
+}
+
+/// A device's account is signed in on the device, by an operator who sits
+/// here: the slot carries the page and its code, and hands the device the code
+/// they paste. One that is not whole goes nowhere, and one that did not arrive
+/// can be pasted again.
+#[test]
+fn a_devices_account_is_signed_in_with_a_code_between_its_page_and_its_agent() {
+    use crate::model::{
+        AccountSignInState::{Checking, Failed, SignedIn, Waiting},
+        SignInElsewhere,
+    };
+    use hide_node_link::protocol::Call;
+    use std::sync::atomic::Ordering::SeqCst;
+    let (shared, here) = signing_in();
+    start_sign_in(&shared, "one", Some("device"));
+    let refused = sign_in_reads(&shared, Failed);
+    assert_eq!(refused.code.as_deref(), Some("machine_unknown"));
+
+    let device = Arc::new(SignsIn::default());
+    let ready = hosts::HostPhase::Ready {
+        host: Arc::clone(&device) as _,
+        platform: "linux x86_64".to_owned(),
+        helper_path: None,
+        windows_drives: None,
+    };
+    shared
+        .lock()
+        .unwrap()
+        .device_hosts
+        .insert("device".to_owned(), hosts::DeviceHost::new(ready, 1));
+    start_sign_in(&shared, "two", Some("device"));
+    let waits = sign_in_reads(&shared, Waiting);
+    assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));
+    assert_eq!(waits.page_code.as_deref(), Some("ABCD-123"));
+
+    let paste = |code: &str| {
+        let paste = serde_json::json!({"op": "code", "request_id": "two", "code": code});
+        assert!(sign_in(&shared, paste));
+    };
+    let why = || {
+        let runtime = shared.lock().unwrap();
+        let shown = runtime.snapshot.status.account_sign_in.clone().unwrap();
+        (shown.state, shown.code)
+    };
+    paste("abc");
+    assert_eq!(why(), (Waiting, Some("code_not_whole".to_owned())));
+    paste("abc#def");
+    wait_for("the code's way back", || {
+        why() == (Waiting, Some("code_unsent".to_owned()))
+    });
+    device.reads_codes.store(true, SeqCst);
+    paste(" abc#def\n");
+    assert_eq!(why(), (Checking, None));
+    device.finish.store(true, SeqCst);
+    assert_eq!(
+        sign_in_reads(&shared, SignedIn).folder.as_deref(),
+        Some(FOLDER)
+    );
+
+    let kind = || "claude-code".to_owned();
+    let code = || Call::AccountSignInCode {
+        kind: kind(),
+        code: "abc#def".to_owned(),
+    };
+    let start = Call::AccountSignIn {
+        kind: kind(),
+        elsewhere: true,
+    };
+    assert_eq!(
+        *device.asked.lock().unwrap(),
+        [start.clone(), code(), code()]
+    );
+    assert!(here.asked.lock().unwrap().is_empty());
+
+    // This machine's from a window at another one goes the same way, and a
+    // code the agent refuses says so.
+    here.reads_codes.store(true, SeqCst);
+    here.refuses.store(true, SeqCst);
+    let node = shared.lock().unwrap().node.to_string();
+    let away = serde_json::json!({"op": "start", "request_id": "two", "device_id": node,
+        "agent": "claude-code", "away": true});
+    assert!(sign_in(
+        &shared,
+        serde_json::json!({"op": "end", "request_id": "two"})
+    ));
+    assert!(sign_in(&shared, away));
+    let waits = sign_in_reads(&shared, Waiting);
+    assert_eq!(waits.elsewhere, Some(SignInElsewhere::PasteCode));
+    paste("abc#def");
+    assert_eq!(why(), (Checking, None));
+    here.finish.store(true, SeqCst);
+    let refused = sign_in_reads(&shared, Failed);
+    assert_eq!(refused.code.as_deref(), Some("code_refused"));
+    assert_eq!(*here.asked.lock().unwrap(), [start, code()]);
+}
+
+/// Letting go of a sign-in that waits ends it, and a new start takes its
+/// place; an old one's answer never lands on the new one.
+#[test]
+fn a_new_sign_in_takes_the_place_of_one_that_waits() {
+    use crate::model::AccountSignInState::Waiting;
+    let (shared, node) = signing_in();
+    start_sign_in(&shared, "one", None);
+    sign_in_reads(&shared, Waiting);
+    start_sign_in(&shared, "two", None);
+    assert_eq!(sign_in_reads(&shared, Waiting).request_id, "two");
+    let mut runtime = shared.lock().unwrap();
+    let late = hide_node_link::account_sign_in::SignInAnswer::SignedIn {
+        folder: FOLDER.into(),
+        who: None,
+    };
+    assert!(!runtime.settle_account_sign_in("one", Ok(late)));
+    drop(runtime);
+    assert!(sign_in(
+        &shared,
+        serde_json::json!({"op": "end", "request_id": "two"})
+    ));
+    assert_eq!(discards(&node), 0, "nobody signed in");
 }

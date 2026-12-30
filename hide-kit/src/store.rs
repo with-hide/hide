@@ -1037,6 +1037,10 @@ pub(crate) struct Place {
     /// read at while its stat fingerprint has not moved; a pass that may
     /// change the place reads it.
     pub(crate) fresh: bool,
+    /// For the skills of a profile account that shares the default one's
+    /// (`[account.shared]`), the default account's folder: a link into it is
+    /// the node's, not an entry of the operator's.
+    pub(crate) shares: Option<PathBuf>,
 }
 
 impl Place {
@@ -1595,6 +1599,7 @@ pub(crate) fn remove(target: &KitTarget) -> Vec<(String, crate::RemoveOutcome)> 
             profiles: Vec::new(),
             blocked: None,
             fresh: true,
+            shares: None,
         };
         let reason = match applier(entry.item.kind).put_back(&at, &entry.item.name, &from) {
             Ok(true) => continue,
@@ -1626,6 +1631,7 @@ pub(crate) fn remove(target: &KitTarget) -> Vec<(String, crate::RemoveOutcome)> 
             profiles: Vec::new(),
             blocked: None,
             fresh: true,
+            shares: None,
         };
         let applier = applier(item.kind);
         let reason = match applier.entry(&at, &item.name) {
@@ -2720,6 +2726,18 @@ fn judge(
         .get(&place.key)
         .and_then(|kept| kept.entries.get(&item.name))
         .filter(|written| written.item == item.id);
+    // The node's link to the default account's copy: once that one is Hide's,
+    // this account gets its own in the link's place.
+    if let Some(default) = &place.shares
+        && skill::is_shared(place, &place.path.join(&item.name))
+        && store
+            .written
+            .get(&skill::key(default))
+            .and_then(|kept| kept.entries.get(&item.name))
+            .is_some_and(|written| written.item == item.id)
+    {
+        return Ok(Held::Missing);
+    }
     Ok(match applier.entry(place, &item.name)? {
         None => Held::Missing,
         Some(entry) if !ours(written, &entry, secret) => Held::Theirs(entry.server),
@@ -2737,6 +2755,7 @@ fn recorded_place(key: &str, place: &PlaceRecord) -> Place {
         profiles: Vec::new(),
         blocked: None,
         fresh: true,
+        shares: None,
     }
 }
 

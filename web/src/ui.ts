@@ -401,6 +401,9 @@ type UiStore = {
   /** How far above the window's foot the corner's notices stand: the top of the input boxes drawn there (`noticeFloor.ts`). */
   noticeFloor: number;
   setNoticeFloor: (floor: number) => void;
+  /** How far left of the corner the notices stand, clear of the browser pages drawn over the shell (`noticeShift` in `browserViews.ts`). */
+  noticeShift: number;
+  setNoticeShift: (shift: number) => void;
   /** Overview is a shell layer; opening it leaves the Workspace mounted. */
   overviewOpen: boolean;
   overview: OverviewPlace;
@@ -727,6 +730,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   threadLease: null,
   noticeFloor: 0,
   setNoticeFloor: (noticeFloor) => set({ noticeFloor }),
+  noticeShift: 0,
+  setNoticeShift: (noticeShift) => set({ noticeShift }),
   overviewOpen: false,
   overview: OVERVIEW_ENTRY,
   overviewReturnFocus: null,

@@ -950,6 +950,17 @@ pub(super) struct MemoryActionPayload {
     pub(super) change: Option<u64>,
 }
 
+impl MemoryActionPayload {
+    /// The cards it acts on: a bundle's, else the one it names.
+    pub(super) fn cards(&self) -> Vec<u64> {
+        if self.numbers.is_empty() {
+            self.number.into_iter().collect()
+        } else {
+            self.numbers.clone()
+        }
+    }
+}
+
 /// Opens a catalog Project's Memory for a screen; none closes it.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct MemoryOpenPayload {
@@ -1979,6 +1990,7 @@ pub(super) enum Event {
     PaneViewing(super::pane_viewing::PaneViewingPayload),
     AgentWake(AgentWakePayload),
     AgentContinue(AgentContinuePayload),
+    AutoSwitchSet(AutoSwitchSetPayload),
     WakeSleepingSession(SleepingSessionPayload),
     CheckSleepingSession(SleepingSessionPayload),
     PaneReopen(PaneTargetPayload),
@@ -2119,6 +2131,7 @@ pub(super) enum Event {
     IssueSourceSet(IssueSourceSetPayload),
     ProjectSettingsSet(super::project_settings::SetPayload),
     AgentProfileChange(super::agent_profiles::ProfileChangePayload),
+    AgentAccountSignIn(super::account_sign_in::AccountSignInPayload),
     IssueSettingsSet(IssueSettingsSetPayload),
     ConductorSettingsSet(ConductorSettingsSetPayload),
     SettingsCopyAsk(super::settings_copy::SettingsCopyAskPayload),
@@ -2329,6 +2342,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "pane_viewing" => decode!(super::pane_viewing::PaneViewingPayload, PaneViewing),
         "agent_wake" => decode!(AgentWakePayload, AgentWake),
         "agent_continue" => decode!(AgentContinuePayload, AgentContinue),
+        "auto_switch_set" => decode!(AutoSwitchSetPayload, AutoSwitchSet),
         "wake_sleeping_session" => decode!(SleepingSessionPayload, WakeSleepingSession),
         "check_sleeping_session" => decode!(SleepingSessionPayload, CheckSleepingSession),
         "pane_reopen" => decode!(PaneTargetPayload, PaneReopen),
@@ -2568,6 +2582,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "agent_profile_change" => decode!(
             super::agent_profiles::ProfileChangePayload,
             AgentProfileChange
+        ),
+        "agent_account_sign_in" => decode!(
+            super::account_sign_in::AccountSignInPayload,
+            AgentAccountSignIn
         ),
         "issue_settings_set" => decode!(IssueSettingsSetPayload, IssueSettingsSet),
         "conductor_settings_set" => decode!(ConductorSettingsSetPayload, ConductorSettingsSet),
@@ -2905,6 +2923,7 @@ impl Runtime {
             Event::PaneViewing(payload) => self.view_pane(payload, crate::observed::now_unix_ms()),
             Event::AgentWake(payload) => self.request_agent_wake(payload),
             Event::AgentContinue(payload) => self.request_agent_continue(payload),
+            Event::AutoSwitchSet(payload) => self.set_auto_switch(payload),
             Event::WakeSleepingSession(payload) => self.request_dormant_wake(&payload.sleep_id),
             Event::CheckSleepingSession(payload) => self.request_dormant_status(&payload.sleep_id),
             Event::PaneReopen(payload) => self.request_pane_reopen(&payload.pane_id),
@@ -4822,6 +4841,7 @@ impl Runtime {
             Event::IssueSourceSet(payload) => self.set_issue_source(payload),
             Event::ProjectSettingsSet(payload) => self.set_project_settings(payload),
             Event::AgentProfileChange(payload) => self.change_agent_profile(payload),
+            Event::AgentAccountSignIn(payload) => self.account_sign_in(payload),
             Event::IssueSettingsSet(payload) => self.set_issue_settings(payload),
             Event::SettingsCopyAsk(payload) => self.ask_settings_copy(payload),
             Event::SettingsCopyApply(payload) => self.apply_settings_copy(payload),
@@ -5332,6 +5352,8 @@ impl Runtime {
                     // `agent_sleep_set` owns the setting and the core owns
                     // the sleep records; a shared save carries both through.
                     agent_sleep_after_hours: current.agent_sleep_after_hours,
+                    // `auto_switch_set` owns it.
+                    auto_switch: current.auto_switch,
                     // Settings › Issues owns these through their own events.
                     project_issue_sources: current.project_issue_sources,
                     issue_settings: current.issue_settings,

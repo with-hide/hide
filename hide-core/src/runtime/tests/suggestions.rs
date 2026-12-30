@@ -32,7 +32,6 @@ fn the_suggestions_section_opens_and_closes_with_the_hide_ai_tool() {
         .expect("the opened Project's tab");
     assert_eq!(project.workspace_id, workspace);
     assert!(project.loading, "nothing read yet");
-    assert_eq!(project.counts.rail, 0);
 
     let again = runtime.snapshot_delta_payload(opened.revision);
     assert!(
@@ -108,8 +107,7 @@ fn the_tab_shows_the_workers_read_with_hide_ai_and_github_laid_on_it() {
         watch: None,
         local: None,
         evidence_unconfirmed: false,
-        memory_cards: Vec::new(),
-        memory: None,
+        cards: Vec::new(),
     };
     runtime.ingest_suggestions_read(
         workspace.clone(),
@@ -527,7 +525,7 @@ fn a_followed_attempt_follows_its_branchs_pull_request() {
         branch_facts: None,
         failure: None,
     };
-    runtime.follow_suggestion_attempts(vec![attempt], Vec::new());
+    runtime.follow_suggestion_attempts(vec![attempt], Vec::new(), 0);
     match commands.try_recv() {
         Ok(Command::Attempted {
             line,
@@ -640,13 +638,13 @@ fn an_issue_whose_create_went_unanswered_is_found_before_another_is_made() {
     shared
         .lock()
         .unwrap()
-        .follow_suggestion_attempts(vec![unanswered(1)], Vec::new());
+        .follow_suggestion_attempts(vec![unanswered(1)], Vec::new(), 0);
     assert_eq!(moved(1), issue(7), "the issue the lost create made");
     gh.reconcile.lock().unwrap().clear();
     shared
         .lock()
         .unwrap()
-        .follow_suggestion_attempts(vec![unanswered(2)], Vec::new());
+        .follow_suggestion_attempts(vec![unanswered(2)], Vec::new(), 0);
     assert_eq!(moved(2), AttemptMove::Failed("issue_failed".into()));
 
     gh.reconcile.lock().unwrap().push((7, title.into(), true));
@@ -739,6 +737,7 @@ fn a_watched_line_asks_github_whether_each_head_has_the_merge() {
     shared.lock().unwrap().follow_suggestion_attempts(
         Vec::new(),
         vec![watched(3, None, &[WITH_FIX, WITHOUT_FIX, UNREAD])],
+        0,
     );
     assert_eq!(
         judged(3),
@@ -751,16 +750,18 @@ fn a_watched_line_asks_github_whether_each_head_has_the_merge() {
     assert_eq!(gh.calls("api --jq .merge_commit_sha").len(), 1);
     assert_eq!(compares(), 3);
 
-    shared
-        .lock()
-        .unwrap()
-        .follow_suggestion_attempts(Vec::new(), vec![watched(3, Some(MERGE), &[UNREAD])]);
+    shared.lock().unwrap().follow_suggestion_attempts(
+        Vec::new(),
+        vec![watched(3, Some(MERGE), &[UNREAD])],
+        0,
+    );
     assert_eq!(compares(), 3, "a line whose read failed waits");
 
-    shared
-        .lock()
-        .unwrap()
-        .follow_suggestion_attempts(Vec::new(), vec![watched(4, Some(MERGE), &[WITH_FIX])]);
+    shared.lock().unwrap().follow_suggestion_attempts(
+        Vec::new(),
+        vec![watched(4, Some(MERGE), &[WITH_FIX])],
+        0,
+    );
     assert_eq!(
         judged(4),
         (
@@ -937,11 +938,11 @@ impl ReadyBranch {
             project: ProjectRef { node, path: root },
             attempt: attempt.clone(),
         };
-        fixture
-            .shared
-            .lock()
-            .unwrap()
-            .follow_suggestion_attempts(vec![attempt.clone()], Vec::new());
+        fixture.shared.lock().unwrap().follow_suggestion_attempts(
+            vec![attempt.clone()],
+            Vec::new(),
+            0,
+        );
         let AttemptMove::Ready(facts) = fixture.moved() else {
             panic!("the branch read as ready");
         };
@@ -959,7 +960,7 @@ impl ReadyBranch {
         self.shared
             .lock()
             .unwrap()
-            .follow_suggestion_attempts(vec![attempt], Vec::new());
+            .follow_suggestion_attempts(vec![attempt], Vec::new(), 0);
     }
 
     /// The remake's agent as the worker reports it: begun, then ready on the
@@ -1413,6 +1414,8 @@ fn offered_card() -> OfferedCard {
                 enabled: true,
                 settings: crate::model::SuggestionSettingsSnapshot {
                     suggestions_enabled: true,
+                    // Only a Project that asks first offers a card.
+                    apply_mode: crate::suggestions::settings::ApplyMode::Confirm,
                     ..Default::default()
                 },
                 ..Default::default()
@@ -1646,10 +1649,7 @@ fn a_press_behind_another_memory_change_waits_and_a_refusal_shows_on_its_row() {
         Some("promotion_unavailable"),
         "a code the tab words"
     );
-    assert!(
-        row.cause
-            .is_some_and(|cause| cause.contains("cannot start an agent"))
-    );
+    assert_eq!(row.cause, None, "never the core's own sentence");
     // The refusal stays on the row; pressing it again asks again.
     assert!(offered.press(&mut guard));
 }

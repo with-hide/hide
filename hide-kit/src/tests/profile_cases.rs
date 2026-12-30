@@ -21,6 +21,7 @@ fn with_profiles(fixture: &mut Fixture, live: &[&Profile], going: &[&Profile]) {
         live: live.iter().map(|profile| (*profile).clone()).collect(),
         going: going.iter().map(|profile| (*profile).clone()).collect(),
         copies_unread: false,
+        ..Default::default()
     }));
 }
 
@@ -561,6 +562,7 @@ impl ProfileFile {
             live: live.iter().map(|profile| (*profile).clone()).collect(),
             going: going.iter().map(|profile| (*profile).clone()).collect(),
             copies_unread: false,
+            ..Default::default()
         };
     }
 

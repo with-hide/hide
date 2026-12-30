@@ -1714,9 +1714,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_sleep", payload: { pane_id: paneId } });
     },
 
-    /** `이어하기` on an agent its usage limit stopped: its conversation goes on in the account `profile` of its agent, `default` being the agent's own. */
-    continueAgent(paneId: string, profile: string) {
-      dispatch({ schema_version: 2, kind: "agent_continue", payload: { pane_id: paneId, profile } });
+    /** `이어하기` on an agent its usage limit stopped: its conversation goes on in the account `profile` of its agent, `default` being the agent's own, or its work in that profile of the agent `agent`. */
+    continueAgent(paneId: string, profile: string, agent?: string) {
+      dispatch({ schema_version: 2, kind: "agent_continue", payload: { pane_id: paneId, profile, ...(agent ? { agent } : {}) } });
+    },
+
+    /** `자동 계정 전환` of `agent`, by its adapter's id: at its usage limit it goes on in the next account by itself, on every machine. */
+    setAutoSwitch(agent: string, enabled: boolean) {
+      dispatch({ schema_version: 2, kind: "auto_switch_set", payload: { op: "enable", agent, enabled } });
+    },
+
+    /** Keeps one profile of `agent` out of `자동 계정 전환`, or lets it in again. */
+    skipAutoSwitch(agent: string, profile: string, skipped: boolean) {
+      dispatch({ schema_version: 2, kind: "auto_switch_set", payload: { op: "skip", agent, profile, skipped } });
     },
 
     /**
@@ -2070,6 +2080,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     changeAgentProfile(deviceId: string, requestId: string, change: import("./agentProfiles").ProfileChange) {
       dispatch({ schema_version: 2, kind: "agent_profile_change", payload: { device_id: deviceId, request_id: requestId, change } });
+    },
+
+    /** Signs a new account of `agent` in by the agent's own sign-in in the browser; `account_sign_in` with this request id says how it goes. */
+    startAccountSignIn(deviceId: string, requestId: string, agent: string, away: boolean) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "start", request_id: requestId, device_id: deviceId, agent, away } });
+    },
+
+    /** The code the sign-in's page gave, for an account made on another machine than this window's. */
+    pasteAccountSignInCode(requestId: string, code: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "code", request_id: requestId, code } });
+    },
+
+    /** Lets go of that sign-in: one that waits ends, and an account with no name yet is removed. */
+    endAccountSignIn(requestId: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "end", request_id: requestId } });
     },
 
     /**

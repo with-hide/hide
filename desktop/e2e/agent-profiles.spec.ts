@@ -103,6 +103,7 @@ test("a profile added in the Agents settings page is offered by the start panel 
     const account = path.join(run.env.HOME!, "accounts", "claude-work");
     await openAgents(page);
     await page.locator('[data-inline-profiles="claude-code"] [data-profile-add]').click();
+    await page.locator("[data-account-add-way='form']").click();
     await page.locator("#profile-add-name").fill("work");
     await page.locator("#profile-add-account").fill(account);
     await capture(app, page, "04-add-profile-dialog-light");
@@ -156,6 +157,7 @@ test("a profile added in the Agents settings page is offered by the start panel 
     // names the project that goes back to the agent's default.
     await openAgents(page);
     await page.locator('[data-inline-profiles="claude-code"] [data-profile-add]').click();
+    await page.locator("[data-account-add-way='form']").click();
     await page.locator("#profile-add-name").fill("work");
     await page.locator("#profile-add-account").fill(path.join(run.env.HOME!, "accounts", "claude-other"));
     await page.locator("[data-profile-submit]").click();

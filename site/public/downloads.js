@@ -104,9 +104,7 @@ export function heroOffer(state, os, arch) {
     label: `Download for ${system.name}`,
     detail: system.requirement,
     firstLaunch: system.sees,
-    others: Object.keys(SYSTEMS).filter(other => other !== os).map(other => SYSTEMS[other].name),
     url: file.url,
-    checksumUrl: file.checksumUrl,
     releaseUrl: state.releaseUrl,
     tag: state.tag,
   };
@@ -204,7 +202,6 @@ function mountDownloads() {
   const heroButton = document.getElementById("hero-download");
   const heroSecond = document.getElementById("hero-second");
   const heroReq = document.getElementById("hero-req");
-  const heroNote = document.getElementById("hero-note");
   const heroReqDefault = heroReq ? [...heroReq.childNodes].map(node => node.cloneNode(true)) : [];
   let state = { status: "loading" };
   let arch = "";
@@ -228,12 +225,10 @@ function mountDownloads() {
   };
 
   // The hero: on a phone the phone app leads and the computer download follows; on a computer the one installer for
-  // its system, with what opening it shows on the line under it, or the way down to the download section.
+  // its system, with its version and what opening it shows on the line under it, or the way down to the download section.
   function renderHero() {
     if (!heroButton) return;
     heroReq.replaceChildren(...heroReqDefault.map(node => node.cloneNode(true)));
-    heroNote.replaceChildren();
-    heroNote.hidden = true;
     if (phone) {
       setButton(heroButton, PHONES[phone].url, `Get the ${PHONES[phone].name} app`, "↗");
       setButton(heroSecond, "#download", "Get hide for your computer", "↓");
@@ -246,11 +241,7 @@ function mountDownloads() {
       return;
     }
     setButton(heroButton, offer.url, offer.label, "↗");
-    heroReq.replaceChildren(`${offer.detail} · `, link(offer.releaseUrl, offer.tag), ` · ${offer.firstLaunch} · `,
-      link(APP_STORE_URL, "iPhone ", arrow("↗")), " · ", link(PLAY_STORE_URL, "Android ", arrow("↗")));
-    heroNote.append(link("#download", `Also for ${offer.others.join(" · ")}`, " ", arrow("↓")), " · ",
-      link(offer.checksumUrl, "SHA-256"), " · Free · Fair source (FSL)");
-    heroNote.hidden = false;
+    heroReq.replaceChildren(`${offer.detail} · `, link(offer.releaseUrl, offer.tag), ` · ${offer.firstLaunch}`);
   }
 
   // The status line only refines the cards: the version when GitHub answered, otherwise why each button opens the

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MEMORY_BATCH_LIMIT, checkedCorrections, confirmedCorrections, memoryCards, memoryGroups, memoryTabQuestions, memoryTime, sourceTime, visibleCards } from "./memoryList";
-import type { MemoryDocument, MemoryRow, ProjectMemory } from "./snapshot";
+import { memoryCards, memoryGroups, memoryTime, sourceTime, visibleCards } from "./memoryList";
+import type { MemoryRow, ProjectMemory } from "./snapshot";
 
 const row = (number: number): MemoryRow => ({
   number, title: `card ${number}`, kind: "rule", human_source_count: 0, provided_session_count: 0,
@@ -9,52 +9,8 @@ const row = (number: number): MemoryRow => ({
 
 const project = (overrides: Partial<ProjectMemory>): ProjectMemory => ({
   workspace_id: "p", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-  rows: [1, 2, 3, 4, 5, 6, 7].map(row), questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null,
+  rows: [1, 2, 3, 4, 5, 6, 7].map(row), analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null,
   pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [], ...overrides,
-});
-
-const DOCUMENT: MemoryDocument = { authority: "card_newer", document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: null, operator_line: null, document_sentence: null, replacement: null };
-
-describe("the Memory tab's questions", () => {
-  it("asks only whether a memory or its document is right; promotions, failures and unbuilt decisions are 제안 rows", () => {
-    const questions: ProjectMemory["questions"] = [
-      { kind: "promote", number: 1, title: "card 1", human_session_count: 2, pulled_session_count: 1 },
-      { kind: "docs_disagree", number: 2, title: "card 2", document: DOCUMENT },
-      { kind: "failed", number: 3, title: "card 3", start_failure: null },
-      { kind: "unbuilt", number: 4, title: "card 4", reason: null },
-      { kind: "docs_disagree", number: 5, title: "card 5", document: { ...DOCUMENT, authority: "ask" } },
-    ];
-    expect(memoryTabQuestions(project({ questions })).map((question) => question.number)).toEqual([2, 5]);
-    // Only a confirmed newer memory joins a batch fix; an `ask` is answered first.
-    expect(confirmedCorrections(project({ questions })).map((question) => question.number)).toEqual([2]);
-  });
-
-  const correction = (number: number, at: number | null, authority: MemoryDocument["authority"] = "card_newer"): ProjectMemory["questions"][number] => ({
-    kind: "docs_disagree", number, title: `card ${number}`, document: { ...DOCUMENT, authority, operator_at_unix_ms: at },
-  });
-
-  it("checks the five most recent confirmed corrections from the start, the most recent first", () => {
-    const questions = [1, 2, 3, 4, 5, 6, 7].map((number) => correction(number, number * 10));
-    const shown = project({ questions });
-    expect(confirmedCorrections(shown).map((question) => question.number)).toEqual([7, 6, 5, 4, 3, 2, 1]);
-    expect(checkedCorrections(shown, {})).toEqual([7, 6, 5, 4, 3]);
-    expect(checkedCorrections(shown, {}).length).toBe(MEMORY_BATCH_LIMIT);
-  });
-
-  it("keeps the operator's own check and uncheck, never past five, and none checked means nothing to apply", () => {
-    const questions = [1, 2, 3, 4, 5, 6, 7].map((number) => correction(number, number * 10));
-    const shown = project({ questions });
-    expect(checkedCorrections(shown, { 7: false, 2: true })).toEqual([6, 5, 4, 3, 2]);
-    expect(checkedCorrections(shown, { 7: true, 1: true, 2: true })).toEqual([7, 6, 5, 4, 3]);
-    expect(checkedCorrections(shown, Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((number) => [number, false])))).toEqual([]);
-  });
-
-  it("cannot check a comparison that still asks which side is right, and a corrected one lands checked", () => {
-    const asking = project({ questions: [correction(2, 20, "ask"), correction(3, 30)] });
-    expect(checkedCorrections(asking, { 2: true })).toEqual([3]);
-    const answered = project({ questions: [correction(2, 20, "card_newer"), correction(3, 30)] });
-    expect(checkedCorrections(answered, {})).toEqual([3, 2]);
-  });
 });
 
 describe("the Memory tab's card list", () => {
@@ -65,12 +21,7 @@ describe("the Memory tab's card list", () => {
     expect(memoryGroups([row(1)]).map(({ group }) => group)).toEqual(["decided"]);
   });
 
-  it("draws a document question's memory once, in 확인할 것, and a search's answer in its own order", () => {
-    const asked = project({ questions: [{ kind: "docs_disagree", number: 2, title: "card 2", document: DOCUMENT }] });
-    expect(memoryCards(asked).map((card) => card.number)).toEqual([1, 3, 4, 5, 6, 7]);
-    // A promotion's question is a row of the 제안 tab (PRD hide-ai-suggestions D-02), so its memory stays in the list.
-    const promoted = project({ questions: [{ kind: "promote", number: 3, title: "card 3", human_session_count: 1, pulled_session_count: 0 }] });
-    expect(memoryCards(promoted).map((card) => card.number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  it("lists every memory, one on its way into the documents included, and a search's answer in its own order", () => {
     const running = project({ rows: [{ ...row(1), promotion: { state: "running", agent: null, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null } }] });
     expect(memoryCards(running).map((card) => card.number)).toEqual([1]);
     const searched = project({ search: { query: "x", numbers: [6, 2, 9] } });

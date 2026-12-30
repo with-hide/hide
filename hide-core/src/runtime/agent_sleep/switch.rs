@@ -14,16 +14,24 @@
 //! went: once the conversation is open Hide types the line that has the agent
 //! go on, and a move that failed stays on the row with its reason until the
 //! next press or the agent works again.
+//!
+//! `이어하기` can hand the work to another agent too ([`HandOver`]), whose own
+//! program cannot open the conversation: the stopped agent ends the same way,
+//! the other one starts new in its pane, and its first line says where to read
+//! the conversation (`hide session show`). The pane's registration, with its
+//! mission's role, its letters and its children, passes to it as to any agent
+//! that follows another in a pane (`coordination::succeed`).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::{Runtime, unix_milliseconds};
 use super::SleepRefused;
+use super::auto_switch::profile_id;
 use super::command::refusal_code;
 use super::letters::{Route, Stage};
-use crate::agent_sleep::{MovedFrom, SleepPhase, WakeMode};
-use crate::agent_sleep_engine::{EndError, EndFor, WAKE_DIVERGED};
+use crate::agent_sleep::{MovedFrom, SleepPhase, SleepRecord, WakeMode};
+use crate::agent_sleep_engine::{EndError, EndFor, Opened, WAKE_DIVERGED};
 use crate::delivery::Actor;
 use crate::launch::LaunchProfile;
 use crate::model::AgentActionRefusal;
@@ -34,23 +42,52 @@ use hide_agent_adapter::ProfileId;
 /// to whoever asks. One a pane, dropped with it, so bounded by the panes.
 #[derive(Clone, Debug)]
 pub(in crate::runtime) struct AgentSwitch {
+    /// The other agent its work goes to; none for a move to another account
+    /// of its own.
+    hand_over: Option<HandOver>,
     /// The profile it moves to; `None` for the built-in default.
     to: Option<LaunchProfile>,
+    /// That profile's name as its row says it, also of one it could not begin
+    /// to move to.
+    named: Option<String>,
     /// How it ended: open on the profile, or the code of why not.
     ended: Option<Result<(), String>>,
-    /// When the operator pressed `이어하기` for it: the agent is told to go on
-    /// once it is open there, and until its next prompt the row says why it
-    /// is not.
-    pressed_unix_ms: Option<u64>,
+    /// Set for a move no command waits on: the agent is told to go on once it
+    /// is open there, and until its next prompt the row says why it is not.
+    began: Option<Began>,
+}
+
+/// A stopped agent's work on its way to another agent in the same pane.
+#[derive(Clone, Debug)]
+pub(super) struct HandOver {
+    /// The agent that takes it.
+    pub kind: String,
+    /// The agent that had it, as it slept when the other one was started: its
+    /// conversation is what the other one reads, and it wakes again should
+    /// that one end before it took a word.
+    pub former: Option<Box<SleepRecord>>,
+    /// The other one stands in the pane, its first line waiting there.
+    told: bool,
+}
+
+/// When a move nobody asks about began, and whether the operator pressed
+/// `이어하기` for it or it began by itself (`auto_switch.rs`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Began {
+    pub at_unix_ms: u64,
+    pub pressed: bool,
 }
 
 /// `agent_continue`: `이어하기` on the agent in `pane_id`, to the profile
-/// `profile` of its agent by id, `default` being the built-in one.
+/// `profile` by id, `default` being the built-in one, of its own agent or of
+/// the agent `agent`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::runtime) struct AgentContinuePayload {
     pane_id: String,
     profile: String,
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 impl Runtime {
@@ -60,13 +97,14 @@ impl Runtime {
         &mut self,
         payload: AgentContinuePayload,
     ) -> bool {
-        let AgentContinuePayload { pane_id, profile } = payload;
+        let AgentContinuePayload {
+            pane_id,
+            profile,
+            agent,
+        } = payload;
         if self.agent_switch_runs(&pane_id) {
             return false;
         }
-        let machine = crate::address::pane_device(&pane_id)
-            .unwrap_or(self.node.as_str())
-            .to_owned();
         let Some(kind) = self.agent_row(&pane_id).map(|row| row.agent_kind.clone()) else {
             self.set_error(
                 "agent_continue.no_agent",
@@ -75,23 +113,65 @@ impl Runtime {
             );
             return true;
         };
-        let to = match self.switch_profile_by_id(&machine, &kind, &profile) {
-            Ok(to) => to,
-            Err(refusal) => {
-                self.refuse_continue(&pane_id, None, refusal.code);
-                return true;
-            }
+        // The operator chose: every account counts again for the next stop.
+        self.auto_switch_tried.remove(&pane_id);
+        let began = Began {
+            at_unix_ms: unix_milliseconds(),
+            pressed: true,
         };
-        if let Err(code) = self.switch_awake(&pane_id, to.clone()) {
-            self.refuse_continue(&pane_id, to, &code);
-        } else if let Some(switch) = self.agent_switches.get_mut(&pane_id) {
-            switch.pressed_unix_ms = Some(unix_milliseconds());
-        }
+        let same = hide_agent_adapter::canonical_kind(&kind);
+        let other = agent.filter(|agent| hide_agent_adapter::canonical_kind(agent) != same);
+        self.continue_in(&pane_id, &kind, other, &profile, began);
         true
     }
 
-    /// Keeps why the move of `pane` to `to` did not begin, for its row.
-    fn refuse_continue(&mut self, pane: &str, to: Option<LaunchProfile>, code: &str) {
+    /// Moves the `kind` agent in `pane` to the profile `profile` by id, or
+    /// hands its work to that profile of the agent `other`; or keeps on its
+    /// row why it did not.
+    pub(super) fn continue_in(
+        &mut self,
+        pane: &str,
+        kind: &str,
+        other: Option<String>,
+        profile: &str,
+        began: Began,
+    ) {
+        let machine = crate::address::pane_device(pane)
+            .unwrap_or(self.node.as_str())
+            .to_owned();
+        let taker = other.as_deref().unwrap_or(kind);
+        let to = match self.switch_profile_by_id(&machine, taker, profile) {
+            Ok(to) => to,
+            Err(refusal) => {
+                let listed = self.machine_profiles(&machine);
+                let named = listed
+                    .iter()
+                    .flat_map(|listed| &listed.profiles)
+                    .find(|listed| listed.id == profile)
+                    .map(|listed| listed.name.clone());
+                return self.refuse_continue(pane, other, named, refusal.code, began);
+            }
+        };
+        if let Err(code) = self.switch_awake(pane, other.clone(), to.clone()) {
+            let named = to.map(|to| to.name);
+            return self.refuse_continue(pane, other, named, &code, began);
+        }
+        if let Some(switch) = self.agent_switches.get_mut(pane) {
+            switch.began = Some(began);
+        }
+        self.refresh_sleep_rows_of(pane);
+    }
+
+    /// Keeps why the move of `pane` to the profile `named`, of the agent
+    /// `other` when its work was to go to another, did not begin, for its row.
+    fn refuse_continue(
+        &mut self,
+        pane: &str,
+        other: Option<String>,
+        named: Option<String>,
+        code: &str,
+        began: Began,
+    ) {
         crate::diagnostic!(json!({
             "component": "agent_sleep",
             "kind": "agent_continue.refused",
@@ -101,9 +181,11 @@ impl Runtime {
         self.agent_switches.insert(
             pane.to_owned(),
             AgentSwitch {
-                to,
+                hand_over: other.map(HandOver::to),
+                to: None,
+                named,
                 ended: Some(Err(code.to_owned())),
-                pressed_unix_ms: Some(unix_milliseconds()),
+                began: Some(began),
             },
         );
         self.refresh_sleep_rows_of(pane);
@@ -119,35 +201,102 @@ impl Runtime {
         }
     }
 
-    /// What `이어하기` on `agent` has to know: none unless Hide can carry its
-    /// conversation and its usage limit holds it, or a move from it did not
-    /// happen and it took no prompt since. An agent whose move was taken back
-    /// opened again at rest, with nothing of the limit on its row.
+    /// Lays on `agent` what its usage limit leaves it, and draws it as at work
+    /// while it moves to another account.
+    pub(in crate::runtime) fn lay_limit_stop(
+        &self,
+        agent: &mut crate::model::SidebarAgentSnapshot,
+    ) {
+        agent.limit_stop = self.limit_stop(agent);
+        super::auto_switch::read_as_moving(agent);
+    }
+
+    /// What `이어하기` on `agent` has to know: none unless its usage limit
+    /// holds it, or a move from it did not happen and it took no prompt since.
+    /// An agent whose move was taken back opened again at rest, with nothing of
+    /// the limit on its row. Only one whose conversation Hide can carry has
+    /// another account to go to; every one has the other agents.
     pub(in crate::runtime) fn limit_stop(
         &self,
         agent: &crate::model::SidebarAgentSnapshot,
     ) -> Option<crate::model::LimitStopSnapshot> {
-        if !hide_session::Agent::from_kind(&agent.agent_kind)
-            .is_some_and(|kind| kind.carries().is_some())
-        {
-            return None;
-        }
-        let device = crate::address::pane_device(&agent.pane_id);
-        let machine = device.unwrap_or(self.node.as_str());
-        let failed = self
+        let own = self
             .agent_switches
             .get(&agent.pane_id)
-            .filter(|switch| switch.pressed_unix_ms > agent.last_prompt_at_unix_ms)
-            .and_then(|switch| {
+            .and_then(|switch| Some((switch, switch.began?)));
+        if let Some((switch, _)) = own.filter(|(switch, _)| switch.moves()) {
+            return Some(crate::model::LimitStopSnapshot {
+                moving: Some(crate::model::AccountMoveSnapshot {
+                    agent: switch.other_agent(),
+                    to: switch.named.clone(),
+                }),
+                ..Default::default()
+            });
+        }
+        let failed = own
+            .filter(|(_, began)| Some(began.at_unix_ms) > agent.last_prompt_at_unix_ms)
+            .and_then(|(switch, _)| {
                 let code = switch.ended.as_ref()?.as_ref().err()?;
                 Some(crate::model::AgentSwitchFailedSnapshot {
-                    to: switch.to.as_ref().map(|profile| profile.name.clone()),
+                    agent: switch.other_agent(),
+                    to: switch.named.clone(),
                     code: code.clone(),
                 })
             });
-        if failed.is_none() && !crate::agent_state::stopped_at_limit(agent) {
+        // A row being laid has no subagents yet: the row in its place says how
+        // many there were, and the next tick lays it again once they ended.
+        let subagents = self
+            .agent_row(&agent.pane_id)
+            .is_some_and(|row| row.subagents > 0);
+        if failed.is_none() && (subagents || !crate::agent_state::limit_holds(agent)) {
             return None;
         }
+        let (profiles, account) = self.agent_accounts(agent);
+        let here = crate::address::pane_device(&agent.pane_id).is_none();
+        let current = profiles
+            .iter()
+            .find(|(_, key)| key.as_ref() == Some(&account))
+            .map(|(id, _)| id.clone());
+        let carried = hide_session::Agent::from_kind(&agent.agent_kind)
+            .is_some_and(|kind| kind.carries().is_some());
+        // One whose account its machine has not keyed cannot be moved to.
+        let elsewhere: Vec<String> = profiles
+            .into_iter()
+            .filter(|(_, key)| carried && key.as_ref().is_some_and(|key| *key != account))
+            .map(|(id, _)| id)
+            .collect();
+        let sleeps = &self.snapshot.ui_state.agent_sleep;
+        let mut stop = crate::model::LimitStopSnapshot {
+            current,
+            known: elsewhere
+                .iter()
+                .filter(|id| sleeps.continued_to(here, &agent.agent_kind, id))
+                .cloned()
+                .collect(),
+            elsewhere,
+            known_agents: sleeps.continued_agents(here, &agent.agent_kind),
+            failed,
+            moving: None,
+            spent: false,
+        };
+        stop.moving = self
+            .next_account(agent, &stop)
+            .map(|(_, to)| crate::model::AccountMoveSnapshot { agent: None, to });
+        stop.spent = stop.moving.is_none() && self.accounts_spent(agent);
+        Some(stop)
+    }
+
+    /// The profiles of `agent`'s agent on its machine, the built-in default
+    /// first and the rest in the machine's order, each with its account, and
+    /// the account the agent runs in.
+    pub(super) fn agent_accounts(
+        &self,
+        agent: &crate::model::SidebarAgentSnapshot,
+    ) -> (
+        Vec<(String, Option<hide_agent_adapter::AccountKey>)>,
+        hide_agent_adapter::AccountKey,
+    ) {
+        let machine = crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
         let account = self.pane_account(
             &agent.pane_id,
             &agent.agent_kind,
@@ -160,37 +309,16 @@ impl Runtime {
             Some(hide_agent_adapter::AccountKey::Default),
         );
         let listed = self.machine_profiles(machine);
-        let profiles: Vec<(String, Option<hide_agent_adapter::AccountKey>)> =
-            std::iter::once(builtin)
-                .chain(
-                    listed
-                        .iter()
-                        .flat_map(|listed| &listed.profiles)
-                        .filter(|profile| Some(profile.kind.as_str()) == kind)
-                        .map(|profile| (profile.id.clone(), profile.account_key.clone())),
-                )
-                .collect();
-        let current = profiles
-            .iter()
-            .find(|(_, key)| key.as_ref() == Some(&account))
-            .map(|(id, _)| id.clone());
-        // One whose account its machine has not keyed cannot be moved to.
-        let elsewhere: Vec<String> = profiles
-            .into_iter()
-            .filter(|(_, key)| key.as_ref().is_some_and(|key| *key != account))
-            .map(|(id, _)| id)
+        let profiles = std::iter::once(builtin)
+            .chain(
+                listed
+                    .iter()
+                    .flat_map(|listed| &listed.profiles)
+                    .filter(|profile| Some(profile.kind.as_str()) == kind)
+                    .map(|profile| (profile.id.clone(), profile.account_key.clone())),
+            )
             .collect();
-        let sleeps = &self.snapshot.ui_state.agent_sleep;
-        Some(crate::model::LimitStopSnapshot {
-            current,
-            known: elsewhere
-                .iter()
-                .filter(|id| sleeps.continued_to(device.is_none(), &agent.agent_kind, id))
-                .cloned()
-                .collect(),
-            elsewhere,
-            failed,
-        })
+        (profiles, account)
     }
 
     /// Moves registration `id` to the profile `name` of its agent for the
@@ -225,7 +353,7 @@ impl Runtime {
             .get(&pane)
             .filter(|switch| switch.ended.is_none())
         {
-            return if running.to == to {
+            return if running.hand_over.is_none() && running.to == to {
                 Ok((answer(id, "switching"), false))
             } else {
                 Err("agent_switch_running".into())
@@ -243,7 +371,7 @@ impl Runtime {
                 if self.opened_on(&actor, to.as_ref())? {
                     return Ok((answer(id, "switched"), false));
                 }
-                self.switch_awake(&pane, to)?;
+                self.switch_awake(&pane, None, to)?;
             }
             Some((Route::Dormant(_), _)) => return Err("agent_switch_unsupported".into()),
             Some((Route::Pane(_), Stage::Waking)) => return Err("agent_switch_waking".into()),
@@ -251,7 +379,7 @@ impl Runtime {
                 if self.sleep_target(&pane).is_none() {
                     return Err("agent_switch_unreachable".into());
                 }
-                self.note_switch(&pane, &to);
+                self.note_switch(&pane, None, &to);
                 self.move_to_profile(&pane, to);
                 if stage != Stage::Ending {
                     self.wake_for_switch(&pane);
@@ -348,8 +476,14 @@ impl Runtime {
         }
     }
 
-    /// Starts the end of the awake agent in `pane` for its move to `to`.
-    fn switch_awake(&mut self, pane: &str, to: Option<LaunchProfile>) -> Result<(), String> {
+    /// Starts the end of the awake agent in `pane` for its move to `to`, a
+    /// profile of the agent `other` when its work goes to another.
+    fn switch_awake(
+        &mut self,
+        pane: &str,
+        other: Option<String>,
+        to: Option<LaunchProfile>,
+    ) -> Result<(), String> {
         let device = crate::address::pane_device(pane);
         let machine = self.sleep_machine_of_pane(pane);
         let row = self
@@ -357,18 +491,28 @@ impl Runtime {
             .iter()
             .find(|agent| agent.pane_id == pane)
             .ok_or("agent_unavailable")?;
-        // A used-up limit reads as waiting for the operator.
-        let limited = crate::agent_state::stopped_at_limit(row);
-        if let Some(refusal) = crate::agent_sleep::sleep_refusal(row, machine)
-            .filter(|refusal| !(limited && *refusal == AgentActionRefusal::WaitingForYou))
-        {
+        // A used-up limit reads as waiting for the operator, or, for a move
+        // that begins by itself, as at work already.
+        let limited = crate::agent_state::limit_holds(row);
+        if let Some(refusal) = crate::agent_sleep::sleep_refusal(row, machine).filter(|refusal| {
+            !(limited
+                && matches!(
+                    refusal,
+                    AgentActionRefusal::WaitingForYou | AgentActionRefusal::Working
+                ))
+        }) {
             return Err(switch_code(refusal_code(SleepRefused::Agent(refusal))));
         }
+        // The other agent has nothing but the conversation to read.
+        if other.is_some() && row.session_id.is_none() {
+            return Err("agent_switch_no_conversation".into());
+        }
+        let hands_over = other.is_some();
         if self.sleep_target(pane).is_none() {
             return Err("agent_switch_unreachable".into());
         }
         // The end reads what it is for from the switch, so it is there first.
-        self.note_switch(pane, &to);
+        self.note_switch(pane, other, &to);
         self.begin_agent_sleep(pane, "switch", None, unix_milliseconds());
         if !self
             .snapshot
@@ -385,18 +529,24 @@ impl Runtime {
                 .and_then(Result::err)
                 .unwrap_or_else(|| "agent_switch_busy".to_owned()));
         }
-        self.move_to_profile(pane, to);
+        // One whose work goes to another agent sleeps as it is.
+        if !hands_over {
+            self.move_to_profile(pane, to);
+        }
         Ok(())
     }
 
-    /// Notes that `pane`'s agent moves to `to`.
-    fn note_switch(&mut self, pane: &str, to: &Option<LaunchProfile>) {
+    /// Notes that `pane`'s agent moves to `to`, or its work to that profile
+    /// of the agent `other`.
+    fn note_switch(&mut self, pane: &str, other: Option<String>, to: &Option<LaunchProfile>) {
         self.agent_switches.insert(
             pane.to_owned(),
             AgentSwitch {
+                hand_over: other.map(HandOver::to),
+                named: to.as_ref().map(|to| to.name.clone()),
                 to: to.clone(),
                 ended: None,
-                pressed_unix_ms: None,
+                began: None,
             },
         );
     }
@@ -432,23 +582,25 @@ impl Runtime {
     /// Wakes `pane`'s sleeper for its switch; one whose wake did not begin
     /// has failed.
     pub(super) fn wake_for_switch(&mut self, pane: &str) {
+        let switch = self.agent_switches.get(pane);
+        let other = switch.and_then(AgentSwitch::other_agent);
+        let mode = match other {
+            Some(_) => WakeMode::Fresh,
+            None => WakeMode::Resume,
+        };
         // The operator let the conversation go there, and it goes now.
-        if let Some(switch) = self
-            .agent_switches
-            .get(pane)
-            .filter(|switch| switch.pressed_unix_ms.is_some())
+        if let Some(switch) =
+            switch.filter(|switch| switch.began.is_some_and(|began| began.pressed))
         {
-            let profile = switch
-                .to
-                .as_ref()
-                .map_or_else(ProfileId::default_profile, |to| to.id.clone());
+            let profile = profile_id(switch.to.as_ref());
             let store = &mut self.snapshot.ui_state.agent_sleep;
-            if let Some(kind) = store.records.get(pane).map(|record| record.kind.clone()) {
+            let own = || store.records.get(pane).map(|record| record.kind.clone());
+            if let Some(kind) = other.or_else(own) {
                 let here = crate::address::pane_device(pane).is_none();
-                store.note_continued(here, &kind, &profile.0);
+                store.note_continued(here, &kind, &profile);
             }
         }
-        self.begin_agent_wake(pane, WakeMode::Resume, "switch");
+        self.begin_agent_wake(pane, mode, "switch");
         let waking = self
             .snapshot
             .ui_state
@@ -466,6 +618,25 @@ impl Runtime {
         self.agent_switches
             .get(pane)
             .is_some_and(|switch| switch.ended.is_none())
+    }
+
+    /// Whether `pane`'s work is on its way to another agent.
+    pub(super) fn hands_over(&self, pane: &str) -> bool {
+        self.agent_switches
+            .get(pane)
+            .is_some_and(|switch| switch.ended.is_none() && switch.hand_over.is_some())
+    }
+
+    /// Whether the agent whose work goes to another in `pane` is brought back
+    /// should that one end now, so its registration stands meanwhile.
+    pub(crate) fn work_may_come_back(&self, pane: &str) -> bool {
+        self.agent_switches
+            .get(pane)
+            .filter(|switch| switch.ended.is_none())
+            .and_then(|switch| switch.hand_over.as_ref())
+            .is_some_and(|other| {
+                other.former.is_some() && (!other.told || self.takes_over_unsaid(pane))
+            })
     }
 
     /// What the agent in `pane` is ended for.
@@ -494,12 +665,26 @@ impl Runtime {
             "pane_id": pane,
             "outcome": ended.err().unwrap_or("switched"),
         }));
-        let pressed = switch.pressed_unix_ms.is_some();
+        let told_on_row = switch.began.is_some();
         switch.ended = Some(ended.map_err(str::to_owned));
-        if pressed && ended.is_ok() {
-            self.agent_switches.remove(pane);
-            let line = crate::runtime::heal_letters::go_on_line(self.interface_language());
-            if let Err(reason) = self.queue_go_on(pane, line.to_owned()) {
+        if told_on_row && ended.is_ok() {
+            let hand_over = self
+                .agent_switches
+                .remove(pane)
+                .and_then(|switch| switch.hand_over);
+            if let Some(tried) = self.auto_switch_tried.get_mut(pane) {
+                tried.went_on_unix_ms = Some(unix_milliseconds());
+            }
+            let language = self.interface_language();
+            let told = match hand_over {
+                Some(hand_over) if hand_over.told => return self.refresh_sleep_rows_of(pane),
+                Some(hand_over) => self.tell_taker(pane, &hand_over),
+                None => {
+                    let line = crate::runtime::heal_letters::go_on_line(language);
+                    self.queue_go_on(pane, line.to_owned())
+                }
+            };
+            if let Err(reason) = told {
                 crate::diagnostic!(json!({
                     "component": "agent_sleep",
                     "kind": "agent_continue.not_told",
@@ -508,7 +693,71 @@ impl Runtime {
                 }));
             }
         }
-        pressed && self.refresh_sleep_rows_of(pane)
+        told_on_row && self.refresh_sleep_rows_of(pane)
+    }
+
+    /// Queues the first line of the agent that takes the work in `pane` over.
+    fn tell_taker(&mut self, pane: &str, hand_over: &HandOver) -> Result<u64, &'static str> {
+        let language = self.interface_language();
+        let former = hand_over.former.as_deref();
+        let line = former
+            .and_then(|former| hand_over_line(language, former))
+            .ok_or("no_conversation")?;
+        self.queue_first_go_on(pane, &hand_over.kind, line)
+    }
+
+    /// The agent a switch started in `pane` stands at a question of its start.
+    /// One that takes another's work over is in its pane all the same: its row
+    /// asks as any agent's does, and its first line waits behind the question.
+    /// Whether it is one, whose end is still to be waited for.
+    pub(crate) fn taker_asks(&mut self, pane: &str) -> bool {
+        let running = self
+            .agent_switches
+            .get(pane)
+            .filter(|switch| switch.ended.is_none());
+        let Some(hand_over) = running.and_then(|switch| switch.hand_over.clone()) else {
+            return false;
+        };
+        if self.tell_taker(pane, &hand_over).is_err() {
+            return false;
+        }
+        if let Some(switch) = self.agent_switches.get_mut(pane) {
+            switch.hand_over = Some(HandOver {
+                told: true,
+                ..hand_over
+            });
+        }
+        self.refresh_sleep_rows_of(pane);
+        true
+    }
+
+    /// What the wait on the agent a switch started in `pane` found, and
+    /// whether that moved the row. One that was to take another's work over
+    /// and whose program ended before it took a word leaves the pane to the
+    /// agent it was to follow; anything else leaves it there.
+    pub(crate) fn agent_switch_opened(&mut self, pane: &str, opened: Opened) -> bool {
+        let running = self
+            .agent_switches
+            .get(pane)
+            .filter(|switch| switch.ended.is_none());
+        let Some(hand_over) = running.and_then(|switch| switch.hand_over.as_ref()) else {
+            return self.end_agent_switch(pane, opened.result());
+        };
+        // A pane that closed meanwhile has nobody to bring back.
+        let back = opened == Opened::Ended
+            && self.work_may_come_back(pane)
+            && self.agent_sleep_pane_cwd(pane).is_some();
+        let Some(former) = hand_over.former.clone().filter(|_| back) else {
+            return self.end_agent_switch(pane, Ok(()));
+        };
+        self.drop_first_go_on(pane);
+        let sleeps = &mut self.snapshot.ui_state.agent_sleep;
+        sleeps.records.insert(pane.to_owned(), *former);
+        self.end_agent_switch(pane, opened.result());
+        self.begin_agent_wake(pane, WakeMode::Resume, "switch_back");
+        // The pane listed no agent since the other ended: its row comes back.
+        self.read_session_of(pane);
+        true
     }
 
     /// Why `pane`'s agent was not ended for its switch. An end nobody could
@@ -524,6 +773,78 @@ impl Runtime {
         };
         self.end_agent_switch(pane, Err(code))
     }
+}
+
+impl HandOver {
+    fn to(kind: String) -> Self {
+        Self {
+            kind,
+            former: None,
+            told: false,
+        }
+    }
+}
+
+impl AgentSwitch {
+    /// Whether it is on its way still, with nothing in the pane to look at.
+    fn moves(&self) -> bool {
+        let told = self.hand_over.as_ref().is_some_and(|other| other.told);
+        self.ended.is_none() && !told
+    }
+
+    /// The other agent its work goes to.
+    fn other_agent(&self) -> Option<String> {
+        self.hand_over.as_ref().map(|other| other.kind.clone())
+    }
+
+    /// The agent and profile that start new in the pane of `sleeper` while
+    /// its work goes to them, which it is kept for (`HandOver::former`); none
+    /// for any other wake.
+    pub(super) fn start_for(
+        &mut self,
+        sleeper: &SleepRecord,
+    ) -> Option<(String, Option<LaunchProfile>)> {
+        let hand_over = self.hand_over.as_mut().filter(|_| self.ended.is_none())?;
+        hand_over.former = Some(Box::new(sleeper.clone()));
+        Some((hand_over.kind.clone(), self.to.clone()))
+    }
+}
+
+/// The first line of an agent that takes over the work of `former`, in the
+/// operator's language, since it stands in the conversation as theirs: whose
+/// work it is, with its title where it has one of its own, where its
+/// conversation is read and what else there is to look at. None for one with
+/// no conversation to read.
+fn hand_over_line(
+    language: crate::model::InterfaceLanguage,
+    former: &SleepRecord,
+) -> Option<String> {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    let session = former.session_id.as_deref()?;
+    let agent = hide_agent_adapter::adapter(&former.kind)
+        .map_or(former.kind.as_str(), |adapter| adapter.label);
+    let title = &former.identity_label;
+    let titled = if *title == crate::sidebar::provider_name(Some(&former.kind)) {
+        String::new()
+    } else {
+        format!(": {title}")
+    };
+    let show = format!("`hide session show {session}`");
+    let read = format!("`hide session read {session} --request <n>`");
+    Some(match language {
+        Korean => format!(
+            "{agent}에서 하던 일을 이어서 하세요{titled}\n\n사용 한도에 닿아 멈춘 일이에요. 먼저 {show}로 지난 대화를 읽고, 정확한 말이나 결과가 필요하면 {read}로 그 부분을 읽으세요. 작업 폴더에 남은 변경도 확인한 다음, 멈춘 곳부터 이어서 하세요."
+        ),
+        Japanese => format!(
+            "{agent} で進めていた作業を続けてください{titled}\n\n使用上限に達して止まった作業です。まず {show} でこれまでの会話を読み、正確な発言や結果が必要なら {read} でその部分を読んでください。作業フォルダに残っている変更も確認してから、止まったところから続けてください。"
+        ),
+        SimplifiedChinese => format!(
+            "请继续在 {agent} 中进行的工作{titled}\n\n这项工作因达到用量上限而停止。请先用 {show} 阅读之前的对话，需要确切的原话或结果时用 {read} 阅读那一部分。再查看工作文件夹里留下的改动，然后从停下的地方继续。"
+        ),
+        English => format!(
+            "Carry on with the work started in {agent}{titled}\n\nIt stopped at its usage limit. Read the conversation so far first with {show}, and the exact words or results you need with {read}. Look at the changes left in the working folder too, then go on from where it stopped."
+        ),
+    })
 }
 
 /// The code of a move that failed with `reason` before its start and was

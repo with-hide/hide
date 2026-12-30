@@ -175,6 +175,12 @@ fn folders(fixture: &Fixture) -> [PathBuf; 5] {
 }
 
 fn claude_profile(fixture: &mut Fixture) -> PathBuf {
+    claude_profile_sharing(fixture, false)
+}
+
+/// The skills folder of a Claude Code profile's account, which shares the
+/// default one's or not.
+fn claude_profile_sharing(fixture: &mut Fixture, shares: bool) -> PathBuf {
     let folder = fixture.root.join("accounts/work");
     let profile = Profile {
         id: ProfileId("p-work".to_owned()),
@@ -185,6 +191,7 @@ fn claude_profile(fixture: &mut Fixture) -> PathBuf {
     };
     prepare_account(fixture.home(), &profile).unwrap();
     fixture.target.profiles = Some(ProfileSource::fixed(KitProfiles {
+        sharing: shares.then(|| profile.id.clone()).into_iter().collect(),
         live: vec![profile],
         ..Default::default()
     }));
@@ -603,6 +610,48 @@ fn a_skill_of_the_same_name_the_operator_put_there_is_left_alone_until_taken_ove
         skill_md("archify", "Draw it.")
     );
     assert!(matches!(taken.trash[0].cause, TrashCause::Replaced { .. }));
+}
+
+/// The node's link to a skill of the default account is that account's skill:
+/// it is listed once, stays while the skill is the operator's, and makes way
+/// for Hide's copy once the skill is Hide's. In an account that shares nothing
+/// the same link is the operator's own.
+#[test]
+fn a_shared_skill_is_the_default_accounts_until_hide_keeps_it() {
+    for (shares, copies) in [(true, 1), (false, 2)] {
+        let mut fixture = every_agent();
+        let theirs = claude_profile_sharing(&mut fixture, shares).join("archify");
+        let own = fixture.home().join(".claude/skills/archify");
+        write(&own.join("SKILL.md"), &skill_md("archify", "My own."));
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        hide_platform::fs::link::create_link(&own, &theirs).unwrap();
+        let is_link = || hide_platform::fs::link::is_link_to(&theirs, &own);
+
+        let listed = store(&fixture, Vec::new());
+        let found = listed
+            .unmanaged
+            .iter()
+            .find(|found| found.name == "archify");
+        assert_eq!(found.unwrap().copies.len(), copies);
+        let (_, url) = repository(&fixture);
+        install(&fixture, SourceSpec::Git { url }, &["archify"]);
+        assert!(is_link(), "the operator's skill is left alone");
+
+        store(
+            &fixture,
+            vec![StoreChange::Adopt {
+                confirmed: None,
+                kind: ItemKind::Skill,
+                name: "archify".to_owned(),
+                from: None,
+            }],
+        );
+        assert!(!is_link());
+        for folder in [&own, &theirs] {
+            let text = std::fs::read_to_string(folder.join("SKILL.md")).unwrap();
+            assert_eq!(text, skill_md("archify", "Draw it."));
+        }
+    }
 }
 
 #[test]

@@ -6,12 +6,13 @@
 // the values and the handlers in, and the gallery's `scene=agent-profiles`
 // draws every state with none.
 
-import { ChevronRightIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { ChevronRightIcon, FolderOpenIcon, GlobeIcon, LoaderCircleIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { AgentProfileLogin } from "../snapshot";
 import { AgentLogo } from "./agent-logo";
+import { DialogPageHead } from "./dialog-page-head";
 import { Group, Note, Row, Status } from "./settings-rows";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogAction } from "./ui/alert-dialog";
 import { Badge } from "./ui/badge";
@@ -19,8 +20,10 @@ import { Button } from "./ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { RowOverlayButton } from "./ui/row-button";
+import { Switch } from "./ui/switch";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./ui/select";
 import { Hint } from "./ui/tooltip";
+import { WayButton } from "./way-button";
 
 /** How an agent's definition keeps accounts apart: a folder, a name the agent owns (omp), or not at all (agy). */
 export type ProfileAccountWay = "folder" | "name" | "none";
@@ -46,7 +49,12 @@ export type ProfileView = {
   usageLeft: number | "shared" | null;
   /** The program started the agent in another registered folder (B25). */
   wrapperFolder: boolean;
+  /** Its account shares the default one's rules, skills and commands. */
+  shares: boolean;
 };
+
+/** `자동 계정 전환` of an agent with accounts to go on in: whether it is on, and the profiles the operator kept out of it. */
+export type AutoSwitchView = { on: boolean; skipped: (id: string) => boolean };
 
 export type AgentProfilesView = { agent: string; label: string; way: ProfileAccountWay; program: string; profiles: readonly ProfileView[] };
 
@@ -67,7 +75,8 @@ export function profileState(profile: ProfileView): StateWord | null {
   return null;
 }
 
-function profileName(profile: ProfileView, t: ReturnType<typeof useInterfaceTranslation>["t"]) {
+/** What a list and a sentence call the profile. */
+export function profileName(profile: ProfileView, t: ReturnType<typeof useInterfaceTranslation>["t"]) {
   return profile.builtIn ? t("agentProfiles.builtIn") : profile.name;
 }
 
@@ -116,7 +125,7 @@ function DefaultBadge() {
  * state's own button stays its own, so the press goes to a RowOverlayButton
  * behind the content.
  */
-export function ProfileRow({ profile, agentLabel, readOnly = false, onOpen, onAction }: { profile: ProfileView; agentLabel: string; readOnly?: boolean; onOpen?: () => void; onAction?: (action: "reinstall" | "retry" | "open") => void }) {
+export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = false, onOpen, onAction }: { profile: ProfileView; agentLabel: string; readOnly?: boolean; /** The agent switches accounts by itself, and not to this one. */ skipped?: boolean; onOpen?: () => void; onAction?: (action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const name = profileName(profile, t);
   return (
@@ -126,6 +135,7 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, onOpen, onAc
         <span className="flex min-w-0 flex-1 basis-(--size-settings-control-w) flex-wrap items-center gap-x-sm gap-y-xxs">
           <span className="min-w-0 max-w-full truncate text-subhead text-foreground">{name}</span>
           {profile.isDefault ? <DefaultBadge /> : null}
+          {skipped ? <Badge variant="outline" data-profile-skipped={profile.id}>{t("agents.autoSwitch.skipped")}</Badge> : null}
         </span>
         <span className="ml-auto flex min-w-0 items-center gap-sm">
           <ProfileStateCell profile={profile} readOnly={readOnly} onAction={onAction} />
@@ -158,10 +168,10 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
  * list, indented to the agent's name. With nothing but the built-in profile
  * only the add button shows (B1). Add and edit open `ProfileFormDialog`.
  * `signIn` is the agent's own sign-in command, which the caller gives only
- * while the agent's default account reads signed out: that command signs the
- * default account in, so a named profile keeps its Open to sign in.
+ * while the agent's default account reads signed out: it stands in for that
+ * account's row while none is drawn.
  */
-export function InlineProfiles({ view, machine = "live", signIn, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
+export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onAutoSwitch, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; /** Given for an agent whose conversation Hide can carry to another account. */ autoSwitch?: AutoSwitchView; onAutoSwitch?: (on: boolean) => void; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const readOnly = machine !== "live";
   const own = view.profiles.filter((profile) => !profile.builtIn);
@@ -169,16 +179,41 @@ export function InlineProfiles({ view, machine = "live", signIn, onAdd, onOpen, 
   return (
     <div className={cn("flex flex-col gap-xxs pb-sm pl-[calc(var(--spacing-md)+var(--size-icon-lg))] pr-sm", readOnly && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
       {own.length > 0 ? view.profiles.map((profile) => (
-        <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
+        <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} skipped={autoSwitch?.on && autoSwitch.skipped(profile.id)} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
       )) : null}
-      {signIn && !readOnly ? (
+      {signIn && own.length === 0 && !readOnly ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-sm py-xs" data-profile-sign-in={view.agent}>
-          {own.length === 0 ? <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status> : null}
+          <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status>
           {signIn}
         </div>
       ) : null}
       {readOnly ? null : <AddProfileButton onAdd={onAdd} />}
+      {autoSwitch && own.length > 0 && !readOnly ? <div className="px-sm"><AutoSwitchRow note={t("agents.autoSwitch.note")} on={autoSwitch.on} onChange={onAutoSwitch} data-auto-switch={view.agent} /></div> : null}
     </div>
+  );
+}
+
+/** `자동 계정 전환` with its switch at the end, for the agent under its accounts and for one account in its dialog. */
+function AutoSwitchRow(props: Omit<Parameters<typeof SwitchRow>[0], "title">) {
+  const { t } = useInterfaceTranslation();
+  return <SwitchRow title={t("agents.autoSwitch.title")} {...props} />;
+}
+
+/** `내 규칙과 스킬 함께 쓰기` of one account. */
+function SharesRow({ profile, ...props }: { profile: string; on: boolean; onChange?: (on: boolean) => void }) {
+  const { t } = useInterfaceTranslation();
+  return <SwitchRow title={t("agentProfiles.shares")} note={t("agentProfiles.sharesNote")} {...props} data-profile-shares={profile} />;
+}
+
+function SwitchRow({ title, note, on, onChange, ...data }: { title: string; note: string; on: boolean; onChange?: (on: boolean) => void } & { [data: `data-${string}`]: string }) {
+  return (
+    <label className="flex min-w-0 items-center justify-between gap-md py-xs" {...data}>
+      <span className="flex min-w-0 flex-col">
+        <span className="text-subhead text-foreground">{title}</span>
+        <span className="break-keep text-caption text-muted-foreground">{note}</span>
+      </span>
+      <Switch checked={on} onCheckedChange={onChange} />
+    </label>
   );
 }
 
@@ -290,6 +325,8 @@ function ProfileEditActions({ profile, busy = false, onMakeDefault, onDelete }: 
 
 /** What the dialog does with the operator's presses; the gallery passes none. */
 export type ProfileDialogHandlers = {
+  /** Back to the two ways to add an account, for an agent that has both. */
+  onBack?: () => void;
   onDraft?: (draft: ProfileDraft) => void;
   onCommit?: (draft: ProfileDraft) => void;
   onSubmit?: () => void;
@@ -303,6 +340,12 @@ export type ProfileDialogHandlers = {
   envLoading?: boolean;
   /** A refusal that names no field. */
   error?: string | null;
+  /** Whether the agent, which switches accounts by itself, goes on in this one too; absent while it does not. */
+  switchedTo?: boolean;
+  /** Whether the account shares the default one's rules, skills and commands; absent where it cannot. */
+  shares?: boolean;
+  onShares?: (on: boolean) => void;
+  onSwitchedTo?: (on: boolean) => void;
 };
 
 /** Adding or editing a profile in a dialog over the Agents list. */
@@ -312,11 +355,23 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton initialFocus={mode === "edit" ? "container" : "first"} className="w-(--size-add-device-sheet-w)" data-profile-dialog={mode}>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{title}</DialogTitle>
-        </DialogHeader>
+        {on.onBack ? (
+          <DialogPageHead title={t("agentProfiles.signIn.byHand")} onBack={on.onBack} back={{ "data-profile-back": "true" }}>
+            <span className="flex shrink-0 items-center gap-xs text-body text-muted-foreground"><AgentLogo agent={view.agent} />{view.label}</span>
+          </DialogPageHead>
+        ) : (
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{title}</DialogTitle>
+          </DialogHeader>
+        )}
         <DialogBody>
           <ProfileForm view={view} mode={mode} draft={draft} refusals={refusals} builtIn={profile?.builtIn} idPrefix={`profile-${mode}`} onDraft={on.onDraft} onCommit={on.onCommit} onChooseFolder={on.onChooseFolder} canChoose={on.canChoose} envLoading={on.envLoading} />
+          {mode === "edit" && (on.shares !== undefined || on.switchedTo !== undefined) ? (
+            <div className="pt-md">
+              {on.shares === undefined ? null : <SharesRow on={on.shares} onChange={on.onShares} profile={profile?.id ?? ""} />}
+              {on.switchedTo === undefined ? null : <AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={on.switchedTo} onChange={on.onSwitchedTo} data-profile-switched-to={profile?.id ?? ""} />}
+            </div>
+          ) : null}
           {on.error ? <div className="pt-md"><Note tone="error" data-profile-error="true">{on.error}</Note></div> : null}
         </DialogBody>
         <DialogFooter className={mode === "edit" ? "justify-between" : undefined}>
@@ -330,6 +385,169 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Where a new account stands: which way to add it, in the browser, waiting for its name, one the machine has already (as `profile`), or over with no account. */
+export type SignInStep =
+  | { step: "choose" }
+  | { step: "waiting"; address: string | null; elsewhere?: SignInElsewhere }
+  | { step: "named"; who: string | null }
+  | { step: "same"; who: string | null; profile: string }
+  | { step: "failed"; code: string | null };
+
+const SIGN_IN_FAILURES = ["late", "busy", "not_installed", "refused", "code_refused", "machine_unavailable"] as const;
+
+/**
+ * A sign-in on a machine the operator does not sit at: they open the page here, and a code goes between it and that
+ * machine, theirs to paste (`paste_code`) or to type on the page (`type_code`).
+ */
+export type SignInElsewhere = { way: "paste_code" | "type_code"; code: string | null; checking: boolean; refused: string | null };
+
+/**
+ * `계정 추가` for an agent that signs in by itself. It opens on the two ways to add one, so no browser opens before it is
+ * asked for. In the browser: the operator signs in there, comes back and names the account, and Hide makes its folder.
+ * Closing it at any step before `추가` leaves nothing behind.
+ */
+export function AccountSignInDialog({ view, machine, step, name, refusal, error, busy = false, switchedTo, shares, onName, onSwitchedTo, onShares, onClose, onCopy, onOpen, onCode, onBrowser, onManual, onBack, onAgain, onSubmit }: {
+  view: AgentProfilesView;
+  /** Where the account is made, when the operator sits at another machine. */
+  machine?: string;
+  step: SignInStep;
+  name: string;
+  /** The machine's word under the name. */
+  refusal?: string | null;
+  error?: string | null;
+  /** The account is being added. */
+  busy?: boolean;
+  /** Whether the agent, which switches accounts by itself, goes on in this one too; absent while it does not. */
+  switchedTo?: boolean;
+  /** Whether the account shares the default one's rules, skills and commands; absent where it cannot. */
+  shares?: boolean;
+  onShares?: (on: boolean) => void;
+  onName?: (name: string) => void;
+  onSwitchedTo?: (on: boolean) => void;
+  onClose?: () => void;
+  /** Copies the address, or the code the page asks for; answers whether it went. */
+  onCopy?: (text: string) => Promise<boolean>;
+  /** Opens the page in the operator's browser. */
+  onOpen?: (address: string) => void;
+  /** The code the page gave. */
+  onCode?: (code: string) => void;
+  /** The browser's way was picked. */
+  onBrowser?: () => void;
+  /** The form's. */
+  onManual?: () => void;
+  /** Back to the two ways; a sign-in that waits ends. */
+  onBack?: () => void;
+  onAgain?: () => void;
+  onSubmit?: () => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  // Both are the one page's: another sign-in starts with neither.
+  const [copied, setCopied] = useState<string | null>(null);
+  const [typed, setTyped] = useState<{ address: string | null; code: string }>({ address: null, code: "" });
+  const agent = view.label;
+  const address = step.step === "waiting" ? step.address : null;
+  const elsewhere = step.step === "waiting" ? step.elsewhere : undefined;
+  const code = typed.address === address ? typed.code : "";
+  const copy = (text: string, words: string, size: "sm" | "default" = "sm") => (
+    <Button variant="secondary" size={size} className="shrink-0" onClick={() => { void onCopy?.(text).then((went) => { if (went) setCopied(text); }); }} data-account-sign-in-copy="true">{copied === text ? t("agentProfiles.signIn.copied") : words}</Button>
+  );
+  const open = (variant: "default" | "secondary") => (address ? <Button variant={variant} onClick={() => onOpen?.(address)} data-account-sign-in-open="true">{t("agentProfiles.signIn.open")}</Button> : null);
+  const failure = step.step === "failed" ? (SIGN_IN_FAILURES.find((code) => code === step.code) ?? "other") : null;
+  const place = machine ? <span className="min-w-0 truncate text-body font-normal text-muted-foreground" data-account-sign-in-machine="true">{machine}</span> : null;
+  const foot = elsewhere?.way === "type_code" ? open("default")
+    : elsewhere?.way === "paste_code" && address && !elsewhere.checking ? <Button type="submit" form="account-sign-in-code" disabled={!code.trim()} data-account-sign-in-check="true">{t("agentProfiles.signIn.check")}</Button>
+    : step.step === "same" || step.step === "failed" ? <Button onClick={onAgain} data-account-sign-in-again="true">{t("agentProfiles.signIn.again")}</Button>
+    : step.step === "named" ? (
+      <>
+        <Button variant="secondary" disabled={busy} onClick={onClose} data-account-sign-in-cancel="true">{t("common.cancel")}</Button>
+        <Button type="submit" form="account-sign-in" disabled={busy || !name.trim()} data-profile-submit="true">{t("common.add")}</Button>
+      </>
+    ) : null;
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose?.(); }}>
+      <DialogContent showCloseButton initialFocus={step.step === "named" || step.step === "choose" ? "first" : "container"} className="w-(--size-add-device-sheet-w)" data-account-sign-in={step.step}>
+        {step.step === "choose" || step.step === "named" ? (
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{t("agentProfiles.addTitle", { agent })}{place}</DialogTitle>
+          </DialogHeader>
+        ) : (
+          <DialogPageHead title={t("agentProfiles.signIn.way")} onBack={onBack} back={{ "data-account-sign-in-back": "true" }}>
+            <span className="flex min-w-0 shrink-0 items-center gap-xs text-body text-muted-foreground"><AgentLogo agent={view.agent} />{place ?? agent}</span>
+          </DialogPageHead>
+        )}
+        <DialogBody>
+          {step.step === "choose" ? (
+            <div className="grid grid-cols-2 gap-sm">
+              <WayButton icon={GlobeIcon} label={t("agentProfiles.signIn.way")} note={t("agentProfiles.signIn.wayNote")} onClick={onBrowser} data-account-add-way="browser" />
+              <WayButton icon={FolderOpenIcon} label={t("agentProfiles.signIn.byHand")} note={t("agentProfiles.signIn.byHandNote")} onClick={onManual} data-account-add-way="form" />
+            </div>
+          ) : elsewhere && (!address || elsewhere.checking) ? (
+            <Pending>{t(elsewhere.checking ? "agentProfiles.signIn.checking" : "agentProfiles.signIn.preparing")}</Pending>
+          ) : elsewhere?.way === "paste_code" ? (
+            <form className="flex flex-col gap-lg" id="account-sign-in-code" onSubmit={(event) => { event.preventDefault(); if (code.trim()) onCode?.(code); }}>
+              <p className="break-keep text-subhead text-foreground">{t("agentProfiles.signIn.paste")}</p>
+              <span className="flex flex-wrap items-center gap-sm">{open(code.trim() ? "secondary" : "default")}{address ? copy(address, t("agentProfiles.signIn.copy"), "default") : null}</span>
+              <Field label={t("agentProfiles.signIn.code")} htmlFor="account-sign-in-code-field" refusal={elsewhere.refused ? t(elsewhere.refused === "code_not_whole" ? "agentProfiles.signIn.codeNotWhole" : "agentProfiles.signIn.codeUnsent") : null}>
+                <Input id="account-sign-in-code-field" autoFocus autoComplete="off" spellCheck={false} value={code} onChange={(event) => setTyped({ address, code: event.target.value })} aria-invalid={elsewhere.refused ? true : undefined} data-account-sign-in-code="true" />
+              </Field>
+            </form>
+          ) : elsewhere ? (
+            <div className="flex flex-col gap-md">
+              <p className="break-keep text-subhead text-foreground">{t("agentProfiles.signIn.type")}</p>
+              {elsewhere.code ? (
+                <span className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
+                  <code className="min-w-0 break-all font-mono text-title text-foreground" data-account-sign-in-page-code="true">{elsewhere.code}</code>
+                  {copy(elsewhere.code, t("common.copy"))}
+                </span>
+              ) : null}
+              <Pending>{t("agentProfiles.signIn.waiting")}</Pending>
+            </div>
+          ) : step.step === "waiting" ? (
+            <div className="flex flex-col gap-lg">
+              <div role="status" className="flex flex-col items-center gap-xs py-md text-center">
+                <LoaderCircleIcon aria-hidden="true" className="mb-sm size-(--size-icon-lg) text-muted-foreground motion-safe:animate-spin" />
+                <p className="text-balance break-keep text-subhead text-foreground">{t("agentProfiles.signIn.title")}</p>
+                <p className="text-balance break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.note")}</p>
+              </div>
+              {address ? (
+                <div className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
+                  <span className="min-w-0 break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.otherAccount")}</span>
+                  {copy(address, t("agentProfiles.signIn.copy"))}
+                </div>
+              ) : null}
+            </div>
+          ) : step.step === "named" ? (
+            <form className="flex flex-col gap-lg" id="account-sign-in" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) onSubmit?.(); }}>
+              <Status tone="ok" data-account-sign-in-who="true">{step.who ? t("agentProfiles.signIn.done", { who: step.who }) : t("agentProfiles.signIn.doneUnnamed")}</Status>
+              <Field label={t("agentProfiles.field.name")} htmlFor="account-sign-in-name" refusal={refusal}>
+                {/* The dialog is open since the browser: the cursor comes to the name with it. */}
+                <Input id="account-sign-in-name" autoFocus value={name} onChange={(event) => onName?.(event.target.value)} onFocus={(event) => event.target.select()} disabled={busy} aria-invalid={refusal ? true : undefined} data-profile-input="name" />
+              </Field>
+              {shares === undefined && switchedTo === undefined ? null : (
+                <div className="flex flex-col">
+                  {shares === undefined ? null : <SharesRow on={shares} onChange={onShares} profile="new" />}
+                  {switchedTo === undefined ? null : <AutoSwitchRow note={t("agents.autoSwitch.skipNote")} on={switchedTo} onChange={onSwitchedTo} data-profile-switched-to="new" />}
+                </div>
+              )}
+              {error ? <Note tone="error" data-profile-error="true">{error}</Note> : null}
+            </form>
+          ) : step.step === "same" ? (
+            <div className="flex flex-col gap-xs">
+              <Status tone="warn" data-account-sign-in-same="true">{step.who ? t("agentProfiles.signIn.same", { who: step.who, profile: step.profile }) : t("agentProfiles.signIn.sameUnnamed", { profile: step.profile })}</Status>
+              <p className="break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.sameNote")}</p>
+            </div>
+          ) : <Note tone="error" data-account-sign-in-failed={failure}>{t(`agentProfiles.signIn.failed.${failure ?? "other"}`, { agent, machine: machine ?? t("agentProfiles.signIn.thisComputer") })}</Note>}
+        </DialogBody>
+        {foot ? <DialogFooter>{foot}</DialogFooter> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Pending({ children }: { children: ReactNode }) {
+  return <p role="status" className="flex items-center gap-sm text-body text-subtle-foreground"><LoaderCircleIcon aria-hidden="true" className="size-(--size-icon) motion-safe:animate-spin" />{children}</p>;
 }
 
 /** An agent running with the profile, or starting with it before it has a pane to show (`starting`). */

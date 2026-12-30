@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::agent_sleep::{SleepPhase, SleepRecord, WakeMode};
-use crate::agent_sleep_engine::{EndError, WakeOutcome};
+use crate::agent_sleep_engine::{EndError, Opened, WakeOutcome};
 use crate::coordination::AgentRecord;
 use crate::delivery::Actor;
 use crate::delivery::ledger::{Ledger, Letter, State};
@@ -2561,7 +2561,7 @@ fn switch(
 /// This machine lists one Claude Code profile, `spare`, whose account is
 /// `/accounts/spare`, signed in or not as its machine found it, with the
 /// variables `env`.
-fn list_spare_profile(
+pub(super) fn list_spare_profile(
     runtime: &mut Runtime,
     login: hide_node_link::profiles::ProfileLogin,
     env: &[&str],
@@ -2587,6 +2587,7 @@ fn list_spare_profile(
             login: Some(login),
             wrapper_folder: false,
             program_words: false,
+            shares: false,
             startable: true,
             account_key: Some(hide_agent_adapter::AccountKey::Folder(
                 "/accounts/spare".to_owned(),
@@ -2775,6 +2776,213 @@ fn a_switch_whose_agent_was_not_ended_says_why_and_an_unread_end_goes_on() {
     );
 }
 
+/// The worker stopped at its account's usage limit, with one other account,
+/// `spare`, and `자동 계정 전환` turned on for its agent once `on`.
+fn worker_at_its_limit(on: bool) -> (Runtime, tempfile::TempDir, SessionSnapshotPayload) {
+    use hide_agent_adapter::definition::Asks;
+    let mut shown = session("w-order:t1", Some("blocked"));
+    worker_in(&mut shown).screen_asks = Some(Asks::UsageLimit);
+    let (mut runtime, views) = views(live(shown.clone()));
+    list_spare_profile(
+        &mut runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    show(&mut runtime, shown.clone());
+    if on {
+        let on = serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true});
+        assert!(runtime.set_auto_switch(serde_json::from_value(on).unwrap()));
+    }
+    (runtime, views, shown)
+}
+
+fn worker_in(shown: &mut SessionSnapshotPayload) -> &mut crate::sidebar::SessionAgentPayload {
+    shown
+        .agents
+        .iter_mut()
+        .find(|agent| agent.pane_id.as_deref() == Some(WORKER))
+        .unwrap()
+}
+
+/// What the worker's row says: its demand and activity, the account it moves
+/// to, why the last move did not happen, and whether every account is spent.
+fn limit_row(runtime: &Runtime) -> (String, String, Option<String>, Option<String>, bool) {
+    let row = runtime.agent_row(WORKER).unwrap();
+    let stop = row.limit_stop.clone().unwrap_or_default();
+    (
+        row.demand.clone(),
+        row.activity.clone(),
+        stop.moving.and_then(|moving| moving.to),
+        stop.failed.map(|failed| failed.code),
+        stop.spent,
+    )
+}
+
+fn stopped(
+    failed: Option<&str>,
+    spent: bool,
+) -> (String, String, Option<String>, Option<String>, bool) {
+    let failed = failed.map(str::to_owned);
+    ("error".into(), "stopped".into(), None, failed, spent)
+}
+
+fn moving() -> (String, String, Option<String>, Option<String>, bool) {
+    let to = Some("spare".to_owned());
+    ("none".into(), "working".into(), to, None, false)
+}
+
+/// `자동 계정 전환`: with it on, an agent its usage limit stopped goes on in the
+/// next account by itself, its row reading as at work from the first look, so
+/// nobody hears of a stop. The next account refusing it too is passed over:
+/// with none left it stands at its limit and says that every account is, until
+/// a turn of it finishes.
+#[test]
+fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
+    let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+    let set = |runtime: &mut Runtime, change: serde_json::Value| {
+        assert!(runtime.set_auto_switch(serde_json::from_value(change).unwrap()));
+    };
+    assert_eq!(limit_row(&runtime), stopped(None, false), "off at first");
+    assert!(!runtime.drive_auto_switches());
+
+    let skip = |skipped: bool| serde_json::json!({"op": "skip", "agent": "claude-code", "profile": "p-spare", "skipped": skipped});
+    set(&mut runtime, skip(true));
+    let on = serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true});
+    set(&mut runtime, on);
+    assert_eq!(limit_row(&runtime), stopped(None, false), "it is kept out");
+    assert!(!runtime.drive_auto_switches());
+
+    set(&mut runtime, skip(false));
+    assert_eq!(limit_row(&runtime), moving(), "before the move begins");
+    assert_eq!(phase(&runtime, WORKER), None);
+    assert!(runtime.drive_auto_switches());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    assert_eq!(limit_row(&runtime), moving());
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(wakes_on(&runtime), (Some("spare"), true));
+    assert_eq!(limit_row(&runtime), moving());
+    let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+    assert!(
+        !sleeps.continued_to(true, "claude", "p-spare"),
+        "the operator did not pick it"
+    );
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    runtime.end_agent_switch(WORKER, Ok(()));
+    assert!(runtime.input_queue_panes().contains(WORKER));
+
+    // The next account refuses it too: the woken agent, seen anew.
+    worker_in(&mut shown).state_change_seq = Some(9);
+    show(&mut runtime, shown);
+    runtime.drive_auto_switches();
+    assert_eq!(limit_row(&runtime), stopped(None, true));
+    assert!(!runtime.drive_auto_switches(), "it goes round no more");
+
+    // A turn that finished before it was told to go on is not one of the new
+    // account's; one after it is, and every account counts again.
+    for (number, kept) in [(1, true), (u64::MAX, false)] {
+        let agents = &mut runtime.snapshot.navigator.agents;
+        let row = agents.iter_mut().find(|row| row.pane_id == WORKER).unwrap();
+        row.at_limit = false;
+        row.limit_stop = None;
+        row.turn.phase = crate::model::TurnPhase::Resting;
+        row.turn.ended = Some(crate::model::TurnEnd::Done);
+        row.turn.number = number;
+        runtime.drive_auto_switches();
+        assert_eq!(runtime.auto_switch_tried.contains_key(WORKER), kept);
+    }
+}
+
+/// A move by itself that does not happen gives the row back what it said,
+/// with the reason, and the account it did not reach is not one that refused
+/// it. One that stops on the new account says what it stopped on.
+#[test]
+fn a_move_by_itself_that_fails_leaves_no_row_at_work() {
+    use hide_agent_adapter::definition::Asks;
+    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+    runtime.drive_auto_switches();
+    assert!(runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Unsent(String::new()))));
+    let unsent = stopped(Some("agent_switch_unsent_text"), false);
+    assert_eq!(limit_row(&runtime), unsent);
+    assert!(!runtime.drive_auto_switches(), "it waits for the operator");
+
+    let (mut runtime, _views, mut shown) = worker_at_its_limit(true);
+    runtime.drive_auto_switches();
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    let worker = worker_in(&mut shown);
+    worker.state_change_seq = Some(9);
+    worker.screen_asks = Some(Asks::SignIn);
+    show(&mut runtime, shown);
+    assert_eq!(limit_row(&runtime), moving());
+    assert!(runtime.end_agent_switch(WORKER, Err("agent_switch_sign_in")));
+    let row = runtime.agent_row(WORKER).unwrap();
+    assert_eq!((row.demand.as_str(), row.blocked), ("approval", true));
+    assert_ne!(row.activity, "working");
+}
+
+/// The children an agent delegated run on in panes of their own, so it moves
+/// while they work; a subagent inside its program would end with it, so it
+/// waits for that one.
+#[test]
+fn an_agent_moves_while_its_children_work_and_waits_for_its_own_subagents() {
+    for (children, subagents, begun) in [(true, 0, true), (false, 1, false), (false, 0, true)] {
+        let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+        let agents = &mut runtime.snapshot.navigator.agents;
+        let row = agents.iter_mut().find(|row| row.pane_id == WORKER).unwrap();
+        row.children_moving = children;
+        row.subagents = subagents;
+        runtime.drive_auto_switches();
+        let ending = begun.then_some(SleepPhase::Ending);
+        assert_eq!(phase(&runtime, WORKER), ending, "{children} {subagents}");
+        if !begun {
+            assert_eq!(limit_row(&runtime), stopped(None, false));
+            assert!(runtime.auto_switch_tried.is_empty());
+        }
+    }
+}
+
+/// Once an agent was told to go on in an account, only a stop of a turn begun
+/// since is that account's: an older one still on the row moves nothing, and
+/// reads as stopped with the button rather than as moving.
+#[test]
+fn a_stop_from_before_the_go_on_line_moves_nothing() {
+    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+    runtime.drive_auto_switches();
+    runtime.end_agent_switch(WORKER, Ok(()));
+    let mut row = runtime.agent_row(WORKER).unwrap().clone();
+    row.at_limit = true;
+    for (number, moves) in [(1, false), (u64::MAX, true)] {
+        row.turn.number = number;
+        let stop = runtime.limit_stop(&row).expect("a limit holds it");
+        assert_eq!((stop.moving.is_some(), stop.spent), (moves, false));
+        assert_eq!(stop.elsewhere, ["p-spare"]);
+    }
+}
+
+/// Two profiles in one account are one place to go: kept out by either, a
+/// conversation never reaches the account through the other.
+#[test]
+fn a_kept_out_account_is_kept_out_through_every_profile_of_it() {
+    let (mut runtime, _views, _shown) = worker_at_its_limit(false);
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    let listed = kit.profiles.as_mut().unwrap();
+    let mut wrapper = listed.profiles[0].clone();
+    wrapper.id = "p-wrapper".to_owned();
+    wrapper.name = "wrapper".to_owned();
+    listed.profiles.push(wrapper);
+    runtime.set_kit_state(&node, kit);
+    for change in [
+        serde_json::json!({"op": "skip", "agent": "claude-code", "profile": "p-wrapper", "skipped": true}),
+        serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true}),
+    ] {
+        assert!(runtime.set_auto_switch(serde_json::from_value(change).unwrap()));
+    }
+    runtime.drive_auto_switches();
+    assert_eq!(limit_row(&runtime), stopped(None, false));
+    assert_eq!(phase(&runtime, WORKER), None);
+}
+
 /// `이어하기` on an agent its account's usage limit stopped: the row offers the
 /// other account, a move that did not happen says where to and why on the row
 /// at once, with no word from the engine, and leaves the agent where it was,
@@ -2838,6 +3046,12 @@ fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
         stop(&runtime),
         (none.clone(), Some((None, "profile_gone".into())))
     );
+    use hide_node_link::profiles::ProfileLogin::{SignedIn, SignedOut};
+    list_spare_profile(&mut runtime, SignedOut, &[]);
+    assert!(press(&mut runtime, "p-spare"));
+    let signed_out = (Some("spare".into()), "profile_signed_out".into());
+    assert_eq!(stop(&runtime), (none.clone(), Some(signed_out)));
+    list_spare_profile(&mut runtime, SignedIn, &[]);
     assert_eq!(phase(&runtime, WORKER), None);
 
     assert!(press(&mut runtime, "p-spare"));
@@ -2858,6 +3072,188 @@ fn continuing_an_agent_at_its_limit_moves_it_or_says_on_its_row_why_not() {
         runtime.input_queue_panes().contains(WORKER),
         "told to go on"
     );
+}
+
+/// The worker at its limit with `이어하기` pressed for the agent Codex.
+fn worker_handed_to_codex() -> (Runtime, tempfile::TempDir, SessionSnapshotPayload) {
+    let (mut runtime, views, shown) = worker_at_its_limit(false);
+    let mine = "and mine".to_owned();
+    let queued = runtime.queue_input(WORKER, mine, Vec::new(), 0, String::new());
+    queued.expect("the operator's own words wait for the agent");
+    let payload = serde_json::json!({"pane_id": WORKER, "profile": "default", "agent": "codex"});
+    assert!(runtime.request_agent_continue(serde_json::from_value(payload).unwrap()));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    (runtime, views, shown)
+}
+
+/// Codex shows in the worker's pane, before its first turn names a session.
+fn codex_starts(shown: &mut SessionSnapshotPayload) {
+    let worker = worker_in(shown);
+    worker.agent = Some("codex".into());
+    worker.state_change_seq = Some(9);
+    worker.agent_session = None;
+    worker.lineage_session = None;
+    worker.screen_asks = None;
+}
+
+/// The worker's pane as its shell alone, its agent having ended.
+fn exited(shown: &mut SessionSnapshotPayload) {
+    let other = |pane: Option<&str>| pane != Some(WORKER);
+    shown.agents.retain(|agent| other(agent.pane_id.as_deref()));
+    let panes = shown.panes.iter_mut();
+    for pane in panes.filter(|pane| pane.pane_id == WORKER) {
+        pane.no_agent = Some(crate::session_sync::NoAgent::Exited);
+    }
+}
+
+/// The line that waits first in the worker's pane, and whether it is the first
+/// of the agent that takes its work over.
+fn first_words(runtime: &Runtime) -> (String, bool) {
+    let queues = &runtime.input_queue.queues;
+    let line = queues.line(WORKER, None).expect("a line waits");
+    (line.text.clone(), queues.taking_over(WORKER).is_some())
+}
+
+/// The other agent the worker's row says its work moves to, and the one it
+/// did not reach with why not.
+fn handed(runtime: &Runtime) -> (Option<String>, Option<(String, String)>) {
+    let stop = runtime.agent_row(WORKER).unwrap().limit_stop.clone();
+    let stop = stop.unwrap_or_default();
+    (
+        stop.moving.and_then(|moving| moving.agent),
+        stop.failed
+            .and_then(|failed| Some((failed.agent?, failed.code))),
+    )
+}
+
+/// `이어하기` in another agent: the stopped one ends as for a move, the other
+/// starts new in its pane, and its first line says where the conversation is
+/// read, waiting behind whatever the other's start asks and before the words
+/// the operator left for the one that stopped, which wait for them. Its record
+/// stays the stopped agent's until the pane shows the other, and going there
+/// again asks nothing.
+#[test]
+fn an_agent_at_its_limit_hands_its_work_to_another_agent_in_its_pane() {
+    use hide_agent_adapter::definition::Asks;
+    let (mut runtime, _views, mut shown) = worker_handed_to_codex();
+    assert_eq!(handed(&runtime), (Some("codex".into()), None));
+    assert_eq!(runtime.agent_row(WORKER).unwrap().activity, "working");
+    let records = &mut runtime.snapshot.ui_state.agent_sleep.records;
+    records.get_mut(WORKER).unwrap().identity_label = "Fix the retry".to_owned();
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+    assert_eq!(handed(&runtime), (Some("codex".into()), None));
+    let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+    let record = &sleeps.records[WORKER];
+    assert_eq!(record.kind, "claude");
+    assert_eq!(record.session_id.as_deref(), Some(native(WORKER).as_str()));
+    assert!(sleeps.carried.is_empty(), "nothing is copied");
+    assert_eq!(sleeps.continued_agents(true, "claude"), ["codex/default"]);
+    assert!(sleeps.continued_agents(true, "codex").is_empty());
+    assert!(sleeps.continued_agents(false, "claude").is_empty());
+    assert_eq!(
+        runtime.snapshot.ui_state.pane_launches[WORKER].kind,
+        "codex"
+    );
+
+    runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, WakeOutcome::Started);
+    assert_eq!(first_words(&runtime), ("and mine".into(), false));
+    assert!(runtime.taker_asks(WORKER));
+    let (first, taking_over) = first_words(&runtime);
+    assert!(taking_over);
+    let read = format!("hide session show {}", native(WORKER));
+    assert!(first.contains(&read), "{first}");
+    assert!(first.contains("Claude Code: Fix the retry\n"), "{first}");
+
+    // Neither a read from before the other started nor the other itself, at a
+    // question of its start, costs it the line.
+    runtime.send_queued_lines(unix_milliseconds());
+    assert_eq!(first_words(&runtime), (first.clone(), true));
+    codex_starts(&mut shown);
+    worker_in(&mut shown).screen_asks = Some(Asks::FolderTrust);
+    show(&mut runtime, shown);
+    assert_eq!(phase(&runtime, WORKER), None);
+    assert_eq!(handed(&runtime), (None, None), "its row asks for itself");
+    assert_eq!(runtime.agent_row(WORKER).unwrap().demand, "approval");
+    runtime.send_queued_lines(unix_milliseconds());
+    assert_eq!(first_words(&runtime), (first, true));
+    runtime.agent_switch_opened(WORKER, Opened::Open);
+    assert!(!runtime.agent_switch_runs(WORKER));
+    let queue = &runtime.input_queue.queues.panes[WORKER];
+    assert_eq!((queue.lines.len(), queue.paused), (2, true));
+}
+
+/// Work that did not reach the other agent goes on being the stopped one's:
+/// it wakes again on its conversation, with the reason on its row, whether the
+/// other could not be started or ended before it took a word. A start that may
+/// have been typed is followed by none.
+#[test]
+fn an_agent_another_did_not_take_over_from_wakes_on_its_conversation_again() {
+    use crate::agent_sleep_engine::{WAKE_NOT_READY, WAKE_NOT_STARTED};
+    let not_opened = |code: &str| (None, Some(("codex".to_owned(), code.to_owned())));
+    for (reason, code, wakes) in [
+        (WAKE_NOT_STARTED, "agent_switch_not_opened", true),
+        ("profile_refused", "profile_refused", true),
+        (WAKE_NOT_READY, "agent_switch_not_opened", false),
+    ] {
+        let (mut runtime, _views, _shown) = worker_handed_to_codex();
+        runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+        runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, failed_wake(reason));
+        let now = match wakes {
+            true => SleepPhase::Waking,
+            false => SleepPhase::Failed,
+        };
+        assert_eq!(phase(&runtime, WORKER), Some(now), "{reason}");
+        assert_eq!(handed(&runtime), not_opened(code), "{reason}");
+        let launched = runtime.snapshot.ui_state.pane_launches.get(WORKER);
+        let kind = if wakes { "claude" } else { "codex" };
+        assert_eq!(launched.unwrap().kind, kind, "{reason}");
+    }
+
+    // It ended at once, or was ended at the question of its start.
+    for asked in [false, true] {
+        let (mut runtime, _views, mut shown) = worker_handed_to_codex();
+        runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+        runtime.ingest_agent_wake(WORKER, WakeMode::Fresh, WakeOutcome::Started);
+        codex_starts(&mut shown);
+        show(&mut runtime, shown.clone());
+        assert_eq!(phase(&runtime, WORKER), None, "the pane shows it");
+        assert!(!asked || runtime.taker_asks(WORKER));
+        // The pane's line is looked at with the other agent in the pane.
+        runtime.send_queued_lines(unix_milliseconds());
+        exited(&mut shown);
+        show(&mut runtime, shown.clone());
+        runtime.send_queued_lines(unix_milliseconds());
+        let gone = runtime.delivery_registrations_gone();
+        assert!(!gone.contains_key("agent-2"), "it may come back: {asked}");
+        assert!(runtime.agent_switch_opened(WORKER, Opened::Ended));
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{asked}");
+        let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
+        assert_eq!(record.session_id.as_deref(), Some(native(WORKER).as_str()));
+        show(&mut runtime, shown);
+        let gone = runtime.delivery_registrations_gone();
+        assert!(!gone.contains_key("agent-2"), "it comes back: {asked}");
+        assert_eq!(handed(&runtime), not_opened("agent_switch_not_opened"));
+        assert_eq!(first_words(&runtime), ("and mine".into(), false));
+    }
+    let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+    exited(&mut shown);
+    show(&mut runtime, shown);
+    let gone = runtime.delivery_registrations_gone();
+    assert!(gone.contains_key("agent-2"), "any other agent's end is one");
+}
+
+/// An agent whose conversation Hide cannot carry has no other account to go
+/// to, by a press or by itself, and still has the other agents.
+#[test]
+fn an_agent_whose_conversation_cannot_be_carried_has_the_other_agents_alone() {
+    let (mut runtime, _views, _shown) = worker_at_its_limit(true);
+    let on = serde_json::json!({"op": "enable", "agent": "antigravity", "enabled": true});
+    runtime.set_auto_switch(serde_json::from_value(on).unwrap());
+    let mut row = runtime.agent_row(WORKER).unwrap().clone();
+    row.agent_kind = "agy".into();
+    let stop = runtime.limit_stop(&row).expect("its limit holds it");
+    assert!(stop.elsewhere.is_empty() && stop.moving.is_none() && !stop.spent);
 }
 
 /// with-hide/hide#3359: a switch refuses before it ends anything: an agent at

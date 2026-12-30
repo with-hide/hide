@@ -1010,8 +1010,9 @@ impl Runtime {
     }
 
     /// Whether `device`'s pane `pane` (its own id) is held for an agent the
-    /// core brings back there: a sleep record, or a Reopen on its way. Both
-    /// are kept under the core's pane id, `remote:<device>:pane:<id>` on a
+    /// core brings back there: a sleep record, a Reopen on its way, or work
+    /// that goes back to it should the agent it went to end
+    /// (`work_may_come_back`). All are kept under the core's pane id, `remote:<device>:pane:<id>` on a
     /// device, as the observations are.
     fn pane_held_for_agent(&self, device: &str, pane: &str) -> bool {
         let key = crate::address::pane_for_caller(
@@ -1028,6 +1029,7 @@ impl Runtime {
                 self.pane_reopens.get(&key),
                 Some(crate::model::PaneReopenSnapshot::Pending)
             )
+            || self.work_may_come_back(&key)
     }
 
     /// Records the host's published panes and, when they changed, which live

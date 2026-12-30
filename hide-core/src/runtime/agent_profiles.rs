@@ -165,7 +165,26 @@ impl Runtime {
     }
 
     /// The plan's link and version, taking the one slot changes share.
-    fn prepare_agent_profiles(
+    /// The link to the machine whose profiles are changed, or the code of why
+    /// it cannot be asked now.
+    pub(super) fn profiles_node(
+        &self,
+        machine: &str,
+    ) -> Result<Arc<dyn crate::node_access::NodeLink>, &'static str> {
+        if machine == self.node.as_str() {
+            return Ok(self.own_node());
+        }
+        self.ready_device_channels()
+            .into_iter()
+            .find_map(|(ready, link)| (ready == machine).then_some(link))
+            .ok_or(if self.device_registration(machine).is_some() {
+                "machine_unavailable"
+            } else {
+                "machine_unknown"
+            })
+    }
+
+    pub(super) fn prepare_agent_profiles(
         &mut self,
         machine: &str,
         change: Change,
@@ -174,24 +193,12 @@ impl Runtime {
         if self.agent_profile_busy {
             return Err(Refusal::code(profiles::BUSY));
         }
-        let link = if machine == self.node.as_str() {
-            self.own_node()
-        } else {
-            self.ready_device_channels()
-                .into_iter()
-                .find_map(|(ready, link)| (ready == machine).then_some(link))
-                .ok_or_else(|| {
-                    Refusal::code(if self.device_registration(machine).is_some() {
-                        "machine_unavailable"
-                    } else {
-                        "machine_unknown"
-                    })
-                })?
-        };
+        let link = self.profiles_node(machine).map_err(Refusal::code)?;
         let context = self
             .worker_context
             .as_ref()
             .ok_or_else(|| Refusal::code(profiles::UNANSWERED))?;
+        let (runtime, notifier) = (context.runtime.clone(), context.notifier.clone());
         let version = self
             .machine_profiles(machine)
             .map_or(0, |listed| listed.version);
@@ -205,6 +212,7 @@ impl Runtime {
                 })?;
         }
         self.agent_profile_busy = true;
+        self.account_add_begins(&change);
         Ok(Prepared {
             machine: machine.to_owned(),
             link,
@@ -212,8 +220,8 @@ impl Runtime {
             version,
             kind: None,
             request: request.map(str::to_owned),
-            runtime: context.runtime.clone(),
-            notifier: context.notifier.clone(),
+            runtime,
+            notifier,
             settled: false,
         })
     }
@@ -247,6 +255,7 @@ impl Runtime {
                     program,
                     env,
                     default,
+                    shares: false,
                 })
             }
             ProfileCommand::Edit {
@@ -316,6 +325,7 @@ impl Runtime {
                 program,
                 env,
                 default,
+                shares,
             } => {
                 let kind = agent_of(&kind)?;
                 Change::Add {
@@ -325,8 +335,13 @@ impl Runtime {
                     program,
                     env,
                     default,
+                    shares,
                 }
             }
+            ScreenChange::Share { id, on } => Change::Share {
+                id: listed(&id)?,
+                on,
+            },
             ScreenChange::Edit {
                 id,
                 name,
@@ -779,6 +794,11 @@ impl Runtime {
         if let Some(list) = &outcome.list {
             changed |= self.ingest_profiles(&job.machine, kit::ProfilesRead::Listed(list.clone()));
         }
+        changed |= self.account_add_ended(match &outcome.result {
+            Ok(_) => Some(true),
+            Err(refusal) if refusal.code == profiles::UNANSWERED => None,
+            Err(_) => Some(false),
+        });
         if let (Change::Remove { id, .. }, Ok(_)) = (&job.change, &outcome.result) {
             changed |= self.forget_project_profile(&job.machine, id);
         }
@@ -814,6 +834,7 @@ impl Runtime {
         // A removal that ended without an outcome may still be made: its
         // profile reads as being removed until a list settles it.
         self.agent_profile_busy = false;
+        self.account_add_ended(None);
         if let Some(answer) = self
             .snapshot
             .status

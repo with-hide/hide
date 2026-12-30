@@ -704,7 +704,7 @@ export function hideAiOn(workspaceId: string): SuggestionsSection {
     project: {
       workspace_id: workspaceId, loading: false, unavailable: null, enabled: true, intro_seen: true, status: "idle", ai: "ready", github: "connected",
       settings: { suggestions_enabled: true, quantity: "few", apply_mode: "confirm", signals: [], dismissed: [] },
-      rows: [], counts: { suggestions: 0, rail: 0 }, global: null,
+      rows: [], counts: { suggestions: 0 }, global: null,
     },
   };
 }

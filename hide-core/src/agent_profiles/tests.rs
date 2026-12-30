@@ -47,6 +47,7 @@ fn list(version: u64, env: Option<Vec<(&str, &str)>>) -> ProfileList {
             }),
             version: 1,
             program_words: false,
+            shares: false,
             removing: false,
             place: None,
             login: None,
@@ -103,6 +104,7 @@ fn a_field_the_node_refuses_reaches_the_caller_with_its_field_and_words() {
             program: None,
             env: vec![("HOME".into(), "/tmp".into())],
             default: false,
+            shares: false,
         },
         3,
     );

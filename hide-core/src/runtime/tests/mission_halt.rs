@@ -1272,3 +1272,26 @@ fn a_successor_of_a_stopped_agent_keeps_what_it_is_owed() {
     assert!(team.halt().agent("agent-8").unwrap().cut);
     assert!(team.halt().agent("agent-2").is_none());
 }
+
+/// Nothing of Hide's starts an agent a stopped mission holds, a move to
+/// another account by itself included: it goes on there once the mission does.
+#[test]
+fn a_stopped_missions_agent_at_its_limit_stays_in_its_account() {
+    let mut team = Team::new(["idle"; 4]);
+    super::mission_worker_sleep::list_spare_profile(
+        &mut team.runtime,
+        hide_node_link::profiles::ProfileLogin::SignedIn,
+        &[],
+    );
+    let settings = &mut team.runtime.snapshot.ui_state.auto_switch;
+    settings.agents.insert("claude-code".into());
+    let moves = |team: &mut Team| {
+        team.row(SCREEN, |row| row.at_limit = true);
+        let row = team.runtime.agent_row(SCREEN).unwrap();
+        let stop = team.runtime.limit_stop(row).expect("a limit holds it");
+        stop.moving.is_some()
+    };
+    assert!(moves(&mut team));
+    team.stop();
+    assert!(!moves(&mut team));
+}

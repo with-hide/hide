@@ -723,7 +723,7 @@ impl Runtime {
                     &mut project,
                     &self.suggestions_work.evidence,
                 );
-                project.counts = self.suggestion_counts(&project);
+                project.counts = Self::suggestion_counts(&project);
                 project
             });
         if let (Some(opened), Some(project)) = (self.suggestions_work.opened.clone(), &project)
@@ -821,10 +821,9 @@ impl Runtime {
         }
     }
 
-    /// The tab's number and the rail's (D-01): the rows that wait on the
-    /// operator here, plus the Memory tab's own, and none at all while the
-    /// head switch is off (B3).
-    fn suggestion_counts(&self, project: &ProjectSuggestionsSnapshot) -> SuggestionCountsSnapshot {
+    /// The tab's number, which the rail shows too (D-01): the rows that wait
+    /// on the operator, none while the head switch is off (B3).
+    fn suggestion_counts(project: &ProjectSuggestionsSnapshot) -> SuggestionCountsSnapshot {
         if !project.enabled {
             return SuggestionCountsSnapshot::default();
         }
@@ -836,23 +835,7 @@ impl Runtime {
                     && matches!(row.state, SuggestionState::New | SuggestionState::MyTurn)
             })
             .count();
-        let memory = self
-            .snapshot
-            .memory
-            .as_ref()
-            .and_then(|memory| memory.project.as_ref())
-            .filter(|memory| memory.enabled && memory.workspace_id == project.workspace_id)
-            .map_or(0, |memory| {
-                memory
-                    .questions
-                    .iter()
-                    .filter(|question| question.memory_tab_owns())
-                    .count()
-            });
-        SuggestionCountsSnapshot {
-            suggestions,
-            rail: suggestions + memory,
-        }
+        SuggestionCountsSnapshot { suggestions }
     }
 }
 
@@ -1085,8 +1068,11 @@ impl Sink for RuntimeSink {
         &self,
         attempts: Vec<crate::suggestions::apply::FollowedAttempt>,
         watches: Vec<crate::suggestions::watch::WatchedLine>,
+        last_fix_unix_ms: u64,
     ) {
-        self.apply(move |runtime| runtime.follow_suggestion_attempts(attempts, watches));
+        self.apply(move |runtime| {
+            runtime.follow_suggestion_attempts(attempts, watches, last_fix_unix_ms)
+        });
     }
 
     fn can_apply(&self, location: &ProjectLocation, outcome: Outcome) -> bool {
@@ -1097,6 +1083,9 @@ impl Sink for RuntimeSink {
             return false;
         };
         let guard = lock(&runtime);
+        if !guard.may_fix_ahead() {
+            return false;
+        }
         match outcome {
             // A document fix needs a git repository for its branch (PRD
             // hide-ai-branch-first-apply D-09).

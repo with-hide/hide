@@ -52,7 +52,7 @@ fn root(path: &Path) -> Result<Option<PathBuf>, &'static str> {
 /// [`UNAVAILABLE`] for a walk that could not read `step` of `pid`, with the
 /// step and the system's error in the log, which is all that says why an
 /// operator's command was refused.
-fn unread(step: &'static str, pid: u32, error: &std::io::Error) -> &'static str {
+pub(super) fn unread(step: &'static str, pid: u32, error: &std::io::Error) -> &'static str {
     hide_core::diagnostic!(serde_json::json!({
         "component": "access",
         "kind": "access.caller_origin_unavailable",
@@ -630,6 +630,28 @@ mod tests {
                 crate::access::runs_under(hidden.caller, &program),
                 Ok(true),
                 "a hidden caller is found under the pane program that started it"
+            );
+
+            // A pane record whose program's pid this account can no longer
+            // read, as one a service took after the program ended: a caller
+            // the process table places under no such pid is not under the
+            // program, and only one listed under it stays unanswered.
+            let unread_program = Tree::new(&ping());
+            let program = hide_holder_protocol::record::Identity {
+                pid: unread_program.shell(),
+                started: process::start_time(unread_program.shell()).unwrap(),
+            };
+            set_access(unread_program.shell(), FOREIGN);
+            assert!(process::start_time(program.pid).is_err());
+            assert_eq!(
+                crate::access::runs_under(std::process::id(), &program),
+                Ok(false),
+                "a caller elsewhere in the table is not under an unreadable pid"
+            );
+            assert_eq!(
+                crate::access::runs_under(unread_program.caller, &program),
+                Err(UNAVAILABLE),
+                "a caller listed under an unreadable pid is not proved outside"
             );
 
             // A caller this account owns that only hides itself.

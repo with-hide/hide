@@ -34,11 +34,12 @@ pub const CONTROL_CONCURRENCY: usize = 4;
 
 /// Background work (`Call::is_background`: a device's Git watch, which is
 /// held for as long as a window is open, a session watch, held while a
-/// stopped turn waits for its record, and a background fetch, held up to a
-/// minute) the helper works on at once, on workers of their own, so it never
+/// stopped turn waits for its record, a background fetch, held up to a
+/// minute, and an account's sign-in, held while the operator signs in) the
+/// helper works on at once, on workers of their own, so it never
 /// takes a machine call's worker; the core runs at most one of each per
 /// device and admits as many.
-pub const BACKGROUND_CONCURRENCY: usize = 3;
+pub const BACKGROUND_CONCURRENCY: usize = 4;
 
 /// The core's engine asking the node's pane holders (`Call::is_pane`: a
 /// start, which waits for its holder, and the pane watch, held for as long
@@ -1295,7 +1296,7 @@ impl Env {
         }
     }
 
-    fn home(&self, missing: &str) -> HostResult<PathBuf> {
+    pub(crate) fn home(&self, missing: &str) -> HostResult<PathBuf> {
         self.home
             .clone()
             .ok_or_else(|| HostError::new(ErrorCode::Unsupported, missing))
@@ -1587,6 +1588,18 @@ pub fn handle_with_progress(
             &ours,
             std::time::Duration::from_millis(wait_ms),
         )),
+        Call::AccountSignIn { kind, elsewhere } => to_value(crate::account_sign_in::sign_in(
+            env,
+            &kind,
+            elsewhere,
+            &mut |report| serde_json::to_value(report).is_ok_and(&mut *progress),
+        )?),
+        Call::AccountSignInCode { kind, code } => {
+            to_value(crate::account_sign_in::take_code(&kind, code))
+        }
+        Call::AccountSignInDiscard { kind, folder } => {
+            to_value(crate::account_sign_in::discard(env, &kind, &folder)?)
+        }
         Call::RepositoryClone { source, parent } => {
             let parent = absolute(&parent)?;
             let home = env.home("HOME is not set, so no clone can be made under it")?;

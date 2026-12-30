@@ -5,7 +5,7 @@
 <h1 align="center">hide</h1>
 
 <p align="center">
-  <strong>The ADE for humans.</strong><br>
+  <strong>The agent IDE for humans.</strong><br>
   Your agents run the work. hide reads every session and brings you only what needs a person.
 </p>
 
