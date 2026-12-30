@@ -24,7 +24,7 @@ const EARLIER: &str = "9aacde14-30b8-4ffe-b00e-ef4b9647aa5f";
 
 /// The stand-in daemon: the checkout is registered, the pane has one letter
 /// and every other request (Memory, the Workspace) is not answered.
-fn answer(command: &Value) -> Option<Value> {
+fn daemon(command: &Value) -> Option<Value> {
     match command["kind"].as_str()? {
         "registration" => Some(json!({"ok": true, "reference": "/x"})),
         "letter_pull" => Some(
@@ -57,7 +57,7 @@ struct Run {
 
 impl Machine {
     fn new() -> Self {
-        Self::beside(StandInDaemon::serve_table(answer))
+        Self::beside(StandInDaemon::serve_table(daemon))
     }
 
     fn beside(daemon: StandInDaemon) -> Self {
