@@ -198,9 +198,9 @@ impl Account {
         self.paths.get(&feature).unwrap_or(&Place::Absent)
     }
 
-    /// The folder everything of the account is in: the one its profile names,
-    /// which holds the agent's own folder ([`AccountPath::State`]) or is it,
-    /// and the agent's own where no folder was named.
+    /// The folder an account of a profile is: the one the profile names, which
+    /// holds the agent's own folder ([`AccountPath::State`]) or is it. The
+    /// agent's own folder where none was named, as in the default account.
     pub fn folder(&self) -> Option<&Path> {
         match &self.key {
             AccountKey::Folder(folder) => Some(Path::new(folder)),
