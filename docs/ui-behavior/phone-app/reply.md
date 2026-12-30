@@ -88,13 +88,7 @@ A photo is made smaller on the phone before it leaves, its longer side at most 2
 A photo the phone cannot draw or make smaller is not added, and one line names it (`IMG_0042.HEIC 사진을 줄이지 못해 넣지 않았어요`); the original is never sent in its place.
 Picked files stand in one row above the field, scrolled sideways past its width: a photo as its thumbnail, any other file as a chip with its type's icon, its name and its size, each with a `×` at its corner that takes only that file off (`IMG_2041.jpg 빼기`).
 While a file uploads, a band under its mark fills as the computer takes its bytes; files upload one at a time, in the order they were picked, as soon as they are picked.
-A file over 10 MB, a photo measured after it was made smaller, is not added, and one line under the files names it (`trace.json (14 MB)는 10 MB가 넘어 넣지 않았어요`) while the others stay.
-A pick of any number is taken whole on the reply bar and in a Hide Bot conversation or thread, up to 80 MB and 512 files on the phone at once, 128 with a computer that names no `max_files` (`붙인 파일은 모두 합쳐 80 MB까지예요`).
-It leaves as one message while the computer takes it: 64 files and 40 MB, or 8 files on a computer whose hello names no `max_files`.
-What is past that goes right behind as messages of its own, in the order picked, with the words on the first; each waits on the phone while files wait in the pane's line, which takes one message's files in all, and goes by itself once there is room.
-When one is refused it and those behind it come back to the box with their files, and those before it stay sent.
-Over the terminal those past the first message stay on the bar until it was taken, and then go by themselves the same way.
-A start, a new Hide Bot thread and a post are one message: past its files the first ones that fit are attached and one line counts the rest (`파일은 한 번에 64개까지 붙일 수 있어 3개는 넣지 않았어요`).
+A file over 10 MB, a photo measured after it was made smaller, is not added, and one line under the files names it (`trace.json (14 MB)는 10 MB가 넘어 넣지 않았어요`) while the others stay; a reply takes at most 8 files and 40 MB together, and a pick past either is named in the same line: past 8, the first ones that fit are attached and the line counts the rest (`파일은 한 번에 8개까지 붙일 수 있어 3개는 넣지 않았어요`).
 A file whose upload failed is drawn with a red edge and `눌러서 다시 올리기` under its name, and a press on it uploads it again.
 The send is pressable once every file is in, with words or with none, and the words and the files leave as one reply: the computer types each file's path in double quotes, then the words, as the desktop conversation sends a reply with files.
 The reply owns the files on the bar when it was sent: they leave the bar with its words, and a file picked while it is on its way is the next reply's.

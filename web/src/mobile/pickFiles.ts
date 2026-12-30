@@ -99,6 +99,8 @@ export function pickInto(box: string): void {
 
 /** Puts the picked files in `box` in the order picked, each one uploading once it is ready. */
 export async function attachPicked(box: string, picked: readonly File[]): Promise<void> {
+  // A picker closed without a pick leaves the line about the last one.
+  if (picked.length === 0) return;
   const slots = picked.map((file) => ({ file, id: reserveFile(box, file.name, isPhoto(file) ? "photo" : "file") }));
   leftOut(box, slots.filter(({ id }) => !id).length);
   for (const { file, id } of slots) {

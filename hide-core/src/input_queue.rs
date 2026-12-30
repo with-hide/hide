@@ -1215,7 +1215,7 @@ mod tests {
                 PANE,
                 "claude",
                 "a".into(),
-                paths(FILES_MAX - 2),
+                paths(6),
                 10,
                 STAGE.into(),
                 None,

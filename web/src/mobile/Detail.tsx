@@ -553,7 +553,6 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const failed = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
-  const maxFiles = usePhone((s) => s.maxFiles);
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
@@ -567,7 +566,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   // The words go after what is written, unsent; a reply to the terminal is typed.
   const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => (agentKey ? usePhone.getState().replyDrafts[keyTag(agentKey)]?.text ?? "" : ""), setText);
   const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswers([{ question: answers.text, words: text }], t("desk.asks.answered")) : text;
-  const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, Math.min(files.length, maxFiles)) === "too_long" : false), [reply, lines, agentKey, files.length, maxFiles]);
+  const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   // Words for the conversation wait their turn there themselves (`sendMessage`); a reply typed over the terminal waits in the field.
   const sent = usePhone((s) => s.sent);
   const place = agentKey ? agentPlace(agentKey) : null;

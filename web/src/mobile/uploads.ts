@@ -12,7 +12,7 @@
 
 import { useMemo } from "react";
 import { keepSent } from "../deskComposer";
-import { OLDER_MAX_FILES, OLDER_STAGED_FILES, STAGED_FILES, type PhoneMessage } from "./protocol";
+import type { PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The largest file one reply attaches, after a photo was made smaller (hided `uploads::FILE_BYTES`). */
@@ -21,10 +21,8 @@ export const FILE_BYTES = 10 * 1024 * 1024;
 export const CHUNK = 12_000;
 /** Upload frames out that the computer has not answered, of every kind and file (hided `uploads::WINDOW`). */
 export const WINDOW = 4;
-/**
- * The bytes of one message's files together (hided `attachments::MAX_BATCH_BYTES`); how many they may be the computer says
- * (`PhoneState.maxFiles`). A box whose messages follow one another holds more, and sends them as several messages (`messageParts`).
- */
+/** Files one reply attaches, and their bytes together: the attachment store's batch caps (hided `attachments::MAX_FILES`, `MAX_BATCH_BYTES`). */
+export const MAX_FILES = 8;
 export const BATCH_BYTES = 40 * 1024 * 1024;
 /**
  * The bytes every box together holds on the phone until they are sent, a photo's once made smaller: two full messages' worth. Counted
@@ -58,8 +56,8 @@ export type DrawnFile = Omit<ComposerFile, "box">;
 /** The one line under the files: what was left out, or why an upload stopped. */
 export type FileNotice =
   | { kind: "too_large"; name: string; size: number }
-  | { kind: "too_many"; /** The files its one message carries. */ limit: number; /** The files of the pick that were left out. */ left: number }
-  | { kind: "too_much"; /** The bytes the box, or the phone, holds. */ limit: number }
+  | { kind: "too_many"; /** The files of the pick that were left out. */ left: number }
+  | { kind: "too_much" }
   | { kind: "unreadable"; name: string }
   | { kind: "photo_failed"; name: string }
   | { kind: "daily_limit" }
@@ -133,45 +131,15 @@ function say(box: string, notice: FileNotice | null): void {
   patch({ fileNotices: Object.fromEntries(notice ? [...others, [box, notice]] : others) });
 }
 
-/**
- * Whether what `box` holds past one message goes as the next one: an agent's reply and a bot's conversation or thread. A start, a new
- * thread and a post are one message, with nowhere yet for a second to go.
- */
-function follows(box: string): boolean {
-  if (box === REPLY_BAR || box.startsWith("thread:")) return true;
-  return usePhone.getState().bots?.bots.some((bot) => box === `bot:${bot.id}` && bot.conversation !== undefined) ?? false;
-}
-
-/** The files of `box` as the messages that carry them, in the order picked: each as many as the computer takes at once. One empty part for a box with none. */
-export function messageParts(box: string): string[][] {
-  const { maxFiles } = usePhone.getState();
-  const parts: string[][] = [[]];
-  let bytes = 0;
-  for (const file of filesIn(box)) {
-    const last = parts[parts.length - 1]!;
-    if (last.length > 0 && (last.length >= maxFiles || bytes + file.size > BATCH_BYTES)) {
-      parts.push([file.id]);
-      bytes = file.size;
-    } else {
-      last.push(file.id);
-      bytes += file.size;
-    }
-  }
-  return parts;
-}
-
-/** The files this phone holds at once: the computer keeps as many until their messages go, and lets the oldest go past them. */
-const heldFiles = (): number => (usePhone.getState().maxFiles > OLDER_MAX_FILES ? STAGED_FILES : OLDER_STAGED_FILES);
-
 /** `count` files of one pick found `box` full; a pick that all went in takes the last one's count away. */
 export function leftOut(box: string, count: number): void {
-  if (count > 0) say(box, { kind: "too_many", limit: follows(box) ? heldFiles() : usePhone.getState().maxFiles, left: count });
+  if (count > 0) say(box, { kind: "too_many", left: count });
   else if (usePhone.getState().fileNotices[box]?.kind === "too_many") say(box, null);
 }
 
-/** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can, or the phone holds as many as the computer keeps. */
+/** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can. */
 export function reserveFile(box: string, name: string, kind: ComposerFile["kind"]): string | null {
-  if ((!follows(box) && filesIn(box).length >= usePhone.getState().maxFiles) || files().length >= heldFiles()) {
+  if (filesIn(box).length >= MAX_FILES) {
     leftOut(box, 1);
     return null;
   }
@@ -181,7 +149,7 @@ export function reserveFile(box: string, name: string, kind: ComposerFile["kind"
   return id;
 }
 
-/** Puts a prepared file in its slot and starts its upload; a file past `FILE_BYTES`, the `BATCH_BYTES` of a box that is one message, or the phone's `HELD_BYTES` leaves the bar with one line, and the others stay. */
+/** Puts a prepared file in its slot and starts its upload; a file past `FILE_BYTES`, its message's `BATCH_BYTES` or the phone's `HELD_BYTES` leaves the bar with one line, and the others stay. */
 export function addFile(id: string, file: PreparedFile): void {
   const slot = files().find((candidate) => candidate.id === id);
   if (!slot) return;
@@ -191,9 +159,8 @@ export function addFile(id: string, file: PreparedFile): void {
     return;
   }
   const bytes = (list: readonly ComposerFile[]) => list.reduce((total, candidate) => total + (candidate.id === id ? 0 : candidate.size), file.bytes.length);
-  const limit = !follows(slot.box) && bytes(filesIn(slot.box)) > BATCH_BYTES ? BATCH_BYTES : bytes(files()) > HELD_BYTES ? HELD_BYTES : null;
-  if (limit !== null) {
-    leaveFile(id, { kind: "too_much", limit });
+  if (bytes(filesIn(slot.box)) > BATCH_BYTES || bytes(files()) > HELD_BYTES) {
+    leaveFile(id, { kind: "too_much" });
     return;
   }
   held.set(id, file.bytes);
@@ -430,13 +397,13 @@ export function filesTaken(ids: readonly string[]): void {
   letGo(ids);
 }
 
-/** The files `ids` of `box` leave it for `to`, the box of the message they were sent with, which draws them under these names until it is taken (`sentFilesTaken`) or they go back (`moveFiles`). */
-export function sendFiles(box: string, to: string, ids: readonly string[]): { name: string; path: string }[] {
-  const sent = filesIn(box).filter((file) => ids.includes(file.id));
+/** The files of `box` leave it for `to`, the box of the message they were sent with, which draws them under these names until it is taken (`sentFilesTaken`) or they go back (`moveFiles`). */
+export function sendFiles(box: string, to: string): { name: string; path: string }[] {
+  const sent = filesIn(box);
   if (sent.length === 0) return [];
   say(box, null);
-  keepShown(ids);
-  patch({ files: files().map((file) => (sent.includes(file) ? { ...file, box: to } : file)) });
+  keepShown(sent.map((file) => file.id));
+  moveFiles(box, to);
   return sent.map((file) => ({ name: file.name, path: `${stages.get(file.id) ?? ""}-${file.name}` }));
 }
 

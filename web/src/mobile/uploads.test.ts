@@ -6,19 +6,16 @@ import { attachPicked } from "./pickFiles";
 import { attachedOf } from "../deskComposer";
 import { lineFiles } from "../deskComposer";
 import { phoneLines } from "./messages";
-import { MAX_FRAME_BYTES, OLDER_MAX_FILES, type ConversationMessage, type PhoneMessage } from "./protocol";
+import { MAX_FRAME_BYTES, type ConversationMessage, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 import {
   BATCH_BYTES,
   REPLY_BAR,
   CHUNK,
   FILE_BYTES,
-  HELD_BYTES,
-  START_BOX,
   addFile,
   bindUploads,
   fileName,
-  messageParts,
   onAttachAck,
   filesTaken,
   removeFile,
@@ -36,7 +33,7 @@ let sent: PhoneMessage[] = [];
 beforeEach(() => {
   sent = [];
   resetUploads();
-  patch({ connected: true, files: [], fileNotices: {}, detail: null, bots: null, maxFiles: OLDER_MAX_FILES });
+  patch({ connected: true, files: [], fileNotices: {}, detail: null });
   bindUploads((message) => {
     if (!usePhone.getState().connected) return false;
     sent.push(message);
@@ -97,56 +94,36 @@ it("uploads the files one after another in the order picked, and a reply names t
   expect(replyFiles(REPLY_BAR)?.stages).toEqual([first!.stage, second.stage]);
 });
 
-it("leaves out a file past 10 MB with one line, and keeps the others", () => {
+it("leaves out a file past 10 MB, or past the reply's 40 MB, with one line, and keeps the others", () => {
   const kept = attach("small.log", 10);
   attach("trace.json", FILE_BYTES + 1);
   expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_large", name: "trace.json", size: FILE_BYTES + 1 });
   expect(usePhone.getState().files.map((file) => file.id)).toEqual([kept]);
-});
-
-const picked = (count: number) => Array.from({ length: count }, (_, index) => new File(["a"], `${index}.txt`, { type: "text/plain" }));
-const names = (parts: string[][]) => parts.map((ids) => ids.map((id) => state(id)!.name));
-
-it.each([9, 20, 64, 70])("takes a pick of %i files whole and in order, in as few messages as the computer allows", async (count) => {
-  patch({ maxFiles: 64 });
-  await attachPicked(REPLY_BAR, picked(count));
-  expect(usePhone.getState().fileNotices).toEqual({});
-  const parts = names(messageParts(REPLY_BAR));
-  expect(parts.flat()).toEqual(picked(count).map((file) => file.name));
-  expect(parts.map((part) => part.length)).toEqual(count > 64 ? [64, count - 64] : [count]);
-  // A computer that takes eight at once gets the same files in more messages.
-  patch({ maxFiles: 8 });
-  const older = names(messageParts(REPLY_BAR));
-  expect(older.flat()).toEqual(parts.flat());
-  expect(older.every((part) => part.length <= 8)).toBe(true);
-});
-
-it("starts another message where large files among small ones pass 40 MB, and stops only at what the phone holds", () => {
-  patch({ maxFiles: 64 });
-  attach("small.txt", 1);
-  for (let index = 0; index < 5; index += 1) attach(`big-${index}.bin`, FILE_BYTES);
-  attach("last.txt", 1);
-  expect(names(messageParts(REPLY_BAR))).toEqual([["small.txt", "big-0.bin", "big-1.bin", "big-2.bin"], ["big-3.bin", "big-4.bin", "last.txt"]]);
-  for (let index = 5; index < 8; index += 1) attach(`big-${index}.bin`, FILE_BYTES);
-  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_much", limit: HELD_BYTES });
-  expect(usePhone.getState().files).toHaveLength(9);
-});
-
-it("keeps a start to one message, and says how many files of a pick it left out, for that pick alone", async () => {
-  patch({ maxFiles: 8 });
-  await attachPicked(START_BOX, picked(11));
-  expect(usePhone.getState().files.map((file) => file.name)).toEqual(picked(8).map((file) => file.name));
-  expect(usePhone.getState().fileNotices[START_BOX]).toEqual({ kind: "too_many", limit: 8, left: 3 });
-  removeFile(usePhone.getState().files[0]!.id);
-  await attachPicked(START_BOX, picked(1));
-  expect(usePhone.getState().fileNotices[START_BOX]).toBeUndefined();
-  for (const { id } of [...usePhone.getState().files]) removeFile(id);
-  for (let index = 0; index < 5; index += 1) {
-    const id = reserveFile(START_BOX, `big-${index}.bin`, "file")!;
-    addFile(id, { name: `big-${index}.bin`, bytes: new Uint8Array(FILE_BYTES), kind: "file", thumb: null });
-  }
-  expect(usePhone.getState().fileNotices[START_BOX]).toEqual({ kind: "too_much", limit: BATCH_BYTES });
+  for (let index = 0; index < 3; index += 1) attach(`big-${index}.bin`, FILE_BYTES);
+  attach("over.bin", BATCH_BYTES - 3 * FILE_BYTES);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_much" });
   expect(usePhone.getState().files).toHaveLength(4);
+  // An eighth file is the last one a reply attaches.
+  for (let index = 0; index < 4; index += 1) attach(`n-${index}.txt`, 1);
+  expect(reserveFile(REPLY_BAR, "ninth.txt", "file")).toBeNull();
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 1 });
+});
+
+it("attaches the first eight of a pick past the cap and says how many it left out, for that pick alone", async () => {
+  const picked = (count: number) => Array.from({ length: count }, (_, index) => new File(["a"], `${index}.txt`, { type: "text/plain" }));
+  await attachPicked(REPLY_BAR, picked(11));
+  expect(usePhone.getState().files.map((file) => file.name)).toEqual(picked(8).map((file) => file.name));
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 3 });
+  await attachPicked(REPLY_BAR, picked(2));
+  expect(usePhone.getState().files).toHaveLength(8);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 2 });
+  // A picker closed without a pick: those files are still left out.
+  await attachPicked(REPLY_BAR, []);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 2 });
+  removeFile(usePhone.getState().files[0]!.id);
+  await attachPicked(REPLY_BAR, picked(1));
+  expect(usePhone.getState().files).toHaveLength(8);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toBeUndefined();
 });
 
 /** Answers the oldest upload frame not yet answered, as the computer does, in order; returns false when none is out. */
@@ -346,14 +323,3 @@ it("leaves out a photo the phone cannot make smaller with its line, and never se
 });
 
 
-
-it("holds no more files than the computer keeps until their messages go, so the first of a pick is not let go for the last", () => {
-  for (const [maxFiles, holds] of [[64, 512], [8, 128]] as const) {
-    resetUploads();
-    usePhone.setState({ files: [], fileNotices: {}, maxFiles });
-    const slots = Array.from({ length: holds + 1 }, (_, at) => reserveFile(REPLY_BAR, `${at}.txt`, "file"));
-    expect(slots.filter((slot) => slot === null)).toHaveLength(1);
-    expect(slots.at(-1)).toBeNull();
-    expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", limit: holds, left: 1 });
-  }
-});
