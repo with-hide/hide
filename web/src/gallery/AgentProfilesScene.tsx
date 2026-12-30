@@ -124,7 +124,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     case "sign-in-paste":
       return <>{list()}<AccountSignInDialog view={claude} machine={long ? "회의실-공용-맥-미니-2층" : "Mac mini"} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "paste_code", code: null, checking: false, refused: long ? "code_not_whole" : null } }} name="" /></>;
     case "sign-in-type":
-      return <>{list()}<AccountSignInDialog view={claude} machine="Mac mini" step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "type_code", code: "ABCD-12345", checking: false, refused: null } }} name="" /></>;
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "grok", label: "Grok" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "type_code", code: "ABCD-EFGH", checking: false, refused: null } }} name="" /></>;
     case "sign-in-named": {
       const who = long ? "a.very.long.name.of.someone@department.company.example.test" : "me.two@example.test";
       return <>{list()}<AccountSignInDialog view={claude} step={{ step: "named", who }} name={who} switchedTo shares /></>;

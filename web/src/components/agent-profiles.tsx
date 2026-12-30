@@ -450,6 +450,12 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
     <Button variant="secondary" size={size} className="shrink-0" onClick={() => { void onCopy?.(text).then((went) => { if (went) setCopied(text); }); }} data-account-sign-in-copy="true">{copied === text ? t("agentProfiles.signIn.copied") : words}</Button>
   );
   const open = (variant: "default" | "secondary") => (address ? <Button variant={variant} onClick={() => onOpen?.(address)} data-account-sign-in-open="true">{t("agentProfiles.signIn.open")}</Button> : null);
+  const otherAccount = address ? (
+    <div className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
+      <span className="min-w-0 break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.otherAccount")}</span>
+      {copy(address, t("agentProfiles.signIn.copy"))}
+    </div>
+  ) : null;
   const failure = step.step === "failed" ? (SIGN_IN_FAILURES.find((code) => code === step.code) ?? "other") : null;
   const place = machine ? <span className="min-w-0 truncate text-body font-normal text-muted-foreground" data-account-sign-in-machine="true">{machine}</span> : null;
   const foot = elsewhere?.way === "type_code" ? open("default")
@@ -498,6 +504,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
                   {copy(elsewhere.code, t("common.copy"))}
                 </span>
               ) : null}
+              {otherAccount}
               <Pending>{t("agentProfiles.signIn.waiting")}</Pending>
             </div>
           ) : step.step === "waiting" ? (
@@ -507,12 +514,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
                 <p className="text-balance break-keep text-subhead text-foreground">{t("agentProfiles.signIn.title")}</p>
                 <p className="text-balance break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.note")}</p>
               </div>
-              {address ? (
-                <div className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
-                  <span className="min-w-0 break-keep text-body text-muted-foreground">{t("agentProfiles.signIn.otherAccount")}</span>
-                  {copy(address, t("agentProfiles.signIn.copy"))}
-                </div>
-              ) : null}
+              {otherAccount}
             </div>
           ) : step.step === "named" ? (
             <form className="flex flex-col gap-lg" id="account-sign-in" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) onSubmit?.(); }}>
