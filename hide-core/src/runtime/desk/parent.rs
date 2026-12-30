@@ -2311,9 +2311,9 @@ pub(super) mod tests {
             }
             loop {
                 let wait = std::time::Duration::from_secs(5);
-                match self.received.recv_timeout(wait).ok()? {
-                    Order::Seat(_, SeatOrder::Send(send)) => return Some(send.text),
-                    _ => {}
+                let order = self.received.recv_timeout(wait).ok()?;
+                if let Order::Seat(_, SeatOrder::Send(send)) = order {
+                    return Some(send.text);
                 }
             }
         }
