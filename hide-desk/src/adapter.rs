@@ -1057,7 +1057,7 @@ pub(crate) mod tests {
             .map(|adapter| adapter.as_str().to_owned())
             .collect();
         // The catalog's, in its order, before any a definition file adds.
-        assert_eq!(names[..6], ["claude", "codex", "grok", "pi", "omp", "agy"]);
+        assert_eq!(names[..6], ["claude", "codex", "agy", "grok", "pi", "omp"]);
         for adapter in AdapterId::all() {
             assert!(!adapter.login_command().is_empty(), "{adapter:?}");
             assert_eq!(AdapterId::parse(adapter.as_str()), Some(adapter));
@@ -1126,7 +1126,7 @@ pub(crate) mod tests {
         assert_eq!(
             names,
             [
-                "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "opencode", "echo"
+                "claude", "codex", "agy", "grok", "pi", "omp", "hermes", "opencode", "echo"
             ]
         );
         assert_eq!(hermes.label(), "Hermes");

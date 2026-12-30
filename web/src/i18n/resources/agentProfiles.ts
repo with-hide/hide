@@ -6,6 +6,7 @@ import type { Catalogs } from "../schema";
 // that draw it.
 export const agentProfilesEnglish = {
   "agentProfiles.add": "Add account",
+  "agentProfiles.addShort": "Account",
   "agentProfiles.addTitle": "Add a {{agent}} account",
   "agentProfiles.signIn.title": "Sign in in your browser",
   "agentProfiles.signIn.thisComputer": "this computer",
@@ -144,6 +145,7 @@ export const agentProfilesEnglish = {
 
 const ko = {
   "agentProfiles.add": "계정 추가",
+  "agentProfiles.addShort": "계정",
   "agentProfiles.addTitle": "{{agent}} 계정 추가",
   "agentProfiles.signIn.title": "브라우저에서 로그인해 주세요",
   "agentProfiles.signIn.thisComputer": "이 컴퓨터",
@@ -282,6 +284,7 @@ const ko = {
 
 const ja = {
   "agentProfiles.add": "アカウントを追加",
+  "agentProfiles.addShort": "アカウント",
   "agentProfiles.addTitle": "{{agent}}のアカウントを追加",
   "agentProfiles.signIn.title": "ブラウザーでサインインしてください",
   "agentProfiles.signIn.thisComputer": "このコンピューター",
@@ -420,6 +423,7 @@ const ja = {
 
 const zhCN = {
   "agentProfiles.add": "添加账号",
+  "agentProfiles.addShort": "账号",
   "agentProfiles.addTitle": "添加 {{agent}} 账号",
   "agentProfiles.signIn.title": "请在浏览器中登录",
   "agentProfiles.signIn.thisComputer": "这台电脑",

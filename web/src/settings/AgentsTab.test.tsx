@@ -107,8 +107,8 @@ it("lists the installed agents in the supported order with a switch each, and fo
     "local:codex:on",
     "local:grok:off",
     "local:pi:off",
-    "omp:not-installed",
     "antigravity:not-installed",
+    "omp:not-installed",
   ]);
   expect(text()).toContain("Built-in agents 4");
   expect(text()).toContain("Not installed 2");
@@ -116,8 +116,8 @@ it("lists the installed agents in the supported order with a switch each, and fo
   expect(q("[data-agents-not-installed]")?.hasAttribute("open")).toBe(false);
   expect(text()).not.toMatch(/Skill and session hook|Skill only/);
   expect(all("[data-agent-install]").map((link) => link.getAttribute("href"))).toEqual([
-    "https://omp.sh/docs/quickstart",
     "https://antigravity.google/docs/install?tab=cli",
+    "https://omp.sh/docs/quickstart",
   ]);
   // Docs is on each installed row (shown on hover or focus) and points at this build's page for the agent, never the kit's `doc_url`.
   expect(q('[data-agent-docs="codex"]')?.getAttribute("href")).toBe("https://learn.chatgpt.com/docs/build-skills");

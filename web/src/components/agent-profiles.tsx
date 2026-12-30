@@ -100,6 +100,9 @@ export function ProfileStateCell({ profile, readOnly = false, onAction }: { prof
   return <ProfileUsage left={profile.usageLeft} />;
 }
 
+/** The percent left from which an account reads as about to run out. */
+const LOW_LEFT = 10;
+
 function ProfileUsage({ left }: { left: ProfileView["usageLeft"] }) {
   const { t } = useInterfaceTranslation();
   if (left === null) return null;
@@ -110,7 +113,16 @@ function ProfileUsage({ left }: { left: ProfileView["usageLeft"] }) {
       </Hint>
     );
   }
-  return <span className="shrink-0 text-body tabular-nums text-subtle-foreground" data-profile-usage={left}>{t("agentProfiles.state.left", { percent: left })}</span>;
+  // Little enough left that the next turns may stop there.
+  const low = left <= LOW_LEFT;
+  return (
+    <span className="flex shrink-0 items-center gap-sm" data-profile-usage={left} data-profile-low={low || undefined}>
+      <span aria-hidden="true" className="h-xs w-[calc(var(--size-control-lg)*2+var(--spacing-sm))] overflow-hidden rounded-full bg-border">
+        <span className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-subtle-foreground")} style={{ width: `${Math.min(Math.max(left, 0), 100)}%` }} />
+      </span>
+      <span className={cn("min-w-[calc(var(--text-body)*4.5)] text-right text-body tabular-nums", low ? "text-warning" : "text-subtle-foreground")}>{t("agentProfiles.state.left", { percent: left })}</span>
+    </span>
+  );
 }
 
 function DefaultBadge() {
@@ -129,10 +141,10 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = fa
   const { t } = useInterfaceTranslation();
   const name = profileName(profile, t);
   return (
-    <div className="relative min-h-(--size-control) rounded-xs" data-profile-row={profile.id}>
+    <div className="relative" data-profile-row={profile.id}>
       {onOpen && !readOnly ? <RowOverlayButton aria-label={t("agentProfiles.editTitle", { agent: agentLabel, profile: name })} onClick={onOpen} /> : null}
-      <div className="pointer-events-none relative flex min-h-(--size-control) min-w-0 flex-wrap items-center gap-x-md gap-y-xxs px-sm py-xs">
-        <span className="flex min-w-0 flex-1 basis-(--size-settings-control-w) flex-wrap items-center gap-x-sm gap-y-xxs">
+      <div className="pointer-events-none relative flex min-h-[calc(var(--size-control)+var(--spacing-sm))] min-w-0 flex-wrap items-center gap-x-md gap-y-xxs px-md py-xs">
+        <span className="flex min-w-0 flex-1 basis-[calc(var(--size-control-lg)*4)] flex-wrap items-center gap-x-sm gap-y-xxs">
           <span className="min-w-0 max-w-full truncate text-subhead text-foreground">{name}</span>
           {profile.isDefault ? <DefaultBadge /> : null}
           {skipped ? <Badge variant="outline" data-profile-skipped={profile.id}>{t("agents.autoSwitch.skipped")}</Badge> : null}
@@ -146,12 +158,13 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = fa
   );
 }
 
-function AddProfileButton({ onAdd, disabled }: { onAdd?: () => void; disabled?: boolean }) {
+/** `계정 추가`: at the foot of an agent's accounts, or `short` in the row of an agent with the one account it came with. */
+export function AddProfileButton({ agent, short = false, onAdd }: { agent: string; short?: boolean; onAdd?: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <Button variant="text" size="sm" className="self-start" disabled={disabled} onClick={onAdd} data-profile-add="true">
+    <Button variant="text" size="sm" className={short ? "text-caption text-muted-foreground" : undefined} aria-label={short ? t("agentProfiles.add") : undefined} onClick={onAdd} data-profile-add={agent}>
       <PlusIcon aria-hidden="true" />
-      {t("agentProfiles.add")}
+      {t(short ? "agentProfiles.addShort" : "agentProfiles.add")}
     </Button>
   );
 }
@@ -163,10 +176,17 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
   return <Note tone={machine === "offline" ? "warn" : "muted"} data-profiles-machine={machine}>{machine === "offline" ? t("agentProfiles.offline", { device }) : t("agentProfiles.unsupported")}</Note>;
 }
 
+/** Whether the agent has an account of the operator's beside the one it came with. */
+export function hasAccounts(view: AgentProfilesView): boolean {
+  return view.profiles.some((profile) => !profile.builtIn);
+}
+
 /**
- * An agent's profiles unfolded under its row in the installed
- * list, indented to the agent's name. With nothing but the built-in profile
- * only the add button shows (B1). Add and edit open `ProfileFormDialog`.
+ * An agent's accounts under its row in the installed list, in one box that
+ * starts at the agent's name: a line each, then the box's foot with
+ * `계정 추가` and the switch that goes on in the next account. An agent with
+ * nothing but the account it came with draws no box; its row holds the add
+ * (`AddProfileButton short`). Add and edit open `ProfileFormDialog`.
  * `signIn` is the agent's own sign-in command, which the caller gives only
  * while the agent's default account reads signed out: it stands in for that
  * account's row while none is drawn.
@@ -174,26 +194,36 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
 export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onAutoSwitch, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; /** Given for an agent whose conversation Hide can carry to another account. */ autoSwitch?: AutoSwitchView; onAutoSwitch?: (on: boolean) => void; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const readOnly = machine !== "live";
-  const own = view.profiles.filter((profile) => !profile.builtIn);
-  if (machine === "unsupported") return null;
+  const several = hasAccounts(view);
+  if (machine === "unsupported" || (!several && (!signIn || readOnly))) return null;
   return (
-    <div className={cn("flex flex-col gap-xxs pb-sm pl-[calc(var(--spacing-md)+var(--size-icon-lg))] pr-sm", readOnly && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
-      {own.length > 0 ? view.profiles.map((profile) => (
+    <div className={cn("mb-md ml-[calc(var(--spacing-md)+var(--size-icon-lg)+var(--spacing-sm))] mr-md overflow-hidden rounded-md bg-secondary", readOnly && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
+      {several ? view.profiles.map((profile) => (
         <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} skipped={autoSwitch?.on && autoSwitch.skipped(profile.id)} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
-      )) : null}
-      {signIn && own.length === 0 && !readOnly ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-sm py-xs" data-profile-sign-in={view.agent}>
+      )) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-md py-sm" data-profile-sign-in={view.agent}>
           <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status>
           {signIn}
         </div>
+      )}
+      {several && !readOnly ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-md gap-y-xs border-t border-hairline px-xs py-xs" data-profiles-foot={view.agent}>
+          <AddProfileButton agent={view.agent} onAdd={onAdd} />
+          {autoSwitch ? (
+            <Hint label={t("agents.autoSwitch.note")}>
+              <label className="flex min-w-0 items-center gap-sm px-xs text-caption text-muted-foreground" data-auto-switch={view.agent}>
+                <span className="min-w-0 break-keep">{t("agents.autoSwitch.short")}</span>
+                <Switch checked={autoSwitch.on} aria-label={t("agents.autoSwitch.title")} onCheckedChange={onAutoSwitch} />
+              </label>
+            </Hint>
+          ) : null}
+        </div>
       ) : null}
-      {readOnly ? null : <AddProfileButton onAdd={onAdd} />}
-      {autoSwitch && own.length > 0 && !readOnly ? <div className="px-sm"><AutoSwitchRow note={t("agents.autoSwitch.note")} on={autoSwitch.on} onChange={onAutoSwitch} data-auto-switch={view.agent} /></div> : null}
     </div>
   );
 }
 
-/** `자동 계정 전환` with its switch at the end, for the agent under its accounts and for one account in its dialog. */
+/** `자동 계정 전환` with its switch at the end, for one account in its dialog. */
 function AutoSwitchRow(props: Omit<Parameters<typeof SwitchRow>[0], "title">) {
   const { t } = useInterfaceTranslation();
   return <SwitchRow title={t("agents.autoSwitch.title")} {...props} />;

@@ -125,7 +125,7 @@ function MachineAgents({ machine, actions }: { machine: AgentMachine; actions: A
             {machine.installed.length === 0 ? <Row label={<Note>{t("agents.noneInstalled")}</Note>} /> : null}
             {machine.installed.map((agent) => (
               <div key={agent.id} data-agent-with-profiles={agent.id}>
-                <AgentRow device={device} agent={agent} actions={actions} onAct={act} readOnly={readOnly} />
+                <AgentRow device={device} agent={agent} actions={actions} onAct={act} readOnly={readOnly} accounts={profiles.add(agent)} />
                 {profiles.inline(agent)}
               </div>
             ))}

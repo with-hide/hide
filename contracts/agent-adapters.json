@@ -236,6 +236,121 @@
     "usage": {
       "limits": {
         "five_hour": {
+          "support": "supported",
+          "detail": "antigravity_usage"
+        },
+        "weekly": {
+          "support": "supported",
+          "detail": "antigravity_usage"
+        },
+        "scoped": {
+          "support": "supported",
+          "detail": "antigravity_usage"
+        },
+        "monthly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no independent subscription window.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": "antigravity_transcript"
+      },
+      "cost": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "Google publishes no price table for the agent's models.",
+          "would_change": "A public price table for the agent's models."
+        }
+      },
+      "models": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The transcript does not name the model of a call.",
+          "would_change": "The agent records the model beside each call's tokens."
+        }
+      },
+      "attribution": {
+        "session": {
+          "support": "supported",
+          "detail": "usage_record"
+        },
+        "project": {
+          "support": "supported",
+          "detail": "usage_record"
+        }
+      }
+    },
+    "id": "antigravity",
+    "aliases": [
+      "agy",
+      "antigravity-cli",
+      "antigravity_cli"
+    ],
+    "label": "Antigravity",
+    "picker_label": "Antigravity",
+    "agent_cli": "agy",
+    "doc_url": "https://antigravity.google/docs/skills/",
+    "install_url": "https://antigravity.google/docs/install?tab=cli",
+    "logo_id": "antigravity",
+    "can_start": true,
+    "can_resume": true,
+    "can_carry": false,
+    "can_sign_in": true,
+    "new_account": null,
+    "can_share": false,
+    "efforts": [],
+    "can_pick_model": true,
+    "program": "agy",
+    "full_access": [
+      [
+        "--dangerously-skip-permissions"
+      ]
+    ],
+    "hook_kind": "hook",
+    "account_by": "folder",
+    "bell_echo": {
+      "prompt": [
+        ">"
+      ],
+      "chrome": [
+        "●",
+        "⎿",
+        "┃"
+      ]
+    },
+    "switch": {
+      "model": "/model {model}",
+      "effort": "/effort {effort}",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "model_resets_effort": false
+    },
+    "interrupt": true,
+    "sign_in": "agy",
+    "sign_in_checked": true
+  },
+  {
+    "usage": {
+      "limits": {
+        "five_hour": {
           "support": "unsupported",
           "detail": {
             "kind": {
@@ -574,121 +689,6 @@
     "interrupt": true,
     "sign_in": "omp login",
     "sign_in_checked": false
-  },
-  {
-    "usage": {
-      "limits": {
-        "five_hour": {
-          "support": "supported",
-          "detail": "antigravity_usage"
-        },
-        "weekly": {
-          "support": "supported",
-          "detail": "antigravity_usage"
-        },
-        "scoped": {
-          "support": "supported",
-          "detail": "antigravity_usage"
-        },
-        "monthly": {
-          "support": "unsupported",
-          "detail": {
-            "kind": {
-              "kind": "no_such_data"
-            },
-            "reason": "The agent has no independent subscription window.",
-            "would_change": "The agent exposes its own subscription limits."
-          }
-        }
-      },
-      "tokens": {
-        "support": "supported",
-        "detail": "antigravity_transcript"
-      },
-      "cost": {
-        "support": "unsupported",
-        "detail": {
-          "kind": {
-            "kind": "no_such_data"
-          },
-          "reason": "Google publishes no price table for the agent's models.",
-          "would_change": "A public price table for the agent's models."
-        }
-      },
-      "models": {
-        "support": "unsupported",
-        "detail": {
-          "kind": {
-            "kind": "no_such_data"
-          },
-          "reason": "The transcript does not name the model of a call.",
-          "would_change": "The agent records the model beside each call's tokens."
-        }
-      },
-      "attribution": {
-        "session": {
-          "support": "supported",
-          "detail": "usage_record"
-        },
-        "project": {
-          "support": "supported",
-          "detail": "usage_record"
-        }
-      }
-    },
-    "id": "antigravity",
-    "aliases": [
-      "agy",
-      "antigravity-cli",
-      "antigravity_cli"
-    ],
-    "label": "Antigravity",
-    "picker_label": "Antigravity",
-    "agent_cli": "agy",
-    "doc_url": "https://antigravity.google/docs/skills/",
-    "install_url": "https://antigravity.google/docs/install?tab=cli",
-    "logo_id": "antigravity",
-    "can_start": true,
-    "can_resume": true,
-    "can_carry": false,
-    "can_sign_in": true,
-    "new_account": null,
-    "can_share": false,
-    "efforts": [],
-    "can_pick_model": true,
-    "program": "agy",
-    "full_access": [
-      [
-        "--dangerously-skip-permissions"
-      ]
-    ],
-    "hook_kind": "hook",
-    "account_by": "folder",
-    "bell_echo": {
-      "prompt": [
-        ">"
-      ],
-      "chrome": [
-        "●",
-        "⎿",
-        "┃"
-      ]
-    },
-    "switch": {
-      "model": "/model {model}",
-      "effort": "/effort {effort}",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "model_resets_effort": false
-    },
-    "interrupt": true,
-    "sign_in": "agy",
-    "sign_in_checked": true
   },
   {
     "usage": {

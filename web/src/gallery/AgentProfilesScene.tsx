@@ -9,11 +9,13 @@ import { createActions } from "../actions";
 import { AgentPickerView } from "../components/agent-picker";
 import {
   AccountSignInDialog,
+  AddProfileButton,
   InlineProfiles,
   ProfileDeleteDialog,
   ProfileFormDialog,
   ProfilesMachineNote,
   ProjectAgentAccounts,
+  hasAccounts,
   type AgentProfilesView,
   type ProfileDraft,
   type ProfileRefusal,
@@ -60,7 +62,7 @@ const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memor
 const ok: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, partial: false, features: FEATURES.map((feature) => ({ id: feature, supported: true })), sessions, doc_url: "", update: null });
 
-const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("omp", "omp", 1), kit("antigravity", "Antigravity")];
+const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("antigravity", "Antigravity"), kit("omp", "omp", 1)];
 
 const base: Omit<ProfileView, "id" | "name"> = { builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false, shares: false };
 const builtIn = (account: string, over: Partial<ProfileView> = {}): ProfileView => ({ ...base, id: "default", name: "", builtIn: true, isDefault: true, account, install: null, ...over });
@@ -75,7 +77,7 @@ function fixtures(long: boolean) {
     way: "folder",
     program: "claude",
     profiles: [
-      builtIn("~/.claude", { usageLeft: 40, isDefault: false }),
+      builtIn("~/.claude", { usageLeft: 3, isDefault: false }),
       profile("work", { name: work, account: workPath, usageLeft: 72, isDefault: true }),
       profile("side", { account: "~/accounts/claude-side", login: "signed_out" }),
       profile("lab", { account: "~/accounts/claude-lab", install: "failed", login: null }),
@@ -85,7 +87,7 @@ function fixtures(long: boolean) {
   const codex: AgentProfilesView = { agent: "codex", label: "Codex", way: "folder", program: "codex", profiles: [builtIn("~/.codex", { usageLeft: 55 })] };
   const omp: AgentProfilesView = { agent: "omp", label: "omp", way: "name", program: "omp", profiles: [builtIn("", { account: null, login: null }), profile("personal", { account: "personal", login: null })] };
   const agy: AgentProfilesView = { agent: "antigravity", label: "Antigravity", way: "folder", program: "agy", profiles: [builtIn("~/.gemini", { login: null })] };
-  return { claude, codex, omp, agy, views: [claude, codex, omp, agy] };
+  return { claude, codex, omp, agy, views: [claude, codex, agy, omp] };
 }
 
 
@@ -93,7 +95,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
   const { t } = useInterfaceTranslation();
   const data = useMemo(() => fixtures(long), [long]);
   const actions = useMemo(() => createActions(() => true), []);
-  const agentRow = (agent: KitAgent) => <AgentRow device={device} agent={agent} actions={actions} onAct={() => {}} />;
+  const agentRow = (agent: KitAgent, view?: AgentProfilesView) => <AgentRow device={device} agent={agent} actions={actions} onAct={() => {}} accounts={view && !hasAccounts(view) ? <AddProfileButton agent={agent.id} short /> : undefined} />;
   const machines = (
     <ToggleGroup type="single" value="local" aria-label={t("agents.machine")} className="mb-lg">
       <ToggleGroupItem value="local">Mac mini</ToggleGroupItem>
@@ -104,8 +106,8 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     <Group title={t("agents.builtinCount", { count: KIT.length })}>
       {KIT.map((agent, index) => (
         <div key={agent.id} data-agent-with-profiles={agent.id}>
-          {agentRow(agent)}
-          <InlineProfiles view={data.views[index]!} machine={machine} />
+          {agentRow(agent, data.views[index]!)}
+          <InlineProfiles view={data.views[index]!} machine={machine} autoSwitch={agent.id === "claude-code" ? { on: true, skipped: (id) => id === "gateway" } : undefined} />
         </div>
       ))}
     </Group>
@@ -188,7 +190,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     case "start-none": {
       const none = state === "start-none";
       const list = none
-        ? ["claude", "codex", "grok", "pi", "omp", "agy"].map((kind) => ({ kind, profile: "default", name: null, version: null, left: null }))
+        ? ["claude", "codex", "agy", "grok", "pi", "omp"].map((kind) => ({ kind, profile: "default", name: null, version: null, left: null }))
         : [
             { kind: "claude", profile: "default", name: null, version: null, left: 62 },
             { kind: "claude", profile: "work", name: "work", version: 1, left: 15 },
