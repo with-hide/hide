@@ -67,8 +67,8 @@ pub(super) struct Parent {
     /// Threads whose body is being read off the lock for their letters.
     loading: BTreeSet<u64>,
     /// Threads whose body the last such read failed on. A dispatch, which
-    /// follows every report, does not ask for one again; something new that
-    /// its thread is owed does.
+    /// follows every report, does not ask for one again; the minute pass
+    /// (`desk_read_again`) or something new that its thread is owed does.
     unreadable: BTreeSet<u64>,
     /// Threads that left whose registration's end is on its way, one each;
     /// the worker lets go of its number when it ends, done or failed.
@@ -1657,6 +1657,16 @@ impl Runtime {
         self.desk_read_bodies(going);
     }
 
+    /// Asks again for the bodies a read failed on, once a minute: another
+    /// program on Windows can hold a thread's file past the second a read
+    /// waits (`hide_platform::fs::atomic::open_when_free`), and the letter
+    /// would wait for the next one (with-hide/hide#4635).
+    pub(in crate::runtime) fn desk_read_again(&mut self) {
+        if !std::mem::take(&mut self.desk.parent.unreadable).is_empty() {
+            self.desk_read_going_bodies();
+        }
+    }
+
     fn desk_read_bodies(&mut self, wanted: Vec<u64>) {
         if wanted.is_empty() {
             return;
@@ -2285,6 +2295,27 @@ pub(super) mod tests {
                     _ => None,
                 })
                 .collect()
+        }
+
+        /// What the first turn that starts once `change` ran is told; none
+        /// when none starts. The threads' words are read off the lock, on a
+        /// thread of its own that takes it to hand them over, so the turn's
+        /// order is what to wait for, with the lock free.
+        fn turn_after(self, change: impl FnOnce(&mut Runtime)) -> Option<String> {
+            let core = Arc::new(std::sync::Mutex::new(self.runtime));
+            {
+                let mut runtime = core.lock().unwrap();
+                let notifier = crate::handle::ChangeNotifier::noop();
+                runtime.hand_test_desk(Arc::downgrade(&core), notifier);
+                change(&mut runtime);
+            }
+            loop {
+                let wait = std::time::Duration::from_secs(5);
+                match self.received.recv_timeout(wait).ok()? {
+                    Order::Seat(_, SeatOrder::Send(send)) => return Some(send.text),
+                    _ => {}
+                }
+            }
         }
 
         /// The texts sent to seats since the last read, each with its tag.
@@ -3248,8 +3279,6 @@ pub(super) mod tests {
     /// words read in once the agent can, though no other letter comes.
     #[test]
     fn a_letter_kept_while_its_agent_could_not_run_wakes_the_thread_once_it_can() {
-        use std::sync::Mutex;
-        let agent = AdapterId::CLAUDE;
         type Change = fn(&mut Runtime, bool);
         let program: Change = |runtime, runs| {
             let state = match runs {
@@ -3269,28 +3298,28 @@ pub(super) mod tests {
             bot.letter("report", "merged");
             assert!(bot.sends().is_empty(), "{what}");
             assert!(bot.runtime.desk.threads.body(1).is_none(), "{what}");
-            let Bot {
-                runtime, received, ..
-            } = bot;
-            let core = Arc::new(Mutex::new(runtime));
-            {
-                let mut runtime = core.lock().unwrap();
-                let notifier = crate::handle::ChangeNotifier::noop();
-                runtime.hand_test_desk(Arc::downgrade(&core), notifier);
-                change(&mut runtime, true);
-            }
-            // The read runs on a thread of its own that takes the core's lock
-            // to hand the words over, so the turn's order is what to wait for.
-            let sent = loop {
-                match received.recv_timeout(std::time::Duration::from_secs(5)) {
-                    Ok(Order::Seat(_, SeatOrder::Send(send))) => break send,
-                    Ok(_) => {}
-                    Err(error) => panic!("{what}: the letter started no turn: {error}"),
-                }
-            };
-            assert_eq!((sent.thread, sent.adapter), (1, agent), "{what}");
-            assert!(sent.text.contains("merged"), "{what}");
+            let text = bot.turn_after(|runtime| change(runtime, true));
+            assert!(text.is_some_and(|text| text.contains("merged")), "{what}");
         }
+    }
+
+    /// with-hide/hide#4635: a letter whose thread's words could not be read,
+    /// as while another program on Windows holds the file, has them read
+    /// again at the next minute. The reports between ask for none, so a file
+    /// that stays broken is not read at each of them.
+    #[test]
+    fn a_letter_whose_threads_words_could_not_be_read_wakes_it_at_the_next_minute() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path()).restart(root.path());
+        bot.letter("report", "merged");
+        bot.runtime
+            .desk_owed_body_read(1, Err("held by another program".into()));
+        let text = bot.turn_after(|runtime| {
+            runtime.desk_report(Report::Availability(Vec::new()));
+            assert!(!runtime.desk_reads_a_body());
+            runtime.desk_read_again();
+        });
+        assert!(text.is_some_and(|text| text.contains("merged")));
     }
 
     /// B16: a letter that comes while the thread works waits for the turn

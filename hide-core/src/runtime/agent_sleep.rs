@@ -107,8 +107,10 @@ impl Runtime {
         }
         self.agent_sleep_next_decision_unix_ms = now_unix_ms.saturating_add(minute_ms());
         // A wake that waited for a connection or a free transition tries
-        // again at least once a minute.
+        // again at least once a minute, and so does a letter whose Hide Bot
+        // thread's words could not be read.
         self.letter_wakes.touch();
+        self.desk_read_again();
         let changed =
             self.expire_dormant_confirmation(now_unix_ms) | self.fail_unstarted_wakes(now_unix_ms);
         let changed = self.decide_agent_sleep(None, now_unix_ms) | changed | woke;
