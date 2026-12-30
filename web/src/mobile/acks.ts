@@ -59,6 +59,13 @@ export class Acks {
     }
   }
 
+  /** The socket is gone: nothing it read is confirmed any more. */
+  closed(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    this.acking = false;
+  }
+
   private confirm(send: (text: string) => void): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;

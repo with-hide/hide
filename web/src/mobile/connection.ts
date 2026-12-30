@@ -107,6 +107,8 @@ function storeCredential(credential: string | null): void {
 }
 
 let socket: PhoneSocket | null = null;
+/** What `socket` read and has still to confirm. */
+let socketAcks: Acks | null = null;
 let credential: string | null = null;
 let pairCode: string | null = null;
 let attempt = 0;
@@ -353,6 +355,7 @@ function connect(): void {
     if (watch?.ws === ws) watch.sentAt = Date.now();
   };
   const acks = new Acks();
+  socketAcks = acks;
   /** A View's chunk arrived; only a computer that does not pace by `ack` waits for this confirmation of it. */
   const confirm = (requestId: string, seq: number) => {
     if (!acks.acking) void send({ type: "look_ack", request_id: requestId, seq });
@@ -536,6 +539,8 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   // A socket another one has replaced settles nothing of the new one.
   if (socket !== ws) return;
   socket = null;
+  socketAcks?.closed();
+  socketAcks = null;
   stopWatch();
   const state = usePhone.getState();
   failPendingSleep();
