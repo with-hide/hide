@@ -21,7 +21,7 @@ from agent_live_check.runtime import XDG_FOLDERS
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
 from . import cells
-from .local import OPENCODE_FOLDERS, QUIET, agy_used, profile_root
+from .local import OPENCODE_FOLDERS, QUIET, agy_used_in, profile_root
 
 # The folders each agent is named in the disposable HOME, relative to it.
 AGENT_ENV = {
@@ -149,9 +149,14 @@ def share_with_daemon(runtime, environment):
 
 def agy_set_up(home):
     """What a set-up agy 1.4.2 keeps in its HOME: Gemini as its provider,
-    and what a used agy keeps (agy_used)."""
-    agy_used(home)
-    write_private(home / ".gemini/antigravity-cli/settings.json", json.dumps({"modelProvider": "gemini"}).encode())
+    and what a used agy keeps (local.agy_used)."""
+    agy_files(home / ".gemini")
+
+
+def agy_files(folder):
+    """The same in the account `folder` (`--gemini_dir`)."""
+    agy_used_in(folder)
+    write_private(folder / "antigravity-cli/settings.json", json.dumps({"modelProvider": "gemini"}).encode())
 
 
 def claude_project(folder):

@@ -100,6 +100,7 @@ folder_trust = "{AGY_ACCOUNT_DIR}/antigravity-cli/settings.json"
 folder_trust_format = "agy"
 sessions = "{AGY_ACCOUNT_DIR}/antigravity-cli/brain"
 login = "{AGY_ACCOUNT_DIR}/antigravity-cli/antigravity-oauth-token"
+# Made at its first real run; its sign-in and its trust are beside it.
 state = "{AGY_ACCOUNT_DIR}/config"
 usage = false
 mcp = "{AGY_ACCOUNT_DIR}/config/mcp_config.json"
