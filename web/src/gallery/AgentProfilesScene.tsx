@@ -64,7 +64,7 @@ const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label,
 
 const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("antigravity", "Antigravity"), kit("omp", "omp", 1)];
 
-const base: Omit<ProfileView, "id" | "name"> = { builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false, shares: false };
+const base: Omit<ProfileView, "id" | "name"> = { who: null, sameAs: null, builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false, shares: false };
 const builtIn = (account: string, over: Partial<ProfileView> = {}): ProfileView => ({ ...base, id: "default", name: "", builtIn: true, isDefault: true, account, install: null, ...over });
 const profile = (id: string, over: Partial<ProfileView>): ProfileView => ({ ...base, id, name: id, ...over });
 
@@ -77,8 +77,9 @@ function fixtures(long: boolean) {
     way: "folder",
     program: "claude",
     profiles: [
-      builtIn("~/.claude", { usageLeft: 3, isDefault: false }),
-      profile("work", { name: work, account: workPath, usageLeft: 72, isDefault: true }),
+      builtIn("~/.claude", { who: "me@example.com", usageLeft: 3 }),
+      profile("work", { name: work, who: "team@example.com", account: workPath, usageLeft: 72 }),
+      profile("again", { name: "me@example.com", who: "me@example.com", sameAs: "default", account: "~/accounts/claude-again" }),
       profile("side", { account: "~/accounts/claude-side", login: "signed_out" }),
       profile("lab", { account: "~/accounts/claude-lab", install: "failed", login: null }),
       profile("gateway", { program: "claude-gateway", envKeys: ["ANTHROPIC_BASE_URL", "MAX_THINKING_TOKENS"], install: null, login: null, usageLeft: "shared" }),

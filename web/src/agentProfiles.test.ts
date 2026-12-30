@@ -89,7 +89,22 @@ describe("startItems", () => {
     expect(claude(menu)).toEqual([["default", null, 40], ["work", "work", 72], ["work-too", "work-too", 72], ["gateway", "gateway", 40], ["fresh", "fresh", null]]);
     expect(menu).toMatchObject({ showLeft: true, listed: true });
     // An agent with no profile is its built-in item alone.
-    expect(menu.items.filter((item) => item.kind === "codex")).toEqual([{ kind: "codex", profile: "default", name: null, version: null, left: null }]);
+    expect(menu.items.filter((item) => item.kind === "codex")).toEqual([{ kind: "codex", profile: "default", name: null, badge: null, version: null, left: null }]);
+  });
+
+  it("names the built-in item by whose it is beside others, and marks each item but the one a start uses by itself", () => {
+    const listed = machine([wire("work")]);
+    const items = (over: Partial<typeof listed>) => {
+      const state = { navigator: { devices: [{ id: "mac", kit: { profiles: { ...listed, ...over } } }] } } as unknown as SnapshotRest;
+      return startItems(state, "mac", usage, NOW).items.filter((item) => item.kind === "claude").map((item) => [item.name, item.badge]);
+    };
+    const who = { "claude-code": { default: { name: "me@example.com" } } };
+    expect(items({ who })).toEqual([["me@example.com", null], ["work", "work"]]);
+    // The mark follows the operator's default; one of a machine that cannot say whose the built-in account is still says it is another.
+    expect(items({ who, defaults: { "claude-code": "work" } })).toEqual([["me@example.com", "me@example.com"], ["work", null]]);
+    expect(items({ defaults: { "claude-code": "work" } })).toEqual([[null, "default"], ["work", null]]);
+    // The one account of an agent has nothing to be told from.
+    expect(items({ who, profiles: [] })).toEqual([[null, null]]);
   });
 
   it("is the agent names alone while the machine lists no profile, and has no figure for a device (B1, B6)", () => {
@@ -113,7 +128,7 @@ describe("startItems", () => {
       status: { start_profiles: { project: { device_id: "mac", root: "/project", profiles: { "claude-code": "work" } } } },
     } as unknown as SnapshotRest;
     const copies = (deviceId: string) => startItems(state, deviceId, usage, NOW).items.filter((item) => ["mine", "plain"].includes(item.kind));
-    expect(copies("mac")).toEqual([{ kind: "mine", profile: "file-mine", name: null, version: 7, left: null }]);
+    expect(copies("mac")).toEqual([{ kind: "mine", profile: "file-mine", name: null, badge: null, version: 7, left: null }]);
     expect(copies("box")).toEqual([]);
     expect(claude(startItems(state, "mac", usage, NOW)).map(([id]) => id)).toEqual(["default", "work"]);
     // It runs as itself whatever the project chose for the agent it copies, and offers the models read in its own folder.

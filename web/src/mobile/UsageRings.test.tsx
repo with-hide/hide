@@ -51,7 +51,7 @@ it("draws the pinned agents' rings by the desktop's tones with no number, says t
   await act(async () => root.render(<ListScreen hosted={false} />));
   expect(group()).toBeNull();
   await act(async () => applyFrame({ type: "usage", ...usage([
-    { agent: "claude", limits: read(69), profiles: [{ label: "work", limits: read(91, { freshness: "stale", observed_at_ms: Date.now() - 3_700_000 }) }] },
+    { agent: "claude", limits: read(69), who: "me@example.com", profiles: [{ label: "work", limits: read(91, { freshness: "stale", observed_at_ms: Date.now() - 3_700_000 }) }] },
     { agent: "codex", limits: read(70) }, { agent: "agy", limits: read(90) },
   ]) }));
   expect(rings()).toEqual([["claude", "success", "69", ""], ["codex", "warning", "70", ""], ["agy", "danger", "90", ""]]);
@@ -60,7 +60,7 @@ it("draws the pinned agents' rings by the desktop's tones with no number, says t
   expect(sheet()!.querySelector("[data-phone-usage-computer]")!.firstElementChild!.textContent).toBe("MacBook· 2 min. ago");
   const claude = sheet()!.querySelector('[data-phone-usage-agent="claude"]')!;
   const accounts = [...claude.querySelectorAll<HTMLElement>("[data-phone-usage-account]")];
-  expect(accounts.map((account) => [account.querySelector("h4")!.textContent, account.querySelector("[data-usage-value]")!.textContent, account.querySelector("[data-phone-usage-stale]")?.textContent])).toEqual([["Default", "69% used", undefined], ["work", "91% used", "Not refreshed · read 1 hr. ago"]]);
+  expect(accounts.map((account) => [account.querySelector("h4")!.textContent, account.querySelector("[data-usage-value]")!.textContent, account.querySelector("[data-phone-usage-stale]")?.textContent])).toEqual([["me@example.com", "69% used", undefined], ["work", "91% used", "Not refreshed · read 1 hr. ago"]]);
   expect(accounts[0]!.querySelector("[data-usage-reset]")!.textContent).toMatch(/^Resets Fri 9:00\sAM$/);
   // One account alone goes unnamed.
   expect(sheet()!.querySelector('[data-phone-usage-agent="codex"] h4')).toBeNull();

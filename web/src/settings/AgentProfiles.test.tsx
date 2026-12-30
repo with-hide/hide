@@ -105,7 +105,7 @@ it("adds a profile through the core, shows the machine's refusal under its field
 
   // The node's reason is worded by the screen, not in the node's English.
   await tab.answer({ state: "refused", code: "profile_refused", field: "account", reason: "account_is_default", text: "the folder is where the default profile reads" });
-  expect(tab.q("[data-profile-dialog='add']")?.textContent).toContain("This is the agent's own folder. Use the Default profile for it.");
+  expect(tab.q("[data-profile-dialog='add']")?.textContent).toContain("This is the agent's own folder. Its account is the first one in the list.");
   expect(tab.q("[data-profile-dialog='add']")?.textContent).not.toContain("where the default profile reads");
   expect(tab.q("#profile-add-account")?.getAttribute("aria-invalid")).toBe("true");
   // A bound names its number; a node that sends no reason reads generically.
@@ -294,10 +294,25 @@ it("keeps only profile names and the default mark when the device disconnects", 
   await tab.unmount();
 });
 
+it("names the account an agent came with by whose it is, marks one default, and says which row is the same account again", async () => {
+  const again = { ...work, id: "p-again", name: "again" };
+  const kept = listed([work, again], {}, { "claude-code": { default: { name: "me@example.com" }, "p-work": { name: "work" }, "p-again": { name: "me@example.com", same_as: "default" } } });
+  const tab = await mount(kept);
+  const row = (id: string) => tab.q(`[data-inline-profiles="claude-code"] [data-profile-row="${id}"]`)!;
+  expect(row("default").textContent).toContain("me@example.com");
+  expect(row("default").textContent).not.toContain("Original sign-in");
+  expect(tab.all('[data-inline-profiles="claude-code"] [data-profile-default]').map((mark) => [mark.closest<HTMLElement>("[data-profile-row]")!.dataset.profileRow, mark.textContent])).toEqual([["default", "Default"]]);
+  // A name that is the email already says whose it is once; any other says both.
+  expect(row("p-work").querySelector("[data-profile-who]")).toBeNull();
+  expect(row("p-again").querySelector("[data-profile-who]")?.textContent).toBe("me@example.com");
+  expect(row("p-again").querySelector("[data-profile-same-as]")?.textContent).toBe("Same account as above");
+  await tab.unmount();
+});
+
 it("shows what an account has left as a bar, in the warning colour once it is about to run out", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const row = (usageLeft: number) => ({ id: "p", builtIn: false, name: "work", isDefault: false, account: null, program: null, envKeys: [], install: null, login: null, usageLeft, wrapperFolder: false, shares: false });
+  const row = (usageLeft: number) => ({ id: "p", who: null, sameAs: null, builtIn: false, name: "work", isDefault: false, account: null, program: null, envKeys: [], install: null, login: null, usageLeft, wrapperFolder: false, shares: false });
   for (const [left, low] of [[3, true], [10, true], [11, false]] as const) {
     await act(async () => root.render(<ProfileStateCell profile={row(left)} />));
     const usage = document.querySelector<HTMLElement>(`[data-profile-usage="${left}"]`)!;

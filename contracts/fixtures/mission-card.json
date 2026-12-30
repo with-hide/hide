@@ -20,7 +20,8 @@
             "name": "Team",
             "version": 1
           }
-        ]
+        ],
+        "defaults": {}
       }
     }
   },
