@@ -11,7 +11,7 @@ use hide_ai::{
     CancelToken, CodexAppServerBackend, CodexConfig, ModelTokens, NoopLogSink, OutputLanguage,
     ProviderId, RequestId, RouterConfig,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-app-server.py")
@@ -22,7 +22,7 @@ fn backend() -> CodexAppServerBackend {
         CodexConfig {
             binary: fixture(),
             model: "gpt-5.6-luna".to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: None,
             run: hide_ai::ItemRun::default(),
         },
@@ -133,6 +133,40 @@ fn the_child_is_started_with_tools_disabled_and_stdio_listen() {
         }
         assert!(args.windows(2).any(|w| w == ["--listen", "stdio://"]));
         assert!(!args.iter().any(|a| a == "exec"));
+    });
+}
+
+/// The app-server and the thread it is handed are in the empty folder every
+/// backend shares, not in the temporary folder, which holds this test's own
+/// records among much else (with-hide/hide#4675).
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
+fn the_app_server_and_its_thread_run_in_an_empty_folder() {
+    with_mode("ok", || {
+        let seen = tempfile::tempdir().unwrap();
+        let (starts, threads) = (seen.path().join("starts"), seen.path().join("threads"));
+        unsafe {
+            std::env::set_var("FAKE_CWD_FILE", &starts);
+            std::env::set_var("FAKE_THREADS_FILE", &threads);
+        }
+        let turn = backend().execute(&request(Duration::from_secs(10)), &CancelToken::new());
+        unsafe {
+            std::env::remove_var("FAKE_CWD_FILE");
+            std::env::remove_var("FAKE_THREADS_FILE");
+        }
+        turn.unwrap();
+        let read = |path: &std::path::Path| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        let (start, thread) = (read(&starts), read(&threads));
+        assert_eq!(start["names"], json!([]), "{start}");
+        let canonical = |folder: &Value| {
+            hide_platform::fs::identity::canonical(folder.as_str().unwrap()).unwrap()
+        };
+        assert_eq!(canonical(&thread["cwd"]), canonical(&start["cwd"]));
     });
 }
 
@@ -667,7 +701,7 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, serde_json::Value
         CodexConfig {
             binary: fixture(),
             model: "gpt-5.6-luna".to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             // The wrapper runs with the account's search, which a test gives
             // as its own `PATH` rather than asking the login shell.
             search_path: std::env::var_os("PATH"),
@@ -710,7 +744,7 @@ fn held_item(base_url: &str) -> (CodexAppServerBackend, serde_json::Value, (u32,
         CodexConfig {
             binary: fixture(),
             model: "gpt-5.6-luna".to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: None,
             run: hide_ai::ItemRun {
                 env: vec![("OPENAI_BASE_URL".to_owned(), base_url.to_owned())],
@@ -927,7 +961,7 @@ fn turn_of(run: hide_ai::ItemRun) -> serde_json::Value {
         CodexConfig {
             binary: fixture(),
             model: "gpt-5.6-luna".to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: None,
             run,
         },

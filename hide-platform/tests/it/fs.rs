@@ -744,6 +744,22 @@ fn an_owned_folder_is_made_private_whatever_an_earlier_program_left() {
     }
 }
 
+/// The system removes a temporary folder nothing used for days, under a
+/// process that lives longer.
+#[test]
+fn the_accounts_temporary_folder_is_one_private_path_and_is_made_again_once_removed() {
+    // Its name is this test's alone, so no other process uses the folder.
+    let owner = folder();
+    let name = owner.path().file_name().unwrap().to_str().unwrap();
+    let path = private::own_temp_dir(name).unwrap();
+    assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
+    assert!(private::is_private(&path).unwrap());
+    fs::remove_dir(&path).unwrap();
+    assert_eq!(private::own_temp_dir(name).unwrap(), path);
+    assert!(names(&path).is_empty());
+    fs::remove_dir(&path).unwrap();
+}
+
 /// Its mode changes only through an open descriptor, which a folder closed
 /// to its own owner does not give: it is refused with the fix, unchanged.
 #[cfg(unix)]

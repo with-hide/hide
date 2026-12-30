@@ -33,6 +33,7 @@ use hide_platform::process::{self as platform, OwnedChild};
 
 use crate::process::{self, ProcessMeasurement};
 use crate::program::{ItemRun, Program};
+use crate::runner;
 use crate::text_cli::{json_from_text, system_with_schema};
 use crate::{
     AiBackend, AiError, AiLogSink, AiRequest, AiResponse, AiUsage, AnswerMode, Availability,
@@ -108,9 +109,10 @@ pub struct CodexConfig {
     /// `codex` on `PATH` by default; an explicit path is used as given.
     pub binary: PathBuf,
     pub model: String,
-    /// Working directory handed to every thread. A neutral directory keeps a
-    /// project's own AGENTS.md out of the prompt.
-    pub cwd: PathBuf,
+    /// The folder the app-server runs in, handed to every thread; `None` is
+    /// Hide AI's own (`runner::folder`), which keeps a project's own AGENTS.md
+    /// out of the prompt.
+    pub cwd: Option<PathBuf>,
     /// The `PATH` the CLI is looked for on and run with. `None` is this
     /// account's search (`hide_platform::programs`); a caller that has to
     /// choose it, such as a test with a stand-in login shell, gives one built
@@ -129,7 +131,7 @@ impl Default for CodexConfig {
         Self {
             binary: PathBuf::from("codex"),
             model: DEFAULT_MODEL.to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: None,
             run: ItemRun::default(),
         }
@@ -243,6 +245,10 @@ impl CodexAppServerBackend {
             .program(&self.config.binary, self.config.search_path.as_deref())
     }
 
+    fn folder(&self) -> Result<PathBuf, AiError> {
+        runner::folder(self.config.cwd.as_deref()).map_err(|error| error.into_error("codex"))
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Session>> {
         self.session.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -259,7 +265,7 @@ impl CodexAppServerBackend {
             .ok_or_else(|| AiError::ProviderUnavailable("codex_not_installed".to_owned()))?;
         let run = &self.config.run;
         let home = CodexHome::create(&|name| run.variable(name))?;
-        let session = Session::spawn(&binary, &self.config.cwd, run, home)?;
+        let session = Session::spawn(&binary, &self.folder()?, run, home)?;
         if let CodexHome::Account(_) = session.home {
             let mut event = AiLogEvent::new("ai.codex_home.account");
             event.provider = Some(ProviderId::CODEX);
@@ -289,11 +295,13 @@ impl CodexAppServerBackend {
                 system_with_schema(&request.system_prompt(), &request.output_schema)
             }
         };
+        // Asked for again at each turn: the app-server outlives a request.
+        let cwd = self.folder()?;
         let thread_start = json!({
             "ephemeral": true,
             "sandbox": "read-only",
             "approvalPolicy": "never",
-            "cwd": self.config.cwd,
+            "cwd": cwd,
             "model": request.model(&self.config.model),
             "baseInstructions": instructions,
         });
@@ -301,9 +309,7 @@ impl CodexAppServerBackend {
             CodexHome::Private(_) => {
                 session.request("thread/start", thread_start, CONTROL_TIMEOUT)?
             }
-            CodexHome::Account(_) => {
-                session.start_thread_with_servers_off(thread_start, &self.config.cwd)?
-            }
+            CodexHome::Account(_) => session.start_thread_with_servers_off(thread_start, &cwd)?,
         };
         let thread_id = thread
             .pointer("/thread/id")
@@ -1316,7 +1322,7 @@ mod account_home_tests {
             CodexConfig {
                 binary: PathBuf::from("codex"),
                 model: DEFAULT_MODEL.to_owned(),
-                cwd: std::env::temp_dir(),
+                cwd: None,
                 search_path: None,
                 run: run.clone(),
             },
@@ -1676,16 +1682,15 @@ mod live_tests {
         let folder = case.join("home/.codex");
         let backend = CodexAppServerBackend::new(CodexConfig::default(), Arc::new(NoopLogSink));
         let program = backend.resolved_binary().expect("codex is installed");
+        let cwd = backend.folder().expect("the empty folder is made");
         let mut session = Session::spawn(
             &program,
-            &backend.config.cwd,
+            &cwd,
             &backend.config.run,
             CodexHome::Account(folder.clone()),
         )
         .expect("the app-server starts in the account folder");
-        let declared_at_start = session
-            .mcp_servers(&backend.config.cwd)
-            .expect("config/read");
+        let declared_at_start = session.mcp_servers(&cwd).expect("config/read");
         declare(case, "after.start");
         let listed = session
             .request("model/list", json!({}), CONTROL_TIMEOUT)
@@ -1694,9 +1699,7 @@ mod live_tests {
         let first = backend.run_turn(&mut session, &live_request(), &CancelToken::new());
         declare(case, "between \"requests\"");
         let second = backend.run_turn(&mut session, &live_request(), &CancelToken::new());
-        let declared_at_end = session
-            .mcp_servers(&backend.config.cwd)
-            .expect("config/read");
+        let declared_at_end = session.mcp_servers(&cwd).expect("config/read");
         let threads = session
             .request("thread/list", json!({}), CONTROL_TIMEOUT)
             .expect("thread/list");
