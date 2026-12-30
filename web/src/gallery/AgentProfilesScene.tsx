@@ -122,7 +122,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     case "sign-in-waiting":
       return <>{list()}<AccountSignInDialog view={claude} step={{ step: "waiting", address: "https://sign.in/example" }} name="" /></>;
     case "sign-in-paste":
-      return <>{list()}<AccountSignInDialog view={claude} machine={long ? "회의실-공용-맥-미니-2층" : "Mac mini"} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "paste_code", code: null, checking: false, refused: long ? "code_not_whole" : null } }} name="" /></>;
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "antigravity", label: "Antigravity" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "paste_code", code: null, checking: false, refused: long ? "code_not_whole" : null } }} name="" /></>;
     case "sign-in-type":
       return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "grok", label: "Grok" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "type_code", code: "ABCD-EFGH", checking: false, refused: null } }} name="" /></>;
     case "sign-in-named": {
