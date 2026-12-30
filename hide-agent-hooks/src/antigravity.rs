@@ -200,9 +200,9 @@ pub fn opened_elsewhere(home: &Path, event: &Event, name: &str) -> bool {
 ///
 /// `Some(false)` only when agy's own process was read and no folder is one
 /// of theirs. `None`, which the caller takes as this agy's own, when it
-/// cannot be told ([`ancestor_folders`], [`named_among`]).
+/// cannot be told ([`ancestors`], [`named_among`]).
 pub fn opened_here(workspaces: &[String]) -> Option<bool> {
-    let folders = ancestor_folders(std::process::id(), &System, AGY_LEVEL)?;
+    let folders = ancestors(std::process::id(), &System, AGY_LEVEL, System::folder_of)?;
     named_among(workspaces, &folders, |workspace, folder| {
         hide_platform::fs::identity::same_file(workspace, folder)
     })
@@ -239,12 +239,10 @@ fn named_among(
 /// hook folder.
 const AGY_LEVEL: usize = if cfg!(windows) { 3 } else { 1 };
 
-/// What [`ancestor_folders`] reads of a process, the system's answer outside
-/// tests.
+/// What [`ancestors`] walks up by, the system's answer outside tests.
 trait Processes {
     fn parent_of(&self, pid: u32) -> std::io::Result<u32>;
     fn start_time(&self, pid: u32) -> std::io::Result<u64>;
-    fn folder_of(&self, pid: u32) -> std::io::Result<PathBuf>;
 }
 
 struct System;
@@ -256,27 +254,34 @@ impl Processes for System {
     fn start_time(&self, pid: u32) -> std::io::Result<u64> {
         hide_platform::process::start_time(pid)
     }
+}
+
+impl System {
     fn folder_of(&self, pid: u32) -> std::io::Result<PathBuf> {
         hide_platform::process::observed_cwd_of(pid)
     }
+    fn arguments_of(&self, pid: u32) -> std::io::Result<Vec<String>> {
+        hide_platform::process::argv_of(pid)
+    }
 }
 
-/// The folders the processes above `pid` work in, its parent first, up to
+/// What `read` says of the processes above `pid`, its parent first, up to
 /// one above agy (`agy_level + 1`, for a shell between agy and its hook) or
 /// the end of the tree: the root, or a parent that
 /// has exited (on Windows the system no longer vouches for its pid). `None`
-/// unless at least `agy_level` were read, so the folders always include
+/// unless at least `agy_level` were read, so the answers always include
 /// agy's and are never only the wrappers' around it, and `None` when a
 /// process on the way cannot be read or a parent reads as started after its
 /// child (a later process under a reused pid).
-fn ancestor_folders(
+fn ancestors<P: Processes, T>(
     mut pid: u32,
-    processes: &impl Processes,
+    processes: &P,
     agy_level: usize,
-) -> Option<Vec<PathBuf>> {
-    let mut folders = Vec::new();
+    read: impl Fn(&P, u32) -> std::io::Result<T>,
+) -> Option<Vec<T>> {
+    let mut above = Vec::new();
     let mut started = processes.start_time(pid).ok()?;
-    while folders.len() <= agy_level {
+    while above.len() <= agy_level {
         let parent = match processes.parent_of(pid) {
             Ok(parent) if parent <= 1 || parent == pid => break,
             Ok(parent) => parent,
@@ -287,11 +292,60 @@ fn ancestor_folders(
             .start_time(parent)
             .ok()
             .filter(|parent_started| *parent_started <= started)?;
-        folders.push(processes.folder_of(parent).ok()?);
+        above.push(read(processes, parent).ok()?);
         pid = parent;
         started = parent_started;
     }
-    (folders.len() >= agy_level).then_some(folders)
+    (above.len() >= agy_level).then_some(above)
+}
+
+/// An account variable as the agy that runs this hook has it: `AGY_ACCOUNT_DIR`
+/// is Hide's own name for the folder agy's argument moved it to, so the
+/// argument says it, for an agy the operator started by hand too, and for one
+/// an agent in an account ran without it. The variable stands in where the
+/// system does not say how agy was started.
+pub fn variable(name: &str) -> Option<std::ffi::OsString> {
+    let rule = hide_agent_adapter::AgentId::Antigravity
+        .adapter()
+        .account_rule()
+        .filter(|rule| rule.var(name).is_some());
+    let started = rule.and_then(|rule| {
+        let option = rule.arguments.first()?.strip_suffix("={account}")?;
+        let above = ancestors(std::process::id(), &System, AGY_LEVEL, System::arguments_of)?;
+        started_in(&above, option)
+    });
+    match started {
+        Some(folder) => folder.map(Into::into),
+        None => std::env::var_os(name),
+    }
+}
+
+/// The folder `option` names among the arguments of the nearest agy of
+/// `programs`, none for one started without it; `None` where no agy is among
+/// them, or its folder is named from where it stands.
+fn started_in(programs: &[Vec<String>], option: &str) -> Option<Option<String>> {
+    let agy = programs.iter().find(|argv| {
+        let program = argv.first().map(|program| Path::new(program.as_str()));
+        program
+            .and_then(Path::file_stem)
+            .is_some_and(|stem| stem == "agy")
+    })?;
+    let mut words = agy.iter().skip(1).take_while(|word| *word != "--");
+    let mut folder = None;
+    while let Some(word) = words.next() {
+        if word == option {
+            folder = words.next().cloned();
+        } else if let Some(value) = word
+            .strip_prefix(option)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            folder = Some(value.to_owned());
+        }
+    }
+    match folder {
+        Some(folder) if !Path::new(&folder).is_absolute() => None,
+        folder => Some(folder),
+    }
 }
 
 /// agy's conversation ids are lowercase UUIDs (`984dbf44-34b2-444c-91fd-34a2581196c4`).
@@ -304,11 +358,10 @@ pub fn valid_conversation(id: &str) -> bool {
 }
 
 /// The folder of the conversations of the account the agy that runs this
-/// hook is in: the account's variable, which every start of Hide's sets and
-/// agy leaves in its hooks' environment, else the default account's under
-/// `home`. `None` when the variable names no folder.
+/// hook is in ([`variable`]), the default account's under `home` when it names
+/// none. `None` when what it names is no folder.
 pub fn sessions(home: &Path) -> Option<PathBuf> {
-    sessions_of(home, |name| std::env::var_os(name))
+    sessions_of(home, variable)
 }
 
 fn sessions_of(
@@ -556,6 +609,9 @@ mod tests {
             row.map(|row| row.2)
                 .ok_or_else(|| std::io::ErrorKind::NotFound.into())
         }
+    }
+
+    impl Table {
         fn folder_of(&self, pid: u32) -> std::io::Result<PathBuf> {
             match self.0.iter().find(|row| row.0 == pid) {
                 Some((_, _, _, "")) => Err(std::io::ErrorKind::PermissionDenied.into()),
@@ -588,13 +644,13 @@ mod tests {
     #[test]
     fn agys_folder_is_read_or_nothing_is_told() {
         // agy's parent exited: the walk ends there, with agy's folder read.
-        let folders = ancestor_folders(40, &windows_chain(None), 3).unwrap();
+        let folders = ancestors(40, &windows_chain(None), 3, Table::folder_of).unwrap();
         assert_eq!(
             folders,
             ["C:/gemini/config", "C:/gemini/config", "C:/work"].map(PathBuf::from)
         );
         assert_eq!(
-            ancestor_folders(40, &windows_chain(Some(7)), 3)
+            ancestors(40, &windows_chain(Some(7)), 3, Table::folder_of)
                 .unwrap()
                 .len(),
             4
@@ -603,26 +659,26 @@ mod tests {
         // agy itself is gone: only the wrappers' folders were read.
         let mut gone = windows_chain(None);
         gone.0.retain(|row| row.0 != 10);
-        assert_eq!(ancestor_folders(40, &gone, 3), None);
+        assert_eq!(ancestors(40, &gone, 3, Table::folder_of), None);
         // The tree ends at the root below agy's level.
         let mut orphan = windows_chain(None);
         orphan.0[1].1 = Ok(1);
-        assert_eq!(ancestor_folders(40, &orphan, 3), None);
+        assert_eq!(ancestors(40, &orphan, 3, Table::folder_of), None);
         // A parent that cannot be read, whose folder cannot be read, or that
         // started after its child is not told.
         let mut refused = windows_chain(None);
         refused.0[1].1 = Err(std::io::ErrorKind::PermissionDenied.into());
-        assert_eq!(ancestor_folders(40, &refused, 3), None);
+        assert_eq!(ancestors(40, &refused, 3, Table::folder_of), None);
         let mut hidden = windows_chain(None);
         hidden.0[3].3 = "";
-        assert_eq!(ancestor_folders(40, &hidden, 3), None);
+        assert_eq!(ancestors(40, &hidden, 3, Table::folder_of), None);
         let mut reused = windows_chain(None);
         reused.0[3].2 = 50;
-        assert_eq!(ancestor_folders(40, &reused, 3), None);
+        assert_eq!(ancestors(40, &reused, 3, Table::folder_of), None);
 
         // On macOS and Linux agy is the hook's parent.
         assert_eq!(
-            ancestor_folders(20, &windows_chain(None), 1).unwrap(),
+            ancestors(20, &windows_chain(None), 1, Table::folder_of).unwrap(),
             ["C:/work"].map(PathBuf::from)
         );
     }
@@ -791,6 +847,36 @@ mod tests {
         );
         assert_eq!(root_of(home.path(), PARENT, now), None);
         assert_eq!(subagent_task(home.path(), PARENT), None);
+    }
+
+    /// The nearest agy's own argument says the account: one the operator ran
+    /// by hand with it, and none for one an account's agent ran without it.
+    #[test]
+    fn an_agy_is_in_the_account_its_own_arguments_name() {
+        let absolute = |name: &str| std::env::temp_dir().join(name).display().to_string();
+        let started = |programs: &[&[&str]]| {
+            let owned = |argv: &&[&str]| argv.iter().map(|word| (*word).to_owned()).collect();
+            started_in(
+                &programs.iter().map(owned).collect::<Vec<_>>(),
+                "--gemini_dir",
+            )
+        };
+        let (one, two) = (absolute("one"), absolute("two"));
+        let joined = format!("--gemini_dir={one}");
+        assert_eq!(
+            started(&[&["/bin/agy", &joined, "-p", "hi"]]),
+            Some(Some(one.clone()))
+        );
+        assert_eq!(started(&[&["agy", "--gemini_dir", &two]]), Some(Some(two)));
+        assert_eq!(started(&[&["agy"], &["agy", &joined]]), Some(None));
+        // A prompt that names the option is no argument.
+        assert_eq!(started(&[&["agy", "--", &joined]]), Some(None));
+        assert_eq!(
+            started(&[&["sh", "-c", "hook"], &["agy", &joined]]),
+            Some(Some(one))
+        );
+        assert_eq!(started(&[&["agy", "--gemini_dir=here"]]), None);
+        assert_eq!(started(&[&["zsh"], &["login"]]), None);
     }
 
     #[test]

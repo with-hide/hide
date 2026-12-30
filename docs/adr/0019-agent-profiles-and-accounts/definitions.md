@@ -50,7 +50,7 @@ The eight agents' accounts (Cursor is retired and keeps none):
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
 | Hermes | folder | `HERMES_HOME`: `~/.hermes` (`~/AppData/Local/hermes` on Windows) to `{account}`; best a folder below its own `profiles/`, since any other holds a copy of Hermes's packages | none |
 | OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` together: `~/.config`, `~/.local/share` and `~/.local/state` on every system to `config`, `data` and `state` in `{account}`; two accounts at once need a port each for OpenCode's server ([systems.md](../../install/systems.md)) | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
-| agy | folder | `AGY_ACCOUNT_DIR`: `~/.gemini` to `{account}`, a name of Hide's that agy does not read and its hooks report; `--gemini_dir={account}` moves the folder and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` keeps the sign-in in it instead of the computer's one keychain item (measured on 1.6.5, 2026-12-30) | `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` |
+| agy | folder | `AGY_ACCOUNT_DIR`: `~/.gemini` to `{account}`, a name of Hide's that agy does not read, and which its hooks report from the argument agy was started with (`hide_agent_hooks::antigravity::variable`); `--gemini_dir={account}` moves the folder and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` keeps the sign-in in it instead of the computer's one keychain item (measured on 1.6.5, 2026-12-30) | `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` |
 
 An optional `[account.login]` names the account path (`at = "login"` or `"usage"`) and `any`, 1 to 16 JSON pointers to nonblank credential strings.
 An initial `/*/` visits each provider or scope in a JSON object; a pointer has at most eight parts and 256 bytes, and no other wildcard.
