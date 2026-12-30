@@ -20,11 +20,9 @@
 //!   `attach_ack {stage, cancelled: true}`.
 //!
 //! Any refusal is answered `attach_ack {stage, failed}` with the store's
-//! reason. Every upload frame is answered exactly once, so the phone counts
-//! the frames of every kind it has out on its connection, whichever stage
-//! they name, and keeps at most [`WINDOW`] unanswered: its uploads never
-//! fill the eight frames hided takes from each phone
-//! (`relay::INBOUND_QUEUE`), even across a cancel and the next file.
+//! reason. Every upload frame is answered exactly once and in order, which
+//! is how the phone knows that hided read it and all it sent before
+//! (`relay::INBOUND_QUEUE`).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -39,10 +37,6 @@ pub const FILE_BYTES: u64 = 10 * 1024 * 1024;
 /// The bytes one `attach_chunk` carries at most: its base64 and the frame's
 /// other fields fit one phone message, in whole three-byte groups.
 pub const CHUNK: usize = 12_000;
-/// The upload frames a phone keeps out that hided has not answered: half
-/// the eight frames hided takes from a phone at once, so a ping and a
-/// request always fit beside them.
-pub const WINDOW: usize = 4;
 /// What an `attach_chunk` frame holds beside its base64: its type, a stage
 /// id, a sequence number and the JSON around them.
 const CHUNK_FRAME_EXTRA: usize = 128;
@@ -50,7 +44,6 @@ const CHUNK_FRAME_EXTRA: usize = 128;
 const _: () = assert!(CHUNK.is_multiple_of(3));
 const _: () = assert!(CHUNK / 3 * 4 + CHUNK_FRAME_EXTRA <= super::phone::MAX_FRAME);
 const _: () = assert!(FILE_BYTES <= attachments::MAX_FILE_BYTES);
-const _: () = assert!(WINDOW < super::relay::INBOUND_QUEUE);
 
 fn ack(stage: &str, fields: Value) -> Value {
     let mut frame = json!({"type": "attach_ack", "stage": stage});

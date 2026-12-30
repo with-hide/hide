@@ -1,9 +1,8 @@
 // The files attached to the message being written (Doop 08, 09), on the open detail's reply bar, in the start sheet and on each Hide
 // Bot box, every box holding its own (`ComposerFile.box`, contract B22): each one uploaded to the computer as soon as it is picked,
 // one at a time, in `attach_chunk` frames of one phone message each (hided/src/mobile/uploads.rs owns the frames and their numbers),
-// and sent with the words as one `input`, `start_agent` or `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
-// frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
-// fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
+// and sent with the words as one `input`, `start_agent` or `bot_thread` send naming their stages. How many are out at once is
+// the socket's to say, for all this phone sends (`outgoing.ts`). A lost connection takes the
 // copies still on their way with it, so such a file is uploaded again under a new stage once the phone is back, while one the computer
 // had whole is named again under its own stage first and goes up again only when the computer no longer holds it (`finished`), the box saying how many are in; links lost `MAX_CUTS` times with no file up in between
 // stop the uploads until a press, and the relay's daily limit ends them with its own line. A reply owns the files it
@@ -21,8 +20,6 @@ import { patch, usePhone } from "./store";
 export const FILE_BYTES = 10 * 1024 * 1024;
 /** The bytes one `attach_chunk` carries (hided `uploads::CHUNK`). */
 export const CHUNK = 12_000;
-/** Upload frames out that the computer has not answered, of every kind and file (hided `uploads::WINDOW`). */
-export const WINDOW = 4;
 /** Files one reply attaches, and their bytes together: the attachment store's batch caps (hided `attachments::MAX_FILES`, `MAX_BATCH_BYTES`). */
 export const MAX_FILES = 8;
 export const BATCH_BYTES = 40 * 1024 * 1024;
@@ -76,6 +73,7 @@ export type PreparedFile = { name: string; bytes: Uint8Array; kind: "photo" | "f
 
 type Upload = { id: string; stage: string; bytes: Uint8Array; chunks: number; next: number; acked: number; ended: boolean; /** The stage was finished on an earlier connection: no chunk goes until the computer says whether it still holds it. */ asking: boolean };
 
+/** Sends one upload frame; false while there is no place for it, or no link (`Outgoing.bulk`). */
 let sender: (message: PhoneMessage) => boolean = () => false;
 const held = new Map<string, Uint8Array>();
 /** The stage each file was uploaded under on this connection. */
@@ -83,11 +81,9 @@ const stages = new Map<string, string>();
 /** The stage of each file the computer had whole when the connection went, until it says whether it still holds it. */
 const finished = new Map<string, string>();
 let active: Upload | null = null;
-/** Upload frames sent on this connection that the computer has not answered yet. */
-let unanswered = 0;
 /** The links lost in a row under an upload, since a file last went up whole. */
 let cuts = 0;
-/** Stages to drop on the computer, sent ahead of any other upload frame once the window has room. */
+/** Stages to drop on the computer, sent ahead of any other upload frame once there is a place. */
 const cancels: string[] = [];
 let fileCounter = 0;
 /** Moves on when a box is emptied, for another conversation or computer: what was picked before then goes nowhere. */
@@ -305,21 +301,13 @@ export function boxFiles(box: string): { state: "none" | "going" | "failed" | "i
   return { state: list.some((file) => file.state === "failed") ? "failed" : list.every((file) => file.state === "ready") ? "in" : "going", count };
 }
 
-/** Sends one upload frame, counted until the computer answers it. */
-function sendUpload(message: PhoneMessage): boolean {
-  if (!sender(message)) return false;
-  unanswered += 1;
-  return true;
-}
-
-/** Sends what the window allows: the cancels first, then the upload in front, starting the next file when the last one is in. */
+/** Sends as far as there are places: the cancels first, then the upload in front, starting the next file when the last one is in. */
 function pump(): void {
   if (!usePhone.getState().connected) return;
-  while (cancels.length > 0 && unanswered < WINDOW) {
-    if (!sendUpload({ type: "attach_cancel", stage: cancels[0]! })) return;
+  while (cancels.length > 0) {
+    if (!sender({ type: "attach_cancel", stage: cancels[0]! })) return;
     cancels.shift();
   }
-  if (cancels.length > 0 || unanswered >= WINDOW) return;
   if (!active) {
     const next = files().find((file) => file.state === "uploading");
     const bytes = next ? held.get(next.id) : undefined;
@@ -328,24 +316,24 @@ function pump(): void {
     const stage = again ?? newStage();
     stages.set(next.id, stage);
     active = { id: next.id, stage, bytes, chunks: Math.ceil(bytes.length / CHUNK), next: 0, acked: 0, ended: false, asking: again !== undefined };
-    if (!sendUpload({ type: "attach_begin", stage, name: next.name, size: bytes.length })) {
+    if (!sender({ type: "attach_begin", stage, name: next.name, size: bytes.length })) {
       active = null;
       return;
     }
   }
   const upload = active;
   if (upload.asking) return;
-  while (upload.next < upload.chunks && unanswered < WINDOW) {
+  while (upload.next < upload.chunks) {
     const start = upload.next * CHUNK;
     const data = base64(upload.bytes.subarray(start, start + CHUNK));
-    if (!sendUpload({ type: "attach_chunk", stage: upload.stage, seq: upload.next, data })) return;
+    if (!sender({ type: "attach_chunk", stage: upload.stage, seq: upload.next, data })) return;
     upload.next += 1;
   }
-  if (upload.next === upload.chunks && !upload.ended && unanswered < WINDOW) {
-    if (!sendUpload({ type: "attach_end", stage: upload.stage })) return;
-    upload.ended = true;
-  }
+  if (!upload.ended && sender({ type: "attach_end", stage: upload.stage })) upload.ended = true;
 }
+
+/** There is a place again for a frame of a file (`Outgoing`). */
+export const uploadsGoOn = (): void => pump();
 
 function base64(bytes: Uint8Array): string {
   let binary = "";
@@ -354,11 +342,9 @@ function base64(bytes: Uint8Array): string {
 }
 
 /**
- * The computer's answer to an upload frame, one for each: it frees a place in the window whichever file it names; for the upload in
- * front a chunk on disk moves the bar's band, the end makes the file ready, a refusal fails it.
+ * The computer's answer to an upload frame, one for each: for the upload in front a chunk on disk moves the bar's band, the end makes the file ready, a refusal fails it.
  */
 export function onAttachAck(frame: { stage: string; seq?: number; begun?: boolean; done?: boolean; cancelled?: boolean; failed?: string }): void {
-  unanswered = Math.max(0, unanswered - 1);
   const upload = active;
   if (!upload || frame.stage !== upload.stage) {
     pump();
@@ -413,7 +399,6 @@ export function uploadsLost(reason: string | null): void {
   // Its last answer may be what was lost: the computer can have it whole.
   if (active && (active.ended || active.asking)) finished.set(active.id, active.stage);
   active = null;
-  unanswered = 0;
   cancels.length = 0;
   for (const file of files()) {
     const stage = stages.get(file.id);
@@ -507,7 +492,6 @@ export function sentFilesTaken(box: string): void {
 export function forgetUploads(): void {
   generation += 1;
   active = null;
-  unanswered = 0;
   cuts = 0;
   cancels.length = 0;
   held.clear();

@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
-import { freshPage, importPhoneApp, openHead, openPairing, pageRoot, phoneScreen, readable, onView } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openHead, openPairing, pageRoot, phoneScreen, readable, onView } from "./testPage";
 import { notice } from "../../test/notices";
 
 // Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
@@ -39,7 +39,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }

@@ -55,6 +55,7 @@ import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
+import { Outgoing } from "./outgoing";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { searching, stepped } from "./sessionFind";
@@ -65,8 +66,8 @@ import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPus
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, botWay, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { bindComputerVoice, computerVoiceConnected, computerVoiceLost, onVoiceFrame } from "./computerVoice";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, keepShown, onAttachAck, pressedFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
+import { bindComputerVoice, computerVoiceConnected, computerVoiceGoesOn, computerVoiceLost, onVoiceFrame } from "./computerVoice";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, keepShown, onAttachAck, pressedFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsGoOn, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
 import { answered, goAgain, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
 import { agentPlace, changed, isCommand, newSentId, pressedAt, sentBox, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
@@ -107,8 +108,8 @@ function storeCredential(credential: string | null): void {
 }
 
 let socket: PhoneSocket | null = null;
-/** What `socket` read and has still to confirm. */
-let socketAcks: Acks | null = null;
+/** What `socket` has on its way to the computer: everything this phone sends it but an `ack`. */
+let outgoing: Outgoing | null = null;
 let credential: string | null = null;
 let pairCode: string | null = null;
 let attempt = 0;
@@ -133,8 +134,9 @@ function failPendingSleep(): void {
 
 /**
  * What the phone knows of one socket's health. Every frame from hided counts as
- * proof it is there, so a busy conversation never pings; after `IDLE_MS` of
- * silence the phone sends `ping` and gives hided `REPLY_MS` to send anything.
+ * proof it is there, so a busy conversation is never asked for its sake; after `IDLE_MS` of
+ * silence the phone sends `ping` and gives hided `REPLY_MS` to send anything,
+ * as it does from the first `ping` that asks for room for what it sends (`outgoing.ts`).
  * The longest a silent hided stays shown as connected is therefore
  * `IDLE_MS + REPLY_MS` after its last frame, and `REPLY_MS` after the phone
  * comes back to the foreground. One timer, re-armed for what is left of the
@@ -151,6 +153,8 @@ type Watch = {
 };
 let watch: Watch | null = null;
 let pingCounter = 0;
+/** The ping of the last way back to the page, whose answer comes behind all that queued meanwhile; one asked before it says nothing of that. */
+let backPing = 0;
 /** When the open computer last said anything, kept past the connection it said it on. */
 let heardAt = 0;
 
@@ -176,17 +180,13 @@ function stopWatch(): void {
   watch = null;
 }
 
-function askHided(w: Watch): void {
+/** Sends hided a `ping`. `anew` starts its time to answer over, for a page that may have been suspended; else a wait under way goes on. */
+function askHided(w: Watch, anew: boolean): void {
   pingCounter += 1;
-  w.askedAt = Date.now();
-  try {
-    w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
-    w.sentAt = w.askedAt;
-  } catch {
-    lose(w.ws);
-    return;
-  }
-  armWatch(w, REPLY_MS);
+  const now = Date.now();
+  if (anew || w.askedAt === null || w.heardAt >= w.askedAt) w.askedAt = now;
+  outgoing?.ping(pingCounter);
+  if (watch === w) armWatch(w, REPLY_MS - (now - w.askedAt));
 }
 
 function checkWatch(w: Watch): void {
@@ -214,7 +214,7 @@ function checkWatch(w: Watch): void {
   const left = Math.min(limit - quiet, unsent);
   if (left > 0) armWatch(w, left);
   else if (dropped(w, now)) replace(w);
-  else if (w.ready) askHided(w);
+  else if (w.ready) askHided(w, true);
   else lose(w.ws);
 }
 
@@ -263,19 +263,20 @@ function wake(): void {
   } else if (dropped(watch, Date.now())) {
     replace(watch);
   } else if (watch.ready) {
-    askHided(watch);
+    askHided(watch, true);
+    backPing = pingCounter;
   } else {
     watch.heardAt = Date.now();
   }
 }
 
 export function send(message: PhoneMessage, tap = true): boolean {
-  if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
+  if (!outgoing || socket?.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
   // The computer sends one transfer at a time: a message that ends it puts the picture it cuts off back in line.
   const transfer = transferEnded(message);
   if (transfer) stillsInterrupted();
-  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
-  catch { if (socket) lose(socket); return false; }
+  // Refused with too many messages waiting for a place, or gone with the socket it closed on.
+  if (!outgoing.press(message) || socket === null) return false;
   if (transfer === "freed") pumpStills();
   if (tap && felt(message)) tapFelt();
   return true;
@@ -291,8 +292,14 @@ function felt(message: PhoneMessage): boolean {
     default: return false;
   }
 }
-bindUploads(send);
-bindComputerVoice((message) => send(message, false));
+/** Sends a frame of a file or of dictated sound; false while it has no place (`Outgoing.free`), and `goOn` sends on once there is one. */
+const sendBulk = (message: PhoneMessage): boolean => outgoing !== null && usePhone.getState().connected && outgoing.bulk(message) && socket !== null;
+function goOn(): void {
+  computerVoiceGoesOn();
+  uploadsGoOn();
+}
+bindUploads(sendBulk);
+bindComputerVoice((message) => send(message, false), sendBulk);
 bindBotThreads(send, () => newRequestId(), tapFelt);
 bindBoxes(keptBy, (requestId) => { notKept(requestId, agentWay); notKept(requestId, botWay); });
 followBars();
@@ -349,18 +356,22 @@ function connect(): void {
   socket = ws;
   if (!hidden()) clock.lost();
   startWatch(ws);
-  ws.onopen = () => {
-    ws.send(JSON.stringify(first));
-    // hided counts a connection's silence from its first frame, which its hello answers.
-    if (watch?.ws === ws) watch.sentAt = Date.now();
+  const put = (text: string): void => {
+    if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(text);
+      if (watch?.ws === ws) watch.sentAt = Date.now();
+    } catch { lose(ws); }
   };
+  const out = outgoing = new Outgoing(put, () => { if (watch?.ws === ws) askHided(watch, false); }, goOn);
+  // hided counts a connection's silence from its first frame, which its hello answers.
+  ws.onopen = () => out.first(first);
   const acks = new Acks();
-  socketAcks = acks;
   /** A View's chunk arrived; only a computer that does not pace by `ack` waits for this confirmation of it. */
   const confirm = (requestId: string, seq: number) => {
     if (!acks.acking) void send({ type: "look_ack", request_id: requestId, seq });
   };
-  const read = (event: MessageEvent) => {
+  const read = (text: string) => {
     if (watch) {
       heardAt = watch.heardAt = Date.now();
       // A frame from hided after a send means the link carried it.
@@ -368,10 +379,14 @@ function connect(): void {
     }
     let frame: ServerFrame;
     try {
-      frame = JSON.parse(String(event.data)) as ServerFrame;
+      frame = JSON.parse(text) as ServerFrame;
     } catch {
       return;
     }
+    // Once the page took it, since what it frees may be the next piece of the same file.
+    try { take(frame); } finally { out.heard(frame); }
+  };
+  const take = (frame: ServerFrame) => {
     if (frame.type === "refused") {
       refused = true;
       acks.refused();
@@ -391,7 +406,7 @@ function connect(): void {
         if (by) dropFrames(by, gone);
         resume(agentWay);
       }
-      settleInSight();
+      if (frame.id === FIRST_LISTS_PING || frame.id >= backPing) settleInSight();
       return;
     }
     if (by) keepFrame(by, frame);
@@ -526,17 +541,8 @@ function connect(): void {
     if (frame.type === "push_state" && !appHost()) browserPushResult(frame.notifications);
     if (frame.type === "refused_request" && (frame.request === "apns_registration" || frame.request === "fcm_registration")) appPushRefused();
   };
-  ws.onmessage = (event) => acks.take(() => read(event), (text) => acknowledge(ws, text));
+  ws.onmessage = (event) => { const text = String(event.data); acks.take(text, () => read(text), put); };
   ws.onclose = () => settleLoss(ws, refused);
-}
-
-/** Sends the computer the count of messages this phone has read (`acks.ts`), which makes room for its next ones. */
-function acknowledge(ws: PhoneSocket, ack: string): void {
-  if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
-  try {
-    ws.send(ack);
-    if (watch?.ws === ws) watch.sentAt = Date.now();
-  } catch { lose(ws); }
 }
 
 /** The socket is gone, closed or given up: the retries go on, and the screen says so by how long it lasts (`link.ts`, B23). */
@@ -544,8 +550,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   // A socket another one has replaced settles nothing of the new one.
   if (socket !== ws) return;
   socket = null;
-  socketAcks?.closed();
-  socketAcks = null;
+  outgoing = null;
   stopWatch();
   const state = usePhone.getState();
   failPendingSleep();

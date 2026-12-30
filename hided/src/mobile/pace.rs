@@ -34,8 +34,14 @@ use tokio::sync::{mpsc, watch};
 /// waiting, the `refused` that ends a connection, so a phone that fell behind
 /// is never refused by the relay over it.
 pub const WINDOW: usize = MAX_QUEUED_FRAMES - 1;
-// The largest message fits, so every message can go once what is out drains.
-const _: () = assert!(envelopes(FRAME_LIMIT) <= WINDOW);
+/// The envelopes a phone may leave unconfirmed: it says `ack` at the next one
+/// (`ACK_AT` in `web/src/mobile/acks.ts`), never by a clock, so that however
+/// long its own link stalls no more than two `ack`s are on their way.
+pub const UNCONFIRMED: usize = 2;
+// The largest message fits beside what the phone leaves unconfirmed, so every
+// message can go once what is out drains.
+const _: () = assert!(UNCONFIRMED + envelopes(FRAME_LIMIT) <= WINDOW);
+const _: () = assert!(WINDOW / (UNCONFIRMED + 1) == 2);
 
 /// The relay frames of View content an older phone may have out that it has
 /// not confirmed: the socket's eight less the relay frames of the largest

@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, openOverBox, pageRoot, pairOn, phoneScreen, readable } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openOverBox, pageRoot, pairOn, phoneScreen, readable } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -28,7 +28,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }
@@ -476,7 +476,9 @@ it("lets the files that came back for an agent go with its pane, or with the rep
     await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
     await serve(talks(ASKED));
     await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "shot.txt", "file")!, { name: "shot.txt", bytes: new Uint8Array(3), kind: "file", thumb: null }));
-    await serve({ type: "attach_ack", stage: String(socket.sent.findLast((one) => one.type === "attach_begin")!.stage), done: true });
+    for (const { stage } of socket.sent.filter((one) => one.type === "attach_cancel")) await serve({ type: "attach_ack", stage: String(stage), cancelled: true });
+    const stage = String(socket.sent.findLast((one) => one.type === "attach_begin")!.stage);
+    for (const part of [{ begun: true }, { seq: 0 }, { done: true }]) await serve({ type: "attach_ack", stage, ...part });
     await type("이거");
     await act(async () => send().click());
     await act(async () => connection.closeDetail());
