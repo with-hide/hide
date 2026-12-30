@@ -1711,9 +1711,9 @@ impl Runtime {
             body,
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
+            self.desk.parent.unreadable.insert(number);
             // Its runs cannot be followed: they end rather than have it read
             // again at every look of the clock.
-            self.desk.parent.unreadable.insert(number);
             return unread && self.automations_thread_unread(number);
         }
         // What waited for its words to go to another device goes now.
