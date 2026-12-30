@@ -153,7 +153,7 @@ type Watch = {
 };
 let watch: Watch | null = null;
 let pingCounter = 0;
-/** The ping of the last way back to the page, whose answer comes behind all that queued meanwhile; one asked before it says nothing of that. */
+/** The ping of the last way back to the page, whose answer comes behind all that queued meanwhile; one asked before it says nothing of that. With no place for it then, the one still out stands for it. */
 let backPing = 0;
 /** When the open computer last said anything, kept past the connection it said it on. */
 let heardAt = 0;
@@ -180,13 +180,14 @@ function stopWatch(): void {
   watch = null;
 }
 
-/** Sends hided a `ping`. `anew` starts its time to answer over, for a page that may have been suspended; else a wait under way goes on. */
-function askHided(w: Watch, anew: boolean): void {
+/** Sends hided a `ping`; false with no place for it, since one is out. `anew` starts its time to answer over, for a page that may have been suspended; else a wait under way goes on. */
+function askHided(w: Watch, anew: boolean): boolean {
   pingCounter += 1;
   const now = Date.now();
   if (anew || w.askedAt === null || w.heardAt >= w.askedAt) w.askedAt = now;
-  outgoing?.ping(pingCounter);
+  const left = outgoing?.ping(pingCounter) === true;
   if (watch === w) armWatch(w, REPLY_MS - (now - w.askedAt));
+  return left;
 }
 
 function checkWatch(w: Watch): void {
@@ -263,8 +264,7 @@ function wake(): void {
   } else if (dropped(watch, Date.now())) {
     replace(watch);
   } else if (watch.ready) {
-    askHided(watch, true);
-    backPing = pingCounter;
+    if (askHided(watch, true)) backPing = pingCounter;
   } else {
     watch.heardAt = Date.now();
   }

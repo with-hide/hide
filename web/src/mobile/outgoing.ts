@@ -83,9 +83,11 @@ export class Outgoing {
     return true;
   }
 
-  /** A `ping`; with none of the places left one is out already, and its answer says the same. */
-  ping(id: number): void {
-    if (this.out < PLACES) this.go({ type: "ping", id });
+  /** A `ping`; false with none of the places left, when one is out already and its answer makes room as this one's would. */
+  ping(id: number): boolean {
+    if (this.out >= PLACES) return false;
+    this.go({ type: "ping", id });
+    return true;
   }
 
   /** The computer said something: its hello follows the first frame, and an answer all that went before what it answers. */

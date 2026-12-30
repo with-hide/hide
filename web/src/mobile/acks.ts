@@ -11,10 +11,10 @@ import type { PhoneMessage } from "./protocol";
 /** The field the first frame of every phone socket carries to ask the computer to pace by this phone's `ack`. */
 export const ASKS_ACKS = { acks: true } as const;
 
-/** The unconfirmed envelopes that send an `ack` (hided `pace::ACK_AT`): one less leaves room for the computer's largest message, five. */
+/** The unconfirmed envelopes that send an `ack` (hided `pace::UNCONFIRMED` and one): one less leaves room for the computer's largest message, five. */
 export const ACK_AT = 3;
 /** The bytes of one relay envelope's share of a message (`hide-relay-protocol` `noise::CHUNK_DATA`). */
-export const CHUNK_DATA = 65_506;
+export const CHUNK_DATA = 65506;
 
 /** The relay envelopes a message of the computer's came as. */
 export function envelopes(text: string): number {

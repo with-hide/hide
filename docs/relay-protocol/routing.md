@@ -126,7 +126,8 @@ Nothing else counts, neither a frame hided sends by itself nor time.
 Three frames out behind the last one that will be answered ask for a `ping`, so its answer is there before a press has to wait.
 An `ack` never waits here, since the answers may wait for the room it makes in hided's window; that is why the two can never hold each other up.
 What waits ends with its socket, and a computer that does not answer a `ping` within ten seconds is given up as before; there is no other timer.
-The eight places toward the computer are the room's, shared by all its phones, so two phones whose links stall and come back in the same instant can still pass them; the one that sends the ninth is refused and connects again.
+The eight places toward the computer are the room's, shared by all its phones, so two phones whose links stall and come back in the same instant can still pass them; the one that sends the ninth is refused and connects again, and its upload starts over.
+That is accepted rather than halving each phone's places, which every phone would pay for (2026-12-30): two phones uploading three photos each, their links stalling together, lost no connection in 10 runs.
 
 ### The Views' share
 

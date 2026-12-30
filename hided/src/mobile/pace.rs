@@ -342,6 +342,10 @@ mod tests {
             let sent = device.send_message(&vec![b'x'; len]).unwrap();
             assert_eq!(sent.len(), envelopes(len), "{len} bytes");
         }
+        // The phone counts them by the same size and confirms at the same one.
+        let phone = include_str!("../../../web/src/mobile/acks.ts");
+        assert!(phone.contains(&format!("CHUNK_DATA = {CHUNK_DATA};")));
+        assert!(phone.contains(&format!("ACK_AT = {};", UNCONFIRMED + 1)));
     }
 
     /// A phone that confirms every message never has more than the window
