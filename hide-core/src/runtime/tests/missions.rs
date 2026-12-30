@@ -4106,6 +4106,7 @@ fn conductor_runs_team(runtime: &mut Runtime) {
             account_variables: Vec::new(),
         }],
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.kit_states.insert(node, kit);
     runtime.snapshot.ui_state.pane_launches.insert(

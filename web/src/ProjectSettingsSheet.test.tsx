@@ -198,7 +198,7 @@ it("draws Agent accounts only for an agent with a profile of its own and saves t
     expect(control().dataset.projectAgentAccountValue).toBe("follow");
     await act(async () => control().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
-    expect(options.map((option) => option.textContent)).toEqual(["Agent default · side", "Default", "work", "side"]);
+    expect(options.map((option) => option.textContent)).toEqual(["Agent default · side", "Original sign-in", "work", "side"]);
     await act(async () => options.find((option) => option.textContent === "work")!.click());
     expect(useShellStore.getState().rest?.ui_state?.project_settings?.example?.agent_profiles).toEqual({ "claude-code": "p-work" });
     expect(control().dataset.projectAgentAccountValue).toBe("p-work");

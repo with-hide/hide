@@ -2561,6 +2561,7 @@ pub(super) fn list_spare_profile(
             account_variables: Vec::new(),
         }],
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.set_kit_state(&node, kit);
 }

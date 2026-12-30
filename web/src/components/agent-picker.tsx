@@ -38,11 +38,11 @@ const itemKey = (kind: ProviderKind | "terminal", profile: string) => `${kind}/$
  * its profile's badge, then the agent's name with `· <profile>` for a profile other than the built-in one. The start
  * panel's menu draws it, and a bot box's agent menu (mission-132), so the two read alike.
  */
-export function AgentItemLabel({ kind, label, profile, className }: { kind: string; label: string; profile: string | null; className?: string }) {
+export function AgentItemLabel({ kind, label, profile, badge = profile, className }: { kind: string; label: string; profile: string | null; /** What the mark wears, where that is not the profile named: none for the one a start uses by itself. */ badge?: string | null; className?: string }) {
   const { t } = useInterfaceTranslation();
   return (
     <>
-      <AgentMark kind={kind} profile={profile} />
+      <AgentMark kind={kind} profile={badge} />
       <span className={className}>{itemName(t, label, profile)}</span>
     </>
   );
@@ -177,7 +177,7 @@ export function AgentPickerView({
               const key = itemKey(item.kind, item.profile);
               return (
                 <SelectItem key={key} value={key} trailing={items.showLeft ? itemLeftWord(t, item.left) : undefined} data-agent-kind-option={item.kind} data-agent-item-option={key} data-agent-item-left={item.left ?? ""}>
-                  <AgentItemLabel kind={item.kind} label={agentItemName(item.kind, items.showLeft)} profile={item.name} />
+                  <AgentItemLabel kind={item.kind} label={agentItemName(item.kind, items.showLeft)} profile={item.name} badge={item.badge} />
                 </SelectItem>
               );
             })}

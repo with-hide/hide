@@ -23,7 +23,7 @@ const ok: KitPiece = { state: "installed", why: null, location: null, repairs: f
 const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, doc_url: "", partial: false, features: [], sessions: null, update: null, ...over });
 const AGENTS = [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("antigravity", "Antigravity"), agent("omp", "omp", { availability: "not_installed", enabled: false, chosen: false })];
 
-const listed = (profiles: MachineAgentProfiles["profiles"] = [], defaults: Record<string, string> = {}): MachineAgentProfiles => ({ state: "listed", version: 3, profiles, defaults });
+const listed = (profiles: MachineAgentProfiles["profiles"] = [], defaults: Record<string, string> = {}, who?: MachineAgentProfiles["who"]): MachineAgentProfiles => ({ state: "listed", version: 3, profiles, defaults, ...(who ? { who } : {}) });
 const work = { id: "p-work", kind: "claude-code", name: "work", account: "/home/me/accounts/work", program: null, env_keys: ["A"], version: 1, install: "own" as const, folder: "/home/me/accounts/work", hook: ok, skill: ok, startable: true, login: null };
 
 function device(profiles: MachineAgentProfiles | undefined): Device {
@@ -105,7 +105,7 @@ it("adds a profile through the core, shows the machine's refusal under its field
 
   // The node's reason is worded by the screen, not in the node's English.
   await tab.answer({ state: "refused", code: "profile_refused", field: "account", reason: "account_is_default", text: "the folder is where the default profile reads" });
-  expect(tab.q("[data-profile-dialog='add']")?.textContent).toContain("This is the agent's own folder. Use the Default profile for it.");
+  expect(tab.q("[data-profile-dialog='add']")?.textContent).toContain("This is the agent's own folder. Its account is the first one in the list.");
   expect(tab.q("[data-profile-dialog='add']")?.textContent).not.toContain("where the default profile reads");
   expect(tab.q("#profile-add-account")?.getAttribute("aria-invalid")).toBe("true");
   // A bound names its number; a node that sends no reason reads generically.
@@ -294,10 +294,25 @@ it("keeps only profile names and the default mark when the device disconnects", 
   await tab.unmount();
 });
 
+it("names the account an agent came with by whose it is, marks one default, and says which row is the same account again", async () => {
+  const again = { ...work, id: "p-again", name: "again" };
+  const kept = listed([work, again], {}, { "claude-code": { default: { name: "me@example.com" }, "p-work": { name: "work" }, "p-again": { name: "me@example.com", same_as: "default" } } });
+  const tab = await mount(kept);
+  const row = (id: string) => tab.q(`[data-inline-profiles="claude-code"] [data-profile-row="${id}"]`)!;
+  expect(row("default").textContent).toContain("me@example.com");
+  expect(row("default").textContent).not.toContain("Original sign-in");
+  expect(tab.all('[data-inline-profiles="claude-code"] [data-profile-default]').map((mark) => [mark.closest<HTMLElement>("[data-profile-row]")!.dataset.profileRow, mark.textContent])).toEqual([["default", "Default"]]);
+  // A name that is the email already says whose it is once; any other says both.
+  expect(row("p-work").querySelector("[data-profile-who]")).toBeNull();
+  expect(row("p-again").querySelector("[data-profile-who]")?.textContent).toBe("me@example.com");
+  expect(row("p-again").querySelector("[data-profile-same-as]")?.textContent).toBe("Same account as above");
+  await tab.unmount();
+});
+
 it("shows what an account has left as a bar, in the warning colour once it is about to run out", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const row = (usageLeft: number) => ({ id: "p", builtIn: false, name: "work", isDefault: false, account: null, program: null, envKeys: [], install: null, login: null, usageLeft, wrapperFolder: false, shares: false });
+  const row = (usageLeft: number) => ({ id: "p", who: null, sameAs: null, builtIn: false, name: "work", isDefault: false, account: null, program: null, envKeys: [], install: null, login: null, usageLeft, wrapperFolder: false, shares: false });
   for (const [left, low] of [[3, true], [10, true], [11, false]] as const) {
     await act(async () => root.render(<ProfileStateCell profile={row(left)} />));
     const usage = document.querySelector<HTMLElement>(`[data-profile-usage="${left}"]`)!;

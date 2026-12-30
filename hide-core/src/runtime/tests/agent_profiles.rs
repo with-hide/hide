@@ -51,6 +51,7 @@ fn listed() -> Runtime {
             profile("p-team", "codex", "team"),
         ],
         defaults: [("claude-code".to_owned(), "p-side".to_owned())].into(),
+        who: Default::default(),
     });
     runtime.kit_states.insert(node, kit);
     runtime
@@ -330,6 +331,7 @@ fn device_lists(runtime: &mut Runtime, device: &str, profiles: Vec<ProfileSnapsh
         version: 1,
         profiles,
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.kit_states.insert(device.to_owned(), kit);
 }
@@ -1188,6 +1190,7 @@ fn a_project_default_being_removed_is_passed_over_by_the_start_and_the_screen_al
             listed_profile("p-side", "side", false),
         ],
         defaults: [("claude-code".to_owned(), ProfileId("p-side".into()))].into(),
+        who: Default::default(),
         unjudged: None,
     };
     runtime.ingest_profiles(&node, crate::runtime::kit::ProfilesRead::Listed(list));
@@ -1297,6 +1300,133 @@ fn weekly_reading(
         freshness: Freshness::Fresh,
         observed_at_ms: 0,
     }
+}
+
+/// What is used of the week of Claude's default account, `work` and `side`.
+fn weeks_used(runtime: &mut Runtime, default: f64, work: f64, side: f64) {
+    use crate::usage::model::{AgentUsage, Cell, ProfileUsage};
+    let profile = |id: &str, used: f64| ProfileUsage {
+        id: id.to_owned(),
+        shared: false,
+        limits: Some(weekly_reading(used)),
+    };
+    runtime.ingest_usage(vec![AgentUsage {
+        agent: "claude".to_owned(),
+        limits: weekly_reading(default),
+        consumption: Cell::Unsupported,
+        profiles: vec![profile("p-work", work), profile("p-side", side)],
+    }]);
+}
+
+fn goes_on_by_itself(runtime: &mut Runtime) {
+    let on = serde_json::json!({"op": "enable", "agent": "claude-code", "enabled": true});
+    assert!(runtime.set_auto_switch(serde_json::from_value(on).unwrap()));
+}
+
+/// Operator decision 2026-12-30: a start nobody named an account for begins
+/// in the operator's default, and in the next account while that one is all
+/// but used up and the agent may go on by itself. A named one stays.
+#[test]
+fn a_start_begins_in_the_next_account_while_its_own_is_all_but_used_up() {
+    let mut runtime = listed();
+    let node = runtime.node.to_string();
+    let start = |runtime: &Runtime, chosen: Option<&str>| {
+        runtime
+            .new_start_profile(&node, Some("claude"), Some(ROOT), chosen)
+            .unwrap()
+            .map_or_else(|| "default".to_owned(), |(id, _)| id.0)
+    };
+    weeks_used(&mut runtime, 0.0, 0.0, 95.0);
+    assert_eq!(start(&runtime, None), "p-side", "the switch is off");
+    goes_on_by_itself(&mut runtime);
+    // `side` is last in the list, so the next one is at its top.
+    assert_eq!(start(&runtime, None), "default");
+    assert_eq!(start(&runtime, Some("p-side")), "p-side", "it was named");
+    weeks_used(&mut runtime, 90.0, 0.0, 95.0);
+    assert_eq!(start(&runtime, None), "p-work");
+    weeks_used(&mut runtime, 0.0, 0.0, 89.0);
+    assert_eq!(start(&runtime, None), "p-side", "there is room left");
+    weeks_used(&mut runtime, 90.0, 95.0, 100.0);
+    assert_eq!(start(&runtime, None), "p-side", "no account has room");
+
+    // Another sign-in of the same account has the same limit, whatever was
+    // read of it.
+    weeks_used(&mut runtime, 0.0, 0.0, 95.0);
+    let who = |same_as: Option<&str>| hide_node_link::profiles::AccountWho {
+        name: "me@example.invalid".to_owned(),
+        same_as: same_as.map(str::to_owned),
+    };
+    let listed = runtime.kit_states.get_mut(&node).unwrap();
+    listed.profiles.as_mut().unwrap().who = [(
+        "claude-code".to_owned(),
+        [
+            ("default".to_owned(), who(None)),
+            ("p-side".to_owned(), who(Some("default"))),
+        ]
+        .into(),
+    )]
+    .into();
+    assert_eq!(start(&runtime, None), "p-work");
+}
+
+/// A row says the account its agent runs in only when that is not the
+/// operator's default, the original one by whose sign-in it is, and says so
+/// again as soon as the machine lists another default or another owner.
+#[test]
+fn a_row_names_its_account_beside_the_operators_default() {
+    let mut runtime = listed();
+    let node = runtime.node.to_string();
+    running(&mut runtime, "w1:p1", "p-work", "Fix the parser");
+    running(&mut runtime, "w1:p2", "p-side", "Fix the printer");
+    running(&mut runtime, "w1:p3", "p-side", "Fix the reader");
+    runtime
+        .snapshot
+        .ui_state
+        .pane_launches
+        .get_mut("w1:p3")
+        .unwrap()
+        .profile = None;
+    let profile = |id: &str, name: &str| {
+        serde_json::json!({
+            "id": id, "kind": "claude-code", "name": name, "version": 1,
+            "account": {"folder": format!("/home/me/accounts/{name}")},
+            "account_key": {"folder": format!("/home/me/accounts/{name}")},
+        })
+    };
+    let mut version = 3;
+    let mut shown = |default: Option<&str>, who: Option<&str>| {
+        version += 1;
+        let mut list = serde_json::json!({
+            "version": version,
+            "profiles": [profile("p-work", "work"), profile("p-side", "side")],
+        });
+        if let Some(id) = default {
+            list["defaults"] = serde_json::json!({"claude-code": id});
+        }
+        if let Some(name) = who {
+            list["who"] = serde_json::json!({"claude-code": {"default": {"name": name}}});
+        }
+        let list = serde_json::from_value(list).unwrap();
+        runtime.ingest_profiles(&node, crate::runtime::kit::ProfilesRead::Listed(list));
+        let rows = &runtime.snapshot.navigator.agents;
+        rows.iter()
+            .map(|row| row.profile.clone())
+            .collect::<Vec<_>>()
+    };
+    let named = |name: &str| Some(name.to_owned());
+    // Its machine cannot say whose the original account is.
+    assert_eq!(
+        shown(Some("p-side"), None),
+        [named("p-work"), None, named("default")]
+    );
+    assert_eq!(
+        shown(Some("p-side"), Some("me@example.invalid")),
+        [named("p-work"), None, named("me@example.invalid")]
+    );
+    assert_eq!(
+        shown(None, Some("me@example.invalid")),
+        [named("p-work"), named("p-side"), None]
+    );
 }
 
 /// PRD agent-profiles-phase2 B11, D-09, B9, D-11: `hide agent catalog`

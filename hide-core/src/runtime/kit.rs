@@ -2259,6 +2259,7 @@ mod tests {
                     account_variables: Vec::new(),
                 }],
                 defaults: std::collections::BTreeMap::new(),
+                who: Default::default(),
                 unjudged: None,
             }),
         );
@@ -2360,6 +2361,7 @@ mod tests {
                 version: 1,
                 profiles: vec![listed(&work), listed(&unmade)],
                 defaults: std::collections::BTreeMap::new(),
+                who: Default::default(),
                 unjudged: None,
             }),
         );

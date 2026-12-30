@@ -77,7 +77,7 @@ function ComputerUsage({ name, agents, readAt, now, grouped }: { name: string; a
   );
 }
 
-/** One agent: its default account's windows, and each other account's under its profile's name; the default is named only beside another. */
+/** One agent: its built-in account's windows, and each other account's under its profile's name; the built-in one is named, by whose it is, only beside another. */
 function AgentUsageRows({ agent, now }: { agent: UsageAgent; now: number }) {
   const { t } = useInterfaceTranslation();
   const named = agent.accounts.some((account) => account.name !== null);
@@ -88,7 +88,7 @@ function AgentUsageRows({ agent, now }: { agent: UsageAgent; now: number }) {
         <div key={account.name ?? ""} className="flex flex-col gap-md" data-phone-usage-account={account.name ?? ""}>
           {named || account.staleSince !== null ? (
             <div className="flex min-w-0 flex-col gap-xxs">
-              {named ? <h4 className="truncate text-body font-semibold text-foreground">{account.name ?? t("agentProfiles.builtIn")}</h4> : null}
+              {named ? <h4 className="truncate text-body font-semibold text-foreground">{account.name ?? account.who ?? t("agentProfiles.builtIn")}</h4> : null}
               {account.staleSince !== null ? <StaleLine since={account.staleSince} /> : null}
             </div>
           ) : null}

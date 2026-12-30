@@ -73,8 +73,8 @@ export function usageRings(usages: readonly PhoneUsage[], now: number): UsageRin
     .sort((a, b) => order.indexOf(a.agent) - order.indexOf(b.agent));
 }
 
-/** One account of an agent: its profile's name, null for the agent's default account; `staleSince` is when its reading was made, once a newer one failed. */
-export type UsageAccount = { name: string | null; limits: LimitCell; staleSince: number | null };
+/** One account of an agent: its profile's name, null for the agent's built-in account, which goes by `who`, whose sign-in it is; `staleSince` is when its reading was made, once a newer one failed. */
+export type UsageAccount = { name: string | null; who: string | null; limits: LimitCell; staleSince: number | null };
 export type UsageAgent = { agent: string; label: string; accounts: UsageAccount[] };
 
 /**
@@ -85,13 +85,13 @@ export type UsageAgent = { agent: string; label: string; accounts: UsageAccount[
  */
 export function usageSheet(usage: PhoneUsage, now: number): { agents: UsageAgent[]; readAt: number | null } {
   let readAt: number | null = null;
-  const listed = shownAgents(usage).flatMap(({ agent, label, limits, profiles }): UsageAgent[] => {
-    const own = (profiles ?? []).flatMap((profile) => (profile.shared || !profile.limits ? [] : [{ name: profile.label, limits: profile.limits }]));
-    const accounts = [{ name: null, limits }, ...own].flatMap(({ name, limits }): UsageAccount[] => {
+  const listed = shownAgents(usage).flatMap(({ agent, label, limits, who, profiles }): UsageAgent[] => {
+    const own = (profiles ?? []).flatMap((profile) => (profile.shared || !profile.limits ? [] : [{ name: profile.label, who: null, limits: profile.limits }]));
+    const accounts = [{ name: null, who: who ?? null, limits }, ...own].flatMap(({ name, who, limits }): UsageAccount[] => {
       if (limits.state !== "reading" || drawnWindows(limits, now).length === 0) return [];
       const fresh = limits.freshness === "fresh";
       if (fresh) readAt = Math.min(readAt ?? limits.observed_at_ms, limits.observed_at_ms);
-      return [{ name, limits, staleSince: fresh ? null : limits.observed_at_ms }];
+      return [{ name, who, limits, staleSince: fresh ? null : limits.observed_at_ms }];
     });
     return accounts.length > 0 ? [{ agent, label, accounts }] : [];
   });

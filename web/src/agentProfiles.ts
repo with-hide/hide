@@ -4,6 +4,7 @@
 // screen reads only the answer that carries its own request id.
 
 import type { TFunction } from "i18next";
+import { BUILT_IN_PROFILE } from "./accountName";
 import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, catalogFor, startKinds, takesModel, type AgentKind, type ModelCatalog, type ProfileItem, type ProviderKind } from "./agentPicker";
 import type { AgentProfilesView, ProfileAccountWay, ProfileDraft, ProfileInstall, ProfileRefusal, ProfileView, ProfilesMachine, ProjectProfileChoice } from "./components/agent-profiles";
@@ -12,8 +13,7 @@ import { catalogWorkspaces, localDeviceId, type AgentProfileAnswer, type AgentPr
 import type { StartTarget, StartTargets } from "./startTargets";
 import { limitWindow, windowPercent } from "./usage";
 
-/** The built-in profile's id on every machine (`ProfileId::default_profile`). */
-export const BUILT_IN_PROFILE = "default";
+export { BUILT_IN_PROFILE };
 
 /** How the agent keeps one account apart from another (the adapter contract's `account_by`); null for one Hide keeps no profiles for (D-25). */
 export function accountWay(agent: string): ProfileAccountWay | null {
@@ -51,6 +51,17 @@ function install(profile: AgentProfileWire): ProfileInstall | null {
     default:
       return profile.account ? "installing" : null;
   }
+}
+
+/** Whose sign-in the built-in account of `agent` is on a machine, by the email its agent says; null where the machine cannot say. */
+export function builtInWho(profiles: MachineAgentProfiles | null, agent: string): string | null {
+  return profiles?.who?.[agent]?.[BUILT_IN_PROFILE]?.name ?? null;
+}
+
+/** The profile a start of `agent` uses on a machine when nothing else names one, by id (the core's `default_of`). */
+export function defaultProfile(profiles: MachineAgentProfiles | null, agent: string): string {
+  const chosen = profiles?.defaults[agent];
+  return chosen !== undefined && profiles?.profiles.some((profile) => profile.id === chosen && profile.startable) ? chosen : BUILT_IN_PROFILE;
 }
 
 /** The weekly percent left of an account's limits, rounded; null with no open weekly window. */
@@ -93,12 +104,17 @@ export function ownAgentUsage(usage: { nodes: { agents: AgentUsage[] }[] } | nul
 export function agentProfilesView(profiles: MachineAgentProfiles | null, agent: string, label: string, usage: AgentUsage | null = null, now = Date.now()): AgentProfilesView | null {
   const way = accountWay(agent);
   if (!way) return null;
-  const chosen = profiles?.defaults[agent] ?? BUILT_IN_PROFILE;
-  const builtIn: ProfileView = { id: BUILT_IN_PROFILE, builtIn: true, name: "", isDefault: chosen === BUILT_IN_PROFILE, account: null, program: null, envKeys: [], install: null, login: null, usageLeft: usage ? weeklyLeft(usage.limits, now) : null, wrapperFolder: false, shares: false };
+  const chosen = defaultProfile(profiles, agent);
+  const whose = (id: string) => {
+    const who = profiles?.who?.[agent]?.[id];
+    return { who: who?.name ?? null, sameAs: who?.same_as ?? null };
+  };
+  const builtIn: ProfileView = { id: BUILT_IN_PROFILE, ...whose(BUILT_IN_PROFILE), builtIn: true, name: "", isDefault: chosen === BUILT_IN_PROFILE, account: null, program: null, envKeys: [], install: null, login: null, usageLeft: usage ? weeklyLeft(usage.limits, now) : null, wrapperFolder: false, shares: false };
   const own = (profiles?.profiles ?? [])
     .filter((profile) => profile.kind === agent)
     .map((profile): ProfileView => ({
       id: profile.id,
+      ...whose(profile.id),
       builtIn: false,
       name: profile.name,
       isDefault: profile.id === chosen,
@@ -250,8 +266,8 @@ export function sameDraft(a: ProfileDraft, b: ProfileDraft): boolean {
 
 /**
  * An item's name on every screen that picks one (PRD agent-profiles-phase2
- * D-01): its agent's name, then `· <profile>` for a profile other than the
- * built-in default, which is the agent's name alone.
+ * D-01): its agent's name, then `· <profile>`; the built-in one is the agent's
+ * name alone, or, beside others, says whose it is where that is known.
  */
 export function itemName(t: TFunction<"translation">, agentLabel: string, profile?: string | null): string {
   return profile ? t("agentProfiles.agentWithProfile", { agent: agentLabel, profile }) : agentLabel;
@@ -262,8 +278,12 @@ export function missingItemName(t: TFunction<"translation">, agentLabel: string)
   return itemName(t, agentLabel, t("agentProfiles.itemGone"));
 }
 
-/** One item of an agent's list on a machine (D-01): `profile` is its id, `default` for the built-in one, and `name` the profile's name, null for the built-in one. */
-export type AgentItem = { kind: ProviderKind; profile: string; name: string | null };
+/**
+ * One item of an agent's list on a machine (D-01): `profile` is its id, `default` for the built-in one; `name` the profile's name,
+ * or whose account the built-in one is beside others, null where it is the agent alone; `badge` the name its mark wears, none for
+ * the one a start uses there when nothing else names one, as no agent that runs in it wears any.
+ */
+export type AgentItem = { kind: ProviderKind; profile: string; name: string | null; badge: string | null };
 
 /**
  * The one profile the copy `kind` runs as on a machine: the machine lists it while its own agent folder holds the copy's file,
@@ -280,12 +300,17 @@ function copyProfile(listed: MachineAgentProfiles | null, kind: string): AgentPr
 function itemsOf(listed: MachineAgentProfiles | null, kind: ProviderKind): AgentItem[] {
   if (!builtinAgentAdapter(kind)) {
     const own = copyProfile(listed, kind);
-    return own ? [{ kind, profile: own.id, name: null }] : [];
+    return own ? [{ kind, profile: own.id, name: null, badge: null }] : [];
   }
   const adapter = agentAdapter(kind);
   const view = adapter && listed ? agentProfilesView(listed, adapter.id, adapter.label) : null;
-  if (!view) return [{ kind, profile: BUILT_IN_PROFILE, name: null }];
-  return view.profiles.map((row) => ({ kind, profile: row.id, name: row.builtIn ? null : row.name }));
+  if (!adapter || !view) return [{ kind, profile: BUILT_IN_PROFILE, name: null, badge: null }];
+  const several = view.profiles.length > 1;
+  const used = defaultProfile(listed, adapter.id);
+  return view.profiles.map((row) => {
+    const name = row.builtIn ? (several ? row.who : null) : row.name;
+    return { kind, profile: row.id, name, badge: row.id === used ? null : (name ?? BUILT_IN_PROFILE) };
+  });
 }
 
 /** The items of `kind` on `device`. */
@@ -331,7 +356,7 @@ export function startItems(rest: SnapshotRest | null, deviceId: string, usage: {
       left: itemLeft(row, item.profile, now),
     }));
   });
-  return { items, showLeft: items.some((item) => item.name !== null), listed: listed !== null, note };
+  return { items, showLeft: items.some((item) => item.profile !== BUILT_IN_PROFILE && item.name !== null), listed: listed !== null, note };
 }
 
 /** The profile of the item `profile` of `kind` as `catalogFor` asks for it: its id and version now; null for the built-in item. */

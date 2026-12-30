@@ -136,6 +136,7 @@ fn a_machine_hands_its_settings_only_to_a_machine_it_opens_and_never_a_variables
             version: 1,
             profiles: vec![work, elsewhere],
             defaults: Default::default(),
+            who: Default::default(),
         });
         mac.kit_states.insert(node, kit);
     }
@@ -252,6 +253,7 @@ fn listed(runtime: &mut Runtime, profiles: Vec<ProfileSnapshot>) {
         version: 1,
         profiles,
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.kit_states.insert(node, kit);
 }
@@ -552,6 +554,7 @@ fn what_is_left_to_do_is_read_from_what_the_machine_copied_onto_already_knows() 
         version: 1,
         profiles: vec![work],
         defaults: Default::default(),
+        who: Default::default(),
     });
     mini.kit_states.insert(node, kit);
     let copy = mini

@@ -148,7 +148,7 @@ describe("the numbers and words", () => {
     ] as unknown as Device[];
     const ai = { providers: [{ agent: "claude-code", state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus" }, profile_models: [{ profile: "p-gw", version: 3, models: ["opus"], model_labels: { opus: "deepseek-v4-flash" }, models_fixed: false, models_unavailable_reason: null }] }] } as unknown as BackgroundAi;
     const names = (machine: string, profile: { id?: string; name?: string } | null, lists: BackgroundAi | undefined = ai) => {
-      const item = itemNames(devices, lists, machine, "claude", profile, "없는 프로필");
+      const item = itemNames(devices, lists, machine, "claude", profile, { gone: "없는 프로필", builtIn: "원래 로그인" });
       return [item.profile, item.model("opus"), item.model("sonnet")];
     };
     // The built-in default names no profile and its models by the agent's own list.
@@ -159,6 +159,13 @@ describe("the numbers and words", () => {
     // A launch whose profile is gone keeps the name it started with; a planned one says it is gone; neither reads another list.
     expect(names("mac", { id: "p-old", name: "old" })).toEqual(["old", "opus", "sonnet"]);
     expect(names("mac", { id: "p-old" })).toEqual(["없는 프로필", "opus", "sonnet"]);
+    // The one a start uses there by itself goes unnamed, and the built-in one by whose it is once another is that one.
+    const kept = (over: object) => itemNames([{ ...devices[0], kit: { profiles: { ...devices[0]!.kit!.profiles, ...over } } }] as unknown as Device[], ai, "mac", "claude", null, { gone: "없는 프로필", builtIn: "원래 로그인" }).profile;
+    const gateway = (devices: Device[]) => itemNames(devices, ai, "mac", "claude", { id: "p-gw" }, { gone: "없는 프로필", builtIn: "원래 로그인" }).profile;
+    const chosen = { defaults: { "claude-code": "p-gw" }, profiles: [{ id: "p-gw", kind: "claude-code", name: "gateway", version: 3, startable: true }] };
+    expect(kept(chosen)).toBe("원래 로그인");
+    expect(kept({ ...chosen, who: { "claude-code": { default: { name: "me@example.com" } } } })).toBe("me@example.com");
+    expect(gateway([{ ...devices[0], kit: { profiles: { ...devices[0]!.kit!.profiles, ...chosen } } }] as unknown as Device[])).toBeNull();
     // Another machine's lists are not read here, and no list read yet leaves each model as passed.
     expect(names("mini", { id: "p-gw" })).toEqual(["gateway", "opus", "sonnet"]);
     expect(names("mac", { id: "p-gw" }, { providers: [{ agent: "claude-code", state: "ready", models: ["opus"] }] } as unknown as BackgroundAi)).toEqual(["gateway", "opus", "sonnet"]);

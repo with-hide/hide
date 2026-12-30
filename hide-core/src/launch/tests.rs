@@ -60,6 +60,7 @@ fn machine(profiles: &[ProfileSnapshot], defaults: &[(&str, &str)]) -> ProfilesS
             .iter()
             .map(|(agent, id)| ((*agent).to_owned(), (*id).to_owned()))
             .collect(),
+        who: Default::default(),
     }
 }
 
