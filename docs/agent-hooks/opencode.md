@@ -112,7 +112,7 @@ It asks for that text and never for a class name, which differs from build to bu
 
 ## The tools the guards judge
 
-The tools of OpenCode 2.6.7; what being judged means and what no guard sees is [one rule for every agent](guards.md#what-the-guards-judge).
+The tools of OpenCode 2.6.7, and `handoff` of 2.7.0; what being judged means and what no guard sees is [one rule for every agent](guards.md#what-the-guards-judge).
 
 | OpenCode's tool | Judged as |
 | --- | --- |
@@ -122,6 +122,7 @@ The tools of OpenCode 2.6.7; what being judged means and what no guard sees is [
 | `read` | a read of that file |
 | `execute` | not judged itself: its JavaScript reaches a file or a program only through the other tools, and each call it makes is judged as one |
 | `subagent`, `opencode_session_create`, `_prompt`, `_interrupt`, `_move` | not judged: they start, prompt, stop or move a conversation, whose own calls are judged in the folder it runs in |
+| `handoff` | not judged: from a `/btw` side thread, the only place it works, it queues a message for the main conversation once the person allows it, and what the main conversation then does is judged (2.7.0's source, 2026-12-30) |
 | `automation_*` | not judged: a prompt kept for later runs in the same server, and its calls are judged then; no pane shows it, so a pane's plan does not hold for it |
 | `opencode_worktree_create` | not judged: it makes a new folder and changes no file, as `git worktree add` does |
 | every other one (`OPENCODE_UNJUDGED`) | not judged |

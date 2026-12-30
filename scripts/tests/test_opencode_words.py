@@ -17,8 +17,8 @@ from agent_journey import opencode_words  # noqa: E402
 HALVES = "".join((ROOT / f"hide-agent-hooks/src/opencode_plugin/{half}.js").read_text(encoding="utf-8")
                  for half in ("server", "tui"))
 GUARDS = opencode_words.GUARDS.read_text(encoding="utf-8")
-# What OpenCode 2.6.7 listed on 2026-12-28.
-TOOLS = ["edit", "execute", "opencode_worktree_remove", "patch", "read", "shell", "subagent", "write"]
+# What OpenCode 2.6.7 listed on 2026-12-28, and `handoff`, new in 2.7.0.
+TOOLS = ["edit", "execute", "handoff", "opencode_worktree_remove", "patch", "read", "shell", "subagent", "write"]
 
 
 class Words(unittest.TestCase):
