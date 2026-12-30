@@ -406,6 +406,14 @@ pub(crate) fn in_a_pane(
 /// names while that program still runs, read from the process table, so a
 /// caller the system hides from this account is still found under it. A
 /// look that cannot answer is unavailable, never "not under it".
+///
+/// A record outlives its program, and on Windows the pid of an ended one is
+/// soon another process's, often a service's of another account, which
+/// refuses this account its birth (with-hide/hide#4634). Whether that pid
+/// still names the program then cannot be read, and need not be for a peer
+/// the process table places under no process of that pid: whatever runs
+/// there, the peer is not under it. Only a peer listed under it stays
+/// unanswered.
 fn runs_under(
     peer: u32,
     program: &hide_holder_protocol::record::Identity,
@@ -413,11 +421,18 @@ fn runs_under(
     match hide_platform::process::start_time(program.pid) {
         Ok(started) if started == program.started => {
             hide_platform::process::descends_listed(peer, program.pid)
-                .map_err(|_| origin::UNAVAILABLE)
+                .map_err(|error| origin::unread("program_ancestry", program.pid, &error))
         }
         Ok(_) => Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(origin::UNAVAILABLE),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            match hide_platform::process::descends_listed(peer, program.pid) {
+                Ok(false) => Ok(false),
+                Ok(true) => Err(origin::unread("program", program.pid, &error)),
+                Err(other) => Err(origin::unread("program_ancestry", program.pid, &other)),
+            }
+        }
+        Err(error) => Err(origin::unread("program", program.pid, &error)),
     }
 }
 

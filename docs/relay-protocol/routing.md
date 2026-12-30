@@ -93,7 +93,7 @@ Every application message hided sends one phone connection therefore passes one 
 
 | Phone | What it confirms | What waits in hided |
 | --- | --- | --- |
-| A bundle whose first frame says `acks: true` | Every message: after each, `{type: "ack", received}`, the count of messages it has received on the session, `paired` and `hello` included | Every message, until at most seven envelopes are out unconfirmed (`pace::WINDOW`) |
+| A bundle whose first frame says `acks: true` | Every message: `{type: "ack", received}`, the count of messages it has received on the session, `paired` and `hello` included, one for every four messages and for the rest within 50 ms | Every message, until at most seven envelopes are out unconfirmed (`pace::WINDOW`) |
 | An older bundle, which says nothing | A View's chunks, by `look_ack` | Only a View's frames, at most three (`pace::LOOK_FRAMES`); everything else goes at once, as before |
 
 The window is the relay's eight less one, kept for the `refused` that ends a connection, the one message that leaves without waiting, and the largest message (`FRAME_LIMIT`, five envelopes) fits in it once what is out drains.
@@ -104,6 +104,7 @@ hided's own queue to the carrier (32 envelopes per relay link or direct socket) 
 
 The two sides agree in the first exchange, with no change to `PHONE_PROTOCOL`: a phone asks with `acks: true` in its first frame, and a computer that paces by it says `acks: true` in its `hello`, after which the phone sends `ack` and no longer `look_ack`.
 Every socket a phone opens to a computer asks the same way and counts its own messages (`web/src/mobile/acks.ts`): its session, and each computer's list observer while the gathered view is on screen, which is sent the same first lists.
+An `ack` is one of the phone's own envelopes, of which the relay and hided hold eight, so the phone sends one for a burst of messages, never one for each (`ACK_EVERY`, `ACK_WITHIN_MS`): beside an upload's four frames, one for each of a window's seven messages would pass the eight and end the connection.
 An older computer ignores the field, says nothing, and the phone keeps sending `look_ack` alone; an older phone never asks, so a computer never waits for an `ack` that will not come.
 An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
 An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.

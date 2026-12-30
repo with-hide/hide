@@ -91,8 +91,12 @@ it("adds nothing to the tab on a machine whose profiles were never read, and onl
 it("adds a profile through the core, shows the machine's refusal under its field, and closes once it is added (B3, B4)", async () => {
   const tab = await mount(listed());
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
-  await tab.click(tab.q("[data-account-sign-in-manual]"));
-  expect(tab.signIns().map((event) => event.op)).toEqual(["start", "end"]);
+  // The two ways come first, and nothing opens before one is picked.
+  expect(tab.q("[data-account-sign-in='choose']")).not.toBeNull();
+  await tab.click(tab.q('[data-account-add-way="form"]'));
+  await tab.click(tab.q("[data-profile-back]"));
+  await tab.click(tab.q('[data-account-add-way="form"]'));
+  expect(tab.signIns()).toEqual([]);
   expect(tab.q("[data-profile-dialog='add']")).not.toBeNull();
   await tab.type(tab.q("#profile-add-name"), " work ");
   await tab.type(tab.q("#profile-add-account"), "~/.claude");
@@ -315,6 +319,7 @@ it("offers to switch accounts by itself only where a conversation can go to anot
 it("signs a new account in in the browser, offers its email as the name, and adds it", async () => {
   const tab = await mount(listed(), [], { auto_switch: { agents: ["claude-code"], skipped: [] } });
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
   expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", agent: "claude-code", away: false }]);
   expect(tab.q("[data-account-sign-in='waiting']")).not.toBeNull();
   expect(tab.q("[data-account-sign-in-copy]")).toBeNull();
@@ -367,6 +372,7 @@ it("signs a device's account in with the page opened here, and a code to paste o
   const opened = vi.spyOn(window, "open").mockReturnValue(null);
   await tab.click(tab.q('[data-agents-machine="studio"]'));
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
   expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "studio", agent: "claude-code" }]);
   expect(tab.q("[data-account-sign-in-machine]")?.textContent).toBe("Studio");
   expect(tab.q("[data-account-sign-in='waiting']")?.textContent).toContain("Getting the sign-in page");
@@ -385,12 +391,15 @@ it("signs a device's account in with the page opened here, and a code to paste o
   expect((tab.q("[data-account-sign-in-code]") as HTMLInputElement).value).toBe("code#state");
   await tab.signedIn({ state: "failed", code: "code_refused" });
   expect(tab.q("[data-account-sign-in-failed='code_refused']")).not.toBeNull();
-  await tab.click(tab.q("[data-account-sign-in-cancel]"));
+  await tab.click(tab.q("[data-account-sign-in-back]"));
 
   await tab.click(tab.q('[data-inline-profiles="codex"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
   await tab.signedIn({ address: "https://sign.in/device", elsewhere: "type_code", page_code: "ABCD-12345" });
   expect(tab.q("[data-account-sign-in-page-code]")?.textContent).toBe("ABCD-12345");
   expect(tab.q("[data-account-sign-in-code]")).toBeNull();
+  // The code's own copy, and the address for a private window.
+  expect(document.querySelectorAll("[data-account-sign-in-copy]")).toHaveLength(2);
   await tab.click(tab.q("[data-account-sign-in-open]"));
   expect(opened).toHaveBeenLastCalledWith("https://sign.in/device", "_blank", "noopener,noreferrer");
   opened.mockRestore();
@@ -401,6 +410,7 @@ it("signs this machine's account in the same way from a window at another comput
   window.location.hash = "#node=laptop";
   const tab = await mount(listed());
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
   expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", away: true }]);
   expect(tab.q("[data-account-sign-in-machine]")).not.toBeNull();
   await tab.signedIn({ state: "failed", code: "not_installed" });
@@ -412,6 +422,7 @@ it("signs this machine's account in the same way from a window at another comput
 it("names the account the machine has already, says why nobody signed in, and ends what it leaves", async () => {
   const tab = await mount(listed([work]));
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
   await tab.signedIn({ state: "same_account", profile: "p-work", who: "me@example.invalid" });
   expect(tab.q("[data-account-sign-in='same']")?.textContent).toContain("me@example.invalid is already here as work");
   await tab.click(tab.q("[data-account-sign-in-again]"));
@@ -424,11 +435,13 @@ it("names the account the machine has already, says why nobody signed in, and en
   await tab.signedIn({});
   await tab.signedIn(null);
   expect(tab.q("[data-account-sign-in-failed='other']")).not.toBeNull();
-  await tab.click(tab.q("[data-account-sign-in-cancel]"));
-  expect(tab.q("[data-account-sign-in]")).toBeNull();
+  // Back ends it and offers the two ways again.
+  await tab.click(tab.q("[data-account-sign-in-back]"));
+  expect(tab.q("[data-account-sign-in='choose']")).not.toBeNull();
   expect(tab.signIns().at(-1)?.op).toBe("end");
   // Leaving Settings ends one that waits.
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-account-add-way="browser"]'));
   const waits = tab.signIns().at(-1)!;
   await tab.unmount();
   expect(tab.signIns().at(-1)).toEqual({ op: "end", request_id: waits.request_id });

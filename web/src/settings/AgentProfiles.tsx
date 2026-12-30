@@ -46,7 +46,8 @@ type Open =
   // A new account's own sign-in: the core's slot of this request says where
   // it stands, `name` is what the operator typed over the email it offers,
   // and `skipped` keeps it out of `자동 계정 전환`.
-  | { kind: "sign_in"; agent: string; request: string; name: string | null; skipped: boolean; shares: boolean }
+  // `request` is the browser's sign-in; none while the way to add is still to be picked.
+  | { kind: "sign_in"; agent: string; request: string | null; name: string | null; skipped: boolean; shares: boolean }
   // `found` is what the core's last check, or a refused delete, says the
   // delete meets: kept while the delete itself is on its way.
   | { kind: "delete"; agent: string; id: string; found: Found | null };
@@ -150,8 +151,13 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     setOpen({ kind: "sign_in", agent, request: id, name: null, skipped: false, shares: true });
     actions.startAccountSignIn(device.id, id, agent, signInMachine !== null);
   };
+  const chooseWay = (agent: string) => {
+    if (!waiting) setSent(null);
+    setOpen({ kind: "sign_in", agent, request: null, name: null, skipped: false, shares: true });
+  };
   const signInStep = (agent: string): SignInStep => {
-    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: here ? undefined : { way: "type_code", code: null, checking: false, refused: null } };
+    if (request === null) return { step: "choose" };
+    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: { way: "type_code", code: null, checking: false, refused: null } };
     const who = slot.who ?? null;
     switch (slot.state) {
       case "waiting":
@@ -259,7 +265,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         autoSwitch={autoSwitch(agent.id)}
         onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
-        onAdd={() => (live && agentAdapter(agent.id)?.can_sign_in ? startSignIn(agent.id) : openAdd(agent.id))}
+        onAdd={() => (live && agentAdapter(agent.id)?.can_sign_in ? chooseWay(agent.id) : openAdd(agent.id))}
         onOpen={(id) => {
           const profile = shown.profiles.find((row) => row.id === id);
           if (profile) openEdit(agent.id, profile);
@@ -291,10 +297,10 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   if (open?.kind === "sign_in" && shown && !added) {
     const step = signInStep(open.agent);
     const name = open.name ?? (step.step === "named" ? step.who : null) ?? "";
-    const end = () => actions.endAccountSignIn(open.request);
+    const end = () => { if (open.request) actions.endAccountSignIn(open.request); };
     overlay = (
       <AccountSignInDialog
-        key={open.request}
+        key={open.agent}
         view={shown}
         machine={away}
         step={step}
@@ -309,7 +315,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         onShares={(on) => setOpen({ ...open, shares: on })}
         onCopy={(text) => actions.copyText(text, "sign_in_address")}
         onOpen={(address) => actions.openLink(address, true)}
-        onCode={(code) => actions.pasteAccountSignInCode(open.request, code)}
+        onCode={(code) => { if (open.request) actions.pasteAccountSignInCode(open.request, code); }}
+        onBrowser={() => startSignIn(open.agent)}
+        onBack={() => { end(); chooseWay(open.agent); }}
         onClose={() => { end(); close(); }}
         onManual={() => { end(); openAdd(open.agent); }}
         onAgain={() => startSignIn(open.agent)}
@@ -342,6 +350,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         <ProfileFormDialog
           open
           onOpenChange={(next) => !next && requestClose()}
+          onBack={open.kind === "add" && live && agentAdapter(open.agent)?.can_sign_in ? () => chooseWay(open.agent) : undefined}
           view={shown}
           mode={open.kind}
           profile={profile ?? undefined}

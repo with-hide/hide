@@ -39,22 +39,25 @@ With no state, the right end shows the account's weekly percent left on this mac
 Under the profiles of an agent whose conversation Hide can carry to another account (`can_carry` in the adapter contract), once it has a profile of its own, `자동 계정 전환` (`Switch accounts automatically`) is one switch with one line on what it does, off at first ([pane-asks.md](../pane-asks.md#an-agent-at-its-usage-limit)).
 It is the agent's on every machine, not this one's alone, so an agent never stops on one machine for a switch left off there; while it is on, a profile kept out of it wears `전환 안 함` (`Not switched to`), and each profile's dialog, the built-in one's too, has the switch that keeps it out or lets it in.
 A machine whose profiles were never read draws nothing here, a device whose Hide predates profiles says so in one line, and a device that is not connected keeps its list dimmed and read-only, with only names and the default mark: no state or usage.
-`계정 추가` of an agent that signs a new account in by itself (`can_sign_in` in the adapter contract: Claude Code and Codex) runs the agent's own sign-in in a new folder of Hide's and says to sign in in the browser it opened (`runtime/account_sign_in.rs`, [ADR 0019](../../adr/0019-agent-profiles-and-accounts.md#an-account-made-by-its-own-sign-in)).
+`계정 추가` of an agent that signs a new account in by itself (`can_sign_in` in the adapter contract: Claude Code, Codex and Grok) opens on the two ways to add one, as tiles like Add project's, and no browser opens before one is picked: `브라우저로 로그인` (`Sign in in the browser`) and `직접 추가` (`Add by hand`), which is the form below, for a folder that is there already, a wrapper or a gateway.
+Each way is a page with ← back to the two (operator, 2026-12-30: the first version opened the browser at the press and kept the form behind a word in the corner).
+The browser's way runs the agent's own sign-in in a new folder of Hide's and says to sign in in the browser it opened (`runtime/account_sign_in.rs`, [ADR 0019](../../adr/0019-agent-profiles-and-accounts.md#an-account-made-by-its-own-sign-in)).
 
-- `로그인 주소 복사` copies the page for another browser or a private window, where the one in front is signed in to the account in use already; it is there once the agent said the page, which Claude Code on Windows does not.
+- `로그인 주소 복사` copies the page for a private window, where the browser in front is signed in to the account in use already, as the line beside it says; it is there once the agent said the page, which Claude Code on Windows does not.
 - Signed in, the dialog says as whom and asks for a name, which starts as that email; while the agent switches accounts by itself it also asks whether this one is to be switched to. `추가` is the ordinary add of a profile, its refusals under the name.
 - `내 규칙과 스킬 함께 쓰기` (`Share my rules and skills`), on at first, links the default account's rules, skills and commands into the new one, so a change on either side is the other's too ([ADR 0019](../../adr/0019-agent-profiles-and-accounts.md#what-an-account-shares-with-the-default-one)). A profile's dialog has the same switch, off for one added by the form, for an agent whose definition says what it shares (`can_share`: Claude Code and Codex).
 - An account the machine has already, the built-in one's too, is named with the profile that runs in it and not added: two of one account share its usage limit. `다시 로그인` starts over.
-- Closing the dialog before `추가`, or Settings with it, ends the sign-in and removes the account's folder with its sign-in. A sign-in ends by itself after ten minutes, and a window that signs in while another waits takes its place.
-- `직접 설정…` opens the form below, for a folder that is there already, a wrapper or a gateway.
+- Going back, closing the dialog before `추가`, or Settings with it, ends the sign-in and removes the account's folder with its sign-in. A sign-in ends by itself after ten minutes, and a window that signs in while another waits takes its place.
 
 Every other agent has that form alone.
+
+Grok's page never comes back to the agent, so on this machine too it is opened by the press and its code shown, as below.
 
 For a connected device, or this machine from a window on another one, the account is made there and signed in to here: the dialog names the machine after its title, and `로그인 페이지 열기` opens the page in the browser of the computer the operator sits at, since the page cannot come back to a machine they do not.
 A code goes between the two instead (`elsewhere` in the slot), one way or the other as the agent has it.
 
 - Claude Code's page gives a code, which the operator pastes under `코드`. One that is not whole is refused under the field and goes nowhere; a whole one is checked by the agent, and a wrong one ends the sign-in, so `다시 로그인` gets a new one. One that did not reach the machine stays in the field to send again.
-- Codex's page asks for a code, which the dialog shows with `복사`; the sign-in goes on by itself once it is typed there.
+- Codex's page and Grok's ask for a code, which the dialog shows with `복사`; the sign-in goes on by itself once it is typed or confirmed there. `로그인 주소 복사` stands below it too, for a private window.
 - The machine opens no browser of its own, but for Claude Code on Windows, which may open its page there too.
 Its fields follow the agent: an account folder with `선택…` (the folder chooser, only on the machine this window runs on), omp's profile name, or Antigravity's disabled account field with its reason; every agent has a program to run instead and extra environment variables, with the note that secrets belong in that program (B3).
 `추가` sends one `agent_profile_change`; a field the machine refuses shows its reason under that field in the screen's language, worded from the reason code the machine sends (`profile_reason`; a machine whose Hide sends none, or one this build does not know, reads `기기가 이 값을 받지 않았어요`), and keeps what was typed, any other refusal shows one line under the form, and the dialog closes once the core says the profile was added (B4, B5, B13).

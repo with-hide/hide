@@ -182,7 +182,10 @@ impl AiBackend for GrokCliBackend {
                     &request.output_schema,
                     &prompt.path().display().to_string(),
                 ),
-                cwd: prompt.dir(),
+                // Grok files the session each request leaves under the
+                // folder it ran in, so a folder per request would leave a
+                // folder of sessions per request.
+                cwd: self.config.cwd.as_deref(),
                 stdin: None,
                 environment: Environment::Inherit,
                 set: &self.config.set(&Self::environment()),

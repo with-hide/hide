@@ -29,9 +29,9 @@ pub struct TextCliConfig {
     pub binary: Option<PathBuf>,
     /// The model asked for; empty is the CLI's own default (no `--model`).
     pub model: String,
-    /// Where status and model probes run; a request runs in a folder of its
-    /// own.
-    pub cwd: PathBuf,
+    /// The folder a child runs in; `None` is Hide AI's own
+    /// (`runner::folder`).
+    pub cwd: Option<PathBuf>,
     /// The `PATH` the CLI is looked for on and run with. `None` is this
     /// account's search (`hide_platform::programs`); a caller that has to
     /// choose it, such as a test with a stand-in login shell, gives one built
@@ -47,7 +47,7 @@ impl TextCliConfig {
         Self {
             binary: None,
             model: model.to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: None,
             run: ItemRun::default(),
         }
@@ -77,7 +77,7 @@ impl TextCliConfig {
         args: &[&str],
         stage: &str,
     ) -> Result<Run, String> {
-        probe(binary, args, &self.cwd, &self.set(&[]), stage)
+        probe(binary, args, self.cwd.as_deref(), &self.set(&[]), stage)
     }
 }
 
@@ -89,7 +89,7 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 fn probe(
     binary: &Program,
     args: &[&str],
-    cwd: &Path,
+    cwd: Option<&Path>,
     set: &[(&str, String)],
     stage: &str,
 ) -> Result<Run, String> {

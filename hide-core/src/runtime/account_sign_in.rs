@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hide_agent_adapter::AccountRef;
-use hide_agent_adapter::definition::ElsewhereRule;
+use hide_agent_adapter::definition::SignInRule;
 use hide_node_link::account_sign_in::{SIGN_IN_WITHIN, SignInAnswer, SignInFailure, SignInReport};
 use hide_node_link::protocol::Call;
 use serde::Deserialize;
@@ -105,11 +105,14 @@ impl Runtime {
             return false;
         }
         self.end_account_sign_in();
-        let elsewhere = (away || device_id != self.node.as_str()).then(|| {
-            match elsewhere_rule(&agent).and_then(|rule| rule.pasted_code_has.as_ref()) {
-                Some(_) => SignInElsewhere::PasteCode,
-                None => SignInElsewhere::TypeCode,
-            }
+        let rule = sign_in_rule(&agent);
+        // An agent whose page never comes back to it goes this way here too.
+        let never_back = rule.is_some_and(|rule| rule.run.is_none());
+        let elsewhere = (away || never_back || device_id != self.node.as_str()).then(|| match rule
+            .and_then(|rule| rule.elsewhere.pasted_code_has.as_ref())
+        {
+            Some(_) => SignInElsewhere::PasteCode,
+            None => SignInElsewhere::TypeCode,
         });
         let node = self.profiles_node(&device_id);
         let mut slot = AccountSignInSnapshot {
@@ -184,7 +187,7 @@ impl Runtime {
         let (Some(shown), Some(job)) = (shown, &self.account_sign_in_job) else {
             return false;
         };
-        if !elsewhere_rule(&shown.agent).is_some_and(|rule| rule.takes(code)) {
+        if !sign_in_rule(&shown.agent).is_some_and(|rule| rule.elsewhere.takes(code)) {
             shown.code = Some("code_not_whole".to_owned());
             return true;
         }
@@ -433,10 +436,10 @@ fn ask(
     }
 }
 
-/// How `agent` signs an account in for an operator at another machine.
-fn elsewhere_rule(agent: &str) -> Option<&'static ElsewhereRule> {
+/// How `agent` signs a new account in.
+fn sign_in_rule(agent: &str) -> Option<&'static SignInRule> {
     let rule = hide_agent_adapter::adapter(agent)?.account_rule()?;
-    Some(&rule.sign_in.as_ref()?.elsewhere)
+    rule.sign_in.as_ref()
 }
 
 /// Has the node take the account in `folder` away again. One it cannot now it

@@ -13,7 +13,7 @@
 
 import { FolderOpenIcon, FolderPlusIcon, LaptopIcon, LinkIcon, ServerIcon, type LucideIcon } from "lucide-react";
 import type { TFunction } from "i18next";
-import { useEffect, useRef, useState, type ComponentProps, type Ref } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
 import { addProjectHosts, folderLabel, hostWays, initialHost, registeredProject, rememberedFolder, trimFolder, type AddProjectOpener } from "./addProject";
@@ -22,7 +22,7 @@ import { CreateProjectView } from "./CreateProjectView";
 import { FolderBrowser } from "./FolderBrowser";
 import { ImportableProjects, ImportFoot, useImportList } from "./ImportableProjects";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./components/ui/dialog";
-import { Button } from "./components/ui/button";
+import { WayButton } from "./components/way-button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./components/ui/select";
 import { RegistrationStatus, useRegistration } from "./registration";
 import type { MessageKey } from "./i18n/catalogs";
@@ -348,16 +348,5 @@ export function AddProjectViews({
           </>
         )}
       </>
-  );
-}
-
-/** One way to add, as a tile: its large icon over its name. Browse folder, the first, holds the keyboard so Enter picks a folder. */
-function WayButton({ icon: Icon, label, ref, ...props }: { icon: LucideIcon; label: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentProps<typeof Button>, "children">) {
-  return (
-    <Button ref={ref} variant="secondary" className="h-auto min-w-0 flex-col gap-sm whitespace-normal px-sm py-lg text-center" {...props}>
-      <Icon className="size-(--size-icon-lg)" />
-      {/* One line in Korean; a longer English name wraps rather than losing its end. */}
-      <span className="min-w-0 max-w-full text-balance text-body">{label}</span>
-    </Button>
   );
 }

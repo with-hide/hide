@@ -988,6 +988,7 @@ fn failed_start() -> Runtime {
 /// it rests, where `다시 시도` hands the brief over in the same pane.
 #[test]
 fn a_start_that_failed_after_its_tab_opened_joins_the_group_and_its_card_follows_the_pane() {
+    let _turn = crate::recover::lock(&crate::coordination::SPAWN_TURN);
     let mut runtime = failed_start();
     let pane = format!("{}:p", TABS[1]);
     // The start's pane is the thread's while it waits for its agent, and is
@@ -1018,6 +1019,42 @@ fn a_start_that_failed_after_its_tab_opened_joins_the_group_and_its_card_follows
     assert_eq!(card(&runtime).failure, None);
 }
 
+/// `다시 시도` hands the brief over in the pane the start made, so its card
+/// offers it only while that pane stands there: not once another terminal
+/// answers to its id, nor once it is gone.
+#[test]
+fn a_failed_start_offers_another_try_only_while_the_pane_it_made_stands() {
+    let _turn = crate::recover::lock(&crate::coordination::SPAWN_TURN);
+    let mut runtime = failed_start();
+    let offered = |runtime: &mut Runtime, terminal: Option<&str>| {
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        ledger.spawns[0].terminal = terminal.map(str::to_owned);
+        install(runtime, ledger);
+        runtime.refresh_desk_jobs();
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.state, DeskJobState::Failed);
+        !card.no_retry
+    };
+    let pane = format!("{}:p", TABS[1]);
+    for workspace in &mut runtime.snapshot.navigator.workspaces {
+        for checkout in &mut workspace.checkouts {
+            for tab in &mut checkout.tabs {
+                for held in tab.panes.iter_mut().filter(|held| held.id == pane) {
+                    held.terminal_id = Some("its-own".into());
+                }
+            }
+        }
+    }
+    assert!(offered(&mut runtime, Some("its-own")));
+    assert!(offered(&mut runtime, None), "from before it was recorded");
+    assert!(!offered(&mut runtime, Some("an-earlier")));
+
+    let left = [TABS[0], TABS[2]];
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &left, &left, TABS[0])));
+    runtime.sync_workspace_view();
+    assert!(!offered(&mut runtime, None), "its pane is gone");
+}
+
 /// A start that failed after Desk put its tab in the Desk group and was
 /// started again in a new tab, its first tab gone with its pane: the new tab
 /// goes into the group too, the job is not read as moved out, and 한눈에 lists
@@ -1028,6 +1065,7 @@ fn a_start_that_failed_after_its_tab_opened_joins_the_group_and_its_card_follows
 /// let go.
 #[test]
 fn a_start_retried_in_a_new_tab_joins_the_desk_group_and_is_not_moved_out() {
+    let _turn = crate::recover::lock(&crate::coordination::SPAWN_TURN);
     let mut runtime = failed_start();
     let thread = runtime.test_thread();
     thread_rows(&mut runtime, thread, &[TABS[1]]);
