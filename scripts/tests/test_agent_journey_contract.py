@@ -68,6 +68,11 @@ class Guides:
         self.letters = {cell.rsplit("one row per agent: ", 1)[-1] for cell in systems
                         if cell.startswith("Letters to an agent while it works")} | set(systems)
         self.site = re.findall(r"<li>([^<]+)</li>", (ROOT / "site/public/index.html").read_text())
+        # The page draws each name's mark from its place in the list.
+        marks = dict(re.findall(r'\.wall li:nth-child\((\d+)\) \{[^}]*--mark: url\("\./([^"]+)"\)',
+                                (ROOT / "site/public/landing.css").read_text()))
+        self.marked = {label for place, label in enumerate(self.site, start=1)
+                       if (ROOT / "site/public" / marks.get(str(place), "no mark")).is_file()}
         # What the page says of a started agent, once in each language.
         self.privacy = re.findall(r'<tr data-event="hide_agent_started">.*?</tr>',
                                   (ROOT / "site/public/privacy.html").read_text(), re.S)
@@ -126,6 +131,9 @@ class Registration(unittest.TestCase):
                  f"a row for {label} under Letters to an agent while it works in docs/INSTALL.md, "
                  "What each system supports"),
                 (label in guides.site, f"<li>{label}</li> in the agent list of site/public/index.html"),
+                (label in guides.marked,
+                 f"the mark of {label} for its place in that list: a `.wall li:nth-child(n)` rule in "
+                 "site/public/landing.css whose `--mark` is a file under site/public/assets/agents"),
                 (len(guides.privacy) == 2 and all(named(label, row) for row in guides.privacy),
                  f"{label} in both hide_agent_started rows of site/public/privacy.html, whose effective date "
                  "moves with it"),
