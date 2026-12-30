@@ -87,7 +87,7 @@ updated_at = "2026-12-30T00:00:00Z"
 
 # Added by Hide: the dialog Grok puts over its composer when the account has
 # used up its plan (`You hit your free usage limit.` with its offers of a
-# larger plan, 1.0.122, captured 2026-12-30 on a stand-in's
+# larger plan, 1.0.52, captured 2026-12-30 on a stand-in's
 # `subscription:free-usage-exhausted`; the weekly, credit and spending words
 # are the same dialog's in the program). Only the dialog at the foot of the
 # screen counts, its key line last, so an answer that quotes it does not.

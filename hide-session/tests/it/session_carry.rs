@@ -276,7 +276,9 @@ fn an_omp_session_moves_with_its_folder_and_comes_back_under_another_title() {
     let native = super::adapters::omp::Native::new();
     let sessions = native.home.path().join(".omp/agent/sessions");
     let title = |words: &str| {
-        let open = format!("{{\"type\":\"title\",\"v\":1,\"title\":\"{words}\",\"pad\":\"");
+        let open = format!(
+            "{{\"type\":\"title\",\"v\":1,\"title\":\"{words}\",\"updatedAt\":\"2026-12-30T05:08:33.883Z\",\"pad\":\""
+        );
         let pad = " ".repeat(256 - open.len() - "\"}\n".len());
         format!("{open}{pad}\"}}\n")
     };
@@ -347,6 +349,23 @@ fn a_grok_session_moves_as_its_folder_when_its_conversation_went_on() {
     assert_eq!(carry(&AccountKey::Default, &key(&work)), Ok(0));
     assert_eq!(carry(&key(&work), &AccountKey::Default), Ok(4));
     assert_eq!(held(&there), held(native.folder()));
+
+    // A carry that stops halfway leaves the conversation's own file behind, so
+    // the next one does all of it.
+    add(&there, "{\"there\":2}");
+    let whole = held(&there);
+    let blocked = native.folder().join("summary.json");
+    fs::remove_file(&blocked).unwrap();
+    write(&blocked.join("in the way"), "");
+    let mine = fs::read_to_string(&native.path).unwrap();
+    assert_eq!(
+        carry(&key(&work), &AccountKey::Default),
+        Err(session_carry::UNWRITABLE.to_owned())
+    );
+    assert_eq!(fs::read_to_string(&native.path).unwrap(), mine);
+    fs::remove_dir_all(&blocked).unwrap();
+    assert_eq!(carry(&key(&work), &AccountKey::Default), Ok(4));
+    assert_eq!(held(native.folder()), whole);
 
     add(&there, "{\"theirs\":1}");
     add(native.folder(), "{\"mine\":1}");

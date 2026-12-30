@@ -4089,6 +4089,9 @@ pub(crate) struct Rebind {
     /// The engine's own id of the woken pane, which a local actor spells the same.
     pub(crate) pane: String,
     pub(crate) terminal_id: Option<String>,
+    /// The session as the engine names it now, where that changed: a
+    /// conversation named by its file has another path in another account.
+    pub(crate) session: Option<String>,
 }
 
 /// Points each registration at the pane that woke it, with the letters,
@@ -4123,6 +4126,9 @@ pub(crate) fn rebind(
         }
         let old_pane = std::mem::replace(&mut record.pane, rebind.pane.clone());
         record.terminal_id.clone_from(&rebind.terminal_id);
+        if let Some(session) = &rebind.session {
+            record.session.clone_from(session);
+        }
         record.actor = rebind.to.clone();
         for letter in &mut ledger.letters {
             if names(letter.to.as_deref(), &letter.recipient, id, &rebind.from) {
@@ -7876,6 +7882,7 @@ mod tests {
             },
             pane: pane.into(),
             terminal_id: None,
+            session: None,
         }
     }
 

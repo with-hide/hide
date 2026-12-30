@@ -1488,6 +1488,7 @@ fn a_carry_to_another_pane_does_not_hold_a_resumed_conductors_pane_back() {
                 to: elsewhere,
                 pane: "elsewhere".into(),
                 terminal_id: None,
+                session: None,
             },
         );
     resumed.registered_at_once(&resumed.seen(true, None));

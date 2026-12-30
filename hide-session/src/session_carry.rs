@@ -49,8 +49,9 @@ pub const TOO_LARGE: &str = "session_carry_too_large";
 /// walks it.
 const COMPANION_ENTRIES: usize = 4096;
 const COMPANION_DEPTH: usize = 4;
-/// omp 19.9.0's `SESSION_TITLE_SLOT_BYTES`.
-const TITLE_SLOT_BYTES: usize = 256;
+/// What the name of a file still being written has, before the writer's pid:
+/// one a carry that died left behind is no part of a conversation.
+const STAGED: &str = ".hide-carry-";
 
 /// The session `session_id` of `agent`, run in `cwd`, to carry from the
 /// account `from` to the account `to`.
@@ -159,6 +160,20 @@ pub fn carry(
     })
 }
 
+/// Whether the session files `left` and `right`, each named as its agent
+/// reports it, are one conversation's in two accounts: a carry keeps the file's
+/// folder and name, and an agent that names a conversation by its file (Pi,
+/// omp) puts the moment it began and its id in that name.
+pub fn same_conversation(left: &str, right: &str) -> bool {
+    let place = |path: &str| {
+        let mut parts = path.rsplit(['/', '\\']);
+        let file = parts.next().filter(|file| file.ends_with(".jsonl"))?;
+        let folder = parts.next().filter(|folder| !folder.is_empty())?;
+        Some((folder.to_owned(), file.to_owned()))
+    };
+    place(left).is_some_and(|left| place(right) == Some(left))
+}
+
 /// Whether `planned`'s target lacks what its source holds. A target ahead of
 /// its source is an earlier carry the agent went on from in that account: it
 /// already holds every turn.
@@ -185,6 +200,9 @@ fn folder_files(from: &Path, to: &Path, plan: &mut Vec<Planned>) -> Result<(), R
             }
             let kind = entry.file_type().map_err(|_| ReadRefusal::from(MISSING))?;
             let name = entry.file_name();
+            if name.to_string_lossy().contains(STAGED) {
+                continue;
+            }
             if kind.is_dir() {
                 if depth + 1 >= COMPANION_DEPTH {
                     return Err(TOO_LARGE.into());
@@ -261,19 +279,19 @@ fn compare(source: &Path, target: &Path) -> Result<Holding, ReadRefusal> {
     })
 }
 
-/// The length of the title omp keeps in a record of one length at the head of
-/// its file and rewrites in place, so a copy whose title alone differs holds
-/// the same conversation; 0 for a file that begins otherwise. The file is left
+/// The length of the title an agent keeps at the head of its file and rewrites
+/// in place (`pi::title_slot`), so a copy whose title alone differs holds the
+/// same conversation; 0 for a file that begins otherwise. The file is left
 /// standing behind it.
 fn title_slot(file: &mut fs::File) -> io::Result<u64> {
-    let mut head = Vec::with_capacity(TITLE_SLOT_BYTES);
-    file.take(TITLE_SLOT_BYTES as u64).read_to_end(&mut head)?;
-    let one_record = head.len() == TITLE_SLOT_BYTES
-        && head.iter().position(|byte| *byte == b'\n') == Some(TITLE_SLOT_BYTES - 1);
-    let title = one_record
-        && serde_json::from_slice::<serde_json::Value>(&head)
-            .is_ok_and(|record| record["type"] == "title" && record["v"] == 1);
-    let slot = if title { TITLE_SLOT_BYTES as u64 } else { 0 };
+    let mut head = Vec::with_capacity(crate::pi::TITLE_SLOT_BYTES);
+    file.take(crate::pi::TITLE_SLOT_BYTES as u64)
+        .read_to_end(&mut head)?;
+    let slot = if crate::pi::title_slot(&head) {
+        crate::pi::TITLE_SLOT_BYTES as u64
+    } else {
+        0
+    };
     file.seek(SeekFrom::Start(slot))
 }
 
@@ -325,7 +343,7 @@ fn write_into(
     make_proven(target_accounts, agent, place, folder)?;
     let name = planned.target.file_name().ok_or(UNWRITABLE)?;
     let staged = folder.join(format!(
-        ".{}.hide-carry-{}",
+        ".{}{STAGED}{}",
         name.to_string_lossy(),
         std::process::id()
     ));
