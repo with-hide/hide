@@ -148,7 +148,7 @@ describe("the numbers and words", () => {
     ] as unknown as Device[];
     const ai = { providers: [{ agent: "claude-code", state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus" }, profile_models: [{ profile: "p-gw", version: 3, models: ["opus"], model_labels: { opus: "deepseek-v4-flash" }, models_fixed: false, models_unavailable_reason: null }] }] } as unknown as BackgroundAi;
     const names = (machine: string, profile: { id?: string; name?: string } | null, lists: BackgroundAi | undefined = ai) => {
-      const item = itemNames(devices, lists, machine, "claude", profile, "없는 프로필");
+      const item = itemNames(devices, lists, machine, "claude", profile, { gone: "없는 프로필", builtIn: "원래 로그인" });
       return [item.profile, item.model("opus"), item.model("sonnet")];
     };
     // The built-in default names no profile and its models by the agent's own list.

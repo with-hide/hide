@@ -300,10 +300,8 @@ impl Runtime {
     ) -> Option<String> {
         to.or_else(|| {
             let machine = crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
-            let who = self
-                .machine_profiles(machine)?
-                .sign_in(&agent.agent_kind, crate::model::BUILT_IN_PROFILE)?;
-            other_agent.is_none().then(|| who.name.clone())
+            self.built_in_who(machine, &agent.agent_kind)
+                .filter(|_| other_agent.is_none())
         })
     }
 

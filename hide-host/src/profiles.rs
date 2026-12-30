@@ -1080,7 +1080,7 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
         .flatten()
         .map(|report| ((&report.id, report.version), &report.place))
         .collect();
-    let profiles = file
+    let profiles: Vec<ListedProfile> = file
         .profiles
         .iter()
         .chain(&copies)

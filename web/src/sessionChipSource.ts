@@ -28,7 +28,7 @@ export function useSessionChipSource(onOpen: (session: DeskSessionRef) => void, 
     const withRun = (found: SessionFacts | null): SessionFacts | null => {
       const launch = found?.listed ? launches?.find((one) => one.pane_id === found.pane_id) : undefined;
       if (!found || !launch) return found;
-      const model = launch.launch_model ? itemNames(devices, ai, launch.device_id, found.agent_kind, null, "").model(launch.launch_model) : null;
+      const model = launch.launch_model ? itemNames(devices, ai, launch.device_id, found.agent_kind, null, { gone: "", builtIn: "" }).model(launch.launch_model) : null;
       return { ...found, run: { model, effort: launch.launch_effort } };
     };
     const gone = records.length === 0 ? desk : { moved: desk?.moved ?? [], records: [...(desk?.records ?? []), ...records] };

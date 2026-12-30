@@ -1349,6 +1349,10 @@ pub struct DeskAgentSnapshot {
     /// none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Vec<DeskAgentProfileSnapshot>>,
+    /// Whose sign-in its built-in account is, which names it beside the
+    /// profiles; absent with none, and where the machine cannot say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

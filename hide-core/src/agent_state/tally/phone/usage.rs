@@ -3,12 +3,13 @@
 //! machine reads and of each of its profiles there. The values are the
 //! desktop's own (`usage::model`, `usage::prefs`), so one set of rules draws
 //! both (`web/src/usage.ts`). It carries no token count, no cost, no account
-//! and no folder: a profile goes by the name the operator gave it.
+//! id and no folder: a profile goes by the name the operator gave it, and the
+//! built-in account by whose sign-in it is.
 
 use serde::Serialize;
 
-use crate::model::RestSections;
-use crate::usage::model::{Cell, LimitReading, ProfileUsage, UsageSnapshot};
+use crate::model::{BUILT_IN_PROFILE, RestSections};
+use crate::usage::model::{AgentUsage, Cell, LimitReading, ProfileUsage, UsageSnapshot};
 use crate::usage::prefs::UsagePreferences;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -24,8 +25,11 @@ pub struct PhoneUsage {
 pub struct PhoneAgentUsage {
     /// The agent's engine kind, as a pin names it.
     pub agent: String,
-    /// The limits of its default account.
+    /// The limits of its built-in account.
     pub limits: Cell<LimitReading>,
+    /// Whose sign-in that account is, which names it beside the profiles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<PhoneProfileUsage>,
 }
@@ -46,14 +50,19 @@ impl PhoneUsage {
     /// The projection of `usage` beside the pins and the profile names of
     /// `rest`, on the core's own machine `node`, whose limits these are.
     pub fn project(usage: &UsageSnapshot, rest: &RestSections, node: &str) -> Self {
-        let named = rest
+        let listed = rest
             .navigator
             .devices
             .iter()
             .find(|device| device.id == node)
-            .and_then(|device| device.kit.profiles.as_ref())
+            .and_then(|device| device.kit.profiles.as_ref());
+        let named = listed
             .map(|list| list.profiles.as_slice())
             .unwrap_or_default();
+        let who = |row: &AgentUsage| {
+            let who = listed?.sign_in(&row.agent, BUILT_IN_PROFILE)?;
+            (!row.profiles.is_empty()).then(|| who.name.clone())
+        };
         let label = |row: &ProfileUsage| {
             // A row whose profile left the list since is gone with it.
             let profile = named.iter().find(|profile| profile.id == row.id)?;
@@ -72,6 +81,7 @@ impl PhoneUsage {
                 .map(|row| PhoneAgentUsage {
                     agent: row.agent.clone(),
                     limits: row.limits.clone(),
+                    who: who(row),
                     profiles: row.profiles.iter().filter_map(label).collect(),
                 })
                 .collect(),
@@ -104,8 +114,9 @@ mod tests {
     }
 
     /// The phone is told the pins, each agent's and profile's windows with
-    /// when they were read and reset, and a profile by its name; no token,
-    /// cost, account folder or profile id goes with them.
+    /// when they were read and reset, each profile by its name and the built-in
+    /// account by whose sign-in it is; no token, cost, account folder or
+    /// profile id goes with them.
     #[test]
     fn the_phone_reads_the_pins_and_each_accounts_windows_alone() {
         let options: CoreOptions = serde_json::from_value(json!({
@@ -126,6 +137,7 @@ mod tests {
                     "id": "p-secret-id", "kind": "claude", "name": "회사",
                     "account": {"folder": "/accounts/.claude-work"}, "version": 1,
                 }],
+                "who": {"claude-code": {"default": {"name": "me@example.invalid"}}},
             }))
             .unwrap(),
         ));
@@ -169,7 +181,7 @@ mod tests {
         assert_eq!(
             claude,
             &json!({
-                "agent": "claude", "limits": window(52.0),
+                "agent": "claude", "limits": window(52.0), "who": "me@example.invalid",
                 "profiles": [{"label": "회사", "limits": window(81.0)}],
             })
         );

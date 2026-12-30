@@ -8,7 +8,8 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { catalogFor, modelLabel, PROVIDER_KINDS, startKinds, takesModel, type ProviderKind } from "./agentPicker";
 import { agentAdapter, builtinAgentAdapter, startKind } from "./agentAdapters";
-import { listedProfiles } from "./agentProfiles";
+import { BUILT_IN_PROFILE } from "./accountName";
+import { builtInWho, defaultProfile, listedProfiles } from "./agentProfiles";
 import { agentsByPane } from "./paneAgents";
 import { planCells, planChecklist, stepOf } from "./plans";
 import { orderByDependencies } from "./projectBoard";
@@ -143,30 +144,44 @@ export function runWords(launch: (Pick<LaunchSession, "launch_model" | "launch_e
 /** A run's profile as its record names it: by id (a node's plan or launch, with the name it started with), or by name alone (a pane's row). */
 export type RunProfile = { id?: string | null; name?: string | null };
 
-/** How a run's item reads: its profile's name, null for the built-in default, and each model by the name its agent shows. */
+/** The account a row's agent runs in, as a run names it: the core names one on a row only when it is not the default there (`AgentRow.profile`). */
+export function rowProfile(device: Device | undefined, agent: string | null | undefined, name: string | null): RunProfile | null {
+  const listed = listedProfiles(device);
+  const adapter = agent ? agentAdapter(agent) : undefined;
+  if (!adapter) return null;
+  if (name === null) return { id: defaultProfile(listed, adapter.id) };
+  return { id: listed?.profiles.find((row) => row.kind === adapter.id && row.name === name)?.id ?? BUILT_IN_PROFILE };
+}
+
+/** How a run's item reads: its account's name, null for the one a start uses there by itself, and each model by the name its agent shows. */
 export type ItemNames = { profile: string | null; model: (model: string) => string };
 
 /**
  * How a run's item reads on `machine` (PRD agent-profiles-phase2 B12, B23):
  * its profile by the name the machine lists for it now, so a rename shows,
- * else the name it started with, else `gone` (a planned profile the machine
- * no longer lists); none for the built-in default. Each model reads by the
+ * else the name it started with, else `words.gone` (a planned profile the
+ * machine no longer lists); the built-in one by whose it is, else
+ * `words.builtIn`; and neither for the one a start uses there when nothing
+ * names another, as no row of it is marked (`AgentRow.profile`). Each model reads by the
  * name the item's own list shows (`catalogFor`, the list Settings and the
  * start panel show), and as passed while that list is not read, where it
  * does not name the model, for a profile the machine no longer lists, and on
  * another machine than this one, whose lists Hide AI does not read.
  */
-export function itemNames(devices: readonly Device[] | undefined, ai: BackgroundAi | undefined, machine: string | null | undefined, agent: string | null | undefined, profile: RunProfile | null, gone: string): ItemNames {
+export function itemNames(devices: readonly Device[] | undefined, ai: BackgroundAi | undefined, machine: string | null | undefined, agent: string | null | undefined, profile: RunProfile | null, words: { gone: string; builtIn: string }): ItemNames {
   const adapter = agent ? agentAdapter(agent) : undefined;
   const device = devices?.find((row) => row.id === machine);
-  const named = profile?.id || profile?.name ? profile : null;
-  const listed = named ? listedProfiles(device)?.profiles.find((row) => (named.id ? row.id === named.id : row.kind === adapter?.id && row.name === named.name)) ?? null : null;
+  const list = listedProfiles(device);
+  const named = (profile?.id && profile.id !== BUILT_IN_PROFILE) || (!profile?.id && profile?.name) ? profile : null;
+  const listed = named ? list?.profiles.find((row) => (named.id ? row.id === named.id : row.kind === adapter?.id && row.name === named.name)) ?? null : null;
   const kind = agent ? startKind(agent) : null;
   const local = device !== undefined && device.kind !== "remote";
   const catalog = local && kind && takesModel(kind) && (!named || listed) ? catalogFor(ai, kind, listed ? { id: listed.id, version: listed.version } : null) : null;
   // A copy's one profile is the copy, which the agent's own name says.
   const copied = agent != null && adapter !== undefined && !builtinAgentAdapter(agent);
-  return { profile: named && !copied ? (listed?.name ?? named.name ?? gone) : null, model: (model) => modelLabel(catalog, model) };
+  const used = !copied && (named ? (listed?.id ?? null) : BUILT_IN_PROFILE) === (adapter ? defaultProfile(list, adapter.id) : BUILT_IN_PROFILE);
+  const name = named ? (listed?.name ?? named.name ?? words.gone) : ((adapter && builtInWho(list, adapter.id)) ?? words.builtIn);
+  return { profile: used || copied ? null : name, model: (model) => modelLabel(catalog, model) };
 }
 
 /** A change node's steps: work, PR or branch, review, merge or main (D-42 B, D-48). */

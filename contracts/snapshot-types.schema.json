@@ -8687,6 +8687,13 @@
             "$ref": "#/$defs/DeskAgentProfile"
           },
           "description": "The agent's profiles on this machine besides its built-in one, in\nthe machine's order, each with why a bot cannot take it (mission-132);\nabsent until the machine's first list is read, which is not a list of\nnone."
+        },
+        "who": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Whose sign-in its built-in account is, which names it beside the\nprofiles; absent with none, and where the machine cannot say."
         }
       },
       "required": [

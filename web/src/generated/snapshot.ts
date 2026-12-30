@@ -9828,6 +9828,11 @@ export interface DeskAgent {
    * none.
    */
   profiles?: DeskAgentProfile[];
+  /**
+   * Whose sign-in its built-in account is, which names it beside the
+   * profiles; absent with none, and where the machine cannot say.
+   */
+  who?: string | null;
 }
 export interface DeskChoice {
   id: string;

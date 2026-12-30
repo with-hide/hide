@@ -780,6 +780,14 @@ impl Runtime {
             .filter(|profile| profile.id.copy().is_none())
     }
 
+    /// Whose sign-in the built-in account of the agent `kind` on `machine` is,
+    /// where that machine can say.
+    pub(crate) fn built_in_who(&self, machine: &str, kind: &str) -> Option<String> {
+        self.machine_profiles(machine)?
+            .sign_in(kind, crate::model::BUILT_IN_PROFILE)
+            .map(|who| who.name.clone())
+    }
+
     /// What the operator tells the account of `kind`'s `profile` (its id and
     /// name, none for the built-in one) on `machine` from the one their starts
     /// take there: nothing for that one, else the profile's name, or whose
@@ -799,10 +807,10 @@ impl Runtime {
         if id == listed.map_or(BUILT_IN_PROFILE, |listed| listed.default_of(kind)) {
             return None;
         }
-        let who = listed
-            .filter(|_| id == BUILT_IN_PROFILE)
-            .and_then(|listed| listed.sign_in(kind, id));
-        Some(who.map_or(name, |who| who.name.as_str()).to_owned())
+        let who = (id == BUILT_IN_PROFILE)
+            .then(|| self.built_in_who(machine, kind))
+            .flatten();
+        Some(who.unwrap_or_else(|| name.to_owned()))
     }
 
     /// Remembers the kind, model and effort a start named, so every start
