@@ -1081,8 +1081,9 @@ export type AskSentence = { from: number; to: number };
  * press does nothing on.
  *
  * Time decides whether the message is there: the agent's words written no
- * later than the question was found (`_meta.hide.at_ms`), every piece of
- * them, since none is folded away. The agent's own
+ * later than the question was found (`_meta.hide.at_ms`), or than a later
+ * answer asked it again in the sentence it keeps now (`quoted_at_unix_ms`),
+ * every piece of them, since none is folded away. The agent's own
  * sentence only decides what of it to light: the newest of them that holds
  * the sentence, lit at the sentence, since the core checked it against the
  * turn's answer messages together; when none holds it as the core read it (a
@@ -1091,10 +1092,10 @@ export type AskSentence = { from: number; to: number };
  * them with no sentence lit. What is lit is measured in the words as drawn
  * (`unquotedMentions`), so a quoted mention before it moves nothing.
  */
-export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
+export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string; quoted_at_unix_ms?: number }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
   | { state: "unknown" | "gone" } {
-  const answers = answersBy(turns, ask.at_unix_ms);
+  const answers = answersBy(turns, ask.quoted_at_unix_ms ?? ask.at_unix_ms);
   const newest = answers[0];
   if (newest) {
     if (!ask.quote) return { state: "found", line: newest, sentence: null };

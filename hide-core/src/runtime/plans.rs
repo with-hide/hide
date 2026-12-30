@@ -132,6 +132,9 @@ struct CoreAsk {
     operator_only: Option<bool>,
     /// And the line it was first asked in (`OpenAskSnapshot::first_id`).
     first: Option<String>,
+    /// And when a later answer asked it again
+    /// (`OpenAskSnapshot::quoted_at_unix_ms`).
+    quoted_at: Option<u64>,
 }
 
 /// What the core lays on the rows, oldest first, and the sessions whose
@@ -1209,6 +1212,7 @@ impl Runtime {
                             text: line.clone(),
                             at_unix_ms: ask.since,
                             quote: quote.clone(),
+                            quoted_at_unix_ms: ask.quoted_at,
                             operator_only: ask.operator_only,
                         }),
                         _ => None,
@@ -1281,6 +1285,7 @@ impl Runtime {
                 id: ask_id::plan_review(plan),
                 operator_only: None,
                 first: None,
+                quoted_at: None,
             });
         let inputs = self
             .plans
@@ -1293,6 +1298,7 @@ impl Runtime {
                 id: ask_id::input(id),
                 operator_only: None,
                 first: None,
+                quoted_at: None,
             });
         let (open, put_away) = self.open_asks();
         let mut asks: Vec<_> = reviews.chain(inputs).chain(open).collect();
@@ -1340,6 +1346,7 @@ impl Runtime {
                     id: ask_id::open_ask(&work.session, &ask.id),
                     operator_only: ask.operator_only,
                     first: ask.first.clone(),
+                    quoted_at: ask.quoted_at_unix_ms,
                 })
             })
             .collect();

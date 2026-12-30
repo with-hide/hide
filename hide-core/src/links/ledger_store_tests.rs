@@ -3622,8 +3622,8 @@ fn an_open_ask_a_letter_turn_rewords_stays_one_line() {
 }
 
 /// A question keeps the sentence its answer asks it in, and takes the new
-/// one when a later answer asks it again; one asked again without a
-/// sentence keeps the one it had.
+/// one, with its time, when a later answer asks it again; one asked again
+/// without a sentence keeps the one it had. When it was first asked stays.
 #[test]
 fn a_question_keeps_the_sentence_it_was_asked_in_and_takes_the_newer_one() {
     let directory = tempfile::tempdir().unwrap();
@@ -3642,16 +3642,15 @@ fn a_question_keeps_the_sentence_it_was_asked_in_and_takes_the_newer_one() {
         ..Default::default()
     };
     let quote = |store: &LinkStore| {
-        store.ledger_record(&session()).unwrap().asks[0]
-            .quote
-            .clone()
+        let ask = store.ledger_record(&session()).unwrap().asks.remove(0);
+        (ask.quote.unwrap(), ask.at_unix_ms, ask.quoted_at_unix_ms)
     };
     end(
         &mut store,
         1,
         quoted("push할지 결정", None, Some("main에 push할까요?")),
     );
-    assert_eq!(quote(&store).as_deref(), Some("main에 push할까요?"));
+    assert_eq!(quote(&store), ("main에 push할까요?".into(), 1_500, None));
     let id = store.ledger_record(&session()).unwrap().asks[0].id.clone();
     store
         .apply_ledger_update(&turn_end(
@@ -3660,11 +3659,12 @@ fn a_question_keeps_the_sentence_it_was_asked_in_and_takes_the_newer_one() {
             quoted("push 결정", Some(&id), Some("61개 커밋을 push할까요?")),
         ))
         .unwrap();
-    assert_eq!(quote(&store).as_deref(), Some("61개 커밋을 push할까요?"));
+    let again = ("61개 커밋을 push할까요?".to_owned(), 1_500, Some(2_500));
+    assert_eq!(quote(&store), again);
     store
         .apply_ledger_update(&turn_end(3, None, quoted("push 결정", Some(&id), None)))
         .unwrap();
-    assert_eq!(quote(&store).as_deref(), Some("61개 커밋을 push할까요?"));
+    assert_eq!(quote(&store), again);
     assert_eq!(store.ledger_record(&session()).unwrap().asks.len(), 1);
 }
 
@@ -3696,6 +3696,30 @@ fn a_version_18_store_reads_its_questions_without_a_sentence() {
             .chain(&record.folded_asks)
             .all(|ask| ask.quote.is_none())
     );
+}
+
+/// A store a released build of version 20 made gains the time a question was
+/// asked again, and reads the ones it holds as asked where they were first.
+#[test]
+fn a_released_version_20_store_takes_the_time_a_question_is_asked_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.sqlite3");
+    {
+        let (mut store, _) = LinkStore::open(&path).unwrap();
+        request(&mut store, 1, "모바일 출시 맡아줘");
+        chapter(&mut store);
+        store
+            .apply_ledger_update(&turn_end(1, None, three_asks()))
+            .unwrap();
+        store
+            .connection
+            .execute_batch("ALTER TABLE ledger_missed DROP COLUMN quote_at;")
+            .unwrap();
+    }
+    let (store, _) = LinkStore::open(&path).unwrap();
+    let asks = store.ledger_record(&session()).unwrap().asks;
+    assert_eq!(asks.len(), 3);
+    assert!(asks.iter().all(|ask| ask.quoted_at_unix_ms.is_none()));
 }
 
 /// A reply closes the questions before it, so one the turn names by its id

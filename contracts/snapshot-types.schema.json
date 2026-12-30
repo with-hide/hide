@@ -26034,6 +26034,12 @@
           "type": "string",
           "description": "The sentence of the agent's answer that asks it, which the thread's\nquestion line shows and lights in the message it was asked in; none\non one recorded before Hide kept it, whose line shows `text`."
         },
+        "quoted_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the later answer that asks it again in `quote` was written, which\nis where the thread goes for it; absent while that is the answer it\nwas first asked in, at `at_unix_ms`."
+        },
         "operator_only": {
           "type": "boolean",
           "description": "Whether only a person can settle it (a sign-in, an approval, a\npermission, information to type in), so no surface offers to leave it\nto the agent; absent on one recorded before Hide kept it."
