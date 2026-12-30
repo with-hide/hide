@@ -403,7 +403,7 @@ fn letter_wakes_run_four_at_a_time_in_the_order_the_letters_came() {
 #[test]
 fn a_failed_letter_wake_leaves_its_requests_pending_and_the_next_one_tries_again() {
     let mut runtime = sleepers(&[WORKER]);
-    let report = letter(&mut runtime, WORKER, "report");
+    let progress = letter(&mut runtime, WORKER, "progress");
     let request = letter(&mut runtime, WORKER, "request");
     runtime.drive_letter_wakes();
     runtime.ingest_agent_wake(
@@ -421,7 +421,7 @@ fn a_failed_letter_wake_leaves_its_requests_pending_and_the_next_one_tries_again
         failed.get(&request).map(String::as_str),
         Some(crate::agent_sleep_engine::WAKE_FOLDER_MISSING)
     );
-    assert!(!failed.contains_key(&report));
+    assert!(!failed.contains_key(&progress));
     let ledger = runtime.delivery_state().unwrap();
     let waiting = ledger
         .letters
