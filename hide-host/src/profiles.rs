@@ -2374,11 +2374,11 @@ mod tests {
     fn a_new_account_of_an_agent_with_its_own_sign_in_screen_gets_a_place_and_a_port() {
         let node = Node::new();
         let hermes = if cfg!(windows) {
-            "AppData/Local/hermes"
+            node.home().join("AppData").join("Local").join("hermes")
         } else {
-            ".hermes"
+            node.home().join(".hermes")
         };
-        let taken = node.home().join(hermes).join("profiles").join("work");
+        let taken = hermes.join("profiles").join("work");
         std::fs::create_dir_all(&taken).unwrap();
         let add = |kind: &str, name: &str| {
             node.apply(ProfileOp::Add {
