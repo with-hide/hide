@@ -3052,6 +3052,130 @@ fn exited(shown: &mut SessionSnapshotPayload) {
     }
 }
 
+/// An agent whose sleep closes its pane (Pi, omp, Grok) moves in that pane as
+/// any other does, to another account of its own or its work to another
+/// agent: the pane never closes, and it wakes there with its conversation.
+#[test]
+fn an_agent_whose_sleep_closes_its_pane_moves_in_that_pane() {
+    for kind in ["pi", "omp", "grok"] {
+        for (profile, other) in [("p-spare", None), ("default", Some("codex"))] {
+            let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+            let node = runtime.node.to_string();
+            let mut kit = runtime.kit_state(&node);
+            kind.clone_into(&mut kit.profiles.as_mut().unwrap().profiles[0].kind);
+            runtime.set_kit_state(&node, kit);
+            let worker = worker_in(&mut shown);
+            worker.agent = Some(kind.to_owned());
+            worker.facts = Some(crate::request_view::RowFacts {
+                native_session_id: Some(native(WORKER)),
+                ..Default::default()
+            });
+            show(&mut runtime, shown);
+            let press = serde_json::json!({"pane_id": WORKER, "profile": profile, "agent": other});
+            assert!(runtime.request_agent_continue(serde_json::from_value(press).unwrap()));
+            assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending), "{kind}");
+            let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+            assert!(sleeps.dormant.is_empty(), "{kind}: its pane stays");
+
+            runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+            assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{kind}");
+            let carried = &runtime.snapshot.ui_state.agent_sleep.carried;
+            if other.is_some() {
+                assert!(carried.is_empty(), "{kind}: nothing is copied");
+            } else {
+                assert_eq!(wakes_on(&runtime), (Some("spare"), true), "{kind}");
+                assert_eq!(carried, &[native(WORKER)], "{kind}");
+            }
+        }
+    }
+}
+
+/// A session file's name in the account folder `account`, as Pi names one.
+fn pi_file(account: &str, id: &str) -> String {
+    format!("{account}/sessions/--repo--/2026-12-30T05-08-33-883Z_{id}.jsonl")
+}
+
+/// Makes registration `id` a Pi's in the conversation file `file`, and has the
+/// agent in `pane` of `shown` report the file `now` from the same terminal.
+fn pi_reports(
+    runtime: &mut Runtime,
+    shown: &mut SessionSnapshotPayload,
+    (id, pane): (&str, &str),
+    file: &str,
+    now: &str,
+) {
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let mut records = ledger.agents.iter_mut();
+    let record = records.find(|record| record.id == id).unwrap();
+    record.session = file.to_owned();
+    record.terminal_id = Some("terminal".to_owned());
+    record.actor.kind = "pi".to_owned();
+    record.actor.session = crate::engine::tokens::session_digest(file);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    let mut agents = shown.agents.iter_mut();
+    let agent = agents
+        .find(|agent| agent.pane_id.as_deref() == Some(pane))
+        .unwrap();
+    agent.agent = Some("pi".to_owned());
+    agent.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
+        kind: "path".to_owned(),
+        value: now.to_owned(),
+    });
+    agent.lineage_session = crate::engine::tokens::session_digest(now);
+    for shown in shown.panes.iter_mut().filter(|shown| shown.pane_id == pane) {
+        shown.terminal_id = Some("terminal".to_owned());
+    }
+}
+
+/// Pi and omp name their conversation by its file, which has another path in
+/// the account it was carried to: the agent's registration goes on with it, and
+/// another conversation in the pane is another agent's as ever.
+#[test]
+fn a_registration_follows_its_conversation_into_the_other_accounts_folder() {
+    let digest = |path: &str| crate::engine::tokens::session_digest(path);
+    let here = pi_file("/accounts/own", "one");
+    for (id, follows) in [("one", true), ("two", false)] {
+        let now = pi_file("/accounts/work", id);
+        let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+        pi_reports(&mut runtime, &mut shown, ("agent-2", WORKER), &here, &now);
+        show(&mut runtime, shown);
+
+        let rebinds = runtime.delivery_registration_rebinds();
+        assert_eq!(rebinds.contains_key("agent-2"), follows, "{now}");
+        assert!(!follows || runtime.delivery_successions().is_empty());
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        crate::coordination::rebind(&mut ledger, &rebinds);
+        let mut records = ledger.agents.iter();
+        let record = records.find(|record| record.id == "agent-2").unwrap();
+        let session = if follows { &now } else { &here };
+        assert_eq!(
+            (&record.session, &record.actor.session),
+            (session, &digest(session))
+        );
+    }
+}
+
+/// A child that sleeps while its Pi parent moves to another account stays that
+/// parent's child.
+#[test]
+fn a_sleeping_child_stays_its_parents_when_the_parent_moves_accounts() {
+    let digest = |path: &str| crate::engine::tokens::session_digest(path);
+    let here = pi_file("/accounts/own", "one");
+    let now = pi_file("/accounts/work", "one");
+    let mut shown = session("w-order:t1", None);
+    let mut runtime = live(shown.clone());
+    let mut asleep = record(WORKER);
+    asleep.parent_session = digest(&here);
+    let records = &mut runtime.snapshot.ui_state.agent_sleep.records;
+    records.insert(WORKER.into(), asleep);
+    pi_reports(&mut runtime, &mut shown, ("agent-1", LEAD), &here, &now);
+    show(&mut runtime, shown);
+    assert_eq!(
+        runtime.snapshot.ui_state.agent_sleep.records[WORKER].parent_session,
+        digest(&now)
+    );
+}
+
 /// The line that waits first in the worker's pane, and whether it is the first
 /// of the agent that takes its work over.
 fn first_words(runtime: &Runtime) -> (String, bool) {

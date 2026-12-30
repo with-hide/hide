@@ -186,9 +186,8 @@ pub(crate) fn end_agent_by(
             "the pane's shell already holds the terminal".into(),
         ));
     }
-    let quit = Quit::of(kind);
     if wanted == EndFor::Switch
-        && let Some(composer) = quit.as_ref().and_then(|quit| quit.composer.as_ref())
+        && let Some(composer) = composer_of(kind)
         && composer.judge(&screen(engine, pane_id).map_err(EndError::Failed)?)
             == hide_agent_adapter::composer::Verdict::Holds
     {
@@ -196,7 +195,7 @@ pub(crate) fn end_agent_by(
             "text stands unsent in the agent's input box".into(),
         ));
     }
-    if let Some(quit) = quit {
+    if let Some(quit) = Quit::of(kind) {
         match quit.run(engine, pane_id, shell)? {
             Quitting::Quit => return Ok(state.state_change_seq),
             Quitting::Unanswered { reason, presses } => {
@@ -252,6 +251,13 @@ pub(crate) fn end_agent_by(
     )))
 }
 
+/// How the input box of an agent of `kind` is read, where Hide can.
+fn composer_of(kind: &str) -> Option<hide_agent_adapter::composer::Composer> {
+    hide_agent_adapter::start_adapter(kind)?
+        .composer
+        .supported()
+}
+
 /// An agent's own quit, as its definition declares it (`[launch] quit`).
 struct Quit {
     key: &'static str,
@@ -269,12 +275,11 @@ enum Quitting {
 
 impl Quit {
     fn of(kind: &str) -> Option<Self> {
-        let adapter = hide_agent_adapter::start_adapter(kind)?;
-        let quit = adapter.start?.quit?;
+        let quit = hide_agent_adapter::start_adapter(kind)?.start?.quit?;
         Some(Self {
             key: quit.key,
             again: quit.again,
-            composer: adapter.composer.supported(),
+            composer: composer_of(kind),
         })
     }
 
@@ -1684,6 +1689,43 @@ mod tests {
         let (unsent, pressed) = ended(EndFor::Switch, "idle", Value::Null, CODEX_DRAFT);
         assert!(matches!(unsent, Err(EndError::Unsent(_))), "{unsent:?}");
         assert!(!pressed, "its text is still there");
+    }
+
+    /// An agent that names no quit key is ended by its node for a switch, at
+    /// its limit's dialog too, and text left unsent keeps it all the same.
+    #[test]
+    fn a_switch_ends_an_agent_with_no_quit_key_by_its_node_and_keeps_its_unsent_text() {
+        let ended = |kind: &'static str, status: &'static str, asks: Value, drawn: &'static str| {
+            let asked = Arc::new(AtomicBool::new(false));
+            let node = EndingNode(json!({"outcome": "ended", "left": []}), Arc::clone(&asked));
+            let gone = Arc::clone(&asked);
+            let fake = FakeEngine::start(move |method, _| match method {
+                "agent_state" => agent_of(kind, status, 3),
+                "delivery_agent" => reply(delivery_agent(&json!({
+                    "pane_id": "w1:p1", "agent": kind, "agent_status": status, "asks": asks
+                }))),
+                "pane_processes" if gone.load(Ordering::SeqCst) => process_info(42, 42),
+                "pane_processes" => process_info(42, 9),
+                "read_screen" => screen(drawn),
+                other => panic!("unexpected {other}"),
+            });
+            let ended = end_agent_by(fake.engine().as_ref(), &node, "w1:p1", kind, EndFor::Switch);
+            (ended, asked.load(Ordering::SeqCst))
+        };
+        let drawn = include_str!(
+            "../../hide-agent-adapter/tests/fixtures/screens/grok/blocked-usage-limit.txt"
+        );
+        let limit = json!("usage_limit");
+        assert_eq!(ended("grok", "blocked", limit, drawn), (Ok(3), true));
+
+        let empty =
+            include_str!("../../hide-agent-adapter/tests/fixtures/composer/pi-0-empty.ansi");
+        assert_eq!(ended("pi", "idle", Value::Null, empty), (Ok(3), true));
+        let typed =
+            include_str!("../../hide-agent-adapter/tests/fixtures/composer/pi-1-typed.ansi");
+        let (unsent, asked) = ended("pi", "idle", Value::Null, typed);
+        assert!(matches!(unsent, Err(EndError::Unsent(_))), "{unsent:?}");
+        assert!(!asked, "its text is still there");
     }
 
     /// with-hide/hide#3359: a switch is told done only once the agent takes

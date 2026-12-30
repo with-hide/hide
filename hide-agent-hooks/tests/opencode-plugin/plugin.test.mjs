@@ -476,10 +476,18 @@ test("the pane's turn follows its conversation, the person's answers and what co
   await lastTurn("w1:p1", "working");
   host.rest("ses_a", "interrupted");
   await lastTurn("w1:p1", "idle");
-  // A turn that is over before the terminal looked again ended all the same.
+  // A turn that is over before the terminal looked again ended all the same, and says why it failed in OpenCode
+  // 2.6.7's words for a used-up account (2026-12-30).
   host.run("ses_a");
-  host.rest("ses_a", "failed");
+  host.rest("ses_a", "failed", { type: "provider.quota", message: "The usage limit has been reached", status: 429 });
   await lastTurn("w1:p1", "done");
+  const failed = () => calls("turn").at(-1).question.failed;
+  assert.deepEqual(failed(), { kind: "provider.quota", message: "The usage limit has been reached" });
+  host.run("ses_a");
+  await lastTurn("w1:p1", "working");
+  host.rest("ses_a");
+  await lastTurn("w1:p1", "done");
+  assert.equal(failed(), undefined);
   assert.ok(calls("turn").every((call) => call.pane === "w1:p1"), "the other pane rested all along");
 });
 

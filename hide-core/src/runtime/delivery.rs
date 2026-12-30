@@ -931,7 +931,19 @@ impl Runtime {
             ) else {
                 continue;
             };
-            if record.actor.session.as_deref() != Some(session)
+            // A conversation the engine names by its file (Pi, omp) goes on
+            // under another path once it was carried to another account.
+            let unchanged = record.actor.session.as_deref() == Some(session);
+            let elsewhere = agent
+                .agent_session
+                .as_ref()
+                .map(|reference| reference.value.as_str())
+                .filter(|now| {
+                    !unchanged
+                        && hide_session::session_carry::same_conversation(&record.session, now)
+                        && crate::coordination::kept_session(now).is_ok()
+                });
+            if (!unchanged && elsewhere.is_none())
                 || hide_agent_adapter::canonical_kind(&record.actor.kind)
                     != hide_agent_adapter::canonical_kind(kind)
             {
@@ -968,6 +980,7 @@ impl Runtime {
                     to: actor,
                     pane: (*pane).to_owned(),
                     terminal_id: Some(terminal.to_owned()),
+                    session: elsewhere.map(str::to_owned),
                 },
             ));
         }
@@ -979,6 +992,12 @@ impl Runtime {
                 observation.raw_pane_id.clone_from(&rebind.pane);
                 self.delivery_observations
                     .insert(rebind.to.pane_id.clone(), observation);
+            }
+            if let (Some(from), Some(to)) = (&rebind.from.session, &rebind.to.session)
+                && from != to
+                && self.snapshot.ui_state.agent_sleep.follow_parent(from, to)
+            {
+                self.persist_ui_state();
             }
             self.registrations_gone.remove(&id);
             self.registration_rebinds.insert(id, rebind);
@@ -8349,6 +8368,7 @@ pub(crate) mod tests {
                 to: actor,
                 pane: "child".into(),
                 terminal_id: None,
+                session: None,
             },
         );
         guard.observe_delivery_laid("device", &shell, None, None);

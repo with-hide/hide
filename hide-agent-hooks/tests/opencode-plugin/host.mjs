@@ -287,9 +287,9 @@ export class OpenCode {
     this.publish("session.execution.started", { sessionID });
   }
 
-  rest(sessionID, how = "succeeded") {
+  rest(sessionID, how = "succeeded", error = undefined) {
     this.running.delete(sessionID);
-    this.publish(`session.execution.${how}`, { sessionID });
+    this.publish(`session.execution.${how}`, { sessionID, ...(error ? { error } : {}) });
   }
 
   /** The person's prompt: what the model reads before the person's words, or null. */
