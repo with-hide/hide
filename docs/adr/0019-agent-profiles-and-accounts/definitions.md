@@ -25,12 +25,15 @@ The data model lives in `hide-agent-adapter/src/account.rs`:
 
 A definition's `[account]` table says how its accounts are told apart and where each place is:
 
-- `by`: `folder` (variables name a folder), `name` (omp's `OMP_PROFILE`), or `none` with a `reason` (agy, which only a different `HOME` moves).
+- `by`: `folder` (variables name a folder), `name` (omp's `OMP_PROFILE`), or `none` with a `reason` (Qwen Code, known by its definition file alone).
 - `[account.vars]`: each variable that moves the account, with `default` (where the agent puts the folder when the variable is unset, `~/…`) and `profile` (`{account}`, or a folder below it; the name itself for `by = "name"`).
   `windows_default` is that default on Windows for an agent that puts the folder elsewhere there (Hermes, `~/AppData/Local/hermes`).
   `isolated_home = true` marks a variable a node with a home of its own sets to its default below that home (`hide_host::serve::agent_home_variables`; today `CODEX_HOME`).
 - `[account.paths]`: every place of the closed list `AccountPath::ALL` (`hooks`, `hook_trust`, `plugins`, `skills`, `folder_trust`, `sessions`, `login`, `state`, `usage`, `mcp`, and `process`, the file of the one process that runs the account's conversations, which an agent without one leaves out), each a template (`~/…` or `{VARIABLE}/…`), a `{ default, profile }` pair, `false` for a place the agent does not have, or `"shared"` for skills every agent reads (`~/.agents/skills`), which no profile owns.
   `state` is the agent's own folder, whose presence says the agent is set up.
+- `[account.set]`: variables every start in an account of its own sets to one value, and `arguments`: the words its program starts with there, before any other, for an agent no variable moves; a word may end in `{account}`.
+  Both are for `by = "folder"`, and the default account gets neither.
+  Such an account always runs with a program (`hide_host::profiles::account_program`): the agent's own, or the profile's, with those words first.
 - `[account.forbid] vars`: variables that would move a place behind the account's back, which a profile may not set.
 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
@@ -47,7 +50,7 @@ The eight agents' accounts (Cursor is retired and keeps none):
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
 | Hermes | folder | `HERMES_HOME`: `~/.hermes` (`~/AppData/Local/hermes` on Windows) to `{account}`; best a folder below its own `profiles/`, since any other holds a copy of Hermes's packages | none |
 | OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` together: `~/.config`, `~/.local/share` and `~/.local/state` on every system to `config`, `data` and `state` in `{account}`; two accounts at once need a port each for OpenCode's server ([systems.md](../../install/systems.md)) | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
-| agy | none | none: only a different `HOME` moves its folders | none |
+| agy | folder | `AGY_ACCOUNT_DIR`: `~/.gemini` to `{account}`, a name of Hide's that agy does not read and its hooks report; `--gemini_dir={account}` moves the folder and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` keeps the sign-in in it instead of the computer's one keychain item (measured on 1.6.5, 2026-12-30) | `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` |
 
 An optional `[account.login]` names the account path (`at = "login"` or `"usage"`) and `any`, 1 to 16 JSON pointers to nonblank credential strings.
 An initial `/*/` visits each provider or scope in a JSON object; a pointer has at most eight parts and 256 bytes, and no other wildcard.
@@ -88,7 +91,7 @@ A read of one agent's session names the account its start ran in (`LabelTranscri
 A listing that has no one session to name (the session links a resume list reads, usage, the catalog) walks each registered account on its own reader thread.
 The phone's conversation asks the core for its pane's account and opens the session in that account alone, for both paths and ids (`hided/src/mobile/conversation.rs`).
 A resume whose record kept the profile it ran with (an archive's, a feedback opener's) runs with it, and a record kept before profiles with the built-in default (D-27).
-A resume of a session line or record names no account, so before its tab is made the start asks the machine that holds the session which of its registered accounts holds it (`Call::SessionAccount`, `hide_session::session_account::read`, by the file its line names; agy's sessions stay in its default account) and runs with that account's profile (`Runtime::settle_session_profile`): the built-in default for the default account, else that agent's profile of the account, its default among several first, then the list's order (B19).
+A resume of a session line or record names no account, so before its tab is made the start asks the machine that holds the session which of its registered accounts holds it (`Call::SessionAccount`, `hide_session::session_account::read`, by the file its line names, or for agy and Hermes the account that keeps the id) and runs with that account's profile (`Runtime::settle_session_profile`): the built-in default for the default account, else that agent's profile of the account, its default among several first, then the list's order (B19).
 An account no profile names now, an id two accounts' databases hold, or a machine that keeps profiles and does not answer starts nothing, never the default account in its place; a node on the older protocol the core still admits keeps no profile, so its sessions are the default account's.
 A mission keeps the profile its Conductor started with (`Conductor::profile`), and a take-over that names the Conductor's session by id alone resumes with it: no profile kept, as a mission recorded before profiles is read, is the built-in default, and two missions that name the session with different profiles start nothing.
 A Conductor no launch record describes (one started by hand) keeps its profile as unknown (`Conductor::profile_unknown`), and its take-over asks the session's machine as a resume by id alone does.
@@ -101,7 +104,7 @@ The start panel reads the final automatic choice from `status.start_profiles`, b
 Profile lists, project profile settings and project identity, root or device changes refresh this nonpersistent projection; ordinary pane catalog updates keep it without running the picker again.
 An explicit start still validates its chosen profile when it starts.
 A profile agent keeps the title its agent has on the built-in default; its row carries the profile's name (`SidebarAgentSnapshot::profile`, absent for the default profile), which the screens show as a mark beside its logo, and `hide agent list` and `show` name it after its agent, `Claude · a` (`AgentView::profile`, `null` for the default profile, `launch::shown`).
-agy's module keeps only what lies inside its default account's `sessions` place and beside it, the transcript's form and the index's name.
+agy's module keeps only what lies inside an account's `sessions` place and beside it, the transcript's form and the index's name.
 
 `scripts/check-agent-folders.sh` keeps it that way: production Rust that names an account folder of a supported agent, as the definition files give it for each system, outside that agent's own modules and the files it lists with a reason fails `verify`, whether one literal names it or a `.join("…")` chain or an array of literals builds it.
 `hide-agent-adapter/tests/it/account.rs` holds `resolve`'s contract for the seven agents: the default account, an account of its own, and the inputs refused, with the expected places written by hand from the agents' own documentation and source, on the macOS, Linux and Windows lanes.

@@ -25,8 +25,8 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Hint } from "./ui/tooltip";
 import { WayButton } from "./way-button";
 
-/** How an agent's definition keeps accounts apart: a folder, a name the agent owns (omp), or not at all (agy). */
-export type ProfileAccountWay = "folder" | "name" | "none";
+/** How an agent's definition keeps accounts apart: a folder, or a name the agent owns (omp). */
+export type ProfileAccountWay = "folder" | "name";
 export type ProfileInstall = "installed" | "installing" | "failed" | "removing" | "remove_failed";
 export type ProfileLogin = AgentProfileLogin;
 
@@ -258,8 +258,8 @@ export function ProfileForm({ view, mode, draft, refusals = [], builtIn = false,
     onDraft?.(next);
     onCommit?.(next);
   };
-  const accountLabel = view.way === "name" ? t("agentProfiles.field.ompName") : view.way === "folder" ? t("agentProfiles.field.folder") : t("agentProfiles.field.account");
-  const accountNote = view.way === "none" ? t("agentProfiles.noAccountNote") : editing ? null : view.way === "name" ? t("agentProfiles.ompNote") : t("agentProfiles.folderNote");
+  const accountLabel = view.way === "name" ? t("agentProfiles.field.ompName") : t("agentProfiles.field.folder");
+  const accountNote = editing ? null : view.way === "name" ? t("agentProfiles.ompNote") : t("agentProfiles.folderNote");
   return (
     <div className="flex flex-col gap-lg" data-profile-form={mode} data-profile-way={view.way}>
       {builtIn ? <Note>{t("agentProfiles.builtInNote")}</Note> : null}
@@ -268,15 +268,11 @@ export function ProfileForm({ view, mode, draft, refusals = [], builtIn = false,
           <Input id={`${idPrefix}-name`} value={draft.name} readOnly={fixed} onChange={(event) => set({ name: event.target.value })} onBlur={commit} disabled={off} aria-invalid={refusal("name") ? true : undefined} data-profile-input="name" />
         </Field>
       )}
-      <Field label={accountLabel} optional={view.way !== "none" && !editing} htmlFor={`${idPrefix}-account`} refusal={refusal("account")} note={editing && view.way !== "none" && !builtIn ? <span className="flex items-center gap-xs"><LockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />{t("agentProfiles.locked")}</span> : accountNote}>
-        {view.way === "none" ? (
-          <Input id={`${idPrefix}-account`} disabled value={t("agentProfiles.noAccount")} readOnly data-profile-account="none" />
-        ) : (
-          <span className="flex min-w-0 gap-sm">
-            <Input id={`${idPrefix}-account`} mono value={draft.account} readOnly={editing || fixed} onChange={(event) => set({ account: event.target.value })} disabled={editing || off} aria-invalid={refusal("account") ? true : undefined} data-profile-account={view.way} />
-            {view.way === "folder" && !editing && canChoose ? <Button variant="secondary" disabled={off} onClick={onChooseFolder} data-profile-choose="true">{t("agentProfiles.chooseFolder")}</Button> : null}
-          </span>
-        )}
+      <Field label={accountLabel} optional={!editing} htmlFor={`${idPrefix}-account`} refusal={refusal("account")} note={editing && !builtIn ? <span className="flex items-center gap-xs"><LockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />{t("agentProfiles.locked")}</span> : accountNote}>
+        <span className="flex min-w-0 gap-sm">
+          <Input id={`${idPrefix}-account`} mono value={draft.account} readOnly={editing || fixed} onChange={(event) => set({ account: event.target.value })} disabled={editing || off} aria-invalid={refusal("account") ? true : undefined} data-profile-account={view.way} />
+          {view.way === "folder" && !editing && canChoose ? <Button variant="secondary" disabled={off} onClick={onChooseFolder} data-profile-choose="true">{t("agentProfiles.chooseFolder")}</Button> : null}
+        </span>
       </Field>
       {builtIn ? null : (
         <>

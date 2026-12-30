@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 
 use hide_agent_adapter::account::Refusal;
 use hide_agent_adapter::definition::{By, Catalog, Definition, builtins};
-use hide_agent_adapter::{AccountKey, AccountRef, NodeEnv, Profile, ProfileId};
+use hide_agent_adapter::{Account, AccountKey, AccountRef, NodeEnv, Profile, ProfileId};
 use hide_kit::{KitProfiles, ProfilePlace, ProfileReport, ProfileSource};
 use serde::{Deserialize, Serialize};
 

@@ -42,7 +42,6 @@ export const AGENT_PROFILES_STATES = [
   "sign-in-failed",
   "form-folder",
   "form-name",
-  "form-none",
   "form-wrapper",
   "form-refused",
   "states",
@@ -83,7 +82,7 @@ function fixtures(long: boolean) {
   };
   const codex: AgentProfilesView = { agent: "codex", label: "Codex", way: "folder", program: "codex", profiles: [builtIn("~/.codex", { usageLeft: 55 })] };
   const omp: AgentProfilesView = { agent: "omp", label: "omp", way: "name", program: "omp", profiles: [builtIn("", { account: null, login: null }), profile("personal", { account: "personal", login: null })] };
-  const agy: AgentProfilesView = { agent: "antigravity", label: "Antigravity", way: "none", program: "agy", profiles: [builtIn("~/.gemini", { login: null })] };
+  const agy: AgentProfilesView = { agent: "antigravity", label: "Antigravity", way: "folder", program: "agy", profiles: [builtIn("~/.gemini", { login: null })] };
   return { claude, codex, omp, agy, views: [claude, codex, omp, agy] };
 }
 
@@ -138,8 +137,6 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
       return <>{list()}<ProfileFormDialog open view={claude} mode="add" draft={{ name: long ? "회사-고객사-프로젝트-전용-계정" : "client", account: long ? "~/accounts/회사-고객사-프로젝트-전용-계정-폴더/claude" : "~/accounts/claude-client", program: "", env: [] }} /></>;
     case "form-name":
       return <>{list()}<ProfileFormDialog open view={data.omp} mode="add" draft={{ name: "work", account: "work", program: "", env: [] }} /></>;
-    case "form-none":
-      return <>{list()}<ProfileFormDialog open view={data.agy} mode="add" draft={{ name: "gateway", account: "", program: "agy-gateway", env: [] }} /></>;
     case "form-wrapper":
       return <>{list()}<ProfileFormDialog open view={claude} mode="add" draft={{ name: "gateway", account: "", program: "~/bin/claude-gateway", env: [{ key: "ANTHROPIC_BASE_URL", value: "https://gateway.example.test" }, { key: "MAX_THINKING_TOKENS", value: "8000" }] }} /></>;
     case "form-refused": {
