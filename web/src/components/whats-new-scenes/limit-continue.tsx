@@ -57,6 +57,9 @@ const OTHERS = [{ kind: TAKER, left: 82 }, { kind: "antigravity", left: 64 }] as
 const TESTS = ["checkout/card", "checkout/transfer", "refund/full", "refund/partial", "coupon/stack", "coupon/expired", "tax/rounding", "receipt/email", "webhook/retry", "webhook/signature", "limit/daily", "currency/krw"];
 const BY_FIRST = 5;
 const BY_NEXT = 9;
+/** Whose sign-ins the two accounts are, as a row names them: invented, at domains nobody can own. */
+const WHO = "mina@example.com";
+const WHO_NEXT = "mina@work.example";
 const NONE = () => undefined;
 const NO_ACTIONS = {} as Actions;
 /** No machine's id, so a row reads nothing of the operator's own. */
@@ -104,15 +107,15 @@ export function LimitContinueScene({ at }: SceneProps) {
 /** Settings › Agents: the installed agents, the first with its two accounts and the switch at the box's foot. */
 function Accounts({ on }: { on: boolean }) {
   const { t } = useInterfaceTranslation();
-  const account = { program: null, account: null, envKeys: [], install: null, login: "signed_in", wrapperFolder: false, shares: false } satisfies Partial<ProfileView>;
+  const account = { program: null, account: null, envKeys: [], install: null, login: "signed_in", sameAs: null, wrapperFolder: false, shares: false } satisfies Partial<ProfileView>;
   const view: AgentProfilesView = {
     agent: "claude-code",
     label: agentProductName("claude-code"),
     way: "folder",
     program: "claude",
     profiles: [
-      { ...account, id: "default", name: "", builtIn: true, isDefault: true, usageLeft: 6 },
-      { ...account, id: "work", name: t("whatsNewScene.limitContinue.account"), builtIn: false, isDefault: false, usageLeft: 88 },
+      { ...account, id: "default", name: "", who: WHO, builtIn: true, isDefault: true, usageLeft: 6 },
+      { ...account, id: "work", name: t("whatsNewScene.limitContinue.account"), who: WHO_NEXT, builtIn: false, isDefault: false, usageLeft: 88 },
     ],
   };
   return (
@@ -207,7 +210,7 @@ function ContinueMenu() {
   return (
     <div className={cn(menuContent, "wns-fade absolute top-full right-sm z-0 mt-xxs")} data-scene-menu="true">
       <div className={menuLabel}>{t("agents.continue.accounts")}</div>
-      <div className={menuItem}><AgentMark kind="claude" />{t("agentProfiles.builtIn")}{left(0)}</div>
+      <div className={menuItem}><AgentMark kind="claude" />{WHO}{left(0)}</div>
       <div className={menuSeparator} />
       <div className={menuLabel}>{t("agents.continue.agents")}</div>
       {OTHERS.map(({ kind, left: percent }) => (
