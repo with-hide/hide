@@ -246,14 +246,14 @@ impl AntigravityCliBackend {
         log: &str,
         cancel: &CancelToken,
     ) -> Result<runner::Run, Failed> {
-        let cwd = self
+        let read_only = self
             .home
             .as_deref()
-            .map_or_else(|| self.config.cwd.clone(), read_only_workspace);
-        let cwd = if cwd.is_dir() {
-            cwd
-        } else {
-            self.config.cwd.clone()
+            .map(read_only_workspace)
+            .filter(|folder| folder.is_dir());
+        let cwd = match read_only {
+            Some(folder) => folder,
+            None => runner::folder(self.config.cwd.as_deref()).map_err(Failed::Run)?,
         };
         self.start(binary, args, log, &cwd, None, PROBE_TIMEOUT, cancel)
     }
@@ -282,7 +282,7 @@ impl AntigravityCliBackend {
             &Spec {
                 binary,
                 args: &logged,
-                cwd,
+                cwd: Some(cwd),
                 stdin,
                 environment: Environment::Login,
                 // The item's variables, then agy's own, which keep its

@@ -502,7 +502,7 @@ fn claude_usage_text(
 ) -> Result<String, LimitFailure> {
     let backend = ClaudeCliBackend::new(ClaudeConfig {
         binary: PathBuf::from(CLAUDE_BINARY),
-        cwd: cwd.to_path_buf(),
+        cwd: Some(cwd.to_path_buf()),
         ..ClaudeConfig::default()
     });
     // The account's own variables, set on the CLI alone.
@@ -538,7 +538,7 @@ fn claude_usage_text(
 /// sign-in page or updating itself, on a worker that ends with the read.
 fn antigravity_usage(cwd: &Path, report: &mut dyn FnMut() -> bool) -> Result<String, LimitFailure> {
     let backend = hide_ai::AntigravityCliBackend::new(hide_ai::TextCliConfig {
-        cwd: cwd.to_path_buf(),
+        cwd: Some(cwd.to_path_buf()),
         ..hide_ai::TextCliConfig::new(hide_ai::CLI_DEFAULT_MODEL)
     });
     let cancel = CancelToken::new();
