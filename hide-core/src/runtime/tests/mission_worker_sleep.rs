@@ -256,7 +256,9 @@ pub(super) fn edit_letter(runtime: &mut Runtime, id: &str, edit: impl FnOnce(&mu
 
 /// B1: a letter to a registered agent asleep in its pane is taken by the
 /// store, pending, by its registration id and by the pane it sleeps in,
-/// where it was refused `target_unavailable` before.
+/// where it was refused `target_unavailable` before. One that wakes no one
+/// says so to its sender, and what reads it, in the answer to the send and
+/// while it waits (with-hide/hide#4635); one that wakes it says nothing.
 #[test]
 fn a_letter_to_a_sleeping_agent_is_taken_and_waits() {
     let root = tempfile::tempdir().unwrap();
@@ -275,33 +277,51 @@ fn a_letter_to_a_sleeping_agent_is_taken_and_waits() {
     )
     .unwrap();
     runtime.lock().unwrap().install_delivery_client(client);
-    for (target, intent) in [("agent-2", "by-id"), (WORKER, "by-pane")] {
+    let run = |command| {
         let prepared = runtime
             .lock()
             .unwrap()
-            .prepare_delivery(
-                crate::node::TEST_NODE,
-                LEAD,
-                &context,
-                None,
-                crate::delivery::Command::Send {
-                    target: target.into(),
-                    intent: intent.into(),
-                    body: "Fix the next bug".into(),
-                    kind: "progress".into(),
-                    now: false,
-                    force: false,
-                },
-            )
+            .prepare_delivery(crate::node::TEST_NODE, LEAD, &context, None, command)
             .unwrap();
-        let sent = prepared.run(std::time::Duration::from_secs(10)).unwrap();
+        prepared.run(std::time::Duration::from_secs(10)).unwrap()
+    };
+    let send = |target: &str, intent: &str, kind: &str| {
+        run(crate::delivery::Command::Send {
+            target: target.into(),
+            intent: intent.into(),
+            body: "Fix the next bug".into(),
+            kind: kind.into(),
+            now: false,
+            force: false,
+        })
+    };
+    for (target, intent) in [("agent-2", "by-id"), (WORKER, "by-pane")] {
+        let sent = send(target, intent, "progress");
         assert_eq!(sent["state"], "pending");
         assert_eq!(sent["recipient"]["pane_id"], WORKER);
+        let waits = sent["waits"].as_str().expect("what the sender is told");
+        assert!(
+            waits.contains("is asleep") && waits.contains("next wake"),
+            "{waits}"
+        );
+        let id = sent["id"].as_str().unwrap().to_owned();
+        let show = || run(crate::delivery::Command::Show { id: id.clone() });
+        assert_eq!(show()["waits"], waits);
+        run(crate::delivery::Command::Cancel { id: id.clone() });
+        assert!(show().get("waits").is_none(), "it waits no more");
     }
     // A progress letter wakes no one (B3).
-    let mut guard = runtime.lock().unwrap();
-    guard.drive_letter_wakes();
-    assert_eq!(phase(&guard, WORKER), Some(SleepPhase::Sleeping));
+    send("agent-2", "news", "progress");
+    runtime.lock().unwrap().drive_letter_wakes();
+    assert_eq!(
+        phase(&runtime.lock().unwrap(), WORKER),
+        Some(SleepPhase::Sleeping)
+    );
+    assert!(send("agent-2", "done", "report").get("waits").is_none());
+
+    let mut awake = live(session("w-order:t1", Some("idle")));
+    let news = letter(&mut awake, WORKER, "progress");
+    assert!(awake.letter_told(&news, &actor(LEAD)).is_none(), "awake");
 }
 
 /// B2, B3: a `progress` letter leaves its recipient asleep; a `report`,

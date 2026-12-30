@@ -259,6 +259,12 @@ impl Prepared {
             } if crate::engine::tokens::session_digest(session) != self.actor.session
         );
         let caller = status.map(|inbox| (self.client.runtime.clone(), self.actor.clone(), inbox));
+        // The sender of a letter that wakes no one is told so with it.
+        let told = matches!(
+            &self.command,
+            Command::Send { .. } | Command::Reply { .. } | Command::Show { .. }
+        )
+        .then(|| (self.client.runtime.clone(), self.actor.clone()));
         let mut result = if let Some(answer) = self.answered {
             Ok(answer)
         } else if let Some(Forwarded { forward, start }) = self.forward {
@@ -334,6 +340,15 @@ impl Prepared {
         {
             let mut guard = lock(&runtime);
             hand_over_status(&mut guard, &actor, inbox, tool, &mut result);
+        }
+        if let Some((runtime, sender)) = told
+            && let Ok(answer) = &mut result
+            && let Some(runtime) = runtime.upgrade()
+            && let Some(letter) = answer["id"]
+                .as_str()
+                .and_then(|id| lock(&runtime).letter_told(id, &sender))
+        {
+            *answer = json!(letter);
         }
         if let Some(after) = self.then {
             after(&mut result);

@@ -81,6 +81,18 @@ pub(super) struct Parent {
     pub(in crate::runtime) asks_reads: u32,
 }
 
+/// Why a letter starts no turn of its recipient
+/// (`Runtime::letter_wakes_recipient`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::runtime) enum NoWake {
+    /// Its kind is news, and its recipient waits on no answer of its sender.
+    News,
+    /// It is a thread's letter to a bot's lasting conversation: background
+    /// for that conversation's next turn, or busy threads would keep starting
+    /// it. Only a result it is owed calls it back.
+    Conversation,
+}
+
 /// One letter a thread is owed, as the ledger names it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Owed {
@@ -361,6 +373,103 @@ impl Runtime {
         true
     }
 
+    /// Whether `letter` starts a turn of its recipient, a sleeping pane
+    /// agent or a Hide Bot thread at rest, or why it does not: the one
+    /// decision that wakes either, drops a report's sleep and words what the
+    /// sender is told (`letter_told`). The kinds and the waits are the
+    /// ledger's (`Ledger::wakes`).
+    pub(in crate::runtime) fn letter_wakes_recipient(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        letter: &crate::delivery::ledger::Letter,
+    ) -> Result<(), NoWake> {
+        let node = self.node.as_str();
+        let room = letter.recipient.desk_thread_on(node);
+        if room.is_some_and(|number| self.desk.threads.exempt(number))
+            && letter.sender.desk_thread_on(node).is_some()
+        {
+            return Err(NoWake::Conversation);
+        }
+        if ledger.wakes(letter, |recipient| self.turn_asks(recipient)) {
+            Ok(())
+        } else {
+            Err(NoWake::News)
+        }
+    }
+
+    /// `sender`'s letter `id` with what reads it, while it waits and wakes no
+    /// one: a letter to a bot's lasting conversation from a thread, and news
+    /// to an agent asleep. None for any other letter, news to an agent that
+    /// is awake among them.
+    pub(crate) fn letter_told(
+        &self,
+        id: &str,
+        sender: &Actor,
+    ) -> Option<crate::delivery::answer::LetterAnswer> {
+        use super::super::agent_sleep::letters::Stage;
+        let ledger = self.delivery_ledger.as_ref().ok()?;
+        let letter = ledger.letters.iter().rev().find(|letter| letter.id == id)?;
+        if !letter.waits_for_intake() || !letter.sender.same_identity(sender) {
+            return None;
+        }
+        let node = self.node.as_str();
+        let (name, kind) = (&letter.recipient.name, &letter.kind);
+        let thread = letter.recipient.desk_thread_on(node);
+        let waits = match self.letter_wakes_recipient(ledger, letter).err()? {
+            NoWake::Conversation => {
+                // A thread's reply goes back by itself only while its
+                // conversation is owed one (`desk/results.rs`).
+                let calls = sender
+                    .desk_thread_on(node)
+                    .and_then(|number| self.desk.threads.line(number))
+                    .is_some_and(|line| {
+                        line.reporting
+                            && super::conversation::number(line.bot.as_deref()).ok() == thread
+                    });
+                format!(
+                    "{name} is a bot's lasting conversation, and a letter from a thread does not wake it: its next turn reads this letter.{}",
+                    if calls {
+                        " What calls it back is your own final answer, which Hide returns to it."
+                    } else {
+                        ""
+                    }
+                )
+            }
+            NoWake::News => {
+                let asleep = match thread {
+                    Some(number) => !self.desk_turn_runs(number),
+                    None => self
+                        .asleep_route(&letter.recipient)
+                        .is_some_and(|(_, stage)| stage != Stage::Waking),
+                };
+                if !asleep {
+                    return None;
+                }
+                format!(
+                    "{name} is asleep, and a {kind} letter does not wake it: it reads this letter at its next wake. A letter of any other kind wakes it."
+                )
+            }
+        };
+        Some(crate::delivery::answer::LetterAnswer {
+            letter: letter.read_by(sender.pane_reader()),
+            waits: Some(waits),
+        })
+    }
+
+    /// Whether Hide Bot thread `actor` sleeps: at rest with no process, as
+    /// its seat gave it up, until a turn of its loads its session again.
+    pub(in crate::runtime) fn desk_thread_asleep(&self, actor: &Actor) -> bool {
+        actor
+            .desk_thread_on(self.node.as_str())
+            .and_then(|number| self.desk.threads.line(number))
+            .is_some_and(|line| {
+                self.desk_conducts(line.number)
+                    && self.desk.seats.of(line.number).is_none()
+                    && !self.desk_goes(line)
+                    && !self.desk_away_leads(line.number)
+            })
+    }
+
     /// The letters to each thread awaiting intake and those it owes an
     /// answer to, read again when the ledger is installed; true when what a
     /// thread owes moved, so its state and the dispatch follow.
@@ -386,12 +495,7 @@ impl Runtime {
                     .sender
                     .desk_thread_on(node)
                     .is_some_and(|n| self.desk.threads.exempt(n)),
-                // As it wakes a pane agent Hide put to sleep. Replies to a
-                // conversation's instructions are background context: only
-                // the result receipt can call the room back.
-                wakes: ledger.wakes(letter, |recipient| self.turn_asks(recipient))
-                    && !(letter.sender.desk_thread_on(node).is_some()
-                        && self.desk.threads.exempt(thread)),
+                wakes: self.letter_wakes_recipient(ledger, letter).is_ok(),
                 at_ms: letter.created_at_unix_ms,
                 from: letter.sender.pane_id.clone(),
                 waiting: letter.waiting_answer,
@@ -3464,6 +3568,26 @@ pub(super) mod tests {
         bot.runtime.drive_letter_wakes();
         bot.runtime.tick_desk_mission_inputs();
         assert!(bot.sends().is_empty(), "told once");
+    }
+
+    /// with-hide/hide#4635: a thread whose seat gave its process up is asleep
+    /// to an agent that asks, stopped and not connected, as a pane agent Hide
+    /// put to sleep is; with its process still there it runs.
+    #[test]
+    fn a_thread_whose_seat_closed_reads_asleep() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = bot.ledger.agents[0].id.clone();
+        let shown = |bot: &Bot| {
+            let answer = crate::coordination::executor::Shown::read(&bot.runtime, &bot.child, &id)
+                .unwrap()
+                .answer(bot.child.pane_reader());
+            ["runtime", "connection"].map(|field| answer[field].as_str().unwrap().to_owned())
+        };
+        assert_eq!(shown(&bot), ["running", "connected"]);
+        bot.runtime
+            .desk_seat_close(0, super::super::seats::Close::Slept);
+        assert_eq!(shown(&bot), ["asleep", "disconnected"]);
     }
 
     /// B16: a letter that comes while the thread works waits for the turn

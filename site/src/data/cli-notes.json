@@ -24,7 +24,7 @@
     "example": "hide contract --json"
   },
   "letter send": {
-    "line": "Sends a letter from an agent's pane to another agent and keeps its reply; sending again with the same --intent retries that letter without delivering it twice, and a new letter needs a new --intent.",
+    "line": "Sends a letter from an agent's pane to another agent and keeps its reply; sending again with the same --intent retries that letter without delivering it twice, and a new letter needs a new --intent. When the letter does not wake a sleeping recipient, the answer says so in waits, with what reads it.",
     "example": "hide letter send parent-name --kind progress --intent task-plan-1 --body 'Plan: core first, then web.'"
   },
   "letter reply": {
@@ -40,7 +40,7 @@
     "example": "hide letter cancel letter-1"
   },
   "letter show": {
-    "line": "Opens one letter in full, including a letter that an inbox bundle only lists by its id.",
+    "line": "Opens one letter in full, including a letter that an inbox bundle only lists by its id, and says in waits why one of yours that is still waiting does not wake its recipient.",
     "example": "hide letter show letter-1"
   },
   "inbox": {
