@@ -34,6 +34,8 @@ export const AGENT_PROFILES_STATES = [
   "list-a",
   "list-a-edit",
   "sign-in-choose",
+  "sign-in-choose-open",
+  "sign-in-open",
   "sign-in-waiting",
   "sign-in-paste",
   "sign-in-type",
@@ -119,6 +121,10 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
       return <>{machines}{list()}<ProfileFormDialog open view={claude} mode="edit" profile={work} draft={workDraft} /></>;
     case "sign-in-choose":
       return <>{list()}<AccountSignInDialog view={claude} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "choose" }} name="" /></>;
+    case "sign-in-choose-open":
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "opencode", label: "OpenCode" }} step={{ step: "choose", opens: true }} name="" /></>;
+    case "sign-in-open":
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "opencode", label: "OpenCode" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "open", types: "/connect" }} name={long ? "회사-고객사-프로젝트-전용-계정" : ""} refusal={long ? "이 에이전트에 같은 이름의 프로필이 있어요." : null} /></>;
     case "sign-in-waiting":
       return <>{list()}<AccountSignInDialog view={claude} step={{ step: "waiting", address: "https://sign.in/example" }} name="" /></>;
     case "sign-in-paste":

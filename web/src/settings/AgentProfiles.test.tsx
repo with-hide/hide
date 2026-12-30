@@ -316,6 +316,33 @@ it("offers to switch accounts by itself only where a conversation can go to anot
   await on.unmount();
 });
 
+it("names a new account of an agent that signs in on its own screen, adds it in a place its machine makes, and opens the agent there", async () => {
+  AGENTS.push(agent("opencode", "OpenCode"));
+  const blog = { agent_scope: emptyScope(), id: "w-blog", label: "blog", path: "/home/me/blog", device_id: "local", temporary: false, registered: true, checkouts: [{ id: "c-blog", workspace_id: "w-blog", label: "main", path: "/home/me/blog", exists: true, is_primary: true }] };
+  const tab = await mount(listed(), [blog]);
+  const starts = () => tab.events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload as Record<string, unknown>);
+  await tab.click(tab.q('[data-inline-profiles="opencode"] [data-profile-add]'));
+  expect(tab.q('[data-account-add-way="browser"]')).toBeNull();
+  await tab.click(tab.q('[data-account-add-way="open"]'));
+  expect(tab.q("[data-account-open-types]")?.textContent).toBe("/connect");
+  expect((tab.q("[data-profile-submit]") as HTMLButtonElement).disabled).toBe(true);
+  await tab.type(tab.q("#account-open-name"), "Work");
+  await tab.click(tab.q("[data-profile-submit]"));
+  expect(tab.changes().at(-1)?.change).toEqual({ op: "add", kind: "opencode", name: "Work", account: null, program: null, env: [], new_account: true });
+  // A name in use is refused under its field, and nothing opens.
+  await tab.answer({ state: "refused", code: "profile_refused", field: "name", reason: "name_taken" });
+  expect(tab.q("[data-account-sign-in='open']")?.textContent).toContain("This agent already has a profile with this name.");
+  expect(starts()).toEqual([]);
+  await tab.type(tab.q("#account-open-name"), "Work 2");
+  await tab.click(tab.q("[data-profile-submit]"));
+  await tab.answer({ added: "p-new" });
+  expect(tab.q("[data-account-sign-in]")).toBeNull();
+  expect(starts()).toEqual([expect.objectContaining({ checkout_path: "/home/me/blog", provider: "opencode", profile: "p-new" })]);
+  expect(tab.signIns()).toEqual([]);
+  await tab.unmount();
+  AGENTS.pop();
+});
+
 it("signs a new account in in the browser, offers its email as the name, and adds it", async () => {
   const tab = await mount(listed(), [], { auto_switch: { agents: ["claude-code"], skipped: [] } });
   await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));

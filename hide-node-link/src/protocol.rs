@@ -537,7 +537,10 @@ use crate::error::HostError;
 /// one names the account its conversation is in (`AntigravityForkMark`,
 /// `AntigravityFork`); a node on 119 would start it in the default account
 /// and look for its fork there, so it is refused at Hello and upgraded.
-pub const PROTOCOL_VERSION: u32 = 120;
+/// 121: a node makes the place of a new account (`ProfileOp::Add::new_account`);
+/// a node on 120 would add the profile in the default account instead, so it
+/// is refused at Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 121;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -2212,6 +2215,7 @@ mod tests {
                     env: vec![("ANTHROPIC_BASE_URL".into(), "https://gw.example".into())],
                     default: true,
                     shares: true,
+                    new_account: true,
                 },
                 expected_version: 3,
             },

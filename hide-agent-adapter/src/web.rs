@@ -20,6 +20,9 @@ pub struct WebAdapter {
     /// A new account of it is made by its own sign-in in the browser
     /// (`[account.sign_in]`); the others' are typed in.
     pub can_sign_in: bool,
+    /// A new account of it is signed in on its own screen, which Hide opens
+    /// in the place it made (`[account.new]`).
+    pub new_account: Option<WebNewAccount>,
     /// Whether another account of it can share the operator's rules, skills
     /// and commands with the default one (`[account.shared]`).
     pub can_share: bool,
@@ -60,6 +63,13 @@ pub struct WebAdapter {
     /// Whether the first run shows if the agent is signed in (`[sign_in]
     /// checked`).
     pub sign_in_checked: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct WebNewAccount {
+    /// What the operator types there to sign in, for an agent that does not
+    /// ask by itself.
+    pub types: Option<&'static str>,
 }
 
 /// The slots of a running session a session input can change, as the
@@ -103,6 +113,11 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             .is_some_and(|session| session.carries().is_some()),
         can_sign_in: super::definition::builtin_account(row.id)
             .is_some_and(|rule| rule.sign_in.is_some()),
+        new_account: super::definition::builtin_account(row.id)
+            .and_then(|rule| rule.new_account.as_ref())
+            .map(|new| WebNewAccount {
+                types: new.types.as_deref(),
+            }),
         can_share: super::definition::builtin_account(row.id)
             .is_some_and(|rule| rule.shared.is_some()),
         efforts: row.efforts(),

@@ -6,7 +6,7 @@
 // the values and the handlers in, and the gallery's `scene=agent-profiles`
 // draws every state with none.
 
-import { ChevronRightIcon, FolderOpenIcon, GlobeIcon, LoaderCircleIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, FolderOpenIcon, GlobeIcon, LoaderCircleIcon, LockIcon, PlusIcon, SquareTerminalIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
@@ -383,9 +383,12 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
   );
 }
 
-/** Where a new account stands: which way to add it, in the browser, waiting for its name, one the machine has already (as `profile`), or over with no account. */
+/** Where a new account stands: which way to add it, named for the agent to open in, in the browser, waiting for its name, one the machine has already (as `profile`), or over with no account. */
 export type SignInStep =
-  | { step: "choose" }
+  // `opens`: the agent signs in on its own screen, which Hide opens, rather than in the browser.
+  | { step: "choose"; opens?: boolean }
+  // Named before it is there; `types` is what the operator types on the agent's screen, none where it asks by itself.
+  | { step: "open"; types: string | null }
   | { step: "waiting"; address: string | null; elsewhere?: SignInElsewhere }
   | { step: "named"; who: string | null }
   | { step: "same"; who: string | null; profile: string }
@@ -400,8 +403,8 @@ const SIGN_IN_FAILURES = ["late", "busy", "not_installed", "refused", "code_refu
 export type SignInElsewhere = { way: "paste_code" | "type_code"; code: string | null; checking: boolean; refused: string | null };
 
 /**
- * `계정 추가` for an agent that signs in by itself. It opens on the two ways to add one, so no browser opens before it is
- * asked for. In the browser: the operator signs in there, comes back and names the account, and Hide makes its folder.
+ * `계정 추가`. It opens on the two ways to add one, so nothing opens before it is asked for. An agent that signs in on its
+ * own screen alone is named here and opened in the account Hide makes. In the browser: the operator signs in there, comes back and names the account, and Hide makes its folder.
  * Closing it at any step before `추가` leaves nothing behind.
  */
 export function AccountSignInDialog({ view, machine, step, name, refusal, error, busy = false, switchedTo, shares, onName, onSwitchedTo, onShares, onClose, onCopy, onOpen, onCode, onBrowser, onManual, onBack, onAgain, onSubmit }: {
@@ -429,7 +432,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
   onOpen?: (address: string) => void;
   /** The code the page gave. */
   onCode?: (code: string) => void;
-  /** The browser's way was picked. */
+  /** The first way was picked: the browser's, or the agent's own screen. */
   onBrowser?: () => void;
   /** The form's. */
   onManual?: () => void;
@@ -461,30 +464,45 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
   const foot = elsewhere?.way === "type_code" ? open("default")
     : elsewhere?.way === "paste_code" && address && !elsewhere.checking ? <Button type="submit" form="account-sign-in-code" disabled={!code.trim()} data-account-sign-in-check="true">{t("agentProfiles.signIn.check")}</Button>
     : step.step === "same" || step.step === "failed" ? <Button onClick={onAgain} data-account-sign-in-again="true">{t("agentProfiles.signIn.again")}</Button>
-    : step.step === "named" ? (
+    : step.step === "named" || step.step === "open" ? (
       <>
         <Button variant="secondary" disabled={busy} onClick={onClose} data-account-sign-in-cancel="true">{t("common.cancel")}</Button>
-        <Button type="submit" form="account-sign-in" disabled={busy || !name.trim()} data-profile-submit="true">{t("common.add")}</Button>
+        <Button type="submit" form={step.step === "open" ? "account-open" : "account-sign-in"} disabled={busy || !name.trim()} data-profile-submit="true">{t(step.step === "open" ? "agentProfiles.open.add" : "common.add")}</Button>
       </>
     ) : null;
   return (
     <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose?.(); }}>
-      <DialogContent showCloseButton initialFocus={step.step === "named" || step.step === "choose" ? "first" : "container"} className="w-(--size-add-device-sheet-w)" data-account-sign-in={step.step}>
+      <DialogContent showCloseButton initialFocus={step.step === "named" || step.step === "open" || step.step === "choose" ? "first" : "container"} className="w-(--size-add-device-sheet-w)" data-account-sign-in={step.step}>
         {step.step === "choose" || step.step === "named" ? (
           <DialogHeader>
             <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{t("agentProfiles.addTitle", { agent })}{place}</DialogTitle>
           </DialogHeader>
         ) : (
-          <DialogPageHead title={t("agentProfiles.signIn.way")} onBack={onBack} back={{ "data-account-sign-in-back": "true" }}>
+          <DialogPageHead title={t(step.step === "open" ? "agentProfiles.open.way" : "agentProfiles.signIn.way")} onBack={onBack} back={{ "data-account-sign-in-back": "true" }}>
             <span className="flex min-w-0 shrink-0 items-center gap-xs text-body text-muted-foreground"><AgentLogo agent={view.agent} />{place ?? agent}</span>
           </DialogPageHead>
         )}
         <DialogBody>
           {step.step === "choose" ? (
             <div className="grid grid-cols-2 gap-sm">
-              <WayButton icon={GlobeIcon} label={t("agentProfiles.signIn.way")} note={t("agentProfiles.signIn.wayNote")} onClick={onBrowser} data-account-add-way="browser" />
+              {step.opens
+                ? <WayButton icon={SquareTerminalIcon} label={t("agentProfiles.open.way")} note={t("agentProfiles.open.wayNote")} onClick={onBrowser} data-account-add-way="open" />
+                : <WayButton icon={GlobeIcon} label={t("agentProfiles.signIn.way")} note={t("agentProfiles.signIn.wayNote")} onClick={onBrowser} data-account-add-way="browser" />}
               <WayButton icon={FolderOpenIcon} label={t("agentProfiles.signIn.byHand")} note={t("agentProfiles.signIn.byHandNote")} onClick={onManual} data-account-add-way="form" />
             </div>
+          ) : step.step === "open" ? (
+            <form className="flex flex-col gap-lg" id="account-open" onSubmit={(event) => { event.preventDefault(); if (name.trim() && !busy) onSubmit?.(); }}>
+              <Field label={t("agentProfiles.field.name")} htmlFor="account-open-name" refusal={refusal} note={t("agentProfiles.open.note")}>
+                <Input id="account-open-name" autoFocus value={name} onChange={(event) => onName?.(event.target.value)} disabled={busy} aria-invalid={refusal ? true : undefined} data-profile-input="name" />
+              </Field>
+              {step.types ? (
+                <div className="flex items-center justify-between gap-md rounded-md border border-border px-md py-sm">
+                  <span className="min-w-0 break-keep text-body text-muted-foreground">{t("agentProfiles.open.types")}</span>
+                  <code className="shrink-0 font-mono text-body text-foreground" data-account-open-types="true">{step.types}</code>
+                </div>
+              ) : null}
+              {error ? <Note tone="error" data-profile-form-error="true">{error}</Note> : null}
+            </form>
           ) : elsewhere && (!address || elsewhere.checking) ? (
             <Pending>{t(elsewhere.checking ? "agentProfiles.signIn.checking" : "agentProfiles.signIn.preparing")}</Pending>
           ) : elsewhere?.way === "paste_code" ? (

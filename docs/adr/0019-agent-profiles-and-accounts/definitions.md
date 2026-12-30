@@ -34,6 +34,7 @@ A definition's `[account]` table says how its accounts are told apart and where 
 - `[account.set]`: variables every start in an account of its own sets to one value, and `arguments`: the words its program starts with there, before any other, for an agent no variable moves; a word may end in `{account}`.
   Both are for `by = "folder"`, and the default account gets neither.
   Such an account always runs with a program (`hide_host::profiles::account_program`): the agent's own, or the profile's, with those words first.
+- `[account.new]`: how an agent that signs in on its own screen alone begins a new account ([An account signed in on the agent's own screen](sign-in-and-sharing.md#an-account-signed-in-on-the-agents-own-screen)).
 - `[account.forbid] vars`: variables that would move a place behind the account's back, which a profile may not set.
 
 The definition reader checks it with every other field (`src/definition/file.rs`), so a built-in file with a missing, unknown or malformed place fails the build: every place is named, a template names only declared variables and plain folder names, `{account}` appears only on a profile's side, and no variable is `HOME`, `USERPROFILE` or `HIDE_*`.
@@ -49,7 +50,7 @@ The eight agents' accounts (Cursor is retired and keeps none):
 | omp | name | `OMP_PROFILE`: unset to the name; its places move from `~/.omp/agent` to `~/.omp/profiles/<name>/agent` | `PI_CODING_AGENT_DIR`, `PI_PROFILE`, `PI_CONFIG_DIR` |
 | Grok | folder | `GROK_HOME`: `~/.grok` to `{account}` | none |
 | Hermes | folder | `HERMES_HOME`: `~/.hermes` (`~/AppData/Local/hermes` on Windows) to `{account}`; best a folder below its own `profiles/`, since any other holds a copy of Hermes's packages | none |
-| OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` together: `~/.config`, `~/.local/share` and `~/.local/state` on every system to `config`, `data` and `state` in `{account}`; two accounts at once need a port each for OpenCode's server ([systems.md](../../install/systems.md)) | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
+| OpenCode | folder | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` together: `~/.config`, `~/.local/share` and `~/.local/state` on every system to `config`, `data` and `state` in `{account}`; two accounts at once need a port each for OpenCode's server, which an account Hide makes gets ([systems.md](../../install/systems.md)) | `OPENCODE_CONFIG_DIR`, `OPENCODE_DB` |
 | agy | folder | `AGY_ACCOUNT_DIR`: `~/.gemini` to `{account}`, a name of Hide's that agy does not read and its hooks report; `--gemini_dir={account}` moves the folder and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` keeps the sign-in in it instead of the computer's one keychain item (measured on 1.6.5, 2026-12-30) | `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` |
 
 An optional `[account.login]` names the account path (`at = "login"` or `"usage"`) and `any`, 1 to 16 JSON pointers to nonblank credential strings.

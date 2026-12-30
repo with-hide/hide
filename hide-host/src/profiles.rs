@@ -1171,6 +1171,7 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
             env,
             default,
             shares,
+            new_account,
         } => {
             let kind = agent(&kind)?;
             let name = named(&file, &kind, &name, None)?;
@@ -1182,11 +1183,17 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
                     format!("This machine already keeps {MAX_PROFILES} profiles"),
                 ));
             }
+            let id = new_id(&file, &kind, &name);
+            let account = if new_account {
+                Some(new_place(home, &kind, &name, &id)?)
+            } else {
+                account.map(|account| expanded(account, home))
+            };
             let profile = Profile {
-                id: new_id(&file, &kind, &name),
+                id,
                 kind: kind.clone(),
                 name,
-                account: account.map(|account| expanded(account, home)),
+                account,
                 program: program_of(program)?,
                 env,
                 version,
@@ -1199,6 +1206,15 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
                     text,
                 )
             })?;
+            if new_account {
+                own_port(home, &file, &profile).map_err(|error| {
+                    refused(
+                        ProfileField::Account,
+                        ProfileReason::AccountUnprepared,
+                        format!("its server's port could not be written: {error}"),
+                    )
+                })?;
+            }
             if default {
                 file.defaults.insert(kind, profile.id.clone());
             }
@@ -1471,6 +1487,100 @@ fn checked(home: &Path, profile: &Profile) -> Result<(), ProfileRefusal> {
 
 /// A stable id no profile of the file has: what a start, an agent's record
 /// and a project's choice name the profile by, kept across a rename.
+/// The place of a new account of `kind`, for an agent that signs one in on its
+/// own screen (`[account.new]`): below the agent's own folder of accounts
+/// where it has one, else Hide's. It is called as the profile is where that
+/// can name a folder nothing is in yet, else by the profile's id.
+fn new_place(
+    home: &Path,
+    kind: &str,
+    name: &str,
+    id: &ProfileId,
+) -> Result<AccountRef, ProfileRefusal> {
+    let adapter = hide_agent_adapter::adapter(kind);
+    let rule = adapter.and_then(|adapter| adapter.account_rule());
+    let Some((adapter, rule)) = adapter
+        .zip(rule)
+        .filter(|(_, rule)| rule.new_account.is_some())
+    else {
+        return Err(refused(
+            ProfileField::Account,
+            ProfileReason::AccountUnsupported,
+            format!("Hide makes no new account of {kind} this way"),
+        ));
+    };
+    let node = NodeEnv::new(Some(home.to_path_buf()));
+    let below = hide_agent_adapter::new_account_below(rule, &node)
+        .unwrap_or_else(|| hide_kit::layout::accounts(home, kind));
+    let at = |part: &str| match rule.by {
+        By::Name => AccountRef::Name(part.to_owned()),
+        By::Folder | By::None => AccountRef::Folder(below.join(part).display().to_string()),
+    };
+    let free = |account: &AccountRef| {
+        let profile = Profile {
+            account: Some(account.clone()),
+            ..Profile::builtin_default(kind)
+        };
+        resolved(adapter, home, &profile).is_ok_and(|account| {
+            let state = account.path(AccountPath::State);
+            state.is_some_and(|state| std::fs::symlink_metadata(state).is_err())
+        })
+    };
+    let called = name.to_ascii_lowercase();
+    let plain = called.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && called
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && called != "default";
+    Ok(Some(at(&called))
+        .filter(|account| plain && free(account))
+        .unwrap_or_else(|| at(&id.0)))
+}
+
+/// Gives the new account of `profile` a port for the agent's own server, for
+/// an agent whose accounts would share one (`[account.new] port`): one no
+/// other profile of it has and nothing listens on.
+fn own_port(home: &Path, file: &File, profile: &Profile) -> std::io::Result<()> {
+    use sha2::{Digest, Sha256};
+    /// Below what any system hands out by itself.
+    const PORTS: std::ops::Range<u16> = 20_000..32_000;
+    let node = NodeEnv::new(Some(home.to_path_buf()));
+    let written = |profile: &Profile| {
+        let adapter = hide_agent_adapter::adapter(&profile.kind)?;
+        let account = resolved(adapter, home, profile).ok()?;
+        hide_agent_adapter::port_file(adapter.account_rule()?, &account, &node)
+    };
+    let Some((path, key)) = written(profile) else {
+        return Ok(());
+    };
+    let port_in = |(path, key): (PathBuf, &str)| -> Option<u64> {
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        kept.get(key)?.as_u64()
+    };
+    let others: Vec<u64> = file
+        .profiles
+        .iter()
+        .filter(|stored| stored.profile.kind == profile.kind)
+        .filter_map(|stored| port_in(written(&stored.profile)?))
+        .collect();
+    let digest = Sha256::digest(profile.id.0.as_bytes());
+    let first = usize::from(u16::from_le_bytes([digest[0], digest[1]]));
+    let port = (0..PORTS.len())
+        .filter_map(|step| PORTS.clone().nth((first + step) % PORTS.len()))
+        .filter(|port| !others.contains(&u64::from(*port)))
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AddrInUse))?;
+    if let Some(folder) = path.parent() {
+        hide_platform::fs::private::create_dir_all(folder)?;
+    }
+    let text = serde_json::json!({ key: port }).to_string();
+    hide_platform::fs::atomic::write_file(
+        &path,
+        text.as_bytes(),
+        hide_platform::fs::Access::Private,
+    )
+}
+
 fn new_id(file: &File, kind: &str, name: &str) -> ProfileId {
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1732,6 +1842,7 @@ mod tests {
                 .collect(),
             default,
             shares: false,
+            new_account: false,
         }
     }
 
@@ -2254,6 +2365,74 @@ mod tests {
         }
     }
 
+    /// An agent that signs in on its own screen gets the place of a new
+    /// account made: Hermes below its own profiles, omp a name, the others in
+    /// Hide's folder, called as the profile is where that can name one that
+    /// is free. OpenCode's two servers get a port each.
+    #[test]
+    fn a_new_account_of_an_agent_with_its_own_sign_in_screen_gets_a_place_and_a_port() {
+        let node = Node::new();
+        let hermes = if cfg!(windows) {
+            "AppData/Local/hermes"
+        } else {
+            ".hermes"
+        };
+        let taken = node.home().join(hermes).join("profiles").join("work");
+        std::fs::create_dir_all(&taken).unwrap();
+        let add = |kind: &str, name: &str| {
+            node.apply(ProfileOp::Add {
+                kind: kind.to_owned(),
+                name: name.to_owned(),
+                account: None,
+                program: None,
+                env: Vec::new(),
+                default: false,
+                shares: false,
+                new_account: true,
+            })
+        };
+        let added = |kind: &str, name: &str| {
+            let applied = add(kind, name);
+            assert_eq!(applied.refused, None, "{applied:?}");
+            let id = applied.added.unwrap();
+            let list = applied.list.profiles;
+            let profile = list.into_iter().find(|profile| profile.id == id).unwrap();
+            (id, profile.account.unwrap())
+        };
+        let folder =
+            |below: PathBuf, part: &str| AccountRef::Folder(below.join(part).display().to_string());
+        let hides = |kind: &str| hide_kit::layout::accounts(node.home(), kind);
+
+        assert_eq!(added("omp", "Work").1, AccountRef::Name("work".to_owned()));
+        assert_eq!(added("pi", "Work").1, folder(hides("pi"), "work"));
+        // A name that is no folder's, and one that has a folder already.
+        let (id, account) = added("pi", "개인 2");
+        assert_eq!(account, folder(hides("pi"), &id.0));
+        let (id, account) = added("hermes", "work");
+        assert_eq!(account, folder(taken.parent().unwrap().to_owned(), &id.0));
+
+        let port = |name: &str| {
+            let (_, account) = added("opencode", name);
+            assert_eq!(account, folder(hides("opencode"), name));
+            let file = hides("opencode")
+                .join(name)
+                .join("config/opencode/service.json");
+            let kept: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            kept["port"].as_u64().unwrap()
+        };
+        let (one, two) = (port("one"), port("two"));
+        assert_ne!(one, two);
+        assert!(
+            [one, two]
+                .iter()
+                .all(|port| (20_000..32_000).contains(port))
+        );
+
+        // Another agent's account is made by its sign-in in the browser.
+        let refused = add("claude-code", "x").refused.unwrap();
+        assert_eq!(refused.reason, Some(ProfileReason::AccountUnsupported));
+    }
+
     /// PRD agent-profiles-phase2 D-09: Hide AI's backend of a profile runs
     /// as a start of it would, with its account's variables, its own and its
     /// wrapper; the built-in default runs as the agent always has, and a
@@ -2273,6 +2452,7 @@ mod tests {
             )],
             default: false,
             shares: false,
+            new_account: false,
         });
         assert_eq!(added.refused, None, "{added:?}");
         let id = added.added.clone().unwrap();
@@ -2335,6 +2515,7 @@ mod tests {
             )],
             default: false,
             shares: false,
+            new_account: false,
         });
         let id = added.added.clone().unwrap();
         let backend = hide_node_link::ai::BackendSpec {
@@ -2379,6 +2560,7 @@ mod tests {
             env: Vec::new(),
             default: false,
             shares: false,
+            new_account: false,
         });
         let id = added.added.clone().unwrap();
         let launch = |kind: &str, id: &ProfileId, own: Option<&Path>| {
