@@ -12,6 +12,7 @@
 
 pub mod account_sign_in;
 pub mod ai;
+mod antigravity;
 pub mod attachments;
 pub mod branch_merge;
 pub mod browse;
